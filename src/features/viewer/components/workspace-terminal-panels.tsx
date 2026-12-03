@@ -71,13 +71,15 @@ import { MIN_CELL_WIDTH_PX, MIN_CELL_HEIGHT_PX } from "../lib/tab-grid-layout";
 import { TerminalTileChrome } from "./terminal-tile-chrome";
 import type { SelectTabOptions } from "./terminal-tab-bar";
 import { TileNeedsYouSlot } from "./tile-needs-you-slot";
-import { TileRailFace } from "./tile-tab-bar";
+import { railNameOf, TileRailFace, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
 import type { ChatStory } from "@/features/inbox/components/story-pin";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { NoLeadAgentCell } from "@/features/shell/components/empty-workspace-cell";
+import { storyLead } from "../lib/story-workspace";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
@@ -515,17 +517,15 @@ export function WorkspaceTerminalPanels({
     () => new Map(tiles.map((w) => [w.id, w.storyId?.trim() || w.storyTitle?.trim() || w.id])),
     [tiles],
   );
-  const renderRail = useCallback(
-    (id: string) => {
+  const railTab = useCallback(
+    (id: string): TileTab => {
       const name = railNames.get(id);
-      return (
-        <TileRailFace
-          tab={name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name }}
-        />
-      );
+      return name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name };
     },
     [railNames],
   );
+  const renderRail = useCallback((id: string) => <TileRailFace tab={railTab(id)} />, [railTab]);
+  const renderRailName = useCallback((id: string) => railNameOf(railTab(id)), [railTab]);
 
   // PT-13: the whole grid stays a drop target for the empty-area / center
   // fallback; SW-EW-17 adds per-tile edge zones inside each frame.
@@ -564,6 +564,7 @@ export function WorkspaceTerminalPanels({
             renderLeaf={renderLeaf}
             arrangement={floor?.drawn}
             renderRail={renderRail}
+            renderRailName={renderRailName}
             onUnfold={floor?.unfold}
           />
         </div>
@@ -2031,7 +2032,8 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
 });
 
 /** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
- *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
+ *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. A story
+ *  workspace with no lead and no terminal shows the no-lead agent cell instead. */
 export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   teamKey,
   workspaceId,
@@ -2045,7 +2047,15 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
+  const storyId = ws?.kind === "story" ? ws.storyId : undefined;
+  // An unread session list is not "no lead": the cell waits for it rather than flash.
+  const noLead = useInboxSessionsStore(
+    (s) => !!storyId && s.sessions !== null && storyLead(storyId, s.sessions) === null,
+  );
+  const noTabs = useWorkspaceTabs(teamKey, workspaceId).tabs.length === 0;
   if (!ws) return null;
+  // A story with no lead and no terminal keeps the CLI empty state's actions in its cell.
+  if (noLead && noTabs) return <NoLeadAgentCell teamKey={teamKey} />;
   return (
     <WorkspaceTerminalBody
       workspace={ws}
@@ -2141,6 +2151,15 @@ export const TerminalTabBody = memo(function TerminalTabBody({
     </div>
   );
 });
+
+/** A workspace's terminal tabs, its active tab and the CLI area's tab actions for its tile, for a
+ *  bar drawn outside the team view: a workspace leaf's bar in the tile host. */
+export function useWorkspaceTileTabs(teamKey: string, workspaceId: string) {
+  const { tabs, activeTabId } = useWorkspaceTabs(teamKey, workspaceId);
+  const focusTile = useFocusTile(teamKey, workspaceId);
+  const actions = useTileTabActions(teamKey, workspaceId, focusTile);
+  return { tabs, activeTabId, actions };
+}
 
 // ---------------------------------------------------------------------------
 // useTileTabActions — tab bundle scoped to ONE tile's workspace

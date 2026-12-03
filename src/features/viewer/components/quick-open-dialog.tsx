@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: MIT
 import { selectedIndexById } from "@/shared/lib/picker-selection";
-import { useState, useEffect, useRef, useCallback, useId, type ComponentType } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  useId,
+  type ComponentType,
+} from "react";
 import { Search } from "lucide-react";
 import { StatusMark } from "@/shared/components/status-mark";
 import { fuzzyScore } from "@/shared/lib/fuzzy-match";
 import { stripViewerExtension } from "@/shared/lib/viewer-file-type";
+import { carryFocusOwner } from "@/shared/lib/focus-owner";
+import { ScopedPortal } from "@/shared/lib/warm-scopes";
 
 /**
  * A generic pickable row for {@link QuickOpenDialog}. The dialog reads exactly
@@ -211,126 +221,144 @@ export function QuickOpenDialog({
     [visible, selectedIndex, moveSelection, onSelect, onClose],
   );
 
+  // The dialog is drawn from the body; an anchor where it opened gives it that tile and pane.
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (open) carryFocusOwner(anchorRef.current, rootRef.current);
+  }, [open]);
+
   if (!open) return null;
 
+  // Drawn from the body: a tile body is its own stacking context, so a dialog inside one would
+  // sit under the tiles beside it.
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh]" onClick={onClose}>
-      {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/50" />
-
-      {/* Dialog */}
-      <div
-        className="relative z-50 w-[500px] max-h-[60vh] bg-popover border rounded-lg shadow-xl flex flex-col overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
-      >
-        {/* Search input */}
-        <div className="flex items-center gap-2 px-3 py-2 border-b">
-          <Search size={14} className="text-muted-foreground flex-shrink-0" />
-          <input
-            ref={inputRef}
-            role="combobox"
-            aria-label={placeholder}
-            aria-expanded={open}
-            aria-autocomplete="list"
-            aria-controls={listId}
-            aria-activedescendant={
-              visible[selectedIndex] ? `${listId}-${selectedIndex}` : undefined
-            }
-            type="text"
-            className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
-            placeholder={placeholder}
-            value={query}
-            onChange={(e) => changeQuery(e.target.value)}
-          />
-        </div>
-
-        {error && (
-          <div role="alert" className="px-3 py-2 text-sm text-destructive">
-            {error}
-          </div>
-        )}
-
-        {/* Results list */}
+    <>
+      <span ref={anchorRef} hidden />
+      <ScopedPortal container={document.body}>
         <div
-          ref={listRef}
-          id={listId}
-          role="listbox"
-          aria-label="Results"
-          className="overflow-y-auto flex-1"
+          ref={rootRef}
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[15vh]"
+          onClick={onClose}
         >
-          {filtered.length === 0 ? (
-            <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-              {loading ? loadingLabel : emptyLabel}
+          {/* Backdrop */}
+          <div className="fixed inset-0 bg-black/50" />
+
+          {/* Dialog */}
+          <div
+            className="relative z-50 w-[500px] max-h-[60vh] bg-popover border rounded-lg shadow-xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={handleKeyDown}
+          >
+            {/* Search input */}
+            <div className="flex items-center gap-2 px-3 py-2 border-b">
+              <Search size={14} className="text-muted-foreground flex-shrink-0" />
+              <input
+                ref={inputRef}
+                role="combobox"
+                aria-label={placeholder}
+                aria-expanded={open}
+                aria-autocomplete="list"
+                aria-controls={listId}
+                aria-activedescendant={
+                  visible[selectedIndex] ? `${listId}-${selectedIndex}` : undefined
+                }
+                type="text"
+                className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground outline-none"
+                placeholder={placeholder}
+                value={query}
+                onChange={(e) => changeQuery(e.target.value)}
+              />
             </div>
-          ) : (
-            visible.map((item, i) => {
-              const selected = i === selectedIndex;
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  id={`${listId}-${i}`}
-                  role="option"
-                  aria-selected={selected}
-                  className={`w-full text-left px-3 py-2 flex items-center gap-2 transition-colors ${
-                    selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"
-                  }`}
-                  onClick={() => {
-                    onSelect(item.id);
-                    onClose();
-                  }}
-                  onMouseMove={() => setSelectedId(item.id)}
-                >
-                  {iconGutter &&
-                    (Icon ? (
-                      <Icon
-                        size={14}
-                        className={`flex-shrink-0 ${selected ? "text-accent-foreground" : "text-muted-foreground"}`}
-                      />
-                    ) : (
-                      <span aria-hidden className="w-3.5 flex-shrink-0" />
-                    ))}
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-sm font-medium truncate">
-                      {stripExtension ? stripViewerExtension(item.label) : item.label}
-                    </span>
-                    <span
-                      className={`text-xs truncate ${selected ? "text-accent-foreground" : "text-muted-foreground"}`}
-                    >
-                      {item.sublabel}
-                    </span>
-                  </span>
-                  {item.waiting && (
-                    <StatusMark
-                      data-testid="palette-row-waiting"
-                      mark="question"
-                      size="sm"
-                      className="flex-shrink-0"
-                    />
-                  )}
-                  {item.chord && (
-                    <kbd
-                      className={`flex-shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] ${
-                        selected
-                          ? "border-accent-foreground/35 bg-accent-foreground/12 text-accent-foreground"
-                          : "border-border bg-muted/60 text-muted-foreground"
+
+            {error && (
+              <div role="alert" className="px-3 py-2 text-sm text-destructive">
+                {error}
+              </div>
+            )}
+
+            {/* Results list */}
+            <div
+              ref={listRef}
+              id={listId}
+              role="listbox"
+              aria-label="Results"
+              className="overflow-y-auto flex-1"
+            >
+              {filtered.length === 0 ? (
+                <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+                  {loading ? loadingLabel : emptyLabel}
+                </div>
+              ) : (
+                visible.map((item, i) => {
+                  const selected = i === selectedIndex;
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      id={`${listId}-${i}`}
+                      role="option"
+                      aria-selected={selected}
+                      className={`w-full text-left px-3 py-2 flex items-center gap-2 transition-colors ${
+                        selected ? "bg-accent text-accent-foreground" : "hover:bg-muted/50"
                       }`}
+                      onClick={() => {
+                        onSelect(item.id);
+                        onClose();
+                      }}
+                      onMouseMove={() => setSelectedId(item.id)}
                     >
-                      {item.chord}
-                    </kbd>
-                  )}
-                </button>
-              );
-            })
-          )}
-          {filtered.length > MAX_VISIBLE && (
-            <div className="px-3 py-1.5 text-xs text-muted-foreground text-center border-t">
-              {filtered.length - MAX_VISIBLE} more results...
+                      {iconGutter &&
+                        (Icon ? (
+                          <Icon
+                            size={14}
+                            className={`flex-shrink-0 ${selected ? "text-accent-foreground" : "text-muted-foreground"}`}
+                          />
+                        ) : (
+                          <span aria-hidden className="w-3.5 flex-shrink-0" />
+                        ))}
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="text-sm font-medium truncate">
+                          {stripExtension ? stripViewerExtension(item.label) : item.label}
+                        </span>
+                        <span
+                          className={`text-xs truncate ${selected ? "text-accent-foreground" : "text-muted-foreground"}`}
+                        >
+                          {item.sublabel}
+                        </span>
+                      </span>
+                      {item.waiting && (
+                        <StatusMark
+                          data-testid="palette-row-waiting"
+                          mark="question"
+                          size="sm"
+                          className="flex-shrink-0"
+                        />
+                      )}
+                      {item.chord && (
+                        <kbd
+                          className={`flex-shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] ${
+                            selected
+                              ? "border-accent-foreground/35 bg-accent-foreground/12 text-accent-foreground"
+                              : "border-border bg-muted/60 text-muted-foreground"
+                          }`}
+                        >
+                          {item.chord}
+                        </kbd>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+              {filtered.length > MAX_VISIBLE && (
+                <div className="px-3 py-1.5 text-xs text-muted-foreground text-center border-t">
+                  {filtered.length - MAX_VISIBLE} more results...
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
-      </div>
-    </div>
+      </ScopedPortal>
+    </>
   );
 }

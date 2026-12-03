@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect, vi } from "vitest";
 import { buildPrimeLine, newHandshakeToken, primeAgentChat } from "@/shared/lib/agent-chat-prime";
+import type { InjectDeps } from "@/shared/lib/agent-session-injection";
 
 describe("newHandshakeToken (AC-3b)", () => {
   it("returns a non-empty, collision-resistant token each call", () => {
@@ -32,7 +33,7 @@ describe("primeAgentChat (AC-0)", () => {
       async (
         _sessionId: string,
         _line: string,
-        _deps?: undefined,
+        _deps?: InjectDeps,
         _opts?: { gate?: "shell" | "none" | "auto" },
       ) => ({ ok: true }) as const,
     );

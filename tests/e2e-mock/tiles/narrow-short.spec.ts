@@ -70,7 +70,7 @@ test("past the floor the smallest tile folds to a rail, stays mounted and unfold
   await expect(page.getByTestId("harness-nav")).toHaveCount(0);
   const rail = page.locator('[data-tile-rail="ws-a"]');
   await expect(rail).toBeVisible();
-  await expect(rail).toContainText("ws-a.md");
+  await expect(rail).toHaveAccessibleName("Unfold docs/plans/ws-a.md");
   await expect(host.body("ws-a")).toBeHidden();
 
   // The app lays the host over the page in a layer that takes no input; the rail opts back in,

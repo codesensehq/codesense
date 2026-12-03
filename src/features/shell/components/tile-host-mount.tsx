@@ -39,7 +39,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -64,12 +63,12 @@ import {
   useRightBarDock,
 } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
-import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
   TerminalTabBody,
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
+import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
@@ -77,6 +76,8 @@ import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/ti
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
+  CellRailFace,
+  CellRailName,
   TileFocusFrame,
   TileTabFrame,
   TileTabsContext,
@@ -99,7 +100,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
-import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { readTileKeysFlag, resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
@@ -107,9 +108,12 @@ import { useViewProblem } from "@/features/viewer/lib/view-problem";
 import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
 import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
+import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { startBodyMovable } from "@/shared/windows/body-movable";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
+import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -308,6 +312,12 @@ const WORKSPACE_KIND: BodyKind = {
   skeleton: terminalSkeleton,
 };
 
+/** A workspace leaf's tab bar: a tab per terminal of the workspace. */
+function WorkspaceLeafTabBar({ workspaceId }: { workspaceId: string }) {
+  const { teamKey } = useContext(LeavesContext);
+  return teamKey ? <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} /> : null;
+}
+
 /** The workspace leaves of the window, and whether the host draws them. */
 interface Leaves {
   teamKey: string | null;
@@ -329,9 +339,10 @@ function bodyKindOf(key: string, leaves: Leaves) {
 /** A terminal's skeleton for a bare id, which may be a workspace or a tab: both are terminals. */
 const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
-/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
- *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf hosted here has its
+ *  terminals' bar, and one the team view draws has no frame. A diff's frame holds its story's
+ *  worktrees, for its body and its bar's picker. A pin's overlay has no tab bar: its key is not in
+ *  the tree. */
 function TabFrame({
   tileKey,
   overlay,
@@ -343,8 +354,15 @@ function TabFrame({
 }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
-  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
-  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
+  // A workspace tile's frame draws the focus edge and its terminals' tab bar.
+  if (kind === WORKSPACE_KIND)
+    return (
+      <TileSizeProvider tileKey={tileKey}>
+        <TileFocusFrame tileKey={tileKey} bar={<WorkspaceLeafTabBar workspaceId={tileKey} />}>
+          {children}
+        </TileFocusFrame>
+      </TileSizeProvider>
+    );
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
@@ -362,10 +380,7 @@ function TabFrame({
  *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
  *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
  *  the stored nav state. */
-function useTeamWidthFloor(
-  teamKey: string | null,
-  describe: (key: string) => Parameters<typeof TileRailFace>[0]["tab"],
-): TileWidthFloor | undefined {
+function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
   const personCollapsed = useViewerStore(
     (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
@@ -381,10 +396,6 @@ function useTeamWidthFloor(
     navGives,
   );
   const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
-  const describeRef = useRef(describe);
-  useEffect(() => {
-    describeRef.current = describe;
-  }, [describe]);
   useEffect(() => {
     if (!teamKey) return;
     return () => {
@@ -421,7 +432,9 @@ function useTeamWidthFloor(
               };
             },
             onNavFold,
-            renderRail: (key) => <TileRailFace tab={describeRef.current(key)} />,
+            // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
+            renderRail: (key) => <CellRailFace cell={key} />,
+            renderRailName: (key) => <CellRailName cell={key} />,
             onArrangement: (drawn, unfold) => {
               publishTileArrangement(teamKey, { drawn, unfold });
               const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
@@ -512,6 +525,8 @@ function ActiveTeamHost({
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);
   const tileHostRef = useTileHostRef();
+  // The owner's reports for the tiles another window's claim waits on.
+  useEffect(() => startBodyMovable(), []);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
   const docked = useBarDocked();
@@ -541,7 +556,7 @@ function ActiveTeamHost({
     },
     [landmarkRef],
   );
-  const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
+  const widthFloor = useTeamWidthFloor(teamKey);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],
@@ -560,12 +575,13 @@ function ActiveTeamHost({
   );
   // A drag over one team's tiles ends when another team shows.
   useEffect(() => cancelTileDrag, [teamKey]);
-  const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
+  // A divider's release is one layout step: saved once, recorded once for undo. Its
+  // double-click's even-out and its key steps are saved too, with no undo step recorded here.
   const onSizesCommit = useCallback(
-    (path: number[], sizes: number[]) => {
-      if (teamKey) setNodeSizes(teamKey, path, sizes);
+    (path: number[], sizes: number[], cause: SizesCommitCause) => {
+      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: cause === "release" });
     },
-    [teamKey, setNodeSizes],
+    [teamKey],
   );
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
@@ -601,6 +617,7 @@ function ActiveTeamHost({
                 bodyLayer={bodyLayer}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}
+                windowShown={WINDOW_SHOWN}
                 handleRef={tileHostRef}
                 renderSurface={renderShowingElsewhere}
               />

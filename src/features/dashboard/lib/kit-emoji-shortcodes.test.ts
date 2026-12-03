@@ -295,6 +295,33 @@ describe("kit.chat.emojiShortcodes", () => {
     expect(s.list.isOpen()).toBe(true);
   });
 
+  it("tries a failed read again at the same colon once a send cleared the box", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("HTTP 500")).mockResolvedValue(RAW);
+    const s = setup({ load });
+    await type(s.box, ":");
+    await type(s.box, ":p");
+    expect(load).toHaveBeenCalledTimes(1);
+    // A send clears the box with no input event; the next message starts at index 0 too.
+    s.box.value = "";
+    await type(s.box, ":");
+    expect(load).toHaveBeenCalledTimes(2);
+    await type(s.box, ":party");
+    expect(s.list.isOpen()).toBe(true);
+  });
+
+  it("lets Enter reach the page with the text as typed while the data is on its way", async () => {
+    let resolve!: (raw: unknown) => void;
+    const load = vi.fn(() => new Promise((r) => (resolve = r)));
+    const s = setup({ load });
+    await type(s.box, ":");
+    await type(s.box, ":party");
+    key(s.box, "Enter");
+    expect(s.page).toHaveBeenCalledTimes(1);
+    expect(s.box.value).toBe(":party");
+    resolve(RAW);
+    await settle();
+  });
+
   it("draws nothing when destroyed while the data is on its way", async () => {
     let resolve!: (raw: unknown) => void;
     const load = vi.fn(() => new Promise((r) => (resolve = r)));
@@ -345,11 +372,21 @@ describe("kit.chat.emojiShortcodes", () => {
 
   it("stays closed while text is selected", async () => {
     const s = setup();
-    s.box.value = "a :party";
-    s.box.setSelectionRange(2, 8);
+    // The selection starts at the end of a shortcode, so only the selection keeps the list closed.
+    s.box.value = "a :party x";
+    s.box.setSelectionRange(8, 10);
     s.box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     await settle();
     expect(s.list.isOpen()).toBe(false);
+  });
+
+  it("does not read the data while the selection starts after a bare colon", async () => {
+    const s = setup();
+    s.box.value = "a :x";
+    s.box.setSelectionRange(3, 4);
+    s.box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await settle();
+    expect(s.load).not.toHaveBeenCalled();
   });
 
   it("goes in the textarea's parent when host is null", () => {

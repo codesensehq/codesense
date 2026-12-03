@@ -480,7 +480,9 @@ async fn replay_handshake(
 fn main() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|arg| arg == "hook") {
-        hook(args.next().as_deref().and_then(std::ffi::OsStr::to_str));
+        let verb = args.next();
+        let rest: Vec<String> = args.filter_map(|arg| arg.into_string().ok()).collect();
+        hook(verb.as_deref().and_then(std::ffi::OsStr::to_str), &rest);
         return;
     }
     codesense_host_proto::nofile::raise(10_240);
@@ -491,11 +493,13 @@ fn main() {
         .block_on(run());
 }
 
-/// `codesense-bridge hook <verb>`: one of Claude's hooks, reading the hook's JSON on stdin,
-/// before any socket or runtime. A hook never fails: whatever happens it exits 0.
-fn hook(verb: Option<&str>) {
+/// `codesense-bridge hook <verb> [--tab-token <token>]`: one of Claude's hooks, reading the
+/// hook's JSON on stdin, before any socket or runtime. A hook never fails: whatever happens it
+/// exits 0.
+fn hook(verb: Option<&str>, rest: &[String]) {
     use codesense_host_proto::hook;
     use std::io::{Read, Write};
+    let env = || hook::HookEnv::from_process().with_args(rest);
     let input = || {
         let mut input = Vec::new();
         let _ = std::io::stdin().read_to_end(&mut input);
@@ -503,7 +507,7 @@ fn hook(verb: Option<&str>) {
     };
     match verb {
         Some("notify") => {
-            hook::notify(&input(), &hook::HookEnv::from_process());
+            hook::notify(&input(), &env());
         }
         Some("secret-guard") => {
             if let Some(deny) = hook::secret_guard(&input()) {
@@ -513,7 +517,7 @@ fn hook(verb: Option<&str>) {
             }
         }
         Some("reply-check") => {
-            if let Some(block) = hook::reply_check(&input(), &hook::HookEnv::from_process()) {
+            if let Some(block) = hook::reply_check(&input(), &env()) {
                 let mut stdout = std::io::stdout().lock();
                 let _ = stdout.write_all(block.to_json().as_bytes());
                 let _ = stdout.flush();

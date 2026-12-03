@@ -44,6 +44,7 @@ import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { useShortcutText } from "../hooks/use-shortcut-text";
+import { GroupFileFailedRow, useFailedGroupFile } from "./group-file-failed";
 import {
   closeAndKeepRow,
   deleteGroup,
@@ -178,8 +179,18 @@ function useLeaveGroupOnFocus(teamKey: string) {
   );
 }
 
-function GroupRow({ group, n }: { group: WorkspaceGroup; n: number | null }) {
+function GroupRow({
+  teamKey,
+  group,
+  n,
+}: {
+  teamKey: string;
+  group: WorkspaceGroup;
+  n: number | null;
+}) {
   const key = useGroupKeyText(n);
+  const failed = useFailedGroupFile(teamKey, group.id);
+  if (failed) return <GroupFileFailedRow name={group.name} file={failed} />;
   return (
     <DropdownMenuRadioItem value={group.id} data-group-row={group.id}>
       <span className="truncate">{group.name}</span>
@@ -357,7 +368,12 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
               onValueChange={(id) => void switchToGroup(teamKey, id)}
             >
               {groups.map((group, i) => (
-                <GroupRow key={group.id} group={group} n={i < GROUP_KEY_COUNT ? i + 1 : null} />
+                <GroupRow
+                  key={group.id}
+                  teamKey={teamKey}
+                  group={group}
+                  n={i < GROUP_KEY_COUNT ? i + 1 : null}
+                />
               ))}
             </DropdownMenuRadioGroup>
           </>

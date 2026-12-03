@@ -128,6 +128,6 @@ describe("a zoomed mosaic offers no resizing", () => {
     pointer("pointermove", r.x + r.width / 2, r.y + r.height / 2);
     expect(forcedCursor()).toMatch(/resize/);
     dragSeparator(divider, 0, 80);
-    expect(onSizesCommit).toHaveBeenCalledWith([], expect.any(Array));
+    expect(onSizesCommit).toHaveBeenCalledWith([], expect.any(Array), "release");
   });
 });

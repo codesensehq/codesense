@@ -45,8 +45,10 @@ export function tileHandOffSide(): HandOffSide<void> {
       const frames = new Set(tileFrames(key.id));
       return (f) => f.element !== undefined && frames.has(f.element);
     },
-    letGo(key) {
-      // An edit or an attach begun during the flush keeps the body here.
+    letGo(key, _recorded, origin) {
+      // A body the person switched to during the flush, or an edit or an attach begun during
+      // it, keeps the body here.
+      if (origin === "claim" && tileBodyVisible(key.id)) return "visible";
       if (tileBusy(key.id)) return "dirty";
       releaseTileBody(key.id);
       return true;

@@ -23,7 +23,7 @@ import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
-import { TileTabBar, type TileTab } from "./tile-tab-bar";
+import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
 export interface TileTabsView {
   /** Each cell's tabs, the same map the host is given as `cellTabs`. */
@@ -58,6 +58,24 @@ export interface TileTabsView {
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
 
+/** A folded cell's rail: its front tab, and how many tabs it holds. */
+function railOfCell(view: TileTabsView, cell: string) {
+  const { keys, active } = tabsOf(view.cells, cell);
+  return { tab: view.describe(active), count: keys.length };
+}
+
+/** A folded cell's rail face, read from the window's tabs, so it follows them while folded. */
+export function CellRailFace({ cell }: { cell: string }) {
+  const view = useContext(TileTabsContext);
+  return view ? <TileRailFace {...railOfCell(view, cell)} /> : null;
+}
+
+/** A folded cell's name, from the same tabs: its rail's tooltip and accessible name. */
+export function CellRailName({ cell }: { cell: string }) {
+  const view = useContext(TileTabsContext);
+  return view ? <>{railNameOf(railOfCell(view, cell).tab)}</> : null;
+}
+
 /** The cell whose tabs hold `key`: the cell listing it, else the key's own one-tab cell. */
 function cellOf(cells: CellTabsMap, key: string): string {
   for (const [cell, tabs] of cells) if (tabs.keys.includes(key)) return cell;
@@ -68,9 +86,17 @@ const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
 const tabIdOf = (frame: string, key: string) =>
   `tile-tab:${encodeURIComponent(frame)}:${encodeURIComponent(key)}`;
 
-/** A workspace tile in the frame that draws its focus edge while it is the focused tile: the
- *  edge only (a workspace tile has no tab bar). */
-export function TileFocusFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+/** A workspace tile in the frame that draws its focus edge while it is the focused tile, with
+ *  its own tab bar (`bar`, its terminals' tabs) above the body. */
+export function TileFocusFrame({
+  tileKey,
+  bar,
+  children,
+}: {
+  tileKey: string;
+  bar?: ReactNode;
+  children: ReactNode;
+}) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
   const cell = cellOf(view.cells, tileKey);
@@ -78,9 +104,11 @@ export function TileFocusFrame({ tileKey, children }: { tileKey: string; childre
     <div
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
-      className="cs-tile-frame h-full w-full"
+      className="cs-tile-frame flex h-full w-full flex-col"
     >
-      {children}
+      {bar}
+      {/* The body keeps its place whether or not the bar draws, so it never remounts. */}
+      <div className="relative min-h-0 flex-1">{children}</div>
     </div>
   );
 }

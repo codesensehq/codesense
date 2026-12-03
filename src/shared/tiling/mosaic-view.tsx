@@ -5,15 +5,23 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   type ReactNode,
 } from "react";
 
+import { InfoTip } from "@/components/ui/tooltip";
+
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { stabilizeTree, type StableNode, type StableTree } from "./stabilize-tree";
-import { TileGroup, type TileLike } from "./tile-group";
+import {
+  TileGroup,
+  type SizesCommitCause,
+  type TileDividerOptions,
+  type TileLike,
+} from "./tile-group";
 import { TILE_RAIL_PX } from "./size-class";
 import { arrangementPathKey, NO_ARRANGEMENT, type TileArrangement } from "./width-solver";
 
@@ -39,7 +47,7 @@ export interface MosaicViewProps {
    *  function redraws every leaf. */
   renderLeaf: (id: string) => ReactNode;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
-  onSizesCommit: (path: number[], sizes: number[]) => void;
+  onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
   /** The index trail to a zoomed leaf, which then fills the whole region. */
   zoomPath?: number[] | null;
   /** A pixel floor per split axis (a row's cells keep a width, a column's a
@@ -53,26 +61,33 @@ export interface MosaicViewProps {
    *  only; a divider release still commits the stored shares, with only the dragged pair
    *  changed. With one set, each leaf sits in a wrapper a rail can hide. */
   arrangement?: TileArrangement;
-  /** What a folded tile's rail shows: its tab's icon and name. */
+  /** What a folded tile's rail shows: its tab's icon, and its count. */
   renderRail?: (id: string) => ReactNode;
+  /** A folded tile's name: the rail's tooltip, and its accessible name as "Unfold <name>". */
+  renderRailName?: (id: string) => ReactNode;
   /** Each rail holds its place only, empty and out of the accessibility tree: a view drawn
    *  under this one draws the rail a person sees and clicks. */
   railSpacer?: boolean;
   /** A rail was clicked or dragged back out. */
   onUnfold?: (id: string) => void;
+  /** The tiles' divider at every split, in place of today's handle: set by the tile host only.
+   *  Keep it stable: a new object redraws every split. */
+  tileDivider?: TileDividerOptions;
 }
 
 interface MosaicContextValue {
   renderLeaf: (id: string) => ReactNode;
   minSizePx?: Record<Axis, number>;
   resizeIdentity?: string;
-  commit: (split: StableNode, sizes: number[]) => void;
+  tileDivider?: TileDividerOptions;
+  commit: (split: StableNode, sizes: number[], cause: SizesCommitCause) => void;
   renderProbe?: MosaicRenderProbe;
   /** Set when an arrangement is drawn: the rails, and each split's drawn sizes by stable key. */
   folding?: {
     rails: ReadonlySet<string>;
     drawn: ReadonlyMap<string, readonly number[]>;
     renderRail?: (id: string) => ReactNode;
+    renderRailName?: (id: string) => ReactNode;
     railSpacer: boolean;
     unfold: (id: string) => void;
   };
@@ -93,8 +108,10 @@ export function MosaicView({
   renderProbe,
   arrangement,
   renderRail,
+  renderRailName,
   railSpacer = false,
   onUnfold,
+  tileDivider,
 }: MosaicViewProps) {
   const committedRef = useRef<StableTree | null>(null);
   const tree = useMemo(() => stabilizeTree(committedRef.current, node), [node]);
@@ -107,10 +124,10 @@ export function MosaicView({
   useLayoutEffect(() => {
     onSizesCommitRef.current = onSizesCommit;
   }, [onSizesCommit]);
-  const commit = useCallback((split: StableNode, sizes: number[]) => {
+  const commit = useCallback((split: StableNode, sizes: number[], cause: SizesCommitCause) => {
     const root = committedRef.current?.root;
     const path = root ? pathTo(root, split) : null;
-    if (path) onSizesCommitRef.current(path, sizes);
+    if (path) onSizesCommitRef.current(path, sizes, cause);
   }, []);
 
   const onUnfoldRef = useRef(onUnfold);
@@ -125,8 +142,9 @@ export function MosaicView({
   );
   const rails = arrangement?.rails;
   const folding = useMemo(
-    () => (folds && rails ? { rails, drawn, renderRail, railSpacer, unfold } : undefined),
-    [folds, rails, drawn, renderRail, railSpacer, unfold],
+    () =>
+      folds && rails ? { rails, drawn, renderRail, renderRailName, railSpacer, unfold } : undefined,
+    [folds, rails, drawn, renderRail, renderRailName, railSpacer, unfold],
   );
 
   const minRow = minSizePx?.row;
@@ -139,11 +157,12 @@ export function MosaicView({
           ? undefined
           : { row: minRow, column: minColumn },
       resizeIdentity,
+      tileDivider,
       commit,
       renderProbe,
       folding,
     }),
-    [renderLeaf, minRow, minColumn, resizeIdentity, commit, renderProbe, folding],
+    [renderLeaf, minRow, minColumn, resizeIdentity, tileDivider, commit, renderProbe, folding],
   );
 
   const trailKeys = zoomTrail(tree.root, zoomPath);
@@ -240,17 +259,36 @@ function MosaicLeafView({ id }: { id: string }) {
       {folded && folding.railSpacer && (
         <div data-tile-rail-spacer={id} aria-hidden="true" className="h-full w-full" />
       )}
-      {folded && !folding.railSpacer && (
-        // Clickable even in a host laid over the page that takes no input of its own.
+      {folded && !folding.railSpacer && <MosaicRail id={id} />}
+    </>
+  );
+}
+
+/** A folded tile's rail: what the caller draws, its name the tooltip, never text turned sideways.
+ *  The name is a node the caller draws, so it follows the tile's tabs as the face does. */
+function MosaicRail({ id }: { id: string }) {
+  const { folding } = useMosaic();
+  const labelId = useId();
+  const name = folding?.renderRailName?.(id);
+  return (
+    <>
+      <InfoTip label={name} side="left">
+        {/* Clickable even in a host laid over the page that takes no input of its own. */}
         <button
           type="button"
           data-tile-rail={id}
-          aria-label="Unfold this tile"
-          onClick={() => folding.unfold(id)}
-          className="pointer-events-auto flex h-full w-full flex-col items-center gap-2 overflow-hidden border-x bg-muted/40 py-2 text-xs text-muted-foreground hover:bg-muted [writing-mode:vertical-rl]"
+          aria-label={name ? undefined : "Unfold this tile"}
+          aria-labelledby={name ? labelId : undefined}
+          onClick={() => folding?.unfold(id)}
+          className="pointer-events-auto flex h-full w-full flex-col items-center gap-2 overflow-hidden border-x bg-muted/40 py-2 text-xs text-muted-foreground hover:bg-muted"
         >
-          {folding.renderRail?.(id)}
+          {folding?.renderRail?.(id)}
         </button>
+      </InfoTip>
+      {name && (
+        <span id={labelId} hidden>
+          Unfold {name}
+        </span>
       )}
     </>
   );
@@ -272,7 +310,7 @@ interface FrameTile extends TileLike {
 }
 
 function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
-  const { minSizePx, resizeIdentity, commit, renderProbe, folding } = useMosaic();
+  const { minSizePx, resizeIdentity, tileDivider, commit, renderProbe, folding } = useMosaic();
   const trail = useContext(ZoomTrailContext);
   renderProbe?.(stable.key, "render");
   useEffect(() => {
@@ -309,7 +347,7 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
       resizeIdentity={resizeIdentity}
       direction={node.axis}
       sizes={node.sizes}
-      onSizesCommit={(sizes) => commit(stable, sizes)}
+      onSizesCommit={(sizes, cause) => commit(stable, sizes, cause)}
       zoomedKey={zoomedChildKey}
       disabled={hidden}
       minSizePx={minSizePx?.[node.axis]}
@@ -317,6 +355,7 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
       railKeys={node.axis === "row" ? railKeys : undefined}
       railPx={TILE_RAIL_PX}
       onUnfold={unfoldTile}
+      tileDivider={tileDivider}
       renderTile={(tile) => (
         <MosaicNodeView
           stable={tile.stable}

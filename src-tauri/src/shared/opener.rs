@@ -32,6 +32,9 @@ pub(crate) enum Open<'a> {
     Folder(&'a Path),
     /// A file, in the user's text editor. Never with the file's own handler, which could run it.
     Text(&'a Path),
+    /// A file, selected in the file manager (its folder, where the manager can't select). Never
+    /// opened.
+    Reveal(&'a Path),
 }
 
 /// One program to start, as argv (never a shell string).
@@ -145,7 +148,7 @@ impl HostFacts {
             _ => Err(TextDefaultMissing::NotQueried),
         };
         Self {
-            is_wsl: linux && matches!(req, Open::Folder(_)) && host_is_wsl(read),
+            is_wsl: linux && matches!(req, Open::Folder(_) | Open::Reveal(_)) && host_is_wsl(read),
             xdg_data_home: data_home(env("XDG_DATA_HOME").as_deref(), home),
             xdg_data_dirs: data_dirs(env("XDG_DATA_DIRS").as_deref()),
             text_default,
@@ -406,6 +409,22 @@ pub(crate) fn plans(
                     })
                     .collect(),
             })
+        }
+        Open::Reveal(file) => {
+            if !file.is_absolute() {
+                return Err(OpenError::NotAbsolute(file.into()));
+            }
+            if !fs.exists(file) || fs.is_dir(file) {
+                return Err(OpenError::NotAFile(file.into()));
+            }
+            match (os, file.parent()) {
+                ("macos", _) => Ok(vec![Launch::new(
+                    "/usr/bin/open",
+                    [OsStr::new("-R"), file.as_os_str()],
+                )]),
+                (_, Some(dir)) => plans(os, Open::Folder(dir), facts, fs),
+                (_, None) => Err(OpenError::NotAFile(file.into())),
+            }
         }
         Open::Text(file) => {
             if !file.is_absolute() {
