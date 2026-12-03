@@ -6,7 +6,9 @@ import { splitStoryHandle } from "@/features/dashboard/components/dashboard-laun
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { logger } from "@/shared/lib/logger";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { restoreJoinedTabs } from "@/features/viewer/lib/named-workspace-tabs";
 import { showAgent } from "@/features/viewer/lib/show-agent";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import { resolveOpenWorkspaceMachine, type AgentSessionRow } from "@/tauri/commands";
 import { OPEN_WORKSPACE_REVEAL_EVENT, type OpenWorkspaceRevealPayload } from "@/tauri/events";
 
@@ -57,6 +59,14 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
       restoreSoftClosed: true,
       spawn: false,
     });
+    // A saved workspace an MCP open reopened gets back the tabs joined to it when it closed.
+    if (payload.workspaceKind === "named") {
+      restoreJoinedTabs(
+        payload.teamKey,
+        payload.workspaceId,
+        namedWorkspaceById(payload.workspaceId)?.tabs,
+      );
+    }
     if (payload.workspaceKind === "context") {
       useViewerStore.setState((s) => ({
         workspaces: {

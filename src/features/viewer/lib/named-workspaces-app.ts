@@ -272,12 +272,14 @@ export async function nameNamedWorkspace(
 }
 
 /** Opens an unsaved copy of workspace `id` beside it ("‹name› copy") and focuses it. Its
- *  agents are listed in the copy and start when it is saved and reopened. */
+ *  agents are listed in the copy and start when it is saved and reopened; its joined tabs come
+ *  along, save one another tile already shows, which stays put. */
 export async function duplicateNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
   if (!(await tilesEnabled())) return;
   const copy = duplicateNamedWorkspace(id);
   const row = namedWorkspaceById(copy);
   showInViewer(teamKey, copy, row?.cwd ?? teamFolder(teamKey), true);
+  restoreJoinedTabs(teamKey, copy, row?.tabs);
 }
 
 /** Deletes named workspace `id`: an open one closes first, and its agents keep running. */

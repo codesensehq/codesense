@@ -52,10 +52,13 @@ async function boot(page: Page) {
         get: () => inner,
         set: (v: Internals) => {
           const orig = v.invoke.bind(v);
-          v.invoke = (cmd, args) =>
-            cmd === "list_session_inbox" || cmd === "list_thread_inbox"
+          v.invoke = (cmd, args) => {
+            // No role read: the chat falls back to the thread read answered here.
+            if (cmd === "list_role_chat") return Promise.resolve(undefined);
+            return cmd === "list_session_inbox" || cmd === "list_thread_inbox"
               ? Promise.resolve(make(String(args?.handle ?? args?.session ?? "x")))
               : orig(cmd, args);
+          };
           inner = v;
         },
       });

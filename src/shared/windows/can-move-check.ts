@@ -12,7 +12,7 @@ import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { windowCanMoveCheckAck } from "@/tauri/commands";
 
-import { windowDirty } from "@/shared/tiling/window-dirty";
+import { windowDirty } from "./window-dirty";
 
 import { isItemDirty } from "./hand-off";
 import { tileBusy } from "./hand-off-tile";

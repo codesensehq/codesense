@@ -332,8 +332,9 @@ describe("an agent tile's activity row and switch redraw for their own agent onl
         </TooltipProvider>
       </Profiler>,
     );
-    // The Party badge has read the rooms: this agent's room counts 2.
-    await waitFor(() => expect(screen.getByRole("radio", { name: /^Chat/ }).textContent).toBe("2"));
+    // The switch is up, and carries no Party count: the room's count is on the workspace header.
+    const chat = await screen.findByRole("radio", { name: /^Chat/ });
+    expect(chat.querySelector("[data-party-count]")).toBeNull();
     expect(screen.getByTestId("agent-activity-row")).toBeTruthy();
     await act(async () => new Promise((r) => setTimeout(r, 10)));
     tile = 0;

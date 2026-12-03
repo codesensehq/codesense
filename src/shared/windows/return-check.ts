@@ -15,7 +15,7 @@ import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { flushGroupCommits } from "@/shared/stores/layout-store-client";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { windowDirty } from "@/shared/tiling/window-dirty";
+import { windowDirty } from "./window-dirty";
 import { windowReturnCheckAck } from "@/tauri/commands";
 
 import { FINISH_OR_DISCARD_EDIT, setWindowClosing } from "./closing";

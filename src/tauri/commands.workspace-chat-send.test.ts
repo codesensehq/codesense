@@ -33,6 +33,7 @@ describe("workspaceChatSend", () => {
       media,
       team,
       clientId: null,
+      imageToken: null,
     });
     expect(invokeMock.mock.calls[0][1]).not.toHaveProperty("attachments");
   });
@@ -48,11 +49,17 @@ describe("workspaceChatSend", () => {
       media: null,
       team: null,
       clientId: null,
+      imageToken: null,
     });
   });
 
   it("forwards the client id", async () => {
     await workspaceChatSend("story:a", "hi", { clientId: "c-1" });
     expect(invokeMock.mock.calls[0][1]).toMatchObject({ clientId: "c-1" });
+  });
+
+  it("forwards a staged image token with the team", async () => {
+    await workspaceChatSend("story:a", "", { imageToken: "tok-1", team });
+    expect(invokeMock.mock.calls[0][1]).toMatchObject({ imageToken: "tok-1", team, media: null });
   });
 });
