@@ -22,24 +22,16 @@ const story = {
 let openStoryDocForTeam: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  tiles.openFileInTiles.mockReset().mockReturnValue(false);
+  tiles.openFileInTiles.mockReset().mockReturnValue(true);
   openStoryDocForTeam = vi.fn();
   useViewerStore.setState({ openStoryDocForTeam } as never);
 });
 
 describe("an agent row's story", () => {
-  it("opens its doc in the viewer with tiles off", () => {
+  it("opens its doc in the main view, tiles on or off", () => {
     const { result } = renderHook(() => useAgentDrill(null));
     result.current.onOpenStory(story);
-    expect(tiles.openFileInTiles).toHaveBeenCalledWith("acme:core", story.storyFilePath);
+    expect(tiles.openFileInTiles).not.toHaveBeenCalled();
     expect(openStoryDocForTeam).toHaveBeenCalledWith("acme:core", story.storyFilePath);
-  });
-
-  it("opens its doc in the tiles with tiles on", () => {
-    tiles.openFileInTiles.mockReturnValue(true);
-    const { result } = renderHook(() => useAgentDrill(null));
-    result.current.onOpenStory(story);
-    expect(tiles.openFileInTiles).toHaveBeenCalledWith("acme:core", story.storyFilePath);
-    expect(openStoryDocForTeam).not.toHaveBeenCalled();
   });
 });

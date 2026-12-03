@@ -17,7 +17,6 @@ import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/view
 import { InfoTip } from "@/components/ui/tooltip";
 import { hasAnyModifier, isMac } from "@/shared/lib/shortcuts/keystroke";
 import { tabCloseTooltip, useCloseVerb } from "../lib/terminal-close";
-import { openFileInTiles } from "../lib/tile-key-actions";
 import { ScopedStatusMark } from "./session-status-mark";
 import { MiddleTruncate } from "./middle-truncate";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
@@ -173,9 +172,9 @@ export function TerminalGridCaption({
     toggleSourceDiffShownAction({ sessionId: tab.sessionId, workspaceId: ws.id, teamKey });
   const toggleEditor = () =>
     toggleWorktreeEditorOpenAction({ sessionId: tab.sessionId, workspaceId: ws.id, teamKey });
-  // With tiles on, the doc opens in the tiles.
+  // The story opens in the main view, tiles on or off.
   const openStoryDoc = () => {
-    if (!storyDoc || openFileInTiles(teamKey, storyDoc)) return;
+    if (!storyDoc) return;
     getViewerState().openStoryDocForTeam(teamKey, storyDoc);
   };
 
