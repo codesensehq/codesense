@@ -70,7 +70,7 @@ function sourceTargetOf(teamKey: string): LayoutTarget {
  * body (a tile with no key, whose body is `main`'s, has nothing to ask). A refusal (`dirty`, the
  * remote or capability reason, `moving`, `no_ack`) shows its text and is false; nothing is written.
  */
-export async function checkTile(tile: TileRef, label: string): Promise<boolean> {
+async function checkTile(tile: TileRef, label: string): Promise<boolean> {
   const key = tileItemKey(tile.id);
   if (key === null) return true;
   const refused = (await canMoveBodies([key], label)).find((result) => !result.ok);
