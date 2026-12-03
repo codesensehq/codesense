@@ -645,3 +645,131 @@ async fn a_charged_seats_record_read_names_its_latest_segments_story() {
     assert_eq!(record["story"]["id"], "DEMO-2");
     assert_eq!(record["charges"][0]["story"], "DEMO-2");
 }
+
+/// A recorded session of saved agent `agent` under `handle` (tab `tab-<handle>`), launched by
+/// tab `by`, on `story`, recorded at `at` and ended at `end`.
+fn role_session(
+    store: &UsageStore,
+    handle: &str,
+    agent: &str,
+    by: Option<&str>,
+    story: Option<&str>,
+    at: i64,
+    end: Option<i64>,
+) {
+    let mut record = SessionRecord::new(format!("tab-{handle}"));
+    record.handle = Some(handle.into());
+    record.agent = Some(agent.into());
+    record.launched_by_session = by.map(|h| format!("tab-{h}"));
+    record.story_id = story.map(str::to_owned);
+    record.recorded_at_ms = at;
+    store.write_session_record(&record).unwrap();
+    if let Some(end) = end {
+        store
+            .conn
+            .execute(
+                "INSERT INTO session_end (session_id, ended_at_ms) VALUES (?1, ?2)",
+                rusqlite::params![format!("tab-{handle}"), end],
+            )
+            .unwrap();
+    }
+}
+
+fn role_ids(store: &UsageStore, asked: &str) -> Vec<String> {
+    role_sessions(store, asked)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.session_id)
+        .collect()
+}
+
+#[test]
+fn a_role_follows_its_handoffs_back_and_forward_from_any_session() {
+    let (_dir, store) = store();
+    // Lead 1 (story A) hands off to lead 2 (story B), which hands off to lead 3, still running.
+    let (end1, end2) = (AT + 300_000, AT + 400_000);
+    role_session(&store, "lead-1", "lead@1", None, Some("A"), AT, Some(end1));
+    role_session(
+        &store,
+        "lead-2",
+        "lead@2",
+        Some("lead-1"),
+        Some("B"),
+        end1 - 10_000,
+        Some(end2),
+    );
+    role_session(&store, "lead-3", "lead@2", Some("lead-2"), None, end2, None);
+    // A dev of another saved agent the lead launched is not the role.
+    role_session(
+        &store,
+        "dev-1",
+        "dev@1",
+        Some("lead-2"),
+        Some("B"),
+        end2 - 50_000,
+        None,
+    );
+    // A second lead launched while lead 1 ran on for minutes is a sibling, not a successor.
+    role_session(
+        &store,
+        "lead-x",
+        "lead@1",
+        Some("lead-1"),
+        None,
+        AT + 1_000,
+        None,
+    );
+    let want = ["tab-lead-1", "tab-lead-2", "tab-lead-3"];
+    for asked in ["tab-lead-1", "lead-2", "tab-lead-3"] {
+        assert_eq!(role_ids(&store, asked), want, "asked {asked}");
+    }
+    let role = role_sessions(&store, "lead-3").unwrap();
+    assert_eq!(role[0].ended_at_ms, Some(end1));
+    assert_eq!(role[2].ended_at_ms, None);
+    assert_eq!(role[1].handle.as_deref(), Some("lead-2"));
+    assert_eq!(role[1].started_at_ms, end1 - 10_000);
+    assert_eq!(role_ids(&store, "lead-x"), ["tab-lead-x"]);
+}
+
+#[test]
+fn a_role_holds_its_agent_and_story_thread_and_its_newest_ten() {
+    let (_dir, store) = store();
+    // Two sessions of one agent and story with no launch link are one thread.
+    role_session(&store, "qa-1", "qa@1", None, Some("S"), AT, Some(AT + 10));
+    role_session(&store, "qa-2", "qa@1", None, Some("S"), AT + 20, None);
+    assert_eq!(role_ids(&store, "qa-2"), ["tab-qa-1", "tab-qa-2"]);
+    // A chain of twelve keeps its newest ten.
+    for i in 0..12 {
+        let by = (i > 0).then(|| format!("fm-{}", i - 1));
+        let at = AT + i * 100;
+        role_session(
+            &store,
+            &format!("fm-{i}"),
+            "foreman@1",
+            by.as_deref(),
+            None,
+            at,
+            Some(at + 100),
+        );
+    }
+    let role = role_ids(&store, "fm-0");
+    assert_eq!(role.len(), 10);
+    assert_eq!(
+        (role[0].as_str(), role[9].as_str()),
+        ("tab-fm-2", "tab-fm-11")
+    );
+}
+
+#[test]
+fn a_session_with_no_saved_agent_is_its_own_role_and_none_recorded_has_none() {
+    let (dir, store) = store();
+    let mut record = SessionRecord::new("tab-shell");
+    record.handle = Some("shell".into());
+    record.recorded_at_ms = AT;
+    store.write_session_record(&record).unwrap();
+    assert_eq!(role_ids(&store, "shell"), ["tab-shell"]);
+    assert!(role_sessions(&store, "nobody").unwrap().is_empty());
+    let empty = tempfile::tempdir().unwrap();
+    assert!(role_sessions_in(empty.path(), "shell").unwrap().is_empty());
+    assert_eq!(role_sessions_in(dir.path(), "tab-shell").unwrap().len(), 1);
+}

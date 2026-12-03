@@ -3144,3 +3144,74 @@ async fn needs_you_count_only_reads_counts_row() {
     assert_eq!(needs_you_count(&*host, &team("design")).await, Ok(2));
     assert_eq!(host.projected_reads.load(Ordering::SeqCst), 0);
 }
+
+fn role_session(
+    session_id: &str,
+    handle: &str,
+    started_at_ms: i64,
+    ended_at_ms: Option<i64>,
+) -> crate::session_usage::agent_record::RoleSession {
+    crate::session_usage::agent_record::RoleSession {
+        session_id: session_id.into(),
+        handle: Some(handle.into()),
+        started_at_ms,
+        ended_at_ms,
+    }
+}
+
+#[tokio::test]
+async fn a_role_chat_reads_every_session_of_the_role_in_time_order() {
+    let host = FakeHost::new();
+    let default = host.store("default");
+    let design = host.store("design");
+    insert(&default, HUMAN, "H0", "to the first session", None);
+    insert(&design, "S0", HUMAN, "by its tab, in another team", None);
+    insert(&default, "H1", HUMAN, "from the running session", None);
+    // The roster gives H2 to S2, outside the role: an old session's H2 mail is not the role's.
+    insert(&default, "H2", HUMAN, "not this role", None);
+    let role = vec![
+        role_session("S0", "H0", 10, Some(20)),
+        role_session("S-old", "H2", 20, Some(30)),
+        role_session("S1", "H1", 30, None),
+    ];
+    let view = role_chat(&*host, "S1", role).await.unwrap();
+    let ids: Vec<&str> = view
+        .sessions
+        .iter()
+        .map(|s| s.session_id.as_str())
+        .collect();
+    assert_eq!(ids, ["S0", "S-old", "S1"]);
+    assert_eq!(view.sessions[0].handle, "H0");
+    assert_eq!(
+        (view.sessions[2].started_at_ms, view.sessions[2].ended_at_ms),
+        (30, None)
+    );
+    let got: Vec<&str> = view.messages.iter().map(|m| m.text.as_str()).collect();
+    for want in [
+        "to the first session",
+        "by its tab, in another team",
+        "from the running session",
+    ] {
+        assert!(got.contains(&want), "{want:?} missing from {got:?}");
+    }
+    assert!(!got.contains(&"not this role"), "{got:?}");
+    let times: Vec<i64> = view.messages.iter().map(|m| m.created_at_ms).collect();
+    assert!(times.windows(2).all(|w| w[0] <= w[1]), "{times:?}");
+    let json = serde_json::to_value(&view).unwrap();
+    assert_eq!(json["sessions"][2]["endedAtMs"], serde_json::Value::Null);
+    assert_eq!(json["sessions"][0]["startedAtMs"], 10);
+}
+
+#[tokio::test]
+async fn a_role_chat_with_no_recorded_session_is_the_asked_sessions_own_mail() {
+    let host = FakeHost::new();
+    let default = host.store("default");
+    insert(&default, "H2", HUMAN, "a hand-started tab", None);
+    let view = role_chat(&*host, "H2", vec![]).await.unwrap();
+    assert!(view.sessions.is_empty());
+    assert_eq!(texts_of(&view.messages), vec!["a hand-started tab"]);
+}
+
+fn texts_of(messages: &[ConversationMessage]) -> Vec<&str> {
+    messages.iter().map(|m| m.text.as_str()).collect()
+}

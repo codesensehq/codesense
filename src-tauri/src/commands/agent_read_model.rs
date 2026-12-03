@@ -1725,6 +1725,87 @@ pub(crate) async fn thread_inbox(
     })
 }
 
+/// One session of a role's chat (see [`RoleChatDto`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoleChatSessionDto {
+    pub session_id: String,
+    /// Its launch handle; empty when none was recorded.
+    pub handle: String,
+    pub started_at_ms: i64,
+    /// `None` while it runs.
+    pub ended_at_ms: Option<i64>,
+}
+
+/// `list_role_chat`: one role's chat across its handoffs. The sessions of the role, oldest
+/// first ([`crate::session_usage::agent_record::role_sessions`]), and their mail in time order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoleChatDto {
+    pub sessions: Vec<RoleChatSessionDto>,
+    pub messages: Vec<ConversationMessage>,
+}
+
+/// [`RoleChatDto`] for the role sessions `role` (oldest first) that `asked` holds. A handle a
+/// session of the role was launched under, which the roster now holds for a session outside
+/// it, is read by the role's tab session ids only. With no recorded session, it is `asked`'s
+/// own mail. A view: it marks nothing read.
+pub(crate) async fn role_chat(
+    host: &dyn InboxHost,
+    asked: &str,
+    role: Vec<crate::session_usage::agent_record::RoleSession>,
+) -> Result<RoleChatDto, String> {
+    let roster = InboxHost::sessions(host).await?;
+    let ids: Vec<&str> = role.iter().map(|s| s.session_id.as_str()).collect();
+    let ours = |handle: &str| {
+        KnownSessions::find(&roster, handle)
+            .and_then(|now| now.session.as_deref())
+            .is_none_or(|tab| ids.contains(&tab))
+    };
+    let mut addresses: Vec<String> = Vec::new();
+    let mut add = |id: &str| {
+        let id = id.trim();
+        if !str::is_empty(id) && !addresses.iter().any(|a| a == id) {
+            addresses.push(id.to_owned());
+        }
+    };
+    for session in &role {
+        add(&session.session_id);
+        if let Some(handle) = session.handle.as_deref().filter(|h| ours(h)) {
+            add(handle);
+        }
+    }
+    if role.is_empty() {
+        add(asked);
+    }
+    let newest = role
+        .iter()
+        .rev()
+        .find_map(|s| s.handle.clone())
+        .unwrap_or_else(|| asked.trim().to_owned());
+    let also = match newest.as_str() {
+        "" => None,
+        handle => crate::commands::agent_inbox::handle_team(host, handle).await,
+    };
+    let messages = if addresses.is_empty() {
+        Vec::new()
+    } else {
+        conversation_of(host, &roster, addresses, also).await?.1
+    };
+    Ok(RoleChatDto {
+        sessions: role
+            .into_iter()
+            .map(|s| RoleChatSessionDto {
+                session_id: s.session_id,
+                handle: s.handle.unwrap_or_default(),
+                started_at_ms: s.started_at_ms,
+                ended_at_ms: s.ended_at_ms,
+            })
+            .collect(),
+        messages,
+    })
+}
+
 /// [`RollupDto`]: every synced team's newest messages and its role queues. A view.
 pub(crate) async fn inbox_rollup(host: &dyn InboxHost) -> Result<RollupDto, String> {
     inbox_rollup_for(host, &Default::default()).await
@@ -2152,6 +2233,24 @@ pub async fn list_thread_inbox(
         session.as_deref(),
     )
     .await
+}
+
+/// One role's chat across its handoffs: the sessions of the saved agent `session_id` (a tab
+/// session id or a handle) runs that handed off to or from it, plus its agent + story thread,
+/// oldest first, and their mail in time order. Marks nothing read, claims nothing.
+#[tauri::command]
+pub async fn list_role_chat(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> Result<RoleChatDto, String> {
+    let home = super::paths::codesense_home_dir().ok_or("no CodeSense home directory")?;
+    let asked = session_id.clone();
+    let role = await_blocking("list_role_chat", move || {
+        // RI-2-ALLOW: inside the await_blocking closure, off the async runtime.
+        crate::session_usage::agent_record::role_sessions_in(&home, &asked)
+    })
+    .await?;
+    role_chat(&AppInboxHost { app }, &session_id, role).await
 }
 
 /// Every synced team's messages and role queues (the full-screen inbox rollup).
