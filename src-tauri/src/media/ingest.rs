@@ -137,18 +137,20 @@ fn keep(
         return Err(refusal(a.reason.as_deref().unwrap_or("type")));
     }
     let mime = a.mime.clone().unwrap_or_default();
-    let image = IngestedImage {
-        token: String::new(),
-        alt: a.alt.clone(),
-        preview: format!("data:{mime};base64,{preview}"),
-        mime,
-        width: a.width.unwrap_or(0),
-        height: a.height.unwrap_or(0),
-        bytes: a.bytes.unwrap_or(0),
-    };
+    let (alt, width, height, bytes) = (
+        a.alt.clone(),
+        a.width.unwrap_or(0),
+        a.height.unwrap_or(0),
+        a.bytes.unwrap_or(0),
+    );
     Ok(IngestedImage {
         token: tokens.issue(a, now),
-        ..image
+        alt,
+        preview: format!("data:{mime};base64,{preview}"),
+        mime,
+        width,
+        height,
+        bytes,
     })
 }
 
