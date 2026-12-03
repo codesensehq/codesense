@@ -48,7 +48,7 @@ Repeat for LL-209. Its workspace opens in your `api` clone.
 
 Each workspace has its own terminal tabs. **New terminal** adds another one. To see several at once:
 
-- **⌘⇧L** (Cycle Terminal Layout) switches tiles between **Columns**, **Rows** and **Grid**.
+- **⌘⇧L** (Cycle Tile Arrangement) steps the tiles through **Side by side**, **Stacked** and **Grid**, as **Arrange ▾** does.
 - **⌘1** to **⌘9** jump between workspaces, and **⌘0** goes back to the root workspace.
 - Each tile's **View options** menu opens **Source diff** (⌘⇧D) and **Code editor** (⌘⇧C) over the terminal. ⌘I opens the agent's inbox.
 - An agent's chat pins its story first: ⌘⇧H (**Toggle Story in Chat**) opens the story in the chat, and ⌘⇧U (**Open Story in Viewer**) opens it in the viewer.
