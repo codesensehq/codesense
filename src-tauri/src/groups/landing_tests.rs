@@ -264,6 +264,7 @@ fn flag_off_refuses_and_writes_nothing() {
         |_| Ok(store(home.path())),
         false,
         "session-1",
+        Caller::default(),
         None,
         "inbox:acme",
         None,
