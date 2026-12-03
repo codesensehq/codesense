@@ -158,6 +158,8 @@ mod list {
             ("pane-x", "window_show_main", true),
             ("pane-x", "window_focus", true),
             ("pane-x", "window_list", true),
+            ("pane-x", "window_move_targets", true),
+            ("pane-x", "window_move_tile", true),
             ("pane-x", "window_close_self", true),
             ("pane-x", "window_return_check_ack", true),
             ("pane-x", "window_quit_flush_ack", true),

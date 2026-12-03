@@ -9,6 +9,7 @@ pub mod commands;
 pub mod file_id;
 pub mod landing;
 pub mod leaf_id;
+pub mod move_tile;
 pub mod not_found;
 pub mod ops;
 pub mod rewrite_refs;

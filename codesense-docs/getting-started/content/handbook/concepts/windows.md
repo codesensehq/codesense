@@ -8,6 +8,12 @@ CodeSense opens in one main window. With tiles on, you can move a tab into a new
 >
 > Separate windows come with tiles, which ship turned off. With tiles off, CodeSense has one main window, and nothing moves into a window of its own.
 
+## Move a tile to another window
+
+Open a tile's **⋯** menu and choose **Move to ▸**. Below the tile rows are one row per other window on the same context repo, such as "Window 2: Docs". Choose one and the whole tile, with its tabs, leaves this window and appears in that one. Nothing is copied, and the tile's agent, terminal or file keeps running. A window that shows nothing, a window on another repo and a window still opening are not listed; a minimized window is. A window keeps its number while it is open, even after a lower-numbered window closes.
+
+If the tile was the last one in a window, that window stays open and shows its empty placeholder. If the other window already held the tile, it comes forward and the tile is removed from this one. If the tile changed while you moved it, you see "‹name› changed while you moved it" and nothing moves. A move doesn't join Undo Layout, because it changes two windows. This is **Move to ▸ Window only**: a workspace or group moves with **Open in New Window**.
+
 ## Move a tab to its own window
 
 Choose **Move to New Window** from a tab's menu, or from the palette (<kbd>⌘K</kbd>). It works for a file, a dashboard, a story page or an Inbox message. The new window comes forward and takes focus, and that is the only sign the move worked: there is no message.

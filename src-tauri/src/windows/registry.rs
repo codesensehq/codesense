@@ -811,6 +811,27 @@ impl Locked<'_> {
         rows
     }
 
+    /// Every ready window on `repo` that shows a workspace or group, minimized ones included,
+    /// other than `caller`, by window number, each with the Layout it shows: the windows a
+    /// tile of that repo can move to.
+    pub fn move_targets(&self, repo: &str, caller: &str) -> Vec<(WindowRef, String)> {
+        let mut rows: Vec<(WindowRef, String)> =
+            Iterator::collect(self.state.entries.values().filter_map(|e| {
+                if e.pending || e.label == caller || e.repo.as_deref() != Some(repo) {
+                    return None;
+                }
+                let shows = e.layout_ref.clone()?;
+                let window = WindowRef {
+                    label: e.label.clone(),
+                    kind: e.kind,
+                    number: e.number,
+                };
+                Some((window, shows))
+            }));
+        <[(WindowRef, String)]>::sort_by_key(&mut rows, |(w, _)| w.number);
+        rows
+    }
+
     /// The labels of the non-pending satellites holding at least one item `pred` accepts,
     /// sorted. Never `main`, and no item leaves this file.
     pub fn satellites_holding(&self, pred: impl Fn(&ItemKey) -> bool) -> Vec<String> {
