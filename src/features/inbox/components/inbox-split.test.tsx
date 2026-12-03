@@ -9,6 +9,8 @@ import {
   closeAgentInboxRail,
   markOpenedAsAgent,
   openAgentInboxRail,
+  showAgentChat,
+  showAgentCli,
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 
@@ -18,6 +20,7 @@ vi.mock("./chat-overlay", () => ({
     style: React.CSSProperties;
     size: { width: number; height: number };
     slot?: React.ReactNode;
+    composerClosed?: React.ReactNode;
   }) => {
     const [selected, setSelected] = useState(false);
     return (
@@ -31,9 +34,20 @@ vi.mock("./chat-overlay", () => ({
         <button onClick={() => setSelected(true)}>
           {selected ? "Selected conversation" : "Select conversation"}
         </button>
+        {p.composerClosed}
       </aside>
     );
   },
+}));
+
+const fresh = vi.hoisted(() => ({ start: vi.fn() }));
+vi.mock("@/features/viewer/lib/agent-tile-actions", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/agent-tile-actions")>()),
+  freshAgentSession: () => fresh.start,
+}));
+vi.mock("@/shared/stores/viewer-store", async (orig) => ({
+  ...(await orig<typeof import("@/shared/stores/viewer-store")>()),
+  selectSessionHome: () => ({ teamKey: "o:t", workspaceId: "w" }),
 }));
 
 import { InboxSplit } from "./inbox-split";
@@ -159,6 +173,41 @@ describe("InboxSplit", () => {
     });
     await screen.findByTestId("chat-overlay");
     expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an ended agent's chat, its history, when asked for it over the ended CLI", async () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    render(
+      <InboxSplit tab={TAB} teamKey="o:t">
+        <Terminal />
+      </InboxSplit>,
+    );
+    act(() => showAgentChat(TAB.sessionId, "keep"));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    act(() => showAgentChat(TAB.sessionId, "keep", { ended: true }));
+    expect(await screen.findByTestId("chat-overlay")).toBeVisible();
+    expect(screen.getByTestId("terminal").parentElement).toHaveAttribute("inert");
+    act(() => showAgentCli(TAB.sessionId, "keep"));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    expect(screen.getByTestId("terminal").parentElement).not.toHaveAttribute("inert");
+  });
+
+  it("offers Start a fresh session in an ended agent's chat, and none while the agent runs", async () => {
+    render(
+      <InboxSplit tab={TAB} teamKey="o:t">
+        <Terminal />
+      </InboxSplit>,
+    );
+    act(() => openAgentInboxRail(TAB.sessionId));
+    await screen.findByTestId("chat-overlay");
+    expect(screen.queryByText("Start a fresh session")).toBeNull();
+    expect(screen.queryByTestId("agent-composer-ended")).toBeNull();
+
+    act(() => useAgentStateStore.setState({ processAgentBySession: {} }));
+    act(() => showAgentChat(TAB.sessionId, "keep", { ended: true }));
+    expect(await screen.findByTestId("agent-composer-ended")).toHaveTextContent("ended.");
+    fireEvent.click(screen.getByRole("button", { name: "Start a fresh session" }));
+    expect(fresh.start).toHaveBeenCalledTimes(1);
   });
 
   it.each(AGENT_RUNTIMES)(

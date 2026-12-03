@@ -23,6 +23,7 @@ import { agentHandlers } from "./handlers/agents";
 import { roleHandlers } from "./handlers/roles";
 import { pushViewerStateHandler } from "./handlers/agent-list-hub";
 import {
+  agentTeamNeedsYouRows,
   agentTeamsOrgHandlers,
   agentTeamStoryFileHandlers,
   isAgentTeamsWorld,
@@ -44,6 +45,7 @@ import { fileSurfaceHandlers } from "./handlers/file-surface";
 import { notesHandlers } from "./handlers/notes";
 import { sourceDiffHandlers } from "./handlers/source-diff";
 import { tilesHandlers } from "./handlers/tiles";
+import { windowOpenHandlers } from "./handlers/window-open";
 import { MockEventBus } from "./mock-events";
 import { resolveScenario } from "./scenario";
 import type { MockScenario } from "./scenario";
@@ -118,6 +120,7 @@ export function createMockBackend(
     ...sourceDiffHandlers(search),
     ...notesHandlers(events, search),
     ...tiles.handlers,
+    ...windowOpenHandlers(search),
   };
   // SW-XS-15: the left nav's agent context world, opt-in (`?context=demo`).
   if (isAgentContextWorld(search))
@@ -202,7 +205,15 @@ export function createMockBackend(
   if (["live-hub", "tile-host"].includes(new URLSearchParams(search).get("harness") ?? ""))
     Object.assign(handlers, liveHubFixture(events));
   Object.assign(handlers, recordsHandlers(events, { ...handlers }));
-  Object.assign(handlers, needsYouHandlers({ ...handlers }, undefined, events));
+  Object.assign(
+    handlers,
+    needsYouHandlers(
+      { ...handlers },
+      undefined,
+      events,
+      isAgentTeamWorld(search) ? agentTeamNeedsYouRows() : [],
+    ),
+  );
   // The satellite probe route's world (`?probe=<path>`, `e2e-satellite-probe.tsx`): a
   // dashboard's `files` surface. No other world wraps its frames and writes with it.
   if (new URLSearchParams(search).has("probe"))

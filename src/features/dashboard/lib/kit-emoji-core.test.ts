@@ -123,16 +123,21 @@ describe("loadEmoji and searchEmoji", () => {
   });
 });
 
+/** Shortcodes typed at the caret (`|`), and what shortcodeAt finds for each. */
+const STARTS = [
+  [":pa|", { start: 0, end: 3, query: "pa" }],
+  ["Merged and green :party|", { start: 17, end: 23, query: "party" }],
+  ["one\n:thumbs|", { start: 4, end: 11, query: "thumbs" }],
+  ["so\t:tada| now", { start: 3, end: 8, query: "tada" }],
+] as const;
+
 describe("shortcodeAt", () => {
   const at = (text: string) => {
     const caret = text.indexOf("|");
     return shortcodeAt(text.replace("|", ""), caret);
   };
   it("finds `:` and two or more letters before the caret, at the start or after whitespace", () => {
-    expect(at(":pa|")).toEqual({ start: 0, end: 3, query: "pa" });
-    expect(at("Merged and green :party|")).toEqual({ start: 17, end: 23, query: "party" });
-    expect(at("one\n:thumbs|")).toEqual({ start: 4, end: 11, query: "thumbs" });
-    expect(at("so\t:tada| now")).toEqual({ start: 3, end: 8, query: "tada" });
+    for (const [text, found] of STARTS) expect(at(text)).toEqual(found);
   });
   it("takes accents, digits after the letters, and _ or - between words", () => {
     expect(at(":piñ|")?.query).toBe("piñ");
@@ -170,8 +175,7 @@ describe("shortcodeAt", () => {
 
 describe("shortcodeOpening", () => {
   it("agrees with shortcodeAt on where a shortcode starts, cut to its colon and first letter", () => {
-    for (const text of [":pa|", "Merged and green :party|", "one\n:thumbs|", "so\t:tada| now"]) {
-      const { start } = shortcodeAt(text.replace("|", ""), text.indexOf("|"))!;
+    for (const [text, { start }] of STARTS) {
       const cut = text.slice(0, start + 2);
       expect(shortcodeOpening(cut, cut.length)).toBe(start);
       expect(shortcodeOpening(cut, cut.length - 1)).toBe(start);

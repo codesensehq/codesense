@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_tab_rebinds_its_room_by_the_resolver_precedence() {
+    fn a_moved_tab_rebinds_its_room_to_the_workspace_it_sits_in() {
         use super::super::dashboard_launch::{LaunchMeta, LaunchRecord};
         use codesense_pty_core::layout::WorkspaceDescriptor;
         let named = |id: &str| WorkspaceDescriptor {
@@ -928,8 +928,8 @@ mod tests {
         assert_eq!(room("s-plain").as_deref(), Some("story:S-2"));
         assert!(!launch.bind_chat_descriptor("plain", "s-plain", &story("S-2")), "unchanged");
 
-        // A story worker moved into a folder keeps its story's room; into a named one, it
-        // joins that workspace's.
+        // A story worker moved into a folder chats in that folder's room, and in a named
+        // workspace's room once moved there; back in no workspace's room, its story's.
         launch
             .begin_with_provenance(
                 "worker",
@@ -945,10 +945,16 @@ mod tests {
             .unwrap();
         launch.bind("worker", "s-worker", None).unwrap();
         launch.bind_chat_descriptor("worker", "s-worker", &story("S-1"));
-        assert!(!launch.bind_chat_descriptor("worker", "s-worker", &folder("/b")));
-        assert_eq!(room("s-worker").as_deref(), Some("story:S-1"));
+        assert!(launch.bind_chat_descriptor("worker", "s-worker", &folder("/b")));
+        assert_eq!(room("s-worker").as_deref(), Some("generic:/b"));
         assert!(launch.bind_chat_descriptor("worker", "s-worker", &named("ws:beta")));
         assert_eq!(room("s-worker").as_deref(), Some("ws:beta"));
+        let root = WorkspaceDescriptor {
+            kind: "root".into(),
+            ..Default::default()
+        };
+        assert!(launch.bind_chat_descriptor("worker", "s-worker", &root));
+        assert_eq!(room("s-worker").as_deref(), Some("story:S-1"));
 
         // Adopted into a named workspace: that room wins wherever its tab goes, a story's
         // workspace included.

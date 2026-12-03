@@ -1,0 +1,9 @@
+{
+  "about": "Where a dashboard's open lands, by the calling window: a shell satellite (`shell: true`, whatever it shows, `null` included) opens it in itself; `main` and a one-item satellite land it in `main`. Read by `target::defaults` and `viewer-target.test.ts`.",
+  "rows": [
+    { "name": "main", "window": "main", "shell": false, "shows": null, "target": "main" },
+    { "name": "a shell satellite showing a group", "window": "satellite", "shell": true, "shows": "acme:fg-morning", "target": "caller" },
+    { "name": "a shell satellite that shows nothing", "window": "satellite", "shell": true, "shows": null, "target": "caller" },
+    { "name": "a one-item satellite", "window": "satellite", "shell": false, "shows": null, "target": "main" }
+  ]
+}

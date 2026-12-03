@@ -894,6 +894,33 @@ describe("content opened with the tiles on", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("hands the keyboard to the tab it joins into the current workspace, not the terminal", async () => {
+    seed(TREE, PLAN);
+    const full = (cell: string) => ({
+      keys: [cell, ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `${cell}-${i}`)],
+      active: cell,
+    });
+    useTileCellTabs.getState().update(
+      TEAM,
+      () =>
+        new Map([
+          [BOARD, full(BOARD)],
+          [PLAN, full(PLAN)],
+        ]),
+    );
+    const body = document.createElement("div");
+    body.setAttribute("data-tile-body", "w1");
+    body.setAttribute("data-tile-shown", "true");
+    body.innerHTML =
+      '<div data-tile-frame="w1"><button role="tab" aria-selected="true">spec</button>' +
+      '<div class="xterm"><textarea></textarea></div></div>';
+    document.body.appendChild(body);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    expect(document.activeElement).toBe(body.querySelector('[role="tab"]'));
+    body.remove();
+  });
+
   it("says so, and changes nothing, when every tile is full", () => {
     seed();
     const full = (cell: string) => ({

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { MOCK_ORG_SLUG, MOCK_TEAM_NAME, MOCK_USER, TEAM_CONTENT_PATH } from "../fixtures";
 import { NotMockedError, type HandlerRegistry } from "../mock-router";
+import type { NeedsYouRow } from "./needs-you";
 import type { AskUserRequest } from "@/shared/lib/managed-session";
 import type { Org, OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
@@ -693,6 +694,31 @@ export const AGENT_TEAM_ASK: AskUserRequest = {
   sessionId: "sess-login-qa",
   question: "Staging still has the old token TTL. Should I bump it to match production first?",
 };
+
+/** The team world's needs-you items, as the host derives them from its agents: the staging
+ *  verifier's parked question and the spec writer waiting on an approval. */
+export function agentTeamNeedsYouRows(): NeedsYouRow[] {
+  const [org, team] = TEAM_KEY.split(":") as [string, string];
+  return [
+    {
+      id: `agent:${AGENT_TEAM_ASK.sessionId}:question`,
+      kind: "question",
+      session: AGENT_TEAM_ASK.sessionId,
+      org,
+      team,
+      workItem: "BUG-142",
+      question: AGENT_TEAM_ASK.question,
+    },
+    {
+      id: "agent:sess-notify-spec:permission",
+      kind: "permission",
+      session: "sess-notify-spec",
+      org,
+      team,
+      workItem: "BUG-151",
+    },
+  ];
+}
 
 /** One row of the team world's inbox, as the store keeps it. */
 export interface MockInboxRow {
@@ -1404,7 +1430,14 @@ export function agentTeamInboxHandlers(
       const text = String(args.text ?? "");
       const media = humanMedia(args.media);
       if (typeof media === "string") return { status: "invalid", message: media };
-      if (!text.trim() && !media) return { status: "invalid", message: "text must not be blank" };
+      // The person's own image, staged from a drop or paste: cached here, nothing to fetch.
+      const imageToken = typeof args.imageToken === "string" && args.imageToken ? "image" : null;
+      if (imageToken && media) {
+        return { status: "invalid", message: "Not sent: a picture or a GIF, not both." };
+      }
+      if (!text.trim() && !media && !imageToken) {
+        return { status: "invalid", message: "text must not be blank" };
+      }
       const raw = String(args.to ?? "").trim();
       const bare = raw.replace(/^@/, "");
       // `role:<id>` (the Reply-To spelling, also after `#`) names the role `<id>`.
@@ -1428,7 +1461,7 @@ export function agentTeamInboxHandlers(
       // The real send refuses a blank recipient and a role queue named `human`.
       if (!to) return { status: "invalid", message: "Not sent: no recipient." };
       if (role === "human") return { status: "invalid", message: "Not sent: human is not a role." };
-      if (role && media) {
+      if (role && (media || imageToken)) {
         return { status: "invalid", message: "Not sent: media can't go to a role queue." };
       }
       const messageId = next++;
@@ -1446,6 +1479,9 @@ export function agentTeamInboxHandlers(
         summary: storedSummary(args.summary),
         ...(role ? { delivery: queued() } : {}),
         ...(media ? { attachments: [media] } : {}),
+        ...(imageToken
+          ? { attachments: [{ kind: "image", alt: "Image", state: "cached", mime: "image/png" }] }
+          : {}),
       };
       rows.push(row);
       // Answering a message reads it, as the real send does (`mark_answered`).

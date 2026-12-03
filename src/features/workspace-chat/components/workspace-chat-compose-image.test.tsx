@@ -131,12 +131,39 @@ describe("a dropped or pasted image", () => {
     expect(screen.getByTestId("workspace-chat-stage-note").textContent).toContain("first image");
   });
 
-  it("shows an inline note for a non-image file and stages nothing", async () => {
+  it("stages a red chip for a non-image file, with Send off until it is removed", async () => {
     render(<Harness />);
-    await dropOn(["/report.pdf"]);
+    await dropOn(["/Users/me/report.pdf"]);
     expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
-    expect(screen.getByTestId("workspace-chat-stage-note").textContent).toBe(
-      "Only images can be sent for now.",
+    expect(screen.getByTestId("workspace-chat-image-refused").textContent).toBe(
+      "report.pdf · only images can be sent here",
+    );
+    fireEvent.change(screen.getByLabelText("Compose message"), { target: { value: "hi" } });
+    expect(screen.getByTestId("workspace-chat-send")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Remove file"));
+    expect(screen.queryByTestId("workspace-chat-image-refused")).toBeNull();
+    expect(screen.getByTestId("workspace-chat-send")).not.toBeDisabled();
+  });
+
+  it("stages the file chosen with the + button like a paste of it", async () => {
+    render(<Harness />);
+    const file = new File([new Uint8Array(4)], "cat.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("compose-attach-input"), { target: { files: [file] } });
+    });
+    expect(ingestPaste).toHaveBeenCalled();
+    expect(screen.getByTestId("workspace-chat-image").textContent).toContain("Pasted image");
+  });
+
+  it("refuses a file chosen with + that isn't an image", async () => {
+    render(<Harness />);
+    const file = new File(["x"], "notes.txt", { type: "text/plain" });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("compose-attach-input"), { target: { files: [file] } });
+    });
+    expect(ingestPaste).not.toHaveBeenCalled();
+    expect(screen.getByTestId("workspace-chat-image-refused").textContent).toBe(
+      "notes.txt · only images can be sent here",
     );
   });
 

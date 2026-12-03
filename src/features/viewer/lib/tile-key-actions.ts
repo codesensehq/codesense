@@ -426,7 +426,10 @@ export function tryOpenKeyInTiles(
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
-  if (takeFocus) focusCell({ ...scope, layout: placed.layout }, placed.cell);
+  if (takeFocus) {
+    const joined = workspaces.has(placed.cell) && placed.cell !== key;
+    focusCell({ ...scope, layout: placed.layout }, placed.cell, { joined });
+  }
   return "opened";
 }
 
@@ -567,12 +570,14 @@ export function fileTileKeyOf(teamKey: string, filePath: string): string | null 
 const FOCUS_FRAMES = 3;
 
 /** Moves keyboard focus to `cell` of `scope`'s team: a workspace through today's switch, a tile
- *  onto its shown tab. */
-function focusCell(scope: TileScope, cell: string): void {
+ *  onto its shown tab. With `joined`, a key just opened among a workspace's tabs: the switch makes
+ *  the workspace current and its tab, not its terminal, takes the keyboard. */
+function focusCell(scope: TileScope, cell: string, { joined = false } = {}): void {
   if (scope.workspaces.has(cell)) {
     useTileFocus.getState().blurTiles(scope.teamKey);
     switchContext({ teamKey: scope.teamKey, workspaceId: cell }, "nav");
-    focusActiveWorkspaceTerminal(scope.teamKey);
+    if (joined) focusShownTab(cell, FOCUS_FRAMES);
+    else focusActiveWorkspaceTerminal(scope.teamKey);
     return;
   }
   useTileFocus.getState().focusTile(scope.teamKey, cell);

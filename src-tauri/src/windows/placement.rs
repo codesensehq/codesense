@@ -666,8 +666,22 @@ pub fn create_satellite_window<R: Runtime>(
     label: &str,
     placed: &Placed,
 ) -> Result<(), String> {
+    create_titled_satellite_window(app, label, placed, None)
+}
+
+/// [`create_satellite_window`] with its native title set at creation, so the window list names
+/// it before its webview has loaded.
+pub fn create_titled_satellite_window<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    label: &str,
+    placed: &Placed,
+    title: Option<&str>,
+) -> Result<(), String> {
     let url = tauri::WebviewUrl::App(format!("index.html?window={label}").into());
-    let builder = tauri::WebviewWindowBuilder::new(app, label, url);
+    let mut builder = tauri::WebviewWindowBuilder::new(app, label, url);
+    if let Some(title) = title {
+        builder = tauri::WebviewWindowBuilder::title(builder, title);
+    }
     let window =
         tauri::WebviewWindowBuilder::build(tauri::WebviewWindowBuilder::visible(builder, false))
             .map_err(|e| e.to_string())?;

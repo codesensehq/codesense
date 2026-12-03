@@ -3354,9 +3354,10 @@ impl DashboardLaunchState {
         chat_workspace_for_entry(entry)
     }
 
-    /// Bind `handle`'s session to the room of the workspace its tab is in (`descriptor`),
-    /// by the resolver's precedence: a named workspace's room, then the session's own
-    /// story's, then the tab's story or folder room. `true` when the room it binds changed.
+    /// Bind `handle`'s session to the room of the workspace its tab is in (`descriptor`): a
+    /// named workspace's, a story workspace's or a folder's. A named workspace the session was
+    /// adopted into still comes first, and a tab in no such workspace leaves it its story's
+    /// room. `true` when the room it binds changed.
     pub(crate) fn bind_chat_descriptor(
         &self,
         handle: &str,
@@ -3372,10 +3373,8 @@ impl DashboardLaunchState {
             return false;
         };
         let before = chat_workspace_for_entry(entry);
-        entry.chat_workspace_id = super::workspace_chat::resolve::rebound_workspace_id(
-            Option::as_deref(&entry.meta.story),
-            super::workspace_chat::resolve::descriptor_workspace_id(descriptor),
-        );
+        entry.chat_workspace_id =
+            super::workspace_chat::resolve::descriptor_workspace_id(descriptor);
         chat_workspace_for_entry(entry) != before
     }
 
@@ -11184,6 +11183,53 @@ pub(crate) mod tests {
             .unwrap();
         assert!(adopt_session_workspace_in(&state, "remote-session", "ws:alpha").is_err());
         assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
+    }
+
+    #[test]
+    fn a_story_seat_chats_in_the_workspace_its_tab_sits_in() {
+        use codesense_pty_core::layout::WorkspaceDescriptor;
+        let state = DashboardLaunchState::new(4);
+        let seat = |handle: &str, session: &str| {
+            state
+                .begin_with_provenance(
+                    handle,
+                    None,
+                    LaunchRecord {
+                        meta: LaunchMeta {
+                            story: Some("SV-X".into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            state.bind(handle, session, None).unwrap();
+        };
+        seat("in-context", "context-session");
+        state.bind_chat_descriptor(
+            "in-context",
+            "context-session",
+            &WorkspaceDescriptor {
+                display_name: "cw_one".into(),
+                kind: "context".into(),
+                worktree_path: Some("/wt/one".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            state.workspace_for_session("context-session").as_deref(),
+            Some("generic:/wt/one")
+        );
+        assert_eq!(
+            state.chat_recipients("generic:/wt/one", None),
+            vec!["in-context".to_string()]
+        );
+        // With no tab read yet, the story is its room, as a story workspace's tab gives it.
+        seat("tabless", "tabless-session");
+        assert_eq!(
+            state.workspace_for_session("tabless-session").as_deref(),
+            Some("story:SV-X")
+        );
     }
 
     #[test]

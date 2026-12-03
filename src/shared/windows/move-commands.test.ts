@@ -213,6 +213,15 @@ describe("aborts", () => {
     h.aborted?.({ payload: { key: tile, moveId: "m1", reason } });
     expect(toastError).toHaveBeenCalledExactlyOnceWith(text);
   });
+
+  it("an open in a new window's abort shows nothing: its answer does", async () => {
+    await moveItemToNewWindow(tab);
+    const layout: ItemKey = { kind: "layout", team: "acme", id: "fg-morning" };
+    for (const reason of ["dirty", "timeout", "no_ack", "gone"]) {
+      h.aborted?.({ payload: { key: layout, moveId: "m1", reason } });
+    }
+    expect(toastError).not.toHaveBeenCalled();
+  });
 });
 
 describe("a tab's reasons", () => {

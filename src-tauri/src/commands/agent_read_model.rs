@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::agent_inbox::{
-    address_name, human_media_refusal, read_inbox, send_message_stored, team_inbox, with_store,
+    address_name, human_media_refusal, read_inbox, send_message_stored_with, team_inbox, with_store,
     AppInboxHost, InboxFilter, InboxHost, InboxScope, InboxTeam, InboxView, KnownSession,
     KnownSessions, MediaOwner, SendResult,
 };
@@ -780,6 +780,7 @@ pub(crate) async fn send_as_human_as(
         media,
         None,
         owner,
+        None,
     )
     .await
 }
@@ -815,11 +816,14 @@ pub(crate) async fn send_as_human_keyed(
         media,
         client_id,
         MediaOwner::Human,
+        None,
     )
     .await
 }
 
-/// A human send under `client_id`, as `owner`.
+/// A human send under `client_id`, as `owner`. `local_image` is an image the person
+/// ingested (see `media::ingest`), already cached on this Mac; only the app's own inbox
+/// sends one.
 #[allow(clippy::too_many_arguments)]
 async fn send_as_human_owned(
     host: &Arc<dyn InboxHost>,
@@ -835,6 +839,7 @@ async fn send_as_human_owned(
     media: Option<&crate::media::MediaInput>,
     client_id: Option<&str>,
     owner: MediaOwner,
+    local_image: Option<crate::media::Attachment>,
 ) -> Result<HumanSendResult, String> {
     let client_id = crate::weft::inbox::clean_client_id(client_id);
     if let Some(message) = media.and_then(human_media_refusal) {
@@ -908,13 +913,13 @@ async fn send_as_human_owned(
         }
     };
     // Role rows carry no pictures in v1.
-    if !is_session && media.is_some() {
+    if !is_session && (media.is_some() || local_image.is_some()) {
         return Ok(HumanSendResult::Invalid {
             message: "Not sent: media can't go to a role queue.".into(),
         });
     }
     let result = if is_session {
-        let (sent, stored) = send_message_stored(
+        let (sent, stored) = send_message_stored_with(
             host,
             None.into(),
             &name,
@@ -931,6 +936,7 @@ async fn send_as_human_owned(
             media,
             owner,
             story_id.as_deref(),
+            local_image,
         )
         .await?;
         // Registered once, after the store.
@@ -2209,6 +2215,24 @@ pub async fn agent_read_roles(
     app_roles_for(&app, &team.into(), role, limit, &scope).await
 }
 
+/// The image `token` holds, for a send from the Inbox pane's own composer: refused from
+/// any other frame (a token is the app window's own, taken from its drop or paste), with
+/// a GIF alongside it, or when unknown, used or expired.
+fn resolve_image_token(
+    tokens: &crate::media::ingest::IngestTokens,
+    token: &str,
+    with_media: bool,
+    owner: MediaOwner,
+) -> Result<crate::media::Attachment, String> {
+    if with_media {
+        return Err("send a picture or a GIF, not both".into());
+    }
+    if owner != MediaOwner::InboxPane {
+        return Err("images can be sent only from the app's inbox".into());
+    }
+    tokens.take(token, std::time::Instant::now())
+}
+
 /// The human sends a message from a dashboard or the inbox (the bridge's
 /// `sendAsHuman`): `to` is `@session`, `#role`, or a bare name; `in_reply_to` is the
 /// message of `team`'s inbox it answers; `media` an optional GIF or image by url, which
@@ -2232,6 +2256,7 @@ pub async fn send_inbox_as_human(
     frame_id: Option<String>,
     app_inbox: Option<bool>,
     client_id: Option<String>,
+    image_token: Option<String>,
 ) -> Result<HumanSendReply, String> {
     let owner = crate::commands::agent_inbox::human_media_owner(
         &app,
@@ -2241,6 +2266,17 @@ pub async fn send_inbox_as_human(
     let host = AppInboxHost::port(app.clone());
     let client_id: Option<String> =
         crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
+    // Resolved once, here: a refused send after this needs the image added again.
+    use tauri::Manager;
+    let local_image = match &image_token {
+        Some(token) => Some(resolve_image_token(
+            &app.state::<crate::media::ingest::IngestTokens>(),
+            token,
+            media.is_some(),
+            owner,
+        )?),
+        None => None,
+    };
     let result = send_as_human_owned(
         &host,
         &team.into(),
@@ -2255,6 +2291,7 @@ pub async fn send_inbox_as_human(
         media.as_ref(),
         client_id.as_deref(),
         owner,
+        local_image,
     )
     .await?;
     if matches!(

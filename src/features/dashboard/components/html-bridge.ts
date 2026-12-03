@@ -12,9 +12,9 @@ import {
   fileSurfaceCall,
   fileSurfacePrepareView,
 } from "@/tauri/commands";
-import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
-import { isMainWindow } from "@/shared/lib/current-window";
+import { buildTeamKey } from "@/shared/lib/team-key";
 import { openInMain } from "@/shared/windows/move-commands";
+import { opensInMain } from "@/shared/windows/viewer-target";
 import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
 import { messageDocKey, INITIAL_MESSAGE_HEIGHT } from "@/features/weft/lib/inbox-message-frame";
@@ -118,7 +118,7 @@ import {
   type AgentPinPreview,
 } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
-import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { openTargetInTiles } from "@/features/viewer/lib/open-target-in-tiles";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { basename, dirname, join } from "@/shared/lib/path";
@@ -2452,8 +2452,8 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         : await bridgeResolveOpenTarget(page, path, team, frame?.frameId);
     };
     const { target, hash } = await resolveOpenPath(a.path, resolvePath);
-    // A satellite holds one item: the open goes to `main`.
-    if (!isMainWindow()) {
+    // A one-item satellite's open goes to `main`; a shell window opens it in itself.
+    if (opensInMain()) {
       await openInMain({
         team: buildTeamKey(target.org, target.team),
         path: target.path,
@@ -2463,14 +2463,9 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       return { path: target.path, org: target.org, team: target.team };
     }
     const newTab = a.preview === false || a.newTab === true;
-    // With tiles on, a file in the team on screen opens in its tiles, keyboard focus staying on
-    // the page. An anchor or another team's file opens as below.
-    const teamKey = buildTeamKey(target.org, target.team);
-    if (
-      !hash &&
-      getActiveTeamKey() === teamKey &&
-      openFileInTiles(teamKey, target.path, undefined, { preview: !newTab, focus: false })
-    )
+    // With tiles on, the file opens in the tiles on screen and takes keyboard focus, another
+    // team's too, scrolled to its anchor.
+    if (openTargetInTiles(target, { preview: !newTab, ...(hash ? { hash } : {}) }))
       return { path: target.path, org: target.org, team: target.team };
     openFileInTeam(target, {
       newTab,

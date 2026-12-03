@@ -26,6 +26,10 @@ Some tabs can't move, and their row stays in the menu, dimmed, with the reason:
 
 Choose **Open in New Window** from the Workspace or Group button's menu, or "Open ‹name› in New Window" from the main window's palette. Its tiles move to the new window as they are, live, and its agents keep running. The window it left goes back to what it showed before.
 
+From a group, the group opens. From a workspace, the team's Home opens, the view the workspace's tiles are in. While the new window waits, it shows the group's name. If a tile has an unsaved edit, or a terminal can't move, nothing opens and the menu says why (see [When a move is refused](#when-a-move-is-refused)).
+
+A dashboard in a second window opens files in that window, and its menu has **Edit source**. A dashboard in a moved tab's window still opens them in the main window.
+
 A second window is a full window, not tied to a team. It has its own strip, with Home and its one workspace or group, its own pins, a collapsed nav and the Inbox count in its title bar. Its title is the workspace or group, then the context repo. The CLI workspace at the bottom stays in the main window only.
 
 - A second window shows its own workspace or group, on its own context repo. Switching repo in the main window doesn't move it.

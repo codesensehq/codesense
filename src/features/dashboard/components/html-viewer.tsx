@@ -66,6 +66,7 @@ import {
   satelliteGate,
 } from "@/shared/windows/satellite-shortcuts";
 import { openInMain } from "@/shared/windows/move-commands";
+import { opensInMain } from "@/shared/windows/viewer-target";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
   BASELINE_SANDBOX,
@@ -1427,16 +1428,16 @@ export function HtmlViewer({
       pane && filePath
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
-            // A satellite holds one item: its opens go to `main`.
-            else if (!isMainWindow())
+            // A one-item satellite's opens go to `main`; a shell window opens it in itself.
+            else if (opensInMain())
               void openInMain({ team: teamKey, path: filePath, openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
           }
         : undefined,
-    // Hidden in a satellite: its item is read-only there, and an edit here would land on
-    // whichever tab is active in this window's store.
+    // Hidden in a one-item satellite: its item is read-only there, and an edit here would land
+    // on whichever tab is active in this window's store. A shell window edits in itself.
     editSource:
-      !message && filePath && paneRef?.scope !== "built-in" && isMainWindow()
+      !message && filePath && paneRef?.scope !== "built-in" && !opensInMain()
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
@@ -2248,8 +2249,9 @@ export function HtmlViewer({
         if (live && isAbsolute(hrefPath) && resolved !== hrefPath) {
           bridgeResolveOpenTarget(queryAnchor ?? filePath, hrefPath)
             .then((target) => {
-              // A satellite has no active team to compare: it sends every such open to `main`.
-              if (!isMainWindow()) {
+              // A one-item satellite has no active team to compare: it sends every such open
+              // to `main`. A shell window opens it in itself.
+              if (opensInMain()) {
                 return openInMain({
                   team: buildTeamKey(target.org, target.team),
                   path: target.path,

@@ -1717,7 +1717,9 @@ export type HumanSendResult =
  *  the send came from, so the host can tell the built-in Inbox pane; `appInbox` is set
  *  only by the app's own inbox composer, which has no frame. `clientId` is the
  *  caller's own name for the message: stored with it, echoed on the result and on every
- *  later read of it, and a repeat send under the same id and text replays the first. */
+ *  later read of it, and a repeat send under the same id and text replays the first.
+ *  `imageToken` is the single-use token of an image the composer staged from a drop or a
+ *  paste (`appInbox` only; never with `media`). */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1732,6 +1734,7 @@ export const sendInboxAsHuman = (
   frameId: string | null = null,
   appInbox = false,
   clientId: string | null = null,
+  imageToken: string | null = null,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1747,6 +1750,8 @@ export const sendInboxAsHuman = (
     frameId,
     appInbox,
     clientId,
+    // Only an image from the app's own inbox composer carries one.
+    ...(imageToken ? { imageToken } : {}),
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust
@@ -11172,6 +11177,15 @@ export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey
 /** Moves `key` from this window to `to`: `"new"`, `"main"` or a window's label. */
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
+
+/** Opens the workspace or group file `layoutRef` (its file id) of the context repo `repo` in a
+ *  new window titled with `name`; resolves once the open has ended. */
+export const windowOpen = (repo: string, layoutRef: string, name?: string) =>
+  invoke<import("@/shared/windows/window-slice").WindowOpenResult>("window_open", {
+    repo,
+    layoutRef,
+    name,
+  });
 
 /** Whether each key may move to `to` now, before anything changes: locks and each kind's
  *  check in Rust, then each owner's answer to `window:can-move-check`. `tabs`, parallel to

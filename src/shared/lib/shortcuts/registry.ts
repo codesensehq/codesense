@@ -6,6 +6,8 @@ import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
 import { hasLiveFrames } from "@/features/dashboard/lib/frame-lifecycle";
 import { resolveSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
 import { isRunningAgent } from "@/features/viewer/lib/hand-agents";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
 import {
   flipFocusedAgentTile,
   storyKeyOnFocusedAgentTile,
@@ -835,8 +837,17 @@ const shortcutActions: readonly ShortcutAction[] = [
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
       const activeTabId = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
-      if (!activeTabId || !isRunningAgent(useAgentStateStore.getState(), activeTabId)) return;
-      flipAgentView(activeTabId);
+      if (!activeTabId) return;
+      // An ended agent's tab flips to its chat's history, as its Chat | CLI switch does.
+      const running = isRunningAgent(useAgentStateStore.getState(), activeTabId);
+      const ended =
+        !running &&
+        (useAgentListProjectionStore
+          .getState()
+          .sessions?.some((r) => r.sessionId === activeTabId && isFleetAgent(r)) ??
+          false);
+      if (!running && !ended) return;
+      flipAgentView(activeTabId, { ended });
     },
   },
   {

@@ -470,12 +470,11 @@ export function TileTabBar({
                   text={fit.folders ? tab.name : leafName(tab.name)}
                   // In a narrow tile an agent tab not shown is its face and mark; its name stays
                   // in its tooltip and accessible name.
+                  // A tab waiting on the person names itself in the needs ink.
                   className={
                     !fit.agentNames && tab.kind === "agent" && !isActive
                       ? "sr-only"
-                      : tab.preview
-                        ? "min-w-0 italic"
-                        : "min-w-0"
+                      : `min-w-0${tab.preview ? " italic" : ""}${tab.waiting ? " text-needs-ink" : ""}`
                   }
                   onDoubleClick={
                     renames(tab.key)
@@ -577,7 +576,7 @@ export function TileTabBar({
                     or a terminal's alike. */}
                 <span
                   data-tile-tab-more-needs-name={tab.waiting ? "" : undefined}
-                  className={tab.waiting ? "text-[var(--cs-status-needs)]" : undefined}
+                  className={tab.waiting ? "text-needs-ink" : undefined}
                 >
                   {fit.folders ? tab.name : leafName(tab.name)}
                 </span>

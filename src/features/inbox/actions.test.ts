@@ -67,14 +67,14 @@ describe("sendFromInbox", () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     const answered = { ...first!, team: B, id: 42 };
     expect(await send({ inReplyTo: answered })).toBe(true);
-    expect(sendAsHuman).toHaveBeenCalledWith(B, FX.impl, "hi", 42, null, null);
+    expect(sendAsHuman).toHaveBeenCalledWith(B, FX.impl, "hi", 42, null, null, null);
   });
 
   it("files a #role message where that queue's latest message lives", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     expect(teamFor("#reviewer", messages, A)).toEqual(B);
     await send({ to: "#reviewer" });
-    expect(sendAsHuman).toHaveBeenCalledWith(B, "#reviewer", "hi", null, null, null);
+    expect(sendAsHuman).toHaveBeenCalledWith(B, "#reviewer", "hi", null, null, null, null);
   });
 
   const GIF = {
@@ -88,23 +88,31 @@ describe("sendFromInbox", () => {
     sendAsHuman.mockResolvedValueOnce({ status: "sent", messageId: 77, clientId: "c-1" });
     const onStored = vi.fn();
     expect(await send({ clientId: "c-1", onStored })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, null, "c-1");
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, null, "c-1", null);
     expect(onStored).toHaveBeenCalledWith(77);
   });
 
   it("sends a staged GIF with the text, and alone with no text", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     expect(await send({ media: GIF })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, GIF, null);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, GIF, null, null);
     expect(await send({ text: "  \n", media: GIF })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, GIF, null);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, GIF, null, null);
   });
 
   it("sends a GIF in a reply with the message it answers", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     const answered = { ...first!, team: B, id: 42 };
     expect(await send({ inReplyTo: answered, media: GIF })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(B, FX.impl, "hi", 42, GIF, null);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(B, FX.impl, "hi", 42, GIF, null, null);
+  });
+
+  it("sends a staged image by its token, with the text or alone", async () => {
+    sendAsHuman.mockResolvedValue({ status: "sent", messageId: 5 });
+    await send({ text: "look", imageToken: "tok-1" });
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "look", null, null, null, "tok-1");
+    await send({ text: "", imageToken: "tok-2" });
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, null, null, "tok-2");
   });
 
   it("keeps the first line's indentation and drops only blank lines around the message", async () => {
@@ -114,6 +122,7 @@ describe("sendFromInbox", () => {
       A,
       FX.impl,
       "    indented();\n  - item",
+      null,
       null,
       null,
       null,
@@ -272,16 +281,10 @@ describe("openStory, when the story's workspace did not open", () => {
     useOrgStore.setState({ activeOrgSlug: "o", activeTeamName: "a" });
   });
 
-  it("opens the story's file in the tiles with tiles on", async () => {
+  it("opens the story's file in the main view, even with its team's tiles on screen", async () => {
     story.openFileInTiles.mockReturnValue(true);
     await openStory("W-5");
-    expect(story.openFileInTiles).toHaveBeenCalledWith("o:a", path);
-    expect(story.openFileInTeam).not.toHaveBeenCalled();
-  });
-
-  it("opens it as today when the tiles don't take it", async () => {
-    await openStory("W-5");
-    expect(story.openFileInTiles).toHaveBeenCalledWith("o:a", path);
+    expect(story.openFileInTiles).not.toHaveBeenCalled();
     expect(story.openFileInTeam).toHaveBeenCalledWith({ org: "o", team: "a", path });
   });
 

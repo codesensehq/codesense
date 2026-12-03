@@ -6,7 +6,7 @@ import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
 
 /** One row of the `needsYou` topic, as the host publishes it. */
-type NeedsYouRow = {
+export type NeedsYouRow = {
   id: string;
   kind: "question" | "permission" | "merge" | "capped" | "failed";
   session: string;
@@ -104,18 +104,20 @@ function admits(viewKey: string, row: NeedsYouRow): boolean {
   return row.org !== null && row.team !== null && viewKey === `team:${row.org}/${row.team}`;
 }
 
-/** The mock backend's `needsYou` topic, served from the 14:02 sample day or another `day`.
- *  With `events`, `window.__mockNeedsYou` puts and removes rows of the topic's `all` view, as
- *  the host's hooks would, for the e2e worlds. */
+/** The mock backend's `needsYou` topic, served from the 14:02 sample day or another `day`, plus
+ *  the `world`'s own agents' items (the team world's ask and approval). With `events`,
+ *  `window.__mockNeedsYou` puts and removes rows of the topic's `all` view, as the host's hooks
+ *  would, for the e2e worlds. */
 export function needsYouHandlers(
   fallback: HandlerRegistry,
   day: SampleDay = SAMPLE_DAY,
   events?: MockEventBus,
+  world: readonly NeedsYouRow[] = [],
 ): HandlerRegistry {
   const added = new Map<string, NeedsYouRow>();
   let rev = 1;
   const rowsOf = () => [
-    ...needsYouRows(day).filter((row) => !added.has(row.id)),
+    ...[...needsYouRows(day), ...world].filter((row) => !added.has(row.id)),
     ...added.values(),
   ];
   if (events && typeof window !== "undefined") {

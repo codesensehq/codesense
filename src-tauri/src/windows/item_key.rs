@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const TAB_ITEM_KIND: &str = "tab";
 /// The kind of a tile body's key.
 pub const TILE_ITEM_KIND: &str = "tile";
+/// The kind of a workspace or group file's key: `team` is its context repo, `id` its file id.
+pub const LAYOUT_ITEM_KIND: &str = "layout";
 
 /// A thing a window shows. Two keys are the same item exactly when all three strings
 /// are equal: no decoding, no query sorting, no case folding.
