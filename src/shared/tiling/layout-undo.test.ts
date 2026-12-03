@@ -70,6 +70,16 @@ describe("recordLayoutChange", () => {
     expect(recordLayoutChange(snap(tree), after, PERSON)).toBe(true);
   });
 
+  it("counts a tile's view as a change: expand, full width or height, and restore", () => {
+    const wide = { ...snap(tree), view: { cell: "b", mode: "width" as const } };
+    expect(recordLayoutChange(snap(tree), wide, PERSON)).toBe(true);
+    expect(recordLayoutChange(wide, { ...wide, view: { ...wide.view } }, PERSON)).toBe(false);
+    // No view and a null one are the same.
+    expect(recordLayoutChange(snap(tree), { ...snap(tree), view: null }, PERSON)).toBe(false);
+    expect(undoLayoutChange(wide)).toEqual(snap(tree));
+    expect(redoLayoutChange(snap(tree))).toEqual(wide);
+  });
+
   it("tags each step with the person or the agent that made it", () => {
     const [s0, s1, s2] = chain(3);
     recordLayoutChange(s0, s1, PERSON);
