@@ -17,6 +17,9 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   ),
 }));
 
+const tiles = vi.hoisted(() => ({ openFileInTiles: vi.fn((..._: unknown[]) => false) }));
+vi.mock("../lib/tile-key-actions", () => ({ openFileInTiles: tiles.openFileInTiles }));
+
 vi.mock("@/shared/lib/open-in-editor", () => ({
   openInEditorFromCwd: vi.fn(),
 }));
@@ -25,6 +28,7 @@ import { useWorkspaceBarCallbacks } from "./use-workspace-bar-callbacks";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  tiles.openFileInTiles.mockReturnValue(false);
 });
 
 describe("useWorkspaceBarCallbacks (SW-FX-10)", () => {
@@ -36,5 +40,15 @@ describe("useWorkspaceBarCallbacks (SW-FX-10)", () => {
     // Delegates to the shared store action (which resolves the team's content
     // anchor internally) — so all story-bearing surfaces share one code path.
     expect(mockOpenStoryDocForTeam).toHaveBeenCalledWith("org:default", "/repo/stories/W-5.md");
+  });
+
+  it("with tiles on, onOpenStoryDoc opens the story's doc in the tiles instead", () => {
+    tiles.openFileInTiles.mockReturnValue(true);
+    const { result } = renderHook(() => useWorkspaceBarCallbacks("org:default"));
+
+    result.current.onOpenStoryDoc("/repo/stories/W-5.md");
+
+    expect(tiles.openFileInTiles).toHaveBeenCalledWith("org:default", "/repo/stories/W-5.md");
+    expect(mockOpenStoryDocForTeam).not.toHaveBeenCalled();
   });
 });

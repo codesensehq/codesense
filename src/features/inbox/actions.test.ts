@@ -1,13 +1,31 @@
 // SPDX-License-Identifier: MIT
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 vi.mock("@/features/weft/lib/locate-agent", () => ({ locateAgentByAgentId: vi.fn() }));
 const sendAsHuman = vi.hoisted(() => vi.fn());
 vi.mock("./api", async (orig) => ({ ...(await orig<typeof import("./api")>()), sendAsHuman }));
+const story = vi.hoisted(() => ({
+  openFileInTiles: vi.fn((..._: unknown[]) => false),
+  openFileInTeam: vi.fn(),
+  resolveStoryPath: vi.fn(),
+}));
+vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
+  openFileInTiles: story.openFileInTiles,
+}));
+vi.mock("@/features/viewer/lib/story-workspace-app", () => ({
+  openStoryWorkspaceInApp: vi.fn(async () => false),
+}));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: vi.fn(async () => true) }));
+vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: story.openFileInTeam }));
+vi.mock("@/tauri/commands", async (orig) => ({
+  ...(await orig<typeof import("@/tauri/commands")>()),
+  resolveStoryPath: story.resolveStoryPath,
+}));
 
-import { sendFromInbox, teamFor } from "./actions";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { openStory, sendFromInbox, teamFor } from "./actions";
 import { FX, fixtureMessages } from "./fixtures";
 import { HUMAN, buildDirectory } from "./model";
 
@@ -242,5 +260,35 @@ describe("sendFromInbox", () => {
     vi.mocked(toast).mockClear();
     expect(await send({ dir: offline })).toBe(true);
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Queued for .*build-box reconnects/));
+  });
+});
+
+describe("openStory, when the story's workspace did not open", () => {
+  const path = "/orgs/o/a/content/stories/W-5.md";
+  beforeEach(() => {
+    story.openFileInTiles.mockReset().mockReturnValue(false);
+    story.openFileInTeam.mockReset();
+    story.resolveStoryPath.mockReset().mockResolvedValue({ storyFilePath: path, team: "a" });
+    useOrgStore.setState({ activeOrgSlug: "o", activeTeamName: "a" });
+  });
+
+  it("opens the story's file in the tiles with tiles on", async () => {
+    story.openFileInTiles.mockReturnValue(true);
+    await openStory("W-5");
+    expect(story.openFileInTiles).toHaveBeenCalledWith("o:a", path);
+    expect(story.openFileInTeam).not.toHaveBeenCalled();
+  });
+
+  it("opens it as today when the tiles don't take it", async () => {
+    await openStory("W-5");
+    expect(story.openFileInTiles).toHaveBeenCalledWith("o:a", path);
+    expect(story.openFileInTeam).toHaveBeenCalledWith({ org: "o", team: "a", path });
+  });
+
+  it("opens a story in another team as today, switching to it", async () => {
+    useOrgStore.setState({ activeTeamName: "b" });
+    await openStory("W-5");
+    expect(story.openFileInTiles).not.toHaveBeenCalled();
+    expect(story.openFileInTeam).toHaveBeenCalledWith({ org: "o", team: "a", path });
   });
 });

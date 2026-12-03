@@ -32,6 +32,13 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   agentReadSessions: () => agentReadSessionsMock(),
 }));
 
+// The tiles' open: it takes the doc when tiles are on, else today's open runs.
+const tiles = vi.hoisted(() => ({ openFileInTiles: vi.fn((..._: unknown[]) => false) }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openFileInTiles: tiles.openFileInTiles,
+}));
+
 // `useTabSourceRepo` is heavy — stub it per test so the capability gates are
 // controllable without a real resolver.
 const useTabSourceRepoMock = vi.fn();
@@ -97,6 +104,7 @@ function mountFor(
 }
 
 beforeEach(() => {
+  tiles.openFileInTiles.mockReset().mockReturnValue(false);
   useAgentStateStore.setState({
     bySession: {},
     activityBySession: {},
@@ -431,6 +439,18 @@ describe("TerminalGridCaption Diff / Editor toggles and Open story (SW-TP CAP-6)
       cleanup();
     },
   );
+
+  it("with tiles on, a shell tab's story control opens its doc in the tiles instead", () => {
+    const openDoc = vi.fn();
+    useViewerStore.setState({ openStoryDocForTeam: openDoc });
+    useAgentStateStore.getState().setProcessAgent("sid-a", null);
+    tiles.openFileInTiles.mockReturnValueOnce(true);
+    const { getByTestId } = mountFor(story);
+    fireEvent.click(getByTestId("terminal-grid-caption-story-tab-a"));
+    expect(tiles.openFileInTiles).toHaveBeenCalledWith("t1", "/r/t1/stories/S-1.md");
+    expect(openDoc).not.toHaveBeenCalled();
+    cleanup();
+  });
 
   it("an agent tab has no story control in its caption: its story is pinned in its chat", () => {
     mountFor(story);

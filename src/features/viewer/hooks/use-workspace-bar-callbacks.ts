@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
 import { openInEditorFromCwd } from "@/shared/lib/open-in-editor";
+import { openFileInTiles } from "../lib/tile-key-actions";
 
 /**
  * Workspace callback wiring — binds store actions to a specific `teamKey`.
@@ -43,10 +44,13 @@ export function useWorkspaceBarCallbacks(teamKey: string) {
   // re-centered only as a side-effect of an active-tab change). Now all three
   // story-bearing surfaces share one code path, and the already-active case
   // re-focuses here too. AC-6. SW-AM-2: via `openStoryDocForTeam`, which resolves
-  // the team's content anchor internally (was an inline repoPath useMemo here).
+  // the team's content anchor internally (was an inline repoPath useMemo here). With tiles on,
+  // it opens in the tiles.
   const onOpenStoryDoc = useCallback(
-    (storyFilePath: string) =>
-      useViewerStore.getState().openStoryDocForTeam(teamKey, storyFilePath),
+    (storyFilePath: string) => {
+      if (openFileInTiles(teamKey, storyFilePath)) return;
+      useViewerStore.getState().openStoryDocForTeam(teamKey, storyFilePath);
+    },
     [teamKey],
   );
 
