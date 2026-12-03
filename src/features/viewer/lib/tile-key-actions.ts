@@ -303,19 +303,21 @@ export function undoTileLayout(teamKey: string): boolean {
   return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
 }
 
-/** ⇧⌘M with tiles on: expands the focused tile to fill the area, or restores when it is already
- *  expanded. Nothing is saved. False with the flag off or no tile to act on, so today's zoom runs;
- *  with only one tile there is nothing to hide, so it does not claim the key either. */
-export function toggleFocusedTileExpand(): boolean {
-  const scope = scopeOf(getActiveTeamKey());
-  if (!scope?.focused) return false;
+/** ⇧⌘M with tiles on: expands `cell` (default: the focused one) of `teamKey`, a tile or a
+ *  workspace, to fill the area, or restores when it is already expanded. Nothing is saved. False
+ *  with the flag off or nothing to act on, so today's zoom runs; with only one leaf there is
+ *  nothing to hide, so it does not claim the key either. */
+export function toggleTileExpand(teamKey = getActiveTeamKey(), cell?: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  const target = cell ?? scope?.focused;
+  if (!scope || !target || !leafWorkspaceIds(scope.layout.tree).includes(target)) return false;
   const expand = useTileExpand.getState();
   if (leafWorkspaceIds(scope.layout.tree).length < 2 && !(scope.teamKey in expand.byTeam)) {
     return false;
   }
-  expand.toggle(scope.teamKey, scope.focused);
+  expand.toggle(scope.teamKey, target);
   // Focus stays in the leaf, and comes back to it on restore.
-  focusCell(scope, scope.focused);
+  focusCell(scope, target);
   return true;
 }
 
