@@ -2287,7 +2287,7 @@ mod writer {
         let fields: BTreeSet<&str> = entry.keys().map(String::as_str).collect();
         assert_eq!(
             fields,
-            BTreeSet::from(["label", "kind", "layoutRef", "items", "bounds"]),
+            BTreeSet::from(["label", "kind", "layoutRef", "items", "bounds", "shell"]),
             "no Layout fields"
         );
     }
@@ -3157,8 +3157,11 @@ mod writer {
         let a = tab("a.md");
         let (reg, rec) = reg(&sink, &[("pane-1", Some("lay-1"), &[])]);
         assert!(
-            on_disk(&sink).map_or(true, |f| held(&f, "A").get("pane-1").is_none()),
-            "no entry yet"
+            // `set_layout` writes the entry; it holds no item yet.
+            on_disk(&sink).map_or(true, |f| held(&f, "A")
+                .get("pane-1")
+                .map_or(true, Vec::is_empty)),
+            "no item yet"
         );
         assert_eq!(
             commit(&rec, &reg, MAIN_LABEL, &a, "pane-1"),

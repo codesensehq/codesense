@@ -1876,6 +1876,8 @@ mod body_owner {
                 items,
                 layout_ref: None,
                 placement: None,
+                shell: false,
+                repo: None,
             };
             reg.locked()
                 .add_seeded_satellite(host, label, seed)
@@ -2093,7 +2095,8 @@ mod slices {
             v,
             serde_json::json!({
                 "label": "main", "kind": "main", "number": 1, "version": 1, "layoutRef": null,
-                "items": [], "pending": false, "owners": {}, "shown": true, "claimed": []
+                "items": [], "pending": false, "owners": {}, "shown": true, "claimed": [],
+                "shell": false, "repo": null, "shownIn": {}
             })
         );
     }
