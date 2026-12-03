@@ -8,6 +8,8 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * in its workspace's tile and dropped on another tile's edge, it leaves the strip for a tile of
  * its own with the same display and session, and the drop's Undo puts it in its workspace's
  * Hidden tabs. Dragged on from that tile by its tab, onto another tile, it keeps that display.
+ * While it is dragged, the live drop zone outlines the space the drop takes: the half of the
+ * target toward the edge, or the whole tile for a join.
  */
 
 const TEAM_KEY = "acme/widgets:default";
@@ -60,6 +62,27 @@ const sameDisplay = (page: Page) =>
 const boxOf = async (page: Page, selector: string) =>
   (await page.locator(selector).first().boundingBox())!;
 
+type Box = { x: number; y: number; width: number; height: number };
+/** The live drop zone's outline is the space the drop takes: the half of `tile` toward the
+ *  live edge, or all of it for a join. Polled, as the outline slides between zones. */
+async function expectLandingOver(page: Page, tile: Box, part: "bottom" | "whole") {
+  const want =
+    part === "bottom"
+      ? { x: tile.x, y: tile.y + tile.height / 2, width: tile.width, height: tile.height / 2 }
+      : tile;
+  const live = page.locator('[data-tile-drag-layer] [data-drop-landing][data-live="true"]');
+  await expect
+    .poll(async () => {
+      const got = await live.boundingBox();
+      if (!got) return "no outline";
+      const off = (["x", "y", "width", "height"] as const)
+        .filter((k) => Math.abs(got[k] - want[k]) > 1.5)
+        .map((k) => `${k} ${got[k]} vs ${want[k]}`);
+      return off.length ? off.join(", ") : "on";
+    })
+    .toBe("on");
+}
+
 /** Presses at `from` and moves to `to` in steps, as a hand drags. */
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
   await page.mouse.move(from.x, from.y);
@@ -105,6 +128,12 @@ async function dragShellBelowNotes(page: Page) {
   await expect(page.locator('[data-tile-drag-layer] [data-drop-zone="bottom"]')).toHaveAttribute(
     "data-live",
     "true",
+  );
+  // The drop's outline is the bottom half of the notes tile (its frame, as the drag measures it).
+  await expectLandingOver(
+    page,
+    await boxOf(page, `[data-tile-body="${NOTES}"] [data-tile-frame="${NOTES}"]`),
+    "bottom",
   );
   await page.mouse.up();
 }
@@ -152,6 +181,15 @@ test("a terminal in a tile, dragged by its tab onto another tile, keeps its disp
   await expect(page.locator('[data-tile-drag-layer] [data-drop-zone="center"]')).toHaveAttribute(
     "data-live",
     "true",
+  );
+  // Joining as a tab: the outline is the whole inbox tile, and says so.
+  await expectLandingOver(
+    page,
+    await boxOf(page, `[data-tile-body="${INBOX}"] [data-tile-frame="${INBOX}"]`),
+    "whole",
+  );
+  await expect(page.locator("[data-tile-drag-layer] [data-drop-landing]")).toHaveText(
+    "Join as tab",
   );
   await page.mouse.up();
 
