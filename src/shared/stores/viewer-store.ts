@@ -690,6 +690,16 @@ export function selectHiddenTerminalTabs(
   return projectedWorkspace(s, teamKey, workspaceId)?.hiddenTabs ?? EMPTY_TERMINAL_TABS;
 }
 
+/** The tabs of one workspace moved into tiles (its agents in tiles of their own, still its
+ *  own) — or the frozen empty list. */
+export function selectTiledTerminalTabs(
+  s: ViewerState,
+  teamKey: string,
+  workspaceId: string,
+): TerminalTab[] {
+  return projectedWorkspace(s, teamKey, workspaceId)?.tiledTabs ?? EMPTY_TERMINAL_TABS;
+}
+
 /** One workspace's focused tab id — open or minimized. */
 export function selectActiveTerminalTab(
   s: ViewerState,

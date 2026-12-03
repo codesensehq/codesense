@@ -6,9 +6,10 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 /**
  * A workspace tile its last terminal left closes, with tiles on (`?tiles=on`), whichever way the
- * terminal went: the tab's ×, an agent's `close_terminal_tab` (the host drops the tab), or the
- * process ending and the ended bar's Close. The tile beside it stays, and takes the focus the
- * person had in the closing tile; focus elsewhere is left alone.
+ * terminal went: the tab's ×, an agent's `close_terminal_tab` (the host drops the tab), a clean
+ * exit, or a failed process and the ended bar's Close. The workspace stays open in the strip, the
+ * tile beside it stays and takes the focus the person had in the closing tile, focus elsewhere is
+ * left alone, and ⇧⌘T brings the closed tile back with the tab it kept.
  */
 
 // The agents world's team, its content workspace and its empty scratch workspace.
@@ -47,6 +48,28 @@ const openWorkspaces = (page: Page) =>
       (window.__stores!.useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id),
     TEAM_KEY,
   );
+
+/** The leaves of the team's tiles on screen. */
+const tileLeaves = (page: Page) =>
+  page.evaluate(async (teamKey) => {
+    const viewer = "/src/shared/stores/viewer-store.ts";
+    const { selectForegroundTileRoot } = await import(/* @vite-ignore */ viewer);
+    const { leafWorkspaceIds } = await import(
+      /* @vite-ignore */ "/src/shared/tiling/mosaic-tree.ts"
+    );
+    return leafWorkspaceIds(
+      selectForegroundTileRoot(window.__stores!.useViewerStore.getState(), teamKey),
+    ) as string[];
+  }, TEAM_KEY);
+
+/** ⇧⌘T: runs Reopen Closed Tab's registered action (a synthetic key press reaches no shortcut
+ *  listener here). */
+const reopenClosed = (page: Page) =>
+  page.evaluate(async () => {
+    const registry = "/src/shared/lib/shortcuts/registry.ts";
+    const { findShortcutAction } = await import(/* @vite-ignore */ registry);
+    await findShortcutAction("viewer.reopen-closed-tab")?.run();
+  });
 
 /** The team's active workspace: the one the focus cascade lands its terminal focus in. */
 const activeWorkspace = (page: Page) =>
@@ -101,11 +124,12 @@ async function openScratchBeside(page: Page) {
   return session;
 }
 
-/** The scratch tile is gone, the content tile stays, and the workspace is closed. */
+/** The scratch tile is gone and the content tile stays; the workspace itself is still open. */
 async function expectScratchClosed(page: Page) {
   await expect(tile(page, SCRATCH)).toHaveCount(0);
   await expect(tile(page, CONTENT)).toHaveCount(1);
-  expect(await openWorkspaces(page)).not.toContain(SCRATCH);
+  expect(await tileLeaves(page)).toEqual([CONTENT]);
+  expect(await openWorkspaces(page)).toContain(SCRATCH);
 }
 
 test("the × on a tile's only tab closes the tile, focus going to the tile beside @p0", async ({
@@ -139,9 +163,8 @@ test("an agent's close_terminal_tab on a tile's only tab closes the tile and ste
   expect(await page.evaluate(() => document.activeElement?.id)).toBe("focus-keeper");
 });
 
-test("a story tile whose last terminal's process ended closes on the ended bar's Close @p0", async ({
-  page,
-}) => {
+/** The story tile beside the content one, with its shell as its only tab. */
+async function openStoryWithShellOnly(page: Page) {
   await openTiles(page, split("row", [leaf(CONTENT), leaf(STORY)]));
   const story = body(page, STORY);
   await expect(story.getByRole("tab")).toHaveCount(5);
@@ -152,12 +175,37 @@ test("a story tile whose last terminal's process ended closes on the ended bar's
   );
   await expect(story.getByRole("tab")).toHaveCount(1);
   await expect(tile(page, STORY)).toHaveCount(1);
-  // The shell's process ends: its tab stays, with the ended bar.
-  await page.evaluate((s) => (window as unknown as MockWindow).__mockTerminalExit(s, 0), SHELL);
+  return story;
+}
+
+test("a story tile whose last process failed keeps its ended bar, and closes on its Close @p0", async ({
+  page,
+}) => {
+  const story = await openStoryWithShellOnly(page);
+  await page.evaluate((s) => (window as unknown as MockWindow).__mockTerminalExit(s, 1), SHELL);
   const close = story.getByTestId("terminal-ended-close");
   await expect(close).toBeVisible();
+  // The failure stays on screen until the person closes it.
+  await page.waitForTimeout(500);
+  await expect(tile(page, STORY)).toHaveCount(1);
   await close.click();
   await expect(tile(page, STORY)).toHaveCount(0);
   await expect(tile(page, CONTENT)).toHaveCount(1);
-  expect(await openWorkspaces(page)).not.toContain(STORY);
+  expect(await openWorkspaces(page)).toContain(STORY);
+});
+
+test("a story tile whose last process exited cleanly closes, and ⇧⌘T brings it back with its tab @p0", async ({
+  page,
+}) => {
+  const story = await openStoryWithShellOnly(page);
+  await page.evaluate((s) => (window as unknown as MockWindow).__mockTerminalExit(s, 0), SHELL);
+  await expect(tile(page, STORY)).toHaveCount(0);
+  expect(await tileLeaves(page)).toEqual([CONTENT]);
+  expect(await openWorkspaces(page)).toContain(STORY);
+  // One ⇧⌘T: the tile is back where it was, its exited tab still in it.
+  await reopenClosed(page);
+  await expect(tile(page, STORY)).toHaveCount(1);
+  expect(await tileLeaves(page)).toEqual([CONTENT, STORY]);
+  await expect(story.getByRole("tab")).toHaveCount(1);
+  await expect(story.getByTestId("terminal-ended-close")).toBeVisible();
 });

@@ -2,8 +2,8 @@
 /**
  * With the tiles flag off, today's states show unchanged and none of the new bodies mount: an
  * empty story workspace shows today's CLI empty state, and a story workspace with no lead shows
- * its terminal body. With it on, the empty workspace cell and the no-lead agent cell show
- * instead. The real `GlobalCli` and store; the terminal bodies are markers.
+ * its terminal body. With it on, the empty workspace cell shows instead, and the host draws the
+ * no-lead story's cell. The real `GlobalCli` and store; the terminal bodies are markers.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

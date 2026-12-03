@@ -86,6 +86,9 @@ import type { ChatStory } from "@/features/inbox/components/story-pin";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
+import { openStoryLeadLaunchSheet } from "@/features/story-launch/story-lead-launch";
+import { useStoryAgentLaunch } from "@/features/story-launch/use-story-agent-launch";
+import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
 import { foregroundTilesFor, isSplitActive, epicForegroundTiles } from "../lib/foreground-tiles";
@@ -1732,6 +1735,37 @@ export function dragTerminalIntoTile(
   });
 }
 
+/** Start an agent in a workspace with no terminal: a story's opens the launch sheet on the team's
+ *  story lead with the story's task, the empty workspace cell's path; any other's opens the team's
+ *  launch sheet, as the CLI empty state's does. Its own component, so only an empty body reads
+ *  the team's launch agents. */
+function WorkspaceEmptyStartAgent({
+  teamKey,
+  workspace,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+}) {
+  const launch = useStoryAgentLaunch(teamKey);
+  const storyId = workspace.kind === "story" ? workspace.storyId : undefined;
+  return (
+    <button
+      type="button"
+      data-testid="workspace-terminal-empty-start-agent"
+      onClick={() => {
+        if (storyId) {
+          openStoryLeadLaunchSheet(teamKey, storyId, workspace.storyFilePath ?? "", launch?.agents);
+        } else {
+          startAgentInTeam(teamKey);
+        }
+      }}
+      className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+    >
+      Start an agent
+    </button>
+  );
+}
+
 const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   workspace: ws,
   teamKey,
@@ -2006,24 +2040,27 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
               <TerminalServerNotice />
             )}
             <p className="text-sm text-muted-foreground">No terminals running</p>
-            <button
-              type="button"
-              data-testid="workspace-terminal-empty-new"
-              onClick={() => {
-                newTerminalTab(teamKey, ws.id);
-              }}
-              className="inline-flex items-center gap-2 rounded bg-[#1f6feb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#388bfd] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#58a6ff]"
-            >
-              New terminal
-              {newTerminalKeystroke && (
-                <kbd
-                  data-testid="workspace-terminal-empty-new-shortcut"
-                  className="rounded border border-white/30 bg-white/10 px-1 font-mono text-[10px]"
-                >
-                  {newTerminalKeystroke}
-                </kbd>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="workspace-terminal-empty-new"
+                onClick={() => {
+                  newTerminalTab(teamKey, ws.id);
+                }}
+                className="inline-flex items-center gap-2 rounded bg-[#1f6feb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#388bfd] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#58a6ff]"
+              >
+                New terminal
+                {newTerminalKeystroke && (
+                  <kbd
+                    data-testid="workspace-terminal-empty-new-shortcut"
+                    className="rounded border border-white/30 bg-white/10 px-1 font-mono text-[10px]"
+                  >
+                    {newTerminalKeystroke}
+                  </kbd>
+                )}
+              </button>
+              <WorkspaceEmptyStartAgent teamKey={teamKey} workspace={ws} />
+            </div>
           </div>
         )}
       {/* Keyed siblings retain their pane and slot when selection moves. */}

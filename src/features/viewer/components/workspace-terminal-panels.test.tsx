@@ -21,6 +21,10 @@ const rec = vi.hoisted(() => ({
   onContextHoldTimeout: {} as Record<string, (() => void) | undefined>,
 }));
 
+vi.mock("@/features/agents/lib/launch-sheet", () => ({ openLaunchSheet: vi.fn() }));
+vi.mock("@/features/story-launch/use-story-agent-launch", () => ({
+  useStoryAgentLaunch: () => null,
+}));
 vi.mock("./shell-terminal-panel", () => ({
   ShellTerminalPanel: ({
     sessionId,
@@ -169,6 +173,8 @@ import { useSurfaceSyncStore } from "@/features/shell/stores/surface-sync-store"
 import { useEpicAssemblyStore } from "@/features/shell/stores/epic-assembly-store";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
+import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
+import { storyLaunchPrompt } from "@/features/story-launch/story-agent-launch";
 import { WorkspaceTerminalPanels, WorkspaceInitOverlay } from "./workspace-terminal-panels";
 import { TERMINAL_THEMES } from "./terminal-constants";
 import {
@@ -1794,6 +1800,24 @@ describe("WorkspaceTerminalPanels — empty workspace", () => {
       formatKeystrokeDisplay("CmdOrCtrl+Shift+N"),
     );
     act(() => useShortcutsStore.setState({ shortcuts: {} }));
+  });
+
+  it("offers Start an agent: a story's opens the launch sheet on the story with its task", () => {
+    seedEmpty({ storyId: "S-7", storyFilePath: "/stories/S-7.md" });
+    const { getByTestId } = renderPanels();
+    fireEvent.click(getByTestId("workspace-terminal-empty-start-agent"));
+    expect(openLaunchSheet).toHaveBeenLastCalledWith({
+      teamKey: TEAM,
+      storyId: "S-7",
+      task: storyLaunchPrompt("/stories/S-7.md"),
+    });
+  });
+
+  it("Start an agent in any other workspace opens the team's launch sheet", () => {
+    seedEmpty({ kind: "generic" });
+    const { getByTestId } = renderPanels();
+    fireEvent.click(getByTestId("workspace-terminal-empty-start-agent"));
+    expect(openLaunchSheet).toHaveBeenLastCalledWith({ teamKey: TEAM, task: "" });
   });
 
   it("'New terminal' opens a tab through the host, which replaces the empty state", async () => {

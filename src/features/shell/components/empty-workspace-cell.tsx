@@ -21,9 +21,8 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { storyLaunchPrompt } from "@/features/story-launch/story-agent-launch";
+import { openStoryLeadLaunchSheet } from "@/features/story-launch/story-lead-launch";
 import { useStoryAgentLaunch } from "@/features/story-launch/use-story-agent-launch";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
 import { ENDED, storyLead, storyPageKey } from "@/features/viewer/lib/story-workspace";
@@ -35,8 +34,6 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
 const REOPEN = "viewer.reopen-closed-tab";
-/** An agent a team names its story lead. */
-const STORY_LEAD = /story[-_ ]?lead/i;
 
 interface StoryAgent {
   key: string;
@@ -102,15 +99,9 @@ export const EmptyWorkspaceCell = memo(function EmptyWorkspaceCell({
   const showAgents = whenTiles(() => {
     for (const key of agentKeys) openKeyInTiles(teamKey, key, { empty: true });
   });
-  const startLead = whenTiles(() => {
-    const lead = launch?.agents.find((a) => STORY_LEAD.test(a.name) || STORY_LEAD.test(a.agentKey));
-    openLaunchSheet({
-      teamKey,
-      ...(lead ? { agentKey: lead.agentKey } : {}),
-      storyId,
-      task: storyLaunchPrompt(storyFilePath),
-    });
-  });
+  const startLead = whenTiles(() =>
+    openStoryLeadLaunchSheet(teamKey, storyId, storyFilePath, launch?.agents),
+  );
   const openStoryPage = whenTiles(() =>
     openKeyInTiles(teamKey, storyPageKey(storyId), { empty: true }),
   );
