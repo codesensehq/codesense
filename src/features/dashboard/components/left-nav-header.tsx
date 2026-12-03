@@ -19,6 +19,7 @@ import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 import { useTeamRepoGlyphMap } from "@/shared/lib/pipeline-graph";
 import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
+import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /**
@@ -65,7 +66,10 @@ export function LeftNavHeader({
     if (!orgRoot) return;
     const v = useViewerStore.getState();
     v.setNavLens(teamKey, { view: "changes" });
-    v.openChangeTab(teamKey, navRepoPath, joinOrgPath(orgRoot, relPath), true);
+    const filePath = joinOrgPath(orgRoot, relPath);
+    // With tiles on, the change opens as a tile tab showing its Changes, as the Changes rows do.
+    if (openChangeInTiles(teamKey, navRepoPath, filePath)) return;
+    v.openChangeTab(teamKey, navRepoPath, filePath, true);
   };
 
   return (
