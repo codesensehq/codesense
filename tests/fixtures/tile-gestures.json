@@ -638,8 +638,7 @@
     "gesture": "Redo a layout change",
     "verb": "layout_redo",
     "owner": "layout-undo",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.expand",

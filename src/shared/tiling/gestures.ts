@@ -25,6 +25,7 @@ export const GESTURE_IDS = [
   "tile.dragReorder",
   "tile.dragSwap",
   "layout.undo",
+  "layout.redo",
   "tile.open",
   "tile.pin",
   "tile.unpin",
