@@ -446,7 +446,7 @@ export function NavFilterField({
       onClick={(e) => {
         if (pressOnField(e)) inputRef.current?.focus();
       }}
-      className="flex h-6 min-w-0 flex-1 cursor-text items-center gap-1.5 rounded-md bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] pl-1.5 pr-1 text-muted-foreground transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-within:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] focus-within:text-foreground focus-within:ring-1 focus-within:ring-ring"
+      className="flex min-h-6 min-w-0 flex-1 cursor-text flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-md py-[3px] bg-[color-mix(in_srgb,var(--foreground)_4%,transparent)] pl-1.5 pr-1 text-muted-foreground transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] focus-within:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] focus-within:text-foreground focus-within:ring-1 focus-within:ring-ring"
       data-testid="left-nav-filter-field"
     >
       <Search size={12} className="flex-shrink-0" aria-hidden />
@@ -502,7 +502,8 @@ export function NavFilterField({
           testId="left-nav-stage-chip"
         />
       )}
-      <span className="relative flex min-w-0 flex-1 items-center">
+      {/* A floor so a typed query stays readable; the chips wrap above it instead. */}
+      <span className="relative flex min-w-[7rem] flex-1 items-center">
         <input
           ref={inputRef}
           type="text"
