@@ -3,8 +3,8 @@
  * Seam test: the terminal section with the tiles flag on, off and still being read. On, the tile
  * host owns every terminal body: the section mounts a host tree whose leaves are the CLI
  * workspaces and no `WorkspaceTerminalPanels`, and the empty state, the epic repos card, the
- * opening overlay and Start agent keep their places; while the section is hidden the host
- * mounts over the content area instead, so the section mounts none. Off, it renders as it always has. While
+ * opening overlay and Start agent keep their places; while the section is hidden it mounts no
+ * host, and its orphan reconcile stays mounted either way. Off, it renders as it always has. While
  * the flag is read it shows a skeleton and mounts neither, so no terminal ever mounts twice.
  * The real `GlobalCli`, store, tile host and its mount; the terminal bodies are markers.
  */
@@ -53,9 +53,18 @@ vi.mock("./workspace-tile-tab-bar", () => ({
   ),
 }));
 vi.mock("./agent-run-output-host", () => ({ AgentRunOutputHost: () => null }));
-vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
-  useTiledTerminalReconcile: () => {},
-}));
+/** The orphan reconcile's mounts and unmounts. */
+const reconcile = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
+vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", async () => {
+  const { useEffect } = await import("react");
+  return {
+    useTiledTerminalReconcile: () =>
+      useEffect(() => {
+        reconcile.mounts += 1;
+        return () => void (reconcile.unmounts += 1);
+      }, []),
+  };
+});
 vi.mock(
   "@/components/ui/resizable",
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
@@ -86,6 +95,8 @@ const leaves = () =>
   );
 
 beforeEach(() => {
+  reconcile.mounts = 0;
+  reconcile.unmounts = 0;
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   installMockBackend();
   flag.read = Promise.resolve(true);
@@ -169,6 +180,31 @@ describe("the terminal section while it is hidden", () => {
     expect(screen.queryByTestId("panels")).toBeNull();
     expect(leaves()).toEqual([]);
   });
+
+  it("still returns orphaned tiled terminals to their tray, with no host mounted", async () => {
+    mount(false);
+    await flush();
+    expect(host()).toBeNull();
+    expect(reconcile.mounts).toBe(1);
+  });
+
+  it("keeps its one reconcile while the section shows and hides", async () => {
+    const view = mount(false);
+    await flush();
+    const at = (hostTiles: boolean) =>
+      view.rerender(
+        <TooltipProvider>
+          <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+        </TooltipProvider>,
+      );
+    at(true);
+    await flush();
+    expect(host()).not.toBeNull();
+    at(false);
+    await flush();
+    expect(host()).toBeNull();
+    expect(reconcile).toEqual({ mounts: 1, unmounts: 0 });
+  });
 });
 
 describe("the terminal section while the flag is read", () => {
@@ -194,5 +230,6 @@ describe("the terminal section with tiles off", () => {
     expect(screen.getByTestId("panels")).toBeInTheDocument();
     expect(host()).toBeNull();
     expect(screen.queryByTestId("global-cli-skeleton")).toBeNull();
+    expect(reconcile.mounts).toBe(0);
   });
 });
