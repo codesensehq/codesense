@@ -32,8 +32,20 @@ const HOSTED_RUNNERS = new Set([
 // Exact grants are scoped by file and job; each exception also needs its own constraints.
 const SCORECARD = { file: "scorecard.yml", job: "scorecard" };
 const FLAKY_ISSUES = { file: "rust.yml", job: "flaky-issues" };
-// Deletes the nightly's superseded macOS build caches, the only job that may write actions.
+// Deletes the nightly's superseded macOS build caches. It writes actions on main's nightly, the
+// other writer being CANCEL_CLOSED (below), which does it for a closed pull request.
 const CACHE_PRUNE = { file: "rust.yml", job: "rust-macos-cache-prune" };
+// Cancels the queued and running pull_request runs of a pull request once it closes, so they stop
+// starving other pull requests of runners. The one pull_request job that writes actions: it
+// triggers on pull_request types [closed] only, so it may use no action at all (nothing is checked
+// out), no run script expands an expression (the event's values reach it only through env), and
+// the file sets no defaults, so no job setting can carry an expression into the shell.
+// A fork's pull request has a read-only token, so the job skips it, and that condition is required.
+const CANCEL_CLOSED = {
+  file: "cancel-closed-pr-runs.yml",
+  job: "cancel-closed-pr-runs",
+  if: "github.event.pull_request.head.repo.full_name == github.repository",
+};
 // The nightly tile, pane harness, perf and load lanes run on a schedule or by hand, never on a pull
 // request or merge group, so none of them can be a required check. Its issue job alone writes:
 // one issue for a red scheduled night on main.
@@ -124,6 +136,7 @@ const JOB_PERMISSIONS = new Map([
   [`${FLAKY_ISSUES.file}:${FLAKY_ISSUES.job}`, { contents: "read", issues: "write" }],
   [`${NIGHTLY.file}:${NIGHTLY.job}`, { contents: "read", issues: "write" }],
   [`${CACHE_PRUNE.file}:${CACHE_PRUNE.job}`, { actions: "write" }],
+  [`${CANCEL_CLOSED.file}:${CANCEL_CLOSED.job}`, { actions: "write" }],
   [
     `${SCORECARD.file}:${SCORECARD.job}`,
     { contents: "read", "security-events": "write", "id-token": "write" },
@@ -322,8 +335,27 @@ export function workflowPolicy(text, file = "") {
           : allowedTriggers;
   if (!triggers.length || triggers.some((t) => !permittedTriggers.includes(t)))
     errors.push(
-      "triggers must match the workflow allowlist; Scorecard and commit emails forbid pull requests, export regeneration allows only schedule and workflow_dispatch, as does nightly.yml",
+      "triggers must match the workflow allowlist; Scorecard and commit emails forbid pull requests, export regeneration allows only schedule and workflow_dispatch, as does nightly.yml, and cancel-closed-pr-runs.yml allows only pull_request with types: [closed]",
     );
+  if (file === CANCEL_CLOSED.file) {
+    const on = mapping(workflow.on) ? workflow.on : null;
+    if (JSON.stringify(on) !== '{"pull_request":{"types":["closed"]}}')
+      errors.push(`${CANCEL_CLOSED.file}: on must be pull_request with types: [closed] only`);
+    if (JSON.stringify(Object.keys(workflow.jobs ?? {})) !== JSON.stringify([CANCEL_CLOSED.job]))
+      errors.push(`${CANCEL_CLOSED.file}: the only job must be ${CANCEL_CLOSED.job}`);
+    if (Object.hasOwn(workflow, "defaults"))
+      errors.push(`${CANCEL_CLOSED.file}: workflow defaults are forbidden`);
+    for (const [name, job] of Object.entries(workflow.jobs ?? {})) {
+      for (const key of ["defaults", "container", "services"])
+        if (mapping(job) && Object.hasOwn(job, key))
+          errors.push(`${name}: job ${key} is forbidden in ${CANCEL_CLOSED.file}`);
+      if (mapping(job) && job.if !== CANCEL_CLOSED.if)
+        errors.push(`${name}: if must be ${CANCEL_CLOSED.if}, which skips a fork's pull request`);
+      for (const step of Array.isArray(job?.steps) ? job.steps : [])
+        if (mapping(step) && Object.hasOwn(step, "uses"))
+          errors.push(`${name}: this job writes actions and may use no action`);
+    }
+  }
   if (triggers.includes("merge_group")) {
     const mergeGroup = mapping(workflow.on) ? workflow.on.merge_group : null;
     if (mergeGroup !== null && JSON.stringify(mergeGroup) !== '{"types":["checks_requested"]}')
@@ -464,7 +496,7 @@ export function workflowPolicy(text, file = "") {
               `${name}: step "${step.name ?? step.run}" must read the exports input as ${REGENERATE_EXPORTS.input}`,
             );
   }
-  if (file === REGENERATE_EXPORTS.file || file === EXPORTS_GUARD.file)
+  if ([REGENERATE_EXPORTS.file, EXPORTS_GUARD.file, CANCEL_CLOSED.file].includes(file))
     for (const [name, job] of Object.entries(workflow.jobs ?? {}))
       for (const step of Array.isArray(job?.steps) ? job.steps : [])
         if (mapping(step) && String(step.run ?? "").includes("${{"))
