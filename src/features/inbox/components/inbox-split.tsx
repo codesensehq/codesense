@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { EndedComposer } from "@/features/viewer/components/agent-activity-row";
 import { useRunningAgent } from "@/features/viewer/lib/hand-agents";
 import {
   lazy,
@@ -31,7 +32,8 @@ const UNMEASURED = { width: 640, height: 480 };
  *
  * `shown`, when given, is what the tab shows in place of its chat state (an agent tile's view,
  * its override included). `chatSlot` sits in the chat above its conversation; `story` is pinned
- * first in it.
+ * first in it. An ended agent's chat shows its history, with Start a fresh session in its
+ * composer's place.
  */
 export function InboxSplit({
   tab,
@@ -55,7 +57,8 @@ export function InboxSplit({
   const extras = useContext(ChatOverlayExtrasContext);
   const target = useAgentInboxRailStore((s) => s.bySession[tab.sessionId]);
   // A chat shown after its agent ended (its history) stands as a running agent's does.
-  const live = runningAgent || target?.ended === true;
+  const afterEnd = !runningAgent && target?.ended === true;
+  const live = runningAgent || afterEnd;
   const shown = shownView ?? target?.shown === true;
   const hasChat = !!target || shownView !== undefined;
   const ref = useRef<HTMLDivElement>(null);
@@ -118,7 +121,9 @@ export function InboxSplit({
               // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
               rooms={shownView !== undefined}
               activity={extras?.activity ?? extras?.activityOf?.(tab.sessionId)}
-              composerClosed={extras?.composerClosed}
+              composerClosed={
+                afterEnd ? <EndedComposer sessionId={tab.sessionId} /> : extras?.composerClosed
+              }
               story={story}
             />
           </Suspense>
