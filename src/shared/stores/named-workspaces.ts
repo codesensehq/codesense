@@ -8,7 +8,8 @@
  * Plain module state read through React's external-store hook, like the other small stores.
  *
  * The layout of a named workspace is the ordinary tab-grid group file keyed by its id; this
- * slice owns only the record: name, folder, story link, saved state and the agents to resume.
+ * slice owns only the record: name, folder, story link, saved state, the agents to resume and,
+ * with tiles on, the tile tabs joined to its tile (files, dashboards, rooms).
  */
 
 import { useSyncExternalStore } from "react";
@@ -33,6 +34,13 @@ export interface NamedWorkspaceAgent {
   launchedHere?: boolean;
 }
 
+/** The tile tabs joined to a workspace's tile, in order, and the one it shows when that is one
+ *  of them. Never the workspace's own id or a terminal's tab. */
+export interface NamedWorkspaceTabs {
+  keys: string[];
+  active?: string;
+}
+
 /** The saved record, exactly as the persistence backend stores it. */
 export interface SavedNamedWorkspace {
   id: string;
@@ -44,6 +52,7 @@ export interface SavedNamedWorkspace {
   lastOpenedAtMs: number;
   createdBy: NamedWorkspaceCreator;
   agents: NamedWorkspaceAgent[];
+  tabs?: NamedWorkspaceTabs;
 }
 
 /** One row of the list: saved and open workspaces alike. `saved: false` means never saved. */
@@ -57,6 +66,7 @@ export interface NamedWorkspaceRow {
   createdBy: NamedWorkspaceCreator;
   lastOpenedAtMs: number;
   agents: NamedWorkspaceAgent[];
+  tabs?: NamedWorkspaceTabs;
 }
 
 /** Where saved records live. The default keeps them in memory; the app installs the Tauri one. */
@@ -98,6 +108,7 @@ let persistence: NamedWorkspacesPersistence = memoryPersistence();
 let promptCloseUnsaved: (row: NamedWorkspaceRow) => Promise<CloseUnsavedChoice> = async () =>
   "cancel";
 let stopAgents: (agents: NamedWorkspaceAgent[]) => void = () => {};
+let dropTabs: (id: string) => void = () => {};
 let now: () => number = () => Date.now();
 const listeners = new Set<() => void>();
 
@@ -113,6 +124,7 @@ function toRow(e: Entry): NamedWorkspaceRow {
     createdBy: record.createdBy,
     lastOpenedAtMs: record.lastOpenedAtMs,
     agents: record.agents,
+    ...(record.tabs ? { tabs: record.tabs } : {}),
   };
 }
 
@@ -315,6 +327,19 @@ export function setNamedWorkspaceAgents(id: string, agents: NamedWorkspaceAgent[
   emit();
 }
 
+/** Replaces the tile tabs joined to a workspace's tile (none for undefined or no keys); a saved
+ *  workspace autosaves the change. */
+export function setNamedWorkspaceTabs(id: string, tabs: NamedWorkspaceTabs | undefined): void {
+  const entry = entries.get(id);
+  if (!entry) return;
+  const next = tabs && tabs.keys.length > 0 ? tabs : undefined;
+  if (JSON.stringify(entry.record.tabs) === JSON.stringify(next)) return;
+  const { tabs: _prior, ...rest } = entry.record;
+  entry.record = next ? { ...rest, tabs: next } : rest;
+  if (entry.saved) void persistence.put(entry.record);
+  emit();
+}
+
 /** The agents discarding this workspace would stop: only those launched into it. */
 export function agentsDiscardStops(row: Pick<NamedWorkspaceRow, "agents">): NamedWorkspaceAgent[] {
   return row.agents.filter((a) => a.launchedHere);
@@ -348,6 +373,7 @@ export async function closeNamedWorkspace(
   entries.delete(id);
   emit();
   stopAgents(agentsDiscardStops(entry.record));
+  dropTabs(id);
   return "discarded";
 }
 
@@ -368,12 +394,18 @@ export function setDiscardedAgentsStopper(stop: (agents: NamedWorkspaceAgent[]) 
   stopAgents = stop;
 }
 
+/** Installs what drops the tile tabs joined to a discarded workspace's tile. */
+export function setDiscardedTabsDropper(drop: (id: string) => void): void {
+  dropTabs = drop;
+}
+
 /** Forgets everything and restores the in-memory backend, so a test starts clean. */
 export function resetNamedWorkspacesForTests(clock?: () => number): void {
   entries = new Map();
   persistence = memoryPersistence();
   promptCloseUnsaved = async () => "cancel";
   stopAgents = () => {};
+  dropTabs = () => {};
   now = clock ?? (() => Date.now());
   emit();
 }

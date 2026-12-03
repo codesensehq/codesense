@@ -10,6 +10,8 @@
  *   ends only the tabs launched there.
  * - Reopening a saved workspace after a restart relaunches its agents: Claude resumes its
  *   conversation, another CLI starts fresh in the same folder.
+ * - The file, dashboard and room tabs joined to its tile are saved with it and come back when
+ *   it reopens; Discard drops them (`named-workspace-tabs.ts`).
  *
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
@@ -35,6 +37,7 @@ import {
   renameNamedWorkspace,
   saveNamedWorkspace,
   setDiscardedAgentsStopper,
+  setDiscardedTabsDropper,
   setNamedWorkspaceAgents,
   setNamedWorkspacesPersistence,
   type NamedWorkspaceAgent,
@@ -47,6 +50,8 @@ import {
   type TerminalTab,
 } from "@/shared/stores/viewer-store";
 import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
+
+import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
 
 /** The `agentKey` a plain terminal tab records. */
 export const TERMINAL_AGENT = "terminal";
@@ -122,6 +127,7 @@ export async function openSavedNamedWorkspace(teamKey: string, id: string): Prom
   if (!row) return;
   const agents = openNamedWorkspace(id);
   showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true);
+  restoreJoinedTabs(teamKey, id, row.tabs);
   await Promise.all(
     agents.map((agent, i) =>
       agent.agentKey === TERMINAL_AGENT || sessionRuns(agent.sessionId)
@@ -311,11 +317,13 @@ export function bootNamedWorkspaces(): Promise<void> {
     if (!(await tilesEnabled())) return;
     setNamedWorkspacesPersistence(tauriNamedWorkspaces);
     setDiscardedAgentsStopper(stopDiscarded);
+    setDiscardedTabsDropper(dropJoinedTabs);
     try {
       await loadNamedWorkspaces();
     } catch (error) {
       logger.warn("viewer", `reading saved workspaces: ${String(error)}`);
     }
+    followJoinedTabs();
     useViewerStore.subscribe((s, prev) => {
       if (selectRunningTerminalTabIndex(s) !== selectRunningTerminalTabIndex(prev)) syncAgents();
     });
