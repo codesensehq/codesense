@@ -483,18 +483,24 @@ pub(crate) fn for_page<R: tauri::Runtime>(
 }
 
 /// The read authority of the person's own windows for `path`: the scope of the team that
-/// owns it, when that team's org is one the active profile has (its clone or one of its
-/// context worktrees), so with one team active the person still reads every team's content
-/// (their writes already check as the person). Any other path, including another profile's
-/// org, keeps the active team's scope. The main window and the pane windows share these
-/// read commands; frames and MCP keep [`for_page`] with their own page and frame.
+/// owns where it resolves, else where it is spelled, when that team's org is one the active
+/// profile has (its clone or one of its context worktrees), in any org. With one team
+/// active the person still reads every team's content (their writes already check as the
+/// person), and a link from one of the profile's orgs into another reads as the target's
+/// team; the read bound decides which links are followed. Any other path, including
+/// another profile's org, keeps the active team's scope. The main window and the pane
+/// windows share these read commands; frames and MCP keep [`for_page`] with their own page
+/// and frame.
 pub(crate) fn for_main_window_read<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     path: &Path,
 ) -> CallerScope {
-    if let Some(CallerScope::Team(view)) = for_content(path) {
-        if profile_has_org(app, &view) {
-            return CallerScope::Team(view);
+    let real = inheritance::real_path(path).ok();
+    for spelled in real.as_deref().into_iter().chain([path]) {
+        if let Some(CallerScope::Team(view)) = for_content(spelled) {
+            if profile_has_org(app, &view) {
+                return CallerScope::Team(view);
+            }
         }
     }
     for_page(app, None, None).unwrap_or(CallerScope::Unknown)

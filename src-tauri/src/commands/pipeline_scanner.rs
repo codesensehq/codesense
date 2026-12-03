@@ -2364,9 +2364,9 @@ fn scan_and_heal_index(
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn scan_pipeline_tree(
-    app: tauri::AppHandle,
-    webview: tauri::Webview,
+pub async fn scan_pipeline_tree<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
     team_content_path: String,
     pipeline_root: String,
     scope_path: String,
@@ -2505,8 +2505,8 @@ pub struct StoryDetails {
 }
 
 #[tauri::command]
-pub async fn get_story_details(
-    app: tauri::AppHandle,
+pub async fn get_story_details<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     file_path: String,
     // SW-EW-32: ordered summary-section headings (first match wins). `Option`
     // for tolerance — `None`/empty falls back to the defaults.
@@ -2649,8 +2649,8 @@ pub(crate) fn set_epic_repos_gated(path: &Path, repos: &[String]) -> Result<Vec<
 /// SW-EW-9 AC-2/6: read the epic's configured `repos:` (source of truth).
 /// The epic-node card reads here on expand — never from app state.
 #[tauri::command]
-pub async fn read_epic_repos(
-    app: tauri::AppHandle,
+pub async fn read_epic_repos<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     epic_file_path: String,
 ) -> Result<Vec<String>, String> {
     crate::commands::await_blocking("read_epic_repos", move || {
@@ -2684,8 +2684,8 @@ pub async fn set_epic_repos(
 }
 
 #[tauri::command]
-pub async fn find_nearest_valid_scope(
-    app: tauri::AppHandle,
+pub async fn find_nearest_valid_scope<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     team_content_path: String,
     pipeline_root: String,
     scope_path: String,

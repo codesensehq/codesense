@@ -283,7 +283,10 @@ fn copy_org(from: &Path, to: &Path) {
     for entry in walkdir::WalkDir::new(from).into_iter().flatten() {
         let rel = entry.path().strip_prefix(from).unwrap();
         if entry.file_type().is_file() && !rel.starts_with(".git") {
-            write(&to.join(rel), &std::fs::read_to_string(entry.path()).unwrap());
+            write(
+                &to.join(rel),
+                &std::fs::read_to_string(entry.path()).unwrap(),
+            );
         }
     }
 }
@@ -331,7 +334,13 @@ fn main_window_reads_refuse_another_profiles_tree_by_direct_path() {
     .unwrap();
     main_window_refuses(app, &write(&space.content_dir().join("notes.md"), "notes"));
     // Another profile's code worktree.
-    let worktree = f.fixture.temp.path().canonicalize().unwrap().join("wt-other");
+    let worktree = f
+        .fixture
+        .temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("wt-other");
     let source = write(&worktree.join("src/main.rs"), "fn main() {}");
     story_worktree(&f, 2, &worktree);
     main_window_refuses(app, &source);
@@ -347,7 +356,10 @@ fn another_profiles_clone_of_the_same_org_is_refused() {
     let theirs = clone.join("child/content/secret.md");
     let missing = clone.join("child/content/absent.md");
     // The active team's scope, which frames and MCP read with.
-    assert_eq!(f.fixture.scope.existing(&theirs), f.fixture.scope.existing(&missing));
+    assert_eq!(
+        f.fixture.scope.existing(&theirs),
+        f.fixture.scope.existing(&missing)
+    );
     assert_eq!(
         validate_context_path(&theirs, app),
         validate_context_path(&missing, app)
@@ -357,7 +369,10 @@ fn another_profiles_clone_of_the_same_org_is_refused() {
     {
         let link = f.fixture.path("child", "content/theirs.md");
         std::os::unix::fs::symlink(&theirs, &link).unwrap();
-        assert_eq!(f.fixture.scope.existing(&link), f.fixture.scope.existing(&missing));
+        assert_eq!(
+            f.fixture.scope.existing(&link),
+            f.fixture.scope.existing(&missing)
+        );
         main_window_refuses(app, &link);
     }
 }
@@ -368,9 +383,12 @@ fn main_window_reads_its_own_scratch_and_worktrees() {
     let app = f.app.handle();
     let principal = crate::domain::Principal::from(1u64);
     // The profile's scratch space for the org.
-    let (space, _) =
-        crate::context_repo::scratch_space::ensure_org_space(&f.fixture.home, &principal, "acme/ctx")
-            .unwrap();
+    let (space, _) = crate::context_repo::scratch_space::ensure_org_space(
+        &f.fixture.home,
+        &principal,
+        "acme/ctx",
+    )
+    .unwrap();
     let notes = write(&space.content_dir().join("notes.md"), "scratch-notes");
     assert_eq!(editor_read_fs(app).read(&notes).unwrap(), "scratch-notes");
     assert!(validate_main_window_read_path_owned(&notes.to_string_lossy(), app).is_ok());
@@ -410,7 +428,10 @@ fn main_window_reads_its_own_scratch_and_worktrees() {
     )
     .unwrap();
     let secret = checkout.join("parent/content/secret.md");
-    assert_eq!(editor_read_fs(app).read(&secret).unwrap(), "parent-secret.md-bytes");
+    assert_eq!(
+        editor_read_fs(app).read(&secret).unwrap(),
+        "parent-secret.md-bytes"
+    );
     let content = checkout.join("parent/content");
     assert!(validate_main_window_read_path_owned(&content.to_string_lossy(), app).is_ok());
     assert!(editor_read_fs(app)
@@ -484,7 +505,343 @@ fn a_pane_window_reads_as_the_main_window_does() {
     let secret = f.fixture.path("parent", "content/secret.md");
     let other = write(&f.fixture.home.join("users/2/notes.md"), "other");
     for window in [&main, &pane] {
-        assert_eq!(read(window, secret.clone()).unwrap(), "parent-secret.md-bytes");
+        assert_eq!(
+            read(window, secret.clone()).unwrap(),
+            "parent-secret.md-bytes"
+        );
         assert!(read(window, other.clone()).is_err());
     }
+}
+
+/// `cmd` invoked from `window` with `args`, its JSON answer or error.
+fn invoke(
+    window: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+    cmd: &str,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, serde_json::Value> {
+    use tauri::test::{get_ipc_response, INVOKE_KEY};
+    get_ipc_response(
+        window,
+        tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        },
+    )
+    .map(|body| body.deserialize::<serde_json::Value>().unwrap())
+}
+
+#[test]
+fn the_scanner_commands_read_with_the_owning_teams_scope() {
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    let f = AppFixture::new();
+    let app = mock_builder()
+        .manage(crate::commands::local_profile::LocalProfileState::for_test(
+            &f.fixture.home,
+            1,
+            crate::commands::local_profile::MachineOwner::Local {
+                id: uuid::Uuid::new_v4().to_string(),
+            },
+        ))
+        .manage(crate::mcp::state::ActiveTeamState::default())
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::pipeline_scanner::scan_pipeline_tree,
+            crate::commands::pipeline_scanner::get_story_details,
+            crate::commands::pipeline_scanner::read_epic_repos,
+            crate::commands::pipeline_scanner::find_nearest_valid_scope
+        ])
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    app.state::<crate::mcp::state::ActiveTeamState>()
+        .update(crate::mcp::state::ActiveTeam {
+            org_slug: "acme/ctx".into(),
+            team_name: "child".into(),
+        });
+    let main =
+        tauri::WebviewWindowBuilder::new(&app, crate::windows::MAIN_LABEL, Default::default())
+            .build()
+            .unwrap();
+    // The active team (child) is not shared its parent's secret or content root; the
+    // scanner reads them as the person, and refuses another profile's tree.
+    let secret = f.fixture.path("parent", "content/secret.md");
+    let content = f.fixture.path("parent", "content");
+    let other = f.fixture.home.join("users/2/orgs/acme/ctx");
+    copy_org(&f.fixture.root, &other);
+    let theirs = other.join("parent/content");
+    let story = |path: &Path| {
+        invoke(
+            &main,
+            "get_story_details",
+            serde_json::json!({ "filePath": path }),
+        )
+    };
+    let epic = |path: &Path| {
+        invoke(
+            &main,
+            "read_epic_repos",
+            serde_json::json!({ "epicFilePath": path }),
+        )
+    };
+    let scope = |path: &Path| {
+        invoke(
+            &main,
+            "find_nearest_valid_scope",
+            serde_json::json!({ "teamContentPath": path, "pipelineRoot": "", "scopePath": "" }),
+        )
+    };
+    let scan = |path: &Path| {
+        invoke(
+            &main,
+            "scan_pipeline_tree",
+            serde_json::json!({
+                "teamContentPath": path, "pipelineRoot": "", "scopePath": "", "mainDoc": ""
+            }),
+        )
+    };
+    assert!(story(&secret).is_ok());
+    assert!(epic(&secret).is_ok());
+    assert!(scope(&content).is_ok());
+    assert!(scan(&content).is_ok());
+    assert!(story(&theirs.join("secret.md")).is_err());
+    assert!(epic(&theirs.join("secret.md")).is_err());
+    assert!(scope(&theirs).is_err());
+    assert!(scan(&theirs).is_err());
+}
+
+#[test]
+fn main_window_reads_its_own_workspace_dirs() {
+    use crate::context_repo::{
+        path_to_branch_workspace, path_to_epic_workspace, path_to_worker_workspace,
+    };
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let home = &f.fixture.home;
+    let repo = crate::domain::SourceRepoSlug::new("acme", "api").unwrap();
+    let workspaces = |principal: u64| {
+        let principal = crate::domain::Principal::from(principal);
+        [
+            path_to_epic_workspace(home, &principal, "acme/ctx", "EP-1").join("acme/api"),
+            path_to_branch_workspace(home, &principal, "acme/ctx", &repo, "feat-x"),
+            path_to_worker_workspace(home, &principal, "acme/ctx", "child", "ops"),
+        ]
+    };
+    for (own, theirs) in workspaces(1).into_iter().zip(workspaces(2)) {
+        // The worktree editor lists the workspace and reads its files.
+        let source = write(&own.join("src/main.rs"), "fn main() {}");
+        assert_eq!(editor_read_fs(app).read(&source).unwrap(), "fn main() {}");
+        assert!(editor_read_fs(app)
+            .list(&own)
+            .unwrap()
+            .iter()
+            .any(|row| row.name == "src"));
+        // Another profile's workspace of the same kind is refused.
+        main_window_refuses(app, &write(&theirs.join("src/main.rs"), "fn main() {}"));
+        #[cfg(unix)]
+        {
+            // A link in the workspace out of it is refused.
+            let link = own.join("profile-notes.md");
+            let notes = write(&home.join("users/1/profile-notes.md"), "notes");
+            std::os::unix::fs::symlink(&notes, &link).unwrap();
+            main_window_refuses(app, &link);
+        }
+    }
+    // The rest of the profile's own tree stays refused.
+    main_window_refuses(
+        app,
+        &write(&home.join("users/1/attachments.yml"), "attachments: {}\n"),
+    );
+}
+
+#[test]
+fn an_in_repo_link_to_a_profiles_tree_is_refused() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let content = f.fixture.path("parent", "content");
+    for uid in ["1", "2"] {
+        let tree = f.fixture.home.join("users").join(uid);
+        write(&tree.join("profile-notes.md"), "profile-bytes");
+        #[cfg(unix)]
+        {
+            let link = content.join(format!("profile-{uid}"));
+            std::os::unix::fs::symlink(&tree, &link).unwrap();
+            main_window_refuses(app, &link.join("profile-notes.md"));
+            assert!(editor_read_fs(app).list(&link).is_err());
+        }
+    }
+}
+
+/// A copy of the fixture's org at `to`, named `slug` in its org.yml.
+fn org_named(f: &AppFixture, to: &Path, slug: &str) -> PathBuf {
+    copy_org(&f.fixture.root, to);
+    write(
+        &to.join("org.yml"),
+        &format!("slug: {slug}\ndisplay_name: Org\ncreated_at: '2026-01-01T00:00:00Z'\n"),
+    )
+}
+
+/// `checkout`, a git checkout, attached by `principal`.
+fn attach(f: &AppFixture, principal: u64, checkout: &Path) {
+    git2::Repository::init(checkout).unwrap();
+    crate::context_repo::context_attachments::attach(
+        &f.fixture.home,
+        &crate::domain::Principal::from(principal),
+        checkout,
+    )
+    .unwrap();
+}
+
+#[test]
+fn main_window_reads_keep_other_roots_and_profiles_bounded() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let principal = crate::domain::Principal::from(1u64);
+    let temp = f.fixture.temp.path().canonicalize().unwrap();
+    // Another profile's attachment, of this org's slug.
+    let theirs = temp.join("their-checkout");
+    org_named(&f, &theirs, "acme/ctx");
+    attach(&f, 2, &theirs);
+    main_window_refuses(app, &theirs.join("child/content/secret.md"));
+    main_window_refuses(app, &theirs.join("parent/content/shared.md"));
+    // The profile's own attachment of another org reads with that org's owner scope,
+    // which the active team's scope (frames and MCP) does not have.
+    let beta = temp.join("beta-checkout");
+    org_named(&f, &beta, "beta/ctx");
+    attach(&f, 1, &beta);
+    let secret = beta.join("parent/content/secret.md");
+    assert!(validate_context_path(&secret, app).is_err());
+    assert_eq!(
+        editor_read_fs(app).read(&secret).unwrap(),
+        "parent-secret.md-bytes"
+    );
+    assert!(validate_main_window_read_path_owned(&secret.to_string_lossy(), app).is_ok());
+    // A link from the org into a scratch team or an attachment is refused.
+    let (space, _) = crate::context_repo::scratch_space::ensure_org_space(
+        &f.fixture.home,
+        &principal,
+        "zeta/ctx",
+    )
+    .unwrap();
+    let scratch = write(&space.content_dir().join("notes.md"), "zeta-scratch");
+    #[cfg(unix)]
+    {
+        let content = f.fixture.path("child", "content");
+        for (name, target) in [("zeta-scratch.md", scratch), ("beta.md", secret)] {
+            let link = content.join(name);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            main_window_refuses(app, &link);
+        }
+    }
+}
+
+#[test]
+fn main_window_reads_another_org_of_the_profile_with_owner_scope() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let zeta = f.fixture.home.join("users/1/orgs/zeta/ctx");
+    org_named(&f, &zeta, "zeta/ctx");
+    let secret = zeta.join("parent/content/secret.md");
+    // Frames and MCP keep the active team's scope; the main window reads as the person.
+    assert!(validate_context_path(&secret, app).is_err());
+    assert_eq!(
+        editor_read_fs(app).read(&secret).unwrap(),
+        "parent-secret.md-bytes"
+    );
+    assert!(validate_main_window_read_path_owned(&secret.to_string_lossy(), app).is_ok());
+    #[cfg(unix)]
+    {
+        // The profile's org roots count as one root: a link from one into another reads.
+        let link = f.fixture.path("child", "content/zeta.md");
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        assert_eq!(
+            editor_read_fs(app).read(&link).unwrap(),
+            "parent-secret.md-bytes"
+        );
+        assert!(validate_main_window_read_path_owned(&link.to_string_lossy(), app).is_ok());
+        let dir = f.fixture.path("child", "content/zeta-parent");
+        std::os::unix::fs::symlink(zeta.join("parent/content"), &dir).unwrap();
+        assert!(editor_read_fs(app)
+            .list(&dir)
+            .unwrap()
+            .iter()
+            .any(|row| row.name == "secret.md"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn main_window_reads_through_a_symlinked_home() {
+    use std::os::unix::fs::symlink;
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let temp = f.fixture.temp.path().canonicalize().unwrap();
+    let alias = temp.join("alias");
+    std::fs::create_dir(&alias).unwrap();
+    symlink(&f.fixture.home, alias.join(".codesense")).unwrap();
+    // AppFixture restores HOME when it drops.
+    std::env::set_var("HOME", &alias);
+    let linked = alias.join(".codesense/users/1/orgs/acme/ctx");
+    for root in [&linked, &f.fixture.root] {
+        assert_eq!(
+            editor_read_fs(app)
+                .read(&root.join("parent/content/secret.md"))
+                .unwrap(),
+            "parent-secret.md-bytes"
+        );
+    }
+    let other = alias.join(".codesense/users/2/orgs/acme/ctx");
+    copy_org(&f.fixture.root, &other);
+    main_window_refuses(app, &other.join("parent/content/secret.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn main_window_reads_through_a_symlinked_org_root() {
+    use std::os::unix::fs::symlink;
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let temp = f.fixture.temp.path().canonicalize().unwrap();
+    let real = temp.join("real-ctx");
+    std::fs::rename(&f.fixture.root, &real).unwrap();
+    symlink(&real, &f.fixture.root).unwrap();
+    let secret = f.fixture.path("parent", "content/secret.md");
+    assert_eq!(
+        editor_read_fs(app).read(&secret).unwrap(),
+        "parent-secret.md-bytes"
+    );
+    assert!(validate_main_window_read_path_owned(&secret.to_string_lossy(), app).is_ok());
+    // A managed org root linked into another profile's tree is refused.
+    let theirs = f.fixture.home.join("users/2/orgs/zeta/ctx");
+    org_named(&f, &theirs, "zeta/ctx");
+    let zeta = f.fixture.home.join("users/1/orgs/zeta/ctx");
+    std::fs::create_dir_all(zeta.parent().unwrap()).unwrap();
+    symlink(&theirs, &zeta).unwrap();
+    main_window_refuses(app, &zeta.join("parent/content/secret.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn main_window_reads_through_a_symlinked_worktree_root() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let temp = f.fixture.temp.path().canonicalize().unwrap();
+    let real = temp.join("wt-real");
+    write(&real.join("src/main.rs"), "fn main() {}");
+    let link = temp.join("wt-link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    story_worktree(&f, 1, &link);
+    assert_eq!(
+        editor_read_fs(app).read(&link.join("src/main.rs")).unwrap(),
+        "fn main() {}"
+    );
+    assert!(editor_read_fs(app).list(&link).is_ok());
 }

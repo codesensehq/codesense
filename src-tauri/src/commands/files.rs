@@ -692,20 +692,23 @@ fn require_resolved_inside_root<R: tauri::Runtime>(
 }
 
 /// Whether `path` resolves inside a root of the active profile that holds it: the contexts
-/// dir; in the profile's own tree, the org root holding it (its clone, a context worktree
-/// or the placed docs, reached without a link) or that org's scratch space, or the
-/// profile's scratch for a scratch path; else the profile's attachment, context worktree
-/// and story worktree roots. Another profile's tree holds none of them. Cheap-first, as
-/// the reader gate: a path in the profile's tree never reads the worktree index.
+/// dir; in the profile's own tree, its `_epic/`, `_branch/` and `_worker/` workspace dirs,
+/// the org root holding it (its clone, a context worktree or the placed docs, reached
+/// without a link) or that org's scratch space, any of its managed org roots for a path in
+/// one of them, or the profile's scratch for a scratch path; else the profile's attachment, context worktree and story worktree roots.
+/// Another profile's tree holds none of them. Cheap-first, as the reader gate: a path in
+/// the profile's tree reads the worktree index only to name a context worktree's org.
 fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
     use crate::context_repo::{inheritance, path_to_user_home, scratch_space};
-    use crate::install::worktree_index::{iter_records, WorktreeRecord};
+    use crate::context_repo::{BRANCH_DIR, EPIC_DIR, WORKER_DIR};
+    use crate::install::worktree_index::{context_records, iter_records, WorktreeRecord};
     let Ok(real) = inheritance::real_path(path) else {
         return false;
     };
     let holds = |root: &Path| inheritance::real_path(root).is_ok_and(|root| real.starts_with(root));
     let normalized = normalize_path_components(path);
-    if contexts_dir(app).is_ok_and(|contexts| normalized.starts_with(&contexts) && holds(&contexts)) {
+    if contexts_dir(app).is_ok_and(|contexts| normalized.starts_with(&contexts) && holds(&contexts))
+    {
         return true;
     }
     let (Some(home), Some(profile)) = (
@@ -717,6 +720,12 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
     let principal = &profile.principal;
     let own = path_to_user_home(&home, principal);
     let own_real = inheritance::real_path(&own).ok();
+    let tree = OwnTree {
+        home: &home,
+        principal,
+        own: &own,
+        own_real: own_real.as_deref(),
+    };
     // `path` spelled below the profile's tree, from either spelling of it.
     let inside = std::iter::once(own.as_path())
         .chain(own_real.as_deref())
@@ -724,21 +733,43 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
         .map(|rest| own.join(rest));
     if let Some(inside) = inside {
         let scratch = scratch_space::scratch_root(&home, principal);
+        let workspaces = [EPIC_DIR, BRANCH_DIR, WORKER_DIR].map(|dir| own.join(dir));
         if inside.starts_with(&scratch) {
             if holds(&scratch) {
+                return true;
+            }
+        } else if let Some(workspace) = workspaces.iter().find(|dir| inside.starts_with(dir)) {
+            if tree.reached_without_a_link(workspace) && holds(workspace) {
                 return true;
             }
         } else if let Some(org) = inside
             .ancestors()
             .take_while(|dir| dir.starts_with(&own))
             .find(|dir| dir.join("org.yml").is_file())
-            .filter(|org| reached_without_a_link(org, &own, own_real.as_deref()))
+            .filter(|org| tree.reached_without_a_link(org))
         {
+            // The scratch slug comes from where the org sits, never from its org.yml.
+            let slug = || {
+                tree.managed_org_slug(org).or_else(|| {
+                    context_records(&home, principal)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .find(|record| inheritance::normalize(&record.root) == org)
+                        .map(|record| record.org)
+                })
+            };
+            // The profile's managed org roots count as one root: a link from one of its
+            // orgs into another of them is followed.
+            let in_an_org = || {
+                tree.managed_org_slug(org).is_some()
+                    && tree.managed_org_roots().iter().any(|root| holds(root))
+            };
             if holds(org)
-                || inheritance::org_slug_of(org).is_some_and(|slug| {
+                || slug().is_some_and(|slug| {
                     scratch_space::scratch_org_root(&home, principal, &slug)
                         .is_ok_and(|space| holds(&space))
                 })
+                || in_an_org()
             {
                 return true;
             }
@@ -763,14 +794,84 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
         .any(|root| path_within_any_root(path, std::slice::from_ref(&root)) && holds(&root))
 }
 
-/// Whether `dir`, below the profile's tree `own`, is where it is spelled rather than
-/// where a link in the profile's tree points: a link to another org root must not make
-/// that root the bound.
-fn reached_without_a_link(dir: &Path, own: &Path, own_real: Option<&Path>) -> bool {
-    let (Some(own_real), Ok(rest)) = (own_real, dir.strip_prefix(own)) else {
-        return false;
-    };
-    crate::context_repo::inheritance::real_path(dir).is_ok_and(|real| real == own_real.join(rest))
+/// The active profile's tree `own` (`users/<principal>/`) and its real spelling.
+struct OwnTree<'a> {
+    home: &'a Path,
+    principal: &'a crate::domain::Principal,
+    own: &'a Path,
+    own_real: Option<&'a Path>,
+}
+
+impl OwnTree<'_> {
+    /// Whether `dir`, below the profile's tree, is where it is spelled rather than where a
+    /// link in the profile's tree points: a link to another org root must not make that
+    /// root the bound. The profile's managed org root may itself be a link, but not into
+    /// another profile's tree.
+    fn reached_without_a_link(&self, dir: &Path) -> bool {
+        use crate::context_repo::inheritance::real_path;
+        let (Some(own_real), Ok(rest)) = (self.own_real, dir.strip_prefix(self.own)) else {
+            return false;
+        };
+        let Ok(real) = real_path(dir) else {
+            return false;
+        };
+        real == own_real.join(rest)
+            || (self.managed_org_slug(dir).is_some() && !self.in_another_profile(&real))
+    }
+
+    /// The `<owner>/<repo>` slug of `dir` when it is the profile's managed org root
+    /// (`users/<principal>/orgs/<owner>/<repo>`), read from the path alone.
+    fn managed_org_slug(&self, dir: &Path) -> Option<String> {
+        let rest = dir.strip_prefix(self.own).ok()?;
+        let parts: Vec<_> = rest.components().map(|c| c.as_os_str().to_str()).collect();
+        let [Some(orgs), Some(owner), Some(repo)] = parts[..] else {
+            return None;
+        };
+        let slug = format!("{owner}/{repo}");
+        (orgs == crate::context_repo::ORGS_DIR
+            && crate::context_repo::path_to_managed_org_root(self.home, self.principal, &slug)
+                == dir)
+            .then_some(slug)
+    }
+
+    /// The profile's managed org roots, each reached without a link or by a link that
+    /// stays out of another profile's tree.
+    fn managed_org_roots(&self) -> Vec<PathBuf> {
+        let dirs = |dir: &Path| {
+            fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>()
+        };
+        dirs(&self.own.join(crate::context_repo::ORGS_DIR))
+            .iter()
+            .flat_map(|owner| dirs(owner))
+            .filter(|root| {
+                root.join("org.yml").is_file()
+                    && self.managed_org_slug(root).is_some()
+                    && self.reached_without_a_link(root)
+            })
+            .collect()
+    }
+
+    /// Whether the real path `real` lies in another profile's `users/<id>/`, by either
+    /// spelling of that tree.
+    fn in_another_profile(&self, real: &Path) -> bool {
+        use crate::context_repo::inheritance::real_path;
+        let users = self.home.join(crate::context_repo::USERS_DIR);
+        let Ok(entries) = fs::read_dir(&users) else {
+            return false;
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|tree| tree != self.own)
+            .any(|tree| {
+                real.starts_with(&tree) || real_path(&tree).is_ok_and(|t| real.starts_with(t))
+            })
+    }
 }
 
 fn editor_read_fs_for<R: tauri::Runtime>(

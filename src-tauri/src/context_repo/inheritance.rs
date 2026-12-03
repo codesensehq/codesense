@@ -894,7 +894,9 @@ impl TeamView {
             .find(|p| p.join("teams.yml").is_file() || p.join("org.yml").is_file())
         {
             let slug = org_slug_of(source).ok_or_else(missing)?;
-            return Ok((self.org == slug && same_profile(source, root)).then(|| source.to_path_buf()));
+            return Ok(
+                (self.org == slug && same_profile(source, root)).then(|| source.to_path_buf())
+            );
         }
         Ok(None)
     }
@@ -1015,19 +1017,37 @@ impl TeamView {
     }
 }
 
+/// False when `source` and the reader's `root` belong to two different profiles:
+/// another profile's clone or attachment of the reader's org is that profile's, not
+/// the reader's. A side outside `users/` is owned by the profile that attached it;
+/// when only one side's owner is known, the two are not the same profile.
+fn same_profile(source: &Path, root: &Path) -> bool {
+    let (source_ns, root_ns) = (profile_namespace(source), profile_namespace(root));
+    let home = source_ns
+        .as_ref()
+        .or(root_ns.as_ref())
+        .map(|(home, _)| home.clone())
+        .or_else(crate::commands::paths::codesense_home_dir);
+    let owner = |path: &Path, namespace: Option<(PathBuf, crate::domain::Principal)>| {
+        namespace.map(|(_, principal)| principal).or_else(|| {
+            let home = home.as_deref()?;
+            std::iter::once(normalize(path))
+                .chain(real_path(path).ok())
+                .find_map(|path| super::context_attachments::location_for_path(home, &path).ok()?)
+                .map(|location| location.principal)
+        })
+    };
+    match (owner(source, source_ns), owner(root, root_ns)) {
+        (Some(source), Some(root)) => source == root,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// The one other org a team caller reads: the bundled docs, at the placed docs
 /// root of the profile the path sits in and under the bundle's slug. Neither
 /// alone is enough, and a profile-shaped folder inside any org's repo is not a
 /// profile, so a copy nested in another org never passes.
-/// False when `source` and the reader's `root` lie in two different profiles' trees:
-/// another profile's clone of the reader's org is that profile's, not the reader's.
-fn same_profile(source: &Path, root: &Path) -> bool {
-    match (profile_namespace(source), profile_namespace(root)) {
-        (Some(source), Some(root)) => source == root,
-        _ => true,
-    }
-}
-
 fn is_placed_docs(memo: &mut ScopeMemo, source: &Path, slug: &str) -> bool {
     use super::codesense_docs::{bundle_info, docs_root};
     slug == bundle_info().slug
@@ -1738,7 +1758,7 @@ mod checkout_tests {
     #[test]
     fn a_rebased_layer_uses_the_checkouts_sharing_declarations() {
         let (home, root) = test_fixture();
-        let checkout = home.path().join("retained-context");
+        let checkout = home.path().join("users/1/retained-context");
         for entry in walkdir::WalkDir::new(&root)
             .into_iter()
             .filter_map(Result::ok)
@@ -1801,6 +1821,35 @@ mod checkout_tests {
         std::fs::write(checkout.join("parent/config/sharing.yml"), "share: []\n").unwrap();
         assert!(!parent.rebased(&root, &checkout).exists("shared.md"));
         assert!(parent.exists("shared.md"));
+    }
+
+    fn attach(home: &Path, principal: u64, checkout: &Path) {
+        git2::Repository::init(checkout).unwrap();
+        crate::context_repo::context_attachments::attach(home, &principal.into(), checkout)
+            .unwrap();
+    }
+
+    #[test]
+    fn another_profiles_attachment_of_the_org_is_not_a_source() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("their-context");
+        for entry in walkdir::WalkDir::new(&root).into_iter().flatten() {
+            let target = checkout.join(entry.path().strip_prefix(&root).unwrap());
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(target).unwrap();
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+        let child = team_view(&root, "acme/ctx", "child");
+        let theirs = checkout.join("grand/content/shared.md");
+        // A checkout outside `users/` that no profile attached is no profile's.
+        assert!(child.read_path(&theirs).is_err());
+        attach(home.path(), 2, &checkout);
+        assert!(child.read_path(&theirs).is_err());
+        assert!(child
+            .read_path(&root.join("grand/content/shared.md"))
+            .is_ok());
     }
 }
 
