@@ -213,7 +213,6 @@ pub(crate) enum LaunchTarget {
         cwd: PathBuf,
         scope: ActiveTeam,
         workspace_id: String,
-        workspace_name: String,
     },
 }
 
@@ -809,7 +808,6 @@ async fn plan_named(
             cwd,
             scope,
             workspace_id: named.id.clone(),
-            workspace_name: named.name.clone(),
         },
         handle,
         name: named.name.clone(),
@@ -3059,11 +3057,11 @@ impl OpenHost for AppOpenHost {
                 cwd,
                 scope,
                 workspace_id,
-                workspace_name,
             } => {
                 // The tab lands in the named workspace's own host workspace,
-                // `<teamKey>|ws:<slug>`, the key its tab-grid layout is saved under.
-                let mut home = super::mcp_workspace::LaunchHome::new(
+                // `<teamKey>|ws:<slug>`, the key its tab-grid layout is saved under. Its
+                // descriptor's display name is that id, which keys the workspace's room.
+                let home = super::mcp_workspace::LaunchHome::new(
                     &scope.org,
                     Some(&scope.team),
                     &workspace_id,
@@ -3071,7 +3069,6 @@ impl OpenHost for AppOpenHost {
                     &cwd,
                     launch.view,
                 );
-                home.descriptor.display_name = workspace_name;
                 launch_managed_dir_session_typed(
                     &self.app,
                     &handle,
