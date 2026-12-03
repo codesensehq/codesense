@@ -50,6 +50,8 @@ pub(crate) const TAG_LAUNCH_ROLE: &str = "launchRole";
 pub(crate) const TAG_LAUNCH_AVATAR: &str = "launchAvatar";
 /// The story the session works on.
 pub(crate) const TAG_LAUNCH_STORY: &str = "launchStory";
+/// The named workspace (`ws:<slug>`) the session was launched or adopted into.
+pub(crate) const TAG_LAUNCH_WORKSPACE: &str = "launchWorkspace";
 /// The directory recorded at launch.
 pub(crate) const TAG_LAUNCH_CWD: &str = "launchCwd";
 /// The routine that launched this session, independent of its current cwd.
@@ -70,7 +72,7 @@ pub(crate) const TAG_LAUNCH_CHAT_MEMBER: &str = "launchChatMember";
 const TAG_REMOTE_HANDLE: &str = "remoteHandle";
 
 /// Every tag only the app writes.
-const LAUNCH_TAGS: [&str; 18] = [
+const LAUNCH_TAGS: [&str; 19] = [
     TAG_LAUNCH_HANDLE,
     TAG_LAUNCH_AGENT_REVISION,
     TAG_LAUNCH_TEAM,
@@ -84,6 +86,7 @@ const LAUNCH_TAGS: [&str; 18] = [
     TAG_LAUNCH_ROLE,
     TAG_LAUNCH_AVATAR,
     TAG_LAUNCH_STORY,
+    TAG_LAUNCH_WORKSPACE,
     TAG_LAUNCH_CWD,
     TAG_LAUNCH_ROUTINE,
     TAG_LAUNCH_DEADLINE,
@@ -168,6 +171,7 @@ impl DashboardLaunchState {
             (TAG_LAUNCH_ROLE.to_string(), entry.meta.role.clone()),
             (TAG_LAUNCH_AVATAR.to_string(), entry.meta.avatar.clone()),
             (TAG_LAUNCH_STORY.to_string(), entry.meta.story.clone()),
+            (TAG_LAUNCH_WORKSPACE.to_string(), entry.meta.workspace.clone()),
             (TAG_LAUNCH_ROUTINE.to_string(), entry.routine_key.clone()),
             ("chatWorkspaceId".into(), entry.chat_workspace_id.clone()),
             (
@@ -275,6 +279,7 @@ impl DashboardLaunchState {
         entry.meta.role = launch.role.clone();
         entry.meta.avatar = launch.avatar.clone();
         entry.meta.story = launch.story.clone();
+        entry.meta.workspace = launch.workspace.clone();
         entry.routine_key = launch.routine_key.clone();
         // A restore keeps the work item the session had, and never mints one.
         let kept = launch.work_item.clone().or(persisted_work_item);
@@ -331,6 +336,8 @@ pub(crate) struct RestoredLaunch {
     pub role: Option<String>,
     pub avatar: Option<String>,
     pub story: Option<String>,
+    /// The named workspace the tab recorded, from [`TAG_LAUNCH_WORKSPACE`].
+    pub workspace: Option<String>,
     pub chat_workspace_id: Option<String>,
     pub routine_key: Option<String>,
     /// the deadline-sweep budget the live tab recorded, from
@@ -384,6 +391,9 @@ pub(crate) fn restorable_launches(snapshot: &LayoutSnapshot) -> Vec<RestoredLaun
             role: tag(tags, TAG_LAUNCH_ROLE),
             avatar: tag(tags, TAG_LAUNCH_AVATAR),
             story: tag(tags, TAG_LAUNCH_STORY),
+            workspace: crate::commands::workspace_chat::resolve::named_workspace_id(
+                tags.get(TAG_LAUNCH_WORKSPACE).map(String::as_str),
+            ),
             routine_key: tag(tags, TAG_LAUNCH_ROUTINE),
             chat_workspace_id: tag(tags, "chatWorkspaceId"),
             deadline_ms: epoch_tag(tags, TAG_LAUNCH_DEADLINE),

@@ -188,6 +188,58 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
     assert!(report.row_meta_len >= 1, "the notes' head is kept");
 }
 
+/// The largest review folder of a 2,000-file tree, listed warm as the harness lists it.
+fn largest_folder_listing(tmp: &tempfile::TempDir) -> (ContentAccess, &'static str) {
+    let (tree, mix) = shaped(tmp);
+    let access = ContentAccess::new(
+        tree.root().canonicalize().unwrap(),
+        None,
+        CallerScope::Human,
+    );
+    let folder = mix.review_folders()[0];
+    assert!(!access.untinted_rows(Some(folder)).unwrap().is_empty());
+    (access, folder)
+}
+
+#[test]
+fn a_profiled_listing_splits_into_four_shares_that_add_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (access, folder) = largest_folder_listing(&tmp);
+    let rows = access.untinted_rows(Some(folder)).unwrap();
+
+    let (profiled, split) = file_surface::RowTimes::profile(|| access.untinted_rows(Some(folder)));
+    assert_eq!(profiled.unwrap(), rows, "profiling changes no row");
+    for (share, spent) in [
+        ("enumerate", split.enumerate),
+        ("admit", split.admit),
+        ("stat", split.stat),
+        ("build", split.build),
+    ] {
+        assert!(spent > Duration::ZERO, "{share} took no time: {split:?}");
+    }
+    let sum = split.enumerate + split.admit + split.stat + split.build;
+    let bound = Duration::from_millis(2).max(split.total / 20);
+    assert!(
+        sum.abs_diff(split.total) <= bound,
+        "the shares sum to {sum:?}, not about {:?}",
+        split.total
+    );
+    assert!(file_surface::RowTimes::is_idle(), "a profile disarms");
+
+    let report = measure_html(&access.own, &[folder.to_owned()], 1, None).unwrap();
+    let split = &report.folders[0].split;
+    assert!(split.total_ms > 0.0 && split.admit_ms > 0.0, "{split:?}");
+}
+
+#[test]
+fn an_unprofiled_listing_records_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (access, folder) = largest_folder_listing(&tmp);
+    access.untinted_rows(Some(folder)).unwrap();
+    access.untinted_rows(None).unwrap();
+    assert!(file_surface::RowTimes::is_idle());
+}
+
 #[test]
 fn the_edits_use_a_probe_when_the_view_lists_no_file_and_remove_it() {
     let tmp = tempfile::tempdir().unwrap();
@@ -494,8 +546,19 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
             "list_p95_ms",
             "rows",
             "scoped",
+            "split",
             "warm_files_read",
             "whole"
+        ]
+    );
+    assert_eq!(
+        keys(&folder["split"]),
+        [
+            "admit_ms",
+            "build_ms",
+            "enumerate_ms",
+            "stat_ms",
+            "total_ms"
         ]
     );
     assert_eq!(

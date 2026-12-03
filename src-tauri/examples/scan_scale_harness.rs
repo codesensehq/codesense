@@ -35,6 +35,8 @@
 //!                                "edit_ms", "rows", "files_read" },
 //!               "folders": [ { "folder", "rows", "files_read", "cold_ms", "list_p50_ms",
 //!                              "list_p95_ms", "warm_files_read",
+//!                              "split":  { "enumerate_ms", "admit_ms", "stat_ms", "build_ms",
+//!                                          "total_ms" },
 //!                              "whole":  { "pathspec", "paths", "p50_ms", "p95_ms" },
 //!                              "scoped": { "pathspec", "paths", "p50_ms", "p95_ms" } } ],
 //!               "row_meta_len" }
