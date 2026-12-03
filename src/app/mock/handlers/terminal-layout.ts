@@ -12,6 +12,7 @@ import {
   agentTeamHostSnapshots,
   agentTeamTabs,
   isAgentTeamWorld,
+  TABLESS_AGENT_SESSION,
   isAgentTeamsWorld,
   SECOND_ORG_SLUG,
   SECOND_TEAM_CONTENT_PATH,
@@ -383,14 +384,20 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
       ),
     terminal_close_tab: (args) =>
       host.closeTab(reference(args.session, "session"), args.mode as TerminalCloseMode),
-    terminal_place_tab: (args) =>
-      host.placeTab(
-        reference(args.session, "session"),
-        String(args.workspace),
-        args.placement as TerminalPlacement,
-        args.index as number | undefined,
-        args.descriptor as TerminalWorkspaceDescriptor | undefined,
-      ),
+    terminal_place_tab: (args) => {
+      const session = reference(args.session, "session");
+      const workspace = String(args.workspace);
+      const placement = args.placement as TerminalPlacement;
+      const index = args.index as number | undefined;
+      const target = args.descriptor as TerminalWorkspaceDescriptor | undefined;
+      // The team world's tabless agent: its running session gets its first tab where it is placed.
+      if (agentTeam && session === TABLESS_AGENT_SESSION && !host.contains(session)) {
+        if (!target) throw new Error(`layout: no workspace ${workspace}`);
+        host.seed(workspace, target, { session, name: "Docs link sweep", placement });
+        return;
+      }
+      host.placeTab(session, workspace, placement, index, target);
+    },
     terminal_rename_tab: (args) =>
       host.renameTab(reference(args.session, "session"), String(args.name)),
     terminal_move_tab: (args) =>

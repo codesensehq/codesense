@@ -1412,6 +1412,16 @@ export function createMockAgents(
     },
     dashboard_launch_begin: () => true,
     dashboard_launch_abort: () => undefined,
+    // A click adopted a session into a named workspace: its row's room is that workspace's.
+    dashboard_adopt_session_workspace: (args) => {
+      const row = sessions.find((r) => r.sessionId === args.sessionId);
+      const workspaceId = String(args.workspaceId);
+      if (!row) throw new Error(`no session ${String(args.sessionId)} on this Mac`);
+      if (row.chatWorkspaceId === workspaceId) return undefined;
+      row.chatWorkspaceId = workspaceId;
+      events.emit(SESSION_STATE_CHANGED_EVENT, null);
+      return undefined;
+    },
     // A profile launch's per-session config: nothing to add without a real backend.
     project_mcp_scope_config: () => ({ extraArgs: [], environmentBinding: null }),
     dashboard_kill_by_handle: (args) => {

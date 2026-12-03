@@ -3354,21 +3354,46 @@ impl DashboardLaunchState {
         chat_workspace_for_entry(entry)
     }
 
+    /// Bind `handle`'s session to the room of the workspace its tab is in (`descriptor`): a
+    /// named workspace's, a story workspace's or a folder's. A named workspace the session was
+    /// adopted into still comes first, and a tab in no such workspace leaves it its story's
+    /// room. `true` when the room it binds changed.
     pub(crate) fn bind_chat_descriptor(
         &self,
         handle: &str,
         session: &str,
         descriptor: &codesense_pty_core::layout::WorkspaceDescriptor,
-    ) {
-        if let Some(entry) = self
-            .lock()
+    ) -> bool {
+        let mut inner = self.lock();
+        let Some(entry) = inner
             .by_handle
             .get_mut(handle)
             .filter(|e| e.session_id.as_deref() == Some(session))
-        {
-            entry.chat_workspace_id =
-                super::workspace_chat::resolve::descriptor_workspace_id(descriptor);
-        }
+        else {
+            return false;
+        };
+        let before = chat_workspace_for_entry(entry);
+        entry.chat_workspace_id =
+            super::workspace_chat::resolve::descriptor_workspace_id(descriptor);
+        chat_workspace_for_entry(entry) != before
+    }
+
+    /// Record that `session` was adopted into named workspace `workspace` (`ws:<slug>`): its
+    /// own record names that workspace from now on, so its room and every later click read
+    /// it ahead of any story or folder. `None` for an unbound or remote session, or a
+    /// workspace id that names no named workspace; else whether its room changed.
+    pub(crate) fn adopt_named_workspace(&self, session: &str, workspace: &str) -> Option<bool> {
+        let workspace =
+            super::workspace_chat::resolve::named_workspace_id(Some(workspace))?;
+        let mut inner = self.lock();
+        let handle = inner.by_session.get(session)?.clone();
+        let entry = inner
+            .by_handle
+            .get_mut(&handle)
+            .filter(|e| e.remote_shell.is_none() && e.session_id.as_deref() == Some(session))?;
+        let before = chat_workspace_for_entry(entry);
+        entry.meta.workspace = Some(workspace);
+        Some(chat_workspace_for_entry(entry) != before)
     }
 
     /// Workspace membership follows the binding even when a host is disconnected.
@@ -4149,21 +4174,88 @@ fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
         })
 }
 
-/// Capture workspace context without changing launch provenance or story identity.
-pub(crate) async fn refresh_chat_binding(app: &tauri::AppHandle, session: &str) {
+/// Capture workspace context without changing launch provenance or story identity. `true`
+/// when the session's room changed.
+pub(crate) async fn refresh_chat_binding(app: &tauri::AppHandle, session: &str) -> bool {
+    let Some(state) = app.try_state::<DashboardLaunchState>() else {
+        return false;
+    };
+    if state.remote_handle_for_session(session).is_some() {
+        return false;
+    }
+    let Some(descriptor) = chat_descriptor_for_session(app, session).await else {
+        return false;
+    };
+    let Some(handle) = chat_handle_for_session(app, &state, session, &descriptor).await else {
+        return false;
+    };
+    DashboardLaunchState::bind_chat_descriptor(&state, &handle, session, &descriptor)
+}
+
+/// Rebind `session`'s room to the workspace its tab is in now (a tab moved to another
+/// workspace takes its session's room with it), then, when the room changed, save it on
+/// the tab's launch tags and re-emit the session rows.
+pub(crate) async fn rebind_chat_to_tab(app: &tauri::AppHandle, session: &str) {
+    if refresh_chat_binding(app, session).await {
+        tag_bound_launch(app, session).await;
+        emit_session_state_changed(app);
+    }
+}
+
+/// [`rebind_chat_to_tab`] for a seat whose tab was just placed: a session launched here or
+/// a CLI started by hand that joined a room. A plain shell has no room to move.
+pub(crate) async fn rebind_moved_seat(app: &tauri::AppHandle, session: &str) {
     let Some(state) = app.try_state::<DashboardLaunchState>() else {
         return;
     };
-    if state.remote_handle_for_session(session).is_some() {
-        return;
+    if DashboardLaunchState::is_agent_launch(&state, session)
+        || DashboardLaunchState::is_hand_member(&state, session)
+    {
+        rebind_chat_to_tab(app, session).await;
     }
-    let Some(descriptor) = chat_descriptor_for_session(app, session).await else {
-        return;
-    };
-    let Some(handle) = chat_handle_for_session(app, &state, session, &descriptor).await else {
-        return;
-    };
-    state.bind_chat_descriptor(&handle, session, &descriptor);
+}
+
+/// The registry half of [`dashboard_adopt_session_workspace`]: record `workspace_id` on
+/// `session_id`'s entry. Whether its room changed, or why it was refused (not a named
+/// workspace id, a remote session, a session this Mac does not hold).
+fn adopt_session_workspace_in(
+    state: &DashboardLaunchState,
+    session_id: &str,
+    workspace_id: &str,
+) -> Result<bool, String> {
+    if super::workspace_chat::resolve::named_workspace_id(Some(workspace_id)).is_none() {
+        return Err(format!("not a named workspace: {workspace_id:?}"));
+    }
+    if DashboardLaunchState::remote_handle_for_session(state, session_id).is_some() {
+        return Err("a remote session is not adopted on this Mac".into());
+    }
+    DashboardLaunchState::adopt_named_workspace(state, session_id, workspace_id)
+        .ok_or_else(|| format!("no session {session_id} on this Mac"))
+}
+
+/// A click adopted `session_id` (a CLI started outside any workspace) into the named
+/// workspace `workspace_id` (`ws:<slug>`): its session records that workspace, so its room
+/// and the next click both read it; the record is saved on its tab's launch tags, the
+/// session rows are re-emitted, and its room moves to that workspace's.
+#[tauri::command]
+pub async fn dashboard_adopt_session_workspace(
+    app: tauri::AppHandle,
+    session_id: String,
+    workspace_id: String,
+) -> Result<(), String> {
+    let state = app.state::<DashboardLaunchState>();
+    // A tab this app never registered (a CLI typed into a terminal) is registered under its
+    // own session the way the chat binding registers one.
+    if DashboardLaunchState::handle_for_session(&state, &session_id).is_none() {
+        refresh_chat_binding(&app, &session_id).await;
+    }
+    let changed = adopt_session_workspace_in(&state, &session_id, &workspace_id)?;
+    let rebound = refresh_chat_binding(&app, &session_id).await;
+    tag_bound_launch(&app, &session_id).await;
+    if changed || rebound {
+        emit_session_state_changed(&app);
+    }
+    Ok(())
 }
 
 /// The descriptor of the workspace whose live local tab runs `session`, when that
@@ -11037,6 +11129,60 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(state.workspace_for_session("root-session"), None);
+    }
+
+    #[test]
+    fn adopting_a_session_records_its_named_workspace_and_moves_its_room() {
+        use codesense_pty_core::layout::WorkspaceDescriptor;
+        let state = DashboardLaunchState::new(4);
+        // A CLI started by hand in a folder: its room is that folder's.
+        state.register("s-hand", "s-hand", None);
+        state.bind_chat_descriptor(
+            "s-hand",
+            "s-hand",
+            &WorkspaceDescriptor {
+                kind: "generic".into(),
+                worktree_path: Some("/repo".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("generic:/repo"));
+        assert_eq!(adopt_session_workspace_in(&state, "s-hand", "ws:untitled-1"), Ok(true));
+        assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
+        let row = state.snapshot().into_iter().find(|r| r.handle == "s-hand").unwrap();
+        assert_eq!(row.meta.workspace.as_deref(), Some("ws:untitled-1"));
+        // Adopting it again changes nothing, so nothing is re-announced.
+        assert_eq!(adopt_session_workspace_in(&state, "s-hand", "ws:untitled-1"), Ok(false));
+
+        // A story worker adopted into a named workspace: the named room comes first.
+        state
+            .begin_with_provenance(
+                "S-1#dev",
+                None,
+                LaunchRecord {
+                    meta: LaunchMeta {
+                        story: Some("S-1".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        state.bind("S-1#dev", "s-dev", None).unwrap();
+        assert_eq!(state.workspace_for_session("s-dev").as_deref(), Some("story:S-1"));
+        assert_eq!(adopt_session_workspace_in(&state, "s-dev", "ws:alpha"), Ok(true));
+        assert_eq!(state.workspace_for_session("s-dev").as_deref(), Some("ws:alpha"));
+
+        // Refused: an id that names no named workspace, a session this Mac does not hold,
+        // and a remote session.
+        assert!(adopt_session_workspace_in(&state, "s-hand", "story:S-1").is_err());
+        assert!(adopt_session_workspace_in(&state, "s-hand", "ws:").is_err());
+        assert!(adopt_session_workspace_in(&state, "s-nobody", "ws:alpha").is_err());
+        state
+            .reserve_remote_shell(roster_remote_record("remote", "remote-session", "1", true))
+            .unwrap();
+        assert!(adopt_session_workspace_in(&state, "remote-session", "ws:alpha").is_err());
+        assert_eq!(state.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
     }
 
     #[test]
