@@ -23,6 +23,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useTileExpand } from "@/shared/stores/tile-expand";
 import {
   activeRailKey,
   focusSatelliteHolding,
@@ -300,6 +301,22 @@ export function undoTileLayout(teamKey: string): boolean {
   }
   const back = restoreLayout(before, scope.layout);
   return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
+}
+
+/** ⇧⌘M with tiles on: expands the focused tile to fill the area, or restores when it is already
+ *  expanded. Nothing is saved. False with the flag off or no tile to act on, so today's zoom runs;
+ *  with only one tile there is nothing to hide, so it does not claim the key either. */
+export function toggleFocusedTileExpand(): boolean {
+  const scope = scopeOf(getActiveTeamKey());
+  if (!scope?.focused) return false;
+  const expand = useTileExpand.getState();
+  if (leafWorkspaceIds(scope.layout.tree).length < 2 && !(scope.teamKey in expand.byTeam)) {
+    return false;
+  }
+  expand.toggle(scope.teamKey, scope.focused);
+  // Focus stays in the leaf, and comes back to it on restore.
+  focusCell(scope, scope.focused);
+  return true;
 }
 
 /** Moves keyboard focus to `cell` of `teamKey`'s tiles, after the commit that put it there

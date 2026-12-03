@@ -93,6 +93,9 @@ import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { expandedCellOf, useTileExpand } from "@/shared/stores/tile-expand";
+import { findLeafPath, leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { focusTileCell, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
@@ -117,6 +120,7 @@ import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
+import { isExpandEscapeTarget, TileExpandChip } from "./tile-expand-chip";
 import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
@@ -583,6 +587,21 @@ function ActiveTeamHost({
     },
     [teamKey],
   );
+  // An expanded tile fills the area; the rest stay mounted, hidden (`TileHost`'s zoom path).
+  const expandedCell = useTileExpand((s) => (teamKey ? expandedCellOf(s.byTeam, teamKey) : null));
+  const expandPath = useMemo(
+    () => (expandedCell && root ? findLeafPath(root, expandedCell) : null),
+    [expandedCell, root],
+  );
+  const expandName =
+    teamKey && expandPath?.length && expandedCell
+      ? tileNameOf(teamKey, tabs.cells.get(expandedCell)?.active ?? expandedCell)
+      : null;
+  const expandHidden = root ? leafWorkspaceIds(root).length - 1 : 0;
+  // A cell that left the tree ends its expand.
+  useEffect(() => {
+    if (teamKey && expandedCell && root && !expandPath) useTileExpand.getState().restore(teamKey);
+  }, [teamKey, expandedCell, root, expandPath]);
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
@@ -591,9 +610,23 @@ function ActiveTeamHost({
       role="main"
       aria-label={label}
       data-tile-host-mount=""
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && teamKey && expandPath?.length && isExpandEscapeTarget(e.target)) {
+          useTileExpand.getState().restore(teamKey);
+          if (expandedCell) focusTileCell(teamKey, expandedCell);
+        }
+      }}
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <TiledTerminalReconcile />
+      {teamKey && (
+        <TileExpandChip
+          teamKey={teamKey}
+          name={expandName}
+          hidden={expandHidden}
+          cell={expandedCell}
+        />
+      )}
       <TileDragLayer />
       {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
       <AgentTileStopHost />
@@ -604,6 +637,7 @@ function ActiveTeamHost({
               <TileHost
                 // No tree until the org root is known, so no body mounts against a missing root.
                 node={orgRoot ? root : null}
+                zoomPath={expandPath}
                 renderBody={renderBody}
                 renderSkeleton={renderSkeleton}
                 wrapBody={TabFrame}
