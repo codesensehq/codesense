@@ -4447,7 +4447,7 @@
       }
     },
     {
-      "name": "tabs on a gone leaf",
+      "name": "tabs on a gone leaf do nothing",
       "before": {
         "kind": "split",
         "axis": "row",
@@ -4474,10 +4474,29 @@
         "tabs": [],
         "active": ""
       },
-      "fails": true
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      }
     },
     {
-      "name": "tabs on no tree",
+      "name": "tabs on no tree do nothing",
       "before": null,
       "op": {
         "op": "tabs",
@@ -4485,7 +4504,7 @@
         "tabs": [],
         "active": ""
       },
-      "fails": true
+      "after": null
     }
   ],
   "closed": [

@@ -8,8 +8,8 @@
  * An op that can't run (its leaf or split is gone, or the leaf it adds is already placed)
  * returns `KIT_OP_FAILED`. Closing a leaf that is gone and placing one already there succeed and
  * change nothing. `applyClosed` is the twin of `apply_closed`: what an op does to the closed list.
- * A `tabs` op runs on a leaf the tree holds and leaves the tree as it is: the window's tree holds
- * no tabs.
+ * A `tabs` op leaves the tree as it is: the window's tree holds no tabs. Like a close, it runs on a
+ * leaf that is gone as nothing.
  */
 import type { KitOp } from "./kit-op";
 import {
@@ -115,9 +115,8 @@ function entryProblem(entry: unknown): string | null {
 /** Why `tabs` and `active` are not a tile's tabs and the one it shows: up to 4096 refs listed
  *  once with `active` among them, or none with an empty `active`; the twin of `tabs_at`. */
 function tabsProblem(tabs: unknown, active: unknown): string | null {
-  if (!Array.isArray(tabs) || tabs.length > INDEX_MAX || !tabs.every(isRef)) {
-    return '"tabs" is a list of tile refs';
-  }
+  if (!Array.isArray(tabs) || tabs.length > INDEX_MAX) return '"tabs" is a list of tile refs';
+  if (!tabs.every(isRef)) return '"tabs" is a non-empty tile ref';
   if (new Set(tabs).size !== tabs.length) return '"tabs" lists each ref once';
   if (typeof active !== "string") return '"active" is text';
   const shown = tabs.length === 0 ? active === "" : tabs.includes(active);
@@ -215,11 +214,10 @@ function canApply(root: MosaicNode | null, op: KitOp): boolean {
       return op.from === op.to || (has(op.from) && !has(op.to));
     case "remember":
     case "forget":
+    case "tabs":
       return true;
     case "reopen":
       return op.entry.kind === "tab" || !has(op.leafId);
-    case "tabs":
-      return has(op.leafId);
   }
 }
 

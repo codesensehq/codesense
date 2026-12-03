@@ -108,6 +108,17 @@ describe("a tabbed tile's ops in the window", () => {
   });
 });
 
+describe("a refused tab set", () => {
+  it("says why word for word as the store's `tabs_at` does", () => {
+    const why = (tabs: unknown, active: string) =>
+      kitOpProblem({ op: "tabs", leafId: "ws-a", tabs, active });
+    expect(why("ws-a", "ws-a")).toBe('"tabs" is a list of tile refs');
+    expect(why(["ws-a", ""], "ws-a")).toBe('"tabs" is a non-empty tile ref');
+    expect(why(["ws-a", "ws-a"], "ws-a")).toBe('"tabs" lists each ref once');
+    expect(why(["ws-a"], "notes:scratch")).toBe('"active" is one of "tabs", or empty with none');
+  });
+});
+
 describe("the closed list", () => {
   const tab = (n: number): ClosedEntry => ({
     kind: "tab",

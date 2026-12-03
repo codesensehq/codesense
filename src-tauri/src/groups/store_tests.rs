@@ -1924,3 +1924,30 @@ fn a_tiles_tabs_written_by_op_survive_a_restart() {
     }
     assert_eq!(s.load("main").unwrap().file.rev, 3, "nothing was written");
 }
+
+/// A window's tree op batched with tabs for a tile an agent closed since its base: the rebase
+/// runs the tabs as nothing, so the person's swap still lands and nothing collides.
+#[test]
+fn tabs_for_a_tile_closed_meanwhile_never_fail_the_ops_beside_them() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    s.write(
+        "main",
+        by(
+            window("main"),
+            0,
+            vec![place("ws-a"), place("ws-b"), place("ws-c")],
+        ),
+    )
+    .unwrap();
+    let close = op(serde_json::json!({"op": "close", "leafId": "ws-c"}));
+    s.write("main", by(agent("s1"), 1, vec![close])).unwrap();
+
+    let swap = op(serde_json::json!({"op": "swap", "a": "ws-a", "b": "ws-b"}));
+    let tabs = tabs_op("ws-c", &["ws-c", "notes:scratch"], "notes:scratch");
+    let placed = s
+        .write("main", by(window("main"), 1, vec![swap, tabs]))
+        .unwrap();
+    assert_eq!(placed.rev, 3);
+    assert_eq!(leaves_of(&s, "main"), ["ws-b", "ws-a"]);
+}

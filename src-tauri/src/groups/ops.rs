@@ -20,7 +20,9 @@
 //! rebased past another window's close still drops the right one.
 //!
 //! `tabs` keeps a tile's tabs and the one it shows on its leaf, so they come back at launch. The
-//! window's tree holds no tabs, so it runs there as nothing.
+//! window's tree holds no tabs, so it runs there as nothing. Tabs for a leaf that is gone do
+//! nothing and succeed, as a close of it does: a tile another window closed meanwhile never fails
+//! the tree ops batched with its tabs.
 
 use super::shape::{Axis, ClosedEntry, LeafPlace, SavedNode, CLOSED_KEPT};
 use serde_json::Value;
@@ -566,13 +568,12 @@ fn can_apply(root: Option<&SavedNode>, op: &KitOp) -> bool {
     match op {
         KitOp::Pin { .. } | KitOp::Unpin { .. } => false,
         KitOp::Place { .. } | KitOp::Close { .. } | KitOp::CloseToNeighbour { .. } => true,
-        KitOp::Remember { .. } | KitOp::Forget { .. } => true,
+        KitOp::Remember { .. } | KitOp::Forget { .. } | KitOp::Tabs { .. } => true,
         KitOp::Reopen {
             entry: ClosedEntry::Tab { .. },
             ..
         } => true,
         KitOp::Reopen { leaf_id, .. } => !has(leaf_id),
-        KitOp::Tabs { leaf_id, .. } => has(leaf_id),
         KitOp::SplitAt {
             target_leaf_id,
             leaf_id,

@@ -279,7 +279,7 @@ fn a_tabbed_tile_keeps_its_tabs_through_move_swap_and_replace() {
 }
 
 /// A tabs op sets one leaf's tabs and the one it shows, and none puts back the one tab; it touches
-/// that leaf alone, and fails naming it when the leaf is gone.
+/// that leaf alone, and does nothing when the leaf or the tree is gone, as a close does.
 #[test]
 fn a_tabs_op_sets_one_leafs_tabs_and_the_one_it_shows() {
     let set = op(serde_json::json!({"op": "tabs", "leafId": "ws-b",
@@ -304,12 +304,37 @@ fn a_tabs_op_sets_one_leafs_tabs_and_the_one_it_shows() {
     .unwrap();
     assert!(same_tree(&cleared, &Some(tree())), "{cleared:?}");
 
-    let gone = op(serde_json::json!({"op": "tabs", "leafId": "ws-x", "tabs": [], "active": ""}));
+    let gone = op(serde_json::json!({"op": "tabs", "leafId": "ws-x",
+        "tabs": ["ws-x", "notes:scratch"], "active": "ws-x"}));
+    let kept = apply(Some(tree()), &gone).unwrap();
+    assert!(same_tree(&kept, &Some(tree())), "{kept:?}");
+    assert_eq!(apply(None, &gone), Ok(None));
+}
+
+/// Why a tab set is refused, word for word as `tabsProblem` says it.
+#[test]
+fn a_refused_tab_set_says_why_as_the_window_does() {
+    let why = |tabs: serde_json::Value, active: &str| {
+        parse_op(
+            &serde_json::json!({"op": "tabs", "leafId": "ws-a", "tabs": tabs, "active": active}),
+        )
+        .unwrap_err()
+    };
     assert_eq!(
-        apply(Some(tree()), &gone),
-        Err(OpFailed {
-            keys: vec!["ws-x".into()]
-        })
+        why(serde_json::json!("ws-a"), "ws-a"),
+        "\"tabs\" is a list of tile refs"
+    );
+    assert_eq!(
+        why(serde_json::json!(["ws-a", ""]), "ws-a"),
+        "\"tabs\" is a non-empty tile ref"
+    );
+    assert_eq!(
+        why(serde_json::json!(["ws-a", "ws-a"]), "ws-a"),
+        "\"tabs\" lists each ref once"
+    );
+    assert_eq!(
+        why(serde_json::json!(["ws-a"]), "notes:scratch"),
+        "\"active\" is one of \"tabs\", or empty with none"
     );
 }
 
