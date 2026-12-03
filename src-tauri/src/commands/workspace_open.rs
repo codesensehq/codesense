@@ -1117,7 +1117,7 @@ async fn open_agent_as(
                 launched_by,
                 story,
                 workspace: super::workspace_chat::resolve::named_workspace_id(
-                    req.workspace.as_deref(),
+                    Option::as_deref(&req.workspace),
                 ),
                 team,
                 role: launch_label(req.role.as_deref()),

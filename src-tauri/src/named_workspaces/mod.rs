@@ -75,42 +75,47 @@ struct File {
 }
 
 fn file_in(dir: &Path) -> PathBuf {
-    dir.join(FILE_NAME)
+    Path::join(dir, FILE_NAME)
 }
 
 /// The saved workspaces in `dir`; none when the file is missing.
 pub fn list_in(dir: &Path) -> Result<Vec<SavedWorkspace>, String> {
     match read_json::<File>(&file_in(dir)) {
         Ok(file) => Ok(file.workspaces),
-        Err(JsonIoError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(JsonIoError::Io(e)) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => Ok(vec![]),
         Err(e) => Err(format!("{FILE_NAME}: {e}")),
     }
 }
 
 /// Puts `record` in `dir`'s file, replacing the entry with its id.
 pub fn put_in(dir: &Path, record: SavedWorkspace) -> Result<(), String> {
-    if !record.id.starts_with("ws:") {
+    if !str::starts_with(&record.id, "ws:") {
         return Err(format!("not a named workspace id: {}", record.id));
     }
-    let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock();
     let mut workspaces = list_in(dir)?;
-    match workspaces.iter_mut().find(|w| w.id == record.id) {
-        Some(slot) => *slot = record,
-        None => workspaces.push(record),
+    let slot = Iterator::position(&mut workspaces.iter(), |w| w.id == record.id);
+    match slot {
+        Some(at) => workspaces[at] = record,
+        None => Vec::push(&mut workspaces, record),
     }
     write(dir, workspaces)
 }
 
 /// Deletes the entry with `id` from `dir`'s file; a missing one is no change.
 pub fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
-    let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = lock();
     let mut workspaces = list_in(dir)?;
-    let before = workspaces.len();
-    workspaces.retain(|w| w.id != id);
-    if workspaces.len() == before {
+    let before = Vec::len(&workspaces);
+    Vec::retain(&mut workspaces, |w| w.id != id);
+    if Vec::len(&workspaces) == before {
         return Ok(());
     }
     write(dir, workspaces)
+}
+
+fn lock() -> std::sync::MutexGuard<'static, ()> {
+    Mutex::lock(&FILE_LOCK).unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn write(dir: &Path, workspaces: Vec<SavedWorkspace>) -> Result<(), String> {
@@ -122,7 +127,7 @@ fn write(dir: &Path, workspaces: Vec<SavedWorkspace>) -> Result<(), String> {
 }
 
 fn data_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
-    app.path()
+    Manager::path(app)
         .app_data_dir()
         .map_err(|e| format!("failed to resolve app data dir: {e}"))
 }

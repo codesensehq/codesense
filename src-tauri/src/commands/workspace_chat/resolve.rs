@@ -53,7 +53,7 @@ pub fn session_workspace_id(story: Option<&str>, worktree_dir: Option<&Path>) ->
 pub fn named_workspace_id(workspace: Option<&str>) -> Option<String> {
     workspace
         .and_then(valid_segment)
-        .filter(|id| id.len() > "ws:".len() && id.starts_with("ws:"))
+        .filter(|id| str::len(id) > str::len("ws:") && str::starts_with(id, "ws:"))
 }
 
 pub fn remote_workspace_id(story: Option<&str>, workspace: &str) -> Option<String> {
