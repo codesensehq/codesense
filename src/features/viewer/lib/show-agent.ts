@@ -17,6 +17,14 @@ import {
   activateAndFocus,
   focusActiveWorkspaceTerminal,
 } from "@/features/viewer/lib/focus-cascade";
+import {
+  adoptionWorkspace,
+  dropAdoption,
+  namedWorkspaceOfSession,
+  recordAdoption,
+  type AdoptedRow,
+} from "@/features/viewer/lib/adopt-agent";
+import { showNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { storyIdFromHandle } from "@/features/viewer/lib/session-story";
 import { tabLayoutDir, workspaceInDir } from "@/features/viewer/lib/workspace-in-dir";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -28,6 +36,7 @@ import {
 } from "@/features/machines/lib/machine-offline";
 import { logger } from "@/shared/lib/logger";
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import {
   findTabLocationBySessionId,
   genericWorkspaceId,
@@ -59,6 +68,16 @@ export type ShowOutcome =
   | { shown: "tab" | "restored" | "adopted" | "runOutput"; notice?: string }
   | { notShown: string };
 
+/**
+ * The workspace a session's own record names, never where its tab happens to be: the named
+ * workspace it was launched or adopted into (`ws:<slug>`, with a saved or open record), else
+ * its story's, else its folder's (reopened by its `generic:<path>` key).
+ */
+export type SessionHome =
+  | { kind: "named"; id: string }
+  | { kind: "story"; storyId: string }
+  | { kind: "folder"; dir: string };
+
 /** The machine whose tab can only be shown as it last was: it reads offline, or its layout
  *  could not be read live (frozen) while it reads connected. */
 export interface HeldMachine {
@@ -81,9 +100,10 @@ export type ShowPlan =
     }
   /** A tab the person Hid: put it back on its tile, same session. */
   | { kind: "restore"; teamKey: string; workspaceId: string; tabId: string }
-  /** A live terminal session with no tab on a tile: adopt it into one. `tabDir` is the
-   *  directory of the host workspace its tab is in, when it has one; `dir` is that, else the
-   *  directory its launch recorded. `confirm`: nothing read yet says the session runs on This
+  /** A live terminal session to bring into its workspace: one with no tab on a tile, or one
+   *  whose tab sits outside the named or story workspace its session names (`home`). `tabDir`
+   *  is the directory of the host workspace its tab is in, when it has one; `dir` is the
+   *  folder its session names, else that. `confirm`: nothing read yet says the session runs on This
    *  Mac (a roster row with no launch record, after a restart its machine's layout may still
    *  bring), so This Mac's own host is asked first, and a session it doesn't hold is never
    *  adopted. */
@@ -95,6 +115,10 @@ export type ShowPlan =
       tabDir: string | null;
       dir: string | null;
       confirm: boolean;
+      /** The workspace its session names, or null when it names none (a CLI started by hand
+       *  outside any workspace), which a click adopts into the current named workspace. Left out
+       *  by a caller that did not read the session: it goes to the active workspace. */
+      home?: SessionHome | null;
       /** Its run and story, should the fresh read find it ended: its saved output is shown
        *  then. */
       ended: { runId: string | null; storyId: string | null };
@@ -156,6 +180,37 @@ export interface ShowInputs {
   onThisMac?: boolean;
   /** The team the session's story belongs to, if it has one. */
   storyTeamKey?: string | null;
+  /** The workspace the session's own record names ({@link sessionHome}). */
+  home?: SessionHome | null;
+  /** The open tab sits in {@link ShowInputs.home}'s workspace. */
+  openInHome?: boolean;
+}
+
+/** The session fields {@link sessionHome} reads. */
+type HomeRow = Pick<AgentSessionRow, "handle"> &
+  Partial<Pick<AgentSessionRow, "chatWorkspaceId" | "story" | "workspace" | "provenance">>;
+
+/**
+ * The workspace `row`'s session names ({@link SessionHome}). `namedOf` is the named workspace a
+ * workspace record lists the session in; `hasNamed` says whether a named workspace has a
+ * record (an id with none can't be opened, so the story or folder names it instead).
+ */
+export function sessionHome(
+  row: HomeRow,
+  namedOf: string | undefined,
+  hasNamed: (id: string) => boolean,
+): SessionHome | null {
+  const room = row.chatWorkspaceId?.trim() || null;
+  const named = room?.startsWith("ws:") && hasNamed(room) ? room : namedOf;
+  if (named) return { kind: "named", id: named };
+  const storyId =
+    row.story?.trim() ||
+    row.provenance?.storyId?.trim() ||
+    (room?.startsWith("story:") ? room.slice("story:".length) : "");
+  if (storyId) return { kind: "story", storyId };
+  const dir =
+    row.workspace?.trim() || (room?.startsWith("generic:") ? room.slice("generic:".length) : "");
+  return dir ? { kind: "folder", dir } : null;
 }
 
 interface TabAt {
@@ -165,12 +220,15 @@ interface TabAt {
 }
 
 /**
- * Where Show takes `row`, in the order of the Show contract: ended, headless, a tab on a tile
- * (any team), a Hidden tab, a tab on a tile minimized into the tray, still starting, then a live
- * session with no tab: a remote one's machine is named (in a workspace with no tile here), a
- * local one is adopted. A tab whose machine is offline or frozen follows one rule: on a tile it
- * shows as it last was, with a notice; anywhere else its machine is named instead. Pure: the
- * caller reads the stores ({@link readShowInputs}).
+ * Where Show takes `row`, in the order of the Show contract: ended (its tab when it has one,
+ * else its saved output), headless, then a live session's own workspace: one whose session
+ * names a named or story workspace is shown there (its tab selected there, moved in when it sits
+ * anywhere else, re-added when it has none), never in the current workspace. Otherwise a tab on
+ * a tile (any team), a Hidden tab, a tab on a tile minimized into the tray, still starting, then
+ * a live session with no tab: a remote one's machine is named (in a workspace with no tile
+ * here), a local one is adopted. A tab whose machine is offline or frozen follows one rule: on a
+ * tile it shows as it last was, with a notice; anywhere else its machine is named instead. Pure:
+ * the caller reads the stores ({@link readShowInputs}).
  */
 export function resolveAgentShow(
   row: Pick<
@@ -184,7 +242,8 @@ export function resolveAgentShow(
     | "story"
     | "workspace"
     | "launchTeamKey"
-  >,
+  > &
+    Partial<Pick<AgentSessionRow, "chatWorkspaceId">>,
   inputs: ShowInputs,
 ): ShowPlan {
   const owningTeam =
@@ -197,6 +256,34 @@ export function resolveAgentShow(
   const tabExited =
     (inputs.open?.tab.exit ?? inputs.minimized?.tab.exit ?? inputs.hidden?.tab.exit) != null;
   if (!row.alive || inputs.rosterAlive === false || tabExited) {
+    // Ended with a tab: that tab, its chat history and "Start a fresh session". A click never
+    // launches.
+    if (inputs.open && inputs.open.tile !== "none") {
+      return {
+        kind: "tab",
+        teamKey: inputs.open.teamKey,
+        workspaceId: inputs.open.workspaceId,
+        tabId: inputs.open.tab.id,
+        minimized: inputs.open.tile === "minimized",
+      };
+    }
+    if (inputs.minimized) {
+      return {
+        kind: "tab",
+        teamKey: inputs.minimized.teamKey,
+        workspaceId: inputs.minimized.workspaceId,
+        tabId: inputs.minimized.tab.id,
+        minimized: true,
+      };
+    }
+    if (inputs.hidden) {
+      return {
+        kind: "restore",
+        teamKey: inputs.hidden.teamKey,
+        workspaceId: inputs.hidden.workspaceId,
+        tabId: inputs.hidden.tab.id,
+      };
+    }
     return {
       kind: "ended",
       teamKey: owningTeam,
@@ -225,6 +312,30 @@ export function resolveAgentShow(
       : null;
   const heldOn = held ? { held } : {};
   const open = inputs.open;
+  const home = inputs.home ?? null;
+  const adopt = (): ShowPlan => ({
+    kind: "adopt",
+    // A tab out of sight in a launch workspace stays in that team; a tabless session goes to
+    // its story's team, else the team Show runs from.
+    teamKey: open?.teamKey ?? inputs.storyTeamKey ?? inputs.teamKey,
+    sessionId: row.sessionId!,
+    storyId: row.story ?? storyIdFromHandle(row.handle) ?? null,
+    tabDir: open?.dir ?? null,
+    dir: (home?.kind === "folder" ? home.dir : null) ?? open?.dir ?? row.workspace ?? null,
+    confirm: !inputs.onThisMac,
+    home: inputs.home,
+    ended: { runId: row.provenance?.runId || null, storyId: row.provenance?.storyId || null },
+  });
+  // Its session names a named or story workspace: shown there, wherever its tab is.
+  if (
+    (home?.kind === "named" || home?.kind === "story") &&
+    !held &&
+    !inputs.remoteMachine &&
+    row.sessionId &&
+    !(open?.tile === "live" && inputs.openInHome)
+  ) {
+    return adopt();
+  }
   if (open && open.tile !== "none") {
     return {
       kind: "tab",
@@ -268,23 +379,12 @@ export function resolveAgentShow(
   if (inputs.remoteMachine) {
     return { kind: open ? "remote-untiled" : "remote-tabless", machine: inputs.remoteMachine };
   }
-  return {
-    kind: "adopt",
-    // A tab out of sight in a launch workspace stays in that team; a tabless session goes to
-    // its story's team, else the team Show runs from.
-    teamKey: open?.teamKey ?? inputs.storyTeamKey ?? inputs.teamKey,
-    sessionId: row.sessionId,
-    storyId: row.story ?? storyIdFromHandle(row.handle) ?? null,
-    tabDir: open?.dir ?? null,
-    dir: open?.dir ?? row.workspace ?? null,
-    confirm: !inputs.onThisMac,
-    ended: { runId: row.provenance?.runId || null, storyId: row.provenance?.storyId || null },
-  };
+  return adopt();
 }
 
 /** Read what {@link resolveAgentShow} needs about `row` from the stores. */
 export function readShowInputs(
-  row: Pick<AgentSessionRow, "handle" | "sessionId" | "machineId">,
+  row: Pick<AgentSessionRow, "handle" | "sessionId" | "machineId"> & HomeRow,
   teamKey: string,
   storyTeamKey?: string | null,
 ): ShowInputs {
@@ -298,14 +398,35 @@ export function readShowInputs(
     storyTeamKey: storyTeamKey ?? null,
   };
   if (!sid) return inputs;
+  // What the caller's row leaves out, the roster's row for the session says.
+  const homeRow: HomeRow = {
+    handle: row.handle,
+    chatWorkspaceId: row.chatWorkspaceId ?? listed?.chatWorkspaceId,
+    story: row.story ?? listed?.story,
+    workspace: row.workspace ?? listed?.workspace,
+    provenance: row.provenance ?? listed?.provenance,
+  };
+  const home = sessionHome(
+    homeRow,
+    namedWorkspaceOfSession(sid),
+    (id) => namedWorkspaceById(id) !== undefined,
+  );
+  inputs.home = home;
   const open = findTabLocationBySessionId(selectTerminalTabIndex(st), sid);
   if (open) {
-    const live = st.workspaces[open.teamKey]?.some((w) => w.id === open.workspaceId) ?? false;
+    const record = st.workspaces[open.teamKey]?.find((w) => w.id === open.workspaceId);
+    const live = record !== undefined;
     const minimized = st.softClosedWorkspaces[open.teamKey]?.[open.workspaceId] !== undefined;
     const tile = live ? "live" : minimized ? "minimized" : "none";
     // Only a tab in a workspace with no tile is adopted, into the workspace in its directory.
     const dir = tile === "none" ? tabLayoutDir(st.terminalLayout.byKey, open) : null;
     inputs.open = { ...open, tile, dir };
+    inputs.openInHome =
+      home?.kind === "named"
+        ? open.workspaceId === home.id
+        : home?.kind === "story"
+          ? open.workspaceId === home.storyId || record?.storyId === home.storyId
+          : false;
   }
   inputs.minimized = findTabLocationBySessionId(selectMinimizedTerminalTabIndex(st), sid);
   inputs.hidden = findTabLocationBySessionId(selectHiddenTerminalTabIndex(st), sid);
@@ -480,7 +601,7 @@ function remoteTablessReason(name: string, machine: string): string {
 /** Carry out a resolved plan. */
 export async function runShowPlan(
   plan: ShowPlan,
-  row: Pick<AgentSessionRow, "handle">,
+  row: AdoptedRow,
   opts: ShowOptions & { name: string },
 ): Promise<ShowOutcome> {
   const say = (message: string, data?: Parameters<typeof toast>[1]) => {
@@ -510,6 +631,42 @@ export async function runShowPlan(
     return true;
   };
   const mayFocus = (teamKey: string) => getActiveTeamKey() === teamKey;
+  /** Select `sessionId`'s tab in workspace `target` (the active one when null): the tab already
+   *  there, a Hidden one there put back, else the session moved in from wherever it is. */
+  const bringTabInto = async (
+    teamKey: string,
+    sessionId: string,
+    target: string | null,
+  ): Promise<true | "superseded" | "refused"> => {
+    const st = useViewerStore.getState();
+    const isLive = (id: string) => st.workspaces[teamKey]?.some((w) => w.id === id) ?? false;
+    const back = findTabLocationBySessionId(selectTerminalTabIndex(st), sessionId);
+    const hidden = findTabLocationBySessionId(selectHiddenTerminalTabIndex(st), sessionId);
+    if (
+      back &&
+      back.teamKey === teamKey &&
+      (!target || back.workspaceId === target) &&
+      isLive(back.workspaceId)
+    ) {
+      // Opening its workspace may already have brought its tab back: focus that one.
+      if (!switchToTeam(teamKey, back.workspaceId, back.tab.id)) return "refused";
+    } else if (
+      target &&
+      hidden &&
+      hidden.teamKey === teamKey &&
+      hidden.workspaceId === target &&
+      isLive(target)
+    ) {
+      st.restoreHiddenTerminalTab(teamKey, target, hidden.tab.id);
+      if (!switchToTeam(teamKey, target, hidden.tab.id)) return "refused";
+    } else {
+      await st.adoptTerminalSession(teamKey, sessionId, target ?? undefined, { isCurrent });
+      if (!isCurrent()) return "superseded";
+      if (!switchToTeam(teamKey, target ?? undefined)) return "refused";
+    }
+    if (mayFocus(teamKey)) focusTab(teamKey, opts.preserveFocus);
+    return true;
+  };
   switch (plan.kind) {
     case "tab": {
       if (!switchToTeam(plan.teamKey, plan.workspaceId, plan.tabId)) return refused();
@@ -556,36 +713,46 @@ export async function runShowPlan(
       }
       if (!opts.stayInTeam && !canSwitchContext(plan.teamKey)) return refused();
       const store = useViewerStore.getState();
-      // The agents pane's rule: the workspace `into` names, else the one in its tab's directory,
-      // else its story's, else the tile for the directory it runs in, else the active one.
+      const home = opts.into ? undefined : plan.home;
+      // Its own workspace first, the one its session names: a named one (opened as Open does
+      // when it is closed), its story's (reopened as opening the story does) or its folder's.
+      // Then the workspace `into` names, else the one in its tab's directory, else its story's
+      // by its handle, else the tile for the directory it runs in. A session that names none is
+      // adopted into the current named workspace (a new "Untitled ‹n›" when that is the
+      // Foreman's, a story's or none), else the active one.
+      let target: string | null = opts.into ?? null;
+      if (home?.kind === "named") {
+        target = (await showNamedWorkspace(plan.teamKey, home.id)) ? home.id : null;
+        if (!isCurrent()) return superseded();
+      } else if (home?.kind === "story") {
+        target = await store.ensureStoryWorkspaceOpen(plan.teamKey, home.storyId, { isCurrent });
+        if (!isCurrent()) return superseded();
+      }
       const inTabDir =
-        !opts.into && plan.tabDir ? workspaceInDir(store, plan.teamKey, plan.tabDir) : undefined;
-      let target: string | null =
-        opts.into ?? (inTabDir ? bringUpWorkspace(plan.teamKey, inTabDir) : null);
-      if (!target && plan.storyId) {
+        !target && !opts.into && plan.tabDir
+          ? workspaceInDir(store, plan.teamKey, plan.tabDir)
+          : undefined;
+      if (inTabDir) target = bringUpWorkspace(plan.teamKey, inTabDir);
+      if (!target && plan.storyId && home?.kind !== "story") {
         target = await store.ensureStoryWorkspaceOpen(plan.teamKey, plan.storyId, { isCurrent });
         if (!isCurrent()) return superseded();
       }
       if (!target && plan.dir) target = openTileFor(plan.teamKey, plan.dir);
-      // Opening its story's tile may already have brought its tab back: focus that one.
-      const st = useViewerStore.getState();
-      const back = findTabLocationBySessionId(selectTerminalTabIndex(st), plan.sessionId);
-      if (
-        back &&
-        back.teamKey === plan.teamKey &&
-        (!opts.into || back.workspaceId === opts.into) &&
-        (st.workspaces[back.teamKey]?.some((w) => w.id === back.workspaceId) ?? false)
-      ) {
-        if (!switchToTeam(plan.teamKey, back.workspaceId, back.tab.id)) return refused();
-        if (mayFocus(back.teamKey)) focusTab(back.teamKey, opts.preserveFocus);
-      } else {
-        await st.adoptTerminalSession(plan.teamKey, plan.sessionId, target ?? undefined, {
-          isCurrent,
-        });
+      let adoptedInto: string | null = null;
+      if (!target && home === null && !opts.stayInTeam) {
+        adoptedInto = await adoptionWorkspace(plan.teamKey);
         if (!isCurrent()) return superseded();
-        if (!switchToTeam(plan.teamKey, target ?? undefined)) return refused();
-        if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, opts.preserveFocus);
+        // Recorded before its tab moves in, so the tab joins as adopted, not launched there.
+        if (adoptedInto) recordAdoption(adoptedInto, row, plan.sessionId);
+        target = adoptedInto;
       }
+      const shown = await bringTabInto(plan.teamKey, plan.sessionId, target);
+      if (adoptedInto) {
+        if (shown === true) recordAdoption(adoptedInto, row, plan.sessionId);
+        else dropAdoption(adoptedInto, plan.sessionId);
+      }
+      if (shown === "superseded") return superseded();
+      if (shown === "refused") return refused();
       if (mayFocus(plan.teamKey)) releaseBackgroundSlot(row.handle, opts.onAfterForeground);
       return { shown: "adopted" };
     }

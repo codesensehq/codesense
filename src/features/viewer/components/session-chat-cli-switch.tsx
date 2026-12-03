@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { ChatCliSwitch, type ChatCliMode } from "@/features/inbox/components/chat-cli-switch";
-import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useTabInboxCounts } from "@/features/inbox/hooks/use-tab-inbox-unread";
 import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { cliLabel } from "@/features/viewer/lib/hand-agents";
-import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
 import { useTabAgentCli } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { useHeldLines } from "@/features/viewer/stores/held-output-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
@@ -24,7 +22,6 @@ export function SessionChatCliSwitch({
   width = 0,
   iconOnly = false,
   disabledReason = null,
-  party = false,
   inputNeeded,
 }: {
   tabId: string;
@@ -34,9 +31,6 @@ export function SessionChatCliSwitch({
   width?: number;
   iconOnly?: boolean;
   disabledReason?: string | null;
-  /** Count the person's unread in the Party chat apart, on its own badge (a tile's switch).
-   *  Only a session in a workspace's chat has one. */
-  party?: boolean;
   /** A tile's: whether the needs-you set holds an ask its CLI answers. */
   inputNeeded?: boolean;
 }) {
@@ -54,12 +48,6 @@ export function SessionChatCliSwitch({
   const { running, pendingCover } = useTabAgentCli(sessionId);
   const counts = useTabInboxCounts(sessionId);
   const heldLines = useHeldLines(sessionId);
-  const workspaceId = useInboxSessionsStore(
-    (s) => s.sessions?.find((r) => r.sessionId === sessionId)?.chatWorkspaceId || null,
-  );
-  const apart = party && workspaceId !== null;
-  // The room's count is the person's, the same on every tab of its workspace.
-  const roomUnread = useRoomUnreadForYou(apart ? workspaceId : null);
   const shortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-agent-inbox"));
   if (!running) return null;
   return (
@@ -70,9 +58,8 @@ export function SessionChatCliSwitch({
       width={width}
       iconOnly={iconOnly}
       disabledReason={disabledReason}
-      unread={apart ? counts.direct : counts.direct + counts.group}
-      unreadDetail={apart ? undefined : `${counts.direct} messages · ${counts.group} in group chat`}
-      party={apart ? roomUnread : undefined}
+      unread={counts.direct + counts.group}
+      unreadDetail={`${counts.direct} messages · ${counts.group} in group chat`}
       heldLines={heldLines}
       needs={needs}
       shortcut={shortcut}

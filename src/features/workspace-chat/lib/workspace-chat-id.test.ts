@@ -25,3 +25,28 @@ it("uses the bound room id for story, generic and remote workspaces", () => {
     }),
   ).toBe("remote:story:SV-X");
 });
+
+it("keys a context worktree's room by its folder, as its tab's binding does", () => {
+  expect(
+    chatIdForWorkspace({
+      ...BASE_WORKSPACE,
+      kind: "context",
+      id: "cw_one",
+      contextWorktreeId: "cw_one",
+      cwd: "/wt/one",
+    }),
+  ).toBe("generic:/wt/one");
+});
+
+it("keys an epic's or a context worktree's room by its folder even when it carries a story", () => {
+  for (const kind of ["epic", "context"] as const) {
+    expect(
+      chatIdForWorkspace({ ...BASE_WORKSPACE, kind, id: "w", storyId: "EX-1", cwd: "/wt/one" }),
+    ).toBe("generic:/wt/one");
+  }
+});
+
+it("keys a named workspace's room by its id, not its folder", () => {
+  expect(chatIdForWorkspace({ ...BASE_WORKSPACE, kind: "named", id: "ws:alpha" })).toBe("ws:alpha");
+  expect(chatIdForWorkspace({ ...BASE_WORKSPACE, kind: "root", id: "root" })).toBeNull();
+});

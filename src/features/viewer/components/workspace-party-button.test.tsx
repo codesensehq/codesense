@@ -14,9 +14,9 @@ vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
   },
 }));
 vi.mock("../lib/tile-key-actions", () => ({
-  openKeyInTiles: acts.open,
   isKeyInTiles: (_team: string, key: string) => acts.held.has(key),
 }));
+vi.mock("../lib/open-party-tab", () => ({ openPartyTab: acts.open }));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -97,6 +97,22 @@ describe("partyMember", () => {
       room: "ws:bug-hunt",
     });
     expect(partyMember("ws:other", rows)).toBeNull();
+  });
+
+  it("finds a folder or context worktree workspace's member by its room", () => {
+    // A story seat whose tab sits in the folder: its room is the folder's, not its story's.
+    const rows = [row({ chatWorkspaceId: "generic:/wt/one" })];
+    expect(partyMember("generic:/wt/one", rows)).toEqual({
+      handle: "_worker/acme/delivery/story-431",
+      sessionId: "tab-lead",
+      room: "generic:/wt/one",
+    });
+    expect(partyMember("generic:/wt/two", rows)).toBeNull();
+    expect(
+      partyMember("generic:/wt/one", [
+        row({ chatWorkspaceId: "generic:/wt/one", state: "exited" }),
+      ]),
+    ).toBeNull();
   });
 });
 

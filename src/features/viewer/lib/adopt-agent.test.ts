@@ -3,16 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 
-const show = vi.hoisted(() => ({
-  plan: { kind: "adopt" } as { kind: string },
-  showAgent: vi.fn(),
-}));
-vi.mock("./show-agent", () => ({
-  readShowInputs: () => ({}),
-  resolveAgentShow: () => show.plan,
-  showAgent: show.showAgent,
-}));
-
 import {
   createNamedWorkspace,
   namedWorkspaceById,
@@ -22,7 +12,14 @@ import {
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
 
-import { adoptAgentIntoWorkspace, adoptedAgent, isForemanWorkspace } from "./adopt-agent";
+import {
+  adoptedAgent,
+  adoptionWorkspace,
+  dropAdoption,
+  isForemanWorkspace,
+  namedWorkspaceOfSession,
+  recordAdoption,
+} from "./adopt-agent";
 import { useAgentListProjectionStore } from "./agent-list-projection";
 
 const TEAM = "acme:default";
@@ -44,8 +41,6 @@ const initial = useViewerStore.getState();
 const initialProjection = useAgentListProjectionStore.getState();
 beforeEach(() => {
   resetNamedWorkspacesForTests();
-  show.plan = { kind: "adopt" };
-  show.showAgent.mockReset().mockResolvedValue({ shown: "adopted" });
   useViewerStore.setState({ openWorkspace: vi.fn() });
 });
 afterEach(() => {
@@ -60,17 +55,34 @@ function current(name: string): string {
   return id;
 }
 
-describe("adoptAgentIntoWorkspace", () => {
-  it("records the agent as not launched here before its tab moves into the current workspace", async () => {
+describe("adoptionWorkspace", () => {
+  it("is the current named workspace", async () => {
     const id = current("Sprint");
-    show.showAgent.mockImplementation(async () => {
-      expect(namedWorkspaceById(id)?.agents).toEqual([
-        expect.objectContaining({ sessionId: "s1", launchedHere: false }),
-      ]);
-      return { shown: "adopted" };
-    });
-    await adoptAgentIntoWorkspace(TEAM, agent());
-    expect(show.showAgent).toHaveBeenCalledWith(expect.anything(), { teamKey: TEAM, into: id });
+    expect(await adoptionWorkspace(TEAM)).toBe(id);
+    expect(namedWorkspaceById("ws:untitled-1")).toBeUndefined();
+  });
+
+  it("opens a new Untitled workspace when none is open", async () => {
+    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
+  });
+
+  it("opens a new Untitled workspace when the current one is the Foreman's", async () => {
+    const id = current("Foreman");
+    setNamedWorkspaceAgents(id, [{ agentKey: "codesense/foreman-claude", cwd: "/team" }]);
+    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
+  });
+
+  it("opens a new Untitled workspace when the current one is a story's", async () => {
+    const id = createNamedWorkspace({ name: "Story", storyId: "SW-1", createdBy: "person" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: id } });
+    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
+  });
+});
+
+describe("recordAdoption", () => {
+  it("records the agent as not launched there, and the record places its session", () => {
+    const id = current("Sprint");
+    recordAdoption(id, agent(), "s1");
     expect(namedWorkspaceById(id)?.agents).toEqual([
       {
         agentKey: "acme/dev",
@@ -81,42 +93,20 @@ describe("adoptAgentIntoWorkspace", () => {
         launchedHere: false,
       },
     ]);
-  });
-
-  it("opens a new Untitled workspace when none is open", async () => {
-    await adoptAgentIntoWorkspace(TEAM, agent());
-    expect(show.showAgent).toHaveBeenCalledWith(expect.anything(), {
-      teamKey: TEAM,
-      into: "ws:untitled-1",
-    });
-    expect(namedWorkspaceById("ws:untitled-1")?.agents[0]).toMatchObject({ launchedHere: false });
-  });
-
-  it("opens a new Untitled workspace when the current one is the Foreman's", async () => {
-    const id = current("Foreman");
-    setNamedWorkspaceAgents(id, [{ agentKey: "codesense/foreman-claude", cwd: "/team" }]);
-    await adoptAgentIntoWorkspace(TEAM, agent());
-    expect(show.showAgent).toHaveBeenCalledWith(expect.anything(), {
-      teamKey: TEAM,
-      into: "ws:untitled-1",
-    });
-    expect(namedWorkspaceById(id)?.agents).toHaveLength(1);
-  });
-
-  it("only shows an agent it can't adopt, recording nothing", async () => {
-    const id = current("Sprint");
-    show.plan = { kind: "remote-tabless" };
-    show.showAgent.mockResolvedValue({ notShown: "remote" });
-    await adoptAgentIntoWorkspace(TEAM, agent());
-    expect(show.showAgent).toHaveBeenCalledWith(expect.anything(), { teamKey: TEAM });
+    expect(namedWorkspaceOfSession("s1")).toBe(id);
+    dropAdoption(id, "s1");
     expect(namedWorkspaceById(id)?.agents).toEqual([]);
+    expect(namedWorkspaceOfSession("s1")).toBeUndefined();
   });
 
-  it("drops the record when the tab never came in", async () => {
-    const id = current("Sprint");
-    show.showAgent.mockResolvedValue({ notShown: "superseded" });
-    await adoptAgentIntoWorkspace(TEAM, agent());
-    expect(namedWorkspaceById(id)?.agents).toEqual([]);
+  it("places a session launched in one workspace there before one it was adopted into", () => {
+    const adopted = current("Adopted");
+    const launched = createNamedWorkspace({ name: "Launched", createdBy: "person" });
+    recordAdoption(adopted, agent(), "s1");
+    setNamedWorkspaceAgents(launched, [
+      { agentKey: "acme/dev", cwd: "/r", sessionId: "s1", launchedHere: true },
+    ]);
+    expect(namedWorkspaceOfSession("s1")).toBe(launched);
   });
 });
 
