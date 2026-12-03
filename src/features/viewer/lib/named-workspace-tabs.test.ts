@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+
+/** The team's foreground tile tree, as the viewer would show it. */
+let tree: MosaicNode | null = null;
+vi.mock("@/shared/stores/viewer-store", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/stores/viewer-store")>()),
+  selectForegroundTileRoot: () => tree,
+}));
 
 import {
   closeNamedWorkspace,
@@ -11,6 +20,7 @@ import {
   saveNamedWorkspace,
   setDiscardedTabsDropper,
   setNamedWorkspacesPersistence,
+  TABS_SAVE_DELAY_MS,
   type NamedWorkspacesPersistence,
   type SavedNamedWorkspace,
 } from "@/shared/stores/named-workspaces";
@@ -36,6 +46,7 @@ const join = (id: string, key: string) =>
 let backend: NamedWorkspacesPersistence;
 let unfollow: () => void = () => {};
 beforeEach(() => {
+  tree = null;
   resetNamedWorkspacesForTests();
   useTileCellTabs.setState({ byTeam: {} });
   const records = new Map<string, SavedNamedWorkspace>();
@@ -76,8 +87,11 @@ describe("a named workspace's joined tabs", () => {
     await saveNamedWorkspace(id);
     expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC, DASH, ROOM], active: DASH });
 
-    // A change after the save autosaves.
+    // A change after the save autosaves once it settles.
+    vi.useFakeTimers();
     useTileCellTabs.getState().update(TEAM, (c) => openTab(c, id, ROOM));
+    await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+    vi.useRealTimers();
     expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC, DASH, ROOM], active: ROOM });
 
     // Restart: the window's cells are gone, the record is read back closed.
@@ -99,6 +113,21 @@ describe("a named workspace's joined tabs", () => {
     restoreJoinedTabs(TEAM, id, { keys: [DOC, ROOM, DASH], active: DOC });
     expect(tabsOf(cells(), id)).toEqual({ keys: [id, ROOM, DOC], active: DOC });
     expect(tabsOf(cells(), "ws:other").keys).toEqual(["ws:other", DASH]);
+  });
+
+  it("restoring leaves a key a tile of its own already shows", () => {
+    const id = createNamedWorkspace({ name: "Leaf", createdBy: "person" });
+    tree = {
+      kind: "split",
+      axis: "row",
+      children: [
+        { kind: "leaf", id },
+        { kind: "leaf", id: DASH },
+      ],
+      sizes: [50, 50],
+    };
+    restoreJoinedTabs(TEAM, id, { keys: [DOC, DASH], active: DASH });
+    expect(tabsOf(cells(), id).keys).toEqual([id, DOC]);
   });
 
   it("closing a saved workspace keeps its record when the cell changes after", async () => {

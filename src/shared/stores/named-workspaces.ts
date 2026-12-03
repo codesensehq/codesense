@@ -110,6 +110,9 @@ let promptCloseUnsaved: (row: NamedWorkspaceRow) => Promise<CloseUnsavedChoice> 
 let stopAgents: (agents: NamedWorkspaceAgent[]) => void = () => {};
 let dropTabs: (id: string) => void = () => {};
 let now: () => number = () => Date.now();
+/** How long a saved workspace waits after its last tab change before it saves them. */
+export const TABS_SAVE_DELAY_MS = 500;
+const tabSaves = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
 
 function toRow(e: Entry): NamedWorkspaceRow {
@@ -293,7 +296,8 @@ export async function renameNamedWorkspace(id: string, name: string): Promise<vo
   emit();
 }
 
-/** Copies a workspace as a new unsaved, open one ("‹name› copy"); returns the new id. */
+/** Copies a workspace, its agents and joined tabs, as a new unsaved, open one ("‹name› copy");
+ *  returns the new id. */
 export function duplicateNamedWorkspace(id: string): string {
   const { record } = entryOf(id);
   const newId = createNamedWorkspace({
@@ -303,7 +307,11 @@ export function duplicateNamedWorkspace(id: string): string {
     createdBy: "person",
   });
   const copy = entryOf(newId);
-  copy.record = { ...copy.record, agents: record.agents.map((a) => ({ ...a })) };
+  copy.record = {
+    ...copy.record,
+    agents: record.agents.map((a) => ({ ...a })),
+    ...(record.tabs ? { tabs: structuredClone(record.tabs) } : {}),
+  };
   emit();
   return newId;
 }
@@ -311,9 +319,28 @@ export function duplicateNamedWorkspace(id: string): string {
 /** Forgets a workspace and its saved record; an open one closes and its agents keep running. */
 export async function deleteNamedWorkspace(id: string): Promise<void> {
   const entry = entryOf(id);
+  cancelTabsSave(id);
   if (entry.saved) await persistence.delete(id);
   entries.delete(id);
   emit();
+}
+
+/** Saves workspace `id`'s record once its tabs settle: a burst of tab changes is one write. */
+function saveTabsSoon(id: string): void {
+  cancelTabsSave(id);
+  tabSaves.set(
+    id,
+    setTimeout(() => {
+      tabSaves.delete(id);
+      const entry = entries.get(id);
+      if (entry?.saved) void persistence.put(entry.record);
+    }, TABS_SAVE_DELAY_MS),
+  );
+}
+
+function cancelTabsSave(id: string): void {
+  clearTimeout(tabSaves.get(id));
+  tabSaves.delete(id);
 }
 
 /** Replaces a workspace's agents (a tab opened, closed or got its CLI session id); a saved
@@ -328,7 +355,7 @@ export function setNamedWorkspaceAgents(id: string, agents: NamedWorkspaceAgent[
 }
 
 /** Replaces the tile tabs joined to a workspace's tile (none for undefined or no keys); a saved
- *  workspace autosaves the change. */
+ *  workspace autosaves the change once its tabs settle (`TABS_SAVE_DELAY_MS`). */
 export function setNamedWorkspaceTabs(id: string, tabs: NamedWorkspaceTabs | undefined): void {
   const entry = entries.get(id);
   if (!entry) return;
@@ -336,7 +363,7 @@ export function setNamedWorkspaceTabs(id: string, tabs: NamedWorkspaceTabs | und
   if (JSON.stringify(entry.record.tabs) === JSON.stringify(next)) return;
   const { tabs: _prior, ...rest } = entry.record;
   entry.record = next ? { ...rest, tabs: next } : rest;
-  if (entry.saved) void persistence.put(entry.record);
+  if (entry.saved) saveTabsSoon(id);
   emit();
 }
 
@@ -357,6 +384,11 @@ export async function closeNamedWorkspace(
 ): Promise<CloseOutcome> {
   const entry = entryOf(id);
   if (entry.saved) {
+    // A tab change still settling saves now, so the closed record holds it.
+    if (tabSaves.has(id)) {
+      cancelTabsSave(id);
+      void persistence.put(entry.record);
+    }
     entry.open = false;
     emit();
     return "closed";
@@ -370,6 +402,7 @@ export async function closeNamedWorkspace(
     emit();
     return "saved";
   }
+  cancelTabsSave(id);
   entries.delete(id);
   emit();
   stopAgents(agentsDiscardStops(entry.record));
@@ -407,5 +440,6 @@ export function resetNamedWorkspacesForTests(clock?: () => number): void {
   stopAgents = () => {};
   dropTabs = () => {};
   now = clock ?? (() => Date.now());
+  for (const id of [...tabSaves.keys()]) cancelTabsSave(id);
   emit();
 }
