@@ -89,11 +89,29 @@ describe("a dropped or pasted image", () => {
     const chip = screen.getByTestId("workspace-chat-image");
     expect(chip.querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AA==");
     expect(chip.textContent).toContain("cat.png");
+    expect(chip.textContent).toContain("20 B");
     const send = screen.getByTestId("workspace-chat-send");
     expect(send).not.toBeDisabled();
     await act(async () => fireEvent.click(send));
     expect(onSend).toHaveBeenCalledWith("", undefined, "t-cat.png");
     expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
+  });
+
+  it("shows a drop zone with the cap while a drag is over it", async () => {
+    render(<Harness />);
+    const form = screen.getByTestId("workspace-chat-compose");
+    form.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 100 }) as DOMRect;
+    document.elementFromPoint = () => form;
+    await act(async () => {
+      for (const h of handlers) h({ payload: { type: "over", position: { x: 10, y: 10 } } });
+    });
+    expect(screen.getByTestId("workspace-chat-drop-zone").textContent).toBe(
+      "Drop to attach · Images up to 8 MB",
+    );
+    await act(async () => {
+      for (const h of handlers) h({ payload: { type: "leave" } });
+    });
+    expect(screen.queryByTestId("workspace-chat-drop-zone")).toBeNull();
   });
 
   it("is removed by its Remove button", async () => {

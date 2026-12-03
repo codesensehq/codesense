@@ -5,6 +5,7 @@ import { TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { HumanMedia, InboxTeam, IngestedImage } from "@/tauri/commands";
 import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
+import { formatBytes } from "@/shared/lib/side-frame";
 import {
   mountGifPicker,
   mountGifStage,
@@ -344,6 +345,11 @@ export function WorkspaceChatCompose({
         />
       )}
       <div className="wc-compose__field">
+        {fileDrop.isDragOver && (
+          <div className="wc-compose__drop" data-testid="workspace-chat-drop-zone">
+            Drop to attach · Images up to 8 MB
+          </div>
+        )}
         <div className="wc-compose__who">
           posting as <b>{displayName}</b>
         </div>
@@ -380,7 +386,10 @@ export function WorkspaceChatCompose({
                 </div>
               </div>
               <div className="gs-f">
-                <span className="gs-help">{image.alt}</span>
+                <span className="gs-help">
+                  <span>{image.alt}</span>
+                  <span>{formatBytes(image.bytes)}</span>
+                </span>
               </div>
             </div>
           </div>
