@@ -89,7 +89,7 @@ export async function newNamedWorkspace(
 }
 
 /** Whether `workspaceId` names a named workspace. */
-export function isNamedWorkspaceId(workspaceId: string | null | undefined): workspaceId is string {
+function isNamedWorkspaceId(workspaceId: string | null | undefined): workspaceId is string {
   return !!workspaceId && workspaceId.startsWith("ws:");
 }
 
