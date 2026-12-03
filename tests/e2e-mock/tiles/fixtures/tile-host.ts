@@ -124,6 +124,33 @@ export async function mountTileHost(
     shown,
     mounted,
     instanceOf,
+    /** Drags divider `index` by `by` px along its axis with the pointer, as the person would: the
+     *  split reads as a pair of percentages, painted over the tiles, while it moves, and not once
+     *  it is let go. */
+    dragDivider: async (index: number, by: number) => {
+      const hit = page.locator("[data-divider-hit]").nth(index);
+      const box = (await hit.boundingBox())!;
+      const across = box.width < box.height;
+      // A quarter along, clear of a crossing divider's hit area at the middle.
+      const x = across ? box.x + box.width / 2 : box.x + box.width / 4;
+      const y = across ? box.y + box.height / 4 : box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(across ? x + by : x, across ? y : y + by, { steps: 5 });
+      const readout = page.locator("[data-divider-readout]");
+      await expect(readout).toHaveText(/^\d+ \/ \d+$/);
+      await expect(readout).toBeVisible();
+      // It paints: nothing is drawn over its centre.
+      const at = (await readout.boundingBox())!;
+      expect(
+        await page.evaluate(
+          ([x, y]) => !!document.elementFromPoint(x, y)?.closest("[data-divider-readout]"),
+          [at.x + at.width / 2, at.y + at.height / 2] as const,
+        ),
+      ).toBe(true);
+      await page.mouse.up();
+      await expect(page.locator("[data-divider-readout]")).toHaveCount(0);
+    },
     /** Presses ⌘I where focus is, as the person would. */
     flip: () => flipKey(page),
     /** Starts recording body and frame nodes the host adds or removes; `take` drains them. */

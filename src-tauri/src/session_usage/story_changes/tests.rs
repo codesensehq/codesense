@@ -288,7 +288,11 @@ struct GitStory {
 impl GitStory {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let repo = git2::Repository::init(dir.path()).unwrap();
+        let repo = git2::Repository::init_opts(
+            dir.path(),
+            git2::RepositoryInitOptions::new().initial_head("main"),
+        )
+        .unwrap();
         repo.remote("origin", "https://github.com/acme/code.git")
             .unwrap();
         let mut fixture = Self {

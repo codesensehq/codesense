@@ -97,7 +97,6 @@ fn docs_root(count: usize) -> (tempfile::TempDir, Vec<PathBuf>) {
 
 fn edit(path: &Path) {
     append(path, "\nEdited.\n");
-    set_mtime(path, SystemTime::now() + Duration::from_secs(5));
 }
 
 // ----- AC 1: a relaunch reads only what changed --------------------------
@@ -196,6 +195,25 @@ fn a_shaped_10k_tree_relaunches_with_no_reads_and_rereads_only_edits() {
         let (hits, inline, _) = scan_without_deadline(&fc, &cache, tree.root());
         assert_eq!((hits, inline), (10_000 - m, m), "{m} edits while closed");
     }
+}
+
+#[test]
+fn a_refused_entry_never_reaches_disk() {
+    let (tmp, docs) = docs_root(2);
+    let (racy, old) = (&docs[0], &docs[1]);
+    let now = SystemTime::now();
+    set_mtime(racy, now);
+    set_mtime(old, now - RACY_WINDOW);
+    let _clock = clock::set_now(now);
+    let sandbox = sandbox();
+    let cache = fresh_cache();
+    scan(None, &cache, tmp.path());
+    persist::save(&cache, tmp.path(), &sandbox.persist).unwrap();
+
+    let cache = relaunched(tmp.path(), &sandbox.persist);
+    assert!(!is_cached(&cache, racy, stamp(racy)), "the racy file");
+    assert!(is_cached(&cache, old, stamp(old)), "the old file");
+    assert_eq!(cached_files(&cache), 1);
 }
 
 // ----- AC 2: a bad file is an empty cache, never an error -----------------
@@ -415,6 +433,22 @@ fn the_parse_fixture_matches_the_golden_for_this_scan_cache_version() {
                 .as_bytes(),
         );
     }
+    // The file around them, at fixed stamps and a fixed app and root.
+    let entries: persist::Snapshot = fixtures()
+        .into_iter()
+        .zip(1u64..)
+        .map(|((name, parse), n)| {
+            let stamp = FileStamp::new(u128::from(n) * 1_000_000_007, n * 10);
+            (
+                PathBuf::from(format!("/fixed/root/{name}.md")),
+                stamp,
+                parse,
+            )
+        })
+        .collect();
+    let (file, count) = persist::file_json("0.0.0-golden", "/fixed/root", &entries).unwrap();
+    assert_eq!(count, entries.len());
+    hasher.update(file.as_bytes());
     let digest = hasher.finalize().to_hex().to_string();
     let goldens = persist::SCAN_CACHE_GOLDENS;
     for i in 1..goldens.len() {
@@ -982,6 +1016,7 @@ fn command_scan(
         "",
         &default_summary_headings(),
         &MetadataValidityConfig::default(),
+        ScanBudget::for_command(None, Instant::now()),
     )
 }
 

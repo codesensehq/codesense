@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubInsertText } from "@/test/insert-text-stub";
+import { insertUndoable } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/dom.js";
 
 const KIT = join(process.cwd(), "src-tauri/src/http/routes/dashboard_kit");
 const CHAT_JS = readFileSync(join(KIT, "chat.js"), "utf8");
@@ -63,7 +65,10 @@ beforeEach(() => {
   (window as unknown as { codesense: unknown }).codesense = { kit: {} };
   new Function(CHAT_JS)();
 });
+let insertText: ReturnType<typeof stubInsertText> | undefined;
 afterEach(() => {
+  insertText?.restore();
+  insertText = undefined;
   vi.useRealTimers();
   document.body.replaceChildren();
   document.head.querySelector("link[data-codesense-chat]")?.remove();
@@ -410,5 +415,116 @@ describe("kit.chat.emojiShortcodes", () => {
     key(s.box, "Enter");
     expect(s.page).toHaveBeenCalledTimes(1);
     expect(s.onInsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("an insert through the browser's undo stack", () => {
+  it("is one insertText over the shortcode, with the glyph and a space at the end of the text", async () => {
+    insertText = stubInsertText();
+    const s = setup();
+    await type(s.box, "Merged and green :party");
+    insertText.inputs.count = 0; // the typing\'s own
+    key(s.box, "Enter");
+    expect(insertText.exec).toHaveBeenCalledTimes(1);
+    expect(insertText.calls).toEqual([
+      { args: ["insertText", false, "🎉 "], focused: true, start: 17, end: 23 },
+    ]);
+    expect(s.box.value).toBe("Merged and green 🎉 ");
+    expect(s.box.selectionStart).toBe(s.box.value.length);
+    expect(insertText.inputs.count).toBe(1);
+    expect(insertText.writes).not.toHaveBeenCalled();
+    expect(s.onInsert).toHaveBeenCalledTimes(1);
+    expect(s.onInsert).toHaveBeenCalledWith("Merged and green 🎉 ", {
+      e: "🎉",
+      name: "party popper",
+      toneable: 0,
+    });
+    await settle();
+    expect(s.list.isOpen()).toBe(false);
+  });
+
+  it("is the glyph alone before more text", async () => {
+    insertText = stubInsertText();
+    const s = setup();
+    await type(s.box, "so :thumbs, then", 10);
+    insertText.inputs.count = 0; // the typing\'s own
+    key(s.box, "Tab");
+    expect(insertText.calls.map((c) => c.args)).toEqual([["insertText", false, "👍"]]);
+    expect(s.box.value).toBe("so 👍, then");
+    expect(insertText.inputs.count).toBe(1);
+    expect(s.onInsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("a click on a row is the same single insert, and the list stays shut after it", async () => {
+    insertText = stubInsertText();
+    const s = setup();
+    await type(s.box, "hi :smi");
+    insertText.inputs.count = 0; // the typing\'s own
+    s.options()[0]!.click();
+    await settle();
+    expect(insertText.exec).toHaveBeenCalledTimes(1);
+    expect(s.box.value.startsWith("hi ")).toBe(true);
+    expect(insertText.inputs.count).toBe(1);
+    expect(s.list.isOpen()).toBe(false);
+    expect(s.onInsert).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["refuses", "throws", "absent"] as const)(
+    "writes the value once, with no input event, when execCommand %s",
+    async (mode) => {
+      insertText = stubInsertText(mode);
+      const s = setup();
+      await type(s.box, "Merged and green :party");
+      insertText.inputs.count = 0; // the typing\'s own
+      key(s.box, "Enter");
+      expect(s.box.value).toBe("Merged and green 🎉 ");
+      expect(s.box.selectionStart).toBe(s.box.value.length);
+      expect(insertText.writes).toHaveBeenCalledTimes(1);
+      expect(insertText.inputs.count).toBe(0);
+      expect(insertText.exec).toHaveBeenCalledTimes(mode === "absent" ? 0 : 1);
+      expect(s.onInsert).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+describe("insertUndoable", () => {
+  function box(value: string) {
+    const el = document.createElement("textarea");
+    document.body.append(el);
+    el.value = value;
+    return el;
+  }
+
+  it("focuses the box, selects the range and inserts once", () => {
+    insertText = stubInsertText();
+    const el = box("hi there");
+    insertUndoable(el, 3, 8, "🚀");
+    expect(document.activeElement).toBe(el);
+    expect(insertText.calls).toEqual([
+      { args: ["insertText", false, "🚀"], focused: true, start: 3, end: 8 },
+    ]);
+    expect(el.value).toBe("hi 🚀");
+    expect(el.selectionStart).toBe(3 + "🚀".length);
+    expect(insertText.inputs.count).toBe(1);
+  });
+
+  it("writes the value for a read-only box without asking the browser, as before", () => {
+    insertText = stubInsertText();
+    const el = box("hi there");
+    el.readOnly = true;
+    insertUndoable(el, 3, 8, "🚀");
+    expect(insertText.exec).not.toHaveBeenCalled();
+    expect(insertText.writes).toHaveBeenCalledTimes(1);
+    expect(el.value).toBe("hi 🚀");
+    expect(el.selectionStart).toBe(3 + "🚀".length);
+  });
+
+  it.each(["refuses", "throws", "absent"] as const)("writes the value once when it %s", (mode) => {
+    insertText = stubInsertText(mode);
+    const el = box("hi there");
+    insertUndoable(el, 3, 8, "🚀");
+    expect(el.value).toBe("hi 🚀");
+    expect(insertText.writes).toHaveBeenCalledTimes(1);
+    expect(insertText.inputs.count).toBe(0);
   });
 });

@@ -52,6 +52,7 @@ export type CommandPaletteSelection =
   | { kind: "open-agents" }
   | { kind: "open-setup" }
   | { kind: "open-scratch-space" }
+  | { kind: "new-named-workspace" }
   | { kind: "add-machine" }
   | { kind: "window"; label: string };
 
@@ -85,6 +86,8 @@ export function encodeSelection(sel: CommandPaletteSelection): string {
       return "open-setup";
     case "open-scratch-space":
       return "open-scratch-space";
+    case "new-named-workspace":
+      return "new-named-workspace";
     case "add-machine":
       return "add-machine";
     case "window":
@@ -101,6 +104,7 @@ export function decodeSelection(id: string): CommandPaletteSelection | null {
   if (id === "open-agents") return { kind: "open-agents" };
   if (id === "open-setup") return { kind: "open-setup" };
   if (id === "open-scratch-space") return { kind: "open-scratch-space" };
+  if (id === "new-named-workspace") return { kind: "new-named-workspace" };
   if (id === "add-machine") return { kind: "add-machine" };
   if (id.startsWith("window:")) {
     const label = id.slice("window:".length);
@@ -190,6 +194,8 @@ export interface StaticIndexInputs {
   windows?: WindowRow[];
   /** Next Window's current chord for display; empty when it has none. */
   nextWindowChord?: string;
+  /** Tiles are on in a team view, so "New workspace" can open one. */
+  canNewWorkspace?: boolean;
 }
 
 /** A command the palette can run: an active slot-dashboard command, or an app action the
@@ -291,6 +297,15 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
     sublabel: "action · open what only you see",
     tier: CP_TIER.action,
   });
+  // A new "Untitled ‹n›" workspace at the team's folder (tiles on, in a team).
+  if (inputs.canNewWorkspace) {
+    items.push({
+      id: encodeSelection({ kind: "new-named-workspace" }),
+      label: "New workspace",
+      sublabel: "action · open an Untitled workspace",
+      tier: CP_TIER.action,
+    });
+  }
   // The Foreman is global: its page lives in the bundled docs, whichever team is open.
   items.push({
     id: encodeSelection({ kind: "open-foreman" }),
@@ -448,6 +463,7 @@ export interface CommandPaletteHandlers {
   openAgents: () => void;
   openSetup: () => void;
   openScratchSpace: () => void;
+  newNamedWorkspace: () => void;
   openForeman: () => void;
   addMachine: () => void;
   /** Brings a window forward (`window_focus`). */
@@ -511,6 +527,9 @@ export function dispatchSelection(
       return true;
     case "open-scratch-space":
       handlers.openScratchSpace();
+      return true;
+    case "new-named-workspace":
+      handlers.newNamedWorkspace();
       return true;
     case "add-machine":
       handlers.addMachine();

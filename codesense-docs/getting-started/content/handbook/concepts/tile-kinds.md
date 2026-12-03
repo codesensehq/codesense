@@ -12,7 +12,7 @@ Closing or reordering a tab redraws only the bar, so the content in the other ta
 
 ## Open a new tab in a tile
 
-**+ New tab**, after a tile's last tab, opens a menu of what can join that tile: Agent…, Terminal, File… (a Markdown or HTML file), Dashboard…, Story page…, Note and Inbox. A row shows its key where it already has one. What you pick opens as the tile's front tab, with focus in it: Agent… lists the agents to launch, Terminal starts a new shell, and File… opens Quick Open. Dashboard… and Story page… can't open into a tile yet, so they are greyed out. Enter or Space on + New tab opens the menu, and Esc closes it and returns focus to +. <kbd>⌥⇧⌘N</kbd> opens the same menu on the focused tile.
+**+ New tab**, after a tile's last tab, opens a menu of what can join that tile: Agent…, Terminal, File… (a Markdown or HTML file), Note and Inbox. A row shows its key where it already has one. What you pick opens as the tile's front tab, with focus in it: Agent… lists the agents to launch, Terminal starts a new shell, and File… opens Quick Open. Enter or Space on + New tab opens the menu, and Esc closes it and returns focus to +. <kbd>⌥⇧⌘N</kbd> opens the same menu on the focused tile.
 
 With the tiles preview off, a workspace's + still opens a new shell, and ⌥-click or right-click on it still opens the New terminal chooser.
 

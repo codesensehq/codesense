@@ -12,7 +12,7 @@ import { useDashboardPolicy, type DashboardPolicy } from "@/features/dashboard/l
 import { loadSessionInbox, type ConversationMessage } from "@/features/inbox/api";
 import { useInboxRead } from "@/features/inbox/hooks/use-inbox-read";
 import { between } from "@/features/inbox/lib/agent-chat";
-import { msgKey, normalizeMessage } from "@/features/inbox/model";
+import { msgKey, normalizeMessage, type SessionStart } from "@/features/inbox/model";
 import { CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import type { InboxTeam } from "@/tauri/commands";
 
@@ -31,6 +31,7 @@ export const FOREMAN_HISTORY = 5;
 
 const NONE: readonly string[] = [];
 const NO_MAIL: ConversationMessage[] = [];
+const NO_SESSIONS: readonly SessionStart[] = [];
 
 /** The page's sender set in a `ui:foreman` snapshot, newest first. */
 export function foremanSenders(state: unknown): string[] {
@@ -98,12 +99,17 @@ async function loadEarlierSenders(key: string) {
  * own conversation, merged with each earlier sender's mail with you, oldest first. The earlier
  * senders are read again on each inbox change: one may still be running. `setupLive` is the
  * page's live hosted setup handles: their messages are the page's to show, so the overlay only
- * says setup is running and offers the full view.
+ * says setup is running and offers the full view. `sessions` is where each Foreman session's
+ * mail begins, oldest first (keyed by handle), so the chat marks each handoff as a new session.
  */
 export function useForemanThread(
   handle: string | null,
   live: ConversationMessage[],
-): { thread: ConversationMessage[]; setupLive: readonly string[] } {
+): {
+  thread: ConversationMessage[];
+  setupLive: readonly string[];
+  sessions: readonly SessionStart[];
+} {
   const { senders, setupLive } = useForemanUi(handle !== null);
   const earlier = useMemo(() => senders.filter((s) => s !== handle), [senders, handle]);
   const key = earlier.join("\n");
@@ -116,5 +122,23 @@ export function useForemanThread(
     for (const m of [...mail, ...live]) byKey.set(msgKey(m), m);
     return [...byKey.values()].sort((a, b) => a.createdAtMs - b.createdAtMs);
   }, [handle, live, mail]);
-  return { thread, setupLive };
+  const sessions = useMemo(
+    () => (handle === null ? NO_SESSIONS : foremanSessions(thread, [...earlier, handle])),
+    [handle, thread, earlier],
+  );
+  return { thread, setupLive, sessions };
+}
+
+/** Each of `handles`' sessions, by when its first message with you was sent, oldest first. A
+ *  session with no mail in `thread` has nothing to mark. */
+function foremanSessions(
+  thread: readonly ConversationMessage[],
+  handles: readonly string[],
+): SessionStart[] {
+  const out: SessionStart[] = [];
+  for (const h of handles) {
+    const first = thread.find((m) => between(m, h));
+    if (first) out.push({ sessionId: h, startedAtMs: first.createdAtMs });
+  }
+  return out.sort((a, b) => a.startedAtMs - b.startedAtMs);
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // The `:` shortcode list: typing `:` and two letters in a composer's textarea lists up to six matching emoji above it (role listbox, the textarea pointing
 // at the selected row with aria-activedescendant, so focus never leaves it). Its keys act only while it is open and never reach the page.
-import {h,imeKey} from './dom.js';
+import {h,imeKey,insertUndoable} from './dom.js';
 import {EMOJI_COPY} from './copy.js';
 import {linkChatStyles} from './mount-ids.js';
-import {insertAt,loadEmoji,shortcodeAt,shortcodeMatches,shortcodeOpening,withTone} from './emoji-core.js';
+import {loadEmoji,shortcodeAt,shortcodeMatches,shortcodeOpening,withTone} from './emoji-core.js';
 
 let shortcodeIds=0;
 
@@ -105,12 +105,9 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
   const match=matches[i],found=current();
   if(!found||!match)return;
   const glyph=glyphOf(match.item),{start,end}=found;
-  const {value,caret}=insertAt(box.value,start,end,end<box.value.length?glyph:glyph+' ');
   close();
-  box.value=value;
-  box.setSelectionRange(caret,caret);
-  box.focus();
-  onInsert(value,{e:match.item.e,name:match.item.name,toneable:match.item.toneable});
+  insertUndoable(box,start,end,end<box.value.length?glyph:glyph+' ');
+  onInsert(box.value,{e:match.item.e,name:match.item.name,toneable:match.item.toneable});
  }
  const stop=e=>{e.preventDefault();e.stopPropagation();};
  function keys(e){

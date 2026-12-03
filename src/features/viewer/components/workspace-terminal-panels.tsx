@@ -1864,6 +1864,8 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           autoFocus: isFocused && isActiveTab,
           neighbourTabId: isCell ? cellNeighbour.get(tab.id) : undefined,
           inTile,
+          // A tile's tab bar names its shown terminal; only a grid's cells need their own.
+          caption: !inTile || isCell,
         },
         shared,
       ),

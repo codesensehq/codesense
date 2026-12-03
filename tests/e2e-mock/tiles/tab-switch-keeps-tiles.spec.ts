@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
  * With tiles on, a workspace is a rectangle of tiles and each tile a tab group: what a tile's tab

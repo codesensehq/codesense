@@ -506,7 +506,6 @@ export function NavFileActionsOwner({
   } = useContextGit(teamKey);
   const clonePrefix = useTeamContentPrefix(repoPath);
   const teamPrefix = view.source.kind === "private" ? (sourcePrefix ?? null) : clonePrefix;
-  const sourceOptions = useContextSourceOptions(teamKey, cloneRoot ?? contextOrgRoot, clonePrefix);
   const setHistoryBranches = useCallback(
     (historyBranches: HistoryBranchFilter) => setView({ historyBranches }),
     [setView],
@@ -923,11 +922,14 @@ export function NavFileActionsOwner({
     };
   }, [teamKey, onStatusChange]);
 
-  const refreshSources = sourceOptions.refresh;
   const filterOpen = paneMenu?.kind === "filter";
-  useEffect(() => {
-    if (filterOpen) refreshSources();
-  }, [filterOpen, refreshSources]);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const sourceOptions = useContextSourceOptions(
+    teamKey,
+    cloneRoot ?? contextOrgRoot,
+    clonePrefix,
+    filterOpen || sourcesOpen,
+  );
 
   const { handleMoveDrop, ingestBusyRef, handleOsDrop } = fileActions;
   const storyAuthoring = useStoryAuthoringActions({ tree, repoPath, onCreated: onFileSelect });
@@ -1097,7 +1099,7 @@ export function NavFileActionsOwner({
         counts={lensCounts}
         changesCount={changes.length}
         sources={sourceOptions.sources}
-        onSourcesOpen={sourceOptions.refresh}
+        onSourcesOpen={setSourcesOpen}
       />
       {!anyChip && (
         <span className="contents @max-[13rem]:hidden">

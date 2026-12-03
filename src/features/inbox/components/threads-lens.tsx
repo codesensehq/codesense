@@ -24,6 +24,9 @@ import type { ConversationMessage } from "../api";
 import {
   HUMAN,
   dayHeads,
+  sessionHeads,
+  type SessionHead,
+  type SessionStart,
   isSelf,
   defaultRecipient,
   formatClock,
@@ -634,6 +637,8 @@ export function Conversation({
   compact = false,
   aboveComposer = null,
   composerClosed = null,
+  sessions = NO_SESSIONS,
+  who,
 }: {
   thread: PaneThread;
   request: ReplyRequest | null;
@@ -659,6 +664,11 @@ export function Conversation({
   aboveComposer?: React.ReactNode;
   /** Stands in the composer's place while the agent cannot take messages. */
   composerClosed?: React.ReactNode;
+  /** A role's sessions, oldest first: a divider marks where each later one begins. */
+  sessions?: readonly SessionStart[];
+  /** Who the conversation is with, when the thread's key names something else (a role's chat
+   *  is keyed by the role, not its live session). Defaults to the key. */
+  who?: string;
 }) {
   const view = useInboxView();
   const rowView = useRowView(view);
@@ -685,10 +695,10 @@ export function Conversation({
             ...shownThread,
             messages: [
               ...shownThread.messages,
-              ...pendingSends.map((p) => pendingMessage(p, shownThread.key)),
+              ...pendingSends.map((p) => pendingMessage(p, who ?? shownThread.key)),
             ],
           },
-    [shownThread, pendingSends],
+    [shownThread, pendingSends, who],
   );
   const retry = useCallback((clientId: string) => retrySend(scope, clientId), [scope]);
   const dismiss = useCallback((clientId: string) => discardSend(scope, clientId), [scope]);
@@ -736,6 +746,10 @@ export function Conversation({
   const rovingOn = quick && keys.length > 0;
 
   const heads = dayHeads(thread.messages);
+  const sessionDividers = useMemo(
+    () => sessionHeads(thread.messages, sessions),
+    [thread.messages, sessions],
+  );
   return (
     <>
       {/* Kept mounted while something takes its place, so the scroller keeps its wiring. */}
@@ -747,7 +761,7 @@ export function Conversation({
           // chat its active message is the Tab stop instead.
           tabIndex={rovingOn ? -1 : 0}
           role="region"
-          aria-label={`Conversation with ${labelOf(dir, thread.key)}`}
+          aria-label={`Conversation with ${labelOf(dir, who ?? thread.key)}`}
           data-testid="ibx-msgs"
           onKeyDown={(e) => {
             // Esc closes a pin note and ends an Undo. The arrows, Home and End are the thread's
@@ -765,13 +779,17 @@ export function Conversation({
             <InboxViewProvider value={rowView}>
               {thread.messages.map((m, i) => {
                 const head = heads[i];
+                const began = sessionDividers.before[i];
                 const key = msgKey(m);
                 const grouped =
-                  quick && !head && key !== newFrom && follows(thread.messages[i - 1], m);
+                  quick && !head && !began && key !== newFrom && follows(thread.messages[i - 1], m);
                 const send = m.clientId ? sendOf.get(m.clientId) : undefined;
                 return (
                   <Fragment key={key}>
                     {head && <div className="ibx-day">{head}</div>}
+                    {began?.map((h) => (
+                      <SessionDivider key={h.sessionId} head={h} />
+                    ))}
                     {key === newFrom && (
                       <div className="ibx-new" data-testid="ibx-new">
                         <span>New</span>
@@ -792,6 +810,9 @@ export function Conversation({
                   </Fragment>
                 );
               })}
+              {sessionDividers.after.map((h) => (
+                <SessionDivider key={h.sessionId} head={h} />
+              ))}
             </InboxViewProvider>
           </LiveDirectory.Provider>
         </div>
@@ -819,6 +840,19 @@ export function Conversation({
         />
       )}
     </>
+  );
+}
+
+const NO_SESSIONS: readonly SessionStart[] = [];
+
+/** Where a role's session begins. The first session draws nothing: it is only where a jump to
+ *  it lands. */
+function SessionDivider({ head }: { head: SessionHead }) {
+  if (!head.label) return <div data-session-divider={head.sessionId} aria-hidden="true" />;
+  return (
+    <div className="ibx-session" role="separator" data-session-divider={head.sessionId}>
+      {head.label}
+    </div>
   );
 }
 

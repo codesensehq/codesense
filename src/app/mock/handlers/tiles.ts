@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
+import { landTile, orgOfTileKey } from "@/features/groups/landing";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
 import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
+import type { SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   parseMosaicNode,
@@ -13,6 +15,7 @@ import { canonicalItemKey, itemKeyForTile } from "@/shared/windows/item-key";
 import { applyOwnerMap } from "@/shared/windows/owner-map";
 import { tabItemOfTile } from "@/shared/windows/tile-tab-item";
 import type { GroupFileRef } from "@/tauri/commands";
+import { TILES_AGENT_OPENED_EVENT, TILES_PIN_FIRST_EVENT } from "@/tauri/events";
 
 import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
@@ -47,6 +50,9 @@ const groupView = (viewKey: string, head: Head | undefined) => ({
  * `window.__mockGroups.rev(teamKey)` reads the file's revision, which every write and commit moves.
  * `window.__mockGroups.liveIn(tileKey, label, number)` puts a tile's live body in another window,
  * numbered `number`, as the window registry would once it moves tile bodies.
+ * `window.__mockGroups.agentOpen(teamKey, {ref, caller, agent})` runs an agent's `tile_open` on a
+ * team's foreground file: it lands the tile by the landing rule, writes it as a store delta, and
+ * sends the window `tiles:agent-opened`, or `tiles:pin-first` when the ref needs a pin first.
  */
 export function tilesHandlers(search: string, events: MockEventBus) {
   const on = isTilesWorld(search);
@@ -93,6 +99,9 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
       const viewKey = viewKeyOf(org, file);
       const head = { rev: (heads.get(viewKey)?.rev ?? 0) + 1, tree: root };
+      publish(viewKey, head);
+    };
+    const publish = (viewKey: string, head: Head) => {
       heads.set(viewKey, head);
       const { snapshot } = groupView(viewKey, head);
       events.emit("codesense:delta", {
@@ -102,6 +111,36 @@ export function tilesHandlers(search: string, events: MockEventBus) {
         upserts: snapshot,
         removes: [],
       });
+    };
+    const agentOpen = async (
+      teamKey: string,
+      open: { ref: string; caller: string | null; agent: string },
+    ) => {
+      const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
+      const viewKey = viewKeyOf(org, file);
+      const head = heads.get(viewKey) ?? { rev: 0, tree: null };
+      const landed = landTile({
+        tree: head.tree as SavedNode | null,
+        ref: open.ref,
+        fileOrg: org,
+        caller: open.caller,
+        pins,
+      });
+      const base = { org, groupId: file.id, tileKey: open.ref, agent: open.agent };
+      if ("refused" in landed) {
+        events.emit(TILES_PIN_FIRST_EVENT, { ...base, repo: orgOfTileKey(open.ref) });
+        return "pinFirst";
+      }
+      if (landed.landing === "existing") return "existing";
+      let tree = parseMosaicNode(head.tree);
+      for (const op of landed.ops) {
+        const next = applyKitOp(tree, op);
+        if (next !== KIT_OP_FAILED) tree = next;
+      }
+      const rev = head.rev + 1;
+      publish(viewKey, { rev, tree: serializeMosaicNode(tree) });
+      events.emit(TILES_AGENT_OPENED_EVENT, { ...base, landing: landed.landing, rev });
+      return landed.landing;
     };
     const rev = async (teamKey: string) => {
       const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
@@ -154,7 +193,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       layouts.set(label, `${ref.org}:${ref.file.id}`);
       return ref;
     };
-    Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn } });
+    Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn, agentOpen } });
   }
 
   return { handlers, subscribe };

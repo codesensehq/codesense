@@ -7,6 +7,7 @@ import {
   agentKeyOfHandle,
   handleOfAgentKey,
   sessionOfAgentKey,
+  shownHandleOfAgentKey,
   terminalTileKeyOf,
 } from "./session-of-agent-key";
 
@@ -96,5 +97,59 @@ describe("the key of a terminal's session", () => {
     expect(terminalTileKeyOf("s-2", rows)).toBe("s-2");
     expect(terminalTileKeyOf("s-3", rows)).toBe("s-3");
     expect(terminalTileKeyOf("s-1", null)).toBe("s-1");
+  });
+});
+
+describe("a role across a handoff", () => {
+  const B = "_worker/acme/core/dev-2";
+  const a = (f: Partial<SessionListRow> = {}) =>
+    row({ sessionId: "s-a", state: "exited", agent: "ag-1", ...f });
+  const b = (f: Partial<SessionListRow> = {}) =>
+    row({ handle: B, sessionId: "s-b", agent: "ag-1", launchedBy: HANDLE, ...f });
+
+  it("the key follows an exited session to the successor it launched", () => {
+    expect(sessionOfAgentKey(KEY, [a(), b()])).toEqual({
+      state: "running",
+      handle: B,
+      sessionId: "s-b",
+    });
+    expect(shownHandleOfAgentKey(KEY, [a(), b()])).toBe(B);
+  });
+
+  it("follows a chain of handoffs", () => {
+    const c = row({
+      handle: "_worker/acme/core/dev-3",
+      sessionId: "s-c",
+      agent: "ag-1",
+      launchedBy: B,
+    });
+    expect(sessionOfAgentKey(KEY, [a(), b({ state: "exited" }), c])).toMatchObject({
+      sessionId: "s-c",
+    });
+  });
+
+  it("a launcher that still runs has a sibling, not a successor", () => {
+    expect(sessionOfAgentKey(KEY, [a({ state: "running" }), b()])).toMatchObject({
+      sessionId: "s-a",
+    });
+  });
+
+  it("a session of another saved agent, or a hand-started one, is no successor", () => {
+    expect(sessionOfAgentKey(KEY, [a(), b({ agent: "ag-2" })]).state).toBe("exited");
+    expect(sessionOfAgentKey(KEY, [a({ agent: undefined }), b({ agent: undefined })]).state).toBe(
+      "exited",
+    );
+  });
+
+  it("with no successor, or only an exited one, the tile stays as today", () => {
+    expect(sessionOfAgentKey(KEY, [a()])).toEqual({ state: "exited", handle: HANDLE });
+    expect(sessionOfAgentKey(KEY, [a(), b({ state: "exited" })])).toEqual({
+      state: "exited",
+      handle: HANDLE,
+    });
+  });
+
+  it("the successor's terminal takes the role's key", () => {
+    expect(terminalTileKeyOf("s-b", [a(), b()])).toBe(KEY);
   });
 });

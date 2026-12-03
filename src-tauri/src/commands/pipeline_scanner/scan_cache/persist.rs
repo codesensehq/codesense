@@ -40,18 +40,25 @@ use super::{
 use crate::content_engine::mtime_cache::{lock_recover, FileStamp, MtimeKeyedCache};
 
 /// The disk format's version. Bump it on any change to [`EntryParse`],
-/// [`MainParse`] or `FrontmatterFields`, and on any parser change that alters
-/// a parse; the golden test below fails until it is bumped.
-pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_VERSION: u32 = 1;
+/// [`MainParse`], `FrontmatterFields` or the file around them, and on any
+/// parser change that alters a parse; the golden test below fails until it
+/// is bumped.
+pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_VERSION: u32 = 2;
 
-/// Each [`SCAN_CACHE_VERSION`]'s digest of the fixture parses, oldest first.
-/// A changed digest is a new row under a bumped version; a pinned row is
-/// never edited.
+/// Each [`SCAN_CACHE_VERSION`]'s digest of the fixture parses, and from
+/// version 2 of a file holding them, oldest first. A changed digest is a new
+/// row under a bumped version; a pinned row is never edited.
 #[cfg(test)]
-pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_GOLDENS: &[(u32, &str)] = &[(
-    1,
-    "b9bdcc5e65da907a07a5d142a616e16cd8c53b66180e11c0840fcd16d9b63b7b",
-)];
+pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_GOLDENS: &[(u32, &str)] = &[
+    (
+        1,
+        "b9bdcc5e65da907a07a5d142a616e16cd8c53b66180e11c0840fcd16d9b63b7b",
+    ),
+    (
+        2,
+        "8789262dc0334be8e20651330f39cebb2bc989da25894a55941ea0186b0a2573",
+    ),
+];
 
 /// A file from another app version is an empty cache, so a parser change that
 /// keeps the format never serves an old parse after an update.
@@ -244,10 +251,13 @@ fn remove(file: &Path) -> Result<(), String> {
     }
 }
 
-/// Write `entries` as `root`'s file. Entries whose path isn't UTF-8 are left
-/// out. Over `byte_limit` nothing is written and the old file is removed,
-/// since a load would refuse the file.
-fn write(file: &Path, root: &str, entries: &Snapshot, byte_limit: u64) -> Result<Written, String> {
+/// The file `entries` make for `root` under app version `app`, as JSON, with
+/// the entries it holds. Entries whose path isn't UTF-8 are left out.
+pub(in crate::commands::pipeline_scanner) fn file_json(
+    app: &str,
+    root: &str,
+    entries: &Snapshot,
+) -> Result<(String, usize), String> {
     let entries: Vec<DiskEntryRef> = entries
         .iter()
         .filter_map(|(path, stamp, parse)| {
@@ -262,11 +272,19 @@ fn write(file: &Path, root: &str, entries: &Snapshot, byte_limit: u64) -> Result
     let count = entries.len();
     let disk = DiskFileRef {
         version: SCAN_CACHE_VERSION,
-        app: APP,
+        app,
         root,
         entries,
     };
     let json = serde_json::to_string(&disk).map_err(|e| e.to_string())?;
+    Ok((json, count))
+}
+
+/// Write `entries` as `root`'s file. Entries whose path isn't UTF-8 are left
+/// out. Over `byte_limit` nothing is written and the old file is removed,
+/// since a load would refuse the file.
+fn write(file: &Path, root: &str, entries: &Snapshot, byte_limit: u64) -> Result<Written, String> {
+    let (json, count) = file_json(APP, root, entries)?;
     let bytes = u64::try_from(json.len()).unwrap_or(u64::MAX);
     if bytes > byte_limit {
         remove(file)?;

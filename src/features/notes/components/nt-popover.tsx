@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { Popover as PopoverPrimitive } from "radix-ui";
-import type { ComponentProps, KeyboardEvent } from "react";
+import { useRef, type ComponentProps, type KeyboardEvent } from "react";
 
 import { cn } from "@/lib/utils";
+import { carryFocusOwner } from "@/shared/lib/focus-owner";
+import { ScopedPortal } from "@/shared/lib/warm-scopes";
 
 /**
- * The notes pane's floats. Rendered in place (no portal), so they inherit the pane's
- * viewer-theme ground and sit on the same surface as the sheet; Radix still owns
- * placement, focus and dismissal.
+ * The notes pane's floats. Drawn from the body, as a tile body is its own stacking
+ * context and a float left inside it would paint under the next tile; `.nt-pop` takes
+ * the viewer-theme ground from the root, so they still sit on the sheet's surface.
+ * Radix owns placement, focus and dismissal.
  */
 export const NtPopover = PopoverPrimitive.Root;
 export const NtPopoverTrigger = PopoverPrimitive.Trigger;
@@ -20,19 +23,27 @@ export function NtPopoverContent({
   align = "end",
   onKeyDown,
   ...props
-}: ComponentProps<typeof PopoverPrimitive.Content>): React.JSX.Element {
+}: Omit<ComponentProps<typeof PopoverPrimitive.Content>, "ref">): React.JSX.Element {
+  const anchorRef = useRef<HTMLSpanElement>(null);
   return (
-    <PopoverPrimitive.Content
-      sideOffset={sideOffset}
-      collisionPadding={collisionPadding}
-      align={align}
-      className={cn("nt-pop", className)}
-      {...props}
-      onKeyDown={(e) => {
-        menuArrowKeys(e);
-        onKeyDown?.(e);
-      }}
-    />
+    <>
+      {/* Left in place so focus in the float still counts as in the tile that opened it. */}
+      <span ref={anchorRef} hidden />
+      <ScopedPortal container={document.body}>
+        <PopoverPrimitive.Content
+          ref={(el) => carryFocusOwner(anchorRef.current, el)}
+          sideOffset={sideOffset}
+          collisionPadding={collisionPadding}
+          align={align}
+          className={cn("nt-pop", className)}
+          {...props}
+          onKeyDown={(e) => {
+            menuArrowKeys(e);
+            onKeyDown?.(e);
+          }}
+        />
+      </ScopedPortal>
+    </>
   );
 }
 

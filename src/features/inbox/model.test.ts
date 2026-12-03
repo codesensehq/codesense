@@ -38,6 +38,7 @@ import {
   formatClock,
   arrivalNote,
   dayHeads,
+  sessionHeads,
   newArrivals,
   unseenBelow,
   threadLanes,
@@ -427,6 +428,56 @@ describe("long logs: day dividers and the jump to latest", () => {
   it("gives lines with no valid time one divider between them, as before", () => {
     const log = [msg(1, NaN), msg(2, NaN), msg(3, at(5, 7))];
     expect(dayHeads(log, NOW).filter(Boolean)).toHaveLength(2);
+  });
+
+  it("marks where each later session of a role begins, counted from its first", () => {
+    const sessions = [
+      { sessionId: "s1", startedAtMs: at(4, 8) },
+      { sessionId: "s2", startedAtMs: at(5, 9) },
+      { sessionId: "s3", startedAtMs: at(5, 12) },
+    ];
+    const log = [msg(1, at(4, 9)), msg(2, at(4, 10)), msg(3, at(5, 10)), msg(4, at(5, 11))];
+    const { before, after } = sessionHeads(log, sessions);
+    // The first session only anchors a jump; it draws no row.
+    expect(before[0]).toEqual([{ sessionId: "s1", label: "" }]);
+    expect(before[1]).toBeNull();
+    expect(before[2]).toEqual([
+      {
+        sessionId: "s2",
+        label: `New session at ${formatClock(at(5, 9))} (session 2) · same conversation`,
+      },
+    ]);
+    expect(before[3]).toBeNull();
+    // A session that has said nothing yet still shows it began, after the newest message.
+    expect(after.map((h) => h.label)).toEqual([
+      `New session at ${formatClock(at(5, 12))} (session 3) · same conversation`,
+    ]);
+  });
+
+  it("draws no session divider for one session, and only the shown one at the top", () => {
+    const one = sessionHeads([msg(1, at(5, 9))], [{ sessionId: "s1", startedAtMs: at(5, 8) }]);
+    expect(one).toEqual({ before: [null], after: [] });
+    // A short tile's last messages, all from session 2: its divider only, never session 1's.
+    const tail = sessionHeads(
+      [msg(3, at(5, 10)), msg(4, at(5, 11))],
+      [
+        { sessionId: "s1", startedAtMs: at(4, 8) },
+        { sessionId: "s2", startedAtMs: at(5, 9) },
+      ],
+    );
+    expect(tail.before[0]?.map((h) => h.sessionId)).toEqual(["s2"]);
+    expect(tail.before[1]).toBeNull();
+    expect(tail.after).toEqual([]);
+    // Mail older than the first recorded start belongs to the first session.
+    const early = sessionHeads(
+      [msg(1, at(4, 7)), msg(2, at(4, 9))],
+      [
+        { sessionId: "s1", startedAtMs: at(4, 8) },
+        { sessionId: "s2", startedAtMs: at(5, 9) },
+      ],
+    );
+    expect(early.before).toEqual([[{ sessionId: "s1", label: "" }], null]);
+    expect(early.after.map((h) => h.sessionId)).toEqual(["s2"]);
   });
 
   it("counts lines below the reader that someone else sent since they scrolled up", () => {

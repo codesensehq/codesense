@@ -6,9 +6,9 @@
  * point means (a zone, a gap in a bar).
  *
  * One cancel path: Esc, a cancelled pointer, the window losing focus or going hidden, a move with
- * no button down (the button came up where the window never heard it) and the caller's own
- * `cancel()` (a tile closed mid-drag) all end the drag through `onCancel`, once, and no drop
- * follows. Nothing here writes anything: the drop is the caller's.
+ * no button down (the button came up where the window never heard it), an OS file drag entering
+ * the window and the caller's own `cancel()` (a tile closed mid-drag) all end the drag through
+ * `onCancel`, once, and no drop follows. Nothing here writes anything: the drop is the caller's.
  *
  * From the press until the drag ends the page carries `html.dragging`, as a divider drag does:
  * a frame stops taking the pointer (`index.css`), so a drag over a doc tile keeps its moves and
@@ -59,6 +59,7 @@ export function beginTileDrag(
     target.removeEventListener("pointerup", onPointerUp, true);
     target.removeEventListener("pointercancel", onPointerCancel, true);
     target.removeEventListener("keydown", onKeyDown, true);
+    target.removeEventListener("dragenter", onFileDrag, true);
     target.removeEventListener("blur", onLost);
     doc.removeEventListener("visibilitychange", onVisibility);
     const wasLive = live;
@@ -98,6 +99,12 @@ export function beginTileDrag(
     end(true);
   }
 
+  // A file dragged in from the OS is never a tile's to place: a drag whose release was
+  // lost hears no pointer move under it, so its zones would stay lit until this ends it.
+  function onFileDrag(e: DragEvent) {
+    if (e.dataTransfer?.types.includes("Files")) end(true);
+  }
+
   function onLost() {
     end(true);
   }
@@ -111,6 +118,7 @@ export function beginTileDrag(
   target.addEventListener("pointerup", onPointerUp, true);
   target.addEventListener("pointercancel", onPointerCancel, true);
   target.addEventListener("keydown", onKeyDown, true);
+  target.addEventListener("dragenter", onFileDrag, true);
   target.addEventListener("blur", onLost);
   doc.addEventListener("visibilitychange", onVisibility);
 

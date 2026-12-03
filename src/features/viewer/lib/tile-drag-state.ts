@@ -7,8 +7,9 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { TILE_DRAGGING_ATTR } from "@/shared/tiling/tile-group";
 import type { TileDragSource } from "@/shared/tiling/tile-drops";
-import type { DragZoneHit, ZoneTile } from "@/shared/tiling/zones";
+import type { DragZoneHit, ZoneRect, ZoneTile } from "@/shared/tiling/zones";
 
 export interface TileDragView {
   source: TileDragSource;
@@ -21,6 +22,9 @@ export interface TileDragView {
   zone: DragZoneHit | null;
   /** A tab moved along its own bar: the gap it would drop in, by the bar's tile. */
   gap: { cell: string; index: number } | null;
+  /** The pinned edge, offered to a one-tab tile while a pinned edge is in the window: its band,
+   *  live while the pointer is in it, and what a drop there does. Absent otherwise. */
+  pinEdge?: { rect: ZoneRect; live: boolean; label: string } | null;
 }
 
 let view: TileDragView | null = null;
@@ -30,6 +34,8 @@ const listeners = new Set<() => void>();
 export function setTileDragView(next: TileDragView | null): void {
   if (next === view) return;
   view = next;
+  // A divider's hit area over the bodies takes no pointer while a drag is live.
+  document.documentElement.toggleAttribute(TILE_DRAGGING_ATTR, next !== null);
   for (const listener of listeners) listener();
 }
 

@@ -70,6 +70,7 @@ import {
   newShellInFocusedAgentTile,
   openNewAgentInTile,
   openNewShellInTile,
+  placeOpenedTerminalInTile,
   splitFocusedTileWithShell,
 } from "./tile-new-shell";
 
@@ -367,5 +368,48 @@ describe("a new agent into a tile", () => {
       false,
     );
     expect(launch.agent).not.toHaveBeenCalled();
+  });
+});
+
+describe("an agent's open_terminal_tab", () => {
+  /** The shell the agent opened, `t2`, a tab of workspace w1 beside `t1`. */
+  function seedOpened(focus: string = BOARD) {
+    seed(focus);
+    seedTerminalTabs(TEAM, "w1", ["t2"], { active: "t2" });
+  }
+
+  it("with tiles on goes on as a tab of the focused tile, says where, recorded once", async () => {
+    seedOpened();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toEqual({
+      placed: true,
+      tile: BOARD,
+      tileName: expect.any(String),
+    });
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, "t2", NOTES], active: "t2" });
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(leaves()).toEqual(["w1", BOARD]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("with focus on a workspace goes to the tile focused last", async () => {
+    seedOpened();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({
+      placed: true,
+      tile: BOARD,
+    });
+    expect(tabsOf(cells(), BOARD).active).toBe("t2");
+  });
+
+  it("with tiles off stays in its workspace", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seedOpened();
+    await expect(placeOpenedTerminalInTile(TEAM, "t2")).resolves.toMatchObject({ placed: false });
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1", "t2"]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(undo.record).not.toHaveBeenCalled();
   });
 });
