@@ -25,6 +25,7 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { SHORTCUT_ACTIONS } from "./registry";
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { AGENT_RUNTIMES } from "@/shared/lib/agent-runtimes";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 
 function run() {
   const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-agent-inbox");
@@ -45,6 +46,7 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
     });
     getActiveWorkspaceContextMock.mockReturnValue({ teamKey: "t1", workspace: ws });
     selectActiveTerminalTabMock.mockReturnValue("sess1");
+    useAgentListProjectionStore.setState({ sessions: null } as never);
     vi.clearAllMocks();
   });
 
@@ -111,6 +113,30 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
 
   it("does not open for a shell, including a shell with launch history", () => {
     useAgentStateStore.getState().setProcessAgent("sess1", null);
+    run();
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("flips an ended agent's tab to its chat's history and back, as its switch does", () => {
+    useAgentStateStore.getState().setProcessAgent("sess1", null);
+    useAgentListProjectionStore.setState({
+      sessions: [{ sessionId: "sess1", alive: false, kind: "registered", agentRevision: "a@1" }],
+    } as never);
+    run();
+    expect(useAgentInboxRailStore.getState().bySession.sess1).toMatchObject({
+      shown: true,
+      ended: true,
+    });
+    run();
+    expect(useAgentInboxRailStore.getState().bySession.sess1?.shown).toBe(false);
+    expect(useAgentInboxRailStore.getState().bySession.sess1?.ended).toBeUndefined();
+  });
+
+  it("does not open for an ended plain shell", () => {
+    useAgentStateStore.getState().setProcessAgent("sess1", null);
+    useAgentListProjectionStore.setState({
+      sessions: [{ sessionId: "sess1", alive: false, kind: "registered" }],
+    } as never);
     run();
     expect(useAgentInboxRailStore.getState().bySession).toEqual({});
   });

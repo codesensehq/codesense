@@ -7371,6 +7371,79 @@ async fn human_send_with_media_registers_onsent_once() {
     assert_eq!(fake.media_sent.lock().unwrap().len(), 2);
 }
 
+/// The person's own image, ingested and cached on this Mac.
+fn ingested_image() -> crate::media::Attachment {
+    crate::media::Attachment {
+        mime: Some("image/png".into()),
+        alt: "cat.png".into(),
+        ..gif_attachment("cached")
+    }
+}
+
+async fn send_local_image(
+    host: &Arc<dyn InboxHost>,
+    text: &str,
+    local: crate::media::Attachment,
+    owner: MediaOwner,
+) -> SendResult {
+    send_message_stored_with(
+        host,
+        None.into(),
+        "H2",
+        text,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        owner,
+        None,
+        Some(local),
+    )
+    .await
+    .unwrap()
+    .0
+}
+
+#[tokio::test]
+async fn an_ingested_image_is_stored_as_one_attachment_with_blank_text() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let id = sent_id(send_local_image(&host, "", ingested_image(), MediaOwner::InboxPane).await);
+    let row = fake.rows().into_iter().find(|m| m.id == id).unwrap();
+    assert_eq!((row.from.as_str(), row.to.as_str()), (HUMAN, "H2"));
+    assert_eq!(row.attachments.len(), 1);
+    assert_eq!(row.attachments[0].alt, "cat.png");
+    assert!(
+        row.attachments[0].inbox_pane,
+        "shown to the agent that reads it"
+    );
+}
+
+#[tokio::test]
+async fn an_ingested_image_is_refused_from_any_other_sender_or_when_not_cached() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    for owner in [MediaOwner::Human, MediaOwner::Sender] {
+        let sent = send_local_image(&host, "", ingested_image(), owner).await;
+        assert!(matches!(sent, SendResult::Invalid { .. }), "{owner:?}");
+    }
+    let remote = crate::media::Attachment {
+        source_url: Some("https://example.com/a.png".into()),
+        ..ingested_image()
+    };
+    let sent = send_local_image(&host, "", remote, MediaOwner::InboxPane).await;
+    assert!(matches!(sent, SendResult::Invalid { .. }));
+    let pending = gif_attachment("pending");
+    let sent = send_local_image(&host, "", pending, MediaOwner::InboxPane).await;
+    assert!(matches!(sent, SendResult::Invalid { .. }));
+    assert!(fake.rows().is_empty(), "nothing was stored");
+}
+
 #[tokio::test]
 async fn human_replay_never_registers() {
     let fake = FakeHost::new();

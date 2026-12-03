@@ -281,16 +281,10 @@ describe("openStory, when the story's workspace did not open", () => {
     useOrgStore.setState({ activeOrgSlug: "o", activeTeamName: "a" });
   });
 
-  it("opens the story's file in the tiles with tiles on", async () => {
+  it("opens the story's file in the main view, even with its team's tiles on screen", async () => {
     story.openFileInTiles.mockReturnValue(true);
     await openStory("W-5");
-    expect(story.openFileInTiles).toHaveBeenCalledWith("o:a", path);
-    expect(story.openFileInTeam).not.toHaveBeenCalled();
-  });
-
-  it("opens it as today when the tiles don't take it", async () => {
-    await openStory("W-5");
-    expect(story.openFileInTiles).toHaveBeenCalledWith("o:a", path);
+    expect(story.openFileInTiles).not.toHaveBeenCalled();
     expect(story.openFileInTeam).toHaveBeenCalledWith({ org: "o", team: "a", path });
   });
 

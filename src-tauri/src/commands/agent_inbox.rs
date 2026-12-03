@@ -1067,11 +1067,55 @@ pub(crate) async fn offer_queued_role(host: &dyn InboxHost, team: &LaunchTeam, r
     }
 }
 
+/// [`store_message_with`] for a send that carries no pre-ingested image.
+#[allow(clippy::too_many_arguments)]
+async fn store_message(
+    host: &Arc<dyn InboxHost>,
+    location: InboxLocation,
+    from: String,
+    to: String,
+    text: &str,
+    reply_to: Option<(i64, InboxReplyTeam)>,
+    attach_file: Option<String>,
+    on_click: Option<MessageOnClick>,
+    content_type: Option<inbox::MessageContentType>,
+    replies_go_to: Option<String>,
+    summary: Option<String>,
+    kind: Option<inbox::MessageKind>,
+    request_id: Option<&str>,
+    request_hash: Option<String>,
+    media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
+    story_id: Option<String>,
+) -> Result<(SendResult, Option<StoredMedia>), String> {
+    store_message_with(
+        host,
+        location,
+        from,
+        to,
+        text,
+        reply_to,
+        attach_file,
+        on_click,
+        content_type,
+        replies_go_to,
+        summary,
+        kind,
+        request_id,
+        request_hash,
+        media,
+        owner,
+        story_id,
+        None,
+    )
+    .await
+}
+
 /// Store a message to the already-resolved `to` in the store at `path`. `story_id` comes
 /// normalized by the caller ([`inbox::normalize_story_id`]) and is not part of any request
 /// hash.
 #[allow(clippy::too_many_arguments)]
-async fn store_message(
+async fn store_message_with(
     host: &Arc<dyn InboxHost>,
     location: InboxLocation,
     from: String,
@@ -1090,9 +1134,12 @@ async fn store_message(
     media: Option<&crate::media::MediaInput>,
     owner: MediaOwner,
     story_id: Option<String>,
+    local_image: Option<crate::media::Attachment>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
     let request_hash = request_hash.or_else(|| {
-        media?;
+        if media.is_none() && local_image.is_none() {
+            return None;
+        }
         request_id.map(|_| {
             inbox::request_payload_hash(&serde_json::json!([
                 from,
@@ -1105,7 +1152,8 @@ async fn store_message(
                 replies_go_to,
                 summary,
                 kind,
-                media
+                media,
+                local_image.as_ref().and_then(|a| a.sha256.as_deref())
             ]))
         })
     });
@@ -1114,7 +1162,24 @@ async fn store_message(
             return Ok((result, None));
         }
     }
-    let prepared = if let Some(input) = media {
+    // The person's own image, already ingested and cached on this Mac (see
+    // `media::ingest`): nothing to fetch, and only the app's own inbox composer sends one.
+    let prepared = if let Some(mut attachment) = local_image {
+        if media.is_some() {
+            return Ok((
+                SendResult::invalid("send a picture or a GIF, not both"),
+                None,
+            ));
+        }
+        if owner != MediaOwner::InboxPane
+            || attachment.state != "cached"
+            || attachment.source_url.is_some()
+        {
+            return Ok((SendResult::invalid("not an ingested image"), None));
+        }
+        attachment.inbox_pane = true;
+        Some((attachment, false))
+    } else if let Some(input) = media {
         let own = input.url.is_some()
             && match owner {
                 MediaOwner::Human | MediaOwner::InboxPane => true,
@@ -1529,10 +1594,7 @@ pub(crate) async fn send_message_request_with_story<'a>(
     Ok(result)
 }
 
-/// [`send_message`], recording the message it answers (`in_reply_to`: its id and the
-/// team whose inbox holds it), with the media attachment it newly stored, if any.
-/// `reply_to` is the new message's own Reply-To address; `owner` says whose machine a
-/// `url` picture counts as. `story_id` is stored on the message and is not hashed.
+/// [`send_message_stored_with`] for a send that carries no pre-ingested image.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn send_message_stored(
     host: &Arc<dyn InboxHost>,
@@ -1551,7 +1613,51 @@ pub(crate) async fn send_message_stored(
     owner: MediaOwner,
     story_id: Option<&str>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
-    if text.trim().is_empty() && media.is_none() {
+    send_message_stored_with(
+        host,
+        session_id,
+        to,
+        text,
+        attach_file,
+        on_click,
+        content_type,
+        in_reply_to,
+        reply_to,
+        summary,
+        kind,
+        request_id,
+        media,
+        owner,
+        story_id,
+        None,
+    )
+    .await
+}
+
+/// [`send_message`], recording the message it answers (`in_reply_to`: its id and the
+/// team whose inbox holds it), with the media attachment it newly stored, if any.
+/// `reply_to` is the new message's own Reply-To address; `owner` says whose machine a
+/// `url` picture counts as. `story_id` is stored on the message and is not hashed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_message_stored_with(
+    host: &Arc<dyn InboxHost>,
+    session_id: Caller<'_>,
+    to: &str,
+    text: &str,
+    attach_file: Option<&str>,
+    on_click: Option<MessageOnClick>,
+    content_type: Option<inbox::MessageContentType>,
+    in_reply_to: Option<(i64, InboxReplyTeam)>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    kind: Option<inbox::MessageKind>,
+    request_id: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
+    story_id: Option<&str>,
+    local_image: Option<crate::media::Attachment>,
+) -> Result<(SendResult, Option<StoredMedia>), String> {
+    if text.trim().is_empty() && media.is_none() && local_image.is_none() {
         return Ok((SendResult::invalid("the text is blank"), None));
     }
     let story_id = match inbox::normalize_story_id(story_id) {
@@ -1575,6 +1681,9 @@ pub(crate) async fn send_message_stored(
                 .as_array_mut()
                 .unwrap()
                 .push(serde_json::json!(media));
+        }
+        if let Some(sha) = local_image.as_ref().and_then(|a| a.sha256.as_deref()) {
+            payload.as_array_mut().unwrap().push(serde_json::json!(sha));
         }
         inbox::request_payload_hash(&payload)
     });
@@ -1633,7 +1742,7 @@ pub(crate) async fn send_message_stored(
     let from = sender.unwrap_or_else(|| HUMAN.to_string());
     let effective =
         inbox::MessageKind::effective(stored_kind, replies_go_to.as_deref(), None, &from);
-    let (result, stored) = store_message(
+    let (result, stored) = store_message_with(
         host,
         path.clone(),
         from.clone(),
@@ -1651,6 +1760,7 @@ pub(crate) async fn send_message_stored(
         media,
         owner,
         story_id,
+        local_image,
     )
     .await?;
     if matches!(result, SendResult::Sent { .. }) {
