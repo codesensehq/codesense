@@ -111,6 +111,7 @@ describe("window rows", () => {
       openAgents: record("openAgents"),
       openSetup: record("openSetup"),
       openScratchSpace: record("openScratchSpace"),
+      newNamedWorkspace: record("newNamedWorkspace"),
       openForeman: record("openForeman"),
       addMachine: record("addMachine"),
       focusWindow: record("focusWindow"),

@@ -38,6 +38,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useStoryFacts } from "../hooks/use-story-facts";
+import { useWorkspaceLabel } from "../hooks/use-workspace-label";
 import { useStoryDiff } from "../hooks/use-story-diff";
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
@@ -71,10 +72,34 @@ export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const storyOpen = useViewerStore(
     (s) => !!teamKey && !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId),
   );
+  if (teamKey && workspace?.kind === "named") {
+    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
+  }
   if (!teamKey || !storyOpen) return null;
   if (workspace?.kind !== "story" || !workspace.storyId)
     return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
   return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+}
+
+/** A named workspace's header: its name and its room's Party button. */
+function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+  const landmarkRef = useLandmark("workspace-header");
+  const name = useWorkspaceLabel(workspace);
+  return (
+    <div
+      ref={landmarkRef}
+      role="toolbar"
+      aria-label="Workspace header"
+      data-testid="workspace-header"
+      className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
+    >
+      <span className="min-w-0 truncate font-medium" data-testid="workspace-header-title">
+        {name}
+      </span>
+      <span className="ml-auto" />
+      <WorkspacePartyButton teamKey={teamKey} storyId={workspace.id} />
+    </div>
+  );
 }
 
 export function WorkspaceHeader({

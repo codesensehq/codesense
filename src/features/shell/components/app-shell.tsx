@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentLaunchSheetHost } from "@/features/agents/components/agent-launch-sheet-host";
 import { PinFirstDialog } from "@/features/groups/pin-first-dialog";
+import { CloseUnsavedWorkspaceDialog } from "@/features/viewer/components/close-unsaved-workspace-dialog";
 import { EndConfirmDialog } from "@/features/viewer/components/end-confirm-dialog";
 
 import { TerminalServerPrompt } from "./terminal-server-prompt";
@@ -38,6 +39,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TerminalServerPrompt />
       {/* The in-app confirmation before ending terminals that are still running. */}
       <EndConfirmDialog />
+      {/* Save / Discard / Cancel before closing a workspace that was never saved. */}
+      <CloseUnsavedWorkspaceDialog />
       {/* An agent tried to open a ref from another repo: pin it first? */}
       <PinFirstDialog />
       {/* The launch sheet, opened from the agents list or an agent's page. */}

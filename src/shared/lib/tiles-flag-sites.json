@@ -194,5 +194,9 @@
     "file": "src-tauri/src/windows/claims.rs",
     "fn": "run_due",
     "what": "re-runs pending claims"
+  },
+  {
+    "file": "src/features/viewer/lib/named-workspaces-app.ts",
+    "what": "reads and writes the saved named workspaces and opens them as workspaces"
   }
 ]

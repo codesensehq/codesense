@@ -16,6 +16,7 @@ import {
   resolveRelative,
   samePath,
 } from "@/shared/lib/path";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import type { WorktreeConfig } from "@/shared/types/worktree-config";
 
 const DEFAULT_BRANCH_PREFIX = "feat/";
@@ -132,6 +133,7 @@ export function workspaceDisplayLabel(ws: {
   // user-picked path). For a segment-less cwd (e.g. root "/"), show the cwd itself
   // rather than leaking the raw `generic:/…` id; fall back to the id only if empty.
   if (ws.kind === "context") return ws.contextWorktreeName ?? ws.id;
+  if (ws.kind === "named") return namedWorkspaceById(ws.id)?.name ?? ws.id;
   if (ws.kind === "generic") {
     return basename(ws.cwd ?? "") || ws.cwd || ws.id;
   }

@@ -86,6 +86,7 @@ pub mod linux_startup;
 mod license;
 pub mod live_hub;
 mod mcp;
+mod named_workspaces;
 mod memory_metrics;
 mod menu;
 mod models;
@@ -1874,6 +1875,9 @@ pub fn run() {
             commands::system::get_log_debug_enabled,
             commands::system::get_platform_caps,
             flags::tiles_enabled,
+            named_workspaces::named_workspaces_list,
+            named_workspaces::named_workspaces_put,
+            named_workspaces::named_workspaces_delete,
             groups::commands::group_read,
             groups::commands::group_commit,
             groups::commands::window_pins_read,
