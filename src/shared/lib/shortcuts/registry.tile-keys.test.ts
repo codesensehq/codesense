@@ -173,6 +173,20 @@ describe("⌘⇧L", () => {
     expect(cycleForegroundPreset).not.toHaveBeenCalled();
   });
 
+  it("is named for what it cycles", () => {
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.cycle-foreground-layout");
+    tile.handles = true;
+    expect([action?.label, action?.menuPath]).toEqual([
+      "Cycle Tile Arrangement",
+      ["View", "Cycle Tile Arrangement"],
+    ]);
+    tile.handles = false;
+    expect([action?.label, action?.menuPath]).toEqual([
+      "Cycle Terminal Layout",
+      ["View", "Cycle Terminal Layout"],
+    ]);
+  });
+
   it("cycles the old layout with tiles off", () => {
     tile.handles = false;
     run("viewer.cycle-foreground-layout");

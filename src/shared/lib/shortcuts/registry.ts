@@ -309,6 +309,9 @@ export interface DashboardCommandInfo {
 /** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
 const rightPaneKeyLabel = () => (tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane");
 
+/** ⌘⇧L's name: Arrange ▾'s cycle with the tiles flag on, else the terminal layout's. */
+const cycleLayoutLabel = () => (tileKeysOn() ? "Cycle Tile Arrangement" : "Cycle Terminal Layout");
+
 const shortcutActions: readonly ShortcutAction[] = [
   {
     id: "settings.open",
@@ -682,8 +685,12 @@ const shortcutActions: readonly ShortcutAction[] = [
     // (`cycleTileArrangement`), each press one undo step; the tab grid keeps the chord
     // while it shows, as the on-screen control does.
     id: "viewer.cycle-foreground-layout",
-    label: "Cycle Terminal Layout",
-    menuPath: ["View", "Cycle Terminal Layout"],
+    get label() {
+      return cycleLayoutLabel();
+    },
+    get menuPath() {
+      return ["View", cycleLayoutLabel()] as const;
+    },
     defaultKeystroke: "CmdOrCtrl+Shift+L",
     scope: "team",
     windowScope: "main",
