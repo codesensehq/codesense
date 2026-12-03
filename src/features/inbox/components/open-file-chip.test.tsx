@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: MIT
 /**
- * A message's file chip (its attached file, else its open-file click): with tiles on, a file in
- * the team on screen opens in its tiles; else it opens in the viewer as before.
+ * A message's file chip (its attached file, else its open-file click): with tiles on, the file
+ * opens in the tiles on screen, an anchor and another team's file too; else it opens in the viewer
+ * as before.
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fileTileKeyOf } from "@/features/viewer/lib/tile-key-actions";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org } from "@/shared/types/domain";
 
 const calls = vi.hoisted(() => ({
   resolve: vi.fn(),
   open: vi.fn(),
   tiles: vi.fn((..._: unknown[]) => false),
+  key: vi.fn((..._: unknown[]) => false),
 }));
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
@@ -22,6 +26,7 @@ vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: calls.open })
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   openFileInTiles: calls.tiles,
+  openKeyInTiles: calls.key,
 }));
 
 import type { ConversationMessage } from "../api";
@@ -51,6 +56,8 @@ beforeEach(() => {
   });
   calls.open.mockReset();
   calls.tiles.mockReset().mockReturnValue(false);
+  calls.key.mockReset().mockReturnValue(false);
+  useViewerStore.setState({ fileHashRequests: {} });
   useOrgStore.setState({ orgs: [org], activeOrgSlug: "acme", activeTeamName: "core" });
 });
 
@@ -59,7 +66,12 @@ describe("a message's file chip", () => {
     calls.tiles.mockReturnValue(true);
     render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
     fireEvent.click(screen.getByRole("button", { name: "plan.md" }));
-    await waitFor(() => expect(calls.tiles).toHaveBeenCalledWith("acme:core", path));
+    await waitFor(() =>
+      expect(calls.tiles).toHaveBeenCalledWith("acme:core", path, undefined, {
+        preview: true,
+        focus: true,
+      }),
+    );
     expect(calls.open).not.toHaveBeenCalled();
   });
 
@@ -67,7 +79,12 @@ describe("a message's file chip", () => {
     calls.tiles.mockReturnValue(true);
     render(<OpenFileChip m={message({ onClick: { type: "open-file", path: "plan.md" } })} />);
     fireEvent.click(screen.getByRole("button", { name: "plan.md" }));
-    await waitFor(() => expect(calls.tiles).toHaveBeenCalledWith("acme:core", path));
+    await waitFor(() =>
+      expect(calls.tiles).toHaveBeenCalledWith("acme:core", path, undefined, {
+        preview: true,
+        focus: true,
+      }),
+    );
     expect(calls.open).not.toHaveBeenCalled();
   });
 
@@ -77,24 +94,34 @@ describe("a message's file chip", () => {
     await waitFor(() =>
       expect(calls.open).toHaveBeenCalledWith({ org: "acme", team: "core", path }, {}),
     );
-    expect(calls.tiles).toHaveBeenCalledWith("acme:core", path);
+    expect(calls.tiles).toHaveBeenCalledWith("acme:core", path, undefined, {
+      preview: true,
+      focus: true,
+    });
   });
 
-  it("opens an anchor or another team's file as before", async () => {
+  it("opens an anchor in the tiles, asking its tile to scroll to it", async () => {
     calls.tiles.mockReturnValue(true);
-    const { unmount } = render(<OpenFileChip m={message({ primaryFile: "plan.md#goals" })} />);
+    render(<OpenFileChip m={message({ primaryFile: "plan.md#goals" })} />);
     fireEvent.click(screen.getByRole("button", { name: "plan.md#goals" }));
     await waitFor(() =>
-      expect(calls.open).toHaveBeenCalledWith(
-        { org: "acme", team: "core", path },
-        { hash: "#goals" },
-      ),
+      expect(useViewerStore.getState().fileHashRequests["acme:core"]).toEqual({
+        path,
+        hash: "#goals",
+      }),
     );
-    unmount();
+    expect(calls.open).not.toHaveBeenCalled();
+  });
+
+  it("opens another team's file in the tiles on screen, as that team's file", async () => {
+    calls.key.mockReturnValue(true);
     useOrgStore.setState({ activeTeamName: "web" });
     render(<OpenFileChip m={message({ primaryFile: "plan.md" })} />);
     fireEvent.click(screen.getByRole("button", { name: "plan.md" }));
-    await waitFor(() => expect(calls.open).toHaveBeenCalledTimes(2));
+    const key = fileTileKeyOf("acme:core", path);
+    expect(key).toMatch(/^doc:/);
+    await waitFor(() => expect(calls.key).toHaveBeenCalledWith("acme:web", key, { preview: true }));
     expect(calls.tiles).not.toHaveBeenCalled();
+    expect(calls.open).not.toHaveBeenCalled();
   });
 });

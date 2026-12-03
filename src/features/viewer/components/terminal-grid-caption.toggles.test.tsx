@@ -440,15 +440,15 @@ describe("TerminalGridCaption Diff / Editor toggles and Open story (SW-TP CAP-6)
     },
   );
 
-  it("with tiles on, a shell tab's story control opens its doc in the tiles instead", () => {
+  it("with tiles on, a shell tab's story control still opens its doc in the main view", () => {
     const openDoc = vi.fn();
     useViewerStore.setState({ openStoryDocForTeam: openDoc });
     useAgentStateStore.getState().setProcessAgent("sid-a", null);
-    tiles.openFileInTiles.mockReturnValueOnce(true);
+    tiles.openFileInTiles.mockReturnValue(true);
     const { getByTestId } = mountFor(story);
     fireEvent.click(getByTestId("terminal-grid-caption-story-tab-a"));
-    expect(tiles.openFileInTiles).toHaveBeenCalledWith("t1", "/r/t1/stories/S-1.md");
-    expect(openDoc).not.toHaveBeenCalled();
+    expect(tiles.openFileInTiles).not.toHaveBeenCalled();
+    expect(openDoc).toHaveBeenCalledWith("t1", "/r/t1/stories/S-1.md");
     cleanup();
   });
 

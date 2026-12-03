@@ -2970,6 +2970,9 @@ export interface ViewerState {
   /** Runtime-only file fragments, retained until the target team/tab consumes them. */
   fileHashRequests: Record<string, FileHashRequest>;
   consumeFileHash: (teamKey: string, request: FileHashRequest) => void;
+  /** Asks the file at `path`, shown in `teamKey`'s tiles, to scroll to `hash`; no hash drops
+   *  the team's request, so an open without one never takes an older one's anchor. */
+  requestFileHash: (teamKey: string, path: string, hash?: string) => void;
   /** T.4: per-team nav history pointer. Outer key = `teamKey`. */
   navIndex: Record<string, number>;
   /**
@@ -7675,6 +7678,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       delete next[teamKey];
       return { fileHashRequests: next };
     }),
+  requestFileHash: (teamKey, path, hash) => set((s) => fileHashPatch(s, teamKey, path, hash)),
   navIndex: {},
   openedViewerPaths: {},
   onDiskWorktrees: {},
