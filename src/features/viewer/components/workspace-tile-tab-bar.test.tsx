@@ -46,6 +46,8 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
+import { useSessionTimersStore } from "@/features/viewer/stores/session-timers-store";
+import { timerTargetKey } from "@/features/viewer/lib/session-timers";
 
 import { WorkspaceTileTabBar } from "./workspace-tile-tab-bar";
 
@@ -166,5 +168,44 @@ describe("WorkspaceTileTabBar", () => {
     await waitFor(() =>
       expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Build", "Gamma"]),
     );
+  });
+
+  it("opens the Timers popover from a tab's alarm glyph, without selecting the tab", async () => {
+    const key = timerTargetKey({ sessionId: "sid-a" });
+    useSessionTimersStore.setState((st) => ({
+      bySession: {
+        ...st.bySession,
+        [key]: {
+          rows: [
+            {
+              timerId: "t1",
+              name: "check CI",
+              prompt: "check CI",
+              nextAt: new Date(Date.now() + 600_000).toISOString(),
+              every: null,
+              until: null,
+              count: null,
+              remaining: null,
+              fires: 0,
+              createdBy: "agent",
+              machineId: "",
+              sessionId: "sid-a",
+            },
+          ],
+          error: null,
+          loading: false,
+          oldServer: false,
+        },
+      },
+    }));
+    renderBar();
+    const glyph = screen
+      .getByRole("tab", { name: "Alpha" })
+      .querySelector("[data-tile-tab-timers]");
+    expect(glyph).not.toBeNull();
+    fireEvent.pointerDown(glyph!, { button: 0 });
+    fireEvent.click(glyph!);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    expect(activeTab()).toBe("sid-b");
   });
 });

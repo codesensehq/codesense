@@ -34,12 +34,12 @@ import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
 import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import { isTypedByHand } from "@/features/viewer/lib/session-states";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
-import { useWaitingSessions } from "@/features/viewer/lib/agent-waiting";
 import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { useReportTileTabDetail } from "@/features/viewer/lib/tile-tab-live";
 import { useTileProblemsFlag } from "@/features/viewer/lib/tile-problems-flag";
-import { useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
+import { useOpenItemOf, useOpenItemsOf } from "@/features/weft/hooks/use-needs-you-set";
 import { MARK_WORDS } from "@/shared/lib/status-mark";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { selectAgentCrashStands, useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { timerTargetKey } from "@/features/viewer/lib/session-timers";
 import {
@@ -113,8 +113,7 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
 /** Where a popover opened from `tabId`'s menu hangs: its tab, or its bar while the tab is folded
  *  into +N. */
 function tabAnchor(tabId: string, tabs: readonly TerminalTab[]): HTMLElement | null {
-  const mark = (id: string) =>
-    document.querySelector<HTMLElement>(`[data-workspace-tab="${CSS.escape(id)}"]`);
+  const mark = (id: string) => queryShown<HTMLElement>(`[data-workspace-tab="${CSS.escape(id)}"]`);
   const own = mark(tabId)?.closest<HTMLElement>('[role="tab"]');
   if (own) return own;
   for (const tab of tabs) {
@@ -140,6 +139,7 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
       sessionId={tab.sessionId}
       mode={chatShown ? "chat" : "cli"}
       iconOnly
+      directOnly
       inputNeeded={inputNeeded}
       agent={agent}
       // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
@@ -172,7 +172,8 @@ function TabTimers({ tab, active }: { tab: TerminalTab; active: boolean }) {
       trigger={
         <span
           data-tile-tab-timers=""
-          className="flex cursor-pointer items-center"
+          // The glyph is 11 px: a padded target, its margin taken back so the tab keeps its width.
+          className="-m-1 flex cursor-pointer items-center rounded p-1 hover:bg-foreground/10"
           onPointerDown={stop}
           onClick={stop}
           onDoubleClick={stop}
@@ -268,7 +269,8 @@ export function WorkspaceTileTabBar({
   const names = useAgentNames(tabs);
   const timed = useTimerFlags(tabs);
   const mailOff = useMailOffFlags(tabs);
-  const waiting = useWaitingSessions(tabs.map((tab) => tab.sessionId));
+  // The one needs-you set, as each tab's face reads it.
+  const waiting = useOpenItemsOf(tabs.map((tab) => tab.sessionId));
   const problems = useProblemMarks(tabs);
   const problemsKey = problems.join();
   const view = useContext(TileTabsContext);

@@ -362,6 +362,12 @@ describe("an agent tile's Chat count", () => {
     expect(chat().querySelector("[data-party-count]")).toBeNull();
     expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
   });
+
+  it("counts the mail to the agent alone, not its group chat", () => {
+    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 7 });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
+  });
 });
 
 describe("an agent tile's ⋯", () => {
