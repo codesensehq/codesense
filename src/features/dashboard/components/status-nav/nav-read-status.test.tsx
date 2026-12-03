@@ -83,6 +83,19 @@ describe("NavReadStatus", () => {
     expect(line()).toHaveTextContent("Large context. Filter covers what's read so far.");
   });
 
+  it("a read continued after a stop starts its slow clock again", () => {
+    const { rerender } = render(view(state("partial", { progress: progress() })));
+    advance(10_000);
+    expect(screen.getByRole("status")).toHaveTextContent("Still filling in");
+    rerender(view(state("stopped", { progress: progress({ stopped: true }) })));
+    rerender(view(state("partial", { progress: progress() })));
+    expect(screen.getByRole("status")).toHaveTextContent("Filling in details");
+    advance(9_999);
+    expect(screen.getByRole("status")).toHaveTextContent("Filling in details");
+    advance(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Still filling in");
+  });
+
   it("stopped: a warning with Continue reading, which retries", () => {
     render(view(state("stopped", { stalled: true, progress: progress() })));
     const alert = screen.getByRole("alert");

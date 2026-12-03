@@ -46,6 +46,8 @@ export function NavReadStatus({
   const reduceMotion = usePrefersReducedMotion();
   // The UX timers run from the state's entry, not from the read's start.
   const [timer, setTimer] = useState<Passed>({ kind, passed: null });
+  // A state entered again (partial after Continue reading) starts its delays over.
+  if (timer.kind !== kind) setTimer({ kind, passed: null });
   const passed = timer.kind === kind ? timer.passed : null;
   useEffect(() => {
     const ids = delaysOf(kind).map(([ms, step]) =>
