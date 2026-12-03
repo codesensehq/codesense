@@ -25,6 +25,7 @@ vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
 }));
 vi.mock("@/shared/lib/team-key", () => ({ getActiveTeamKey: () => "acme:core" }));
 
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import {
   getStatusLineState,
   resetStatusLineForTests,
@@ -80,7 +81,7 @@ describe("an agent's tile_open events", () => {
       kind: "offer",
       text: "dev opened board",
       action: { label: "Show" },
-      secondary: { label: "Undo", keyHint: "⌥⌘Z" },
+      secondary: { label: "Undo", keyHint: formatKeystrokeDisplay("CmdOrCtrl+Alt+Z") },
     });
     expect(waiting).toEqual([]);
     runStatusLineAction(line!.id, "secondary");

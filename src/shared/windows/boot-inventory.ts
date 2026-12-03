@@ -38,6 +38,7 @@ import { registerSettingsTab } from "@/features/settings/settings-virtual-tab";
 import { registerMachinesTab } from "@/features/shell/machines-virtual-tab";
 import { registerManageTeamsTab } from "@/features/shell/manage-teams-virtual-tab";
 import { useMarkActiveSessionSeen } from "@/features/viewer/hooks/use-mark-active-session-seen";
+import { useAgentOpenEvents } from "@/features/groups/use-agent-open-events";
 import { useStatusTaxonomy } from "@/features/viewer/hooks/use-status-taxonomy";
 import { useTerminalDisplayGc } from "@/features/viewer/hooks/use-terminal-display-gc";
 import { useTerminalDisplayWarm } from "@/features/viewer/hooks/use-terminal-display-warm";
@@ -185,6 +186,7 @@ export const BOOT_EXPORTS: Record<string, () => unknown> = {
   useTerminalDisplayGc,
   useTerminalDisplayWarm,
   useMarkActiveSessionSeen,
+  useAgentOpenEvents,
   useCurrentUser,
   useActiveTeamStatusTaxonomy,
   useDashboardStream,
@@ -232,6 +234,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useTerminalDisplayGc", kind: "hook", class: "run", why: "disposes the displays of this window's closed tabs" },
   { id: "useTerminalDisplayWarm", kind: "hook", class: "run", why: "warms the displays of this window's tabs" },
   { id: "useMarkActiveSessionSeen", kind: "hook", class: "run", why: "settles the dot of the terminal this window shows" },
+  { id: "useAgentOpenEvents", kind: "hook", class: "run", why: "an agent's tile_open lands in this window's tiles: the tab mark, the status line and the pin-first ask" },
   { id: "useWarmPool", kind: "hook", class: "skip", why: "one global warm pool, sized by main" },
   { id: "useBackgroundSetupCap", kind: "hook", class: "skip", why: why.push },
   { id: "useBackgroundAgentLimit", kind: "hook", class: "skip", why: why.push },
