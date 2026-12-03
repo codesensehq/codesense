@@ -45,7 +45,8 @@ function ended(s: ViewerState, teamKey: string, leaf: string, session: string): 
 }
 
 /** The terminal hosts' lifetimes: a host that came back (a restart, a re-admission) is a new
- *  one, whose tabs are not the old ones ended. */
+ *  one, whose tabs are not the old ones ended. This assumes a host that drops out changes
+ *  `members` in the same layout update that drops its tabs, so that update closes nothing. */
 function hostLifetimes(s: ViewerState): string {
   return Object.entries(s.terminalLayout.members)
     .map(([key, m]) => `${key}:${m.target.admissionRevision}:${m.target.namespace.epoch}`)
@@ -53,13 +54,17 @@ function hostLifetimes(s: ViewerState): string {
     .join("\n");
 }
 
-/** Whether the person is in `leaf`'s tile: keyboard focus in its body or frame, the tile focus
- *  store's cell, or, with neither, the team's active workspace. */
+/** Whether the person is in `leaf`'s tile: keyboard focus in its body or frame. Focus anywhere
+ *  else on the page (the Inbox composer, a doc) is the person at work there, so the close moves
+ *  no focus. Only with nothing focused does the tile focus store's cell, else the team's active
+ *  workspace, say where the person is. */
 function holdsFocus(s: ViewerState, teamKey: string, leaf: string): boolean {
   const active = typeof document === "undefined" ? null : document.activeElement;
-  const body = active?.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody;
-  const frame = active?.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame;
-  if (body || frame) return body === leaf || frame === leaf;
+  if (active && active !== document.body) {
+    const body = active.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody;
+    const frame = active.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame;
+    return body === leaf || frame === leaf;
+  }
   const focused = focusOfTeam(useTileFocus.getState().byTeam, teamKey).focused;
   return focused ? focused === leaf : s.activeWorkspace[teamKey] === leaf;
 }

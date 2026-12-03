@@ -474,6 +474,8 @@ export function closeWorkspaceTile(
   if (store.activeWorkspace[teamKey] === leaf) {
     const beside = closeTile(scope.layout, leaf)?.focus ?? null;
     const next = [beside, ...others].find((id) => id && scope.workspaces.has(id));
+    // Every other tile is a doc or a tile of tabs: nothing else can be the active workspace, so
+    // the tile stays, empty, with its New terminal and Start an agent.
     if (!next) return false;
     store.switchWorkspace(teamKey, next);
   }

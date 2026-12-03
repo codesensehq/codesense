@@ -147,6 +147,31 @@ describe("a workspace tile whose last tab ended", () => {
     }
   });
 
+  it("moves no focus while the person types outside the tiles, in the active workspace's tile or not", async () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf(DOC), leaf("w2")), { w1: ["a"], w2: ["b"] });
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.focus();
+    try {
+      renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+      await hostDrops("a");
+      expect(leaves()).toEqual([DOC, "w2"]);
+      expect(document.activeElement).toBe(input);
+      expect(useTileFocus.getState().byTeam[TEAM]?.focused).toBe("w1");
+    } finally {
+      input.remove();
+    }
+  });
+
+  it("stays when every other tile is a doc or a tile of tabs: nothing else can be the active workspace", async () => {
+    seed(["w1"], row(leaf("w1"), leaf(DOC)), { w1: ["a"] });
+    renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+    await hostDrops("a");
+    expect(leaves()).toEqual(["w1", DOC]);
+    expect(tabsOf("w1")).toEqual([]);
+  });
+
   it("leaves focus where it is when the person was elsewhere", async () => {
     seed(["w1", "w2"], row(leaf("w1"), leaf(DOC), leaf("w2")), { w1: ["a"], w2: ["b"] });
     useTileFocus.getState().focusTile(TEAM, "w2");
