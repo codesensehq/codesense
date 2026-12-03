@@ -799,13 +799,12 @@ pub(super) fn collect_refs(
             // and other PRs of the story did, or when they came after the branch's last merge,
             // they are side work, not what landed.
             let mut side_ranges = std::vec::Vec::new();
-            let merged = !ranges.is_empty();
-            let mut side = !squash_seen && (history.is_none() || merged);
+            let mut side = !squash_seen;
             if let Some(head) = head {
                 if let Some(base) = default_branch(repo) {
                     // Only a never-merged branch needs its fork proven: a merged branch's fork is
                     // its merge's second parent, never on the first-parent chain scanned.
-                    if side && !merged && !reached_root {
+                    if side && history.is_none() && !reached_root {
                         let fork = Result::ok(git2::Repository::merge_base(repo, base, git2::Commit::id(&head)));
                         side = Option::is_some_and(fork, |fork| BTreeSet::contains(&scanned, &fork));
                     }
