@@ -336,6 +336,19 @@ function placeKeyInTiles(
   return opened;
 }
 
+/** The tile `tryOpenKeyInTiles` would open `key` in, committing nothing: the one already holding
+ *  it, else the focused tile, else the one focused last, else the first with room, never a
+ *  workspace. Null with the flag off, no tile on screen, or every tile full. */
+export function tileForNewTab(teamKey: string, key: string): string | null {
+  const scope = scopeOf(teamKey);
+  if (!scope) return null;
+  const leaves = leafWorkspaceIds(scope.layout.tree);
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
+  const lastFocused = recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
+  const focus = { focused: focusedTile(scope), lastFocused };
+  return placeKey(scope.layout, key, focus, scope.workspaces)?.cell ?? null;
+}
+
 /** What `tryOpenKeyInTiles` did: opened it, focused the window that holds it, found every tile
  *  full, or had no tiles to open in. */
 export type TileOpen = "opened" | "held" | "full" | "off";

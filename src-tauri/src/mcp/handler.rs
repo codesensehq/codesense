@@ -8279,7 +8279,7 @@ impl CodesenseHandler {
     // viewer-state mirror.
     // -----------------------------------------------------------------
     #[tool(
-        description = "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. Returns { handle, headed, kind }."
+        description = "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }."
     )]
     async fn open_terminal_tab(
         &self,
@@ -8406,6 +8406,7 @@ impl CodesenseHandler {
             cols: AGENT_COLS,
             rows: AGENT_ROWS,
         };
+        let shell = argv.is_none();
         let spawn = match argv {
             None => TabSpawn::Warm(AttachWarmArgs {
                 target_cwd: ws.cwd.clone(),
@@ -8455,11 +8456,25 @@ impl CodesenseHandler {
         // restores it, and mail addressed to it still reaches the tab. Best-effort.
         crate::commands::dashboard_launch::tag_bound_launch(&self.app_handle, &session_id).await;
 
-        Ok(serde_json::json!({
+        let mut opened = serde_json::json!({
             "handle": handle,
             "headed": headed,
             "kind": ws.kind,
-        }))
+        });
+        // With tiles on, a headed shell goes on as a tab of a tile, and `tile` says where.
+        if shell && headed {
+            if let Some(tile) = super::terminal_tile::place_in_tile(
+                &self.app_handle,
+                self.tiles_on(),
+                &ws.team_key,
+                &session_id,
+            )
+            .await
+            {
+                opened["tile"] = tile;
+            }
+        }
+        Ok(opened)
     }
 
     // -----------------------------------------------------------------

@@ -1010,6 +1010,7 @@ pub fn run() {
             // diff reads its "before" set from (outside the resolve cache above, which is
             // evicted on every wave — see the type doc).
             app.manage(mcp::state::CanvasRenderRegistry::new());
+            app.manage(mcp::terminal_tile::TerminalTilePlacements::default());
             // SW-FX-131: the viewer's verdict on an `open_workspace` machine open.
             app.manage(std::sync::Arc::new(
                 commands::workspace_open::MachineOpenRegistry::default(),
@@ -1895,6 +1896,7 @@ pub fn run() {
             commands::system::workspace_group_edit,
             // SW-SC-14 canvas render bridge reply
             mcp::state::resolve_canvas_render,
+            mcp::terminal_tile::resolve_terminal_tile_placement,
             mcp::state::resolve_rendered_document,
             mcp::state::admit_rendered_document,
             // SW-FX-131: the viewer's reply for an `open_workspace` machine open.

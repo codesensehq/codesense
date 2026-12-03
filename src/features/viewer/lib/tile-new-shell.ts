@@ -35,8 +35,10 @@ import {
   focusTileCell,
   focusedTabTileOf,
   recordTileLayoutChange,
+  tileForNewTab,
   tileKeysOn,
   tileLayoutOf,
+  tileNameOf,
 } from "./tile-key-actions";
 import { terminalTileKeyOf } from "./session-of-agent-key";
 import { onceTerminalShown, onceTiles } from "./tile-shown-wait";
@@ -105,30 +107,84 @@ async function openStartedInTile(
     logger.warn("tiles", `starting a terminal for a tile failed: ${getErrorMessage(e)}`);
     return failed();
   }
+  const moved = await moveStartedIntoTile(teamKey, session, () => target);
+  if (moved.status === "refused") {
+    postStatusLine({ kind: "info", text: moved.reason });
+    return false;
+  }
+  return moved.status === "shown" || failed();
+}
+
+/** What `moveStartedIntoTile` did: shown in tile `cell`, refused with a reason for the status
+ *  line, or given up (it never got a home, or its tile never showed it). */
+type StartedMove =
+  | { status: "shown"; cell: string }
+  | { status: "refused"; reason: string }
+  | { status: "failed" };
+
+/** Waits for the started terminal `session` to get a home, then opens it in the tiles at the
+ *  target `targetOf` picks for its tile key; once its tile shows it, the change is recorded once
+ *  for layout undo and keyboard focus goes to it. */
+async function moveStartedIntoTile(
+  teamKey: string,
+  session: string,
+  targetOf: (key: string) => TileTarget | null,
+): Promise<StartedMove> {
   const homed = await new Promise<boolean>((done) =>
     onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
       within: STARTED_WITHIN_MS,
     }),
   );
-  if (!homed) return failed();
+  if (!homed) return { status: "failed" };
   const before = tileLayoutOf(teamKey);
   // An agent's terminal is held by its agent's key when the session list names it, as a drag's is.
   const rows = useInboxSessionsStore.getState().sessions;
-  const ref = tileRefOfKey(terminalTileKeyOf(session, rows)) ?? { kind: "shell", tabId: session };
+  const key = terminalTileKeyOf(session, rows);
+  const ref = tileRefOfKey(key) ?? { kind: "shell", tabId: session };
+  const target = targetOf(key);
+  if (!target) return { status: "refused", reason: "Every tile is full." };
   const opened = openTerminalInTile(teamKey, ref, target, rows);
-  if (opened.status === "refused") {
-    postStatusLine({ kind: "info", text: opened.reason });
-    return false;
-  }
+  if (opened.status === "refused") return opened;
   const into = "cell" in target ? target.cell : null;
   const shown = await new Promise<boolean>((done) =>
     onceTerminalShown(teamKey, opened.key, into, done),
   );
-  if (!shown) return failed();
+  if (!shown) return { status: "failed" };
   const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
   focusTileCell(teamKey, cell);
-  return true;
+  return { status: "shown", cell };
+}
+
+/** Where an agent's `open_terminal_tab` landed with tiles on: a tab of tile `tile` (named
+ *  `tileName`), or not placed, with why, left where it opened (its workspace's terminals). */
+export type OpenedTerminalPlacement =
+  | { placed: true; tile: string; tileName: string }
+  | { placed: false; reason: string };
+
+/**
+ * An agent's `open_terminal_tab` with tiles on: the terminal `session` it just opened in one of
+ * `teamKey`'s workspaces moves into the tiles as a tab of the focused tile, else the tile focused
+ * last, else the first with room (as any open into the tiles picks, `tileForNewTab`), the way + New
+ * tab's Terminal row puts a new shell in a tile. Not placed, and left where it opened, with the
+ * flag off, no tile on screen, every tile full, or a move that was refused or never showed.
+ */
+export async function placeOpenedTerminalInTile(
+  teamKey: string,
+  session: string,
+): Promise<OpenedTerminalPlacement> {
+  if (!tileKeysOn() || !selectForegroundTileRoot(useViewerStore.getState(), teamKey))
+    return { placed: false, reason: "no tile is on screen" };
+  const moved = await moveStartedIntoTile(teamKey, session, (key) => {
+    const cell = tileForNewTab(teamKey, key);
+    return cell ? { cell } : null;
+  });
+  if (moved.status === "shown")
+    return { placed: true, tile: moved.cell, tileName: tileNameOf(teamKey, moved.cell) };
+  return {
+    placed: false,
+    reason: moved.status === "refused" ? moved.reason : "its tile did not show it in time",
+  };
 }
 
 /**

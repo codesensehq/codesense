@@ -40,6 +40,11 @@
     "what": "types a permission card's answer into another agent's CLI for permission_answer"
   },
   {
+    "file": "src-tauri/src/mcp/terminal_tile.rs",
+    "fn": "place_in_tile",
+    "what": "asks the window to place open_terminal_tab's new shell in a tile"
+  },
+  {
     "file": "src-tauri/src/context_repo/scratch_space.rs",
     "fn": "exclude_group_files",
     "what": "writes the group exclude lines into the scratch repo"

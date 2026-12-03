@@ -144,6 +144,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-managed-session-bridge.ts", event: "mcp:agent-done", scope: "main-only", why: "managed-session outcomes are recorded once, in main" },
   { file: "shared/hooks/use-managed-session-bridge.ts", event: "pty-exit", scope: "main-only", why: "managed-session deaths are recorded once, in main" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:reorder-workspace", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
+  { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:place-terminal-in-tile", scope: "main-only", why: "an agent's new terminal is placed in main's tiles" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "REMOTE_TERMINAL_REVEAL_EVENT", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:set-viewer-state", scope: "main-only", why: "an agent's viewer patch applies to main only (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-groups-changed", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },

@@ -18,7 +18,9 @@ import {
   onPrivateAuthorityRetired,
 } from "@/shared/lib/private-terminal-authority";
 import { ensureTeamMachines } from "@/features/machines/stores/machines-store";
-import { terminalLayoutMemberSnapshots } from "@/tauri/commands";
+import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/tauri/commands";
+import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
+import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
 import { REMOTE_TERMINAL_REVEAL_EVENT, type RemoteTerminalRevealPayload } from "@/tauri/events";
 import { workspaceKey } from "@/shared/lib/workspace-key";
@@ -113,6 +115,25 @@ export function useMcpActions() {
           before !== undefined ? { before } : { after: after! },
         );
     });
+    return () => {
+      unlisten.then(safeUnlisten).catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
+    if (!isMainWindow()) return;
+    // With tiles on, an agent's `open_terminal_tab` asks where its new terminal goes: a tab of a
+    // tile, as + New tab's Terminal row puts one. The answer always goes back, placed or not.
+    const unlisten = listenScoped<{ requestId: string; teamKey: string; sessionId: string }>(
+      "mcp:place-terminal-in-tile",
+      "main-only",
+      ({ payload }) => {
+        const { requestId, teamKey, sessionId } = payload;
+        void placeOpenedTerminalInTile(teamKey, sessionId)
+          .catch((e) => ({ placed: false, reason: getErrorMessage(e) }))
+          .then((placement) => resolveTerminalTilePlacement(requestId, placement))
+          .catch((e) => logger.warn("mcp", `terminal tile placement reply: ${getErrorMessage(e)}`));
+      },
+    );
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
     };

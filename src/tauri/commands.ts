@@ -3494,6 +3494,11 @@ export const resolveRenderedDocument = (
   error: string | null,
 ) => invoke<void>("resolve_rendered_document", { requestId, capture, error });
 
+/** Answers an agent's `open_terminal_tab` with tiles on: where its new terminal landed in the
+ *  tiles (`placeOpenedTerminalInTile`). */
+export const resolveTerminalTilePlacement = (requestId: string, placement: unknown) =>
+  invoke<void>("resolve_terminal_tile_placement", { requestId, placement });
+
 export const resolveCanvasRender = (
   requestId: string,
   pngBase64: string | null,
