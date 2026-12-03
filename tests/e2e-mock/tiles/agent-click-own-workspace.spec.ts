@@ -21,7 +21,10 @@ const viewerLoaded = (page: Page) =>
   });
 
 const activeWorkspace = (page: Page) =>
-  page.evaluate((team) => window.__stores!.useViewerStore.getState().activeWorkspace[team], TEAM_KEY);
+  page.evaluate(
+    (team) => window.__stores!.useViewerStore.getState().activeWorkspace[team],
+    TEAM_KEY,
+  );
 
 /** Where the agent's tab is: its workspace, and whether it is that workspace's selected tab. */
 const agentTab = (page: Page) =>
@@ -58,9 +61,8 @@ async function agentInB(page: Page): Promise<{ a: string; b: string }> {
 async function clickAgent(page: Page) {
   await page.evaluate(
     async ([team, sid]) => {
-      const { useAgentListProjectionStore } = await import(
-        "/src/features/viewer/lib/agent-list-projection.ts"
-      );
+      const { useAgentListProjectionStore } =
+        await import("/src/features/viewer/lib/agent-list-projection.ts");
       const { showAgent } = await import("/src/features/viewer/lib/show-agent.ts");
       const row = (useAgentListProjectionStore.getState().sessions ?? []).find(
         (r) => r.sessionId === sid,

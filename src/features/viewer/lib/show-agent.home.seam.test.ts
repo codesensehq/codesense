@@ -89,9 +89,12 @@ function openNamed(name: string): string {
 /** Show `r` as a click does, with the roster listing it. */
 async function click(r: AgentSessionRow) {
   useAgentListProjectionStore.setState({
-    sessions: [...(useAgentListProjectionStore.getState().sessions ?? []).filter(
-      (x) => x.sessionId !== r.sessionId,
-    ), r],
+    sessions: [
+      ...(useAgentListProjectionStore.getState().sessions ?? []).filter(
+        (x) => x.sessionId !== r.sessionId,
+      ),
+      r,
+    ],
     error: null,
   });
   const outcome = await act(() => showAgent(r, { teamKey: TEAM }));
@@ -124,10 +127,12 @@ beforeEach(() => {
 describe("sessionHome", () => {
   const has = (id: string) => id === "ws:b";
   it("reads the session's own record: its named workspace, its story, then its folder", () => {
-    expect(sessionHome({ handle: "x", chatWorkspaceId: "ws:b", story: "S-1" }, undefined, has))
-      .toEqual({ kind: "named", id: "ws:b" });
-    expect(sessionHome({ handle: "x", chatWorkspaceId: "ws:gone", story: "S-1" }, undefined, has))
-      .toEqual({ kind: "story", storyId: "S-1" });
+    expect(
+      sessionHome({ handle: "x", chatWorkspaceId: "ws:b", story: "S-1" }, undefined, has),
+    ).toEqual({ kind: "named", id: "ws:b" });
+    expect(
+      sessionHome({ handle: "x", chatWorkspaceId: "ws:gone", story: "S-1" }, undefined, has),
+    ).toEqual({ kind: "story", storyId: "S-1" });
     expect(sessionHome({ handle: "x", chatWorkspaceId: "story:S-2" }, undefined, has)).toEqual({
       kind: "story",
       storyId: "S-2",
@@ -265,9 +270,13 @@ describe("clicking a CLI started by hand outside any workspace", () => {
     const c = openNamed("C");
     seedTerminalTabs(TEAM, a, ["a-shell"], { active: "a-shell" });
     seedTerminalTabs(TEAM, c, ["c-shell"], { active: "c-shell" });
-    terminalHost().seed(`${TEAM}|outside`, { displayName: "outside", kind: "test" }, {
-      session: "s-hand",
-    });
+    terminalHost().seed(
+      `${TEAM}|outside`,
+      { displayName: "outside", kind: "test" },
+      {
+        session: "s-hand",
+      },
+    );
     useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
     await settle();
     const hand = row({ sessionId: "s-hand", handle: "s-hand", kind: "registered" });
@@ -289,9 +298,13 @@ describe("clicking a CLI started by hand outside any workspace", () => {
 
   it("adopts it into a new Untitled workspace when the current one is not a named one", async () => {
     seedTerminalTabs(TEAM, "w1", ["w-shell"], { active: "w-shell" });
-    terminalHost().seed(`${TEAM}|outside`, { displayName: "outside", kind: "test" }, {
-      session: "s-hand",
-    });
+    terminalHost().seed(
+      `${TEAM}|outside`,
+      { displayName: "outside", kind: "test" },
+      {
+        session: "s-hand",
+      },
+    );
     await settle();
     expect(await click(row({ sessionId: "s-hand", handle: "s-hand", kind: "registered" }))).toEqual(
       { shown: "adopted" },

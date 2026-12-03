@@ -703,8 +703,9 @@ describe("resolveAgentShow", () => {
         },
       }),
     ).toEqual({ kind: "tab", teamKey: TEAM, workspaceId: "w1", tabId: "s-1", minimized: false });
-    expect(resolveAgentShow(live, { ...base, hidden: at(TEAM, "w1", tab("s-1")), rosterAlive: false }))
-      .toEqual({ kind: "restore", teamKey: TEAM, workspaceId: "w1", tabId: "s-1" });
+    expect(
+      resolveAgentShow(live, { ...base, hidden: at(TEAM, "w1", tab("s-1")), rosterAlive: false }),
+    ).toEqual({ kind: "restore", teamKey: TEAM, workspaceId: "w1", tabId: "s-1" });
     // A live session nobody shows is adopted, a reserved one is still starting.
     expect(resolveAgentShow(live, base).kind).toBe("adopt");
     expect(resolveAgentShow({ ...live, sessionId: null }, base).kind).toBe("starting");

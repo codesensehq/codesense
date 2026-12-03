@@ -29,10 +29,7 @@ export function workspaceInDir(
   if (!dir) return undefined;
   const want = normalizeWorkspaceDir(dir);
   const inDir = (w: Workspace) =>
-    w.kind !== "named" &&
-    !isRemoteWorkspace(w) &&
-    !!w.cwd &&
-    normalizeWorkspaceDir(w.cwd) === want;
+    w.kind !== "named" && !isRemoteWorkspace(w) && !!w.cwd && normalizeWorkspaceDir(w.cwd) === want;
   return (
     s.workspaces[teamKey]?.find(inDir) ??
     Object.values(s.softClosedWorkspaces[teamKey] ?? {})
