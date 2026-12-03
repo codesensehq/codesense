@@ -18,7 +18,8 @@ export interface WorkspaceSlices {
  * minimized into the tray, or undefined. Among two in the same directory and the same place,
  * the first wins: the first open one in the team's workspace order, else the first one minimized
  * (in the order the tray record holds them). A workspace on a remote machine has no directory
- * here and never matches.
+ * here and never matches, and neither does a named workspace: two named workspaces can share a
+ * folder, so a folder never chooses between them (a session names its named workspace itself).
  */
 export function workspaceInDir(
   s: WorkspaceSlices,
@@ -28,7 +29,7 @@ export function workspaceInDir(
   if (!dir) return undefined;
   const want = normalizeWorkspaceDir(dir);
   const inDir = (w: Workspace) =>
-    !isRemoteWorkspace(w) && !!w.cwd && normalizeWorkspaceDir(w.cwd) === want;
+    w.kind !== "named" && !isRemoteWorkspace(w) && !!w.cwd && normalizeWorkspaceDir(w.cwd) === want;
   return (
     s.workspaces[teamKey]?.find(inDir) ??
     Object.values(s.softClosedWorkspaces[teamKey] ?? {})

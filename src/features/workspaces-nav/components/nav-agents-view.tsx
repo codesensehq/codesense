@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The left nav's Agents view: the Agents tab's list of agent definitions, unchanged. A click on
- * a running agent shows its live tab in the bottom pane and focuses it, first adopting one in no
- * workspace into the current named workspace; on any other it opens the definition in the
- * Agents tab. Launch is the row's button; a click never launches.
+ * a running agent shows the workspace its session names with its live tab in the bottom pane
+ * and focuses it, first adopting one whose session names none into the current named workspace;
+ * on any other it opens the definition in the Agents tab. Launch is the row's button; a click never launches.
  */
 import { Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -16,7 +16,6 @@ import { NewAgentDialog } from "@/features/agents/components/new-agent-dialog";
 import type { RunningInstance } from "@/features/agents/lib/agent-running";
 import { useAgentsStore, watchAgentList } from "@/features/agents/stores/agents-store";
 import { watchRoutineList } from "@/features/routines/stores/routines-store";
-import { adoptAgentIntoWorkspace, sitsInNoWorkspace } from "@/features/viewer/lib/adopt-agent";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { showAgent as showSession } from "@/features/viewer/lib/show-agent";
 import { AppButton as Button } from "@/shared/components/app-button";
@@ -45,8 +44,9 @@ export function NavAgentsView({ teamKey }: { teamKey: string }) {
   const onOpen = useCallback(
     (row: AgentRow, instances: readonly RunningInstance[]) => {
       const live = liveSessionOf(instances);
-      if (live && sitsInNoWorkspace(teamKey, live)) void adoptAgentIntoWorkspace(teamKey, live);
-      else if (live) void showSession(live, { teamKey });
+      // Its own workspace, from its session, never the current one; one started by hand
+      // outside any workspace is adopted into the current named workspace.
+      if (live) void showSession(live, { teamKey });
       else openAgents(row.key);
     },
     [teamKey],
