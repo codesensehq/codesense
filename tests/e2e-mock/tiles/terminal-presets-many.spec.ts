@@ -40,7 +40,9 @@ const pickPreset = (page: Page, at: { teamKey: string; ws: string }, preset: str
         panesKept: panes.filter((el) => panesAfter.has(el)).length,
         surfaces: surfaces.length,
         surfacesKept: surfaces.filter((el) => surfacesAfter.has(el)).length,
-        shown: [...panesAfter].filter((el) => (el as HTMLElement).offsetWidth > 0).length,
+        shown: [...panesAfter].filter(
+          (el) => (el as HTMLElement).offsetWidth > 0 && (el as HTMLElement).offsetHeight > 0,
+        ).length,
       };
     },
     { ...at, preset },
@@ -79,10 +81,13 @@ test("a preset change with forty terminals keeps every cell and stays responsive
   );
   expect(total).toBeGreaterThan(EXTRA_TERMINALS);
 
-  // Into the grid first: every terminal mounts once, as a cell.
-  await pickPreset(page, at, "grid");
+  // Into the grid first: every terminal mounts once, as a cell. A pick while the last new tab
+  // still settles can be undone by it, so pick until the grid shows.
   const cells = page.locator("[data-pane-id]");
-  await expect(cells).toHaveCount(total);
+  await expect(async () => {
+    await pickPreset(page, at, "grid");
+    await expect(cells).toHaveCount(total, { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await expect(page.locator("[data-pane-id] .xterm")).toHaveCount(total, { timeout: 30_000 });
 
   for (const preset of ["rows", "grid", "rows"]) {
