@@ -51,10 +51,10 @@ impl ContentAccess {
             return match view.admits_path(path) {
                 Admit::Own | Admit::Inherited { .. } => view
                     .read_path(path)
-                    .and_then(|path| path.canonicalize())
+                    .and_then(|path| canonical(&path))
                     .map_err(|_| NOT_FOUND.into()),
                 Admit::Denied if view.visible_directory(path) => {
-                    path.canonicalize().map_err(|_| NOT_FOUND.into())
+                    canonical(path).map_err(|_| NOT_FOUND.into())
                 }
                 _ => Err(NOT_FOUND.into()),
             };
@@ -301,7 +301,7 @@ impl ContentAccess {
         let relative = self.logical_path(Path::new(dir.unwrap_or("")))?;
         Ok(self.entries(&relative)?.into_values().collect())
     }
-    fn layers(
+    pub(crate) fn layers(
         &self,
     ) -> Vec<(
         crate::context_repo::inheritance::ContentRoot,
@@ -431,7 +431,8 @@ impl ContentAccess {
         }
         let mut rows = std::collections::BTreeMap::new();
         for (content, team) in self.layers() {
-            for name in content.list(&self.caller, logical).unwrap_or_default() {
+            let names = timed(Share::Enumerate, || content.list(&self.caller, logical));
+            for name in names.unwrap_or_default() {
                 let name = name.to_string_lossy();
                 if codesense_fs_core::filters::is_hidden_from_listing(&name) {
                     continue;
@@ -440,7 +441,7 @@ impl ContentAccess {
                 let Some(child_str) = child.to_str() else {
                     continue;
                 };
-                let Ok(node) = content.node(&self.caller, child_str) else {
+                let Ok(node) = timed(Share::Admit, || content.node(&self.caller, child_str)) else {
                     continue;
                 };
                 if node.kind == NodeKind::Dir {
@@ -451,10 +452,10 @@ impl ContentAccess {
                     }
                     rows.entry(name.to_string()).or_insert(value);
                 } else if node.kind == NodeKind::File {
-                    let Some(path) = content.file_path(child_str) else {
+                    let Some(path) = timed(Share::Admit, || content.file_path(child_str)) else {
                         continue;
                     };
-                    if let Ok(mut value) = self.row_for_path(&path) {
+                    if let Ok(mut value) = timed(Share::Build, || self.row_for_path(&path)) {
                         value["relativePath"] = json!(child);
                         value["root"] = json!(self.own);
                         if let Some(team) = &team {
@@ -485,14 +486,17 @@ thread_local! {
     /// The md/html heads [`row`] has read on this thread, so a test or the scale harness can
     /// count a listing's reads.
     pub(crate) static ROW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// [`canonical`] calls made on this thread.
+    pub(crate) static CANONICALIZES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The listing [`RowTimes::profile`] is timing, if any.
     static ROW_TIMES: std::cell::Cell<RowTimesState> = const { std::cell::Cell::new(RowTimesState::IDLE) };
 }
 
-/// The phases a no-view listing's time splits into.
+/// The phases a listing's time splits into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Share {
-    /// The folder's admit, its readdir, its entries' stat and their sort.
+    /// The folder's admit, its readdir, its entries' stat and their sort. With a view, each
+    /// layer's readdir and its filter, which decides each name's visibility.
     Enumerate,
     /// Each row's admit.
     Admit,
@@ -524,6 +528,8 @@ pub(crate) struct RowSplit {
     pub(crate) stat: std::time::Duration,
     pub(crate) build: std::time::Duration,
     pub(crate) total: std::time::Duration,
+    /// Canonicalizes the listing made, [`canonical`]'s and the inheritance resolver's together.
+    pub(crate) canonicalizes: usize,
 }
 
 #[cfg(any(test, feature = "bench-support"))]
@@ -542,6 +548,8 @@ struct RowTimesState {
     /// Admit and stat time inside build spans, which build doesn't count.
     nested: std::time::Duration,
     total: std::time::Duration,
+    /// [`canonicalize_count`] when the outermost listing started, then what it made.
+    canonicalizes: usize,
 }
 
 #[cfg(any(test, feature = "bench-support"))]
@@ -554,7 +562,14 @@ impl RowTimesState {
         shares: [std::time::Duration::ZERO; 4],
         nested: std::time::Duration::ZERO,
         total: std::time::Duration::ZERO,
+        canonicalizes: 0,
     };
+}
+
+/// Canonicalizes made on this thread: [`canonical`]'s and the inheritance resolver's.
+#[cfg(any(test, feature = "bench-support"))]
+fn canonicalize_count() -> usize {
+    CANONICALIZES.get() + crate::context_repo::inheritance::CANONICALIZE_CALLS.get()
 }
 
 /// Times a listing's phases for the scale harness. Off unless [`RowTimes::profile`] runs, so a
@@ -586,6 +601,7 @@ impl RowTimes {
                 state.nested,
             ),
             total: state.total,
+            canonicalizes: state.canonicalizes,
         };
         (out, split)
     }
@@ -600,6 +616,7 @@ impl RowTimes {
             && state.shares == [std::time::Duration::ZERO; 4]
             && state.nested == std::time::Duration::ZERO
             && state.total == std::time::Duration::ZERO
+            && state.canonicalizes == 0
     }
     /// A listing starts; it records when it is the outermost one and a profile is armed.
     fn enter() -> RowTimesListing {
@@ -608,6 +625,7 @@ impl RowTimes {
         let start = if state.armed && state.depth == 1 {
             state.armed = false;
             state.recording = true;
+            state.canonicalizes = canonicalize_count();
             Some(std::time::Instant::now())
         } else {
             None
@@ -657,6 +675,7 @@ impl Drop for RowTimesListing {
         state.depth -= 1;
         if let Some(start) = self.start {
             state.total += std::time::Instant::elapsed(&start);
+            state.canonicalizes = usize::saturating_sub(canonicalize_count(), state.canonicalizes);
             state.recording = false;
         }
         ROW_TIMES.set(state);
@@ -1076,9 +1095,10 @@ fn plain_child(folder: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
     }
 }
 
-/// `path` canonicalized, counted in tests so a listing's canonicalizes can be budgeted.
+/// `path` canonicalized, counted in test and bench builds so a listing's canonicalizes can be
+/// budgeted and reported.
 fn canonical(path: &Path) -> std::io::Result<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench-support"))]
     CANONICALIZES.set(CANONICALIZES.get() + 1);
     std::fs::canonicalize(path)
 }
@@ -1089,8 +1109,6 @@ type RecheckHook = Option<Box<dyn FnOnce()>>;
 
 #[cfg(test)]
 thread_local! {
-    /// [`canonical`] calls made on this thread.
-    pub(crate) static CANONICALIZES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Run once, between a person's listing building its rows and re-checking its folder, so a
     /// test can move the folder there.
     pub(crate) static BEFORE_FOLDER_RECHECK: std::cell::RefCell<RecheckHook> =
