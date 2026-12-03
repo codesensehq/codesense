@@ -102,7 +102,13 @@ import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-reques
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
-import { forwardFromTabOrEmpty, runsHere } from "./satellite-runners";
+import {
+  closeWorkspaceInShell,
+  endWorkspaceInShell,
+  forwardFromTabOrEmpty,
+  runsHere,
+  shellRunsHere,
+} from "./satellite-runners";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import {
@@ -251,8 +257,9 @@ export interface ShortcutAction {
   windowScope?: "focused" | "main";
   /** How a satellite runs a `focused` action itself: `done` when it handled it (or has nothing
    *  to do), `forward` to show `main` and run it there. A `focused` action without one forwards
-   *  (`src/shared/windows/menu-listener.ts`). */
-  satellite?: (ctx: SatelliteRunContext) => "done" | "forward";
+   *  (`src/shared/windows/menu-listener.ts`). `run` is the action's own `run`, for a runner that
+   *  runs it in the window. */
+  satellite?: (ctx: SatelliteRunContext, run: () => void) => "done" | "forward";
   run: () => void;
 }
 
@@ -260,7 +267,8 @@ export interface ShortcutAction {
 export interface SatelliteRunContext {
   /** The satellite's window label. */
   label: string;
-  /** What the satellite shows: `tab` (one tab), `empty`, or a kind a later story adds. */
+  /** What the satellite shows: `tab` (one tab), `empty`, `shell` (a workspace or group), or a
+   *  kind a later story adds. */
   kind: string;
 }
 
@@ -871,7 +879,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Expand In / Out"],
     defaultKeystroke: "CmdOrCtrl+Shift+M",
     scope: "workspace",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       // With tiles on, the focused tile expands in place (nothing is saved).
       if (toggleTileExpand()) return;
@@ -933,7 +942,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Cycle Terminal Tab Next"],
     defaultKeystroke: "CmdOrCtrl+Shift+]",
     scope: "workspace",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       // With tiles on, the focused tile's tabs.
       if (stepFocusedTab("next")) return;
@@ -950,7 +960,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Cycle Terminal Tab Prev"],
     defaultKeystroke: "CmdOrCtrl+Shift+[",
     scope: "workspace",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       // With tiles on, the focused tile's tabs.
       if (stepFocusedTab("prev")) return;
@@ -1008,7 +1019,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       menuPath: ["Go", `Focus Pane ${label}`],
       defaultKeystroke: `CmdOrCtrl+Alt+${arrow}`,
       scope: "workspace",
-      windowScope: "main",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         // With tiles on, focus moves between the tiles.
         if (focusTileToward(dir)) return;
@@ -1032,7 +1044,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       menuPath: ["Go", `Move Tab ${label}`],
       defaultKeystroke: `CmdOrCtrl+Alt+Shift+${arrow}`,
       scope: "workspace",
-      windowScope: "main",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       available: tileKeysOn,
       run: () => {
         moveFocusedTabToward(dir);
@@ -1076,7 +1089,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Move Tab Earlier in Bar"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+,",
     scope: "workspace",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     available: tileKeysOn,
     run: () => {
       shiftFocusedTab(-1);
@@ -1088,7 +1102,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["Go", "Move Tab Later in Bar"],
     defaultKeystroke: "CmdOrCtrl+Alt+Shift+.",
     scope: "workspace",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     available: tileKeysOn,
     run: () => {
       shiftFocusedTab(1);
@@ -1119,7 +1134,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+W",
     scope: "workspace",
     windowScope: "focused",
-    satellite: forwardFromTabOrEmpty,
+    satellite: closeWorkspaceInShell,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -1137,7 +1152,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+Backspace",
     scope: "workspace",
     windowScope: "focused",
-    satellite: forwardFromTabOrEmpty,
+    satellite: endWorkspaceInShell,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -1224,7 +1239,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       // `team` (not `workspace`): must fire in the empty/minimized-roster state
       // (active = root:_no_repos sentinel, no focused workspace) to reopen a chip.
       scope: "team",
-      windowScope: "main",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         // NB: guard on TEAM, not on an active workspace — the tray (and its
         // chips) exist even when nothing is focused (everything minimized →
@@ -1263,7 +1279,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       defaultKeystroke: `Ctrl+CmdOrCtrl+${n}`,
       scope: "team",
       available: tileKeysOn,
-      windowScope: "main",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         const { teamKey } = getActiveWorkspaceContext();
         if (teamKey !== NO_TEAM_SENTINEL) void switchToGroupKey(teamKey, n);
@@ -1308,7 +1325,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+T",
     scope: "workspace",
     windowScope: "focused",
-    satellite: forwardFromTabOrEmpty,
+    satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -1326,7 +1343,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "New Terminal On…"],
     defaultKeystroke: "CmdOrCtrl+Shift+N",
     scope: "workspace",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: forwardFromTabOrEmpty,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
@@ -1414,6 +1432,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     // The terminals of the window it is pressed in.
     windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       // A text field or code editor keeps its own ⌘D.
@@ -1433,7 +1452,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["File", "Reopen Closed Tab"],
     defaultKeystroke: "CmdOrCtrl+Shift+T",
     scope: "team",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       // With tiles on, what closed last in this workspace or group comes back where it was.
       if (reopenLastClosed()) return;
@@ -1452,6 +1472,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     // The tab focused in the window it is pressed in.
     windowScope: "focused",
+    satellite: shellRunsHere,
     run: () => {
       // With tiles on, a shell's or an agent's tile tab edits its name in place.
       if (renameFocusedTileTab()) return;
@@ -1468,7 +1489,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+F",
     scope: "workspace",
     windowScope: "focused",
-    satellite: forwardFromTabOrEmpty,
+    satellite: shellRunsHere,
     run: () => {
       findInFocusedTerminal(getActiveWorkspaceContext().teamKey);
     },
@@ -1481,7 +1502,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+K",
     scope: "workspace",
     windowScope: "focused",
-    satellite: forwardFromTabOrEmpty,
+    satellite: shellRunsHere,
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!clearFocusedTerminal(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
@@ -1499,7 +1520,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       menuPath: ["Go", n === 9 ? "Jump to Last Terminal Tab" : `Jump to Terminal Tab ${n}`],
       defaultKeystroke: `CmdOrCtrl+Alt+${n}`,
       scope: "workspace",
-      windowScope: "main",
+      windowScope: "focused",
+      satellite: shellRunsHere,
       run: () => {
         // With tiles on, the focused tile's tab N.
         if (pickFocusedTab(n)) return;

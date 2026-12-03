@@ -63,6 +63,8 @@ Your keys work in whichever window you're in. In a window that shows a moved tab
 
 Every other key brings the main window forward and runs there, once, as if you had pressed it in the main window. The command palette (<kbd>⌘⇧P</kbd>), a new terminal tab (<kbd>⌘T</kbd>) and the workspace keys, such as closing a workspace, all work this way. A key pressed while a dashboard has focus works the same. A dashboard's own commands run only in the main window, so their shortcuts do nothing in a window of its own.
 
+In a window that shows a workspace or group, its keys act on that window: its terminals, its strip, its group slots and <kbd>⌘W</kbd>, which closes the focused tile's tab, then the window once no tile is left. **Settings**, **Machines** and **Source repos** open in the main window. A key that has no meaning in that window does nothing; it never lands on a workspace in the main window.
+
 ## When a move is refused
 
 A move that can't happen leaves everything where it was and says why, in the menu row or in a message:

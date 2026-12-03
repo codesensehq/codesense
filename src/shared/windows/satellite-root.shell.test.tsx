@@ -43,7 +43,14 @@ vi.mock("./satellite-tab-item", () => ({
 vi.mock("./boot-inventory", () => ({ BOOT_EXPORTS: {}, BootRows: () => null, SATELLITE_ROWS: [] }));
 vi.mock("./path-listeners", () => ({ useSatellitePathRefresh: () => {} }));
 vi.mock("./return-check", () => ({ useReturnCheckListener: () => {} }));
-vi.mock("./satellite-shortcuts", () => ({ useSatelliteShortcutHandler: () => {} }));
+vi.mock("./satellite-shortcuts", () => ({
+  useSatelliteShortcutHandler: () => {},
+  satelliteGate: () => ({}),
+}));
+vi.mock("@/features/viewer/hooks/use-workspace-cycle-intercept", () => ({
+  useWorkspaceCycleIntercept: () => {},
+}));
+vi.mock("@/features/viewer/hooks/use-cli-repo-path", () => ({ useCliRepoPath: () => "/repo" }));
 vi.mock("@/features/shell/components/title-bar", () => ({ TitleBar: () => <div>title</div> }));
 vi.mock("@/features/viewer/components/open-work-strip", () => ({
   OpenWorkStrip: ({ leading }: { leading: React.ReactNode }) => <div>strip {leading}</div>,
