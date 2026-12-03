@@ -57,6 +57,7 @@ vi.mock("@/features/viewer/components/open-work-strip", () => ({
 }));
 vi.mock("@/features/shell/components/tile-host-mount", () => ({
   TileHostMount: () => <div>tiles</div>,
+  WorkspaceTileCloseRule: () => null,
 }));
 vi.mock("@/shared/stores/viewer-store", () => {
   const state = {

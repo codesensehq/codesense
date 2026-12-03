@@ -921,6 +921,18 @@ export interface RespawnTerminalTabOptions {
  *  empties the workspace before the host announces any of them. */
 const closingSessions = new Set<string>();
 
+/** When this viewer last asked a host to close each session, kept a while past the close's
+ *  answer: the host's announcement of it can come after that answer. */
+const closesAsked = new Map<string, number>();
+const CLOSE_ASKED_MS = 10_000;
+
+/** When this viewer last asked `sessionId`'s host to close it, in the last few seconds: a tab
+ *  gone from every host layout after it ended, not one moving between two of them. */
+export function closeAskedAt(sessionId: string): number | undefined {
+  const at = closesAsked.get(sessionId);
+  return at !== undefined && Date.now() - at < CLOSE_ASKED_MS ? at : undefined;
+}
+
 /** Hides sent to a host and not settled yet, by session: the workspace it
  *  leaves and the hide itself. Until its host answers, a hiding tab still shows
  *  on the strip — these count it gone already, and a fold waits on it. */
@@ -9618,6 +9630,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         : Promise.resolve();
     }
     closingSessions.add(tabId);
+    const asked = Date.now();
+    for (const [id, at] of closesAsked) if (asked - at >= CLOSE_ASKED_MS) closesAsked.delete(id);
+    closesAsked.set(tabId, asked);
     // Its cell leaves the saved tab-grid sizes; the others keep theirs.
     const tabGridLayout = withoutTabGridCell(s, teamKey, wsId, tabId);
     if (tabGridLayout !== s.tabGridLayout) set({ tabGridLayout });
