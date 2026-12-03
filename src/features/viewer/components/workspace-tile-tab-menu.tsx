@@ -18,7 +18,7 @@ import {
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { openAgentEditor } from "@/features/agents/agents-virtual-tab";
-import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
+import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
 import { useTabAgentLook } from "@/features/viewer/hooks/use-tab-agent-look";
 import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
@@ -131,7 +131,8 @@ export function WorkspaceTabMenu({
     s.sessions?.find((r) => isAgentSession(r) && r.sessionId === tab.sessionId),
   );
   const agentKey = agentKeyOfRevision(row?.agentRevision);
-  const definition = useAllAgentRowsStore((s) => s.rows?.find((agent) => agent.key === agentKey));
+  // Read live while the menu is open: no other reader may be keeping the list.
+  const definition = useAgentRows().rows?.find((agent) => agent.key === agentKey);
   const roleSessions = useRoleChatSessions(row?.handle ?? "");
   const editable = !!agentKey && !!definition && definition.scope !== "builtin";
 

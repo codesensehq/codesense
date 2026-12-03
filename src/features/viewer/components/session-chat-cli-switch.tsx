@@ -25,6 +25,7 @@ export function SessionChatCliSwitch({
   disabledReason = null,
   inputNeeded,
   agent = false,
+  directOnly = false,
 }: {
   tabId: string;
   sessionId: string;
@@ -37,6 +38,9 @@ export function SessionChatCliSwitch({
   inputNeeded?: boolean;
   /** The tab is an agent's: the switch stays once its CLI has ended, for the chat's history. */
   agent?: boolean;
+  /** A tile's: Chat counts the mail to the agent alone; its workspace's room is counted on the
+   *  workspace header's Party button. */
+  directOnly?: boolean;
 }) {
   const viewerNeeds = useCliNeedsYou(sessionId);
   // The set leaves a startup screen out on purpose: that one is still the host's session row's,
@@ -62,8 +66,12 @@ export function SessionChatCliSwitch({
       width={width}
       iconOnly={iconOnly}
       disabledReason={disabledReason}
-      unread={counts.direct + counts.group}
-      unreadDetail={`${counts.direct} messages · ${counts.group} in group chat`}
+      unread={directOnly ? counts.direct : counts.direct + counts.group}
+      unreadDetail={
+        directOnly
+          ? `${counts.direct} messages`
+          : `${counts.direct} messages · ${counts.group} in group chat`
+      }
       heldLines={heldLines}
       needs={needs}
       shortcut={shortcut}
