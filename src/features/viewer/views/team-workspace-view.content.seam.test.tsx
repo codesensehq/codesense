@@ -42,6 +42,18 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   openFileInTiles: tiles.openFileInTiles,
 }));
+// The toolbar as drawn, with the Related chip's open kept for a test to call.
+const toolbar = vi.hoisted(() => ({ onOpenFile: null as ((path: string) => void) | null }));
+vi.mock("../components/file-viewer-toolbar", async (actual) => {
+  const real = await actual<typeof import("../components/file-viewer-toolbar")>();
+  return {
+    ...real,
+    FileViewerToolbar: (props: Parameters<typeof real.FileViewerToolbar>[0]) => {
+      toolbar.onOpenFile = props.onOpenFile;
+      return real.FileViewerToolbar(props);
+    },
+  };
+});
 vi.mock("@/features/git-sync/components/redline-prose", () => ({
   RedlineProse: () => <div>Redline content</div>,
 }));
@@ -108,6 +120,7 @@ beforeEach(() => {
   warmScopes.activate(key);
   useUiStore.setState({ fileQuickOpenOpen: false });
   tiles.openFileInTiles.mockReset().mockReturnValue(false);
+  toolbar.onOpenFile = null;
   resetContextGitStoreForTests();
   fileContentCache.clear();
   fileTexts = {};
@@ -615,6 +628,19 @@ describe("team content with no source repository", () => {
       tiles.openFileInTiles.mockReturnValue(false);
       fireEvent.doubleClick(row);
       await waitFor(() => expect(shown()).toBe(handbook));
+    });
+
+    it("from the Related chip, to keep", async () => {
+      const plan = `${root}/plan.md`;
+      await renderView();
+      await waitFor(() => expect(toolbar.onOpenFile).not.toBeNull());
+      tiles.openFileInTiles.mockReturnValue(true);
+      act(() => toolbar.onOpenFile!(plan));
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, plan, undefined);
+      expect(shown()).toBeUndefined();
+      tiles.openFileInTiles.mockReturnValue(false);
+      act(() => toolbar.onOpenFile!(plan));
+      await waitFor(() => expect(shown()).toBe(plan));
     });
 
     it("from ⌘P", async () => {

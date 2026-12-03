@@ -2,7 +2,8 @@
 /**
  * A file tab's Related ▸, in its right-click menu and its tile's ⋯: the viewer's Related chip as
  * a submenu. Relate a file… opens the tile's picker, which its body draws so it outlives the
- * menu; the doc's supporting docs open in tiles, each with its unlink; the notes that link the
+ * menu; the doc's supporting docs open in tiles (one the tiles can't take, as in the viewer), each
+ * with its unlink; the notes that link the
  * doc are scanned while the submenu is open; New note about this makes one linked back. The
  * supporting docs come from the team's published tree, so they show once that team's view has
  * scanned it. A file tile never holds a read-only layered doc, so relating is always offered.
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { unrelateDoc } from "@/features/dashboard/lib/relate-doc";
 import { DOC_TYPE_ICON } from "@/shared/lib/pipeline-graph/doc-type-icon";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import type { TileDocFile } from "../lib/tile-doc-file";
 import { setTileFilePanel } from "../lib/tile-file-panels";
@@ -63,7 +65,10 @@ export function FileRelatedMenu({ tileKey, file }: { tileKey: string; file: Tile
                 <DropdownMenuItem
                   key={doc.filePath}
                   className="group"
-                  onSelect={() => openFileInTiles(file.teamKey, doc.filePath)}
+                  onSelect={() => {
+                    if (openFileInTiles(file.teamKey, doc.filePath)) return;
+                    useViewerStore.getState().openFile(file.teamKey, "", doc.filePath);
+                  }}
                 >
                   <TypeIcon size={13} style={MUTED} />
                   <span className="min-w-0 flex-1 truncate">{doc.fileName}</span>
