@@ -11,8 +11,9 @@
  *   not ready yet is queued and opens when the team is;
  * - a tile, and a tab a Bring here moved for a tile (`viaTile`), opens nothing: the tile is
  *   already in `main`'s files and its host mounts the body once the owner map names `main`. Its
- *   seq is applied at once. For `removed_team` the sessions of its terminal tiles end, through
- *   the path `closeTeam` takes for `main`'s, so a deleted team leaves no PTY no window shows;
+ *   seq is applied at once. For `removed_team` from a team deletion the sessions of its terminal
+ *   tiles end, through the path `closeTeam` takes for `main`'s, so a deleted team leaves no PTY
+ *   no window shows; a context detach returns the same reason and ends none;
  * - a kind this build does not know (a newer version's) opens nothing, and one notice
  *   lists how many; a move posts none, since the item was live a moment ago;
  * - an item whose team was removed (`removed_team`) is closed, with one "team was removed"
@@ -37,7 +38,7 @@ import { tileKeysOn, tryOpenKeyInTiles } from "@/features/viewer/lib/tile-key-ac
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
-import { useOrgStore } from "@/shared/stores/org-store";
+import { teamDeletionInFlight, useOrgStore } from "@/shared/stores/org-store";
 import { endTerminalSessions, useViewerStore } from "@/shared/stores/viewer-store";
 import { windowReturning } from "@/tauri/commands";
 
@@ -239,7 +240,11 @@ export function applyReturnedItems({ items, reason, seqs, viaTile }: ItemsReturn
     const seq = seqs[i] ?? null;
     if (reason === "removed_team") {
       removed.push(key);
-      const session = key.kind === TILE_ITEM_KIND ? terminalSessionOfTile(key.id) : null;
+      // Only a deletion ends a session: a context detach returns the same reason.
+      const session =
+        key.kind === TILE_ITEM_KIND && teamDeletionInFlight(key.team)
+          ? terminalSessionOfTile(key.id)
+          : null;
       if (session !== null) ending.push(session);
       // The reason is the event's word: the seq goes only once `main` sees the team gone too.
       applyWhenRemoved(key, seq);

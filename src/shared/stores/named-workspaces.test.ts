@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   closeNamedWorkspace,
@@ -22,6 +22,7 @@ import {
   setDiscardedTabsDropper,
   setNamedWorkspaceTabs,
   setNamedWorkspacesPersistence,
+  TABS_SAVE_DELAY_MS,
   useNamedWorkspaces,
   type NamedWorkspacesPersistence,
   type SavedNamedWorkspace,
@@ -225,13 +226,50 @@ describe("joined tabs", () => {
     expect(namedWorkspaceById(id)?.tabs).toEqual(TABS);
   });
 
-  it("a saved workspace autosaves each change, and no keys clears them", async () => {
-    const id = createNamedWorkspace({ name: "Auto", createdBy: "person" });
-    await saveNamedWorkspace(id);
-    setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"] });
-    expect((await captured.list())[0]?.tabs).toEqual({ keys: ["party:ws:lobby"] });
-    setNamedWorkspaceTabs(id, { keys: [] });
-    expect((await captured.list())[0]).not.toHaveProperty("tabs");
+  it("a saved workspace autosaves once its tabs settle, and no keys clears them", async () => {
+    vi.useFakeTimers();
+    try {
+      const id = createNamedWorkspace({ name: "Auto", createdBy: "person" });
+      await saveNamedWorkspace(id);
+      const put = vi.spyOn(captured, "put");
+      setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"] });
+      setNamedWorkspaceTabs(id, TABS);
+      expect(put).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+      expect(put).toHaveBeenCalledTimes(1);
+      expect((await captured.list())[0]?.tabs).toEqual(TABS);
+      setNamedWorkspaceTabs(id, { keys: [] });
+      await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+      expect((await captured.list())[0]).not.toHaveProperty("tabs");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closing saves a tab change still settling; deleting cancels it", async () => {
+    vi.useFakeTimers();
+    try {
+      const id = createNamedWorkspace({ name: "Settle", createdBy: "person" });
+      await saveNamedWorkspace(id);
+      setNamedWorkspaceTabs(id, TABS);
+      expect(await closeNamedWorkspace(id, { interactive: false })).toBe("closed");
+      expect((await captured.list())[0]?.tabs).toEqual(TABS);
+
+      openNamedWorkspace(id);
+      setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"] });
+      await deleteNamedWorkspace(id);
+      await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+      expect(await captured.list()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("duplicate copies the joined tabs", () => {
+    const id = createNamedWorkspace({ name: "Source", createdBy: "person" });
+    setNamedWorkspaceTabs(id, TABS);
+    const copy = duplicateNamedWorkspace(id);
+    expect(namedWorkspaceById(copy)?.tabs).toEqual(TABS);
   });
 
   it("discard drops the joined tabs", async () => {

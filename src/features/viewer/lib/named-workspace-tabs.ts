@@ -14,6 +14,8 @@ import {
   type NamedWorkspaceTabs,
 } from "@/shared/stores/named-workspaces";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import {
   activateTab,
@@ -40,17 +42,21 @@ export function joinedTabsOf(cells: CellTabsMap, id: string): NamedWorkspaceTabs
 }
 
 /** Puts `saved` back in workspace `id`'s cell for `teamKey`, after the tabs it holds and in their
- *  order, showing the saved active one. A key the cell or another cell already holds stays put. */
+ *  order, showing the saved active one. A key the cell or another cell already holds, or a tile
+ *  of its own already shows, stays put. */
 export function restoreJoinedTabs(
   teamKey: string,
   id: string,
   saved: NamedWorkspaceTabs | undefined,
 ): void {
   if (!saved || saved.keys.length === 0) return;
+  const leaves = new Set(
+    leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
+  );
   useTileCellTabs.getState().update(teamKey, (cells) => {
     let next = cells;
     for (const key of saved.keys) {
-      if (!keepsKey(id, key) || cellHoldingTab(next, key) !== null) continue;
+      if (!keepsKey(id, key) || leaves.has(key) || cellHoldingTab(next, key) !== null) continue;
       next = openTab(next, id, key, { index: tabsOf(next, id).keys.length, activate: false });
     }
     if (saved.active && tabsOf(next, id).keys.includes(saved.active)) {
