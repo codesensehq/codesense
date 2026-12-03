@@ -86,7 +86,13 @@ async function sizeTile(page: Page, width: number, height: number) {
       width: Math.round(view.width + width - box.width),
       height: Math.round(view.height + height - box.height),
     });
-    await expect.poll(async () => (await tile.boundingBox())?.width).not.toBeCloseTo(box.width, 0);
+    // Either side may be the one off: wait for the tile to change size at all.
+    await expect
+      .poll(async () => {
+        const now = (await tile.boundingBox())!;
+        return Math.abs(now.width - box.width) + Math.abs(now.height - box.height);
+      })
+      .toBeGreaterThan(0.5);
   }
 }
 
