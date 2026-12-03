@@ -457,24 +457,24 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
     let home = tempfile::TempDir::path(&dir);
     let host = Recorder::default();
     let registry = windows(&host);
-    put(&store(home), "focus", leaf("ws:beta"));
+    put(&store(home), "focus", leaf("beta-story"));
     put(
         &store(home),
         "story",
-        row(vec![leaf("ws:alpha"), leaf("doc:acme:core/a.md")]),
+        row(vec![leaf("alpha-story"), leaf("doc:acme:core/a.md")]),
     );
     let before = store(home).group_head("story").unwrap();
     let outcome = open_as(
         &registry,
         home,
-        in_workspace("ws:alpha", Some("ws:beta")),
+        in_workspace("alpha-story", Some("beta-story")),
         None,
         DOC,
     );
     let opened = outcome.opened.unwrap();
     assert_eq!(opened.shown.window, "sat-1");
     assert_eq!(opened.landing, Landing::AgentTile);
-    assert_eq!(opened.cell.as_deref(), Some("ws:alpha"));
+    assert_eq!(opened.cell.as_deref(), Some("alpha-story"));
     assert_eq!(store(home).group_head("story").unwrap(), before);
     let Reply::Ok { result } = outcome.reply else {
         panic!("not ok")
@@ -489,17 +489,17 @@ fn with_no_window_showing_a_file_it_lands_in_the_workspaces_foreground_in_main()
     let registry = WindowRegistry::new();
     let ws = WorkspaceLeaf {
         team_key: format!("{ORG}:core"),
-        leaf: "ws:alpha".into(),
+        leaf: "alpha-story".into(),
     };
     let fallback = ws.main_foreground().unwrap();
     assert_eq!(fallback.window, MAIN_LABEL);
     assert_eq!(fallback.org, ORG);
     assert!(fallback.id.starts_with("fg-"));
-    put(&store(home), &fallback.id, leaf("ws:alpha"));
+    put(&store(home), &fallback.id, leaf("alpha-story"));
     let outcome = open_as(
         &registry,
         home,
-        in_workspace("ws:alpha", None),
+        in_workspace("alpha-story", None),
         Some(fallback.clone()),
         DOC,
     );
