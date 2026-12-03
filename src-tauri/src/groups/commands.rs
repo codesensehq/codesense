@@ -381,6 +381,14 @@ pub async fn group_commit(
     .await
 }
 
+/// Refuses a cross-window move with tiles off, before any window is asked.
+fn move_gate(tiles: bool) -> Result<(), String> {
+    if !tiles {
+        return Err(StoreError::TilesOff.to_string());
+    }
+    Ok(())
+}
+
 /// Moves the tile `leaf_id` out of the group file `from_file` and into `to_file`, both of the
 /// context repo `org`, as the person at the calling window: the one write every cross-window
 /// move goes through (the Move to ▸ menu and a drop). The body check
@@ -409,9 +417,7 @@ pub async fn window_move_tile(
     use crate::windows::registry::WindowRegistry;
     use tauri::Manager;
     let tiles = flag.is_on();
-    if !tiles {
-        return Err(StoreError::TilesOff.to_string());
-    }
+    move_gate(tiles)?;
     if Option::is_some_and(Option::as_deref(&to_org), |other| other != org) {
         return Ok(MoveReply::refused("otherRepo", None));
     }

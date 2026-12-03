@@ -151,6 +151,16 @@
   },
   {
     "file": "src-tauri/src/groups/commands.rs",
+    "fn": "move_gate",
+    "what": "refuses a cross-window tile move before any window is asked"
+  },
+  {
+    "file": "src-tauri/src/groups/move_tile.rs",
+    "fn": "GroupStore::move_tile",
+    "what": "writes a tile into another window's file and out of its own"
+  },
+  {
+    "file": "src-tauri/src/groups/commands.rs",
     "fn": "reveal_target",
     "what": "names a group file for group_reveal, which selects it in the file manager"
   },
