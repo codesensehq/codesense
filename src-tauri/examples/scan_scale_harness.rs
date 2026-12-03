@@ -30,13 +30,16 @@
 //!                    "runs": [ { "ms", "hits", "inline", "stale", "over_10s",
 //!                                relaunch only: "load_ms", "file_bytes", "snapshot_ms",
 //!                                "write_ms" } ] } ],
-//!     "html": { "dirty",
+//!     "html" (as a person lists the tree), and "html_team" (as the app lists a team's
+//!     folder, the team its caller; a generated tree's only, null on a --root run):
+//!             { "dirty",
 //!               "first_paint": { "paint_ms", "warm_p50_ms", "warm_p95_ms", "fill_ms",
 //!                                "edit_ms", "rows", "files_read" },
 //!               "folders": [ { "folder", "rows", "files_read", "cold_ms", "list_p50_ms",
 //!                              "list_p95_ms", "warm_files_read",
 //!                              "split":  { "enumerate_ms", "admit_ms", "stat_ms", "build_ms",
-//!                                          "total_ms" },
+//!                                          "total_ms", "canonicalizes",
+//!                                          "canonicalizes_per_row" },
 //!                              "whole":  { "pathspec", "paths", "p50_ms", "p95_ms" },
 //!                              "scoped": { "pathspec", "paths", "p50_ms", "p95_ms" } } ],
 //!               "row_meta_len" }

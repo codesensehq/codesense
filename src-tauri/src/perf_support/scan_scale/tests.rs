@@ -170,7 +170,14 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
     assert_eq!(paint.rows, 4 + 3 + 4 + 1);
     assert_eq!(paint.edit_ms, None, "the edits run only on an owned tree");
 
-    let report = measure_html(tree.root(), &[String::new()], 2, Some(tree.root())).unwrap();
+    let report = measure_html(
+        tree.root(),
+        &[String::new()],
+        2,
+        Some(tree.root()),
+        Listing::Human,
+    )
+    .unwrap();
     assert_eq!(report.first_paint.files_read, 1);
     assert_eq!(report.first_paint.rows, paint.rows);
     assert!(report.first_paint.paint_ms > 0.0);
@@ -226,9 +233,48 @@ fn a_profiled_listing_splits_into_four_shares_that_add_up() {
     );
     assert!(file_surface::RowTimes::is_idle(), "a profile disarms");
 
-    let report = measure_html(&access.own, &[folder.to_owned()], 1, None).unwrap();
+    let report = measure_html(&access.own, &[folder.to_owned()], 1, None, Listing::Human).unwrap();
     let split = &report.folders[0].split;
     assert!(split.total_ms > 0.0 && split.admit_ms > 0.0, "{split:?}");
+}
+
+#[test]
+fn a_team_listing_splits_into_four_shares_within_its_total() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mix = ShapeMix::measured();
+    let tree = team_tree::write_with(&tmp.path().join("org"), 2_000, &mix, 7).unwrap();
+    let access = Listing::Team
+        .access(&tree.root().canonicalize().unwrap())
+        .unwrap();
+    let folder = mix.review_folders()[0];
+    let rows = access.untinted_rows(Some(folder)).unwrap();
+    assert!(!rows.is_empty());
+
+    let (profiled, split) = file_surface::RowTimes::profile(|| access.untinted_rows(Some(folder)));
+    assert_eq!(profiled.unwrap(), rows, "profiling changes no row");
+    for (share, spent) in [
+        ("enumerate", split.enumerate),
+        ("admit", split.admit),
+        ("stat", split.stat),
+        ("build", split.build),
+    ] {
+        assert!(spent > Duration::ZERO, "{share} took no time: {split:?}");
+    }
+    let sum = split.enumerate + split.admit + split.stat + split.build;
+    assert!(sum <= split.total, "the shares overlap: {split:?}");
+    assert!(
+        split.canonicalizes >= rows.len(),
+        "every row is admitted: {split:?}"
+    );
+    assert!(file_surface::RowTimes::is_idle(), "a profile disarms");
+
+    let report = measure_html(tree.root(), &[folder.to_owned()], 1, None, Listing::Team).unwrap();
+    let split = &report.folders[0].split;
+    assert!(split.total_ms > 0.0 && split.admit_ms > 0.0, "{split:?}");
+    assert_eq!(
+        split.canonicalizes_per_row,
+        split.canonicalizes as f64 / report.folders[0].rows as f64
+    );
 }
 
 #[test]
@@ -258,7 +304,14 @@ fn a_scoped_status_returns_only_the_folders_dirty_paths() {
     let wide = mix.wide_folder().unwrap();
 
     crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
-    let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1, None).unwrap();
+    let report = measure_html(
+        tree.root(),
+        &[String::new(), wide.to_owned()],
+        1,
+        None,
+        Listing::Human,
+    )
+    .unwrap();
     // The reported pathspec is the one the scoped status passed git.
     let passed = crate::commands::file_surface::TINT_STATUSES.take();
     assert!(passed.contains(&Some(PathBuf::from(wide))), "{passed:?}");
@@ -294,7 +347,7 @@ fn a_symlinked_root_still_scopes_its_status() {
     std::os::unix::fs::symlink(tree.root(), &link).unwrap();
 
     crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
-    let report = measure_html(&link, &[wide.to_owned()], 1, None).unwrap();
+    let report = measure_html(&link, &[wide.to_owned()], 1, None, Listing::Human).unwrap();
     let folder = &report.folders[0];
     assert_eq!(folder.scoped.pathspec.as_deref(), Some(wide));
     assert_eq!(folder.scoped.paths, 3);
@@ -482,8 +535,22 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     let tree = &value["trees"][0];
     assert_eq!(
         keys(tree),
-        ["classic", "docs", "files", "html", "source", "stories"]
+        [
+            "classic",
+            "docs",
+            "files",
+            "html",
+            "html_team",
+            "source",
+            "stories"
+        ]
     );
+    assert_eq!(keys(&tree["html_team"]), keys(&tree["html"]));
+    assert_eq!(
+        keys(&tree["html_team"]["folders"][2]),
+        keys(&tree["html"]["folders"][2])
+    );
+    assert!(report.table().contains("team file view first paint"));
     assert_eq!(
         keys(&tree["classic"][0]),
         ["over_10s", "p50_ms", "p95_ms", "runs", "scenario"]
@@ -556,6 +623,8 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
         [
             "admit_ms",
             "build_ms",
+            "canonicalizes",
+            "canonicalizes_per_row",
             "enumerate_ms",
             "stat_ms",
             "total_ms"
@@ -602,6 +671,7 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
         (tree.stories().len(), tree.docs().len() + 1, 0)
     );
     assert_eq!(measured.html.dirty, 11, "the dirty count is recorded");
+    assert!(measured.html_team.is_none(), "a root run lists as a person");
     assert_eq!(
         measured.html.first_paint.edit_ms, None,
         "no edit on the root"
