@@ -1217,8 +1217,9 @@ export function NavFileActionsOwner({
       readKind === "partial" ||
       readKind === "stopped" ||
       readKind === "failedPartway");
+  // Only the team's list says "No files in ‹team›"; an empty private list keeps its own words.
   const emptyCopy =
-    readKind === "empty" && readState
+    readKind === "empty" && readState?.source === "team"
       ? readStatusCopy({
           kind: "empty",
           source: readState.source,

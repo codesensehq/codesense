@@ -17,11 +17,12 @@ vi.mock("@/shared/lib/team-key", () => ({
   buildTeamKey: (orgSlug: string, teamName: string | null) => `${orgSlug}:${teamName ?? "_none"}`,
   NO_TEAM_SENTINEL: "_no_team:_none",
 }));
+const navLens = vi.hoisted((): Record<string, unknown> => ({}));
 vi.mock("@/shared/stores/viewer-store", () => ({
   useViewerStore: Object.assign(
     (selector: (s: Record<string, unknown>) => unknown) =>
       selector({
-        navLens: {},
+        navLens,
         statusNavExpandedPaths: {},
         toggleStatusNavExpanded: vi.fn(),
         statusNavPinnedPaths: {},
@@ -107,6 +108,18 @@ describe("the file list while it is read", () => {
     expect(block).toHaveTextContent("No files in planning yet");
     expect(block).toHaveTextContent("Files you and your agents write show up here.");
     expect(screen.getByRole("button", { name: "New file" })).toBeInTheDocument();
+  });
+
+  it("an empty private read says nothing private yet, not the team's empty words", () => {
+    navLens["acme:planning"] = { source: { kind: "private" } };
+    try {
+      renderNav(empty, { ...state("empty"), source: "private" });
+      const block = screen.getByTestId("left-nav-empty");
+      expect(block).toHaveTextContent("Nothing private in acme yet.");
+      expect(block).not.toHaveTextContent("No files in planning yet");
+    } finally {
+      delete navLens["acme:planning"];
+    }
   });
 
   it("the list is aria-busy only while reading", () => {
