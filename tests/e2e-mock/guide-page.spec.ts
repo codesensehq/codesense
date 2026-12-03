@@ -409,7 +409,9 @@ test("with Claude Code absent the empty state names it, its install page and com
 test("with another CLI but no Claude, setup runs and the missing Claude is flagged until it is found", async ({
   page,
 }) => {
-  const { calls } = await open(page, { agents: { codex: { available: true, version: "0.167.0" } } });
+  const { calls } = await open(page, {
+    agents: { codex: { available: true, version: "0.167.0" } },
+  });
   await expect.poll(async () => (await calls("openWorkspace")).length).toBe(1);
   const flag = page.locator('[data-notice="claude"]');
   await expect(flag).toContainText("Claude Code is not installed on this Mac");
