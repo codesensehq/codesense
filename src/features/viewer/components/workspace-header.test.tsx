@@ -366,15 +366,14 @@ describe("StoryWorkspaceHeader on a named workspace", () => {
       activeWorkspace: { [TEAM]: NAMED.id },
     });
 
-  it("leaves its row out until someone is in its room, or holds it empty for a story", () => {
+  it("leaves its row out until someone is in its room, even beside a story", () => {
     useInboxSessionsStore.setState({ sessions: [] });
     show([NAMED]);
     const { container, rerender } = render(<StoryWorkspaceHeader teamKey={TEAM} />);
     expect(container.firstChild).toBeNull();
     act(() => show([NAMED, WS]));
     rerender(<StoryWorkspaceHeader teamKey={TEAM} />);
-    expect(screen.queryByTestId("workspace-header")).toBeNull();
-    expect(container.querySelector("[data-workspace-header-row]")).not.toBeNull();
+    expect(container.firstChild).toBeNull();
     act(() =>
       useInboxSessionsStore.setState({
         sessions: sampleDayRows().map((r, i) =>
