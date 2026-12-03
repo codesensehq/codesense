@@ -372,7 +372,6 @@
   "exports src/shared/lib/run-evidence-results.ts REDACTION_MARKER",
   "exports src/shared/lib/shortcuts/keystroke.ts ACTIVE_DASHBOARD_HOST",
   "exports src/shared/lib/shortcuts/registry.ts shortcutActionLabel",
-  "exports src/shared/lib/side-frame.tsx formatBytes",
   "exports src/shared/lib/tag-schema/types.ts tagDisplay",
   "exports src/shared/lib/terminal-layout-projection.ts REMOTE_HANDLE_TAG",
   "exports src/shared/lib/terminal-layout-projection.ts REMOTE_REQUEST_TAG",
