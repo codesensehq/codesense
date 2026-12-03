@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-03T10:05:05.479Z",
+  "generatedAt": "2026-12-03T10:31:59.352Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 101,
+  "totalCount": 103,
   "groups": [
     {
       "slug": "global",
@@ -419,6 +419,20 @@
           "mac": "⌘⌥⇧W",
           "winLinux": "Ctrl+Alt+Shift+W",
           "menu": "Close tile on the tile's ⋯ menu"
+        },
+        {
+          "id": "viewer.undo-tile-layout",
+          "label": "Undo Layout Change",
+          "mac": "⌘⌥Z",
+          "winLinux": "Ctrl+Alt+Z",
+          "menu": "Status line → Undo, for 10 seconds after a layout change"
+        },
+        {
+          "id": "viewer.redo-tile-layout",
+          "label": "Redo Layout Change",
+          "mac": "⌘⌥⇧Z",
+          "winLinux": "Ctrl+Alt+Shift+Z",
+          "menu": "(not in menu)"
         },
         {
           "id": "viewer.focus-landmark-next",

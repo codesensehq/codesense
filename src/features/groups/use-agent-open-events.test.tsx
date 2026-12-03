@@ -9,6 +9,7 @@ const hoisted = vi.hoisted(() => ({
   show: vi.fn(),
   undo: vi.fn(),
   tryOpen: vi.fn(),
+  record: vi.fn(),
 }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => Promise.resolve(hoisted.enabled.value),
@@ -22,6 +23,8 @@ vi.mock("@/shared/windows/listen-scoped", () => ({
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   tileNameOf: (_team: string, key: string) => key.slice(key.lastIndexOf("/") + 1),
   openKeyInTiles: hoisted.show,
+  recordTileLayoutChange: hoisted.record,
+  tileLayoutOf: () => ({ root: null }),
   tryOpenKeyInTiles: hoisted.tryOpen,
   undoTileLayout: hoisted.undo,
 }));
@@ -144,6 +147,14 @@ describe("an agent's tile_open events", () => {
     expect(cells.get("ws:alpha")).toEqual({ keys: ["ws:alpha", KEY], active: "ws:alpha" });
     expect(hoisted.tryOpen).not.toHaveBeenCalled();
     expect(hoisted.show).not.toHaveBeenCalled();
+    expect(hoisted.record).toHaveBeenCalledWith(
+      "acme:ops",
+      { root: null },
+      {
+        kind: "agent",
+        id: "dev",
+      },
+    );
     // A second open of the same key adds nothing.
     hoisted.handlers.get("tiles:agent-opened")!({ payload });
     expect(
@@ -158,7 +169,10 @@ describe("an agent's tile_open events", () => {
     await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
     const payload = { ...opened, landing: "focusedTile", join: true, cell: null, teamKey: null };
     hoisted.handlers.get("tiles:agent-opened")!({ payload });
-    expect(hoisted.tryOpen).toHaveBeenCalledWith("acme:core", KEY, { focus: false });
+    expect(hoisted.tryOpen).toHaveBeenCalledWith("acme:core", KEY, {
+      focus: false,
+      by: { kind: "agent", id: "dev" },
+    });
   });
 
   it("a written open adds no tab itself", async () => {
