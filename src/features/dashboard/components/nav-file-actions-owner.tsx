@@ -26,6 +26,11 @@ import { navViewKey } from "@/shared/lib/view-snapshot";
 import { navDropDirPath } from "@/features/dashboard/lib/nav-file-drop";
 import { useNavFileDrop } from "@/features/dashboard/hooks/use-nav-file-drop";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  agentPathFilter,
+  findAgentByToken,
+  parseAgentToken,
+} from "@/features/agent-context/lib/nav-agent-filter";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { useNavSurface } from "@/features/dashboard/lib/use-nav-surface";
@@ -215,6 +220,9 @@ export interface PipelineStatusNavProps {
    *  want set are emphasized with a quiet source tag, the rest muted, and right-click offers
    *  "Add to / Remove from ‹Agent›'s context". Omitted (Team (everything)) → no overlay. */
   agentContext?: NavAgentContext;
+  /** The team's agents, for the search's `agent:<name>` token, which picks that agent's context
+   *  and hides the rows outside it while typed. Omitted → the token is plain text. */
+  contextAgents?: readonly { key: string; name: string }[];
   /** The read the list shows: reading, stopped or failed. Null or absent when the list is whole. */
   readState?: NavReadState | null;
 }
@@ -257,6 +265,7 @@ export function NavFileActionsOwner({
   moveActionSlot,
   privateFiles,
   agentContext,
+  contextAgents,
   readState = null,
   renderNative = (body) => body,
 }: PipelineStatusNavProps & { renderNative?: (body: React.ReactNode) => React.ReactNode }) {
@@ -483,7 +492,32 @@ export function NavFileActionsOwner({
   // debounced value `useDeferredValue` yields drives the filter walk, so a
   // large-tree walk never runs on every keystroke.
   const [rawSearchQuery, setRawSearchQuery] = useState("");
-  const searchQuery = useDeferredValue(rawSearchQuery);
+  const searchParts = useMemo(
+    () => (contextAgents ? parseAgentToken(rawSearchQuery) : { text: rawSearchQuery }),
+    [contextAgents, rawSearchQuery],
+  );
+  const searchQuery = useDeferredValue(searchParts.text);
+  const tokenAgent = useMemo(
+    () =>
+      searchParts.agent && contextAgents
+        ? findAgentByToken(contextAgents, searchParts.agent)
+        : undefined,
+    [contextAgents, searchParts.agent],
+  );
+  // `agent:<name>` picks that agent's context in the pivot, as the header's menu would.
+  useEffect(() => {
+    if (!tokenAgent) return;
+    const store = useViewerStore.getState();
+    if (store.selectedAgentContext[teamKey]?.agentKey !== tokenAgent.key)
+      store.setSelectedAgentContext(teamKey, { agentKey: tokenAgent.key });
+  }, [teamKey, tokenAgent]);
+  const pathFilter = useMemo(
+    () =>
+      tokenAgent && agentContext?.agentName === tokenAgent.name
+        ? agentPathFilter(agentContext)
+        : undefined,
+    [tokenAgent, agentContext],
+  );
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const focusNonce = useUiStore((s) => s.leftNavSearchFocusNonce);
   useEffect(() => {
@@ -619,6 +653,7 @@ export function NavFileActionsOwner({
     onFileSelect,
     onDrillPathChange,
     searchQuery,
+    pathFilter,
     view,
     agentContext,
     changes,
