@@ -17,6 +17,7 @@ import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/view
 import { InfoTip } from "@/components/ui/tooltip";
 import { hasAnyModifier, isMac } from "@/shared/lib/shortcuts/keystroke";
 import { tabCloseTooltip, useCloseVerb } from "../lib/terminal-close";
+import { openFileInTiles } from "../lib/tile-key-actions";
 import { ScopedStatusMark } from "./session-status-mark";
 import { MiddleTruncate } from "./middle-truncate";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
@@ -172,8 +173,10 @@ export function TerminalGridCaption({
     toggleSourceDiffShownAction({ sessionId: tab.sessionId, workspaceId: ws.id, teamKey });
   const toggleEditor = () =>
     toggleWorktreeEditorOpenAction({ sessionId: tab.sessionId, workspaceId: ws.id, teamKey });
+  // With tiles on, the doc opens in the tiles.
   const openStoryDoc = () => {
-    if (storyDoc) getViewerState().openStoryDocForTeam(teamKey, storyDoc);
+    if (!storyDoc || openFileInTiles(teamKey, storyDoc)) return;
+    getViewerState().openStoryDocForTeam(teamKey, storyDoc);
   };
 
   // SW-TP CAP-11 / CAP-13: the live cwd for this tab's session, replacing the

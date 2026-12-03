@@ -2,8 +2,10 @@
 import { toast } from "sonner";
 
 import { openStoryWorkspaceInApp } from "@/features/viewer/lib/story-workspace-app";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { locateAgentByAgentId } from "@/features/weft/lib/locate-agent";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { resolveStoryPath, type HumanMedia, type InboxTeam } from "@/tauri/commands";
@@ -26,14 +28,16 @@ export async function goToSession(handle: string): Promise<boolean> {
 
 /** Open story `storyId` where its file opens (its team's story page, else as markdown). The
  *  path comes from the managed story cache, in the active org; a story it can't find says so.
- *  With tiles on it opens the story's one workspace instead, and the file only when that
- *  workspace did not open. */
+ *  With tiles on it opens the story's one workspace instead, and the file, in the tiles when
+ *  its team is on screen, only when that workspace did not open. */
 export async function openStory(storyId: string): Promise<void> {
   try {
     if ((await tilesEnabled()) && (await openStoryWorkspaceInApp(storyId))) return;
     const { storyFilePath, team } = await resolveStoryPath(storyId);
     const org = useOrgStore.getState().activeOrgSlug;
     if (!org) throw new Error("no active org");
+    const teamKey = buildTeamKey(org, team);
+    if (getActiveTeamKey() === teamKey && openFileInTiles(teamKey, storyFilePath)) return;
     openFileInTeam({ org, team, path: storyFilePath });
   } catch (err) {
     toast(`Could not open ${storyId}: ${err instanceof Error ? err.message : String(err)}`);
