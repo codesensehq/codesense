@@ -76,6 +76,17 @@ function recordOf(cells: CellTabsMap, id: string): NamedWorkspaceTabs | undefine
   return { ...joined, keys: [...(joined?.keys ?? []), ...shared] };
 }
 
+/** Forgets each of workspace `id`'s shared keys its cell showed in `before` and no longer does:
+ *  the person closed it there, or moved it out. */
+function dropClosedShared(id: string, before: CellTabsMap, cells: CellTabsMap): void {
+  const shared = sharedKeys.get(id);
+  if (!shared || !before.has(id)) return;
+  const was = tabsOf(before, id).keys;
+  const now = tabsOf(cells, id).keys;
+  const kept = shared.filter((key) => !was.includes(key) || now.includes(key));
+  if (kept.length !== shared.length) sharedKeys.set(id, kept);
+}
+
 /** Forgets every workspace's shared keys, so a test starts with none. */
 export function resetSharedTabsForTests(): void {
   sharedKeys.clear();
@@ -112,6 +123,7 @@ export function followJoinedTabs(): () => void {
             row.tabs.keys.filter((key) => !shown.includes(key)),
           );
         }
+        dropClosedShared(row.id, before, cells);
         setNamedWorkspaceTabs(row.id, recordOf(cells, row.id));
       }
     }

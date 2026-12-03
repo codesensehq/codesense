@@ -134,6 +134,28 @@ describe("a named workspace's joined tabs", () => {
     expect(tabsOf(cells(), id).keys).toEqual([id, ROOM, DOC, DASH]);
   });
 
+  it("opened after a restart without its restore, forgets a saved tab the person closes", async () => {
+    const id = createNamedWorkspace({ name: "Pruned", createdBy: "person" });
+    join(id, DOC);
+    join(id, DASH);
+    await saveNamedWorkspace(id);
+
+    unfollow();
+    resetNamedWorkspacesForTests();
+    useTileCellTabs.setState({ byTeam: {} });
+    setNamedWorkspacesPersistence(backend);
+    unfollow = followJoinedTabs();
+    await loadNamedWorkspaces();
+    openNamedWorkspace(id);
+    vi.useFakeTimers();
+    join(id, ROOM);
+    join(id, DOC);
+    useTileCellTabs.getState().update(TEAM, (c) => closeTab(c, id, DOC).cells);
+    await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+    vi.useRealTimers();
+    expect((await backend.list())[0]?.tabs).toEqual({ keys: [ROOM, DASH], active: ROOM });
+  });
+
   it("restoring keeps the tabs already there and adds no key twice", () => {
     const id = createNamedWorkspace({ name: "Twice", createdBy: "person" });
     join(id, ROOM);
