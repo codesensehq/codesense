@@ -6,8 +6,9 @@
  * glyph for a CLI typed by hand with no inbox waiter, the machine a remote tab runs on, and while
  * its agent has timers the alarm glyph, which opens the Timers popover. A tab whose agent waits on
  * you wears the needs-tone rule under it and stays ahead in a narrow bar; one waiting, crashed or
- * offline and folded into +N gives +N its mark, as an agent tile's tab does. An agent's tooltip
- * adds its model, folder and what it is doing now. A press on a tab shows that terminal, ✕ and
+ * offline and folded into +N gives +N its mark, as an agent tile's tab does. A tab's tooltip adds
+ * its live folder and git branch, and an agent's its model and what it is doing now. A press on a
+ * tab shows that terminal, ✕ and
  * middle-click close it with the CLI area's close verb (Hide when running, End when idle), + New
  * tab opens a new terminal in the workspace, and a double-click or F2 renames it. ⋯ and a
  * right-click on a terminal's tab show its menu (`WorkspaceTabMenu`); a joined tab's is its own.
@@ -72,13 +73,13 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
   const face = useTabFace(tab.sessionId);
   // The one needs-you set, the host's, as an agent tile's tab reads it.
   const needs = useOpenItemOf(tab.sessionId).kind !== null;
-  // An agent's model, folder and what it is doing now follow its name in the tab's tooltip.
+  // The tab's live folder and git branch follow its name in its tooltip, and an agent's model
+  // and what it is doing now.
   const handle = useAgentListProjectionStore(
     (s) =>
       s.sessions?.find((r) => isAgentSession(r) && r.sessionId === tab.sessionId)?.handle ?? null,
   );
-  const detail = useAgentTabDetail(handle ? tab.sessionId : "", handle);
-  useReportTileTabDetail(tab.id, handle ? detail : null);
+  useReportTileTabDetail(tab.id, useAgentTabDetail(tab.sessionId, handle, true));
   const status = (
     <SessionStatusMark
       sessionId={tab.sessionId}
@@ -315,7 +316,9 @@ export function WorkspaceTileTabBar({
   const menuOf = (key: string) => {
     if (isJoined(key)) return view?.menuOf?.(key, workspaceId);
     const tab = tabs.find((t) => t.id === key);
-    return tab ? <WorkspaceTabMenu tab={tab} actions={actions} onRemind={setRemindTabId} /> : null;
+    return tab ? (
+      <WorkspaceTabMenu tab={tab} teamKey={teamKey} actions={actions} onRemind={setRemindTabId} />
+    ) : null;
   };
   return (
     <>
