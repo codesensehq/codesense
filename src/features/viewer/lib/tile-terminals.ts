@@ -16,8 +16,18 @@
  * while its cell is a tile of its team's trees. A terminal counts as held only by its own team's
  * tiles, as its tile body draws only its own team's terminal. Only this Mac's terminals move
  * into its tiles; a remote Machine's tab is never one of them.
+ *
+ * A terminal a satellite's tile holds is held too: the owner map names each satellite's tile
+ * keys, which name no team (a shell's tab id and an agent's session are unique across teams). A
+ * satellite never returns a terminal itself; it lets the key go and `main` returns it, so one
+ * window's `returning` dedupes every return.
  */
-import { checkTileOpen, tileRefOfKey, type TerminalPlace } from "@/shared/tiling/tile-kinds";
+import {
+  checkTileOpen,
+  tileKindOf,
+  tileRefOfKey,
+  type TerminalPlace,
+} from "@/shared/tiling/tile-kinds";
 import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosaic-tree";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
 import { openTab } from "@/shared/tiling/tile-tabs";
@@ -27,6 +37,7 @@ import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { onOwnerMapChange, ownerMapRead, satelliteTileIds } from "@/shared/windows/owner-map";
 import {
   cellHoldingTab,
   cellsOfTeam,
@@ -179,7 +190,12 @@ export function returnToTray(terminal: TiledTerminal): Promise<void> {
   return returned;
 }
 
-/** Keys other windows' tiles hold, by window label. No window reports any yet. */
+/** Terminal tile keys `main` is moving to another window: held from its tile side's let-go until
+ *  the owner map names another owner, or the move aborts. So `main`'s hold and the new owner's
+ *  overlap, and no reconcile lands between them. */
+export const movingTileKeys = new Set<string>();
+
+/** Keys other windows' tiles hold, by window label. */
 const heldElsewhere = new Map<string, ReadonlySet<string>>();
 
 /** Records the tile keys the window `label` holds (an empty set forgets them). */
@@ -192,15 +208,48 @@ function keysHeldElsewhere(): string[] {
   return [...heldElsewhere.values()].flatMap((keys) => [...keys]);
 }
 
-/** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout and
- *  the saved trees are read, and in a satellite window; a team's terminals wait while its agent
- *  key waits on the session list. */
+const isTerminalKey = (key: string) => {
+  const kind = tileKindOf(key);
+  return kind === "shell" || kind === "agent";
+};
+
+/** Copies each satellite's terminal tile keys from the owner map, forgets a window that holds
+ *  none, and ends the move of each key a satellite now holds. */
+function feedTileKeysHeldElsewhere(): void {
+  const bySatellite = satelliteTileIds();
+  for (const label of [...heldElsewhere.keys()])
+    if (!bySatellite.has(label)) setTileKeysHeldElsewhere(label, new Set());
+  for (const [label, ids] of bySatellite) {
+    setTileKeysHeldElsewhere(label, new Set([...ids].filter(isTerminalKey)));
+    for (const id of ids) movingTileKeys.delete(id);
+  }
+}
+
+/** Feeds the keys other windows' tiles hold from the owner map, now and on every change, until
+ *  the returned call, which forgets them. Main window only, with tiles on. */
+export function feedTileKeysFromOwnerMap(): () => void {
+  feedTileKeysHeldElsewhere();
+  const off = onOwnerMapChange(feedTileKeysHeldElsewhere);
+  return () => {
+    off();
+    heldElsewhere.clear();
+  };
+}
+
+/** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout, the
+ *  saved trees and the owner map are read, and in a satellite window; a team's terminals wait
+ *  while its agent key waits on the session list. */
 export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null): void {
   if (!isMainWindow()) return;
   const s = getViewerState();
-  // Before the saved trees load, every leaf would read as gone.
+  // Before the saved trees load, every leaf would read as gone; before the owner map is read,
+  // every key a satellite holds would.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
-  const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, keysHeldElsewhere());
+  if (!ownerMapRead()) return;
+  const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, [
+    ...keysHeldElsewhere(),
+    ...movingTileKeys,
+  ]);
   for (const orphan of orphanedTiledTerminals(s, held, rows))
     if (!endingTileKeys.has(orphan.tabId)) void returnToTray(orphan);
 }
