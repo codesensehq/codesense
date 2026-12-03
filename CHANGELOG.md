@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The setup guide tells you when Claude Code is missing.** If `claude` isn't installed, the Set up CodeSense guide shows a Claude Code step with the install page, the install command and a Check again button. If you have another agent CLI but not Claude, the guide shows a notice instead. An agent launch that finds no agent CLI now names Claude Code and links to its install page.
+
 - **Send an image from the Inbox chat.** Drop an image on the Inbox composer (an agent's chat or the full composer), paste it, or choose it with the new + button in the box; it stages as a thumbnail, with its name and size, above the box and goes to the agent with your message, or alone. The + is now in the workspace chat's composer too. A file that isn't an image shows a red "only images can be sent here" line and keeps Send off until you remove it.
 
 ### Changed
