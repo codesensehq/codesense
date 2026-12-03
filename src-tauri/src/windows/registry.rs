@@ -1662,7 +1662,9 @@ impl WindowRegistry {
     /// Sets the context repo `label` is on. `main`'s follows its org store
     /// (`useMainRepoSync`); a satellite's is chosen when it opens. `attached` is the registered
     /// context-repo attachments: a repo outside them is refused. A change bumps the window and
-    /// the windows whose `shownIn` reads either repo.
+    /// the windows whose `shownIn` reads either repo. Each satellite whose repo changed is
+    /// written at once (`persist::repo_write`); a failed write is logged and left to the next
+    /// writer.
     pub fn set_repo(
         &self,
         host: &impl WindowHost,
@@ -1673,7 +1675,8 @@ impl WindowRegistry {
         if !attached.contains(&repo) {
             return Ok(Some(RepoRefusal::RepoNotAttached));
         }
-        let mut state = self.lock();
+        let mut locked = self.locked();
+        let state = &mut locked.state;
         let entry = state
             .entries
             .get_mut(label)
@@ -1682,6 +1685,11 @@ impl WindowRegistry {
             return Ok(None);
         }
         let old = std::mem::replace(&mut entry.repo, Some(repo.clone()));
+        // The satellites whose repo changed, written at once.
+        let mut written: Vec<String> = Vec::new();
+        if entry.kind == WindowKind::Satellite {
+            Vec::push(&mut written, label.to_owned());
+        }
         state.bump_slice(host, label);
         state.bump_shown_in(host, label, &[old, Some(repo.clone())]);
         // A satellite with no repo yet (restored from a file that predates it, or opened before
@@ -1699,6 +1707,13 @@ impl WindowRegistry {
                     e.repo = Some(repo.clone());
                 }
                 state.bump_slice(host, &each);
+                Vec::push(&mut written, each);
+            }
+        }
+        if !Vec::is_empty(&written) {
+            if let Err(e) = super::persist::repo_write(&mut locked, &written) {
+                let n = Vec::len(&written);
+                log::warn!(target: "windows", "the repo of {n} satellites not saved: {e}");
             }
         }
         Ok(None)

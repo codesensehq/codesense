@@ -249,6 +249,39 @@ pub fn layout_write(locked: &mut Locked<'_>, label: &str) -> io::Result<bool> {
     })
 }
 
+/// `set_repo`'s write, at once, under the held lock: each of `labels`' entries takes its `shell`
+/// and `repo`. No entry is made: a satellite with none holds no item and no Layout, so a restore
+/// has nothing to bring back. With no active profile nothing is written. A failed write leaves
+/// the registry as it is; the next writer saves it.
+pub fn repo_write(locked: &mut Locked<'_>, labels: &[String]) -> io::Result<bool> {
+    let Some(principal) = active_principal(locked) else {
+        return Ok(false);
+    };
+    let records: Vec<SatelliteRecord> = Iterator::collect(Iterator::filter(
+        Vec::into_iter(Locked::satellite_records(locked)),
+        |s| <[String]>::contains(labels, &s.label),
+    ));
+    if Vec::is_empty(&records) {
+        return Ok(false);
+    }
+    write_section(locked, &principal, |section| {
+        let mut changed = false;
+        for window in &mut section.windows {
+            let Slot::Read(window) = window else {
+                continue;
+            };
+            let mine = |s: &&SatelliteRecord| s.label == window.label;
+            let Some(record) = Iterator::find(&mut <[SatelliteRecord]>::iter(&records), mine) else {
+                continue;
+            };
+            let before = Map::clone(&window.extras);
+            stamp_shell(&mut window.extras, record.shell, Option::as_deref(&record.repo));
+            changed |= window.extras != before;
+        }
+        changed
+    })
+}
+
 // ── The file ─────────────────────────────────────────────────────────────────────────────
 
 /// A value that parsed as `T`, or the raw JSON it was, kept and written back unchanged.
@@ -730,26 +763,38 @@ fn journal_key(section: &mut ProfileSection, seq: &mut u64, key: &ItemKey) -> Op
     push_returning(&mut section.returning, seq, key.clone())
 }
 
-/// Adds `key` to `label`'s window entry, made with `layout_ref` when there is none.
-fn hold_key(section: &mut ProfileSection, label: &str, layout_ref: Option<String>, key: &ItemKey) {
+/// Adds `key` to `label`'s window entry, made when there is none with the Layout, `shell` and
+/// `repo` of `record`, the target as the registry holds it.
+fn hold_key(
+    section: &mut ProfileSection,
+    label: &str,
+    record: Option<&SatelliteRecord>,
+    key: &ItemKey,
+) {
     let entry = section.windows.iter_mut().find_map(|w| match w {
         Slot::Read(w) if w.label == label => Some(w),
         _ => None,
     });
     match entry {
         Some(window) => Vec::push(&mut window.items, Slot::Read(key.clone())),
-        None => Vec::push(
-            &mut section.windows,
-            Slot::Read(PersistedWindow {
-                label: label.to_owned(),
-                kind: SATELLITE_KIND.to_owned(),
-                layout_ref,
-                items: vec![Slot::Read(key.clone())],
-                bounds: Value::Null,
-                placement: None,
-                extras: Map::new(),
-            }),
-        ),
+        None => {
+            let mut extras = Map::new();
+            if let Some(record) = record {
+                stamp_shell(&mut extras, record.shell, Option::as_deref(&record.repo));
+            }
+            Vec::push(
+                &mut section.windows,
+                Slot::Read(PersistedWindow {
+                    label: label.to_owned(),
+                    kind: SATELLITE_KIND.to_owned(),
+                    layout_ref: Option::and_then(record, |r| Option::clone(&r.layout_ref)),
+                    items: vec![Slot::Read(key.clone())],
+                    bounds: Value::Null,
+                    placement: None,
+                    extras,
+                }),
+            );
+        }
     }
 }
 
@@ -793,7 +838,8 @@ pub fn move_write(locked: &mut Locked<'_>, key: &ItemKey, target: &str) -> io::R
         return Ok(write);
     }
     let principal = PersistSink::principal(sink).ok_or_else(no_principal)?;
-    let layout_ref = Locked::layout_ref_of(locked, target);
+    let records = Locked::satellite_records(locked);
+    let record = Iterator::find(&mut Vec::into_iter(records), |s| s.label == target);
     let mut before = None;
     let mut seq = None;
     let mut run_out = false;
@@ -808,7 +854,7 @@ pub fn move_write(locked: &mut Locked<'_>, key: &ItemKey, target: &str) -> io::R
                 return false;
             }
         } else {
-            hold_key(section, target, layout_ref, key);
+            hold_key(section, target, Option::as_ref(&record), key);
         }
         let changed = *section != old;
         before = Some(old);
