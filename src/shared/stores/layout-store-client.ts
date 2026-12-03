@@ -26,12 +26,25 @@
  * save a close and its reopen with `saveLayout`'s `closes` ops, in the same commit as their tree
  * op, and `closedOf` shows them at once, before the commit's reply.
  *
+ * A foreground's file keeps each tile's tabs and the one it shows (`tile-cell-tabs.ts`), so they
+ * come back at launch. Each tree save carries a `tabs` op for every tile whose tabs differ from
+ * the file's, in the same commit, so a tab moved into a tile of its own never sits in two; a tab
+ * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's tab is not
+ * kept: its session brings it back. At launch the window puts the tabs back as a saved
+ * workspace's joined tabs come back (`restoreCellTabs`).
+ *
  * With the flag on, `app-state.json` keeps the roots it held at launch as a read-only fallback:
  * `savedRoot` hands them back to the store's persist, so its bytes for them never change. With
  * the flag off nothing here reads or writes a group file, and `app-state.json` saves the layout
  * as before.
  */
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import {
+  cellsOfTeam,
+  keepsTab,
+  restoreCellTabs,
+  useTileCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
@@ -46,6 +59,7 @@ import {
 } from "@/shared/tiling/mosaic-tree";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { TABS_MAX, tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -79,6 +93,8 @@ const COALESCE_MS = 100;
 const REPLAYS = 3;
 /** How long the context index is let settle before the heads are re-read. */
 const INDEX_SETTLE_MS = 300;
+/** How long a tab change waits for the ones after it before it is saved. */
+const TABS_SETTLE_MS = 300;
 /** Hex digits of the sha-256 kept in a file id. */
 const ID_HEX = 32;
 
@@ -178,6 +194,105 @@ interface LayoutFile {
   closed: readonly ClosedEntry[];
   /** Closed-list ops saved but not yet settled, shown on top of `closed`. */
   unsent: KitOp[];
+  /** Each tile's tabs as the head holds them, by leaf id; a tile with one tab has none. */
+  tabs: ReadonlyMap<string, SavedTabs>;
+}
+
+/** A tile's tabs as its leaf keeps them: in order, with the one it shows. */
+interface SavedTabs {
+  tabs: readonly string[];
+  active: string;
+}
+
+const ONE_TAB: SavedTabs = { tabs: [], active: "" };
+
+/** Each tile's tabs in the saved tree `root`, by leaf id. */
+function tabsOfSaved(root: unknown, into = new Map<string, SavedTabs>()): Map<string, SavedTabs> {
+  if (!root || typeof root !== "object") return into;
+  const node = root as { id?: unknown; tabs?: unknown; active?: unknown; children?: unknown };
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) tabsOfSaved(child, into);
+  } else if (typeof node.id === "string" && Array.isArray(node.tabs) && node.tabs.length > 0) {
+    const tabs = node.tabs.filter((tab): tab is string => typeof tab === "string");
+    into.set(node.id, { tabs, active: typeof node.active === "string" ? node.active : node.id });
+  }
+  return into;
+}
+
+/** `tabs` after `ops`, as the store keeps them: set by a `tabs` op, gone with a closed leaf, and
+ *  renamed with a replaced one. */
+function foldTabs(
+  tabs: ReadonlyMap<string, SavedTabs>,
+  ops: readonly KitOp[],
+): ReadonlyMap<string, SavedTabs> {
+  const next = new Map(tabs);
+  for (const op of ops) {
+    if (op.op === "tabs") {
+      if (op.tabs.length === 0) next.delete(op.leafId);
+      else next.set(op.leafId, { tabs: op.tabs, active: op.active });
+    } else if (op.op === "close" || op.op === "closeToNeighbour") {
+      next.delete(op.leafId);
+    } else if (op.op === "replace" && op.from !== op.to) {
+      const held = next.get(op.from);
+      next.delete(op.from);
+      const renamed = (key: string) => (key === op.from ? op.to : key);
+      if (held) next.set(op.to, { tabs: held.tabs.map(renamed), active: renamed(held.active) });
+    }
+  }
+  return next;
+}
+
+/** What leaf `leaf`'s tabs in `cells` save as: the tabs a launch puts back, none another tile
+ *  already `claimed`, with its own ref; none for a tile left with one tab. */
+function savedTabsOf(cells: CellTabsMap, leaf: string, claimed: ReadonlySet<string>): SavedTabs {
+  const held = tabsOf(cells, leaf);
+  const tabs = held.keys.filter((key) => key === leaf || (keepsTab(key) && !claimed.has(key)));
+  if (!tabs.includes(leaf)) tabs.unshift(leaf);
+  tabs.splice(TABS_MAX);
+  if (tabs.length === 1) return ONE_TAB;
+  return { tabs, active: tabs.includes(held.active) ? held.active : leaf };
+}
+
+const sameTabs = (a: SavedTabs, b: SavedTabs) =>
+  a.active === b.active &&
+  a.tabs.length === b.tabs.length &&
+  a.tabs.every((t, i) => t === b.tabs[i]);
+
+/** The `tabs` ops that make `held`, the tabs a foreground's file holds for the tree `root`, the
+ *  team's cells. None for a tab grid. */
+function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<string, SavedTabs>) {
+  if (f.target.kind !== "foreground" || !root) return [];
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, f.target.teamKey);
+  const leaves = leafIds(root);
+  const claimed = new Set(leaves);
+  const ops: KitOp[] = [];
+  for (const leaf of leaves) {
+    const want = savedTabsOf(cells, leaf, claimed);
+    for (const tab of want.tabs) claimed.add(tab);
+    if (sameTabs(want, held.get(leaf) ?? ONE_TAB)) continue;
+    ops.push({ op: "tabs", leafId: leaf, tabs: [...want.tabs], active: want.active });
+  }
+  return ops;
+}
+
+/** Saves the tabs `f`'s tiles show that its file doesn't hold. */
+async function sendTabs(f: LayoutFile): Promise<void> {
+  const ops = tabsOps(f, f.tree, f.tabs);
+  if (ops.length > 0) await commit(f, ops);
+}
+
+/** Puts back the tabs `f`'s file holds in the cells of its team. */
+function restoreTabs(f: LayoutFile): void {
+  if (f.target.kind !== "foreground" || !f.tree || f.tabs.size === 0) return;
+  const shown = new Set(leafIds(f.tree));
+  useTileCellTabs.getState().update(f.target.teamKey, (cells) => {
+    let next = cells;
+    for (const [leaf, saved] of f.tabs) {
+      if (!shown.has(leaf)) continue;
+      next = restoreCellTabs(next, leaf, { keys: saved.tabs, active: saved.active }, shown).cells;
+    }
+    return next;
+  });
 }
 
 const CLOSED_OPS: ReadonlySet<KitOp["op"]> = new Set(["remember", "forget", "reopen"]);
@@ -206,6 +321,11 @@ let indexChange: IndexChange | null = null;
 let headDocOrgs = new Map<string, Set<string>>();
 /** Stops each live-hub watch the client holds. */
 let watches: Array<() => void> = [];
+/** Stops the cell tabs' listener, once it is made. */
+let stopTabs: (() => void) | null = null;
+let tabsTimer: ReturnType<typeof setTimeout> | null = null;
+/** The teams whose cells changed since their tabs were last saved. */
+let tabTeams = new Set<string>();
 /** The orgs whose `groups` view is watched. */
 let watchedOrgs = new Set<string>();
 
@@ -294,6 +414,7 @@ function takeHead(f: LayoutFile, head: GroupHead | null): void {
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
+  f.tabs = tabsOfSaved(head?.tree);
   setNotFound(fileKey(f), head?.notFound);
 }
 
@@ -312,6 +433,7 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     timer: null,
     closed: [],
     unsent: [],
+    tabs: new Map(),
   };
   await readHead(f);
   files.set(key, f);
@@ -362,6 +484,7 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
     f.closed = closedOfHead(file.closed);
+    f.tabs = tabsOfSaved(file.root);
   }
   reshow(f, before);
 }
@@ -547,6 +670,7 @@ async function place(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
       f.rev = reply.rev;
       f.tree = after;
       f.closed = foldClosed(f.closed, ops);
+      f.tabs = foldTabs(f.tabs, ops);
       const shown = applyAll(after, [...f.pending.values()]);
       f.shown = shown === KIT_OP_FAILED ? after : shown;
       return replay === 0 ? "placed" : "replayed";
@@ -629,7 +753,10 @@ async function save(
     return "placed";
   }
   await sendPending(f);
-  if (sameTree(f.tree, next)) return closes.length > 0 ? commit(f, closes) : "placed";
+  if (sameTree(f.tree, next)) {
+    const rest = [...closes, ...tabsOps(f, f.tree, f.tabs)];
+    return rest.length > 0 ? commit(f, rest) : "placed";
+  }
   const replays = gesture && made !== KIT_OP_FAILED && sameTree(made, next);
   const ops = replays
     ? [gesture]
@@ -640,7 +767,8 @@ async function save(
         ...(gesture?.op === "reopen" ? [{ op: "forget", entry: gesture.entry } as const] : []),
       ];
   f.shown = next;
-  return commit(f, [...ops, ...closes]);
+  const tabs = tabsOps(f, next, foldTabs(f.tabs, ops));
+  return commit(f, [...ops, ...closes, ...tabs]);
 }
 
 /** What closed in `target`'s file, newest last, with the closes saved since on top. Empty before
@@ -662,7 +790,34 @@ function leafIds(node: MosaicNode): string[] {
 export function flushGroupCommits(target?: LayoutTarget): Promise<void> {
   return inLane(async () => {
     const key = target && targetKey(target);
-    for (const [k, f] of files) if (key === undefined || k === key) await sendPending(f);
+    for (const [k, f] of files) {
+      if (key !== undefined && k !== key) continue;
+      await sendPending(f);
+      await sendTabs(f);
+    }
+  });
+}
+
+/** Saves, after {@link TABS_SETTLE_MS}, the tabs of each team whose cells change. */
+function watchTabs(): void {
+  stopTabs ??= useTileCellTabs.subscribe((s, prev) => {
+    if (s.byTeam === prev.byTeam) return;
+    for (const teamKey of Object.keys(s.byTeam)) {
+      if (cellsOfTeam(s.byTeam, teamKey) !== cellsOfTeam(prev.byTeam, teamKey)) {
+        tabTeams.add(teamKey);
+      }
+    }
+    if (tabTeams.size === 0 || tabsTimer !== null) return;
+    tabsTimer = setTimeout(() => {
+      tabsTimer = null;
+      const teams = tabTeams;
+      tabTeams = new Set();
+      void inLane(async () => {
+        for (const f of files.values()) {
+          if (f.target.kind === "foreground" && teams.has(f.target.teamKey)) await sendTabs(f);
+        }
+      });
+    }, TABS_SETTLE_MS);
   });
 }
 
@@ -742,9 +897,11 @@ export function hydrateLayouts(
       if (!f.tree) fresh.push(target);
       else {
         show(f);
+        restoreTabs(f);
         if (target.kind === "tabGrid") filedGrids.add(target.workspaceKey);
       }
     }
+    watchTabs();
     const tiles: Array<[LayoutTarget, MosaicNode]> = [];
     set((s) => {
       const grids = { ...s.tabGridLayout };
@@ -785,6 +942,11 @@ export function resetLayoutClientForTests(): void {
   indexTimer = null;
   indexChange = null;
   headDocOrgs = new Map();
+  stopTabs?.();
+  stopTabs = null;
+  if (tabsTimer !== null) clearTimeout(tabsTimer);
+  tabsTimer = null;
+  tabTeams = new Set();
   files = new Map();
   lane = Promise.resolve();
   seed = null;
