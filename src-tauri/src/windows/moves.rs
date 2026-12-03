@@ -93,6 +93,9 @@ pub mod reason {
     pub const NOT_TILE: &str = "not_tile";
     /// A `layout` key: only an open in a new window (`open::window_open`) moves one.
     pub const NOT_MOVABLE: &str = "not_movable";
+    /// An open's commit found its file shown in a third window, which keeps it: a Layout shows
+    /// in at most one window.
+    pub const SHOWN: &str = "shown";
 }
 
 /// Who asked for a move, sent on `window:hand-off`.
@@ -847,10 +850,11 @@ fn commit_layout_locked(
     m: &Move,
 ) -> Result<(), &'static str> {
     let layout = super::open::layout_ref(&m.key.team, &m.key.id);
-    if let Err(e) = Locked::commit_layout(locked, host, &m.source, &m.target, &m.key.team, &layout)
+    if let Err(why) =
+        Locked::commit_layout(locked, host, &m.source, &m.target, &m.key.team, &layout)
     {
-        log::warn!(target: "windows", "open {} not committed: {e}", m.id);
-        return Err(reason::GONE);
+        log::warn!(target: "windows", "open {} not committed: {why}", m.id);
+        return Err(why);
     }
     MoveBook::close(Locked::book(locked), &m.id, MoveEnd::Committed);
     if let Err(e) = Locked::clear_target_pending(locked, host, &m.target) {
