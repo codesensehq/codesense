@@ -374,6 +374,9 @@ struct State {
     list_stale: bool,
     /// The repos whose windows' `shownIn` changed with a removal no slice has carried yet.
     shown_stale: BTreeSet<Option<String>>,
+    /// Repos detached while a shell window on them kept an unsaved edit: that window's later
+    /// close sends the keys of these repos' teams back as `removed_team`.
+    removed_repos: BTreeSet<String>,
     /// Fails the next `reassign_item`, for the move commit's restore row.
     #[cfg(test)]
     fail_next_reassign: bool,
@@ -1063,10 +1066,45 @@ impl Locked<'_> {
         State::slice(&self.state, MAIN_LABEL)
     }
 
-    /// Every satellite-held key whose team `gone` says is gone, sorted.
+    /// The shell satellites on `org`, sorted: the windows a detach of that repo asks.
+    pub fn shell_labels_on_repo(&self, org: &str) -> Vec<String> {
+        Iterator::collect(
+            self.state
+                .entries
+                .values()
+                .filter(|e| {
+                    e.kind == WindowKind::Satellite && e.shell && e.repo.as_deref() == Some(org)
+                })
+                .map(|e| e.label.clone()),
+        )
+    }
+
+    /// Remembers that `org` was detached while a shell window on it stayed open.
+    pub fn note_removed_repo(&mut self, org: &str) {
+        BTreeSet::insert(&mut self.state.removed_repos, org.to_owned());
+    }
+
+    /// The keys `label` holds whose team belongs to a repo detached while it stayed open.
+    pub fn keys_of_removed_repos(&self, label: &str) -> Vec<ItemKey> {
+        let Some(e) = self.state.entries.get(label) else {
+            return vec![];
+        };
+        Iterator::collect(
+            e.items
+                .iter()
+                .filter(|k| {
+                    let org = k.team.split(':').next().unwrap_or_default();
+                    self.state.removed_repos.contains(org)
+                })
+                .cloned(),
+        )
+    }
+
+    /// Every satellite-held key whose team `gone` says is gone, sorted. A shell window's keys
+    /// are its own to close (`repo_removed`), so they are not listed.
     fn keys_of_teams(&self, gone: impl Fn(&str) -> bool) -> Vec<ItemKey> {
         let mut keys: Vec<ItemKey> = vec![];
-        for (_, e) in &self.state.entries {
+        for (_, e) in self.state.entries.iter().filter(|(_, e)| !e.shell) {
             for key in BTreeSet::iter(&e.items) {
                 if gone(&key.team) {
                     keys.push(key.clone());
@@ -1362,6 +1400,7 @@ impl WindowRegistry {
                 restore: <Restore as Default>::default(),
                 list_stale: false,
                 shown_stale: BTreeSet::new(),
+                removed_repos: BTreeSet::new(),
                 #[cfg(test)]
                 fail_next_reassign: false,
             }),
@@ -1651,6 +1690,21 @@ impl WindowRegistry {
         self.return_removed(host, |team| {
             Iterator::any(&mut <[String]>::iter(teams), |t| t == team)
         })
+    }
+
+    /// A detach of `org`: `main`'s repo becomes `null` when it was on it, until `main`'s repo
+    /// follows its org store again (`useMainRepoSync`).
+    pub fn clear_main_repo_if(&self, host: &impl WindowHost, org: &str) {
+        let mut state = self.lock();
+        let Some(main) = state.entries.get_mut(MAIN_LABEL) else {
+            return;
+        };
+        if main.repo.as_deref() != Some(org) {
+            return;
+        }
+        main.repo = None;
+        state.bump_slice(host, MAIN_LABEL);
+        state.bump_shown_in(host, MAIN_LABEL, &[Some(org.to_owned())]);
     }
 
     /// The context repo of `org_slug` was detached: [`WindowRegistry::team_removed`] for

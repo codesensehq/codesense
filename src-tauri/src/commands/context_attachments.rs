@@ -178,7 +178,21 @@ pub async fn detach_context_repository(app: AppHandle, org_slug: String) -> Resu
         Ok(())
     })
     .await?;
-    // Every window's items of the org's teams come back to `main`, which opens none of them.
+    // The shell windows on the repo close through their round first (a dirty one stays); then
+    // every other window's items of the org's teams come back to `main`, which opens none of them.
+    if let (Some(registry), Some(life)) = (
+        app.try_state::<crate::windows::registry::WindowRegistry>(),
+        app.try_state::<crate::windows::lifecycle::Lifecycle>(),
+    ) {
+        crate::windows::lifecycle::repo_removed(
+            &app,
+            &registry,
+            &life,
+            &detached_slug,
+            crate::windows::moves::HAND_OFF_MS,
+        )
+        .await;
+    }
     if let Some(registry) = app.try_state::<crate::windows::registry::WindowRegistry>() {
         crate::windows::registry::WindowRegistry::team_removed_in_org(
             &registry,
