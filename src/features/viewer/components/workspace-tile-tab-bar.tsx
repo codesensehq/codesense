@@ -30,7 +30,7 @@ import { SessionStatusMark } from "./session-status-mark";
 import { useTabFace } from "./terminal-tab-bar";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabsContext } from "./tile-tab-frame";
-import { useWorkspaceTileTabs } from "./workspace-terminal-panels";
+import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
 
 /** A terminal tab's icon: its agent's face with the status mark on its corner, else the
  *  terminal glyph with the mark. */
@@ -122,7 +122,10 @@ export function WorkspaceTileTabBar({
       onRename={actions.onRenameTab}
       canRename={(key) => !isJoined(key)}
       onDragPress={(e, key) => {
-        if (key && isJoined(key)) view?.onDragPress?.(workspaceId, key, e);
+        if (key && isJoined(key)) return view?.onDragPress?.(workspaceId, key, e);
+        // Only this Mac's terminals move into its tiles.
+        const tab = tabs.find((t) => t.id === key);
+        if (tab && !tab.origin) dragTerminalIntoTile(teamKey, workspaceId, tab, e);
       }}
       dropGap={dropGap}
     />
