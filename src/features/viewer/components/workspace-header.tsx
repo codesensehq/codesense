@@ -26,15 +26,21 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { goToSession } from "@/features/inbox/actions";
+import { goToSession, openStory } from "@/features/inbox/actions";
 import {
   useInboxSessionsStore,
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import {
+  selectForegroundTileRoot,
+  useViewerStore,
+  type ViewerState,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
 import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useStoryFacts } from "../hooks/use-story-facts";
@@ -62,27 +68,38 @@ import {
 /** The header's row: its height is the one the tiles below are laid out under. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace, when it is a story's or a named one with someone
- *  in its room. With nothing to show there is no row: the tiles take its height. */
+/** The header of `teamKey`'s active workspace: a story's, or a named one's. Its row is held while
+ *  a story workspace is a tile on screen, so the tiles never move as a click makes it active and
+ *  its header fills in; with nothing to show and no story tile there is no row. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
     teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
   );
+  const storyTile = useViewerStore((s) => !!teamKey && storyTileOnScreen(s, teamKey));
   if (teamKey && workspace?.kind === "named") {
     return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
   }
-  if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
-  return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+  if (teamKey && workspace?.kind === "story" && workspace.storyId) {
+    return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+  }
+  if (!storyTile) return null;
+  return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
 }
 
-/** A named workspace's header: its name and its room's Party button. With no one in the room
- *  there is nothing the strip doesn't already name, so the row is left out. */
+/** Whether one of `teamKey`'s story workspaces is a leaf of the tiles on screen. */
+function storyTileOnScreen(s: ViewerState, teamKey: string): boolean {
+  const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
+  return !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId && leaves.has(w.id));
+}
+
+/** A named workspace's header: its name, the story it is linked to, and its room's Party button
+ *  once someone is in the room. The row is always there, so the button joining moves no tile. */
 function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const landmarkRef = useLandmark("workspace-header");
   const name = useWorkspaceLabel(workspace);
   const party = useInboxSessionsStore((s) => partyMember(workspace.id, s.sessions) !== null);
-  if (!party) return null;
+  const storyId = workspace.storyId;
   return (
     <div
       ref={landmarkRef}
@@ -94,8 +111,19 @@ function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspa
       <span className="min-w-0 truncate font-medium" data-testid="workspace-header-title">
         {name}
       </span>
+      {storyId && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 shrink-0 px-1.5 text-xs"
+          data-testid="workspace-header-story"
+          onClick={() => void openStory(storyId)}
+        >
+          {storyId}
+        </Button>
+      )}
       <span className="ml-auto" />
-      <WorkspacePartyButton teamKey={teamKey} storyId={workspace.id} />
+      {party && <WorkspacePartyButton teamKey={teamKey} storyId={workspace.id} />}
     </div>
   );
 }
