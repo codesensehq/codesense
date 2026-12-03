@@ -844,15 +844,29 @@ impl CodesenseHandler {
         self.admit_local_setup_mutation("set_active_team")?;
         let app = self.app_handle.clone();
         let reply = setup_tools::set_active_team(home, user_id, params, |activation| async move {
-            commands::content_engine::set_active_team_for_wave(
-                app,
+            // Noted before activating, so a UI boot restore that starts meanwhile
+            // already yields to it.
+            let explicit = super::state::ActiveTeam {
+                org_slug: activation.org_slug.clone(),
+                team_name: activation.team.clone(),
+            };
+            let active = app.try_state::<super::state::ActiveTeamState>();
+            if let Some(active) = &active {
+                active.note_explicit_switch(explicit.clone());
+            }
+            let activated = commands::content_engine::activate_team_for_wave(
+                app.clone(),
                 activation.codesense_home.to_string_lossy().into_owned(),
                 activation.user_id,
                 activation.org_slug,
                 activation.team,
                 activation.source_repos,
             )
-            .await
+            .await;
+            if let (Err(_), Some(active)) = (&activated, &active) {
+                active.retract_explicit_switch(&explicit);
+            }
+            activated
         })
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
