@@ -73,6 +73,9 @@ export async function sendFromInbox(opts: {
   inReplyTo?: ConversationMessage | null;
   /** A GIF sent with the text, or alone. */
   media?: HumanMedia | null;
+  /** The token of an image dropped or pasted into the composer, sent with the text or alone
+   *  (never with `media`). */
+  imageToken?: string | null;
   /** The sender's own name for the message: stored with it and shown again on every read, so
    *  the surface that sent it can match it to its pending row. */
   clientId?: string;
@@ -91,7 +94,8 @@ export async function sendFromInbox(opts: {
   // Blank lines around the message go; the first line's own indentation (code, a list) stays.
   const text = opts.text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
   const media = opts.media ?? null;
-  if (!text.trim() && !media) return false;
+  const imageToken = opts.imageToken ?? null;
+  if (!text.trim() && !media && !imageToken) return false;
   const team = inReplyTo?.team ?? opts.team ?? teamFor(to, opts.messages, opts.fallbackTeam);
   const fail = (why: string, retryable: boolean, toastText = `Could not send: ${why}`) => {
     if (opts.onFailed) opts.onFailed(why, retryable);
@@ -101,7 +105,15 @@ export async function sendFromInbox(opts: {
   if (!team) return fail("no team to send it in", false, "Open a team to send from the inbox.");
   let result;
   try {
-    result = await sendAsHuman(team, to, text, inReplyTo?.id ?? null, media, opts.clientId ?? null);
+    result = await sendAsHuman(
+      team,
+      to,
+      text,
+      inReplyTo?.id ?? null,
+      media,
+      opts.clientId ?? null,
+      imageToken,
+    );
   } catch (failure) {
     return fail(failure instanceof Error ? failure.message : String(failure), true);
   }
