@@ -2,10 +2,12 @@
 /**
  * Which file tiles are editing, by tile key, with the tiles flag on. The tab's Edit turns a
  * tile's edit mode on; its Done asks the tile's editor to leave (`askTileEditDone`), and the
- * editor turns it off once its text is saved or discarded. Editing pins a preview tab. Window-local
+ * editor turns it off once its text is saved or discarded. Editing pins a preview tab; a closing window refuses it. Window-local
  * state: it is not in the group file and is not a kit op.
  */
 import { useSyncExternalStore } from "react";
+
+import { isWindowClosing } from "@/shared/windows/closing";
 
 import { pinTilePreview } from "./tile-preview";
 
@@ -24,6 +26,8 @@ const subscribe = (onChange: () => void) => {
 
 /** Turns the file tile `key`'s edit mode on or off; on pins it when it is a preview. */
 export function setTileFileEditing(key: string, on: boolean): void {
+  // A window that answered its close round clean takes no new edit until the round is cancelled.
+  if (on && isWindowClosing()) return;
   if (on) pinTilePreview(key);
   if (editing.has(key) === on) return;
   if (on) editing.add(key);

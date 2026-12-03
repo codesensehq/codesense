@@ -92,6 +92,10 @@ Close a second window and what it held goes back to the main window. The same ha
 
 Terminal output goes to the window that shows the terminal. A terminal that needs you still raises its dot and the badge in the main window, wherever it's showing.
 
+A window with an unsaved edit stays open when you close it: finish the edit (Done) or discard it, then close again.
+
+Detaching a context repo moves its windows' tiles back to the main window, except a window with an unsaved edit, which stays until you close it.
+
 ## When a display comes and goes
 
 Unplug a display and each window on it moves to a display that's still there, inside the screen, at the same size where it fits. A maximized window stays maximized. Plug the display in again and each window goes back to where it was on it. The same happens when a display changes resolution or wakes late from sleep.
