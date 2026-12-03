@@ -571,7 +571,7 @@ struct Reading {
 /// `reader` runs, so its getters and the monitor read are never made. Otherwise `reader` runs
 /// with the lock released, then the event is classified and recorded under it
 /// ([`persist::window_moved`]). Returns the class and whether the caller arms the debounce.
-fn classify_event(
+fn classify_window_event(
     registry: &WindowRegistry,
     label: &str,
     reader: impl FnOnce() -> Reading,
@@ -597,8 +597,8 @@ fn classify_event(
 /// The window-event hook's part for `Moved`, `Resized` and `ScaleFactorChanged`, on the main
 /// thread, where the getters are direct calls: a window the registry does not track is skipped
 /// first. Otherwise it reads the window's state and the monitors before taking the registry
-/// lock, then classifies and records under it ([`classify_event`]). The reads stay at the event
-/// because the state and the settle window they are judged against are the event's own: a
+/// lock, then classifies and records under it ([`classify_window_event`]). The reads stay at the
+/// event because the state and the settle window they are judged against are the event's own: a
 /// later [`persist::flush_geometry`] could not take them. Returns how the event was classified.
 pub fn window_geometry_event<R: Runtime>(
     window: &tauri::Window<R>,
@@ -606,7 +606,7 @@ pub fn window_geometry_event<R: Runtime>(
 ) -> Classified {
     let app = tauri::Manager::app_handle(window).clone();
     let registry = tauri::Manager::state::<WindowRegistry>(&app);
-    let (class, arm) = classify_event(&registry, tauri::Window::label(window), || {
+    let (class, arm) = classify_window_event(&registry, tauri::Window::label(window), || {
         let state = WindowState {
             visible: tauri::Window::is_visible(window).unwrap_or(false),
             minimized: tauri::Window::is_minimized(window).unwrap_or(true),
@@ -2729,11 +2729,11 @@ mod untracked {
             reads.set(reads.get() + 1);
             reading()
         };
-        let (class, arm) = classify_event(&reg, "stray", read);
+        let (class, arm) = classify_window_event(&reg, "stray", read);
         assert_eq!(class, Classified::Skip(SkipReason::Untracked));
         assert!(!arm);
         assert_eq!(reads.get(), 0, "an untracked label was read");
-        let (class, _) = classify_event(&reg, "sat-1", read);
+        let (class, _) = classify_window_event(&reg, "sat-1", read);
         assert_eq!(class, Classified::Person { maximized: false });
         assert_eq!(reads.get(), 1);
     }
