@@ -7,6 +7,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
+  CODESENSE_DOCS_README,
   CODESENSE_DOCS_SETUP,
   CODESENSE_DOCS_SLUG,
   CODESENSE_DOCS_TEAM,
@@ -96,6 +97,21 @@ export function openCodesenseSetup(options: { resume?: boolean; landing?: boolea
   if (result !== "opened" && !options.landing) {
     toast.info(
       result === "no-docs" ? "CodeSense docs aren't connected yet" : "Couldn't open the setup page",
+    );
+  }
+  return result === "opened";
+}
+
+/**
+ * Help ▸ CodeSense Documentation, the identity menu's App row and the `help.docs` action: the
+ * docs README as a tab of the docs team. The window switches to the docs repo to show it. Says
+ * why in a toast when it can't open.
+ */
+export function openCodesenseDocs(): boolean {
+  const result = openDocsPage((root) => join(root, CODESENSE_DOCS_README), {});
+  if (result !== "opened") {
+    toast.info(
+      result === "no-docs" ? "CodeSense docs aren't installed" : "Couldn't open the CodeSense docs",
     );
   }
   return result === "opened";

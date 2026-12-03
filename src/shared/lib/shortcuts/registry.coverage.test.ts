@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { readFileSync } from "node:fs";
 // @ts-expect-error -- the built-in pane table is a plain Node ESM script.
 import { BUILTIN_PANES } from "../../../../scripts/lib/builtin-panes.mjs";
@@ -14,6 +14,13 @@ import {
   SHORTCUT_ACTIONS,
   type ShortcutAction,
 } from "./registry";
+
+// Help → CodeSense Documentation runs the docs opener; its own behaviour is tested beside it.
+const { openCodesenseDocs } = vi.hoisted(() => ({ openCodesenseDocs: vi.fn(() => true) }));
+vi.mock("@/features/org/lib/codesense-docs-landing", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/org/lib/codesense-docs-landing")>()),
+  openCodesenseDocs,
+}));
 
 describe("SHORTCUT_ACTIONS", () => {
   it("keeps Inbox in View → Panels with its persisted id, default chord and a replaceable binding", () => {
@@ -480,10 +487,19 @@ describe("SHORTCUT_ACTIONS", () => {
     }
   });
 
-  it("moves nav.switch-team to CmdOrCtrl+Alt+Shift+T (⌘⇧T is Reopen Closed Tab)", () => {
-    const switchTeam = SHORTCUT_ACTIONS.find((a) => a.id === "nav.switch-team");
-    expect(switchTeam?.defaultKeystroke).toBe("CmdOrCtrl+Alt+Shift+T");
-    expect(findConflict("CmdOrCtrl+Alt+Shift+T", {}, "nav.switch-team")).toBeNull();
+  it("has no team switcher: the context repo is the only switch", () => {
+    expect(SHORTCUT_ACTIONS.some((a) => a.id === "nav.switch-team")).toBe(false);
+  });
+
+  it("opens the CodeSense docs from Help → CodeSense Documentation, with no default key", () => {
+    const docs = SHORTCUT_ACTIONS.find((a) => a.id === "help.docs");
+    expect(docs?.menuPath).toEqual(["Help", "CodeSense Documentation"]);
+    expect(docs?.label).toBe("CodeSense Documentation");
+    expect(docs?.defaultKeystroke).toBe("");
+    expect(docs?.palette).toBe("Help");
+    openCodesenseDocs.mockClear();
+    docs?.run();
+    expect(openCodesenseDocs).toHaveBeenCalledTimes(1);
   });
 
   it("has ONE what-needs-you chord: the ⌘⌥J variant is retired", () => {
@@ -586,8 +602,8 @@ describe("SHORTCUT_ACTIONS", () => {
     }
   });
 
-  it("menu paths use only the three expected submenus (File, View, Go)", () => {
-    const allowed = new Set(["File", "View", "Go"]);
+  it("menu paths use only the expected submenus (File, View, Go, Help)", () => {
+    const allowed = new Set(["File", "View", "Go", "Help"]);
     for (const action of SHORTCUT_ACTIONS) {
       if (!action.menuPath) continue;
       expect(allowed.has(action.menuPath[0]), action.id).toBe(true);
@@ -757,13 +773,11 @@ describe("NAV_MENU_ITEMS", () => {
   });
 
   it("has unique ids that never collide with the hardcoded Go switchers", () => {
-    // The pushed nav group and the hardcoded nav.switch-org/team share the Go
+    // The pushed nav group and the hardcoded nav.switch-org share the Go
     // submenu; a duplicate id would make menu:action dispatch ambiguous.
     const ids = NAV_MENU_ITEMS.map((item) => item.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const hardcoded of ["nav.switch-org", "nav.switch-team"]) {
-      expect(ids).not.toContain(hardcoded);
-    }
+    expect(ids).not.toContain("nav.switch-org");
   });
 });
 

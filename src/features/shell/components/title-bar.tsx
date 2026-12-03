@@ -32,8 +32,8 @@ export const TRAFFIC_LIGHT_WIDTH = 78;
  *     Guard: on Windows and Linux the OS draws the title bar and its minimise, maximise and close
  *     controls, and this row sits below it. Don't draw window controls here. Custom controls
  *     come only with `decorations: false` for those platforms and a design for them, together.
- *   - SW-OC-28: the identity menu (`context repo / team ▾`) — the one place to
- *     switch context repo or team and to reach Private, agent
+ *   - SW-OC-28: the identity menu (`context repo ▾`, the repo's name alone) — the one place to
+ *     switch context repo and to reach Private, agent
  *     definitions, routines, Machines and Settings (agent accounts have no menu row yet,
  *     SV-ENG-78).
  *   - Middle (flex-1): the viewer's doc tabs (`<ViewerTabs />`) in

@@ -183,9 +183,8 @@ describe("isDispatchable", () => {
       }
     });
 
-    it("blocks the switchers, which change the team the tray and workspaces belong to", () => {
+    it("blocks the switcher, which changes the team the tray and workspaces belong to", () => {
       expect(isDispatchable(registered("nav.switch-org"), inPopup())).toBe(false);
-      expect(isDispatchable(registered("nav.switch-team"), inPopup())).toBe(false);
       expect(isDispatchable(action("global"), inPopup())).toBe(false);
     });
   });

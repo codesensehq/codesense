@@ -24,7 +24,8 @@ import {
   contextHeaderLabel,
   contextSummary,
   repoRequestLabel,
-  TEAM_EVERYTHING_LABEL,
+  EVERYTHING_LABEL,
+  FOR_AGENT_LABEL,
 } from "../lib/agent-context-model";
 import { hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
 
@@ -163,25 +164,13 @@ function GroupLabel({ id, children }: { id: string; children: ReactNode }) {
   );
 }
 
-/** "Team (everything)", whose parenthetical yields first in a narrow container. */
-function TeamEverythingLabel() {
-  const cut = TEAM_EVERYTHING_LABEL.indexOf(" ");
-  if (cut < 0) return <span className="truncate">{TEAM_EVERYTHING_LABEL}</span>;
-  return (
-    <span className="truncate">
-      {TEAM_EVERYTHING_LABEL.slice(0, cut)}
-      <span className="hidden @[18rem]:inline">{TEAM_EVERYTHING_LABEL.slice(cut)}</span>
-    </span>
-  );
-}
-
 /**
- * SW-XS-15 — the left-nav context pivot: **Team (everything)** (the raw context repo), or
- * **Context for ‹Agent›** with an optional **· in ‹Repo›**. The header under it summarizes
+ * SW-XS-15 — the left-nav context pivot: **For agent** when off (the raw context repo, its
+ * option **Everything**), or **For agent: ‹Agent›** with an optional **· in ‹Repo›**. The header under it summarizes
  * the agent's want set (`1,214 files · 18.2 MB`), the overlay below it shows which nav items
  * are in that set.
  *
- * Two listboxes in one popover: whose context (Team first, then the team's agents, the
+ * Two listboxes in one popover: whose context (Everything first, then the team's agents, the
  * selected one first) and, with an agent picked, which repo. Each has type-ahead.
  *
  * The root is `display: contents`: the trigger and the summary line lay out in the parent's
@@ -225,7 +214,7 @@ export function AgentContextPivot({
     [pivot],
   );
 
-  const label = agent ? contextHeaderLabel(agent.name, repo?.repo) : TEAM_EVERYTHING_LABEL;
+  const label = agent ? contextHeaderLabel(agent.name, repo?.repo) : FOR_AGENT_LABEL;
   const warnings = view?.warnings.filter((w) => w.code !== "skipped") ?? [];
 
   return (
@@ -265,9 +254,9 @@ export function AgentContextPivot({
                 aria-hidden="true"
               />
             )}
-            {/* In a narrow container the qualifiers go first ("Context for", "(everything)",
-                "· in repo"), so the agent's name or "Team" stays readable; the full label
-                stays in the tooltip and the accessible name. */}
+            {/* In a narrow container the qualifiers go first ("For agent:", "· in repo"), so
+                the agent's name stays readable; the full label stays in the tooltip and the
+                accessible name. */}
             <span
               className="flex min-w-0 items-baseline whitespace-pre"
               data-testid="agent-context-label"
@@ -275,7 +264,7 @@ export function AgentContextPivot({
               {agent ? (
                 <>
                   <span className="hidden text-muted-foreground group-hover:text-current group-aria-expanded:text-current @[18rem]:inline">
-                    Context for{" "}
+                    {FOR_AGENT_LABEL}:{" "}
                   </span>
                   <span className="min-w-0 max-w-full flex-shrink-0 truncate font-medium">
                     {agent.name}
@@ -288,7 +277,7 @@ export function AgentContextPivot({
                   )}
                 </>
               ) : (
-                <TeamEverythingLabel />
+                <span className="truncate">{FOR_AGENT_LABEL}</span>
               )}
             </span>
             <ChevronDown
@@ -308,7 +297,7 @@ export function AgentContextPivot({
               onPick={() => pick(null)}
               register={whose.register}
               index={0}
-              label={TEAM_EVERYTHING_LABEL}
+              label={EVERYTHING_LABEL}
               testId="agent-context-option-team"
               leading={<Users size={13} className="text-muted-foreground" aria-hidden="true" />}
             >
@@ -400,7 +389,7 @@ export function AgentContextPivot({
           data-testid="agent-context-summary"
           aria-busy={loading || (!view && !error)}
         >
-          {/* Read as one sentence: "Context for Barb · in codesense — 1,214 files · 18.2 MB". */}
+          {/* Read as one sentence: "For agent: Barb · in codesense — 1,214 files · 18.2 MB". */}
           <span className="sr-only"> — </span>
           {error ? (
             <>

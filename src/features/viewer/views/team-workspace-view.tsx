@@ -1598,9 +1598,12 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           )}
           {teamUnavailableError && (
             <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-              <p>{teamUnavailableError}</p>
+              <p title={teamUnavailableError}>
+                Team {metadataTeamName ?? teamKey} isn&apos;t available in this repo.
+              </p>
+              {/* Opens the identity menu on its context-repo section. */}
               <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
-                Choose a team
+                Switch context repo
               </button>
             </div>
           )}

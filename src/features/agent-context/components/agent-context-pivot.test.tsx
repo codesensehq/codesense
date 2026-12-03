@@ -68,21 +68,30 @@ beforeEach(() => {
 });
 
 describe("AgentContextPivot (SW-XS-15)", () => {
-  it("AC-1: the header reads 'Context for Basil · in codesense — 1,214 files · 18.2 MB'", () => {
+  it("AC-1: the header reads 'For agent: Basil · in codesense — 1,214 files · 18.2 MB'", () => {
     renderPivot(pivot());
     const header = screen.getByTestId("agent-context-header");
     expect(header.textContent?.replace(/\s+/g, " ").trim()).toBe(
-      "Context for Basil · in codesense — 1,214 files · 18.2 MB",
+      "For agent: Basil · in codesense — 1,214 files · 18.2 MB",
     );
+    const trigger = screen.getByTestId("agent-context-trigger");
+    expect(trigger).toHaveAttribute("aria-label", "For agent: Basil · in codesense");
   });
 
-  it("Team (everything) shows no summary: it implies nothing about delivery", () => {
+  it("off, it reads 'For agent', names no team and shows no summary", () => {
     renderPivot(pivot({ agent: null, repo: null, view: null }));
-    expect(screen.getByTestId("agent-context-label")).toHaveTextContent("Team (everything)");
+    const trigger = screen.getByTestId("agent-context-trigger");
+    expect(screen.getByTestId("agent-context-label").textContent).toBe("For agent");
+    expect(trigger.textContent).not.toMatch(/team/i);
+    expect(trigger.getAttribute("aria-label")).toBe("For agent");
+    expect(trigger.getAttribute("title")).not.toMatch(/team/i);
     expect(screen.queryByTestId("agent-context-summary")).toBeNull();
+    open();
+    expect(screen.getByTestId("agent-context-option-team")).toHaveAccessibleName(/^Everything/);
+    expect(screen.getByTestId("agent-context-option-team")).not.toHaveTextContent(/team/i);
   });
 
-  it("lists Team (everything) first, then the agents with the selected one first, then the repos", () => {
+  it("lists Everything first, then the agents with the selected one first, then the repos", () => {
     renderPivot(pivot());
     open();
     const [whose, where] = screen.getAllByRole("listbox");
@@ -91,7 +100,7 @@ describe("AgentContextPivot (SW-XS-15)", () => {
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual([
-      "Team (everything)All of the context repo, not what an agent gets",
+      "EverythingAll of the context repo, not what an agent gets",
       "Basil",
       "Bruce",
       "Buck",
@@ -148,7 +157,7 @@ describe("AgentContextPivot (SW-XS-15)", () => {
     expect(within(whose).getByRole("option", { name: /^Buck/ })).toHaveFocus();
 
     fireEvent.keyDown(whose, { key: "Home" });
-    expect(within(whose).getByRole("option", { name: /^Team \(everything\)/ })).toHaveFocus();
+    expect(within(whose).getByRole("option", { name: /^Everything/ })).toHaveFocus();
     fireEvent.keyDown(whose, { key: "End" });
     expect(within(whose).getByRole("option", { name: /^Lance/ })).toHaveFocus();
   });

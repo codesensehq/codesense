@@ -143,8 +143,8 @@ describe("left nav agent marks equal every other surface's", () => {
     useViewerStore.setState({ workspaces: {}, aiStatusBySession: {}, progressTickBySession: {} });
   });
 
-  for (const scope of ["Team (everything)", "an agent's context"] as const) {
-    const ctx = scope === "Team (everything)" ? undefined : AGENT_CONTEXT;
+  for (const scope of ["everything", "an agent's context"] as const) {
+    const ctx = scope === "everything" ? undefined : AGENT_CONTEXT;
 
     it(`needs you: one mark on the row, the epic, the pill, the tab, the list and the alert (${scope})`, () => {
       seedStoryWorkspace("paused", "permission");

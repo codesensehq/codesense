@@ -2,6 +2,7 @@
 import { StatusMark } from "@/shared/components/status-mark";
 import { useEffect, useId, useRef, useState } from "react";
 import {
+  BookOpen,
   Bot,
   ChevronsUpDown,
   Compass,
@@ -22,9 +23,7 @@ import { ViewerIdentityFace } from "./viewer-identity-face";
 import { cn } from "@/lib/utils";
 import {
   MENU_ITEM,
-  MENU_ITEM_CURRENT,
   MENU_ROW_ACTION,
-  MenuActiveMark,
   MenuLeadIcon,
   MenuLeadSpacer,
   MenuNeedsCount,
@@ -43,7 +42,7 @@ import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import type { Org, OrgSummary } from "@/shared/types/domain";
 import { visibleTeams, resolveActiveTeam } from "@/shared/lib/user-teams";
-import { isCodesenseDocs, orderContextRepos } from "@/shared/lib/codesense-docs";
+import { CODESENSE_DOCS_DISPLAY_NAME, isCodesenseDocs } from "@/shared/lib/codesense-docs";
 import {
   ContextRepoFlow,
   IDLE_STEP,
@@ -54,7 +53,7 @@ import {
   useMissingContextRepos,
 } from "@/features/org/components/missing-context-repos";
 import { openAgents } from "@/features/agents/agents-virtual-tab";
-import { openCodesenseSetup } from "@/features/org/lib/codesense-docs-landing";
+import { openCodesenseDocs, openCodesenseSetup } from "@/features/org/lib/codesense-docs-landing";
 import { openForeman } from "@/features/foreman/open-foreman";
 import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { openRoutines } from "@/features/routines/routines-virtual-tab";
@@ -67,17 +66,13 @@ import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { openDashboards } from "@/features/dashboard-publishing/dashboards-virtual-tab";
 import { dashboardPublishingEnabled } from "@/features/dashboard-publishing/capability";
 import { openMachines } from "../machines-virtual-tab";
-import { TeamMenuSection } from "./team-menu-section";
+import { ScratchItemsSwitch } from "./team-menu-section";
 import { ContextRepoMark } from "./context-repo-mark";
 
-/** The section a switch shortcut opens the menu at. */
-type MenuSectionId = "context-repo" | "team";
-
-/** Focus where you are in `section` (its checked row), else its first row. A click
- *  (no section) lands on the context repo you're in. */
-function focusMenuSection(root: HTMLElement | null, section: MenuSectionId | null): void {
+/** Focus the context repo you're in (its checked row), else the section's first row. */
+function focusMenuSection(root: HTMLElement | null): void {
   if (!root) return;
-  const scope = root.querySelector(`[data-menu-section="${section ?? "context-repo"}"]`) ?? root;
+  const scope = root.querySelector('[data-menu-section="context-repo"]') ?? root;
   const target =
     scope.querySelector<HTMLElement>('[aria-checked="true"]') ??
     menuItems(scope)[0] ??
@@ -85,21 +80,40 @@ function focusMenuSection(root: HTMLElement | null, section: MenuSectionId | nul
   target?.focus();
 }
 
+/** A context repo's name as the title and the switcher show it: the repo name alone (`widgets`
+ *  for `acme/widgets`), never an owner or a team. The bundled docs keep their own name. */
+function contextRepoName(org: Pick<Org, "slug">): string {
+  if (isCodesenseDocs(org.slug)) return CODESENSE_DOCS_DISPLAY_NAME;
+  return org.slug.split("/").pop() || org.slug;
+}
+
+/** Its tooltip: `owner/repo` for a repo with a remote, the name and " · this Mac" for a local
+ *  one. */
+function contextRepoTitle(org: Pick<Org, "slug" | "remote_url">): string {
+  if (isCodesenseDocs(org.slug)) return CODESENSE_DOCS_DISPLAY_NAME;
+  return org.remote_url ? org.slug : `${contextRepoName(org)} · this Mac`;
+}
+
+/** Rows in the order of the names they show; two owners' same-named repos by their slug. */
+function byRepoName<T extends Pick<Org, "slug">>(orgs: readonly T[]): T[] {
+  return [...orgs].sort(
+    (a, b) => contextRepoName(a).localeCompare(contextRepoName(b)) || a.slug.localeCompare(b.slug),
+  );
+}
+
 /**
- * SW-OC-28 — the identity menu: ONE trigger after the macOS traffic lights naming
- * whose space you're in (`context repo / team ▾`), and one menu holding everything
- * about that space — switch context repo (or connect / create one), switch team,
- * what's yours (Private, agent definitions, routines; agent accounts have no menu row
- * yet, SV-ENG-78), Machines,
- * Settings, and keyboard shortcuts.
+ * SW-OC-28 — the identity menu: ONE trigger after the macOS traffic lights naming the
+ * context repo you're in, and one menu holding everything about that space — switch
+ * context repo (or connect / create one), what's yours (Private, agent definitions,
+ * routines; agent accounts have no menu row yet), Machines, Settings, keyboard
+ * shortcuts and the CodeSense documentation. No team shows: the context repo is the one
+ * switch.
  *
- * A click opens it at the top; `⌘⇧G` / `⌘⌥⇧T` open it focused in their section
- * (the ui-store's two section flags). Arrows roam every row, typing jumps,
- * Esc closes. Switching here changes only what you view — it never gates what fires.
+ * A click, or `⌘⇧G`, opens it focused on the repo you're in. Arrows roam every row, typing
+ * jumps, Esc closes. Switching here changes only what you view — it never gates what fires.
  *
  * The trigger carries an amber dot when something inside needs you (routines whose
- * latest run waits on you, agents waiting on the team's machines). The org segment drops out
- * when the title bar is narrow (`@container/titlebar`), so the team name persists.
+ * latest run waits on you, agents waiting on the team's machines).
  */
 export function IdentityMenu() {
   const orgs = useOrgStore((s) => s.orgs);
@@ -136,8 +150,8 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
   const clickOpen = useUiStore((s) => s.identityMenuOpen);
   const orgOpen = useUiStore((s) => s.orgSwitcherOpen);
   const teamOpen = useUiStore((s) => s.teamSwitcherOpen);
+  // Every way in lands on the repo section; there is no team section to open at.
   const open = clickOpen || orgOpen || teamOpen;
-  const section: MenuSectionId | null = orgOpen ? "context-repo" : teamOpen ? "team" : null;
   const close = () => useUiStore.getState().closeIdentityMenu();
   const setOpen = (next: boolean) =>
     next ? useUiStore.getState().setIdentityMenuOpen(true) : close();
@@ -159,15 +173,13 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const roving = useMenuRoving();
   // Land focus on open (in `onOpenAutoFocus`: the portaled content mounts a render
-  // after `open` flips), and again when a shortcut moves an open menu to a section.
+  // after `open` flips), and again when a shortcut reopens it.
   useEffect(() => {
-    if (open) focusMenuSection(contentRef.current, section);
-  }, [open, section]);
+    if (open) focusMenuSection(contentRef.current);
+  }, [open, orgOpen, teamOpen]);
 
   const activeIsDocs = activeOrg !== null && isCodesenseDocs(activeOrg.slug);
-  const where = activeOrg
-    ? [activeOrg.display_name, activeTeam?.name].filter(Boolean).join(" / ")
-    : "No context repo";
+  const where = activeOrg ? contextRepoTitle(activeOrg) : "No context repo";
   // Routine runs stay out of the total: a run that waits on you has posted an Inbox card.
   const triggerLabel = machinesNeedYou > 0 ? `${where} — ${needsYouText(machinesNeedYou)}` : where;
 
@@ -191,33 +203,11 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
           {activeOrg ? (
             <>
               <ContextRepoMark slug={activeOrg.slug} name={activeOrg.display_name} size={18} />
-              <span className="flex min-w-0 items-center gap-1">
-                <span
-                  data-testid="identity-menu-org"
-                  className={cn(
-                    "min-w-0 truncate",
-                    // Narrow bar: the team alone names the space (the org is in the menu).
-                    activeTeam && "hidden @[75rem]/titlebar:inline",
-                  )}
-                >
-                  {activeOrg.display_name}
-                </span>
-                {activeTeam && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="hidden text-muted-foreground/50 @[75rem]/titlebar:inline"
-                    >
-                      /
-                    </span>
-                    <span
-                      data-testid="identity-menu-team"
-                      className="min-w-0 truncate font-medium text-foreground"
-                    >
-                      {activeTeam.name}
-                    </span>
-                  </>
-                )}
+              <span
+                data-testid="identity-menu-org"
+                className="min-w-0 truncate font-medium text-foreground"
+              >
+                {contextRepoName(activeOrg)}
               </span>
             </>
           ) : (
@@ -259,12 +249,12 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
           align="start"
           side="bottom"
           role="menu"
-          aria-label="Context repo, team, and your things"
+          aria-label="Context repo and your things"
           className="max-h-[min(80vh,44rem)] w-[18.5rem] gap-0 overflow-y-auto p-1.5 pb-0"
           data-testid="identity-menu-content"
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            focusMenuSection(contentRef.current, section);
+            focusMenuSection(contentRef.current);
           }}
           onKeyDown={roving.onKeyDown}
           onPointerMove={roving.onPointerMove}
@@ -284,11 +274,13 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
             onPickerSettled={reopen}
             onDone={close}
           />
-          {/* No separator: the teams hang off the active repo above them. */}
-          {activeOrg && currentUser && activeTeam && (
-            <>
-              <TeamMenuSection org={activeOrg} activeTeamName={activeTeamName} onDone={close} />
-            </>
+          {/* One team-free row: it still sets the active team's choice underneath. */}
+          {activeOrg && currentUser && activeTeam && !activeIsDocs && (
+            <ScratchItemsSwitch
+              orgSlug={activeOrg.slug}
+              team={activeTeam.name}
+              label="Use my private items"
+            />
           )}
           <MenuSeparator />
           <YouSection routineRunsWaiting={routineRunsWaiting} onDone={close} />
@@ -300,11 +292,11 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
 }
 
 /**
- * Context repo: every connected one (the bundled CodeSense docs pinned first,
- * read-only; the rest alphabetical), the disabled ones (one click back), any whose
- * folder went missing, and always Connect a context repo… / Create a new context
- * repo… (SW-OC-16). The active one is marked in place, never hoisted: reordering on
- * pick makes the row you just clicked jump away.
+ * Context repo: every connected one of yours (alphabetical; the bundled CodeSense docs are
+ * not listed, Help opens them), the disabled ones (one click back), any whose folder went
+ * missing, and always Connect a context repo… / Create a new context repo… (SW-OC-16). Each
+ * row shows the repo name, with `owner/repo` in its tooltip. The active one is marked in
+ * place, never hoisted: reordering on pick makes the row you just clicked jump away.
  */
 function ContextRepoSection({
   orgs,
@@ -327,9 +319,10 @@ function ContextRepoSection({
   const disabledHeadingId = useId();
 
   const disabled = new Set(disabledOrgSlugs);
-  const enabled = activeOrg ? orderContextRepos(orgs.filter((o) => !disabled.has(o.slug))) : [];
-  const disabledOrgs = activeOrg ? orderContextRepos(orgs.filter((o) => disabled.has(o.slug))) : [];
-  // The ≥1 invariant: only offer "disable" while more than one stays enabled.
+  const own = orgs.filter((o) => !isCodesenseDocs(o.slug));
+  const enabled = activeOrg ? byRepoName(own.filter((o) => !disabled.has(o.slug))) : [];
+  const disabledOrgs = activeOrg ? byRepoName(own.filter((o) => disabled.has(o.slug))) : [];
+  // The ≥1 invariant: only offer "disable" while another repo of yours stays enabled.
   const canDisable = enabled.length > 1;
 
   const activate = (slug: string) => {
@@ -345,42 +338,41 @@ function ContextRepoSection({
     >
       {enabled.map((org) => {
         const isActive = org.slug === activeOrg?.slug;
-        const isDocs = isCodesenseDocs(org.slug);
-        const disableable = canDisable && !isDocs;
         return (
           <div key={org.slug} className="group relative flex items-center">
+            {/* The repo this window shows: a mark, not a selection, so no fill. */}
+            {isActive && (
+              <span
+                aria-hidden="true"
+                data-testid="org-switcher-current-dot"
+                className="pointer-events-none absolute left-0.5 size-1.5 rounded-full bg-ring"
+              />
+            )}
             <button
               type="button"
               role="menuitemradio"
               aria-checked={isActive}
               data-testid={`org-switcher-row-${org.slug}`}
+              title={contextRepoTitle(org)}
               onClick={() => activate(org.slug)}
-              className={cn(MENU_ITEM, isActive && MENU_ITEM_CURRENT, disableable && "pr-8")}
+              className={cn(MENU_ITEM, canDisable && "pr-8")}
             >
               <ContextRepoMark slug={org.slug} name={org.display_name} size={20} />
-              <span className="truncate">{org.display_name}</span>
-              {isDocs && (
-                <span className="ml-auto shrink-0 rounded border border-border/70 px-1 py-px text-[10.5px] font-normal leading-tight text-muted-foreground">
-                  Read-only
+              <span className="truncate">{contextRepoName(org)}</span>
+              {isActive && (
+                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+                  this window
                 </span>
               )}
-              <MenuActiveMark
-                active={isActive}
-                className={cn(
-                  isDocs && "ml-1.5",
-                  disableable &&
-                    "absolute right-2.5 group-hover:invisible group-has-[[role=menuitem]:focus-visible]:invisible",
-                )}
-              />
             </button>
-            {/* Disable (soft-remove): never the pinned docs, and only while more than one
-                stays enabled. Its own item, shown on hover or keyboard focus. */}
-            {disableable && (
+            {/* Disable (soft-remove): only while another repo stays enabled. Its own item,
+                shown on hover or keyboard focus. */}
+            {canDisable && (
               <button
                 type="button"
                 role="menuitem"
                 data-testid={`org-switcher-disable-${org.slug}`}
-                aria-label={`Disable ${org.display_name}`}
+                aria-label={`Disable ${contextRepoName(org)}`}
                 title="Disable"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -410,12 +402,13 @@ function ContextRepoSection({
               type="button"
               role="menuitem"
               data-testid={`org-switcher-enable-${org.slug}`}
-              aria-label={`Enable ${org.display_name}`}
+              aria-label={`Enable ${contextRepoName(org)}`}
+              title={contextRepoTitle(org)}
               onClick={() => setOrgDisabled(org.slug, false)}
               className={cn(MENU_ITEM, "text-muted-foreground")}
             >
               <MenuLeadSpacer />
-              <span className="min-w-0 flex-1 truncate">{org.display_name}</span>
+              <span className="min-w-0 flex-1 truncate">{contextRepoName(org)}</span>
               <span className="flex shrink-0 items-center gap-1 text-xs">
                 <RotateCcw size={12} aria-hidden="true" />
                 Enable
@@ -609,6 +602,18 @@ function AppSection({ machinesNeedYou, onDone }: { machinesNeedYou: number; onDo
           <Keyboard size={15} strokeWidth={1.75} />
         </MenuLeadIcon>
         <span>Keyboard shortcuts</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="identity-menu-docs"
+        onClick={go(openCodesenseDocs)}
+        className={MENU_ITEM}
+      >
+        <MenuLeadIcon>
+          <BookOpen size={15} strokeWidth={1.75} />
+        </MenuLeadIcon>
+        <span>CodeSense documentation</span>
       </button>
     </div>
   );
