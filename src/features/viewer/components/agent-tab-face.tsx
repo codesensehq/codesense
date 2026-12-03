@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * An agent's tab in a tile's bar: its face from its own team with its status mark on the face's
- * corner, an accent dot while it has arrived in the background, and a needs-tone dot before its
- * label while it waits on the person. Its model, folder and what it is doing now follow its name in
- * the tab's tooltip (`tile-tab-live.ts`); nothing about them is drawn in the bar.
+ * corner and an accent dot while it has arrived in the background. While it waits on the person,
+ * its face carries `data-tile-tab-needs` and its status mark is what shows it: no line or dot is
+ * added. Its model, folder and what it is doing now follow its name in the tab's tooltip
+ * (`tile-tab-live.ts`); nothing about them is drawn in the bar.
  *
  * Every read is this agent's own (its session's face, mark and progress) but whether it waits on
  * the person, which it reads from the one needs-you set, so another agent's change redraws
@@ -72,16 +73,6 @@ export function useAgentTabDetail(
   );
 }
 
-/** A tab that waits on the person: a 6 px dot in the needs tone before its label, never a line
- *  along the tab's edge, which its rounded corners would clip. */
-export const needsDot = (
-  <span
-    data-tile-tab-needs=""
-    aria-hidden
-    className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[var(--cs-status-needs)]"
-  />
-);
-
 export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   const sessionId = useInboxSessionsStore(
     (s) => runningSessionOfAgentKey(tileKey, s.sessions) ?? "",
@@ -97,7 +88,7 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   ) : null;
   return (
     <>
-      <span className="relative flex items-center">
+      <span className="relative flex items-center" data-tile-tab-needs={needs ? "" : undefined}>
         {face ? (
           <TabFace face={face.face} tag={face.tag} active={shown} status={mark} />
         ) : (
@@ -113,7 +104,6 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
           />
         )}
       </span>
-      {needs && needsDot}
     </>
   );
 }

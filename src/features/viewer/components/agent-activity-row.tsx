@@ -47,7 +47,7 @@ function useAgentActivity(sessionId: string, cardShown: boolean) {
   const scope = useMemo(() => ({ sessionIds: [sessionId] }), [sessionId]);
   const { mark, label } = useScopeMark(scope);
   // Why it waits on the person, from the host's needs-you set every needs-you surface reads,
-  // and from nothing else, so the row and the tab's needs dot always agree.
+  // and from nothing else, so the row and the tab's needs marker always agree.
   const needs = useOpenItemOf(sessionId);
   // A timer's wake reads in the progress slot, as the strip caption's does.
   const machineId = useSessionTab(sessionId)?.origin?.machineId;

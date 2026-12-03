@@ -5,14 +5,14 @@
  * terminal glyph), each with its status mark. After its name, as on the strip's tab: the mail-off
  * glyph for a CLI typed by hand with no inbox waiter, the machine a remote tab runs on, and while
  * its agent has timers the alarm glyph, which opens the Timers popover. A tab whose agent waits on
- * you wears the needs-tone dot before its label and stays ahead in a narrow bar; one waiting, crashed or
- * offline and folded into +N gives +N its mark, as an agent tile's tab does. A tab's tooltip adds
- * its live folder and git branch, and an agent's its model and what it is doing now. A press on a
- * tab shows that terminal, ✕ and
- * middle-click close it with the CLI area's close verb (Hide when running, End when idle), + New
- * tab opens a new terminal in the workspace, and a double-click or F2 renames it. ⋯ and a
- * right-click on a terminal's tab show its menu (`WorkspaceTabMenu`); a joined tab's is its own.
- * Every action is the CLI area's own, for this tile's workspace (`useTileTabActions`).
+ * you carries `data-tile-tab-needs`, with no line or dot added, and stays ahead in a narrow bar;
+ * one waiting, crashed or offline and folded into +N gives +N its mark, as an agent tile's tab
+ * does. A tab's tooltip adds its live folder and git branch, and an agent's its model and what it
+ * is doing now. A press on a tab shows that terminal, ✕ and middle-click close it with the CLI
+ * area's close verb (Hide when running, End when idle), + New tab opens a new terminal in the
+ * workspace, and a double-click or F2 renames it. ⋯ and a right-click on a terminal's tab show
+ * its menu (`WorkspaceTabMenu`); a joined tab's is its own. Every action is the CLI area's own,
+ * for this tile's workspace (`useTileTabActions`).
  *
  * A tab or a tile dragged onto the bar joins the workspace tile as a tab of its cell, drawn after
  * the terminals' tabs; the bar shows where it would go while it hovers. A joined tab shows its own
@@ -54,7 +54,7 @@ import {
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { useCliInputNeeded } from "./agent-activity-row";
-import { needsDot, useAgentTabDetail } from "./agent-tab-face";
+import { useAgentTabDetail } from "./agent-tab-face";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { TabFace } from "./agent-tab-label";
 import { useWaitingTabMark } from "./agent-tab-waiting";
@@ -91,7 +91,11 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
   );
   return (
     // Marks the tab, for a popover its menu opens to hang from.
-    <span data-workspace-tab={tab.id} className="contents">
+    <span
+      data-workspace-tab={tab.id}
+      data-tile-tab-needs={needs ? "" : undefined}
+      className="contents"
+    >
       {face ? (
         <TabFace face={face.face} tag={face.tag} active={active} status={status} />
       ) : (
@@ -100,7 +104,6 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
           {status}
         </span>
       )}
-      {needs && needsDot}
     </span>
   );
 }
