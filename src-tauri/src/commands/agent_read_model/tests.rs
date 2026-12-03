@@ -3256,6 +3256,7 @@ async fn a_role_chat_with_no_recorded_session_is_the_asked_sessions_own_mail() {
 
 fn texts_of(messages: &[ConversationMessage]) -> Vec<&str> {
     messages.iter().map(|m| m.text.as_str()).collect()
+}
 
 /// Team `default` with more mail of each class than its window: old mail the filtered reads
 /// aim at, then a window and a bit more of each class, then a recent reply to old mail. The
