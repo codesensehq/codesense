@@ -42,4 +42,6 @@ export interface EmojiPicker {
   refresh(): void;
   destroy(): void;
 }
+/** The columns of 36px cells that fit `width`: at least 1, at most `max` (16 by default). `chrome` is the picker's padding and gutter (40 by default; 0 for a width measured inside them). */
+export function emojiColumns(width: number, options?: { max?: number; chrome?: number }): number;
 export function mountEmojiPicker(el: Element, options: EmojiPickerOptions): EmojiPicker;
