@@ -599,6 +599,11 @@ fn an_unadmitted_path_reads_no_head() {
         let (refused, reads) = counting(|| access.row_for_path(&own.join("link.md")));
         assert_eq!(refused.unwrap_err(), NOT_FOUND, "a link out of the root");
         assert_eq!(reads, 0);
+        let (listed, reads) = counting(|| access.lite_rows(None).unwrap());
+        assert_eq!(reads, 4, "the folder's own docs, not the link's target");
+        assert!(listed
+            .iter()
+            .all(|row| row["relativePath"] != "link.md" && row["path"] != json!(secret)));
     }
     // Nothing was kept for it: a direct row reads its head.
     assert_eq!(counting(|| row(&secret).unwrap()).1, 1);
@@ -842,5 +847,266 @@ fn an_old_file_is_stored_and_served_warm() {
         counting(|| row_with(&cache, &story).unwrap()).1,
         0,
         "the second listing reads nothing"
+    );
+}
+
+// ----- listing admission ---------------------------------------------------
+
+/// A root with one entry of each kind a listing meets: a story, a plain file, a dot file, a
+/// folder holding a story, and a link to that story. Returns it canonical, as rows spell it.
+#[cfg(unix)]
+fn listing_tree() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    std::fs::create_dir(own.join("sub")).unwrap();
+    for (name, text) in [
+        ("story.md", STORY),
+        ("data.txt", "plain text\n"),
+        (".notes.md", NOTES),
+        ("sub/inner.md", STORY),
+    ] {
+        std::fs::write(own.join(name), text).unwrap();
+        set_mtime(&own.join(name), DOC_MTIME_MS);
+    }
+    std::os::unix::fs::symlink(own.join("sub/inner.md"), own.join("linked.md")).unwrap();
+    (tmp, own)
+}
+
+/// Every entry `read_dir` finds in `dir` under `access.own`, hidden ones aside: the listing
+/// holds `row_for_path`'s row for it when that admits it, and no row for it when it refuses.
+/// A row may be missing where another child's row has its name (a link and its target).
+fn assert_listing_matches_row_for_path(access: &ContentAccess, dir: &str) {
+    let listed = access.lite_rows(Some(dir)).unwrap();
+    let by_relative = |relative: &Path| {
+        listed
+            .iter()
+            .find(|row| row["relativePath"] == json!(relative))
+    };
+    let folder = access.own.join(dir);
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let name = entry.unwrap().file_name();
+        if codesense_fs_core::filters::is_hidden_from_listing(&name.to_string_lossy()) {
+            continue;
+        }
+        let child = folder.join(&name);
+        let relative = access.logical_path(&child).unwrap();
+        match (access.row_for_path(&child), by_relative(&relative)) {
+            (Ok(expected), Some(row)) => assert_eq!(row, &expected, "{relative:?}"),
+            (Ok(expected), None) => assert!(
+                listed.iter().any(|row| row["name"] == expected["name"]),
+                "{relative:?} is admitted but not listed"
+            ),
+            (Err(_), None) => {}
+            (Err(_), Some(row)) => panic!("{relative:?} is refused but listed: {row}"),
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_listing_pins_its_rows_for_each_entry_kind() {
+    let (_tmp, own) = listing_tree();
+    let path = |relative: &str| own.join(relative).to_string_lossy().into_owned();
+    let story = |relative: &str, listed_as: &str, name: &str| {
+        json!({"id":path(relative),"path":path(relative),"name":name,"kind":"story","size":53,
+            "mtime":DOC_MTIME_MS,"storyId":"S-1","title":"Root story","status":"todo",
+            "root":own,"relativePath":listed_as})
+    };
+    let golden = [
+        json!({"id":path(".notes.md"),"path":path(".notes.md"),"name":".notes.md","kind":"file",
+            "size":8,"mtime":DOC_MTIME_MS,"storyId":null,"title":"Notes","status":null,
+            "root":own,"relativePath":".notes.md"}),
+        json!({"id":path("data.txt"),"path":path("data.txt"),"name":"data.txt","kind":"file",
+            "size":11,"mtime":DOC_MTIME_MS,"root":own,"relativePath":"data.txt"}),
+        // The link lists as its target, under the link's own relative path.
+        story("sub/inner.md", "linked.md", "inner.md"),
+        story("story.md", "story.md", "story.md"),
+        json!({"id":path("sub"),"path":path("sub"),"name":"sub","kind":"dir","size":null,
+            "mtime":null,"root":own,"relativePath":"sub","storyCount":1}),
+    ];
+    let access = tests::human(own.clone());
+    for pass in ["cold", "warm"] {
+        assert_eq!(access.untinted_rows(None).unwrap(), golden, "{pass}");
+    }
+    assert_listing_matches_row_for_path(&access, "");
+    assert_listing_matches_row_for_path(&access, "sub");
+}
+
+#[cfg(unix)]
+#[test]
+fn links_list_as_their_target_inside_the_root_and_not_at_all_outside_it() {
+    let outside = tempfile::tempdir().unwrap();
+    let outside = outside.path().canonicalize().unwrap();
+    std::fs::write(outside.join("secret.md"), STORY).unwrap();
+    let (_tmp, own) = listing_tree();
+    let link = |target: &Path, name: &str| std::os::unix::fs::symlink(target, own.join(name));
+    link(&outside.join("secret.md"), "escape.md").unwrap();
+    link(&outside, "escape-dir").unwrap();
+    link(&own.join("missing.md"), "dangling.md").unwrap();
+    link(&own.join("sub"), "sub-link").unwrap();
+    let access = tests::human(own.clone());
+
+    let listed = access.lite_rows(None).unwrap();
+    for refused in ["escape.md", "escape-dir", "dangling.md"] {
+        assert_eq!(
+            access.row_for_path(&own.join(refused)).unwrap_err(),
+            NOT_FOUND,
+            "{refused}"
+        );
+        assert!(
+            listed.iter().all(|row| row["relativePath"] != refused),
+            "{refused} is listed"
+        );
+    }
+    assert!(listed
+        .iter()
+        .all(|row| Path::new(row["path"].as_str().unwrap()).starts_with(&own)));
+    let linked = listed.iter().find(|row| row["relativePath"] == "linked.md");
+    assert_eq!(linked.unwrap()["path"], json!(own.join("sub/inner.md")));
+    assert_listing_matches_row_for_path(&access, "");
+
+    // A folder link out of the root lists nothing; one inside it lists its target's entries.
+    assert_eq!(access.lite_rows(Some("escape-dir")).unwrap_err(), NOT_FOUND);
+    let through = access.lite_rows(Some("sub-link")).unwrap();
+    assert_eq!(through.len(), 1);
+    assert_eq!(through[0]["path"], json!(own.join("sub/inner.md")));
+    assert_eq!(through[0]["relativePath"], "sub/inner.md");
+}
+
+#[test]
+fn hidden_names_in_any_case_never_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    for name in [
+        ".env",
+        ".ENV.local",
+        "ID_RSA",
+        "key.PEM",
+        ".DS_Store",
+        "notes.md",
+    ] {
+        std::fs::write(own.join(name), NOTES).unwrap();
+    }
+    for dir in [".GIT", ".svn"] {
+        std::fs::create_dir(own.join(dir)).unwrap();
+        std::fs::write(own.join(dir).join("notes.md"), NOTES).unwrap();
+    }
+    let access = tests::human(own);
+    let names: Vec<Value> = access
+        .untinted_rows(None)
+        .unwrap()
+        .into_iter()
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(names, [json!("notes.md")]);
+    for dir in [".GIT", ".svn"] {
+        assert!(access.lite_rows(Some(dir)).is_err(), "{dir}");
+    }
+}
+
+#[test]
+fn a_folder_outside_the_root_or_through_dot_dot_is_refused() {
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.md"), STORY).unwrap();
+    let (_tmp, own) = doc_folder();
+    let access = tests::human(own);
+    for dir in [
+        outside.path().to_str().unwrap(),
+        "..",
+        "../..",
+        "folder/../..",
+        "folder/../../secret.md",
+    ] {
+        assert_eq!(access.lite_rows(Some(dir)).unwrap_err(), NOT_FOUND, "{dir}");
+        assert_eq!(
+            access.untinted_rows(Some(dir)).unwrap_err(),
+            NOT_FOUND,
+            "{dir}"
+        );
+    }
+}
+
+#[test]
+fn a_team_caller_with_a_view_lists_only_what_its_sharing_admits() {
+    use crate::context_repo::caller_scope::CallerScope;
+    use crate::context_repo::inheritance::team_view;
+    let (_tmp, root) = crate::context_repo::inheritance::test_fixture();
+    std::fs::remove_file(root.join("child/content/shared.md")).unwrap();
+    let view = team_view(&root, "acme/ctx", "child");
+    let access = ContentAccess::new(
+        view.own_content().own_path().unwrap().into(),
+        Some(view.clone()),
+        CallerScope::Team(view),
+    );
+    let rows = access.list_rows(None).unwrap();
+    let shared = rows.iter().find(|r| r["name"] == "shared.md").unwrap();
+    assert_eq!(shared["inheritedFrom"], "parent");
+    assert!(rows.iter().all(|r| !r["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("parent/content/secret.md")));
+    assert_eq!(
+        access
+            .admits_path(&root.join("parent/content/secret.md"))
+            .unwrap_err(),
+        NOT_FOUND
+    );
+}
+
+/// A scratch folder no team owns, holding a note and two folders that are org roots of their
+/// own: one with an `org.yml` and one with only a `teams.yml`.
+fn scratch_with_org_roots() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    std::fs::write(own.join("plain.md"), NOTES).unwrap();
+    for (dir, file, text) in [
+        (
+            "org-root",
+            "org.yml",
+            "slug: other/org\ndisplay_name: Other\ncreated_at: \"2026-01-01T00:00:00Z\"\n",
+        ),
+        ("teams-root", "teams.yml", "teams:\n  - name: crew\n"),
+    ] {
+        std::fs::create_dir(own.join(dir)).unwrap();
+        std::fs::write(own.join(dir).join(file), text).unwrap();
+        std::fs::write(own.join(dir).join("inside.md"), NOTES).unwrap();
+    }
+    (tmp, own)
+}
+
+#[test]
+fn team_and_unknown_callers_without_a_view_keep_the_per_row_gate() {
+    use crate::context_repo::caller_scope::CallerScope;
+    let (_fixture, root) = crate::context_repo::inheritance::test_fixture();
+    let view = crate::context_repo::inheritance::team_view(&root, "acme/ctx", "child");
+    let (_tmp, own) = scratch_with_org_roots();
+    for caller in [CallerScope::Team(view), CallerScope::Unknown] {
+        let access = ContentAccess::new(own.clone(), None, caller.clone());
+        let names: Vec<Value> = access
+            .lite_rows(None)
+            .unwrap()
+            .into_iter()
+            .map(|row| row["name"].clone())
+            .collect();
+        assert_eq!(names, [json!("plain.md")], "{caller:?}");
+        for dir in ["org-root", "teams-root"] {
+            assert_eq!(
+                access.row_for_path(&own.join(dir)).unwrap_err(),
+                NOT_FOUND,
+                "{caller:?}: {dir}"
+            );
+        }
+        assert_listing_matches_row_for_path(&access, "");
+    }
+    // A person sees every folder.
+    let names: Vec<Value> = tests::human(own)
+        .lite_rows(None)
+        .unwrap()
+        .into_iter()
+        .map(|row| row["name"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        [json!("org-root"), json!("plain.md"), json!("teams-root")]
     );
 }

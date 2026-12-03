@@ -50,6 +50,11 @@
     "what": "reads the focused window's arrangement for get_viewer_state"
   },
   {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "canvas_ref",
+    "what": "maps a canvas apply_canvas wrote to the doc tile it lands as"
+  },
+  {
     "file": "src-tauri/src/mcp/permission_answer.rs",
     "fn": "read_ask",
     "what": "reads another agent's held permission ask for permission_ask_read"

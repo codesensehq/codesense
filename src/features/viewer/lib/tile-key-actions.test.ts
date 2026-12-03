@@ -109,6 +109,7 @@ import {
   reopenLastClosed,
   resetTileKeysForTests,
   resizeTileSplit,
+  setUntitledOpener,
   shiftFocusedTab,
   stepFocusedTab,
   takeTileTabBack,
@@ -269,6 +270,42 @@ describe("with the flag off, or no tile on screen", () => {
     expect(focusTileToward("right")).toBe(false);
     expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
     expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: SPEC });
+  });
+
+  it("with no workspace open, a person's open joins a new Untitled and an agent's opens none", () => {
+    useViewerStore.setState({
+      workspaces: {},
+      activeWorkspace: {},
+      foregroundLayout: {},
+      foregroundLayoutByRail: {},
+    });
+    useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+    useTileCellTabs.setState({ byTeam: {} });
+    useTileFocus.setState({ byTeam: {} });
+    const UNTITLED = "ws:untitled-1";
+    const opener = vi.fn((teamKey: string) =>
+      s().openWorkspace({
+        teamKey,
+        workspaceId: UNTITLED,
+        kind: "named",
+        cwd: "/acme",
+        focus: true,
+        spawn: false,
+      }),
+    );
+    setUntitledOpener(opener);
+    try {
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false })).toBe("off");
+      expect(opener).not.toHaveBeenCalled();
+      expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+      expect(opener).toHaveBeenCalledWith(TEAM);
+      expect(tabsOf(cells(), UNTITLED)).toEqual({ keys: [UNTITLED, SPEC], active: SPEC });
+      expect(openKeyInTiles(TEAM, NOTES)).toBe(true);
+      expect(opener).toHaveBeenCalledTimes(1);
+      expect(tabsOf(cells(), UNTITLED).keys).toEqual([UNTITLED, SPEC, NOTES]);
+    } finally {
+      setUntitledOpener(null);
+    }
   });
 
   it("a workspace's own tabs are not tile tabs", () => {
