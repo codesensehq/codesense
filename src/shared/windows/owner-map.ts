@@ -14,6 +14,7 @@ import {
   itemKeyForTile,
   parseCanonicalItemKey,
   TAB_ITEM_KIND,
+  TILE_ITEM_KIND,
   type ItemKey,
 } from "./item-key";
 import { createSliceHolder, type SliceHolder } from "./registry-client";
@@ -26,12 +27,16 @@ const EMPTY_TABS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
 let owners: ReadonlyMap<string, string> = new Map();
 let tabs: ReadonlyMap<string, ReadonlySet<string>> = EMPTY_TABS;
+let tiles: ReadonlyMap<string, ReadonlySet<string>> = EMPTY_TABS;
+let version = 0;
+let read = false;
 const listeners = new Set<() => void>();
 
 /** Replaces the map with `next` (canonical key → satellite label) and tells listeners. */
 export function applyOwnerMap(next: Record<string, string>): void {
   const nextOwners = new Map<string, string>();
   const nextTabs = new Map<string, Set<string>>();
+  const nextTiles = new Map<string, Set<string>>();
   for (const [canonical, label] of Object.entries(next)) {
     const key = parseCanonicalItemKey(canonical);
     if (!key) {
@@ -39,6 +44,11 @@ export function applyOwnerMap(next: Record<string, string>): void {
       continue;
     }
     nextOwners.set(canonical, label);
+    if (key.kind === TILE_ITEM_KIND) {
+      let ids = nextTiles.get(label);
+      if (!ids) nextTiles.set(label, (ids = new Set()));
+      ids.add(key.id);
+    }
     if (key.kind !== TAB_ITEM_KIND) continue;
     let paths = nextTabs.get(key.team);
     if (!paths) nextTabs.set(key.team, (paths = new Set()));
@@ -46,7 +56,26 @@ export function applyOwnerMap(next: Record<string, string>): void {
   }
   owners = nextOwners;
   tabs = nextTabs.size === 0 ? EMPTY_TABS : nextTabs;
+  tiles = nextTiles.size === 0 ? EMPTY_TABS : nextTiles;
+  version += 1;
+  read = true;
   for (const listener of listeners) listener();
+}
+
+/** Bumped by every map update, for a `useSyncExternalStore` read over `onOwnerMapChange`. */
+export function ownerMapVersion(): number {
+  return version;
+}
+
+/** Whether this window has read `main`'s map once: its first update, or a failed pull (no
+ *  registry, where `main` owns all). Before it, a key a satellite holds reads as `main`'s. */
+export function ownerMapRead(): boolean {
+  return read;
+}
+
+/** The tile ids each satellite holds, by its label. */
+export function satelliteTileIds(): ReadonlyMap<string, ReadonlySet<string>> {
+  return tiles;
 }
 
 /** How many keys satellites hold; `0` means `main` owns everything. */
@@ -126,12 +155,16 @@ export const mainSlice: SliceHolder = {
 export function resetOwnerMapForTests(): void {
   owners = new Map();
   tabs = EMPTY_TABS;
+  tiles = EMPTY_TABS;
+  version = 0;
+  read = false;
   mainHolder = createMainHolder();
 }
 
 /**
  * Pulls `main`'s slice into the map (the hydrate pull). A failed pull leaves the map as
- * it is: outside the app (tests, the mock) there is no registry and `main` owns all.
+ * it is: outside the app (tests, the mock) there is no registry and `main` owns all, so the
+ * map counts as read. It tells no listener; the viewer's load, which awaits this pull, follows.
  */
 export async function pullMainSlice(
   getSlice?: (label: string) => Promise<WindowSlice>,
@@ -140,5 +173,6 @@ export async function pullMainSlice(
     mainSlice.offer(await (getSlice ?? windowGetSlice)(MAIN_WINDOW_LABEL));
   } catch (e) {
     logger.warn("windows", `main slice pull failed: ${String(e)}`);
+    read = true;
   }
 }

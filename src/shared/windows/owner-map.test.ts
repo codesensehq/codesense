@@ -5,11 +5,14 @@ import {
   applyOwnerMap,
   mainSlice as main,
   onOwnerMapChange,
+  ownerMapRead,
   ownerMapSize,
+  ownerMapVersion,
   ownerOfItem,
   pullMainSlice,
   resetOwnerMapForTests,
   satelliteOwnedTabs,
+  satelliteTileIds,
 } from "./owner-map";
 import type { WindowSlice } from "./window-slice";
 
@@ -85,5 +88,39 @@ describe("owner-map", () => {
     main.offer(mainSlice(4, {}));
     await pullMainSlice(async () => mainSlice(3, { [canonicalItemKey(K)]: "sat-1" }));
     expect(ownerMapSize()).toBe(0);
+  });
+
+  it("indexes tile ids by the satellite holding them", () => {
+    applyOwnerMap({
+      [canonicalItemKey({ kind: "tile", team: "acme:docs", id: "tab-7" })]: "sat-1",
+      [canonicalItemKey({ kind: "tile", team: "acme:docs", id: "agent:acme:docs/ada" })]: "sat-2",
+      [canonicalItemKey(K)]: "sat-1",
+    });
+    expect([...(satelliteTileIds().get("sat-1") ?? [])]).toEqual(["tab-7"]);
+    expect([...(satelliteTileIds().get("sat-2") ?? [])]).toEqual(["agent:acme:docs/ada"]);
+    applyOwnerMap({});
+    expect(satelliteTileIds().size).toBe(0);
+  });
+
+  it("is read on its first update, and each update bumps its version", () => {
+    expect(ownerMapRead()).toBe(false);
+    const before = ownerMapVersion();
+    applyOwnerMap({});
+    expect(ownerMapRead()).toBe(true);
+    applyOwnerMap({});
+    expect(ownerMapVersion()).toBe(before + 2);
+  });
+
+  it("a failed pull counts as read: with no registry main owns all", async () => {
+    await pullMainSlice(async () => {
+      throw new Error("not in the app");
+    });
+    expect(ownerMapRead()).toBe(true);
+    expect(ownerMapSize()).toBe(0);
+  });
+
+  it("a pull that succeeds is read once its slice applies", async () => {
+    await pullMainSlice(async () => mainSlice(1, {}));
+    expect(ownerMapRead()).toBe(true);
   });
 });

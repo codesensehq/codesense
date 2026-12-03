@@ -33,6 +33,10 @@ const backend = vi.hoisted(() => ({
   probeFails: false,
   killFails: false,
   killed: [] as string[],
+  /** Runs as a kill starts, before it ends. */
+  duringKill: null as (() => void) | null,
+  /** The tile keys a satellite let go. */
+  letGo: [] as unknown[],
 }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
@@ -40,6 +44,13 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   loadAppState: vi.fn().mockResolvedValue("{}"),
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
+  // `main`'s registry drops the key, and pushes the map without it.
+  windowCloseItem: vi.fn(async (key: unknown) => {
+    backend.letGo.push(key);
+    const { applyOwnerMap } = await import("@/shared/windows/owner-map");
+    applyOwnerMap({});
+    return true;
+  }),
   sessionsRunningProcesses: vi.fn(async (ids: string[]) => {
     if (backend.probeFails) throw new Error("ipc down");
     return ids.map((id) => ({
@@ -56,13 +67,20 @@ vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: vi.fn(),
 }));
+const win = vi.hoisted(() => ({ main: true }));
 vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/lib/current-window")>()),
-  isMainWindow: () => true,
+  isMainWindow: () => win.main,
 }));
 
 import { confirmEnd, settleEndConfirm, useEndConfirmStore } from "./terminal-close";
-import { endingTileKeys, reconcileTiledTerminals } from "./tile-terminals";
+import { applyOwnerMap, resetOwnerMapForTests } from "@/shared/windows/owner-map";
+import { canonicalItemKey } from "@/shared/windows/item-key";
+import {
+  endingTileKeys,
+  feedTileKeysFromOwnerMap,
+  reconcileTiledTerminals,
+} from "./tile-terminals";
 import { closeTileTab } from "./tile-terminal-close";
 
 installTerminalLayoutHarness();
@@ -107,6 +125,7 @@ function seed(tabs: Record<string, SeedTab[]>, root: MosaicNode = TREE) {
   const host = terminalHost();
   const close = host.closeTab.bind(host);
   vi.spyOn(host, "closeTab").mockImplementation((session, mode) => {
+    if (mode === "kill") backend.duringKill?.();
     if (backend.killFails && mode === "kill") throw new Error("kill failed");
     const outcome = close(session, mode);
     if (outcome === "killed") backend.killed.push(session);
@@ -151,6 +170,11 @@ beforeEach(() => {
   backend.probeFails = false;
   backend.killFails = false;
   backend.killed = [];
+  backend.duringKill = null;
+  backend.letGo = [];
+  win.main = true;
+  // Read, and empty: main owns every key.
+  applyOwnerMap({});
   __setHostDrawsWorkspaceLeavesForTest(true);
   useTileCellTabs.setState({ byTeam: {} });
   useInboxSessionsStore.setState({ sessions: [] });
@@ -159,6 +183,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetOwnerMapForTests();
   __setHostDrawsWorkspaceLeavesForTest(false);
   vi.restoreAllMocks();
 });
@@ -444,5 +469,102 @@ describe("an agent tile tab's close", () => {
     expect(terminalHost().contains("dev-session")).toBe(true);
     expect(tagsOf("dev-session")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
     expect(tray("w1")).toEqual(["dev-session"]);
+  });
+});
+
+describe("a terminal tile's close in a satellite", () => {
+  const SAT = "sat-1";
+  /** The satellite holds `id`'s tile in `main`'s owner map. */
+  const heldBySatellite = (id: string) =>
+    applyOwnerMap({ [canonicalItemKey({ kind: "tile", team: TEAM, id })]: SAT });
+  /** `main`'s reconcile, run as `main` would. */
+  const mainReconciles = (rows: SessionListRow[] = []) => {
+    const was = win.main;
+    win.main = true;
+    reconcileTiledTerminals(rows);
+    win.main = was;
+  };
+  let stopFeed: () => void = () => {};
+  beforeEach(() => {
+    stopFeed = feedTileKeysFromOwnerMap();
+  });
+  afterEach(() => stopFeed());
+
+  async function setTagsSpy() {
+    const source = await import("@/test/terminal-layout-source-mock");
+    return vi.spyOn(source.terminalLayoutSourceMock, "terminalSetTags");
+  }
+
+  it("a shell keeps its key while the kill runs, then lets it go; main returns nothing", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    heldBySatellite("t");
+    const setTags = await setTagsSpy();
+    const letGoDuringKill: unknown[][] = [];
+    backend.duringKill = () => {
+      letGoDuringKill.push([...backend.letGo]);
+      mainReconciles();
+    };
+    win.main = false;
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
+    expect(letGoDuringKill).toEqual([[]]);
+    expect(endingTileKeys.size).toBe(0);
+    expect(backend.letGo).toEqual([{ kind: "tile", team: TEAM, id: "t" }]);
+    expect(backend.killed).toEqual(["t"]);
+    mainReconciles();
+    await settle();
+    expect(setTags).not.toHaveBeenCalled();
+    expect(tray("w1")).toEqual([]);
+  });
+
+  it("a shell whose end fails is let go and returned once, by main", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    heldBySatellite("t");
+    backend.killFails = true;
+    const setTags = await setTagsSpy();
+    win.main = false;
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toMatchObject({
+      closed: false,
+      reason: "endFailed",
+    });
+    await settle();
+    expect(backend.letGo).toEqual([{ kind: "tile", team: TEAM, id: "t" }]);
+    expect(setTags).not.toHaveBeenCalled();
+    mainReconciles();
+    mainReconciles();
+    await settle();
+    mainReconciles();
+    await settle();
+    expect(setTags).toHaveBeenCalledTimes(1);
+    expect(tray("w1")).toEqual(["t"]);
+    expect(terminalHost().contains("t")).toBe(true);
+  });
+
+  it("an agent is let go at once and returned once, by main", async () => {
+    seed({ w1: ["a", tiled("dev-session", "w1")] });
+    const rows = [agentRow("dev-session")];
+    useInboxSessionsStore.setState({ sessions: rows });
+    holdInCell(AGENT);
+    heldBySatellite(AGENT);
+    const setTags = await setTagsSpy();
+    win.main = false;
+    await expect(closeTileTab(TEAM, CELL, AGENT, UI)).resolves.toEqual(CLOSED);
+    await settle();
+    expect(backend.letGo).toEqual([{ kind: "tile", team: TEAM, id: AGENT }]);
+    expect(setTags).not.toHaveBeenCalled();
+    mainReconciles(rows);
+    mainReconciles(rows);
+    await settle();
+    expect(setTags).toHaveBeenCalledTimes(1);
+    expect(tray("w1")).toEqual(["dev-session"]);
+    expect(backend.killed).toEqual([]);
+  });
+
+  it("main's own close lets no key go", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
+    expect(backend.letGo).toEqual([]);
   });
 });
