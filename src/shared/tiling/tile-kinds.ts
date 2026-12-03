@@ -14,7 +14,14 @@
  *
  * Pure and kind-agnostic about bodies: a key names a tile, and the window decides what renders it.
  */
-import { isDocPath, isLocalId, isPaneId, isRepoSlug, isSegment } from "./tile-ref-grammar";
+import {
+  isDocPath,
+  isLocalId,
+  isPaneId,
+  isRepoSlug,
+  isRoomId,
+  isSegment,
+} from "./tile-ref-grammar";
 
 export type TileKind =
   | "dashboard"
@@ -24,7 +31,8 @@ export type TileKind =
   | "notes"
   | "inbox"
   | "agent"
-  | "shell";
+  | "shell"
+  | "party";
 
 /** A dashboard's identity, as the app's `DashboardRef` names it. */
 interface DashboardTileRef {
@@ -42,7 +50,9 @@ export type TileRef =
   | { kind: "notes"; id?: string }
   | { kind: "inbox"; org: string }
   | { kind: "agent"; org: string; team: string; name: string }
-  | { kind: "shell"; tabId: string };
+  | { kind: "shell"; tabId: string }
+  /** A workspace's chat room, by its room id (`story:…`, `remote:…` or `generic:…`). */
+  | { kind: "party"; room: string };
 
 export const TILE_KINDS: readonly TileKind[] = [
   "dashboard",
@@ -53,6 +63,7 @@ export const TILE_KINDS: readonly TileKind[] = [
   "inbox",
   "agent",
   "shell",
+  "party",
 ];
 
 /** Why a workspace ref is refused. */
@@ -85,6 +96,8 @@ export function tileKeyOf(ref: TileRef): string {
       return `agent:${ref.org}:${ref.team}/${ref.name}`;
     case "shell":
       return ref.tabId;
+    case "party":
+      return `party:${ref.room}`;
   }
 }
 
@@ -134,6 +147,8 @@ function refOfKey(key: string): TileRef | null {
       return { kind: "notes", id: rest };
     case "inbox:":
       return { kind: "inbox", org: rest };
+    case "party:":
+      return { kind: "party", room: rest };
     // A workspace's `generic:`, `root:`, `story:` or `integration:` id is not a tab kind.
     default:
       return null;
@@ -232,6 +247,10 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isText(v.tabId) || !isLocalId(v.tabId))
         return refused("A shell ref needs a valid tabId.");
       return { ok: true, ref: { kind: "shell", tabId: v.tabId } };
+    case "party":
+      if (!isText(v.room) || !isRoomId(v.room))
+        return refused("A party ref needs a workspace's room id.");
+      return { ok: true, ref: { kind: "party", room: v.room } };
     default:
       return refused(`No tile kind ${JSON.stringify(v.kind)}.`);
   }

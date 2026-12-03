@@ -120,6 +120,7 @@ mod tests {
             "inbox:",
             "diff:",
             "notes:",
+            "party:",
         ] {
             assert!(
                 rows.iter().any(|r| r.key.starts_with(prefix)),
