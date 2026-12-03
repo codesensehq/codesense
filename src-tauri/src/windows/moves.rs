@@ -3167,7 +3167,13 @@ mod terminal_survives {
 
         /// Writes `chunk` to `session`'s `cat` and waits for its echo in the emulator.
         fn chunk(&self, session: &PtySessionId, chunk: &str) {
-            TerminalDomain::write(&self.host, session, format!("{chunk}\n").as_bytes()).unwrap();
+            TerminalDomain::write(
+                &self.host,
+                session,
+                format!("{chunk}\n").as_bytes(),
+                codesense_pty_core::domain::InputOrigin::Person,
+            )
+            .unwrap();
             assert!(
                 wait_until(|| self.text(session).contains(chunk)),
                 "{chunk} never reached the emulator"

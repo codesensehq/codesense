@@ -132,6 +132,12 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
     </div>
   ),
 }));
+// A workspace leaf's bar is its own file's to test; here it marks where it draws.
+vi.mock("@/features/viewer/components/workspace-tile-tab-bar", () => ({
+  WorkspaceTileTabBar: ({ teamKey, workspaceId }: { teamKey: string; workspaceId: string }) => (
+    <div data-workspace-bar-of={workspaceId} data-team={teamKey} />
+  ),
+}));
 // An agent tab's bar parts are their own file's to test; here the bar draws none.
 vi.mock("@/features/viewer/components/agent-tile-parts", () => ({
   AgentTileSwitch: () => null,
@@ -154,6 +160,9 @@ const terminals = vi.hoisted(() => ({
 }));
 vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTeamKey: (id: string) => terminals.teams[id],
+  // The terminal layout is read and holds each session's terminal: no agent is resuming.
+  useTerminalLayoutHydrated: () => true,
+  useSessionTab: (id: string) => (terminals.teams[id] ? { id } : undefined),
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessionsStore: Object.assign(
@@ -597,7 +606,7 @@ describe("the tile host mount", () => {
     expect(frames(container)).toEqual(["/orgs/acme/core/content/ok.html"]);
   });
 
-  it("puts each tile-ref body under its tab bar, and no bar on a hosted workspace leaf", async () => {
+  it("puts each tile-ref body under its tab bar, and a hosted workspace leaf under its terminals' bar", async () => {
     flag.on = true;
     const { container } = await mount();
     const doc = container.querySelector('[data-tile-body="doc:acme:core/board.html"]');
@@ -605,7 +614,9 @@ describe("the tile host mount", () => {
       doc?.querySelector('[role="tablist"] [data-tile-tab="doc:acme:core/board.html"]'),
     ).toBeTruthy();
     expect(doc?.querySelector("[data-tile-tab-name]")?.textContent).toContain("board.html");
-    expect(container.querySelector('[data-tile-body="ws-1"] [role="tablist"]')).toBeNull();
+    const workspace = container.querySelector('[data-tile-body="ws-1"] [data-tile-frame="ws-1"]');
+    expect(workspace?.firstElementChild?.getAttribute("data-workspace-bar-of")).toBe("ws-1");
+    expect(workspace?.querySelector('[data-workspace-of="ws-1"]')).toBeTruthy();
   });
 
   it.each([

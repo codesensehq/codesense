@@ -431,7 +431,7 @@ describe("one focus indicator — tab bar interplay", () => {
     });
     await nextFrame();
 
-    const menu = container.querySelector('[role="menu"]');
+    const menu = document.body.querySelector('[role="menu"]');
     expect(menu).not.toBeNull();
     expect(menu!.contains(document.activeElement)).toBe(true);
     // SW-TP CAP-12: in grid-mode the focus-blue bottom-border lives on the

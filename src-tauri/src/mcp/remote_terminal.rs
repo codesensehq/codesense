@@ -7,7 +7,7 @@ use crate::commands::{
 use crate::terminal::session_server::{
     InputDeliveryError, SessionServerClient, WritableAttachmentFailure,
 };
-use codesense_pty_core::domain::{ClientBootId, TerminalDomain};
+use codesense_pty_core::domain::{ClientBootId, InputOrigin, TerminalDomain};
 use serde_json::{json, Value};
 use tauri::Manager;
 
@@ -87,6 +87,39 @@ impl TerminalKey {
 
 fn refused(code: &str, message: impl ToString) -> Value {
     json!({"status":"refused","code":code,"message":message.to_string()})
+}
+
+/// The one reply of an agent's input refused because its session is asking,
+/// local or remote: nothing was written.
+pub(crate) fn ask_open_refusal() -> Value {
+    use crate::groups::verb::RefusalReason;
+    json!({
+        "status": "refused",
+        "submitted": false,
+        "code": RefusalReason::AskOpen.table_key(),
+        "message": RefusalReason::AskOpen.refusal_text(),
+    })
+}
+
+/// The reply of an agent's line whose text went in before its session began asking and whose
+/// Enter was then refused: typed and not submitted, so the caller must not send it again.
+pub(crate) fn typed_before_ask_reply() -> Value {
+    let mut reply = ask_open_refusal();
+    reply["status"] = json!("typed");
+    reply["message"] = json!(codesense_pty_core::domain::TYPED_BEFORE_ASK_MESSAGE);
+    reply
+}
+
+/// The reply of an input the host refused because its session asks, typed or not; `None` for
+/// any other failure.
+pub(crate) fn ask_open_reply(error: &str) -> Option<Value> {
+    if codesense_pty_core::domain::is_typed_before_ask(error) {
+        Some(typed_before_ask_reply())
+    } else if codesense_pty_core::domain::is_ask_open(error) {
+        Some(ask_open_refusal())
+    } else {
+        None
+    }
 }
 
 /// The adapter enters here only after resolving an opaque handle. None is local-only.
@@ -231,6 +264,12 @@ fn delivery(
     let mut value = match delivered {
         Ok(true) => json!({"status":if submit { "submitted" } else { "typed" },"submitted":submit}),
         Ok(false) => json!({"status":"notSent","submitted":false,"code":"notReady"}),
+        Err(InputDeliveryError::NotSent(message))
+            if codesense_pty_core::domain::is_ask_open(&message) =>
+        {
+            return ask_open_refusal();
+        }
+        Err(InputDeliveryError::Typed(_)) => return typed_before_ask_reply(),
         Err(InputDeliveryError::NotSent(message)) => {
             json!({"status":"notSent","submitted":false,"code":"unavailable","message":message})
         }
@@ -314,6 +353,7 @@ fn execute_inner(
             let written = client.write_input_typed(
                 &record.target.session,
                 crate::commands::pty::bracketed_paste(&text).as_bytes(),
+                InputOrigin::Agent,
             );
             delivery(written.map(|()| true), None, false, &revalidate)
         }
@@ -321,7 +361,8 @@ fn execute_inner(
             if let Err(refusal) = claim_input(client, record, &revalidate) {
                 return refusal;
             }
-            let written = client.write_input_typed(&record.target.session, key.bytes());
+            let written =
+                client.write_input_typed(&record.target.session, key.bytes(), InputOrigin::Agent);
             delivery(written.map(|()| true), None, true, &revalidate)
         }
         RemoteOperation::Read { since, screen } => {
@@ -371,9 +412,13 @@ pub(crate) fn submit_remote_line(
     };
     use crate::commands::pty::InputRoute;
     match route {
-        InputRoute::Shell => {
-            client.submit_shell_line_typed(session, line, SUBMIT_QUIET_MS, SUBMIT_TIMEOUT_MS)
-        }
+        InputRoute::Shell => client.submit_shell_line_typed(
+            session,
+            line,
+            SUBMIT_QUIET_MS,
+            SUBMIT_TIMEOUT_MS,
+            InputOrigin::Agent,
+        ),
         InputRoute::Agent => client.submit_agent_line_typed(
             session,
             line,
@@ -381,6 +426,7 @@ pub(crate) fn submit_remote_line(
             SUBMIT_CONFIRM_MS,
             SUBMIT_TIMEOUT_MS,
             SUBMIT_MAX_NUDGES,
+            InputOrigin::Agent,
         ),
     }
 }
@@ -552,6 +598,35 @@ mod tests {
             || Ok(()),
         );
         assert_eq!(not_sent["submitted"], false);
+        let refused = delivery(
+            Err(InputDeliveryError::NotSent(
+                codesense_pty_core::domain::ask_open_error(),
+            )),
+            None,
+            true,
+            || Ok(()),
+        );
+        assert_eq!(
+            (&refused["status"], &refused["submitted"], &refused["code"]),
+            (&json!("refused"), &json!(false), &json!("askOpen"))
+        );
+        // Text typed before the ask is reported typed, never as nothing sent.
+        let typed = delivery(
+            Err(InputDeliveryError::Typed(
+                codesense_pty_core::domain::typed_before_ask_error(),
+            )),
+            None,
+            true,
+            || Ok(()),
+        );
+        assert_eq!(
+            (&typed["status"], &typed["submitted"], &typed["code"]),
+            (&json!("typed"), &json!(false), &json!("askOpen"))
+        );
+        assert_eq!(
+            typed["message"],
+            codesense_pty_core::domain::TYPED_BEFORE_ASK_MESSAGE
+        );
         assert_eq!(
             delivery(
                 Ok(true),
@@ -561,6 +636,17 @@ mod tests {
             )["input"],
             "agent"
         );
+    }
+
+    #[test]
+    fn a_local_input_refused_at_an_ask_gets_the_remote_reply() {
+        use codesense_pty_core::domain::{ask_open_error, typed_before_ask_error};
+        assert_eq!(ask_open_reply(&ask_open_error()), Some(ask_open_refusal()));
+        assert_eq!(
+            ask_open_reply(&typed_before_ask_error()),
+            Some(typed_before_ask_reply())
+        );
+        assert_eq!(ask_open_reply("session not found"), None);
     }
 
     #[test]

@@ -166,11 +166,15 @@ pub enum RefusalReason {
     NotAgentLaunch,
     /// The asking session takes no automatic input now: it is held, or over its spend cap.
     SessionHeld,
+    /// An agent's input into a session that waits on a permission ask: nothing was written.
+    AskOpen,
+    /// The ask the asker's screen shows isn't the one its card holds, so an allow isn't typed.
+    AskMismatch,
 }
 
 impl RefusalReason {
     /// Every reason, in the table's order.
-    pub const ALL: [RefusalReason; 15] = [
+    pub const ALL: [RefusalReason; 17] = [
         RefusalReason::NoSuchWindow,
         RefusalReason::WindowsUnavailable,
         RefusalReason::FlagOff,
@@ -186,6 +190,8 @@ impl RefusalReason {
         RefusalReason::NoCallerTab,
         RefusalReason::NotAgentLaunch,
         RefusalReason::SessionHeld,
+        RefusalReason::AskOpen,
+        RefusalReason::AskMismatch,
     ];
 
     /// The reason's key in the refusals table.
@@ -206,6 +212,8 @@ impl RefusalReason {
             RefusalReason::NoCallerTab => "noCallerTab",
             RefusalReason::NotAgentLaunch => "notAgentLaunch",
             RefusalReason::SessionHeld => "sessionHeld",
+            RefusalReason::AskOpen => "askOpen",
+            RefusalReason::AskMismatch => "askMismatch",
         }
     }
 

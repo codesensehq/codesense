@@ -40,6 +40,9 @@ vi.mock("@/features/inbox/hooks/use-inbox-sessions", async (orig) => ({
 vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
   useWorkspaceChat: () => ({ messages: [{}, {}] }),
 }));
+vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
+  useRoomUnreadForYou: () => 0,
+}));
 // Every agent has a tile, so ⋯ holds no "not in this workspace" row.
 vi.mock("../lib/tile-key-actions", () => ({ openKeyInTiles: acts.open, isKeyInTiles: () => true }));
 vi.mock("../lib/story-workspace-app", () => ({ closeAndKeepInApp: acts.close }));
@@ -323,6 +326,26 @@ describe("WorkspaceHeader", () => {
     await act(async () => {});
     const item = await screen.findByTestId("workspace-header-threads");
     expect(item.getAttribute("data-disabled")).not.toBeNull();
+  });
+
+  it("holds no Party button until an agent joins the room", async () => {
+    await renderHeader();
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+  });
+
+  it("shows Party after the spacer and before Diff once the lead holds a room", async () => {
+    useInboxSessionsStore.setState({
+      sessions: sampleDayRows().map((r) =>
+        r.handle === "_worker/acme/delivery/story-431" ? { ...r, chatWorkspaceId: "story:431" } : r,
+      ),
+    });
+    await renderHeader();
+    const party = screen.getByTestId("workspace-header-party");
+    expect(party.getAttribute("aria-label")).toBe("Party chat");
+    const order = [...screen.getByTestId("workspace-header").children];
+    const at = order.indexOf(party);
+    expect(order[at - 1].className).toBe("ml-auto");
+    expect(order[at + 1]).toBe(screen.getByTestId("workspace-header-diff"));
   });
 
   it("shows the story's own team and its threads under ⋯", async () => {

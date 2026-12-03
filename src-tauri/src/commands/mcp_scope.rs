@@ -1283,10 +1283,22 @@ fn write_launch_settings(
     headless: bool,
     runtime: AgentCli,
 ) -> Result<PathBuf, String> {
-    let bytes = serde_json::to_vec_pretty(&profile_launch_settings(cwd, headless, runtime))
+    let mut settings = profile_launch_settings(cwd, headless, runtime);
+    let token = crate::agents::hook_token::fresh();
+    let bound = crate::commands::content_engine::bind_launch_hooks_to_tab(
+        &mut settings,
+        runtime,
+        codesense_host_proto::hook::HookTarget::local(),
+        &token,
+    )
+    .ok_or("launch settings have invalid hooks")?;
+    let bytes = serde_json::to_vec_pretty(&settings)
         .map_err(|e| format!("could not serialize launch settings: {e}"))?;
     let path = mcp_scope_session_dir(session_id).join(LAUNCH_SETTINGS_FILE);
     write_0600_exclusive(&path, &bytes)?;
+    if bound {
+        crate::agents::hook_token::hold(session_id, &path, &token);
+    }
     Ok(path)
 }
 
@@ -1860,6 +1872,7 @@ pub fn remove_scope_config(session_id: &str) {
     if !crate::session_conversation::capture_before_removal(session_id, &dir) {
         return;
     }
+    crate::agents::hook_token::forget(session_id, &dir.join(LAUNCH_SETTINGS_FILE));
     if std::fs::remove_dir_all(dir).is_ok() {
         record.clear();
     }
@@ -3167,7 +3180,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scoped_profile_launch_gets_hooks_only_where_the_folder_lacks_them() {
+    fn a_scoped_profile_launch_runs_its_own_tokened_hook_beside_the_folders() {
         let _home_env = crate::routines::test_support::TempHome::new();
         let dir = tempfile::tempdir().unwrap();
         git_repo(dir.path());
@@ -3197,11 +3210,13 @@ mod tests {
         let settings: Value =
             serde_json::from_slice(&std::fs::read(&args[at + 1]).unwrap()).unwrap();
         assert_eq!(settings["permissions"]["defaultMode"], json!("dontAsk"));
+        let stop = settings["hooks"]["Stop"].to_string();
         assert_eq!(
             notify_hook_count(&settings, "Stop"),
-            0,
-            "the folder runs it already"
+            1,
+            "the folder's tokenless hook is refused for a tab with a token: {stop}"
         );
+        assert!(stop.contains("--tab-token"), "{stop}");
         assert_eq!(notify_hook_count(&settings, "PreToolUse"), 1);
         assert_eq!(
             git_status_all(dir.path()),

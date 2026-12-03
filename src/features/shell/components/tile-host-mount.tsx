@@ -68,6 +68,7 @@ import {
   TerminalTabBody,
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
+import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
@@ -92,6 +93,9 @@ import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { expandedCellOf, useTileExpand } from "@/shared/stores/tile-expand";
+import { findLeafPath, leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { focusTileCell, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
@@ -99,7 +103,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
-import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { readTileKeysFlag, resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
@@ -107,6 +111,7 @@ import { useViewProblem } from "@/features/viewer/lib/view-problem";
 import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
 import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
+import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { startBodyMovable } from "@/shared/windows/body-movable";
@@ -115,6 +120,7 @@ import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
+import { isExpandEscapeTarget, TileExpandChip } from "./tile-expand-chip";
 import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
@@ -310,6 +316,12 @@ const WORKSPACE_KIND: BodyKind = {
   skeleton: terminalSkeleton,
 };
 
+/** A workspace leaf's tab bar: a tab per terminal of the workspace. */
+function WorkspaceLeafTabBar({ workspaceId }: { workspaceId: string }) {
+  const { teamKey } = useContext(LeavesContext);
+  return teamKey ? <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} /> : null;
+}
+
 /** The workspace leaves of the window, and whether the host draws them. */
 interface Leaves {
   teamKey: string | null;
@@ -331,9 +343,10 @@ function bodyKindOf(key: string, leaves: Leaves) {
 /** A terminal's skeleton for a bare id, which may be a workspace or a tab: both are terminals. */
 const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
-/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
- *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf hosted here has its
+ *  terminals' bar, and one the team view draws has no frame. A diff's frame holds its story's
+ *  worktrees, for its body and its bar's picker. A pin's overlay has no tab bar: its key is not in
+ *  the tree. */
 function TabFrame({
   tileKey,
   overlay,
@@ -345,8 +358,15 @@ function TabFrame({
 }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
-  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
-  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
+  // A workspace tile's frame draws the focus edge and its terminals' tab bar.
+  if (kind === WORKSPACE_KIND)
+    return (
+      <TileSizeProvider tileKey={tileKey}>
+        <TileFocusFrame tileKey={tileKey} bar={<WorkspaceLeafTabBar workspaceId={tileKey} />}>
+          {children}
+        </TileFocusFrame>
+      </TileSizeProvider>
+    );
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
@@ -559,13 +579,29 @@ function ActiveTeamHost({
   );
   // A drag over one team's tiles ends when another team shows.
   useEffect(() => cancelTileDrag, [teamKey]);
-  const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
+  // A divider's release is one layout step: saved once, recorded once for undo. Its
+  // double-click's even-out and its key steps are saved too, with no undo step recorded here.
   const onSizesCommit = useCallback(
-    (path: number[], sizes: number[]) => {
-      if (teamKey) setNodeSizes(teamKey, path, sizes);
+    (path: number[], sizes: number[], cause: SizesCommitCause) => {
+      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: cause === "release" });
     },
-    [teamKey, setNodeSizes],
+    [teamKey],
   );
+  // An expanded tile fills the area; the rest stay mounted, hidden (`TileHost`'s zoom path).
+  const expandedCell = useTileExpand((s) => (teamKey ? expandedCellOf(s.byTeam, teamKey) : null));
+  const expandPath = useMemo(
+    () => (expandedCell && root ? findLeafPath(root, expandedCell) : null),
+    [expandedCell, root],
+  );
+  const expandName =
+    teamKey && expandPath?.length && expandedCell
+      ? tileNameOf(teamKey, tabs.cells.get(expandedCell)?.active ?? expandedCell)
+      : null;
+  const expandHidden = root ? leafWorkspaceIds(root).length - 1 : 0;
+  // A cell that left the tree ends its expand.
+  useEffect(() => {
+    if (teamKey && expandedCell && root && !expandPath) useTileExpand.getState().restore(teamKey);
+  }, [teamKey, expandedCell, root, expandPath]);
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
@@ -574,9 +610,23 @@ function ActiveTeamHost({
       role="main"
       aria-label={label}
       data-tile-host-mount=""
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && teamKey && expandPath?.length && isExpandEscapeTarget(e.target)) {
+          useTileExpand.getState().restore(teamKey);
+          if (expandedCell) focusTileCell(teamKey, expandedCell);
+        }
+      }}
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <TiledTerminalReconcile />
+      {teamKey && (
+        <TileExpandChip
+          teamKey={teamKey}
+          name={expandName}
+          hidden={expandHidden}
+          cell={expandedCell}
+        />
+      )}
       <TileDragLayer />
       {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
       <AgentTileStopHost />
@@ -587,6 +637,7 @@ function ActiveTeamHost({
               <TileHost
                 // No tree until the org root is known, so no body mounts against a missing root.
                 node={orgRoot ? root : null}
+                zoomPath={expandPath}
                 renderBody={renderBody}
                 renderSkeleton={renderSkeleton}
                 wrapBody={TabFrame}

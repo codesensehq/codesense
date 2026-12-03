@@ -58,5 +58,13 @@
   "sessionHeld": {
     "text": "The asking session takes no input from agents now, so nothing was typed. Don't retry; a person answers it on the card or in the CLI.",
     "fix": null
+  },
+  "askOpen": {
+    "text": "it is waiting on a permission ask; ask the person to answer on its card, or answer with permission_answer if you may",
+    "fix": null
+  },
+  "askMismatch": {
+    "text": "The ask its screen shows isn't the call this ask holds, so the allow wasn't typed. Read its screen with read_terminal_tab; a person answers it on the card or in the CLI.",
+    "fix": null
   }
 }

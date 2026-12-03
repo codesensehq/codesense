@@ -254,5 +254,6 @@ describe("the 1:1 chat's emoji button", () => {
     fireEvent.input(box(), { target: { value: "a:bc" } });
     await act(async () => {});
     expect(screen.queryByRole("listbox")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
