@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
+import { toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import {
   moveRowsOf,
@@ -106,6 +107,7 @@ function MoveToSub(props: MoveMenuProps & { what: MoveWhat }) {
 export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey: string }) {
   const rows = moveRowsOf(teamKey, cell, { kind: "tab", key: tabKey });
   // A split that changes nothing (a one-tab tile's own tab) is disabled, as its Move to row is.
+  const expandKey = useEffectiveShortcut("viewer.toggle-terminal-zoom");
   const stays = (side: "right" | "bottom") =>
     rows.find((row) => row.to.tileId === cell && row.to.side === side)?.disabled ?? false;
   return (
@@ -121,6 +123,17 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
         onSelect={() => splitTileTab(teamKey, cell, tabKey, "down")}
       >
         Split Down
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        aria-keyshortcuts={expandKey ? ariaKeyshortcuts(expandKey) : undefined}
+        onSelect={() => toggleTileExpand(teamKey, cell)}
+      >
+        Expand
+        {expandKey && (
+          <DropdownMenuShortcut aria-hidden>
+            {formatKeystrokeDisplay(expandKey)}
+          </DropdownMenuShortcut>
+        )}
       </DropdownMenuItem>
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
       <MoveToNewWindowItem teamKey={teamKey} tabKey={tabKey} />

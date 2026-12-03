@@ -7,7 +7,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { toggleFocusedTileExpand } from "@/features/viewer/lib/tile-key-actions";
+import { toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
 import { findLeafPath } from "@/shared/tiling/mosaic-tree";
 import { useTileExpand } from "@/shared/stores/tile-expand";
 import { TileHost } from "@/shared/tiling/tile-host";
@@ -88,7 +88,7 @@ describe("expand", () => {
   });
 
   it("with the flag off the key is not claimed", () => {
-    expect(toggleFocusedTileExpand()).toBe(false);
+    expect(toggleTileExpand()).toBe(false);
     expect(useTileExpand.getState().byTeam).toEqual({});
   });
 });
