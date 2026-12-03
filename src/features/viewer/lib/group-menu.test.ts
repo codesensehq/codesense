@@ -51,6 +51,7 @@ import {
   groupKeyOf,
   groupNameProblem,
   leaveGroupFor,
+  leaveShown,
   nextFreeGroupKey,
   ONLY_GROUP,
   renameGroup,
@@ -234,6 +235,25 @@ describe("switching", () => {
     leaveGroupFor(TEAM, "ws-1");
     expect(shownGroupId(TEAM)).toBeNull();
     expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
+  });
+
+  it("leaves a group that opened in a window of its own, for the view it left", async () => {
+    await switchToGroup(TEAM, "triage");
+    leaveShown(TEAM, customRailKey("triage"));
+    expect(shownGroupId(TEAM)).toBeNull();
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
+  });
+
+  it("leaves Home that opened in a window of its own, for the grouped view", () => {
+    useViewerStore.getState().setTrayMode(TEAM, "flat");
+    leaveShown(TEAM, null);
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
+  });
+
+  it("leaves nothing for a rail that is no file", () => {
+    const before = useViewerStore.getState().trayMode[TEAM];
+    leaveShown(TEAM, "epic-1");
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe(before);
   });
 
   it('says "1 tile" for one', () => {

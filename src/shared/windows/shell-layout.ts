@@ -13,7 +13,7 @@ import { windowSetLayout } from "@/tauri/commands";
 type ForegroundTarget = Extract<LayoutTarget, { kind: "foreground" }>;
 
 /** `target`'s `layoutRef`. */
-async function layoutRefOf(target: LayoutTarget): Promise<string> {
+export async function layoutRefOf(target: LayoutTarget): Promise<string> {
   const { org, file } = await layoutFileRef(target);
   return `${org}:${file.id}`;
 }

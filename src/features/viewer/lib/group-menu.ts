@@ -208,6 +208,18 @@ export function leaveShownGroup(teamKey: string, groupId: string): void {
   if (shownGroupId(teamKey) === groupId) leaveGroup(teamKey);
 }
 
+/** Leaves what `main` shows of `teamKey` when its file opened in a window of its own: a group
+ *  goes back to the view its switch left, Home to the grouped view, which shows the rail the
+ *  strip has selected. A rail that is no file (an epic's) has nothing to leave. */
+export function leaveShown(teamKey: string, railKey: string | null): void {
+  if (railKey === null) {
+    useViewerStore.getState().setTrayMode(teamKey, "grouped");
+    return;
+  }
+  const groupId = customGroupId(railKey);
+  if (groupId !== null) leaveShownGroup(teamKey, groupId);
+}
+
 /** Goes back to the view the first switch left, keeping the group's focused tile for later. */
 function leaveGroup(teamKey: string): void {
   keepFocus(teamKey);

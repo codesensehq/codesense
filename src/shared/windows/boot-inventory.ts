@@ -228,6 +228,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useWindowListListener", kind: "hook", class: "run", why: "the window list with each window's number, which a tile live in another window names" },
   { id: "useCanMoveCheckListener", kind: "hook", class: "run", why: "every window answers the up-front move check for the keys it holds, or the move is refused no_ack" },
   { id: "useMainRepoSync", kind: "hook", class: "skip", why: "main tells the registry its context repo; a satellite's repo comes from its slice" },
+  { id: "useMainLayoutSync", kind: "hook", class: "skip", why: "main tells the registry the Layout it shows; a satellite's shell announces its own" },
   { id: "useMainWindowRegistry", kind: "hook", class: "skip", why: "keeps main's map of the items satellites own" },
   { id: "useMainWindowMoves", kind: "hook", class: "skip", why: "main's side of a move (its tabs' hand-off, returned items); a satellite's registry client runs its own" },
   { id: "useManagedSessionBridge", kind: "hook", class: "skip", why: "a request/reply bridge: one window answers" },
