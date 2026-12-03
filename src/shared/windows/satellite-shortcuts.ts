@@ -42,7 +42,7 @@ export function satelliteGate(): DispatchGateState {
 
 /** The gate a workspace or group window matches keys under: its own store's team and focused
  *  workspace, as `main`'s gate reads them. It has no Settings tab and no Agents row popup. */
-export function shellGate(): DispatchGateState {
+function shellGate(): DispatchGateState {
   const teamKey = getActiveTeamKey();
   return {
     settingsPanelOpen: false,

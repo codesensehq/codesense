@@ -4378,6 +4378,11 @@
         // open strip never reorders or loses focus.
         function syncStrip(bar, m = messageByKey(bar.dataset.key)) {
           const mine = myReactions(m);
+          // The open picker's pressed cells read this set, so a react redraws them once.
+          if (picker?.bar === bar) {
+            pickerReacted = mine;
+            emojiPicker.refresh();
+          }
           for (const b of bar.querySelectorAll("button[data-e]")) {
             const emoji = withTone(b.dataset.e, tonesOf(b.dataset.tone));
             if (b.textContent !== emoji) b.textContent = emoji;
@@ -4458,8 +4463,10 @@
         // All emoji: kit.chat.emojiPicker, one anchored popover over the thread for the strip it
         // opened from. The data is a local file the kit serves, read on the first open and kept for
         // the pane's life. `picker` is the open picker's strip; a pick lands on `pickedBar`.
+        // `pickerReacted` is my reactions on that message, built by syncStrip for the cells' hint.
         let picker = null,
-          pickedBar = null;
+          pickedBar = null,
+          pickerReacted = new Set();
         let emojiData = null;
         const loadEmojiData = () =>
           (emojiData ??= fetch("/kit/v1/emoji.json")
@@ -4480,7 +4487,7 @@
               onTone: setSkinTone,
               hint: (glyph) => {
                 if (glyph === null || !picker) return { key: "reacts" };
-                return myReactions(messageByKey(picker.bar.dataset.key)).has(glyph)
+                return pickerReacted.has(glyph)
                   ? { key: "removes", note: "You reacted with this", pressed: true }
                   : { key: "reacts", pressed: false };
               },

@@ -223,6 +223,31 @@ describe("opened as an agent", () => {
     expect(open()).toBeUndefined();
   });
 
+  it("an ended agent's chat shows only when asked for its history, and holds until a new CLI", () => {
+    markOpenedAsAgent(NEW);
+    becomeAgent();
+    exit();
+    expect(open()).toBeUndefined();
+    showAgentChat(NEW, "keep");
+    expect(open()).toBeUndefined();
+    showAgentChat(NEW, "keep", { ended: true });
+    expect(open()).toEqual({ composeRequest: 0, shown: true, ended: true });
+    // Agent-state news about the ended session leaves it shown.
+    useAgentStateStore
+      .getState()
+      .recordPtyExit(NEW, { code: 0, signal: null, requested: false });
+    expect(open()).toEqual({ composeRequest: 0, shown: true, ended: true });
+    useAgentStateStore.setState({ exitBySession: {} });
+    becomeAgent();
+    expect(open()).toBeUndefined();
+  });
+
+  it("a flip to the CLI on an ended agent's chat is the person's choice, held as any other", () => {
+    showAgentChat(NEW, "keep", { ended: true });
+    showAgentCli(NEW, "keep");
+    expect(open()).toEqual({ composeRequest: 0, shown: false });
+  });
+
   it("forget drops the open entry and a pending mark", () => {
     markOpenedAsAgent(NEW);
     forgetAgentInboxRail(NEW);

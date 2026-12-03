@@ -3473,3 +3473,9 @@ button.ibx-media-open {
   border-radius: 0;
   container: cs-emoji-sheet / size;
 }
+/* Under 88 px above the box (data-sheet-cover), it covers the thread and the box too, as the
+   workspace chat's does, so its search and a row of emoji fit. */
+[data-gif-sheet][data-sheet-cover] > .ibx-comp .ibx-emoji-anchor .cs-emoji.ep {
+  bottom: 0;
+  height: calc(var(--cs-gif-room) + 100%);
+}

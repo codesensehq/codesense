@@ -78,6 +78,7 @@ export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
       sessionId={sessionId}
       mode={view}
       iconOnly
+      directOnly
       inputNeeded={inputNeeded}
       disabledReason={overridden ? OVERRIDDEN_VIEW_REASON : null}
       // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.

@@ -269,6 +269,41 @@ async function emojiSheetModal(page: Page, hidden: Locator) {
 }
 
 /** The staged GIF's line, attribution and ⋯, and the menu's items, reach 4.5:1. */
+/** With a GIF staged at 250 × 250 the room above the composer is under 88 px, so the emoji
+ *  sheet covers `room` whole (composer included): its search and a full row of emoji show, with
+ *  nothing over them. Esc gives the message and Send back. */
+async function emojiCovers(page: Page, room: Locator, button: Locator, send: Locator) {
+  await button.click();
+  const ep = page.locator(".cs-emoji.ep");
+  await expect(ep.locator("[data-i]").first()).toBeVisible();
+  await expect(room).toHaveAttribute("data-sheet-cover", "");
+  const sheet = await box(ep);
+  const r = await box(room);
+  expect(sheet.y, "top").toBeCloseTo(r.y, 0);
+  expect(sheet.y + sheet.height, "bottom").toBeCloseTo(r.y + r.height, 0);
+  within(sheet, r);
+  within(await box(ep.locator("input")), sheet);
+  within(await box(ep.locator("[data-i]").first()), await box(ep.locator(".ep-grid")));
+  expect(
+    await ep.evaluate((el) =>
+      [el.querySelector("input"), ...el.querySelector("[data-i]")!.parentElement!.children].every(
+        (c) => {
+          if (!c) return false;
+          const b = c.getBoundingClientRect();
+          return c.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2));
+        },
+      ),
+    ),
+  ).toBe(true);
+  await columnsFit(ep);
+  return async () => {
+    await page.keyboard.press("Escape");
+    await expect(ep).toBeHidden();
+    await expect(send).toBeVisible();
+    await expect(send).toBeEnabled();
+  };
+}
+
 async function stageContrast(page: Page) {
   for (const sel of [".gs-desc", ".gs-attr", ".gs-more"])
     expect(await contrast(page.locator(sel)), sel).toBeGreaterThanOrEqual(4.5);
@@ -452,6 +487,28 @@ for (const theme of ["light", "dark"] as const) {
       await shot(page, `dm-250x250-staged-${theme}`);
       await menuFits(page);
       await shot(page, `dm-250x250-staged-menu-${theme}`);
+    });
+
+    test(`250 × 250 with a GIF staged: the emoji sheet shows its search and a row of emoji, and covers the box too once a draft leaves under 88 px (${theme})`, async ({
+      page,
+    }) => {
+      await openDm(page, { theme, w: 250, h: 250 });
+      await dmStage(page);
+      const room = page.locator("[data-gif-sheet]:has(> .ibx-comp)");
+      const emoji = page.getByRole("button", { name: "Add emoji" });
+      // With room to spare it stays above the box, clear of Send.
+      await expect(room).not.toHaveAttribute("data-sheet-cover", "");
+      const e = await emojiFits(page, emoji, room, dmSend(page));
+      expect(e.y + e.height).toBeLessThanOrEqual((await box(dmComposer(page))).y + 0.5);
+      await shot(page, `dm-250x250-staged-emoji-${theme}`);
+      await page.keyboard.press("Escape");
+      // A five-line draft leaves under 88 px: the sheet covers the thread and the box.
+      await page.getByLabel("Message").fill("one\ntwo\nthree\nfour\nfive");
+      const close = await emojiCovers(page, room, emoji, dmSend(page));
+      await shot(page, `dm-250x250-staged-emoji-cover-${theme}`);
+      await close();
+      await expect(page.getByLabel("Message")).toBeFocused();
+      await expect(page.locator(".ibx-gif-stage .gs")).toBeVisible();
     });
 
     for (const [w, h] of [INBOX, [250, 250]] as const) {
@@ -867,6 +924,23 @@ for (const theme of ["light", "dark"] as const) {
         await stageContrast(page);
         await menuFits(page, chat(page), []);
         await shot(page, `${host}-250x250-staged-menu-${theme}`);
+      });
+
+      test(`${host} 250 × 250 with a GIF staged: the emoji sheet covers the chat, with its search and a row of emoji (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: 250, h: 250, theme });
+        await stage(page);
+        const close = await emojiCovers(
+          page,
+          chat(page),
+          page.getByRole("button", { name: "Add emoji" }),
+          page.getByTestId("workspace-chat-send"),
+        );
+        await shot(page, `${host}-250x250-staged-emoji-${theme}`);
+        await close();
+        await expect(page.getByLabel("Compose message")).toBeFocused();
+        await expect(page.locator(".wc-gif-stage .gs")).toBeVisible();
       });
 
       for (const [w, h] of [[250, 250], POPOVER] as const) {

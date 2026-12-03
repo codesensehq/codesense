@@ -88,13 +88,6 @@ export function useWaitingAgentKeys(keys: readonly string[]): string[] {
   );
 }
 
-/** Whether each of `sessionIds` waits on the person, for a bar of terminal tabs. Compared by its
- *  items, so a change to another session renders nothing. */
-export function useWaitingSessions(sessionIds: readonly string[]): boolean[] {
-  useEffect(watch, []);
-  return useAgentWaitingStore(useShallow((s) => sessionIds.map((id) => s.bySession.has(id))));
-}
-
 /** What a waiting item says after "Waiting for you": its question, else what it waits on. */
 const WAIT_WORDS: Record<WaitKind, string> = {
   question: "",
