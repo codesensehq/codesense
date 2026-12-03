@@ -2,7 +2,17 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
 import { logger } from "@/shared/lib/logger";
+import {
+  closeNamedWorkspace,
+  createNamedWorkspace,
+  openNamedWorkspace,
+  resetNamedWorkspacesForTests,
+  saveNamedWorkspace,
+  setNamedWorkspaceTabs,
+} from "@/shared/stores/named-workspaces";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { revealOpenedWorkspace } from "./use-open-workspace-reveal";
 
 const showAgent = vi.hoisted(() => vi.fn(async () => ({ shown: "adopted" as const })));
@@ -226,4 +236,30 @@ it("an agent opened into a named workspace reveals it as that named workspace", 
   expect(openWorkspace).toHaveBeenCalledWith(
     expect.objectContaining({ workspaceId: "ws:research", kind: "named" }),
   );
+});
+
+it("a saved named workspace an MCP open reopens gets back its joined tabs", async () => {
+  resetNamedWorkspacesForTests();
+  useTileCellTabs.setState({ byTeam: {} });
+  const id = createNamedWorkspace({ name: "Research", createdBy: "person" });
+  setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"], active: "party:ws:lobby" });
+  await saveNamedWorkspace(id);
+  await closeNamedWorkspace(id, { interactive: false });
+  openNamedWorkspace(id);
+  useViewerStore.setState({ openWorkspace: vi.fn() });
+  await revealOpenedWorkspace({
+    target: "team-workspace",
+    teamKey: "acme:core",
+    handle: "_worker/acme/core/ws-research",
+    workspaceId: id,
+    workspaceKind: "named",
+    cwd: "/content",
+    focus: true,
+  });
+  expect(tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, "acme:core"), id)).toEqual({
+    keys: [id, "party:ws:lobby"],
+    active: "party:ws:lobby",
+  });
+  resetNamedWorkspacesForTests();
+  useTileCellTabs.setState({ byTeam: {} });
 });
