@@ -24,6 +24,7 @@ pub mod human;
 pub mod item_key;
 pub mod label;
 pub mod lifecycle;
+pub mod move_targets;
 pub mod moves;
 pub mod open;
 pub mod open_in_main;

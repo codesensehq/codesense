@@ -15,6 +15,8 @@
  * The tile menu's Pinned edge row pins the tile through the registered slot (`pin-edge-slot.ts`)
  * and, once it is pinned, closes it out of the tree as one recorded `close` and says so.
  */
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, pruneLeaf } from "@/shared/tiling/mosaic-tree";
@@ -22,6 +24,8 @@ import type { TileDrop } from "@/shared/tiling/tile-drops";
 import { tileNeighbour, type TileDirection, type TileLayout } from "@/shared/tiling/tile-keys";
 import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
+import { moveTileToWindow, type MoveOutcome } from "@/shared/windows/cross-window-move";
+import { windowMoveTargets } from "@/tauri/commands";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
 import { menuDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
@@ -188,6 +192,49 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
         };
   const name = tileName(teamKey, layout, cell);
   return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture);
+}
+
+/** One Window ‹n›: ‹title› row of a tile's Move to ▸: another window of the tile's context repo
+ *  that shows a workspace or group. `label` is the row's text, `windowLabel` the window's label
+ *  and `fileId` the file it shows, where the tile lands. */
+export interface WindowMoveRow {
+  label: string;
+  windowLabel: string;
+  fileId: string;
+}
+
+/**
+ * The Window ‹n›: ‹title› rows for a tile of `teamKey`, read from `window_move_targets` when the
+ * menu opens: each other window on the team's context repo that shows a workspace or group,
+ * minimized ones included. A window's number is the registry's, so it stays after another closes.
+ * None with the flag off, which calls nothing.
+ */
+export async function windowMoveRowsOf(teamKey: string): Promise<WindowMoveRow[]> {
+  if (!(await tilesEnabled())) return [];
+  const repo = parseTeamKey(teamKey).orgSlug;
+  const prefix = `${repo}:`;
+  const targets = await windowMoveTargets(repo);
+  return targets.flatMap((target) =>
+    target.shows.startsWith(prefix)
+      ? [
+          {
+            label: `Window ${target.number}: ${target.title}`,
+            windowLabel: target.label,
+            fileId: target.shows.slice(prefix.length),
+          },
+        ]
+      : [],
+  );
+}
+
+/** Moves the whole tile `cell` to the window of `row`, through the one cross-window move
+ *  (`cross-window-move.ts`): nothing is copied, and no layout undo step is recorded. */
+export function moveTileToWindowRow(
+  teamKey: string,
+  cell: string,
+  row: WindowMoveRow,
+): Promise<MoveOutcome> {
+  return moveTileToWindow({ teamKey, id: cell }, row.windowLabel, { fileId: row.fileId });
 }
 
 /** The one tab the Pinned edge row pins for `cell`, or null for a tile of more tabs: what pinning a

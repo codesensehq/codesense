@@ -223,7 +223,7 @@ pub struct Listed {
 }
 
 /// What a group's path holds.
-enum Head {
+pub(super) enum Head {
     Absent,
     Deleted(u64),
     File(Loaded),
@@ -231,16 +231,16 @@ enum Head {
 }
 
 /// What a planned write lays down.
-enum Body {
+pub(super) enum Body {
     File(GroupFile),
     Tombstone(Tombstone),
 }
 
 /// A write planned from the head, before anything is written.
-struct Planned {
-    rev: u64,
-    body: Body,
-    placed: Option<Placed>,
+pub(super) struct Planned {
+    pub(super) rev: u64,
+    pub(super) body: Body,
+    pub(super) placed: Option<Placed>,
 }
 
 /// One profile's group files for one context repo.
@@ -567,6 +567,51 @@ impl GroupStore {
         Ok(Some(planned))
     }
 
+    /// [`Self::transact`] for two files of this store under one process lock and one folder
+    /// lock: `plan` reads both heads (the first file's, then the second's) and plans both
+    /// writes, nothing is written when it refuses, and then the first is written and the second.
+    /// The first plan is `None` when only the second writes. A failed second write leaves the
+    /// first in place.
+    pub(super) fn transact_pair<E: From<StoreError>>(
+        &self,
+        first: PathBuf,
+        second: PathBuf,
+        plan: impl Fn(&Path, &Head, &Path, &Head) -> Result<(Option<Planned>, Planned), E>,
+    ) -> Result<(Option<Planned>, Planned), E> {
+        let _write = WRITE
+            .lock()
+            .map_err(|_| StoreError::Io("the group store is unavailable".into()))?;
+        let first = self.checked_path(first)?;
+        let second = self.checked_path(second)?;
+        plan(&first, &read_head(&first), &second, &read_head(&second))?;
+        scratch_space::open_group_space(&self.home, &self.principal, &self.org, self.tiles)
+            .map_err(|e| StoreError::Io(e.to_string()))?;
+        let _folder = self.lock_folder()?;
+        let first = self.checked_path(first)?;
+        let second = self.checked_path(second)?;
+        let (one, two) = plan(&first, &read_head(&first), &second, &read_head(&second))?;
+        if let Some(one) = &one {
+            self.write_planned(&first, one)?;
+        }
+        self.write_planned(&second, &two)?;
+        Ok((one, two))
+    }
+
+    /// Lays down `planned` at `path` and records it, as [`Self::transact_if`] does.
+    fn write_planned(&self, path: &Path, planned: &Planned) -> Result<(), StoreError> {
+        match &planned.body {
+            Body::File(file) => self.write_json(path, file)?,
+            Body::Tombstone(tombstone) => self.write_json(path, tombstone)?,
+        }
+        record(path, planned.placed.clone());
+        Ok(())
+    }
+
+    /// The path of the group file `id`, checked.
+    pub(super) fn path_of(&self, id: &str) -> Result<PathBuf, StoreError> {
+        self.group_file(id)
+    }
+
     /// Maps every tile ref of the group `id`, in its tree and its closed list, through `map`
     /// (`None` keeps a ref), in one compare-and-set write by `writer` on the head read under the
     /// lock. A tab that two tiles hold once mapped is dropped from the later one, as a load
@@ -833,7 +878,7 @@ fn next_rev(head_rev: u64) -> Result<u64, StoreError> {
 }
 
 /// The file `write` leaves on `head`, or why it leaves none.
-fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, StoreError> {
+pub(super) fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, StoreError> {
     let (head_rev, root, closed) = match head {
         Head::Unreadable => return Err(StoreError::Unreadable),
         Head::Absent => (0, None, vec![]),
@@ -1302,7 +1347,7 @@ fn closed_op_problem(op: &KitOp) -> Option<String> {
 }
 
 /// Why the store refuses a tree: a node it refuses, or a tab two tiles both hold.
-fn root_problem(root: &SavedNode) -> Option<String> {
+pub(super) fn root_problem(root: &SavedNode) -> Option<String> {
     Option::or_else(tree_problem(root), || {
         first_repeated_tab(root, &mut vec![]).map(|tab| format!("the tab {tab:?} is in two tiles"))
     })

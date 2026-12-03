@@ -666,6 +666,31 @@ export function flushGroupCommits(target?: LayoutTarget): Promise<void> {
   });
 }
 
+/** The file `target` lives in and the rev this window holds of it, after every pending commit is
+ *  sent: what a write across two files (`window_move_tile`) names as its source base. Undefined
+ *  with the flag off. */
+export function layoutHead(
+  target: LayoutTarget,
+): Promise<{ org: string; file: GroupFileRef; rev: number } | undefined> {
+  return inLane(async () => {
+    if (!(await tilesEnabled())) return undefined;
+    const f = await fileFor(target);
+    await sendPending(f);
+    return { org: f.org, file: f.file, rev: f.rev };
+  }).then((head) => head ?? undefined);
+}
+
+/** Reads `target`'s head and shows it: after a write this client didn't make (a tile moved out
+ *  to another window), so the next save is on a rev the store holds. */
+export function reloadLayout(target: LayoutTarget): Promise<void> {
+  return inLane(async () => {
+    const f = await fileFor(target);
+    const before = f.shown;
+    await readHead(f);
+    reshow(f, before);
+  }).then(() => undefined);
+}
+
 /** The layouts `state` holds: each team's foreground and rails, and each saved tab grid. */
 function targetsOf(state: LayoutSlices): LayoutTarget[] {
   const teams = new Set([...Object.keys(state.workspaces), ...Object.keys(state.foregroundLayout)]);

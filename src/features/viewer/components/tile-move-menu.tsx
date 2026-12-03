@@ -13,7 +13,7 @@
  * shell's or an agent's tab menu also has Rename…, which edits
  * its name in place (`tile-tab-rename.ts`).
  */
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import {
   DropdownMenuItem,
@@ -30,18 +30,23 @@ import {
   evenOutTiles,
   swapTiles,
   toggleTileExpand,
+  workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import {
   moveRowsOf,
   moveTileTab,
+  moveTileToWindowRow,
   moveWholeTile,
   pinKeyOf,
   pinTileToEdge,
   splitTileTab,
   swapRowsOf,
+  windowMoveRowsOf,
   type MoveWhat,
+  type WindowMoveRow,
 } from "@/features/viewer/lib/tile-menu-moves";
+import { logger } from "@/shared/lib/logger";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import {
   MOVE_TO_NEW_WINDOW,
@@ -202,12 +207,43 @@ export function MoveToRows({ teamKey, cell, what }: MoveMenuProps & { what: Move
   );
 }
 
+/** The Window ‹n›: ‹title› rows of a whole tile's Move to ▸, below its tile rows: the other windows
+ *  of the tile's context repo, read when the submenu opens (it mounts then). A workspace moves
+ *  with Open in New Window, so it has none. */
+function WindowMoveRows({ teamKey, cell }: MoveMenuProps) {
+  const [rows, setRows] = useState<readonly WindowMoveRow[]>([]);
+  useEffect(() => {
+    let live = true;
+    windowMoveRowsOf(teamKey)
+      .then((read) => live && setRows(read))
+      .catch((e: unknown) => logger.warn("windows", `move targets not read: ${String(e)}`));
+    return () => {
+      live = false;
+    };
+  }, [teamKey]);
+  if (rows.length === 0 || workspaceLeavesOf(teamKey).has(cell)) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      {rows.map((row) => (
+        <DropdownMenuItem
+          key={row.windowLabel}
+          onSelect={() => void moveTileToWindowRow(teamKey, cell, row)}
+        >
+          {row.label}
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+}
+
 function MoveToSub(props: MoveMenuProps & { what: MoveWhat }) {
   return (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>Move to</DropdownMenuSubTrigger>
       <DropdownMenuSubContent data-tile-move-menu="">
         <MoveToRows {...props} />
+        {props.what.kind === "tile" && <WindowMoveRows teamKey={props.teamKey} cell={props.cell} />}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );

@@ -552,7 +552,7 @@ fn leaf(id: &str) -> SavedNode {
 }
 
 /// The leaf `id` names, with its tabs.
-fn leaf_node(root: &SavedNode, id: &str) -> Option<SavedNode> {
+pub(super) fn leaf_node(root: &SavedNode, id: &str) -> Option<SavedNode> {
     node_at(root, &find_leaf_path(root, id)?).cloned()
 }
 
