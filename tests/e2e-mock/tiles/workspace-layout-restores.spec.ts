@@ -13,9 +13,6 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * workspace is switched to and back, (c) after the app reloads, and (d) after an Arrange preset is
  * picked and a divider dragged: the layout reads Custom, not the preset, and stays so.
  *
- * (a), (c) and (d) are marked as expected to fail until their fixes land (each says why): the
- * spec records the gaps, and Playwright flags a case that starts passing so the mark comes off.
- *
  * What persists through the reload: the real app's own path. The team's layout group file
  * (`layout-store-client.ts`: tree, sizes, each tile's tabs, read back by `hydrateLayouts`),
  * `app-state.json` (the open workspaces and the active one) and the terminal host's layout (the
@@ -319,9 +316,24 @@ test("(c) after the app reloads, the workspace reopened comes back as it was @p0
   // `loadMigration: "drop"`), so the person reopens it from the Workspaces list.
   await expect.poll(() => drawn(page), { timeout: 30_000 }).toContain(NOTES);
   await expect(frameOf(page, ws)).toHaveCount(0);
-  await openWorkspace(page, ws);
+  // Through the row's menu in the Workspaces list (the left nav, so out of full screen and back):
+  // the menu handing focus back to its trigger must not keep it from the terminal.
+  await page.getByRole("button", { name: "Back to bottom pane" }).click();
+  await page.getByRole("radio", { name: "Workspaces" }).click();
+  const list = page.getByRole("tree", { name: "Workspaces" });
+  await list.getByRole("treeitem", { name: /^Release prep, saved, not open/ }).hover();
+  await list.getByRole("button", { name: "More for Release prep" }).click();
+  await page.getByRole("menuitem", { name: "Open below" }).click();
   await expect(frameOf(page, ws)).toHaveCount(1);
   await expect(barOf(page, ws).getByRole("tab")).toHaveCount(2);
+  // Keyboard focus is in the shown terminal, the first tab's, ready to type.
+  const typing = page.locator(`[data-tile-body="${ws}"] [data-pane-active] .xterm textarea`);
+  await expect(typing).toBeFocused();
+  await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
+  // Back to full screen, the boxes' frame, whose button takes focus; back in the tile, as in (d).
+  await page.getByRole("button", { name: "Full screen" }).click();
+  await barOf(page, ws).getByRole("tab").first().click();
+  await expect(frameOf(page, ws)).toHaveAttribute("data-tile-focused");
   await flush(page);
   await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
   expectSame(await shapeOf(page, ws), shape);

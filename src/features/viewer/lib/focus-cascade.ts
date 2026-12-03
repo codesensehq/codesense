@@ -8,7 +8,7 @@ import {
 import { supersedes, type FocusIntent, type Presence } from "./cli-workspace/activation";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { isTerminalPopupFocused } from "@/shared/lib/focus-utils";
-import { queryShown } from "@/shared/lib/warm-scopes";
+import { queryAllShown, queryShown } from "@/shared/lib/warm-scopes";
 import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
@@ -59,7 +59,7 @@ export function focusWorkspaceTerminal(workspaceId: string): boolean {
   if (typeof document === "undefined") return false;
   // With tiles on, a workspace's terminals sit in its tile's body, which carries no pane id;
   // the tile host shows one team's tiles, and a hidden team's body is inert.
-  const bodies = document.querySelectorAll<HTMLElement>(
+  const bodies = queryAllShown(
     `[data-tile-body="${CSS.escape(workspaceId)}"][data-tile-shown="true"]`,
   );
   const frames = [
