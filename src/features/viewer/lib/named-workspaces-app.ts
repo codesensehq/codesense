@@ -3,7 +3,8 @@
  * Named workspaces in the window: the slice (`named-workspaces`) holds the records, this opens
  * them as `named` workspaces in the viewer store and keeps their agents current.
  *
- * - New workspace opens an "Untitled ‹n›" workspace at the team's folder and focuses it.
+ * - New workspace opens an "Untitled ‹n›" workspace at the team's folder and focuses it; so does
+ *   opening a file with no workspace open, the file its first tab.
  * - A workspace's agents follow its tabs: a tab opened in it is launched there (Discard stops
  *   it); one that closes leaves the record. A saved workspace autosaves each change.
  * - Close keeps every agent running (the tabs stay as a closed-but-running shadow). Discard
@@ -53,6 +54,7 @@ import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 
 import { useAgentListProjectionStore } from "./agent-list-projection";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
+import { setUntitledOpener } from "./tile-key-actions";
 
 /** The `agentKey` a plain terminal tab records. */
 export const TERMINAL_AGENT = "terminal";
@@ -104,6 +106,14 @@ export async function newNamedWorkspace(
   });
   showInViewer(teamKey, id, cwd, createdBy === "person");
   return id;
+}
+
+/** Opens a new "Untitled ‹n›" for a person's open with no workspace open, focused and with no
+ *  shell of its own: what they opened is its first tab. */
+function openUntitledForOpen(teamKey: string): void {
+  const cwd = teamFolder(teamKey);
+  const id = createNamedWorkspace({ ...(cwd ? { cwd } : {}), createdBy: "person" });
+  showInViewer(teamKey, id, cwd, true, false);
 }
 
 /** Whether `workspaceId` names a named workspace. */
@@ -349,6 +359,7 @@ export function bootNamedWorkspaces(): Promise<void> {
     setNamedWorkspacesPersistence(tauriNamedWorkspaces);
     setDiscardedAgentsStopper(stopDiscarded);
     setDiscardedTabsDropper(dropJoinedTabs);
+    setUntitledOpener(openUntitledForOpen);
     try {
       await loadNamedWorkspaces();
     } catch (error) {
