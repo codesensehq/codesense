@@ -21,6 +21,7 @@ fn record(id: &str, name: &str) -> SavedWorkspace {
             tile_key: None,
             launched_here: Some(true),
         }],
+        tabs: None,
     }
 }
 
@@ -88,4 +89,30 @@ fn the_tiles_flag_never_touches_the_file() {
         assert_eq!(crate::flags::tiles_at_boot(dir.path()), on);
         assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:kept", "Kept")]);
     }
+}
+
+#[test]
+fn joined_tabs_round_trip_and_an_old_record_loads_without_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut alpha = record("ws:alpha", "Alpha");
+    alpha.tabs = Some(SavedTabs {
+        keys: vec!["doc:acme:core/README.md".into(), "party:ws:lobby".into()],
+        active: Some("party:ws:lobby".into()),
+    });
+    put_in(dir.path(), alpha.clone()).unwrap();
+    put_in(dir.path(), record("ws:beta", "Beta")).unwrap();
+    assert_eq!(list_in(dir.path()).unwrap(), vec![alpha, record("ws:beta", "Beta")]);
+
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(file_in(dir.path())).unwrap()).unwrap();
+    assert_eq!(raw["workspaces"][0]["tabs"]["keys"][1], "party:ws:lobby");
+    assert_eq!(raw["workspaces"][0]["tabs"]["active"], "party:ws:lobby");
+    assert!(raw["workspaces"][1].get("tabs").is_none());
+
+    let old: SavedWorkspace = serde_json::from_value(serde_json::json!({
+        "id": "ws:a", "name": "A", "createdAtMs": 1, "savedAtMs": 1, "lastOpenedAtMs": 1,
+        "createdBy": "person", "agents": []
+    }))
+    .unwrap();
+    assert_eq!(old.tabs, None);
 }

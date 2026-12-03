@@ -50,6 +50,14 @@ pub struct SavedAgent {
     pub launched_here: Option<bool>,
 }
 
+/// The tile tabs joined to a saved workspace's tile, in order, and the one it shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedTabs {
+    pub keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active: Option<String>,
+}
+
 /// One saved workspace, as the window's slice sends it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,6 +74,8 @@ pub struct SavedWorkspace {
     pub created_by: CreatedBy,
     #[serde(default)]
     pub agents: Vec<SavedAgent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<SavedTabs>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
