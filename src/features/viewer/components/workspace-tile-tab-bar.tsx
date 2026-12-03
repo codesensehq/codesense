@@ -30,6 +30,7 @@ import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
 import { useSessionHomeWorkspace } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { agentRowNames } from "@/features/viewer/lib/agent-row-presentation";
+import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
 import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import { isTypedByHand } from "@/features/viewer/lib/session-states";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
@@ -124,9 +125,14 @@ function tabAnchor(tabId: string, tabs: readonly TerminalTab[]): HTMLElement | n
 }
 
 /** The shown terminal's Chat | CLI switch, icon only, as an agent tile's and the strip caption's:
- *  the same view and the same ⌘I. Nothing renders while no agent CLI runs in it. */
+ *  the same view and the same ⌘I. An agent's tab keeps it once the agent ended, its Chat showing
+ *  the history; a shell has none. */
 function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
   const chatShown = useAgentChatShown(tab.sessionId);
+  // An agent's, running or ended: the roster keeps an ended agent's row.
+  const agent = useAgentListProjectionStore(
+    (s) => s.sessions?.some((r) => r.sessionId === tab.sessionId && isFleetAgent(r)) ?? false,
+  );
   const inputNeeded = useCliInputNeeded(tab.sessionId);
   return (
     <SessionChatCliSwitch
@@ -136,10 +142,11 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
       iconOnly
       party
       inputNeeded={inputNeeded}
+      agent={agent}
       // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
       onChange={(next, how) => {
         const focus = how === "pointer" ? "focus" : "keep";
-        if (next === "chat") showAgentChat(tab.sessionId, focus);
+        if (next === "chat") showAgentChat(tab.sessionId, focus, { ended: agent });
         else showAgentCli(tab.sessionId, focus);
       }}
     />
