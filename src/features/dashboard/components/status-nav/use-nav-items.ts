@@ -53,6 +53,7 @@ import type { NavChange } from "@/features/git-sync/lib/nav-changes";
 // SLW-NC-7: stable empty-array identity so the store default + team-pins default
 // don't spawn a new [] each render (would thrash memos).
 const EMPTY_PINS: string[] = [];
+const NO_ENTRIES: FileEntry[] = [];
 // Soft cap on TEAM pins — allowed past it, but the write nudges with a toast.
 const TEAM_PIN_SOFT_CAP = 20;
 
@@ -81,6 +82,10 @@ interface UseNavItemsArgs {
   changesCloneRoot?: string | null;
   /** Folders collapsed in the Changes view. */
   changesCollapsed: ReadonlySet<string>;
+  /** A scan is reading: open folders it hasn't listed yet show a loading row. */
+  reading?: boolean;
+  /** Nothing read yet: disk folders wait for the tree, so they don't flash in and then remount. */
+  cold?: boolean;
 }
 
 export function useNavItems({
@@ -102,6 +107,8 @@ export function useNavItems({
   changes,
   changesCloneRoot,
   changesCollapsed,
+  reading = false,
+  cold = false,
 }: UseNavItemsArgs) {
   // List non-scanner content at the viewer root.
   // R-14: scanner walks all of viewerRoot, so .md and .html files (scanner-
@@ -110,7 +117,8 @@ export function useNavItems({
   // scanner walks. `CLAUDE.md` likewise becomes a DocRow via the scanner.
   // Non-scanner content (images, json, etc.) still lands here as
   // `generic-dir` / `generic-file`.
-  const [viewerRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
+  const [listedRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
+  const viewerRootEntries = cold ? NO_ENTRIES : listedRootEntries;
   useEffect(() => {
     if (!viewerRootPath || isDrilledIn) {
       // Synchronous reset on filter change so stale entries don't
@@ -284,6 +292,7 @@ export function useNavItems({
               keep: (st) =>
                 (storyFilter?.(st) ?? true) &&
                 (!search || search.matchedFilePaths.has(st.filePath)),
+              keepPending: (path) => !search || search.matchedFilePaths.has(path),
               groupOf: (st) => stageGroupOf(lensStoryOf(st)),
               doneOpen: view.doneOpen,
             })
@@ -297,6 +306,7 @@ export function useNavItems({
               countsByAbsPath,
               isDrilledIn: !!isDrilledIn,
               search: search ?? undefined,
+              reading,
             }),
     [
       changesView,
@@ -316,6 +326,7 @@ export function useNavItems({
       countsByAbsPath,
       isDrilledIn,
       search,
+      reading,
     ],
   );
 

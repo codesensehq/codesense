@@ -644,4 +644,40 @@ describe("usePipelineTree partial trees", () => {
     expect(result.current.partialTree).toBe(again);
     expect(result.current.loading).toBe(false);
   });
+
+  it("commits a final tree with an equal fingerprint over a held partial", async () => {
+    const { result } = renderHook(() => usePipelineTree("/r1", ""));
+    await settle();
+    const stopped = stoppedTree();
+    await settle(() => reads[0].finish(stopped));
+    const committed = result.current.tree;
+    await settle(() => result.current.refetch());
+    await settle(() => reads[1].emit(partial()));
+    // Its stripped tree fingerprints the same as the one held, and it still replaces the partial.
+    const again = stoppedTree();
+    await settle(() => reads[1].finish(again));
+    expect(result.current.tree).not.toBe(committed);
+    expect(result.current.tree).toEqual(committed);
+    expect(result.current).toMatchObject({ partialTree: again, loading: false, stalled: false });
+  });
+
+  it("passes a partial sender at every caller's shape: team, private, and the plain callers", async () => {
+    const source: RepoState = {
+      repoPath: "/ctx/private",
+      repoName: "private",
+      contextRepoPath: "/ctx/private",
+      teamContentPath: "/ctx/private/content",
+      hasRemote: false,
+      remoteUrl: null,
+      mainDoc: "",
+    };
+    renderHook(() => usePipelineTree("/r1", "", undefined, true, "acme:planning"));
+    renderHook(() => usePipelineTree("/ctx/private", "", source, true, "acme:planning"));
+    renderHook(() => usePipelineTree("/r1", ""));
+    await settle();
+    expect(new Set(scanMock.mock.calls.map((call) => call[0]))).toEqual(
+      new Set([TEAM_CONTENT, "/ctx/private/content"]),
+    );
+    for (const call of scanMock.mock.calls) expect(call[7]).toBeTypeOf("function");
+  });
 });

@@ -1691,4 +1691,28 @@ describe("PipelineStatusNav", () => {
       "1 of 3 stories done",
     );
   });
+
+  it("a file not parsed yet sits among the stories and offers no file actions", () => {
+    const tree = makeTree({
+      stories: [makeStory("alpha.md", "todo"), makeStory("gamma.md", "todo")],
+      docs: [{ fileName: "beta.md", filePath: "/repo/beta.md", pending: true }],
+      progress: { filesSeen: 3, filesPending: 1, dirsPending: 0, stopped: false },
+    });
+    render(
+      <PipelineStatusNav
+        tree={tree}
+        repoPath="/repo"
+        selectedPath={null}
+        onFileSelect={onFileSelect}
+      />,
+    );
+    const names = screen.getAllByRole("listitem").map((row) => row.textContent ?? "");
+    const at = (name: string) => names.findIndex((text) => text.includes(name));
+    expect(at("alpha")).toBeLessThan(at("beta"));
+    expect(at("beta")).toBeLessThan(at("gamma"));
+    fireEvent.contextMenu(screen.getByText("beta"));
+    expect(screen.queryByRole("menu", { name: "File actions" })).toBeNull();
+    fireEvent.contextMenu(screen.getByText("alpha"));
+    expect(screen.getByRole("menu", { name: "File actions" })).toBeInTheDocument();
+  });
 });
