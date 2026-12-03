@@ -115,7 +115,7 @@ export function diffTabFace({ key, row }: { key: string; row?: DiffWorktreeRow }
 
 /** A workspace's Party room: the users glyph in the room's violet, and the person's unread count
  *  in the room, which every surface showing the room shares. */
-export function partyTabFace({ key, room }: { key: string; room: string }): TileTab {
+function partyTabFace({ key, room }: { key: string; room: string }): TileTab {
   return {
     key,
     kind: "party",
