@@ -1,7 +1,17 @@
 // SPDX-License-Identifier: MIT
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import { useGroupRef, type Layout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { ScopedPortal } from "@/shared/lib/warm-scopes/owning-scope";
 
 // ---------------------------------------------------------------------------
 // TileGroup: the reusable split tiling primitive (one group of a mosaic).
@@ -21,6 +31,55 @@ export interface TileLike {
   key: string;
 }
 
+/** The tiles' own divider, set only by the tile host (with tiles on): a 9 px hit area over the
+ *  gap that lights on hover and while held, the resize pointer, and the split as percentages
+ *  while it moves. Unset, a group draws today's handle. */
+export interface TileDividerOptions {
+  /** A key pressed on divider `index` (the divider's arrow steps ride here). */
+  onKeyDown?: (index: number, event: KeyboardEvent<HTMLElement>) => void;
+  /** Divider `index` was double-clicked, after its pair evened. */
+  onDoubleClick?: (index: number) => void;
+  /** The layer the tile bodies are drawn in, above the tiles. Given, each divider draws its hit
+   *  area there, over the bodies' edges, so a pointer can reach it; not given, in its separator. */
+  hitLayer?: HTMLElement | null;
+  /** Calls `changed` each time the tiles are measured (a resize of the window, the tiles or the
+   *  layer); returns its unsubscribe. A hit area in the layer re-measures on it. */
+  subscribeLayout?: (changed: () => void) => () => void;
+}
+
+/** Set on the document element while a tile or tab drag is live: a divider's hit area in the
+ *  body layer then takes no pointer, so the drag's zones hit-test as drawn. */
+export const TILE_DRAGGING_ATTR = "data-tile-dragging";
+
+/** What moved a split's sizes: a divider's drag let go, its double-click's even-out, or a key on
+ *  it. */
+export type SizesCommitCause = "release" | "even" | "key";
+
+/** The tiles' divider's hit area across the gap, in pixels. */
+const TILE_DIVIDER_HIT_PX = 9;
+
+/** A mouse's resize target is the hit area; a finger's stays the library's own. */
+const TILE_DIVIDER_TARGET = { fine: TILE_DIVIDER_HIT_PX, coarse: 20 };
+
+/** The live layout while a divider moves, in tile order, to the one divider held. */
+interface LiveSplit {
+  listen: (listener: (sizes: number[]) => void) => () => void;
+  emit: (sizes: number[]) => void;
+}
+
+function liveSplitChannel(): LiveSplit {
+  const listeners = new Set<(sizes: number[]) => void>();
+  return {
+    listen: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit: (sizes) => {
+      for (const listener of listeners) listener(sizes);
+    },
+  };
+}
+
 export interface TileRenderContext {
   index: number;
 }
@@ -32,8 +91,8 @@ interface TileGroupProps<T extends TileLike> {
   /** Persisted percent sizes (parallel to `tiles`); reconciled to the live
    *  tile count (R-3). */
   sizes: number[];
-  /** Commit new sizes (store setter persists, debounced) — AC-9. */
-  onSizesCommit: (sizes: number[]) => void;
+  /** Commit new sizes (store setter persists, debounced) — AC-9. `cause` says what moved them. */
+  onSizesCommit: (sizes: number[], cause: SizesCommitCause) => void;
   renderTile: (tile: T, ctx: TileRenderContext) => ReactNode;
   /** Minimum tile size as a percent of the region. Default 10. */
   minSizePct?: number;
@@ -63,6 +122,8 @@ interface TileGroupProps<T extends TileLike> {
   railPx?: number;
   /** A rail was dragged back out. */
   onUnfold?: (key: string) => void;
+  /** The tiles' divider in place of today's handle (see `TileDividerOptions`). */
+  tileDivider?: TileDividerOptions;
 }
 
 /**
@@ -107,8 +168,12 @@ export function TileGroup<T extends TileLike>({
   railKeys,
   railPx = 30,
   onUnfold,
+  tileDivider,
 }: TileGroupProps<T>) {
   const groupRef = useGroupRef();
+  // The layout as it moves goes to the held divider only: nothing else renders, nothing is
+  // stored, until the release commits once.
+  const [liveSplit] = useState(liveSplitChannel);
   const stored = reconcileSizes(sizes, tiles.length);
   const drawn =
     drawnSizes && drawnSizes.length === tiles.length
@@ -161,6 +226,8 @@ export function TileGroup<T extends TileLike>({
   const userResizeEndRef = useRef<(() => void) | null>(null);
   // The divider the person is dragging, by index, when they took hold of one.
   const dividerRef = useRef<number | null>(null);
+  // What the next layout the person made comes from.
+  const causeRef = useRef<SizesCommitCause>("release");
   useLayoutEffect(() => {
     userResizingRef.current = false;
     userResizeEndRef.current?.();
@@ -173,6 +240,7 @@ export function TileGroup<T extends TileLike>({
     // A press on a rail unfolds it: the layout it changes is drawn, never the person's.
     if (event.target instanceof Element && event.target.closest("[data-tile-rail]")) return;
     dividerRef.current = dividerIndex(event.currentTarget, event.target);
+    causeRef.current = "release";
     userResizingRef.current = true;
     if (userResizeEndRef.current) return;
     // The group reports the drag's layout on release; the flag drops just after.
@@ -191,6 +259,7 @@ export function TileGroup<T extends TileLike>({
   const onSeparatorKey = (target: EventTarget) => {
     if (!(target instanceof Element) || !target.hasAttribute("data-separator")) return;
     dividerRef.current = target.parentElement ? dividerIndex(target.parentElement, target) : null;
+    causeRef.current = "key";
     userResizingRef.current = true;
     setTimeout(() => {
       if (!userResizeEndRef.current) userResizingRef.current = false;
@@ -207,7 +276,9 @@ export function TileGroup<T extends TileLike>({
     if (Math.abs(ordered.reduce((a, b) => a + b, 0) - 100) > 1) return;
     if (sameLayout(ordered, reconciled)) return;
     if (userResizingRef.current) {
-      onSizesCommit(drawn ? draggedPair(ordered) : ordered);
+      // An even-out commits itself, once, with the layout the group took.
+      if (causeRef.current !== "even")
+        onSizesCommit(drawn ? draggedPair(ordered) : ordered, causeRef.current);
       return;
     }
     if (assertedRef.current && sameLayout(ordered, assertedRef.current)) return;
@@ -246,10 +317,12 @@ export function TileGroup<T extends TileLike>({
     const next = [...current];
     next[index] = half;
     next[index + 1] = half;
+    causeRef.current = "even";
     userResizingRef.current = true;
     const applied = inTileOrder(group.setLayout(layoutFor(next)));
     userResizingRef.current = userResizeEndRef.current !== null;
-    if (applied.length === tiles.length && !sameLayout(applied, reconciled)) onSizesCommit(applied);
+    if (applied.length === tiles.length && !sameLayout(applied, reconciled))
+      onSizesCommit(applied, "even");
   };
 
   if (tiles.length === 0) return null;
@@ -269,6 +342,14 @@ export function TileGroup<T extends TileLike>({
       disabled={disabled || zoomActive}
       defaultLayout={layoutFor(reconciled)}
       onLayoutChanged={handleLayoutChanged}
+      onLayoutChange={
+        tileDivider
+          ? (layout: Layout) => {
+              liveSplit.emit(inTileOrder(layout));
+            }
+          : undefined
+      }
+      resizeTargetMinimumSize={tileDivider ? TILE_DIVIDER_TARGET : undefined}
       onPointerDownCapture={beginUserResize}
       onKeyDownCapture={(e) => onSeparatorKey(e.target)}
       className="h-full w-full"
@@ -280,8 +361,19 @@ export function TileGroup<T extends TileLike>({
           isLast={i === tiles.length - 1}
           minSize={railKeys?.has(tile.key) ? railPx : (minSizePx ?? `${minSizePct}%`)}
           zoomActive={zoomActive}
+          groupDisabled={disabled}
           isZoomed={tile.key === zoomedKey}
           onEvenPair={() => evenPairAt(i)}
+          divider={
+            tileDivider
+              ? {
+                  index: i,
+                  direction,
+                  live: liveSplit,
+                  options: tileDivider,
+                }
+              : undefined
+          }
         >
           {renderTile(tile, { index: i })}
         </PanelWithHandle>
@@ -309,8 +401,17 @@ interface PanelWithHandleProps {
   zoomActive: boolean;
   /** SW-EW-4: THIS panel is the zoomed one. */
   isZoomed: boolean;
+  /** The whole group is hidden (a zoom elsewhere): its dividers take nothing. */
+  groupDisabled?: boolean;
   /** Even this panel and the next (the separator after it was double-clicked). */
   onEvenPair: () => void;
+  /** The tiles' divider after this panel, in place of today's handle. */
+  divider?: {
+    index: number;
+    direction: "row" | "column";
+    live: LiveSplit;
+    options: TileDividerOptions;
+  };
   children: ReactNode;
 }
 
@@ -323,7 +424,9 @@ function PanelWithHandle({
   minSize,
   zoomActive,
   isZoomed,
+  groupDisabled = false,
   onEvenPair,
+  divider,
   children,
 }: PanelWithHandleProps) {
   // react-resizable-panels v4.8 treats a BARE NUMBER as pixels and a "%"-string
@@ -358,7 +461,10 @@ function PanelWithHandle({
       {/* withHandle = a visible grip; the hover tint makes the otherwise 1px
           separator findable and signals it's draggable. Hidden while zoomed
           (no resizing a single full-region tile). */}
-      {!isLast && (
+      {!isLast && divider && (
+        <TileDivider {...divider} hidden={zoomActive || groupDisabled} onEvenPair={onEvenPair} />
+      )}
+      {!isLast && !divider && (
         <ResizableHandle
           withHandle
           onDoubleClick={onEvenPair}
@@ -367,6 +473,194 @@ function PanelWithHandle({
           }`}
         />
       )}
+    </>
+  );
+}
+
+interface TileDividerProps {
+  index: number;
+  direction: "row" | "column";
+  live: LiveSplit;
+  options: TileDividerOptions;
+  hidden: boolean;
+  onEvenPair: () => void;
+}
+
+/** One split's share either side of a divider, as whole percentages of the pair: "62 / 38". */
+function pairReadout(sizes: readonly number[], index: number): string | null {
+  const before = sizes[index];
+  const after = sizes[index + 1];
+  if (before == null || after == null || before + after <= 0) return null;
+  const share = Math.round((before / (before + after)) * 100);
+  return `${share} / ${100 - share}`;
+}
+
+/** Places `hit` on the 9 px band centred on `separator`, in `layer`'s own coordinates. */
+function placeStrip(
+  separator: HTMLElement | null,
+  hit: HTMLElement | null,
+  layer: HTMLElement | null,
+  row: boolean,
+) {
+  if (!layer || !separator || !hit) return;
+  const s = separator.getBoundingClientRect();
+  const l = layer.getBoundingClientRect();
+  const half = TILE_DIVIDER_HIT_PX / 2;
+  const left = row ? s.left - l.left + s.width / 2 - half : s.left - l.left;
+  const top = row ? s.top - l.top : s.top - l.top + s.height / 2 - half;
+  Object.assign(hit.style, {
+    left: `${left}px`,
+    top: `${top}px`,
+    width: `${row ? TILE_DIVIDER_HIT_PX : s.width}px`,
+    height: `${row ? s.height : TILE_DIVIDER_HIT_PX}px`,
+  });
+}
+
+/** The tiles' divider over the separator: lit on hover and while held, the resize pointer over
+ *  its 9 px hit area, and while held the split as percentages, kept here so a drag writes
+ *  nothing per frame. Its keys and double-click go to `options` (the double-click after the
+ *  pair evens).
+ *
+ *  With a hit layer the hit area is drawn there, above the bodies that cover the separator's
+ *  sides. The panels library takes no press on an element above its group, so a press on the
+ *  strip captures the pointer and is handed to the separator as the library's own press; the
+ *  moves and the release follow the capture. */
+function TileDivider({ index, direction, live, options, hidden, onEvenPair }: TileDividerProps) {
+  const [hovered, setHovered] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [readout, setReadout] = useState<string | null>(null);
+  const row = direction === "row";
+  const separator = useRef<HTMLDivElement | null>(null);
+  const layer = options.hitLayer ?? null;
+  const hitStrip = useRef<HTMLSpanElement | null>(null);
+  // The strip is placed by writing its style, so a measure renders nothing: after each render (a
+  // split's sizes changed), on a window resize and each time the host measures its tiles.
+  const measure = useCallback(
+    () => placeStrip(separator.current, hitStrip.current, layer, row),
+    [layer, row],
+  );
+  useLayoutEffect(measure);
+  // The strip mounts again when its hidden team is shown, with nothing here re-rendering, so it
+  // is placed as it attaches.
+  const attachStrip = useCallback(
+    (el: HTMLSpanElement | null) => {
+      hitStrip.current = el;
+      placeStrip(separator.current, el, layer, row);
+    },
+    [layer, row],
+  );
+  const { subscribeLayout } = options;
+  useEffect(() => {
+    if (!layer) return;
+    window.addEventListener("resize", measure);
+    const unsubscribe = subscribeLayout?.(measure);
+    return () => {
+      window.removeEventListener("resize", measure);
+      unsubscribe?.();
+    };
+  }, [measure, layer, subscribeLayout]);
+  useEffect(() => {
+    if (!held) return;
+    const stopListening = live.listen((sizes) => {
+      const next = pairReadout(sizes, index);
+      if (next !== null) setReadout(next);
+      measure();
+    });
+    const release = () => {
+      setHeld(false);
+      setReadout(null);
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      stopListening();
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, [held, index, live, measure]);
+  const lit = hovered || held;
+  const evenPair = () => {
+    onEvenPair();
+    options.onDoubleClick?.(index);
+  };
+  const press = (event: ReactPointerEvent<HTMLElement>) => {
+    const el = separator.current;
+    if (!el) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    el.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        button: event.button,
+        buttons: event.buttons,
+      }),
+    );
+  };
+  const cursor = row ? "cursor-col-resize" : "cursor-row-resize";
+  const readoutText = (className: string) =>
+    readout !== null && (
+      <span
+        aria-hidden="true"
+        data-divider-readout=""
+        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-popover px-1.5 py-0.5 text-xs whitespace-nowrap text-popover-foreground tabular-nums shadow ${className}`}
+      >
+        {readout}
+      </span>
+    );
+  // In the layer, the strip sits above the bodies and under a pane open over the tiles (z-10);
+  // the readout is drawn in it, centred on the seam, so it paints over the bodies. Held, the
+  // strip stacks over a crossing divider's, which would cover the readout where they meet.
+  const strip =
+    layer && !hidden ? (
+      <ScopedPortal container={layer}>
+        <span
+          ref={attachStrip}
+          aria-hidden="true"
+          data-divider-hit=""
+          data-lit={lit ? "true" : "false"}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
+          onPointerDown={press}
+          onDoubleClick={evenPair}
+          className={`pointer-events-auto absolute ${readout !== null ? "z-[6]" : "z-[5]"} ${cursor} [[data-tile-dragging]_&]:pointer-events-none`}
+        >
+          {readoutText("")}
+        </span>
+      </ScopedPortal>
+    ) : null;
+  // The strip is the handle's sibling, not its child: a portal still bubbles React events to
+  // its parents, and the handle's own double-click would even the pair twice.
+  return (
+    <>
+      {strip}
+      <ResizableHandle
+        elementRef={separator}
+        data-tile-divider=""
+        data-lit={lit ? "true" : "false"}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+        onPointerDown={() => setHeld(true)}
+        onKeyDown={(event) => options.onKeyDown?.(index, event)}
+        onDoubleClick={evenPair}
+        className={`transition-colors ${lit ? "bg-accent" : "bg-border"} ${hidden ? "hidden" : ""}`}
+      >
+        {!layer && (
+          <span
+            aria-hidden="true"
+            data-divider-hit=""
+            className={`absolute z-20 ${cursor} ${
+              row
+                ? "inset-y-0 left-1/2 w-[9px] -translate-x-1/2"
+                : "inset-x-0 top-1/2 h-[9px] -translate-y-1/2"
+            }`}
+          />
+        )}
+        {!layer && readoutText("pointer-events-none z-30")}
+      </ResizableHandle>
     </>
   );
 }

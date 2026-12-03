@@ -105,6 +105,7 @@ import {
   readTileKeysFlag,
   reopenLastClosed,
   resetTileKeysForTests,
+  resizeTileSplit,
   shiftFocusedTab,
   stepFocusedTab,
   takeTileTabBack,
@@ -395,6 +396,26 @@ describe("the surface other tile ops build on", () => {
     expect(actingTabTileOf(TEAM)).toBe(PLAN);
     useTileFocus.setState({ byTeam: {} });
     expect(actingTabTileOf(TEAM)).toBeNull();
+  });
+
+  it("a divider's release saves the split's sizes and records one layout step", () => {
+    seed();
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25])).toBe(true);
+    expect(tree()).toMatchObject({ kind: "split", sizes: [50, 25, 25] });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(nextLayoutUndo(KEY)?.before.tree).toMatchObject({ sizes: [40, 30, 30] });
+    expect(nextLayoutUndo(KEY)?.after.tree).toMatchObject({ sizes: [50, 25, 25] });
+    // The same sizes again are no change: no step is recorded.
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25])).toBe(false);
+    expect(undo.record).toHaveLastReturnedWith(false);
+  });
+
+  it("a double-click's even-out or a key step saves the split's sizes and records nothing", () => {
+    seed();
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25], { record: false })).toBe(false);
+    expect(tree()).toMatchObject({ kind: "split", sizes: [50, 25, 25] });
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(nextLayoutUndo(KEY)).toBeNull();
   });
 
   it("commits a layout once and records it under the layout undo key", () => {

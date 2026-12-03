@@ -218,6 +218,20 @@ describe("QuickOpenDialog @P2 — P2-015 max 15 visible results", () => {
 });
 
 describe("QuickOpenDialog @P1 — auto-focus on open", () => {
+  it("draws over the page from the body, not inside the tile that opened it", () => {
+    render(
+      <div data-tile-body="t" data-focus-tile="tile-t" className="isolate">
+        <QuickOpenDialog open onClose={vi.fn()} onSelect={vi.fn()} items={sampleFiles} />
+      </div>,
+    );
+    const root = screen.getByRole("combobox").closest(".fixed.inset-0.z-50")!;
+    expect(root.parentElement).toBe(document.body);
+    expect(root.closest("[data-tile-body]")).toBeNull();
+    // Focus in it still counts as in the tile that opened it.
+    expect(root.getAttribute("data-focus-tile")).toBe("tile-t");
+    expect(root.hasAttribute("data-focus-pane")).toBe(false);
+  });
+
   it("returns null when closed", () => {
     // Given open=false
     const { container } = render(

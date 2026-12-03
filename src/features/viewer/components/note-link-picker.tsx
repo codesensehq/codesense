@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StickyNote, Workflow, FileText } from "lucide-react";
+import { ScopedPortal } from "@/shared/lib/warm-scopes";
 import type { PickerItemKind } from "../lib/note-link-picker-items";
 import type { NoteLinkPickerState } from "../lib/note-link-suggestion";
 
@@ -82,49 +83,56 @@ export function NoteLinkPicker({
   const rect = state.clientRect();
   if (!rect) return null;
 
+  // Drawn from the body: a tile body is its own stacking context, so a float left
+  // inside it would paint under the next tile where it runs past the edge. Focus
+  // stays in the editor, which forwards the keys here.
   return (
-    <div
-      ref={listRef}
-      role="listbox"
-      aria-label="Insert link to note or doc"
-      // Options never take DOM focus (mousedown is prevented so the editor keeps
-      // its selection), so point AT at the active row explicitly.
-      aria-activedescendant={items[index] ? `note-link-opt-${index}` : undefined}
-      className="nt-pop"
-      style={{
-        position: "fixed",
-        left: rect.left,
-        top: rect.bottom + 6,
-        width: 288,
-        maxHeight: 256,
-        overflowY: "auto",
-      }}
-    >
-      {items.map((item, i) => {
-        const Icon = KIND_ICON[item.kind];
-        const active = i === index;
-        return (
-          <button
-            key={item.key}
-            id={`note-link-opt-${i}`}
-            type="button"
-            role="option"
-            aria-selected={active}
-            data-active={active}
-            className="nt-row"
-            // Prevent the editor losing selection before the click commits.
-            onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={() => setIndex(i)}
-            onClick={() => state.select(item)}
-          >
-            <span className="nt-row-icon">
-              <Icon size={14} />
-            </span>
-            <span className="nt-row-label">{item.label}</span>
-            {item.sublabel && <span className="nt-row-sub">{item.sublabel}</span>}
-          </button>
-        );
-      })}
-    </div>
+    <ScopedPortal container={document.body}>
+      <div
+        ref={listRef}
+        role="listbox"
+        aria-label="Insert link to note or doc"
+        // Options never take DOM focus (mousedown is prevented so the editor keeps
+        // its selection), so point AT at the active row explicitly.
+        aria-activedescendant={items[index] ? `note-link-opt-${index}` : undefined}
+        className="nt-pop"
+        // A press anywhere on it (label, padding, scrollbar) leaves focus in the editor.
+        onMouseDown={(e) => e.preventDefault()}
+        style={{
+          position: "fixed",
+          left: rect.left,
+          top: rect.bottom + 6,
+          width: 288,
+          maxHeight: 256,
+          overflowY: "auto",
+        }}
+      >
+        {items.map((item, i) => {
+          const Icon = KIND_ICON[item.kind];
+          const active = i === index;
+          return (
+            <button
+              key={item.key}
+              id={`note-link-opt-${i}`}
+              type="button"
+              role="option"
+              aria-selected={active}
+              data-active={active}
+              className="nt-row"
+              // Prevent the editor losing selection before the click commits.
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setIndex(i)}
+              onClick={() => state.select(item)}
+            >
+              <span className="nt-row-icon">
+                <Icon size={14} />
+              </span>
+              <span className="nt-row-label">{item.label}</span>
+              {item.sublabel && <span className="nt-row-sub">{item.sublabel}</span>}
+            </button>
+          );
+        })}
+      </div>
+    </ScopedPortal>
   );
 }
