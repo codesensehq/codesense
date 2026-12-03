@@ -367,6 +367,11 @@ const GENERAL_ROW_SPECS = {
     label: "Agents list",
     keywords: ["agents", "list", "dock", "dashboard", "cli", "built-in", "html", "sidebar"],
   },
+  tiles: {
+    key: "tiles",
+    label: "Tiles (workspaces with tiles)",
+    keywords: ["tiles", "tile", "workspace", "split", "window", "windows", "layout", "grid"],
+  },
   openForemanOnStart: {
     key: "openForemanOnStart",
     label: "Open the Foreman when CodeSense starts",
@@ -507,6 +512,7 @@ export function GeneralSection({ query }: { query: string }) {
             />
           )}
           {visibleSet.has("dockDashboard") && <AgentsListRow />}
+          {visibleSet.has("tiles") && <TilesRow />}
           {visibleSet.has("summaryHeadings") && <SummaryHeadingsRow />}
           {visibleSet.has("focusWorkspaceDoc") && <FocusWorkspaceDocRow />}
           {visibleSet.has("about") && <AboutRow />}
@@ -1800,6 +1806,36 @@ function OpenForemanOnStartRow() {
       onChange={(v) => updateSettings({ openForemanOnStart: v === "on" })}
       gridClassName="grid-cols-2"
       buttonPaddingClassName="px-2 py-1.5"
+    />
+  );
+}
+
+// ---------- Tiles (the tiles release flag's local setting) ----------
+
+function TilesRow() {
+  // undefined means "use default (on)". The app reads the setting once at launch, so a change
+  // acts the next time CodeSense opens.
+  const active = useViewerStore((s) => s.settings.tiles) ?? true;
+  const updateSettings = useViewerStore((s) => s.updateSettings);
+  return (
+    <RadioGroupRow
+      label={GENERAL_ROW_SPECS.tiles.label}
+      ariaLabel={GENERAL_ROW_SPECS.tiles.label}
+      testId="settings-tiles"
+      value={active ? "on" : "off"}
+      options={[
+        { value: "on", label: "On" },
+        { value: "off", label: "Off" },
+      ]}
+      onChange={(v) => updateSettings({ tiles: v === "on" })}
+      gridClassName="grid-cols-2"
+      buttonPaddingClassName="px-2 py-1.5"
+      footer={
+        <p className="mt-1 text-[10px] text-muted-foreground">
+          Splits a workspace into tiles you can move and tear off into other windows. Takes effect
+          the next time you open CodeSense.
+        </p>
+      }
     />
   );
 }

@@ -20,7 +20,9 @@ import { TILES_AGENT_OPENED_EVENT, TILES_PIN_FIRST_EVENT } from "@/tauri/events"
 import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
 
-/** `?tiles=on`: the tiles release flag is on for the session, as the local setting would set it. */
+/** `?tiles=on`: the tiles release flag is on for the session, as the local setting would set it.
+ *  Without it the mock world is tiles off, the classic layout most mock specs are written for;
+ *  the app itself starts a fresh install with tiles on (`flags.rs`). */
 function isTilesWorld(search: string): boolean {
   return new URLSearchParams(search).get("tiles") === "on";
 }

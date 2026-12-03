@@ -66,9 +66,10 @@ function useCliTeams(activeTeam: string | null): string[] {
  *
  * With tiles on, the tile host draws the active team's workspaces as leaves of its tree and owns
  * every terminal body; each team keeps only its empty state and overlays here, over the host.
- * While the section is hidden (`hostTiles` off) it mounts no host and draws no terminal body.
- * Its orphan reconcile stays mounted either way, so a tiled terminal no tile holds (a closed
- * satellite's) returns to its tray at once, not when the section next shows.
+ * While the section is hidden (`hostTiles` off) no tile host mounts, here or over the content
+ * area, and the section draws no terminal body. Its orphan reconcile stays mounted either way,
+ * so a tiled terminal no tile holds (a closed satellite's) returns to its tray at once, not when
+ * the section next shows.
  * While the flag is read the section shows a skeleton and mounts neither, so no terminal mounts
  * twice.
  */
@@ -284,12 +285,7 @@ function GlobalCliBody({
       ) : isEmptyTerminal ? (
         <TerminalEmptyState
           onOpenWorkspace={() => setWorkspacePaletteOpen(true)}
-          onStartAgent={() =>
-            startAgentInTeam(
-              teamKey,
-              teamContent.kind === "ready" ? teamContent.source.teamContentPath : "",
-            )
-          }
+          onStartAgent={() => startAgentInTeam(teamKey)}
           startAgentUnavailable={canStartAgent ? undefined : startAgentUnavailable}
           backgroundCount={backgroundCount}
         />

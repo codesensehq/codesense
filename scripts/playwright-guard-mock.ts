@@ -11,6 +11,14 @@ const TILES_DIR = path.join(REPO_ROOT, "tests/e2e-mock/tiles");
 const WORLD = "/?agents=team&tiles=on&worker=1";
 /** The whole warm-up, launch to close. Past it the tests start cold rather than wait. */
 const WARM_DEADLINE_MS = 90_000;
+/**
+ * Vite's dependency optimizer reloads every open page each time a module pulls in a bare package
+ * its scan didn't list (a cache left by an older checkout hides some), in waves that can land
+ * after the first imports resolve. A pass that saw the page reload runs again, up to this many.
+ */
+const MAX_PASSES = 4;
+/** The quiet that ends a pass: Vite sends its reload as the optimizer finishes, just after the import answers. */
+const SETTLE_MS = 1_500;
 
 /** The parts of a browser the warm-up uses, so a test can pass a fake one. */
 export type WarmBrowser = Pick<Browser, "newPage" | "close" | "browserType">;
@@ -19,6 +27,7 @@ export type WarmOptions = {
   /** Resolves to a launched browser; rejects, saying why, when no engine launches here. */
   launch?: () => Promise<WarmBrowser>;
   deadlineMs?: number;
+  settleMs?: number;
   modules?: () => string[];
   log?: (line: string) => void;
 };
@@ -78,6 +87,7 @@ export async function warmMockServer(baseURL: string, options: WarmOptions = {})
   const {
     launch = launchInstalled,
     deadlineMs = WARM_DEADLINE_MS,
+    settleMs = SETTLE_MS,
     modules = tileSpecModules,
     log = logLine,
   } = options;
@@ -92,24 +102,45 @@ export async function warmMockServer(baseURL: string, options: WarmOptions = {})
       return `skipped: no engine launches here (${firstLine(e)})`;
     }
     const page = await browser.newPage({ baseURL });
-    await page.goto(WORLD, { timeout: left() });
-    await page.waitForFunction(
-      () => {
-        const s = window.__stores?.useViewerStore.getState();
-        return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
-      },
-      undefined,
-      { timeout: left() },
-    );
+    let reloads = 0;
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) reloads++;
+    });
     const wanted = modules();
-    const failed = await page.evaluate(async (modules) => {
-      const results = await Promise.allSettled(modules.map((m) => import(/* @vite-ignore */ m)));
-      return modules.filter((_, i) => results[i].status === "rejected");
-    }, wanted);
+    let failed: string[] = [];
+    let passes = 0;
+    do {
+      passes++;
+      await page.goto(WORLD, { timeout: left() });
+      reloads = 0;
+      await page.waitForFunction(
+        () => {
+          const s = window.__stores?.useViewerStore.getState();
+          return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+        },
+        undefined,
+        { timeout: left() },
+      );
+      try {
+        failed = await page.evaluate(async (modules) => {
+          const results = await Promise.allSettled(
+            modules.map((m) => import(/* @vite-ignore */ m)),
+          );
+          return modules.filter((_, i) => results[i].status === "rejected");
+        }, wanted);
+      } catch (e) {
+        // A reload in the middle of the imports: the next pass runs them again.
+        if (!/context was destroyed/i.test(firstLine(e))) throw e;
+        reloads++;
+      }
+      await page.waitForTimeout(Math.min(settleMs, left()));
+    } while (reloads > 0 && passes < MAX_PASSES);
     return (
       `${browser.browserType().name()} loaded the tile world and ${wanted.length - failed.length} of ` +
       `${wanted.length} modules in ${Date.now() - started} ms` +
-      (failed.length ? `; failed: ${failed.join(", ")}` : "")
+      (failed.length ? `; failed: ${failed.join(", ")}` : "") +
+      (passes > 1 ? `; ran ${passes} passes, the dev server reloaded the page between them` : "") +
+      (reloads > 0 ? "; still reloading after the last pass" : "")
     );
   };
   let timer: ReturnType<typeof setTimeout> | undefined;

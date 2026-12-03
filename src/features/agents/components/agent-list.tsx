@@ -27,8 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppButton as Button } from "@/shared/components/app-button";
 import { EmptyState } from "@/shared/components/empty-state";
-import { useViewerStore } from "@/shared/stores/viewer-store";
-import { StateWord } from "./agent-state-word";
+import { showLiveAgents, StateWord } from "./agent-state-word";
 import { StatusMark } from "@/shared/components/status-mark";
 import { PreviewBadge, PreviewNote, previewNoteRef } from "@/shared/components/preview-badge";
 import { isPreviewRuntime } from "@/shared/lib/agent-runtimes";
@@ -69,15 +68,12 @@ const showDefinition = (key: string, after?: () => void) => showAgent(key, false
  */
 export function AgentList({
   onDelete,
-  onOpen,
   onShow = showDefinition,
   filter,
 }: {
   onDelete: (row: AgentRow) => void;
   /** Which agents to list (the left nav's search); all when unset. */
   filter?: (row: AgentRow) => boolean;
-  /** What a row's click does, in place of showing its definition (the left nav's Agents view). */
-  onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
   /** Shows a definition, then runs `after` (default: select it in the Agents tab). */
   onShow?: (key: string, after?: () => void) => void;
 }) {
@@ -91,8 +87,8 @@ export function AgentList({
     return new Map([...keys].map((k) => [k, routinesOf(routineRows, k)] as const));
   }, [routineRows]);
   const routinesContext = useMemo(
-    () => ({ byAgent, now, instances, onOpen, onShow }),
-    [byAgent, now, instances, onOpen, onShow],
+    () => ({ byAgent, now, instances, onShow }),
+    [byAgent, now, instances, onShow],
   );
   const listError = useAgentsStore((s) => s.listError);
   const includeArchived = useAgentsStore((s) => s.includeArchived);
@@ -238,7 +234,7 @@ function TeamGroup({
 }
 
 function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: AgentRow) => void }) {
-  const { byAgent, now, instances, onOpen, onShow } = useContext(RoutinesByAgent);
+  const { byAgent, now, instances, onShow } = useContext(RoutinesByAgent);
   return (
     <ul className="flex flex-col">
       {rows.map((row) => (
@@ -249,7 +245,6 @@ function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: Agent
           own={byAgent ? (byAgent.get(row.key) ?? NO_ROUTINES) : null}
           now={now}
           instances={instances.get(row.key) ?? NO_INSTANCES}
-          onOpen={onOpen}
           onShow={onShow}
         />
       ))}
@@ -262,7 +257,6 @@ const RoutinesByAgent = createContext<{
   byAgent: ReadonlyMap<string, RoutineRow[]> | null;
   now: number;
   instances: ReadonlyMap<string, readonly RunningInstance[]>;
-  onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
   onShow: (key: string, after?: () => void) => void;
 }>({ byAgent: null, now: 0, instances: new Map(), onShow: showDefinition });
 
@@ -276,7 +270,6 @@ const AgentListRow = memo(function AgentListRow({
   own,
   now,
   instances,
-  onOpen,
   onShow,
 }: {
   row: AgentRow;
@@ -285,7 +278,6 @@ const AgentListRow = memo(function AgentListRow({
   own: RoutineRow[] | null;
   now: number;
   instances: readonly RunningInstance[];
-  onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
   onShow: (key: string, after?: () => void) => void;
 }) {
   const selected = useAgentsStore((s) => s.selectedKey === row.key);
@@ -318,7 +310,7 @@ const AgentListRow = memo(function AgentListRow({
   // A ready or archived row is quiet: its face wears no mark.
   const mark = state === "ready" ? null : STATE_MARK[state];
   // Opening another agent leaves a routine page; an unsaved routine edit asks first.
-  const open = () => (onOpen ? onOpen(row, instances) : onShow(row.key));
+  const open = () => onShow(row.key);
   // Fix goes where the reason is mended: Edit → Runs on for a model endpoint, else Overview.
   const fix = () => {
     if (status.fix === "endpoint") {
@@ -393,7 +385,7 @@ const AgentListRow = memo(function AgentListRow({
               (state === "ready" || state === "archived") && "text-muted-foreground",
             )}
           >
-            <StateWord row={row} status={status} />
+            <StateWord row={row} status={status} onShow={onShow} />
           </span>
           <div className="hidden items-center gap-0.5 group-focus-within/row:flex group-hover/row:flex has-[[data-state=open]]:flex">
             {status.live > 0 && (
@@ -402,11 +394,7 @@ const AgentListRow = memo(function AgentListRow({
                 variant="ghost"
                 data-testid="agent-running-action"
                 aria-label={`Show ${row.name}'s ${status.live} live ${status.live === 1 ? "agent" : "agents"}`}
-                onClick={() =>
-                  useViewerStore
-                    .getState()
-                    .revealAgentsListFor({ agentKey: row.key, name: row.name })
-                }
+                onClick={() => showLiveAgents(row, onShow)}
               >
                 {status.live} running
               </Button>

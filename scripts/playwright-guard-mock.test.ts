@@ -15,17 +15,27 @@ type FakePage = {
   goto?: () => Promise<unknown>;
   waitForFunction?: () => Promise<unknown>;
   evaluate?: () => Promise<string[]>;
+  /** Runs each time a pass settles, with the callback the warm-up registered for navigations. */
+  onSettle?: (navigated: () => void) => void;
 };
 
 /** A browser whose one page does what `page` says; each step resolves unless overridden. */
 function fakeBrowser(page: FakePage = {}) {
   const close = vi.fn(async () => {});
   const browser = {
-    newPage: async () => ({
-      goto: page.goto ?? (async () => null),
-      waitForFunction: page.waitForFunction ?? (async () => null),
-      evaluate: page.evaluate ?? (async () => []),
-    }),
+    newPage: async () => {
+      let navigated = () => {};
+      return {
+        goto: page.goto ?? (async () => null),
+        waitForFunction: page.waitForFunction ?? (async () => null),
+        evaluate: page.evaluate ?? (async () => []),
+        mainFrame: () => "main",
+        on: (_event: string, listener: (frame: string) => void) => {
+          navigated = () => listener("main");
+        },
+        waitForTimeout: async () => page.onSettle?.(navigated),
+      };
+    },
     close,
     browserType: () => ({ name: () => "chromium" }),
   } as unknown as WarmBrowser;
@@ -38,6 +48,7 @@ async function warm(launch: () => Promise<WarmBrowser>, deadlineMs = 1_000) {
   await warmMockServer("http://localhost:1", {
     launch,
     deadlineMs,
+    settleMs: 0,
     modules: () => ["/src/a.ts", "/src/b.ts"],
     log: (line) => lines.push(line),
   });
@@ -87,6 +98,47 @@ it("logs the modules it loaded, naming any that failed, and closes the browser",
     /^chromium loaded the tile world and 1 of 2 modules in \d+ ms; failed: \/src\/b\.ts$/,
   );
   expect(close).toHaveBeenCalled();
+});
+
+it("runs again when the dev server reloads the page, and stops at a pass that stays put", async () => {
+  vi.stubEnv("BASE_URL", "");
+  const evaluate = vi
+    .fn<() => Promise<string[]>>()
+    // Pass 1: a reload tears the imports down; pass 2: one lands after them; pass 3: quiet.
+    .mockRejectedValueOnce(
+      new Error("page.evaluate: Execution context was destroyed, most likely\n…"),
+    )
+    .mockResolvedValue([]);
+  let settles = 0;
+  const { browser } = fakeBrowser({
+    evaluate,
+    onSettle: (navigated) => {
+      if (++settles === 2) navigated();
+    },
+  });
+  const [line] = await warm(async () => browser);
+  expect(evaluate).toHaveBeenCalledTimes(3);
+  expect(line).toMatch(
+    /^chromium loaded the tile world and 2 of 2 modules in \d+ ms; ran 3 passes, the dev server reloaded the page between them$/,
+  );
+});
+
+it("gives up after four passes when the page keeps reloading, and says so", async () => {
+  vi.stubEnv("BASE_URL", "");
+  const evaluate = vi.fn<() => Promise<string[]>>(async () => []);
+  const { browser, close } = fakeBrowser({ evaluate, onSettle: (navigated) => navigated() });
+  const [line] = await warm(async () => browser);
+  expect(evaluate).toHaveBeenCalledTimes(4);
+  expect(line).toMatch(/; ran 4 passes, .*; still reloading after the last pass$/);
+  expect(close).toHaveBeenCalled();
+});
+
+it("does not swallow an evaluate error that is not a reload", async () => {
+  vi.stubEnv("BASE_URL", "");
+  const { browser } = fakeBrowser({ evaluate: () => Promise.reject(new Error("boom")) });
+  expect(await warm(async () => browser)).toEqual([
+    expect.stringMatching(/^gave up after \d+ ms, tests start cold: boom$/),
+  ]);
 });
 
 it("resolves with one line when the server is unreachable", async () => {

@@ -49,17 +49,18 @@ if (!process.env.CODESENSE_WINDOWS_E2E_HOME) {
     process.env[name] = path.join(home, dir);
     mkdirSync(process.env[name], { recursive: true });
   }
-  // The tiles flag is read once at boot from the app data folder's app-state file, and a fresh
-  // home has none, so the claim suite's window moves would be refused as `tiles_off`. Turn the
-  // setting on before launch; the first-paint run keeps its default.
-  if (process.env.CODESENSE_WINDOWS_E2E_FIRST_PAINT !== "1") {
-    const appData = path.join(process.env.XDG_DATA_HOME!, "ai.codesense");
-    mkdirSync(appData, { recursive: true });
-    writeFileSync(
-      path.join(appData, "app-state.json"),
-      JSON.stringify({ viewer: { settings: { tiles: true } } }),
-    );
-  }
+  // The tiles flag is read once at boot from the app data folder's app-state file, where a
+  // fresh home has none and so starts with tiles on. Each run saves its value explicitly: the
+  // claim suite's window moves need tiles on, and the first-paint run keeps measuring the
+  // tiles-off first paint its recorded timings came from.
+  const appData = path.join(process.env.XDG_DATA_HOME!, "ai.codesense");
+  mkdirSync(appData, { recursive: true });
+  writeFileSync(
+    path.join(appData, "app-state.json"),
+    JSON.stringify({
+      viewer: { settings: { tiles: process.env.CODESENSE_WINDOWS_E2E_FIRST_PAINT !== "1" } },
+    }),
+  );
   process.env.CODESENSE_E2E = "1";
   process.env.TAURI_WEBDRIVER_PORT = String(await freePort());
   // WebKitGTK under xvfb has no DMA-BUF renderer to use.

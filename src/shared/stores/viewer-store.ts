@@ -25,6 +25,7 @@ import { fieldPatch, applyFieldPatch } from "@/shared/lib/field-patch";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
 import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
+import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
@@ -1747,8 +1748,8 @@ export interface ViewerSettings {
   // `false` (background-on-close, the shipped default).
   quitOnClose?: boolean;
   // The tiles release flag's local setting. The app reads it once at launch, with the remote
-  // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. No
-  // Settings row draws it yet. Optional — missing or non-boolean reads as `false` (off).
+  // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. The
+  // General "Tiles" row draws it. Optional — missing reads as `true` (on, the default).
   tiles?: boolean;
   // Show this instance's terminal server in the macOS menu bar or Linux tray (status,
   // Open, Restart, Stop/Start, Quit; a no-op where the terminal-server-tray
@@ -3494,8 +3495,9 @@ export interface ViewerState {
    *  whole — the layout is a single value, like foregroundLayout). */
   setRightPaneLayout: (layout: RightPaneLayout) => void;
   /** Reveal the active team's bottom agents list (terminal column shown, list
-   *  expanded) filtered to one named agent's sessions. */
-  revealAgentsListFor: (agent: { agentKey: string; name: string }) => void;
+   *  expanded) filtered to one named agent's sessions. With tiles on it never
+   *  opens a hidden terminal column: it changes nothing and returns false. */
+  revealAgentsListFor: (agent: { agentKey: string; name: string }) => boolean;
   /** Drop the agents list's agent filter. */
   clearAgentsListFilter: () => void;
   /** SW-WG-10: the generic reveal seam — open the pane and place/activate `panelId`
@@ -9322,11 +9324,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   revealAgentsListFor: (agent) => {
+    const s = get();
+    if (s.terminalLayout.tiles === true && !isTerminalColumnShown(s)) return false;
     set({ agentsListFilter: agent });
     const teamKey = getActiveTeamKey();
-    if (!teamKeyHasTeam(teamKey)) return;
+    if (!teamKeyHasTeam(teamKey)) return true;
     get().setWorkspacePanelCollapsed(false);
     get().revealTerminalInPlace();
+    return true;
   },
 
   clearAgentsListFilter: () => set({ agentsListFilter: null }),
@@ -13873,9 +13878,10 @@ function normalizeViewerSettings(settings: unknown): ViewerSettings {
   if (typeof merged.quitOnClose !== "boolean") {
     merged.quitOnClose = false;
   }
-  // A non-boolean tiles setting reads as off; missing stays missing.
+  // A non-boolean tiles setting is no saved value, so it drops to missing (the default, on),
+  // as the app reads it at launch.
   if (merged.tiles !== undefined && typeof merged.tiles !== "boolean") {
-    merged.tiles = false;
+    delete merged.tiles;
   }
   // SV-8: same for the menu-bar item (a strictly-typed Rust `bool` push).
   if (typeof merged.terminalServerMenuBar !== "boolean") {
