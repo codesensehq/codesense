@@ -50,8 +50,8 @@ function homeRelative(path: string, home: string | null | undefined): string {
 }
 
 /** What follows the agent's name in its tab's tooltip: its model, its folder and what it is
- *  doing now, each left out while it is not known. */
-function useAgentTabDetail(sessionId: string, handle: string | null): string | null {
+ *  doing now, each left out while it is not known. A workspace tile's terminal tab reads it too. */
+export function useAgentTabDetail(sessionId: string, handle: string | null): string | null {
   const facts = useSessionRecord(sessionId ? handle : null, sessionId || null);
   // The tooltip shows only the folder, which a git move never changes.
   const prompt = useSessionPrompt(sessionId || undefined, undefined, { followGitMoves: false });

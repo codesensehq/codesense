@@ -78,6 +78,7 @@ import { MARK_WORDS } from "@/shared/lib/status-mark";
 import type { TileKind } from "@/shared/tiling/tile-kinds";
 import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 
+import { waitingMark } from "./agent-tab-waiting";
 import { MiddleTruncate } from "./middle-truncate";
 
 export interface TileTab {
@@ -573,8 +574,9 @@ export function TileTabBar({
                 onSelect={() => onSelect(tab.key)}
               >
                 {fit.folders ? tab.name : leafName(tab.name)}
+                {/* A waiting tab's row wears the "?", an agent's or a terminal's alike. */}
                 {tab.waiting
-                  ? tab.badge
+                  ? waitingMark
                   : tab.problem && (
                       <StatusMark
                         mark={tab.problem}
