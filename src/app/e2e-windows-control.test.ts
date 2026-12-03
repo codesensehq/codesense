@@ -7,6 +7,19 @@ const switchTeam = vi.hoisted(() => vi.fn());
 vi.mock("@/features/org/hooks/use-org-registry-sync", () => ({
   applyActiveTeamSwitch: switchTeam,
 }));
+const viewer = vi.hoisted(() => ({
+  layoutMode: "viewer" as string | null,
+  terminalVisible: false,
+  revealTerminalInPlace: vi.fn(),
+}));
+vi.mock("@/shared/stores/viewer-store", () => ({
+  useViewerStore: { getState: () => viewer },
+}));
+const active = vi.hoisted(() => ({ key: null as string | null }));
+vi.mock("@/shared/lib/team-key", async (actual) => ({
+  ...(await actual<typeof import("@/shared/lib/team-key")>()),
+  getActiveTeamKey: () => active.key,
+}));
 
 import { registerWindowsE2eControl } from "./e2e-windows-control";
 
@@ -14,6 +27,9 @@ describe("the two-window e2e door", () => {
   beforeEach(() => {
     invoke.mockReset();
     switchTeam.mockReset();
+    viewer.revealTerminalInPlace.mockReset();
+    Object.assign(viewer, { layoutMode: "viewer", terminalVisible: false });
+    active.key = null;
     document.body.replaceChildren();
     delete window.__CODESENSE_WINDOWS_E2E__;
   });
@@ -44,11 +60,18 @@ describe("the two-window e2e door", () => {
       ["e2e_seed", { options: {} }],
     ]);
     expect(switchTeam).not.toHaveBeenCalled();
+    expect(viewer.revealTerminalInPlace).not.toHaveBeenCalled();
   });
 
-  it("with activeTeam, switches main to the seeded team and resolves once its tile host mounts", async () => {
+  it("with activeTeam, switches main to the seeded team, shows its terminal section and resolves once its tile host mounts", async () => {
     invoke.mockResolvedValue(SEEDED);
+    const order: string[] = [];
     switchTeam.mockImplementation(async () => {
+      order.push("switch");
+      active.key = "windows-e2e:windows";
+    });
+    viewer.revealTerminalInPlace.mockImplementation((teamKey: string) => {
+      order.push(`reveal ${teamKey}`);
       setTimeout(() => {
         const host = document.createElement("div");
         host.setAttribute("data-tile-host-mount", "");
@@ -62,6 +85,8 @@ describe("the two-window e2e door", () => {
     // `activeTeam` is main's, never the seed's: the seed refuses a field it doesn't know.
     expect(invoke.mock.calls).toEqual([["e2e_seed", { options: {} }]]);
     expect(switchTeam.mock.calls).toEqual([[{ orgSlug: "windows-e2e", team: "windows" }]]);
+    // The section shows only for the active team, so the switch comes first.
+    expect(order).toEqual(["switch", "reveal windows-e2e:windows"]);
     expect(document.querySelector("[data-tile-host-mount]")).not.toBeNull();
   });
 
@@ -72,7 +97,7 @@ describe("the two-window e2e door", () => {
     registerWindowsE2eControl();
     const seeded = window.__CODESENSE_WINDOWS_E2E__!.seed({ activeTeam: true });
     const failed = expect(seeded).rejects.toThrow(
-      "main never mounted its tile host for windows-e2e:windows",
+      "main never mounted its tile host for windows-e2e:windows: active team null, layout viewer, terminal hidden",
     );
     await vi.advanceTimersByTimeAsync(20_200);
     await failed;

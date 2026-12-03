@@ -3,7 +3,8 @@
  * The two-window e2e driver's door (`tests/windows/`), registered in `main` only by
  * `App.tsx`'s `webdriver` block: `seed(options?)` gives a fresh home the probe org and team and
  * returns the probe dashboard's path, the org's slug and the team's name; with `activeTeam` it
- * then makes that team `main`'s active team, as a team click does. `open({id, probe?})` opens
+ * then makes that team `main`'s active team, as a team click does, and shows its terminal
+ * section, as an agent's launch does. `open({id, probe?})` opens
  * `pane-<id>` (on the probe route when `probe` is given) and returns its label. A spec then
  * switches to that window.
  *
@@ -14,6 +15,8 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { applyActiveTeamSwitch } from "@/features/org/hooks/use-org-registry-sync";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 interface WindowsE2eSeed {
   /** The probe dashboard's absolute path, in the seeded team's content. */
@@ -38,13 +41,22 @@ const TILE_HOST_SELECTOR = "[data-tile-host-mount]";
 const TILE_HOST_WAIT_MS = 20_000;
 const TILE_HOST_POLL_MS = 100;
 
-/** Switches `main` to the seeded team, then waits for its tile host. */
+/** Switches `main` to the seeded team and shows its terminal section, then waits for its tile
+ *  host. A fresh home's first run settles the section collapsed for a team with no tiles
+ *  (`settleInitialLayout`), and the host mounts only while the section shows. */
 async function showSeededTeam({ orgSlug, team }: WindowsE2eSeed): Promise<void> {
+  const teamKey = buildTeamKey(orgSlug, team);
   await applyActiveTeamSwitch({ orgSlug, team });
+  useViewerStore.getState().revealTerminalInPlace(teamKey);
   const until = Date.now() + TILE_HOST_WAIT_MS;
   while (!document.querySelector(TILE_HOST_SELECTOR)) {
-    if (Date.now() > until)
-      throw new Error(`main never mounted its tile host for ${orgSlug}:${team}`);
+    if (Date.now() > until) {
+      const { layoutMode, terminalVisible } = useViewerStore.getState();
+      throw new Error(
+        `main never mounted its tile host for ${teamKey}: active team ${getActiveTeamKey()}, ` +
+          `layout ${layoutMode}, terminal ${terminalVisible ? "shown" : "hidden"}`,
+      );
+    }
     await new Promise((r) => setTimeout(r, TILE_HOST_POLL_MS));
   }
 }
