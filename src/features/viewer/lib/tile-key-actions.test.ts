@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
@@ -96,6 +96,8 @@ import {
   closeTabIn,
   closeTabInTiles,
   closeTileIn,
+  arrangeTiles,
+  cycleTileArrangement,
   commitTileLayout,
   evenOutTiles,
   fileTileKeyOf,
@@ -503,6 +505,101 @@ describe("sizes even out", () => {
     expect(tree()).toEqual(even);
     expect(client.saveLayout).not.toHaveBeenCalled();
     expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("Arrange", () => {
+  const third = 100 / 3;
+  const notesKept = () =>
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+  const saved = () => client.saveLayout.mock.calls.at(-1)?.[2];
+
+  it("lays the tiles out side by side, evenly, in order, each keeping its tabs", () => {
+    seed();
+    expect(arrangeTiles("columns", TEAM)).toBe(true);
+    expect(tree()).toEqual({
+      kind: "split",
+      axis: "row",
+      sizes: [third, third, third],
+      children: [leaf("w1"), leaf(BOARD), leaf(PLAN)],
+    });
+    notesKept();
+    expect(saved()).toEqual({ gesture: "layout.preset" });
+    expect(undo.record).toHaveBeenCalledOnce();
+  });
+
+  it("stacks the tiles, evenly, in order, each keeping its tabs", () => {
+    seed();
+    expect(arrangeTiles("rows", TEAM)).toBe(true);
+    expect(tree()).toEqual({
+      kind: "split",
+      axis: "column",
+      sizes: [third, third, third],
+      children: [leaf("w1"), leaf(BOARD), leaf(PLAN)],
+    });
+    notesKept();
+    expect(undo.record).toHaveBeenCalledOnce();
+  });
+
+  it("lays the tiles out as a grid, row by row, each keeping its tabs", () => {
+    seed();
+    expect(arrangeTiles("grid", TEAM)).toBe(true);
+    expect(tree()).toEqual({
+      kind: "split",
+      axis: "column",
+      sizes: [50, 50],
+      children: [
+        { kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf(BOARD)] },
+        leaf(PLAN),
+      ],
+    });
+    notesKept();
+    expect(undo.record).toHaveBeenCalledOnce();
+  });
+
+  it("is one undo step, and an undo puts the layout before it back", () => {
+    seed();
+    arrangeTiles("grid", TEAM);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(TREE);
+    notesKept();
+    expect(undoTileLayout(TEAM)).toBe(false);
+  });
+
+  it("changes nothing when the tiles are already so", () => {
+    const even: MosaicNode = { ...TREE, sizes: [third, third, third] } as MosaicNode;
+    seed(even);
+    expect(arrangeTiles("columns", TEAM)).toBe(true);
+    expect(tree()).toEqual(even);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("⌘⇧L steps Side by side → Stacked → Grid → Side by side, one undo step a press", () => {
+    seed();
+    const steps = [1, 2, 3, 4].map(() => {
+      expect(cycleTileArrangement(TEAM)).toBe(true);
+      return presetOfTree(tree()!);
+    });
+    expect(steps).toEqual(["columns", "rows", "grid", "columns"]);
+    notesKept();
+    expect(undo.record).toHaveBeenCalledTimes(4);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(presetOfTree(tree()!)).toBe("grid");
+  });
+
+  it("⌘⇧L toggles two tiles between Side by side and Stacked, Grid not offered", () => {
+    seed({ kind: "split", axis: "row", sizes: [70, 30], children: [leaf("w1"), leaf(BOARD)] });
+    const steps = [1, 2, 3].map(() => {
+      expect(cycleTileArrangement(TEAM)).toBe(true);
+      return { preset: presetOfTree(tree()!), axis: (tree() as { axis?: string }).axis };
+    });
+    expect(steps).toEqual([
+      { preset: "columns", axis: "row" },
+      { preset: "rows", axis: "column" },
+      { preset: "columns", axis: "row" },
+    ]);
+    expect(undo.record).toHaveBeenCalledTimes(3);
   });
 });
 

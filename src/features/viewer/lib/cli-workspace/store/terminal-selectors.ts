@@ -37,6 +37,7 @@ import {
   expandedWorkspaceId,
   selectExpandedWorkspaceId,
   tabGridTargetId,
+  tilesArrangeLayout,
   findTabLocationBySessionId,
   selectWorkspaceKey,
   teamTileOrder,
@@ -284,6 +285,11 @@ export function useWorkspaceTabGridPreset(teamKey: string, workspaceId: string):
  *  preset (undefined when it lays out evenly). A stored reference. */
 export function useTabGridLayout(teamKey: string, workspaceId: string) {
   return useViewerStore((s) => s.tabGridLayout[selectWorkspaceKey(s, teamKey, workspaceId)]);
+}
+
+/** Whether Arrange ▾ owns the layout control for the team (`tilesArrangeLayout`). */
+export function useTilesArrangeLayout(teamKey: string): boolean {
+  return useViewerStore((s) => tilesArrangeLayout(s, teamKey));
 }
 
 /** The team's workspace whose terminals the layout picker arranges, or null. */

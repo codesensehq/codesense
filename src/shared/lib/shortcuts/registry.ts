@@ -47,6 +47,7 @@ import {
   useViewerStore,
   expandedGridWorkspaceId,
   tabGridTargetId,
+  tilesArrangeLayout,
   selectActiveTerminalTab,
   workspacePanedTabIds,
 } from "@/shared/stores/viewer-store";
@@ -62,6 +63,7 @@ import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/di
 import {
   actingTabTileOf,
   closeFocusedTile,
+  cycleTileArrangement,
   evenOutTiles,
   focusTileToward,
   moveFocusedTabToward,
@@ -307,6 +309,9 @@ export interface DashboardCommandInfo {
 
 /** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
 const rightPaneKeyLabel = () => (tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane");
+
+/** ⌘⇧L's name: Arrange ▾'s cycle with the tiles flag on, else the terminal layout's. */
+const cycleLayoutLabel = () => (tileKeysOn() ? "Cycle Tile Arrangement" : "Cycle Terminal Layout");
 
 const shortcutActions: readonly ShortcutAction[] = [
   {
@@ -676,9 +681,17 @@ const shortcutActions: readonly ShortcutAction[] = [
     // PRESET_RING) instead of the workspace mosaic. An expanded+zoomed workspace
     // leaves the mosaic with one filling tile and nothing to cycle, so retargeting
     // is unambiguous and keeps the muscle memory.
+    //
+    // With tiles on and two tiles or more it steps them through Arrange ▾'s layouts instead
+    // (`cycleTileArrangement`), each press one undo step; a tab grid on screen keeps the
+    // chord. `tilesArrangeLayout` is the rule, shared with the on-screen control.
     id: "viewer.cycle-foreground-layout",
-    label: "Cycle Terminal Layout",
-    menuPath: ["View", "Cycle Terminal Layout"],
+    get label() {
+      return cycleLayoutLabel();
+    },
+    get menuPath() {
+      return ["View", cycleLayoutLabel()] as const;
+    },
     defaultKeystroke: "CmdOrCtrl+Shift+L",
     scope: "team",
     windowScope: "main",
@@ -687,7 +700,9 @@ const shortcutActions: readonly ShortcutAction[] = [
       if (teamKey === NO_TEAM_SENTINEL) return;
       const store = useViewerStore.getState();
       const gridWs = tabGridTargetId(store, teamKey);
-      if (gridWs) {
+      if (tilesArrangeLayout(store, teamKey)) {
+        cycleTileArrangement(teamKey);
+      } else if (gridWs) {
         store.cycleTabGridPreset(teamKey, gridWs);
       } else {
         store.cycleForegroundPreset(teamKey);

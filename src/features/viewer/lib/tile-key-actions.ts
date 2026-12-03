@@ -47,7 +47,16 @@ import {
   type LayoutActor,
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
-import { evenSizes, leafWorkspaceIds, swapLeaves } from "@/shared/tiling/mosaic-tree";
+import {
+  arrangementsFor,
+  buildPresetTree,
+  evenSizes,
+  isArrangedAs,
+  leafWorkspaceIds,
+  presetOfTree,
+  swapLeaves,
+  type LayoutPreset,
+} from "@/shared/tiling/mosaic-tree";
 import { beforeClose } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
@@ -250,6 +259,7 @@ const OFFERS_UNDO: ReadonlySet<string> = new Set([
   "sizes.swap",
   "sizes.evenOut",
   "sizes.closeTile",
+  "layout.preset",
 ]);
 
 const PERSON: LayoutActor = { kind: "person" };
@@ -835,6 +845,36 @@ export function evenOutTiles(teamKey = getActiveTeamKey()): boolean {
   const next = evenSizes(tree);
   if (next !== tree) {
     commit(scope, { ...scope.layout, tree: next }, { gesture: "sizes.evenOut" }, { op: "evenOut" });
+  }
+  return true;
+}
+
+/** Arrange ▾: `teamKey`'s tiles (the active team's by default) are laid out as `preset` evenly,
+ *  in their order, each keeping its tabs, as one undo step; already so, nothing changes. False
+ *  with the flag off or no tile on screen. */
+export function arrangeTiles(preset: LayoutPreset, teamKey = getActiveTeamKey()): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  return scope ? arrangeIn(scope, preset) : false;
+}
+
+/** ⌘⇧L with tiles on: `teamKey`'s tiles step to the next arrangement Arrange ▾ offers them (Side
+ *  by side → Stacked → Grid, Grid from three tiles), as `arrangeTiles` does (one undo step); a
+ *  layout from a drag starts at Side by side. False with the flag off or no tile on screen. */
+export function cycleTileArrangement(teamKey = getActiveTeamKey()): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  const tree = scope?.layout.tree;
+  if (!scope || !tree) return false;
+  const ring = arrangementsFor(leafWorkspaceIds(tree).length);
+  const at = ring.indexOf(presetOfTree(tree) as LayoutPreset);
+  return arrangeIn(scope, ring[(at + 1) % ring.length]);
+}
+
+function arrangeIn(scope: TileScope, preset: LayoutPreset): boolean {
+  const tree = scope.layout.tree;
+  if (!tree) return false;
+  const next = buildPresetTree(preset, leafWorkspaceIds(tree));
+  if (next && !isArrangedAs(tree, next)) {
+    commit(scope, { ...scope.layout, tree: next }, { gesture: "layout.preset" });
   }
   return true;
 }

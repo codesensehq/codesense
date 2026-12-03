@@ -546,6 +546,34 @@ export function buildPresetTree(
   return { kind: "split", axis: "column", children: rows, sizes: evenSplit(rows.length) };
 }
 
+/** Arrange ▾'s layouts, in order: its menu rows, ⌘⇧L's cycle, and which of two that agree
+ *  `presetOfTree` names. */
+export const ARRANGEMENTS: readonly LayoutPreset[] = ["columns", "rows", "grid"];
+
+/** The arrangements offered for `count` tiles: Grid from three, as two in a grid are side by
+ *  side. */
+export function arrangementsFor(count: number): readonly LayoutPreset[] {
+  return count < 3 ? ARRANGEMENTS.filter((preset) => preset !== "grid") : ARRANGEMENTS;
+}
+
+/** Whether `root` already is `even`, an even arrangement of its own leaves: the same shape, with
+ *  even splits. */
+export function isArrangedAs(root: MosaicNode, even: MosaicNode | null): boolean {
+  return sameMosaicStructure(root, even) && evenSizes(root) === root;
+}
+
+/** Whether `root` is `preset`'s even arrangement of its own leaves, in their order. */
+export function isPresetTree(root: MosaicNode, preset: LayoutPreset): boolean {
+  return isArrangedAs(root, buildPresetTree(preset, leafWorkspaceIds(root)));
+}
+
+/** The preset `root` is laid out as, or `"custom"` when none lays it out so (a drag or a resize
+ *  since). Where two agree (two tiles side by side are also a grid) the first in `ARRANGEMENTS`
+ *  names it. */
+export function presetOfTree(root: MosaicNode): LayoutPreset | "custom" {
+  return ARRANGEMENTS.find((preset) => isPresetTree(root, preset)) ?? "custom";
+}
+
 /** The `grid` preset: a balanced ⌈√N⌉ arrangement — a column of rows. Degenerate
  *  single-child levels collapse (N≤cols → one row; N=1 → a leaf). */
 export function buildBalancedGrid(workspaceIds: string[]): MosaicNode | null {

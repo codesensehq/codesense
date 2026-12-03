@@ -5300,6 +5300,15 @@ export function tabGridTargetId(s: ViewerState, teamKey: string): string | null 
   return wsId && selectWorkspaceTabs(s, teamKey, wsId).length > 1 ? wsId : null;
 }
 
+/** Whether Arrange ▾ owns the layout control and ⌘⇧L for `teamKey`: tiles on, two tiles or more
+ *  on screen, and the active workspace's terminals not showing as a grid (that grid's picker keeps
+ *  both while it shows). The one rule the chrome and the key read, so they never disagree. */
+export function tilesArrangeLayout(s: ViewerState, teamKey: string): boolean {
+  if (s.terminalLayout.tiles !== true || expandedGridWorkspaceId(s, teamKey)) return false;
+  const tree = selectForegroundTileRoot(s, teamKey);
+  return tree !== null && leafWorkspaceIds(tree).length >= 2;
+}
+
 /** SW-EW-46: true when `workspaceId`'s terminals should render as a live grid right now: the
  *  expanded, gridded workspace, or with tiles on any gridded workspace, in its own tile. */
 export function shouldRenderTabGrid(s: ViewerState, teamKey: string, workspaceId: string): boolean {

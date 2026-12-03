@@ -15,6 +15,7 @@ import {
   useEpicReposOpen,
   useTabGridWorkspaceId,
   useTabGridPresetOf,
+  useTilesArrangeLayout,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { workspaceGroupKey } from "@/shared/lib/workspace-key";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
@@ -26,6 +27,8 @@ import {
   CHROME_ICON,
   CHROME_ICON_BUTTON,
 } from "@/shared/components/chrome-control";
+
+import { TileArrangeMenu } from "./tile-arrange-menu";
 
 /** Which edge of the window the chrome rides: tooltips and the preset popover open
  *  away from it. */
@@ -129,7 +132,9 @@ const PRESET_META: Record<ForegroundPreset, { label: string; Icon: typeof Layout
  *  same target as the ⌘⇧L cycle: an expanded workspace showing all its tabs at
  *  once arranges those tabs; otherwise the workspace mosaic, shown once it holds
  *  ≥2 tiles. Picking a preset (even the current one) lays it out evenly again.
- *  The trigger glyph + tooltip track the active preset. */
+ *  The trigger glyph + tooltip track the active preset. With tiles on and two tiles or more,
+ *  Arrange ▾ (`TileArrangeMenu`) arranges them instead, unless the workspace's terminals show as a
+ *  grid (`tilesArrangeLayout`, the rule ⌘⇧L reads too). */
 function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide }) {
   // SW-EW-40: reflect the ACTIVE foreground slot (the selected rail's arrangement
   // in grouped mode, the per-team slot in flat) so the preset picker AND the ≥2
@@ -141,6 +146,8 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
   const cycleShortcut = formatKeystrokeDisplay(
     useEffectiveShortcut("viewer.cycle-foreground-layout"),
   );
+  const arrangesTiles = useTilesArrangeLayout(teamKey);
+  if (arrangesTiles) return <TileArrangeMenu teamKey={teamKey} side={side} />;
   const arrangesTabs = tabGridWorkspaceId !== null && tabGridPreset !== null;
   if (!arrangesTabs && tileCount < 2) return null;
 
