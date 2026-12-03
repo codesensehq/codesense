@@ -49,7 +49,7 @@ import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { AbsentAgentsItem } from "./workspace-header-slot";
-import { WorkspacePartyButton } from "./workspace-party-button";
+import { partyMember, WorkspacePartyButton } from "./workspace-party-button";
 import {
   leadChain,
   mergedLine,
@@ -73,7 +73,7 @@ export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
     (s) => !!teamKey && !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId),
   );
   if (teamKey && workspace?.kind === "named") {
-    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
+    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} held={storyOpen} />;
   }
   if (!teamKey || !storyOpen) return null;
   if (workspace?.kind !== "story" || !workspace.storyId)
@@ -81,10 +81,23 @@ export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
 }
 
-/** A named workspace's header: its name and its room's Party button. */
-function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+/** A named workspace's header: its name and its room's Party button. With no one in the room
+ *  there is nothing the strip doesn't already name, so the row is left out, or held empty
+ *  (`held`) while a story workspace keeps the tiles under it. */
+function NamedWorkspaceHeader({
+  teamKey,
+  workspace,
+  held,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+  held: boolean;
+}) {
   const landmarkRef = useLandmark("workspace-header");
   const name = useWorkspaceLabel(workspace);
+  const party = useInboxSessionsStore((s) => partyMember(workspace.id, s.sessions) !== null);
+  if (!party)
+    return held ? <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} /> : null;
   return (
     <div
       ref={landmarkRef}
