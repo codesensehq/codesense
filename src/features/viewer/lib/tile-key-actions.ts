@@ -360,7 +360,7 @@ export function openKeyInTiles(
 function placeKeyInTiles(
   teamKey: string,
   key: string,
-  options?: { preview?: boolean; empty?: boolean },
+  options?: { preview?: boolean; empty?: boolean; focus?: boolean },
 ): TileOpen {
   const opened = tryOpenKeyInTiles(teamKey, key, options);
   if (opened === "full") {
@@ -389,11 +389,16 @@ export type TileOpen = "opened" | "held" | "full" | "off";
 
 /** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
  *  to open the key. A key not yet open starts clean (`forgetFileTileState`). With `empty`, a team
- *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile. */
+ *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile.
+ *  With `focus` false, keyboard focus stays where it is (an open the user did not ask for). */
 export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
-  { preview = false, empty = false }: { preview?: boolean; empty?: boolean } = {},
+  {
+    preview = false,
+    empty = false,
+    focus: takeFocus = true,
+  }: { preview?: boolean; empty?: boolean; focus?: boolean } = {},
 ): TileOpen {
   const scope = scopeOf(teamKey, { empty });
   if (!scope) return "off";
@@ -417,7 +422,7 @@ export function tryOpenKeyInTiles(
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
-  focusCell({ ...scope, layout: placed.layout }, placed.cell);
+  if (takeFocus) focusCell({ ...scope, layout: placed.layout }, placed.cell);
   return "opened";
 }
 
@@ -469,15 +474,15 @@ const isTileFile = (path: string) =>
  * replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
- * tab (`openKeyInTiles`). False with the flag off and for any other file, a private one included,
- * so today's open runs. The override is noted only once the file is in the tiles: when every tile
- * is full nothing is.
+ * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. False with the flag
+ * off and for any other file, a private one included, so today's open runs. The override is
+ * noted only once the file is in the tiles: when every tile is full nothing is.
  */
 export function openFileInTiles(
   teamKey: string,
   filePath: string,
   scratch?: { replacesTeam: boolean },
-  options?: { preview?: boolean },
+  options?: { preview?: boolean; focus?: boolean },
 ): boolean {
   if (!tileKeysOn()) return false;
   const mine = privateFile(filePath);

@@ -22,7 +22,13 @@ import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/t
 import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
-import { REMOTE_TERMINAL_REVEAL_EVENT, type RemoteTerminalRevealPayload } from "@/tauri/events";
+import {
+  CANVAS_APPLIED_EVENT,
+  type CanvasAppliedPayload,
+  REMOTE_TERMINAL_REVEAL_EVENT,
+  type RemoteTerminalRevealPayload,
+} from "@/tauri/events";
+import { openAppliedCanvas } from "@/features/viewer/lib/open-applied-canvas";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
 import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
@@ -305,6 +311,19 @@ export function useMcpActions() {
       },
     );
 
+    return () => {
+      unlisten.then(safeUnlisten).catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
+    if (!isMainWindow()) return;
+    const unlisten = listenScoped<CanvasAppliedPayload>(
+      CANVAS_APPLIED_EVENT,
+      "main-only",
+      (event) => {
+        if (typeof event.payload?.path === "string") openAppliedCanvas(event.payload.path);
+      },
+    );
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
     };

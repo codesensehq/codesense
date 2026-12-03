@@ -120,6 +120,7 @@ import {
   useTileFilePanel,
 } from "./tile-file-panels";
 import { openToTheSide } from "./tile-menu-moves";
+import { openAppliedCanvas } from "./open-applied-canvas";
 import { isPreviewIn, resetTilePreviewsForTests, tilePreviews } from "./tile-preview";
 import {
   resetTilePrivateOverridesForTests,
@@ -979,6 +980,28 @@ describe("a file opened with the tiles on", () => {
       expect(tabsOf(cells(), PLAN).active).toBe(`doc:acme:default/${path}`);
     }
     expect(fileTileKeyOf(TEAM, `${content}/art/logo.bmp`)).toBeNull();
+  });
+
+  it("opens a canvas an agent applied as a preview tab, leaving focus where it is", () => {
+    seed(TREE, PLAN);
+    useTileFocus.getState().blurTiles(TEAM);
+    const before = focused();
+    const canvas = "doc:acme:default/flows/login.excalidraw";
+    expect(openAppliedCanvas(`${content}/flows/login.excalidraw`)).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, canvas], active: canvas });
+    expect(isPreviewIn(cells(), tilePreviews(), canvas)).toBe(true);
+    expect(focused()).toBe(before);
+    // Applied again, it is shown where it is.
+    expect(openAppliedCanvas(`${content}/flows/login.excalidraw`)).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN, canvas]);
+  });
+
+  it("leaves a canvas outside every team's content, and any other file, on disk", () => {
+    seed(TREE, PLAN);
+    expect(openAppliedCanvas("/repos/app/docs/flow.excalidraw")).toBe(false);
+    expect(openAppliedCanvas("/orgs/acme/default/repos/app/flow.excalidraw")).toBe(false);
+    expect(openAppliedCanvas(`${content}/docs/spec.md`)).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
   });
 
   it("leaves any other file to today's open", () => {
