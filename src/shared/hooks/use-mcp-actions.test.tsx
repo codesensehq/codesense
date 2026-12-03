@@ -304,3 +304,39 @@ it("an MCP app-theme change preserves the person's terminal and other settings",
   });
   useViewerStore.setState({ settings: before });
 });
+
+describe("useMcpActions — an agent's activeTab and openTabs apply per team, as a click does", () => {
+  const A = { path: "/c/a.md", name: "a" };
+  const B = { path: "/c/b.md", name: "b" };
+  const OTHER = { path: "/o/x.md", name: "x" };
+  beforeEach(() => {
+    useViewerStore.setState({
+      openTabs: { "acme:dev": [A, B], "acme:ops": [OTHER] },
+      activeTab: { "acme:dev": A.path, "acme:ops": OTHER.path },
+    });
+  });
+
+  it("activeTab switches the team's tab, leaves another team's, and saves", () => {
+    const persist = vi.spyOn(useViewerStore.getState(), "persistState");
+    renderHook(() => useMcpActions());
+    capturedHandler!({ payload: { activeTab: { "acme:dev": B.path } } });
+    expect(useViewerStore.getState().activeTab).toEqual({
+      "acme:dev": B.path,
+      "acme:ops": OTHER.path,
+    });
+    expect(useViewerStore.getState().openTabs["acme:dev"]).toEqual([A, B]);
+    expect(persist).toHaveBeenCalled();
+    persist.mockRestore();
+  });
+
+  it("openTabs replaces only the teams it names, and activeTab may pick a tab it opens", () => {
+    const C = { path: "/c/c.md", name: "c" };
+    renderHook(() => useMcpActions());
+    capturedHandler!({
+      payload: { openTabs: { "acme:dev": [A, C] }, activeTab: { "acme:dev": C.path } },
+    });
+    const s = useViewerStore.getState();
+    expect(s.openTabs).toEqual({ "acme:dev": [A, C], "acme:ops": [OTHER] });
+    expect(s.activeTab).toEqual({ "acme:dev": C.path, "acme:ops": OTHER.path });
+  });
+});

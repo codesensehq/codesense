@@ -104,6 +104,7 @@ pub(crate) mod context_operations;
 pub(crate) mod flat_params;
 
 pub(crate) mod nav_lens;
+pub(crate) mod viewer_tabs;
 
 mod request_id;
 

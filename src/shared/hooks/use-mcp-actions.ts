@@ -4,7 +4,12 @@ import { useEffect } from "react";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
-import { cliChromeOf, cliChromeState, useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  cliChromeOf,
+  cliChromeState,
+  type TabState,
+  useViewerStore,
+} from "@/shared/stores/viewer-store";
 import { applyCliChromePatch, invalidCliChromePatchFields } from "@/shared/stores/cli-chrome";
 import {
   coerceRightPaneLayout,
@@ -301,6 +306,21 @@ export function useMcpActions() {
           delete filtered.cliChrome;
           Object.assign(filtered, cliChromeState(chrome));
         }
+        // Tabs apply per team, as the backend mirror merges them: `openTabs` replaces only the
+        // teams it names, and each `activeTab` entry is a tab click (`setActiveTab`). The backend
+        // refused the patch before this if an entry names no open tab, or tiles are on.
+        if (filtered.openTabs && typeof filtered.openTabs === "object") {
+          const openTabs = filtered.openTabs as Record<string, TabState[]>;
+          useViewerStore.setState((s) => ({ openTabs: { ...s.openTabs, ...openTabs } }));
+        }
+        delete filtered.openTabs;
+        if (filtered.activeTab && typeof filtered.activeTab === "object") {
+          for (const [teamKey, path] of Object.entries(filtered.activeTab)) {
+            if (typeof path === "string" && path)
+              useViewerStore.getState().setActiveTab(teamKey, null, path);
+          }
+        }
+        delete filtered.activeTab;
         if (filtered.settings && typeof filtered.settings === "object") {
           filtered.settings = { ...useViewerStore.getState().settings, ...filtered.settings };
         }
