@@ -3369,7 +3369,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Apply canvas — validate + atomically write a shared Excalidraw canvas. Inputs: `path` (a target `.excalidraw` file on the codesense content rails, OR under a registered source-repo attachment / worktree for pre-release docs authoring) and `elements` (lightweight shape skeletons: `{type, x, y, width?, height?, text?, label?, points?, strokeColor?, backgroundColor?}`, where type ∈ rectangle|ellipse|diamond|text|line|arrow). Expands the skeletons into a full valid Excalidraw scene and writes it atomically — watcher-suppressed on the content rails (hot-reloads the open canvas), plain atomic write on a source-repo path (visible to `git status`). Whole-scene apply: the `elements` you pass become the ENTIRE scene. Malformed input is REJECTED before any write — fix and retry. Returns {writtenPath, elementCount}."
+        description = "Apply canvas — validate + atomically write a shared Excalidraw canvas. Inputs: `path` (a target `.excalidraw` file on the codesense content rails, OR under a registered source-repo attachment / worktree for pre-release docs authoring) and `elements` (lightweight shape skeletons: `{type, x, y, width?, height?, text?, label?, points?, strokeColor?, backgroundColor?}`, where type ∈ rectangle|ellipse|diamond|text|line|arrow). Expands the skeletons into a full valid Excalidraw scene and writes it atomically — watcher-suppressed on the content rails (hot-reloads the open canvas), plain atomic write on a source-repo path (visible to `git status`). Whole-scene apply: the `elements` you pass become the ENTIRE scene. Malformed input is REJECTED before any write — fix and retry. A canvas of a team's content then opens in the app as a preview tab of that team's tiles (with tiles on), without taking keyboard focus. Returns {writtenPath, elementCount}."
     )]
     async fn apply_canvas(
         &self,
@@ -3405,6 +3405,13 @@ impl CodesenseHandler {
         })
         .await
         .map_err(|e| ErrorData::internal_error(format!("canvas write failed: {e}"), None))?;
+
+        // The main window opens a canvas of a team's content as a tile tab; any other path
+        // stays where it is.
+        let applied = serde_json::json!({ "path": path_str });
+        if let Err(error) = self.app_handle.emit(CANVAS_APPLIED_EVENT, applied) {
+            log::warn!("apply_canvas: the window was not told to open the canvas: {error}");
+        }
 
         ok_json(serde_json::json!({ "writtenPath": path_str, "elementCount": element_count }))
     }
@@ -13287,6 +13294,10 @@ fn empty_viewer_patch() -> serde_json::Value {
 /// and the app-root listener maps it to the SAME viewer-store open the interactive
 /// path uses. Mirrored in `src/tauri/events.ts` as `OPEN_WORKSPACE_REVEAL_EVENT`.
 pub const OPEN_WORKSPACE_REVEAL_EVENT: &str = "mcp:open-workspace-reveal";
+
+/// What `apply_canvas` emits with `{ path }` once the canvas is written, so the main
+/// window opens it as a tile tab. Mirrored in `src/tauri/events.ts` as `CANVAS_APPLIED_EVENT`.
+pub const CANVAS_APPLIED_EVENT: &str = "mcp:canvas-applied";
 
 /// `open_workspace` inputs. Without `target` this is the story open it has
 /// always been; with `target` it launches an agent in a story or a named team
