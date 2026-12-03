@@ -1033,16 +1033,19 @@ impl Report {
                     folder.scoped.p50_ms,
                 ));
                 let split = &folder.split;
-                out.push_str(&format!(
-                    "  {:<24} split: enumerate {:.1}, admit {:.1}, stat {:.1}, build {:.1} of \
+                String::push_str(
+                    &mut out,
+                    &format!(
+                        "  {:<24} split: enumerate {:.1}, admit {:.1}, stat {:.1}, build {:.1} of \
                      {:.1} ms\n",
-                    "",
-                    split.enumerate_ms,
-                    split.admit_ms,
-                    split.stat_ms,
-                    split.build_ms,
-                    split.total_ms,
-                ));
+                        "",
+                        split.enumerate_ms,
+                        split.admit_ms,
+                        split.stat_ms,
+                        split.build_ms,
+                        split.total_ms,
+                    ),
+                );
             }
         }
         out

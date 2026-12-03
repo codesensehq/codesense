@@ -363,7 +363,7 @@ impl ContentAccess {
             for entry in listed {
                 timed(Share::Build, || {
                     if let Ok(row) = self.row_for_path(Path::new(&entry.path)) {
-                        rows.insert(row["name"].as_str().unwrap().to_owned(), row);
+                        rows.insert(Value::as_str(&row["name"]).unwrap().to_owned(), row);
                     }
                 });
             }
@@ -513,7 +513,7 @@ impl RowTimes {
             ..RowTimesState::IDLE
         });
         let out = call();
-        let state = ROW_TIMES.replace(RowTimesState::IDLE);
+        let state = std::thread::LocalKey::replace(&ROW_TIMES, RowTimesState::IDLE);
         let split = RowSplit {
             enumerate: state.shares[Share::Enumerate as usize],
             admit: state.shares[Share::Admit as usize],
@@ -533,7 +533,7 @@ impl RowTimes {
         !state.armed
             && state.depth == 0
             && !state.recording
-            && state.open.is_none()
+            && Option::is_none(&state.open)
             && state.shares == [std::time::Duration::ZERO; 4]
             && state.nested == std::time::Duration::ZERO
             && state.total == std::time::Duration::ZERO
