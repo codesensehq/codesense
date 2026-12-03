@@ -2525,7 +2525,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked."
+        description = "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked. A patch the viewer would not show is refused with status invalid naming the field, and nothing is applied."
     )]
     async fn set_viewer_state(
         &self,
@@ -2550,6 +2550,11 @@ impl CodesenseHandler {
             return ok_json(
                 serde_json::json!({"status":"validation","message":"Use workspace_group tools to edit groups."}),
             );
+        }
+        if let Some(message) =
+            super::viewer_tabs::tab_patch_error(&patch, &current, self.tiles_on())
+        {
+            return ok_json(serde_json::json!({"status":"invalid", "message":message}));
         }
         if let Some(nav_lens) = params.nav_lens {
             patch["navLens"] = nav_lens;
@@ -16438,8 +16443,10 @@ fn bridge_tools_in(
 const VIEWER_STATE_FIELDS: &str = concat!(
     "Viewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n",
     "- openedTeams: [teamKey] — teams the user has visited this session\n",
-    "- activeTab: {teamKey: filePath} — which file is shown per team\n",
-    "- openTabs: {teamKey: [{name, path}]} — open file tabs per team\n",
+    "- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab ",
+    "open in that team (the patch's openTabs or the current)\n",
+    "- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, ",
+    "files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n",
     "- drillPaths: {teamKey: dirPath} — nav drill root per team\n",
     "- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, ",
     "agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A ",
