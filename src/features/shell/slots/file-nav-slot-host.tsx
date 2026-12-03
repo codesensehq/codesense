@@ -48,10 +48,14 @@ function useChoice() {
   return org && profile ? selectedRefs("file-nav", org)[0] : undefined;
 }
 
-/** Native content stays in its team view. Only a chosen dashboard needs a measured mount. */
+/**
+ * Native content stays in its team view. Only a chosen dashboard needs a measured mount.
+ * `native` keeps the built-in tree whatever dashboard the profile chose (the tiled nav).
+ */
 export function FileNavSlotMount(props: {
   teamKey: string;
   selected?: string;
+  native?: boolean;
   children: ReactNode;
 }) {
   const child = props.children;
@@ -70,13 +74,16 @@ export function FileNavSlotMount(props: {
 function FileNavSlotMountBody({
   teamKey,
   selected,
+  native: nativeOnly = false,
   children,
 }: {
   teamKey: string;
   selected?: string;
+  native?: boolean;
   children: ReactNode;
 }) {
-  const choice = useChoice();
+  const chosenRef = useChoice();
+  const choice = nativeOnly ? undefined : chosenRef;
   const org = useOrgStore((s) => s.activeOrgSlug);
   const team = useOrgStore((s) => s.activeTeamName);
   const active = !!org && !!team && buildTeamKey(org, team) === teamKey;

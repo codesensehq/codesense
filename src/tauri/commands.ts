@@ -4,7 +4,7 @@ import { rendererPrincipal } from "@/shared/lib/local-profile-session";
 import { isMainWindow } from "@/shared/lib/current-window";
 // All Tauri invoke() wrappers go here. No raw invoke() calls elsewhere.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { WakeHistoryEntry } from "@/shared/lib/wake-events";
 import type { ClosedEntry, OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -3619,6 +3619,11 @@ export const scanPipelineTree = (
   // flagged). No drift for callers that don't pass them.
   configuredSourceRepos?: readonly string[],
   validTeams?: readonly string[],
+  // Given, the scan streams: each partial tree goes here while it runs, and it
+  // stops at its hard limit with what it has. Omitted, the args are the
+  // no-channel ones and the scan has 10 s. Rust drops the channel after the
+  // final tree, so it needs no cleanup.
+  onPartial?: (tree: DerivedPipelineTree) => void,
 ) =>
   invoke<DerivedPipelineTree>("scan_pipeline_tree", {
     teamContentPath,
@@ -3628,6 +3633,7 @@ export const scanPipelineTree = (
     summaryHeadings: summaryHeadings ?? null,
     configuredSourceRepos: configuredSourceRepos ?? null,
     validTeams: validTeams ?? null,
+    ...(onPartial ? { partial: new Channel<DerivedPipelineTree>(onPartial) } : {}),
   });
 
 /**
@@ -11078,13 +11084,23 @@ export const windowReturnAll = () => invoke<ReturnedAll>("window_return_all");
 /** Clears the profile switch's freeze on window membership after a failed switch. Main-only. */
 export const windowUnfreezeMembership = () => invoke<void>("window_unfreeze_membership");
 
-/** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
- *  that already holds `layoutRef`. */
-export const windowSetLayout = (label: string, layoutRef: string | null) =>
+/** Sets `label`'s Layout (a window sets its own; `main` any), or names the window that
+ *  already shows `layoutRef`, focused unless `auto` (a show the app makes on its own). */
+export const windowSetLayout = (
+  label: string,
+  layoutRef: string | null,
+  opts: { auto?: boolean } = {},
+) =>
   invoke<import("@/shared/windows/window-slice").SetLayoutOutcome>("window_set_layout", {
     label,
     layoutRef,
+    auto: opts.auto ?? false,
   });
+
+/** Sets the context repo `label` is on. Main-only; refused `repoNotAttached` for a repo that
+ *  is not a registered attachment. */
+export const windowSetRepo = (label: string, repo: string) =>
+  invoke<"repoNotAttached" | null>("window_set_repo", { label, repo });
 
 /** Focuses the satellite that owns `key`; resolves to its label, or `null` when `main`
  *  owns it. */
