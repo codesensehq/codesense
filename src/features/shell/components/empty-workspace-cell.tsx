@@ -175,12 +175,7 @@ export const NoLeadAgentCell = memo(function NoLeadAgentCell({ teamKey }: { team
   return (
     <TerminalEmptyState
       onOpenWorkspace={whenTiles(() => setWorkspacePaletteOpen(true))}
-      onStartAgent={whenTiles(() =>
-        startAgentInTeam(
-          teamKey,
-          teamContent.kind === "ready" ? teamContent.source.teamContentPath : "",
-        ),
-      )}
+      onStartAgent={whenTiles(() => startAgentInTeam(teamKey))}
       startAgentUnavailable={
         teamContent.kind === "ready"
           ? undefined
