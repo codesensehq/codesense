@@ -59,10 +59,10 @@ vi.mock("@/features/git-sync/lib/publish-set-source", async (orig) => ({
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
-import type { Workspace } from "@/shared/stores/viewer-store";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { sampleDayRows } from "../lib/story-workspace.test-util";
-import { WorkspaceHeader } from "./workspace-header";
+import { StoryWorkspaceHeader, WorkspaceHeader } from "./workspace-header";
 
 const TEAM = "acme:delivery";
 const WS = { id: "ws-431", kind: "story", storyId: "431", storyFilePath: "/c/431.md" } as Workspace;
@@ -355,5 +355,33 @@ describe("WorkspaceHeader", () => {
     await act(async () => {});
     expect((await screen.findByTestId("workspace-header-team")).textContent).toBe("Team: delivery");
     expect(screen.getByText("Story threads (2)")).toBeTruthy();
+  });
+});
+
+describe("StoryWorkspaceHeader on a named workspace", () => {
+  const NAMED = { id: "ws:bug-hunt", kind: "named", cwd: "/repo" } as Workspace;
+  const show = (workspaces: Workspace[]) =>
+    useViewerStore.setState({
+      workspaces: { [TEAM]: workspaces },
+      activeWorkspace: { [TEAM]: NAMED.id },
+    });
+
+  it("leaves its row out until someone is in its room, or holds it empty for a story", () => {
+    useInboxSessionsStore.setState({ sessions: [] });
+    show([NAMED]);
+    const { container, rerender } = render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(container.firstChild).toBeNull();
+    act(() => show([NAMED, WS]));
+    rerender(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(screen.queryByTestId("workspace-header")).toBeNull();
+    expect(container.querySelector("[data-workspace-header-row]")).not.toBeNull();
+    act(() =>
+      useInboxSessionsStore.setState({
+        sessions: sampleDayRows().map((r, i) =>
+          i === 0 ? { ...r, story: undefined, chatWorkspaceId: NAMED.id } : r,
+        ),
+      }),
+    );
+    expect(screen.getByTestId("workspace-header-title").textContent).toBe("ws:bug-hunt");
   });
 });
