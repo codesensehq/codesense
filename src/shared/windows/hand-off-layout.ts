@@ -5,10 +5,9 @@
  * here: a tile this window shows of that file with an unsaved edit, or a terminal still
  * attaching, keeps the file here (`dirty`). A window that shows another file lets it go at once.
  *
- * On commit `main` leaves the group, so it shows the view the group's switch left. A satellite
- * does nothing: its slice shows no file now and its shell asks for its Home.
+ * On commit `main` leaves what it showed of the file (`leave`): a group's switch is undone, and
+ * Home gives way to the grouped view, so no two windows show it. A satellite does nothing: its slice shows no file now and its shell asks for its Home.
  */
-import { customGroupId } from "@/features/viewer/lib/workspace-groups";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
 import {
   activeRailKey,
@@ -32,8 +31,11 @@ async function showing(key: ItemKey): Promise<{ teamKey: string; railKey: string
   return null;
 }
 
-/** `leave` runs on commit with the team and the group that left, when one did. */
-export function layoutHandOff(leave?: (teamKey: string, groupId: string) => void): LayoutHandOff {
+/** `leave` runs on commit with the team and the rail that left (null for Home), when the window
+ *  showed the file. */
+export function layoutHandOff(
+  leave?: (teamKey: string, railKey: string | null) => void,
+): LayoutHandOff {
   let shown: { teamKey: string; railKey: string | null } | null = null;
   return {
     async letGo(key) {
@@ -45,9 +47,7 @@ export function layoutHandOff(leave?: (teamKey: string, groupId: string) => void
     committed() {
       const left = shown;
       shown = null;
-      if (left === null || left.railKey === null || !leave) return;
-      const groupId = customGroupId(left.railKey);
-      if (groupId !== null) leave(left.teamKey, groupId);
+      if (left !== null && leave) leave(left.teamKey, left.railKey);
     },
   };
 }
