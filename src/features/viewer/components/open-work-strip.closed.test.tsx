@@ -136,6 +136,6 @@ describe("done and closed", () => {
     const view = render(<OpenWorkStrip teamKey={TEAM} />);
     useViewerStore.setState((s) => ({ workspaces: { ...s.workspaces, [TEAM]: [storyWs("2")] } }));
     view.rerender(<OpenWorkStrip teamKey={TEAM} />);
-    expect(stripSequence()).toEqual(["empty:1", "chip:2", "cli:CLI"]);
+    expect(stripSequence()).toEqual(["empty:1", "chip:2"]);
   });
 });

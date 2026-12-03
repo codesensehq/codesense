@@ -63,6 +63,10 @@ vi.mock("./workspace-tray", () => ({
   WorkspaceTray: () => <div data-testid="workspace-tray" />,
 }));
 
+import { act } from "@/test-utils";
+import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
+import { useOrgStore } from "@/shared/stores/org-store";
+
 import { SharedWorkspaceTray } from "./shared-workspace-tray";
 import { TEAM, resetStrip, seedStrip, storyWs, strip } from "./test-utils/open-work-strip";
 
@@ -83,5 +87,20 @@ describe("the tiles flag", () => {
     expect(screen.queryByTestId("workspace-tray")).toBeNull();
     await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /^2, ⌘2/ })).toBeInTheDocument();
+  });
+});
+
+describe("the CLI's one home with tiles on", () => {
+  const cliChip = () => document.querySelector('[data-strip-item="cli"]');
+
+  it("on: the strip has no CLI chip, and ⌘\\ still shows or hides the CLI", async () => {
+    seedStrip([storyWs("1")]);
+    useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "delivery" });
+    render(<SharedWorkspaceTray teamKey={TEAM} />);
+    await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
+    expect(cliChip()).toBeNull();
+    expect(screen.queryByText(/\\ CLI$/)).toBeNull();
+    act(() => findShortcutAction("viewer.toggle-terminal")!.run());
+    expect(strip.toggleTerminal).toHaveBeenCalledWith(TEAM);
   });
 });

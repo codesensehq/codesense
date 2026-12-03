@@ -73,12 +73,12 @@ beforeEach(resetStrip);
 const ELEVEN = [...Array.from({ length: 10 }, (_, i) => storyWs(String(i + 1))), shellWs("eleven")];
 
 describe("more than nine numbered items", () => {
-  it("shows nine numbers and +2, before the CLI chip", () => {
+  it("shows nine numbers and +2, last", () => {
     seedStrip(ELEVEN);
     render(<OpenWorkStrip teamKey={TEAM} />);
     expect(chipNames()).toHaveLength(9);
     expect(chipNames()[8]).toBe("9, ⌘9");
-    expect(stripSequence().slice(-2)).toEqual(["more:+2", "cli:CLI"]);
+    expect(stripSequence().at(-1)).toBe("more:+2");
   });
 
   it("names one folded item in the singular", () => {

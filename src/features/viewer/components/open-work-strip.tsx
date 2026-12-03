@@ -41,12 +41,12 @@ import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/v
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
-import { useJumpKeyText, useShortcutText } from "../hooks/use-shortcut-text";
+import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useStoryFacts } from "../hooks/use-story-facts";
 import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
 import { useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
-import { activateAndFocusTrayWorkspace, revealOrToggleTerminal } from "../lib/focus-cascade";
+import { activateAndFocusTrayWorkspace } from "../lib/focus-cascade";
 import { closeNamedWorkspaceTile } from "../lib/named-workspaces-app";
 import { GROUP_KEY_COUNT, leaveGroupFor, shownGroupIdIn, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
@@ -71,7 +71,7 @@ const CHIP_CLASS =
 
 export interface OpenWorkStripProps {
   teamKey: string;
-  /** A satellite window's strip: its one workspace, selected, and no CLI chip. */
+  /** A satellite window's strip: its one workspace, selected. */
   satellite?: boolean;
   /** A control pinned to the strip's left end (the Agents control). */
   leading?: ReactNode;
@@ -184,7 +184,6 @@ export function OpenWorkStrip({
           />
         ))}
       {!satellite && folded.length > 0 && <MoreMenu teamKey={teamKey} items={folded} />}
-      {!satellite && <CliChip teamKey={teamKey} />}
       {(!satellite || trailing) && (
         <span className="ml-auto flex items-center gap-1">
           {!satellite && <GroupMenuButton teamKey={teamKey} />}
@@ -398,21 +397,5 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  );
-}
-
-/** "⌘\ CLI": shows or hides the CLI, there even with no CLI group open. */
-function CliChip({ teamKey }: { teamKey: string }) {
-  const key = useShortcutText("viewer.toggle-terminal");
-  return (
-    <button
-      type="button"
-      data-strip-item="cli"
-      data-strip-label="CLI"
-      className={CHIP_CLASS}
-      onClick={() => revealOrToggleTerminal(teamKey)}
-    >
-      {key ? `${key} CLI` : "CLI"}
-    </button>
   );
 }
