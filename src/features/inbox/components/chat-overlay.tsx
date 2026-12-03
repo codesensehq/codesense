@@ -41,6 +41,7 @@ import { useDocumentVisible } from "../hooks/use-document-visible";
 import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { useMessageDelivery } from "../hooks/use-message-delivery";
 import { useAgentInbox } from "../hooks/use-session-inbox";
+import type { RoleSession } from "../lib/role-chat";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
 import { openAgentFullView, teamAgentPage } from "../lib/agent-full-view";
 import { createDeliveryTracker } from "../lib/delivery-marks";
@@ -56,6 +57,7 @@ import { StoryPin, StorySheet, type ChatStory } from "./story-pin";
 import { Conversation } from "./threads-lens";
 
 const NO_ROWS: readonly AgentSessionRow[] = [];
+const NO_ROLE_SESSIONS: readonly RoleSession[] = [];
 
 /** What the CLI is waiting on, as the chat's chrome line says it. */
 const CLI_NEEDS_WORDS = {
@@ -145,8 +147,15 @@ export function ChatOverlay({
   const layout = overlayLayout(size.width, size.height);
   const tall = layout.height === "tall";
 
-  // The chat's team is fixed while it shows this session, as the quick chat's is.
-  const chatKey = JSON.stringify([teamKey, sessionId]);
+  // The chat is the role's: its key is the role's first session, kept across each handoff (the
+  // tile's session changes; its draft, scroll and team stay). With no role chain, the session's.
+  const roleSessions = data?.roleSessions ?? NO_ROLE_SESSIONS;
+  const [roleAnchor, setRoleAnchor] = useState(sessionId);
+  const anchor = roleSessions.some((s) => s.sessionId === roleAnchor)
+    ? roleAnchor
+    : (roleSessions[0]?.sessionId ?? sessionId);
+  if (anchor !== roleAnchor) setRoleAnchor(anchor);
+  const chatKey = JSON.stringify([teamKey, anchor]);
   const {
     messages,
     home,
@@ -174,7 +183,11 @@ export function ChatOverlay({
     named.set(handle, { ...participant(rosterDir, handle), name: cliLabel(handCli) });
     return named;
   }, [rosterDir, handCli, handle]);
-  const { thread, setupLive } = useForemanThread(foreman && handle ? handle : null, conversation);
+  const {
+    thread,
+    setupLive,
+    sessions: foremanSessions,
+  } = useForemanThread(foreman && handle ? handle : null, conversation);
   // While the page's hosted setup runs, its messages and cards are the full view's: the overlay
   // says so once, with Open full view. A published session that has since ended is not running.
   const setupRunning = useAgentListProjectionStore(
@@ -198,15 +211,15 @@ export function ChatOverlay({
       messages: teamMessages,
       roles,
       held: [],
-      // Per tab and session: a new session in the tab starts a fresh draft.
-      drafts: `tab:${tabId}:${sessionId}`,
+      // Per tab and role: a handoff keeps the draft; another agent in the tab starts afresh.
+      drafts: `tab:${tabId}:${anchor}`,
       fallbackTeam: team ?? home,
       source,
       // Everything here goes to this agent: no Reply chips to aim elsewhere.
       replyTo: () => {},
       goTo: (key) => void goToSession(key),
     }),
-    [handle, dir, teamMessages, roles, tabId, sessionId, team, home, source],
+    [handle, dir, teamMessages, roles, tabId, anchor, team, home, source],
   );
 
   // On screen, the chat reads what the agent sent you, as the rail did, its predecessors' mail
@@ -253,14 +266,14 @@ export function ChatOverlay({
       }
     : null;
   const [group, setGroup] = useState<{ session: string; shown: boolean; focus: number }>({
-    session: sessionId,
+    session: anchor,
     shown: false,
     focus: 0,
   });
   // Another session starts on its own chat, with no pin open.
   const [openPin, setOpenPin] = useState<number | null>(null);
-  if (group.session !== sessionId) {
-    setGroup({ session: sessionId, shown: false, focus: 0 });
+  if (group.session !== anchor) {
+    setGroup({ session: anchor, shown: false, focus: 0 });
     setOpenPin(null);
   }
   const groupShown = group.shown && room !== null;
@@ -686,8 +699,9 @@ export function ChatOverlay({
           <StaleNotice error={error} onRetry={() => void reload()} what="the chat" />
         )}
         {(!sheetInPlace || composerOnly) && (
-          // Keyed by session: no draft or recipient carries into another session's chat.
-          <div className="ibx-body ibx-ov-chat" key={sessionId}>
+          // Keyed by role: no draft or recipient carries into another agent's chat, and a
+          // handoff keeps this one.
+          <div className="ibx-body ibx-ov-chat" key={anchor}>
             {error && !data ? (
               <ReadFailure what={`${name}'s chat`} error={error} onRetry={() => void reload()} />
             ) : !data ? (
@@ -705,7 +719,9 @@ export function ChatOverlay({
               />
             ) : (
               <Conversation
-                thread={{ key: handle, messages: thread }}
+                thread={{ key: roleSessions.length > 0 ? anchor : handle, messages: thread }}
+                who={handle}
+                sessions={foreman ? foremanSessions : roleSessions}
                 request={null}
                 defaultTo={handle}
                 quick

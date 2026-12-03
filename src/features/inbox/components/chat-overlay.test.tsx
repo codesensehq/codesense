@@ -2081,6 +2081,99 @@ describe("ChatOverlay: the person pins a message", () => {
   });
 });
 
+describe("ChatOverlay across a role's handoff", () => {
+  const NEXT = "BUG-142#lead-2";
+  const NEXT_SESSION = "sess-login-lead-2";
+  const NEXT_AT = NOW - 60 * 60_000;
+  const ROLE_CHAT = {
+    sessions: [
+      { sessionId: SESSION, handle: LEAD, startedAtMs: NOW - 120 * 60_000, endedAtMs: NEXT_AT },
+      { sessionId: NEXT_SESSION, handle: NEXT, startedAtMs: NEXT_AT, endedAtMs: null },
+    ],
+    messages: [
+      ...MESSAGES,
+      msg(5, NEXT, "human", "Picked up where the last lead left off.", {
+        createdAtMs: NOW - 40 * 60_000,
+      }),
+    ],
+  };
+  const overlay = (sessionId: string) => (
+    <ChatOverlay
+      tabId={sessionId}
+      sessionId={sessionId}
+      teamKey={TEAM_KEY}
+      composeRequest={0}
+      size={{ width: 420, height: 700 }}
+    />
+  );
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "list_role_chat" ? ROLE_CHAT : undefined,
+    );
+    useAgentStateStore.setState({
+      processAgentBySession: { [SESSION]: "claude", [NEXT_SESSION]: "claude" },
+    } as never);
+  });
+
+  it("shows every session's mail as one conversation, a divider where the next session began", async () => {
+    render(overlay(SESSION));
+    await screen.findByText("Picked up where the last lead left off.");
+    expect(vi.mocked(invoke)).toHaveBeenCalledWith("list_role_chat", { sessionId: SESSION });
+    const divider = document.querySelector(`[data-session-divider="${NEXT_SESSION}"]`);
+    expect(divider).toHaveTextContent(
+      `New session at ${formatClock(NEXT_AT)} (session 2) · same conversation`,
+    );
+    // Between the last session's newest message and the next session's first.
+    const rows = Array.from(
+      screen.getByTestId("ibx-msgs").querySelectorAll(".ibx-m, .ibx-session"),
+    );
+    const at = rows.indexOf(divider!);
+    expect(rows[at - 1]).toHaveTextContent("Review is clean; merge card is next.");
+    expect(rows[at + 1]).toHaveTextContent("Picked up where the last lead left off.");
+    expect(document.querySelectorAll(".ibx-session")).toHaveLength(1);
+    // The first session draws no row; it only marks where a jump to it lands.
+    expect(document.querySelector(`[data-session-divider="${SESSION}"]`)).toBeEmptyDOMElement();
+  });
+
+  it("keeps the half-typed reply across the handoff and sends it to the live session", async () => {
+    useAgentListProjectionStore.setState({
+      sessions: [
+        ...(useAgentListProjectionStore.getState().sessions ?? []),
+        {
+          handle: NEXT,
+          sessionId: NEXT_SESSION,
+          kind: "claude",
+          alive: true,
+          displayName: "Login timeout lead",
+          agentRevision: "builtin/claude@13",
+          story: "BUG-142",
+          role: "story lead",
+          startedAtMs: NEXT_AT,
+        } as AgentSessionRow,
+      ],
+    });
+    const { rerender } = render(overlay(SESSION));
+    await screen.findByText("Picked up where the last lead left off.");
+    const box = composerBox();
+    fireEvent.change(box, { target: { value: "Half a thought" } });
+    rerender(overlay(NEXT_SESSION));
+    // The same box, never emptied or remounted in between.
+    expect(composerBox()).toBe(box);
+    expect(box).toHaveValue("Half a thought");
+    await waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith("list_role_chat", { sessionId: NEXT_SESSION }),
+    );
+    expect(composerBox()).toBe(box);
+    fireEvent.change(box, { target: { value: "Half a thought, finished" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(api.sendAsHuman).toHaveBeenCalled());
+    expect(api.sendAsHuman.mock.calls[0]).toEqual(
+      expect.arrayContaining([NEXT, "Half a thought, finished"]),
+    );
+  });
+});
+
 describe("ChatOverlay for the Foreman", () => {
   const DOCS_ROOT = "/ctx/codesense-docs";
   const DOCS_TEAM = { org: "codesense/docs", team: "getting-started" };
@@ -2233,6 +2326,11 @@ describe("ChatOverlay for the Foreman", () => {
       expect.stringContaining("Hello from the live Foreman."),
     ]);
     expect(api.loadSessionInbox).toHaveBeenCalledWith(EARLIER);
+    // Its handoff is one divider before the live Foreman's first message.
+    expect(document.querySelector(`[data-session-divider="${FOREMAN}"]`)).toHaveTextContent(
+      `New session at ${formatClock(LIVE_MAIL[0]!.createdAtMs)} (session 2) · same conversation`,
+    );
+    expect(document.querySelectorAll(".ibx-session")).toHaveLength(1);
     // The Foreman merges its own sessions; it never reads a thread.
     expect(api.loadThreadInbox).not.toHaveBeenCalled();
   });
