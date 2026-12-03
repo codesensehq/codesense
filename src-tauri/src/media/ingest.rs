@@ -36,7 +36,7 @@ impl DropRegistry {
     /// The OS dropped `paths` on the window `label` at `now`.
     pub(crate) fn record(&self, label: &str, paths: &[PathBuf], now: Instant) {
         let mut drops = lock(&self.drops);
-        drops.retain(|_, at| now.duration_since(*at) < DROP_TTL);
+        std::collections::HashMap::retain(&mut drops, |_, at| now.duration_since(*at) < DROP_TTL);
         for path in paths {
             drops.insert((label.to_string(), path.clone()), now);
         }
@@ -65,7 +65,9 @@ impl IngestTokens {
     pub(crate) fn issue(&self, attachment: Attachment, now: Instant) -> String {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let mut tokens = lock(&self.tokens);
-        tokens.retain(|_, (_, at)| now.duration_since(*at) < TOKEN_TTL);
+        std::collections::HashMap::retain(&mut tokens, |_, (_, at)| {
+            now.duration_since(*at) < TOKEN_TTL
+        });
         tokens.insert(token.clone(), (attachment, now));
         token
     }
@@ -169,7 +171,7 @@ pub(crate) fn ingest_drop(
     let alt = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.trim().is_empty())
+        .filter(|n| !str::is_empty(n.trim()))
         .unwrap_or_else(|| "Dropped image".into());
     keep(media, tokens, bytes, &alt, now)
 }
