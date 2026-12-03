@@ -196,9 +196,7 @@ describe("the one Show", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it("opens the saved output of an agent that ended since the list refreshed, with no toast", async () => {
-    seedTerminalTabs(TEAM, "w1", ["s-a"]);
-    await settle();
+  it("opens the saved output of a tabless agent that ended since the list refreshed, with no toast", async () => {
     const ended = row({ sessionId: "s-a", provenance: { runId: "run-7", storyId: "SW-3" } });
     useAgentListProjectionStore.setState({ sessions: [{ ...ended, alive: false }], error: null });
     const outcome = await showAgent(ended, { teamKey: TEAM });
@@ -291,9 +289,18 @@ describe("the one Show", () => {
     expect(s().workspaces[TEAM].some((w) => w.id.startsWith("generic:"))).toBe(false);
   });
 
-  it("an ended agent with no run to link to says it has no saved output, with no action", async () => {
-    seedTerminalTabs(TEAM, "w1", ["s-a"]);
+  it("an ended agent with a tab is shown on that tab, its run output left closed", async () => {
+    seedTerminalTabs(TEAM, "w1", ["s-a", "s-b"], { active: "s-b" });
     await settle();
+    const ended = row({ sessionId: "s-a", provenance: { runId: "run-7", storyId: "SW-3" } });
+    useAgentListProjectionStore.setState({ sessions: [{ ...ended, alive: false }], error: null });
+    const outcome = await act(() => showAgent(ended, { teamKey: TEAM }));
+    expect(outcome).toEqual({ shown: "tab" });
+    expect(selectActiveTerminalTab(s(), TEAM, "w1")).toBe("s-a");
+    expect(h.openAgentResult).not.toHaveBeenCalled();
+  });
+
+  it("an ended agent with no run to link to says it has no saved output, with no action", async () => {
     const ended = row({ sessionId: "s-a" });
     useAgentListProjectionStore.setState({ sessions: [{ ...ended, alive: false }], error: null });
     const outcome = await showAgent(ended, { teamKey: TEAM });
@@ -694,8 +701,10 @@ describe("resolveAgentShow", () => {
           tile: "live",
           dir: null,
         },
-      }).kind,
-    ).toBe("ended");
+      }),
+    ).toEqual({ kind: "tab", teamKey: TEAM, workspaceId: "w1", tabId: "s-1", minimized: false });
+    expect(resolveAgentShow(live, { ...base, hidden: at(TEAM, "w1", tab("s-1")), rosterAlive: false }))
+      .toEqual({ kind: "restore", teamKey: TEAM, workspaceId: "w1", tabId: "s-1" });
     // A live session nobody shows is adopted, a reserved one is still starting.
     expect(resolveAgentShow(live, base).kind).toBe("adopt");
     expect(resolveAgentShow({ ...live, sessionId: null }, base).kind).toBe("starting");

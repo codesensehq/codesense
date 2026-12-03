@@ -35,7 +35,6 @@ import {
   newNamedWorkspace,
   openSavedNamedWorkspace,
 } from "@/features/viewer/lib/named-workspaces-app";
-import { adoptAgentIntoWorkspace } from "@/features/viewer/lib/adopt-agent";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
@@ -578,18 +577,17 @@ function RowMenu({
   );
 }
 
-/** One running agent under its workspace: face, name, status and needs-you. A click shows its
- *  tab; one in no workspace (`adopt`) is first adopted into the current named workspace. */
+/** One running agent under its workspace: face, name, status and needs-you. A click shows the
+ *  workspace its session names with its tab selected; one whose session names none is first
+ *  adopted into the current named workspace. */
 const AgentRow = memo(function AgentRow({
   teamKey,
   row,
   waiting,
-  adopt = false,
 }: {
   teamKey: string;
   row: AgentSessionRow;
   waiting: ReadonlySet<string>;
-  adopt?: boolean;
 }) {
   const face = useTabFace(row.sessionId ?? "");
   const statusOf = useAgentStatusOf(NO_AGENTS);
@@ -602,9 +600,7 @@ const AgentRow = memo(function AgentRow({
       data-agent-row={row.handle}
       aria-label={[label, needs && "needs you"].filter(Boolean).join(", ")}
       className={cn(ROW, "w-full pl-8 text-left")}
-      onClick={() =>
-        void (adopt ? adoptAgentIntoWorkspace(teamKey, row) : showAgent(row, { teamKey }))
-      }
+      onClick={() => void showAgent(row, { teamKey })}
     >
       {face && <AgentFaceView face={face.face} size={16} tag={face.tag} />}
       <span className="truncate">{label}</span>
@@ -644,7 +640,7 @@ function NoWorkspaceRow({
       </button>
       {expanded &&
         agents.map((agent) => (
-          <AgentRow key={agent.handle} teamKey={teamKey} row={agent} waiting={waiting} adopt />
+          <AgentRow key={agent.handle} teamKey={teamKey} row={agent} waiting={waiting} />
         ))}
     </div>
   );
