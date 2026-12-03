@@ -241,6 +241,12 @@ function stopDiscarded(agents: NamedWorkspaceAgent[]): void {
 /** Sessions seen in a named workspace this run: one that leaves every tab has closed. */
 const seen = new Set<string>();
 
+/** Forgets that `sessionId` left a named workspace, so a record made for it now waits for its
+ *  tab to come in rather than reading as closed. */
+export function expectAgentTab(sessionId: string): void {
+  seen.delete(sessionId);
+}
+
 /** The record for `tab`, keeping what its earlier record knew (its CLI session, adoption). The
  *  agent is the one CodeSense launched in the tab, and its CLI session the one its hooks name. */
 function agentFor(tab: TerminalTab, cwd: string, prior?: NamedWorkspaceAgent): NamedWorkspaceAgent {

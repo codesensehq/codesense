@@ -452,6 +452,9 @@ export interface ShowOptions {
   quiet?: boolean;
   /** Never change the active team (a launch revealing its own new tab). */
   stayInTeam?: boolean;
+  /** The workspace a tabless session is adopted into, in place of the one its directory or
+   *  story picks. */
+  into?: string;
 }
 
 let openRunHistory: (() => void) | null = null;
@@ -553,10 +556,12 @@ export async function runShowPlan(
       }
       if (!opts.stayInTeam && !canSwitchContext(plan.teamKey)) return refused();
       const store = useViewerStore.getState();
-      // The agents pane's rule: the workspace in its tab's directory, else its story's, else the
-      // tile for the directory it runs in, else the active one.
-      const inTabDir = plan.tabDir ? workspaceInDir(store, plan.teamKey, plan.tabDir) : undefined;
-      let target: string | null = inTabDir ? bringUpWorkspace(plan.teamKey, inTabDir) : null;
+      // The agents pane's rule: the workspace `into` names, else the one in its tab's directory,
+      // else its story's, else the tile for the directory it runs in, else the active one.
+      const inTabDir =
+        !opts.into && plan.tabDir ? workspaceInDir(store, plan.teamKey, plan.tabDir) : undefined;
+      let target: string | null =
+        opts.into ?? (inTabDir ? bringUpWorkspace(plan.teamKey, inTabDir) : null);
       if (!target && plan.storyId) {
         target = await store.ensureStoryWorkspaceOpen(plan.teamKey, plan.storyId, { isCurrent });
         if (!isCurrent()) return superseded();
@@ -568,6 +573,7 @@ export async function runShowPlan(
       if (
         back &&
         back.teamKey === plan.teamKey &&
+        (!opts.into || back.workspaceId === opts.into) &&
         (st.workspaces[back.teamKey]?.some((w) => w.id === back.workspaceId) ?? false)
       ) {
         if (!switchToTeam(plan.teamKey, back.workspaceId, back.tab.id)) return refused();
