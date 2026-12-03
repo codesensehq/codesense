@@ -24,6 +24,10 @@ const post = (messageId: number, from: string, text: string): WorkspaceChatMessa
   kind: "chat",
 });
 
+/** A 1×1 PNG, the preview of every image the harness stages. */
+const MOCK_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
 /** Each send, as the page asked for it, for the spec to read (`window.__gifComposerSends`). */
 type GifComposerSend = Record<string, unknown>;
 
@@ -39,6 +43,13 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
     post(3, "builder", "Ready for a look."),
   ];
   const sends: GifComposerSend[] = [];
+  // Staged images by token: the alt each was staged with.
+  const staged = new Map<string, string>();
+  const ingest = (alt: string) => {
+    const token = `mock-image-${staged.size + 1}`;
+    staged.set(token, alt);
+    return { token, alt, mime: "image/png", width: 1, height: 1, bytes: 68, preview: MOCK_PNG };
+  };
   Object.assign(window, { __gifComposerSends: sends });
   return {
     workspace_chat_read: (args) => {
@@ -54,12 +65,17 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
       };
     },
     workspace_chat_mark_viewed: () => undefined,
+    workspace_chat_ingest_drop: (args) => ingest(String(args.path).split("/").pop() ?? "image"),
+    workspace_chat_ingest_paste: () => ingest("Pasted image"),
     workspace_chat_send: (args) => {
       sends.push(args);
       if (fail) throw new Error(GIF_COMPOSER_SEND_ERROR);
       const id = messages.length + 1;
       const media = args.media as { alt?: string } | null;
-      const text = (args.text as string) || (media ? `GIF · ${media.alt ?? ""}` : "");
+      const image = args.imageToken ? staged.get(args.imageToken as string) : undefined;
+      const text =
+        (args.text as string) ||
+        (media ? `GIF · ${media.alt ?? ""}` : image ? `Image · ${image}` : "");
       messages.push({ ...post(id, "human", text), fromName: "You" });
       events.emit("codesense:workspace-chat-updated", { workspaceId: GIF_COMPOSER_WS, headId: id });
       return { messageId: id, createdAtMs: AT + id * 60_000, headId: id };

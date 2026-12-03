@@ -273,7 +273,7 @@ export function GroupChatPane({
     view.fallbackTeam ? buildTeamKey(view.fallbackTeam.org, view.fallbackTeam.team) : "",
     chat,
   );
-  const sendDraft = async (text: string, media?: HumanMedia) => {
+  const sendDraft = async (text: string, media?: HumanMedia, imageToken?: string) => {
     if (drafts.inFlight.has(draftKey)) return;
     const sent: InboxDraft = {
       ...(drafts.get(draftKey) ?? { to: null, inReplyTo: null }),
@@ -289,7 +289,9 @@ export function GroupChatPane({
     drafts.delete(draftKey);
     drafts.announce(draftKey);
     try {
-      await actions.send(text, media, media ? sent.media?.team : undefined);
+      // A staged image goes with the room's team, which ingested it.
+      const team = media ? sent.media?.team : imageToken ? (gifTeam ?? undefined) : undefined;
+      await actions.send(text, media, team, imageToken);
     } catch (error) {
       // A failed send returns to its room, with its GIF, including after the pane closed.
       // Anything written since it was submitted always wins.
