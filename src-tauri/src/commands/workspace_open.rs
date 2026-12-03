@@ -1802,7 +1802,9 @@ async fn record_launched_agent(
     handle: &str,
 ) {
     let launches = app.try_state::<super::dashboard_launch::DashboardLaunchState>();
-    let session = launches.as_ref().and_then(|state| state.resolve(handle));
+    let session = launches
+        .as_ref()
+        .and_then(|state| super::dashboard_launch::DashboardLaunchState::resolve(state, handle));
     let cwd = launches
         .as_ref()
         .zip(session.as_deref())
