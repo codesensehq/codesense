@@ -56,6 +56,7 @@ import { Camera } from "lucide-react";
 import { toast } from "sonner";
 import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
@@ -90,7 +91,7 @@ import { useRegisterDashboardLaunchController } from "./dashboard-launch-control
 import { type DocTheme } from "./doc-theme";
 import { usePaneFirstPaint } from "./pane-startup-surface";
 import { useNavSelectionPush, type NavSelection } from "./nav-selection";
-import { dashboardPrefsKey } from "../lib/dashboard-prefs";
+import { dashboardPrefsKey, paneEntryPrefsKey } from "../lib/dashboard-prefs";
 import { pageSdk } from "../lib/page-sdk";
 import { FRAME_PRESENTATION_UNAVAILABLE } from "../lib/frame-presentation";
 import { READ_VERBS, resolveFrameCall, type BridgeMessageIdentity } from "./html-bridge";
@@ -1079,17 +1080,13 @@ export function HtmlViewer({
   // doc's path. Never something the doc names.
   const prefsKey = useMemo(
     () =>
-      live
-        ? dashboardPrefsKey({
-            docPath: filePath ?? undefined,
-            dashboardRef: pane?.dashboardRef,
-            pane: pane ? { panesDir: pane.panesDir, fileName: pane.fileName } : undefined,
-            message:
-              messageOrg !== undefined && messageTeam !== undefined && messageId !== undefined
-                ? { org: messageOrg, team: messageTeam, messageId }
-                : undefined,
-          })
-        : null,
+      !live
+        ? null
+        : messageOrg !== undefined && messageTeam !== undefined && messageId !== undefined
+          ? dashboardPrefsKey({ message: { org: messageOrg, team: messageTeam, messageId } })
+          : pane
+            ? paneEntryPrefsKey(pane)
+            : dashboardPrefsKey({ docPath: filePath ?? undefined }),
     [live, filePath, pane, messageOrg, messageTeam, messageId],
   );
   // `openFile` opens a file in the team on screen through the host's own opener.
@@ -2226,7 +2223,11 @@ export function HtmlViewer({
       if (typeof href !== "string") return;
 
       if (type === "codesense:navigate") {
-        if (!onNavigate) return;
+        // A host that gives no opener (a tile) has its team's links open in the tiles with
+        // tiles on.
+        const openLink =
+          onNavigate ?? (teamKey === "_none" ? undefined : tileLinkNavigate(teamKey));
+        if (!openLink) return;
         // PTS-2: pass teamContentPath as the fallback root for absolute hrefs.
         // A pane lives beside content/, not in it, and sees content the way a
         // dashboard at its root does, so its links resolve from there.
@@ -2236,7 +2237,7 @@ export function HtmlViewer({
         const fragment = href.split("#")[1];
         const openInNewTab = hasMod(event.data);
         const navigate = (path: string) =>
-          onNavigate(path, {
+          openLink(path, {
             ...(openInNewTab ? { openInNewTab: true } : {}),
             ...(fragment ? { hash: `#${fragment}` } : {}),
           });
@@ -2293,6 +2294,7 @@ export function HtmlViewer({
   }, [
     filePath,
     onNavigate,
+    teamKey,
     teamContentPath,
     live,
     port,

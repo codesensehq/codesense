@@ -265,7 +265,8 @@ fn lifecycle_and_own_posts_do_not_count_or_need_notices() {
 }
 
 #[test]
-fn scoped_positions_prune_only_after_two_missing_snapshots() {
+fn positions_prune_only_after_a_handle_is_missing_for_the_idle_bound() {
+    use std::time::{Duration, Instant};
     let (store, _tmp) = setup();
     store.append(user_post("story:a", "post"), 1).unwrap();
     store.position("story:a", "here", "here").unwrap();
@@ -273,15 +274,42 @@ fn scoped_positions_prune_only_after_two_missing_snapshots() {
     store.position("story:a", "gone", "gone").unwrap();
     store.note_read("story:a", "gone", "gone", 1).unwrap();
     let live = ["here".to_string()].into_iter().collect();
-    store.prune_positions(&live).unwrap();
-    assert_eq!(store.position("story:a", "gone", "gone").unwrap().read, 1);
-    store.prune_positions(&live).unwrap();
-    assert_eq!(store.position("story:a", "gone", "gone").unwrap().read, 0);
-    assert_eq!(store.position("story:a", "here", "here").unwrap().read, 1);
+    let all = ["here".to_string(), "gone".to_string()]
+        .into_iter()
+        .collect();
+    let t0 = Instant::now();
+    let read = |h: &str| store.position("story:a", h, h).unwrap().read;
+    // A few sweeps without the handle keep its cursor.
+    for minute in 0..3 {
+        store
+            .prune_positions_at(&live, t0 + Duration::from_secs(minute * 60))
+            .unwrap();
+    }
+    assert_eq!(read("gone"), 1);
+    // Back in a listing: the missing clock starts over.
+    store
+        .prune_positions_at(&all, t0 + Duration::from_secs(300))
+        .unwrap();
+    store
+        .prune_positions_at(&live, t0 + Duration::from_secs(660))
+        .unwrap();
+    store
+        .prune_positions_at(&live, t0 + Duration::from_secs(1100))
+        .unwrap();
+    assert_eq!(
+        read("gone"),
+        1,
+        "ten minutes have not passed since it was last missing"
+    );
+    store
+        .prune_positions_at(&live, t0 + Duration::from_secs(1300))
+        .unwrap();
+    assert_eq!(read("gone"), 0);
+    assert_eq!(read("here"), 1);
 }
 
 #[test]
-fn chat_positions_keep_a_reattached_session_but_reset_a_relaunched_handle() {
+fn chat_positions_keep_a_reattached_session_and_keep_read_across_a_relaunched_handle() {
     let (store, tmp) = setup();
     store.append(user_post("story:a", "first"), 1).unwrap();
     store
@@ -320,7 +348,8 @@ fn chat_positions_keep_a_reattached_session_but_reset_a_relaunched_handle() {
             .unannounced("story:a", "story-handle", "session-2")
             .unwrap()
             .count,
-        2
+        1,
+        "the new session is told only what follows the kept read position"
     );
     reattached
         .note_told("story:a", "story-handle", "session-1", 2)
@@ -330,8 +359,8 @@ fn chat_positions_keep_a_reattached_session_but_reset_a_relaunched_handle() {
         .unwrap();
     assert_eq!(
         (p.read, p.told),
-        (0, 0),
-        "late old-session confirmations stay isolated"
+        (1, 1),
+        "the relaunch keeps read; late old-session confirmations stay isolated"
     );
 }
 
@@ -573,7 +602,7 @@ mod human_send {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use super::super::commands::human_send_error;
+    use super::super::commands::{human_send_error_for, SentMedia};
     use super::super::media::{ChatSender, MediaRefusal, MAX_ALT_BYTES, MAX_URL_BYTES};
     use super::super::model::{ChatMediaState, MessageKind, WorkspaceChatMessage, HUMAN};
     use super::super::send::{send, ChatPost, SendRefusal};
@@ -582,6 +611,11 @@ mod human_send {
     use crate::commands::agent_inbox::InboxHost;
     use crate::context_repo::caller_scope::CallerScope;
     use crate::media::{Config, FakeFetch, MediaInput, MediaProvider, Remote};
+
+    /// The person's refusal text for a send of a GIF (`with_media`) or text alone.
+    fn human_send_error(refusal: &SendRefusal, with_media: bool) -> String {
+        human_send_error_for(refusal, with_media.then_some(SentMedia::Gif))
+    }
 
     const WS: &str = "story:human";
     const URL: &str = "https://media.giphy.com/media/g1/giphy.gif";
@@ -877,7 +911,6 @@ mod human_send {
 
     #[test]
     fn a_refused_image_send_says_image() {
-        use super::super::commands::{human_send_error_for, SentMedia};
         let err = SendRefusal::Media(MediaRefusal::Invalid("x".into()));
         assert_eq!(
             human_send_error_for(&err, Some(SentMedia::Image)),
@@ -1109,4 +1142,64 @@ mod human_send {
             ChatStoreError::TooLong.to_string()
         );
     }
+}
+
+#[test]
+fn a_new_session_on_a_handle_keeps_the_read_position() {
+    let (store, _tmp) = setup();
+    for n in 1..=57 {
+        store
+            .append(user_post("story:a", &format!("m{n}")), n)
+            .unwrap();
+    }
+    store
+        .read_for_session("story:a", "h", "a", Some(0), Some(100))
+        .unwrap();
+    assert_eq!(store.position("story:a", "h", "a").unwrap().read, 57);
+    let read = store
+        .read_for_session("story:a", "h", "b", None, None)
+        .unwrap();
+    assert!(read.messages.is_empty(), "no old rows without since");
+    assert_eq!(store.unread("story:a", "h", "b").unwrap().count, 0);
+    assert_eq!(store.unannounced("story:a", "h", "b").unwrap().count, 0);
+    store.append(user_post("story:a", "m58"), 58).unwrap();
+    assert_eq!(store.unannounced("story:a", "h", "b").unwrap().count, 1);
+}
+
+#[test]
+fn a_cursor_saved_without_a_session_id_survives_its_first_read() {
+    let (store, tmp) = setup();
+    for n in 1..=3 {
+        store
+            .append(user_post("story:a", &format!("m{n}")), n)
+            .unwrap();
+    }
+    // Replace the sidecar with one whose cursor has no session id.
+    let path = super::index::chats_dir(tmp.path()).join(format!(
+        "{}.positions.json",
+        super::index::workspace_slug("story:a")
+    ));
+    std::fs::write(&path, r#"{"sessions":{"h":{"read":3,"told":3}},"human":0}"#).unwrap();
+    let restored = WorkspaceChatStore::default();
+    restored.install(tmp.path());
+    let p = restored.position("story:a", "h", "s").unwrap();
+    assert_eq!((p.read, p.told), (3, 3));
+}
+
+#[test]
+fn a_session_change_never_moves_the_persons_watermark_back() {
+    let (store, _tmp) = setup();
+    for n in 1..=5 {
+        store
+            .append(user_post("story:a", &format!("m{n}")), n)
+            .unwrap();
+    }
+    store.note_human_read("story:a", 5).unwrap();
+    store.position("story:a", "h", "a").unwrap();
+    store.position("story:a", "h", "b").unwrap();
+    store.note_human_read("story:a", 2).unwrap();
+    assert_eq!(store.human_read_id("story:a").unwrap(), 5);
+    let live = std::collections::HashSet::new();
+    store.prune_positions(&live).unwrap();
+    assert_eq!(store.human_read_id("story:a").unwrap(), 5);
 }

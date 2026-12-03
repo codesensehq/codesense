@@ -24,7 +24,9 @@ import { loadAppState } from "@/tauri/commands";
 import { usePrefsStore } from "./prefs-store";
 import {
   dashboardPrefsKey,
+  paneEntryPrefsKey,
   readDashboardPrefs,
+  updateDashboardPrefs,
   writeDashboardPrefs,
   DASHBOARD_PREFS_MAX_BYTES,
   DASHBOARD_PREFS_TOTAL_MAX_BYTES,
@@ -253,5 +255,66 @@ describe("dashboard prefs", () => {
     );
     expect(saved[`doc:/d${n - 1}.html`]).toBeTruthy();
     expect(saved["doc:/d0.html"]).toBeUndefined();
+  });
+});
+
+describe("updateDashboardPrefs", () => {
+  const key = "dashboard:built-in:acme/inbox";
+  const pick = (e: string) => (data: Record<string, unknown>) => ({
+    reactionRecents: [[e, e, 0], ...((data.reactionRecents as unknown[]) ?? [])],
+  });
+
+  it("computes its patch inside the write queue, so two interleaved picks both stay", async () => {
+    await writeDashboardPrefs(key, { drafts: { a: "hi" } });
+    await Promise.all([
+      updateDashboardPrefs(key, pick("😀")),
+      updateDashboardPrefs(key, pick("🎉")),
+    ]);
+    const data = await readDashboardPrefs(key);
+    expect(data.reactionRecents).toEqual([
+      ["🎉", "🎉", 0],
+      ["😀", "😀", 0],
+    ]);
+    expect(data.drafts).toEqual({ a: "hi" });
+  });
+
+  it("a plain read-then-write loses one of the two (why update exists)", async () => {
+    const rmw = async (e: string) =>
+      writeDashboardPrefs(key, pick(e)(await readDashboardPrefs(key)));
+    await Promise.all([rmw("😀"), rmw("🎉")]);
+    expect((await readDashboardPrefs(key)).reactionRecents).toHaveLength(1);
+  });
+
+  it("reads a private install's source until its first write forks the entry", async () => {
+    const source = { scope: "built-in" as const, org: "acme", id: "inbox" };
+    const forkKey = "dashboard:private:acme/installed-1";
+    await writeDashboardPrefs(key, { drafts: { a: "hi" } });
+    await updateDashboardPrefs(forkKey, pick("😀"), undefined, source);
+    const saved = JSON.parse(store.raw).dashboardPrefs;
+    expect(saved[forkKey].data).toEqual({
+      drafts: { a: "hi" },
+      reactionRecents: [["😀", "😀", 0]],
+    });
+    expect(saved[key].data).toEqual({ drafts: { a: "hi" } });
+  });
+
+  it("rejects what writeDashboardPrefs rejects: a non-object patch or an oversized entry", async () => {
+    await expect(updateDashboardPrefs(key, () => [1])).rejects.toThrow(/^invalid:/);
+    await expect(
+      updateDashboardPrefs(key, () => ({ big: "x".repeat(DASHBOARD_PREFS_MAX_BYTES) })),
+    ).rejects.toThrow(/^too-large:/);
+    expect(await readDashboardPrefs(key)).toEqual({});
+  });
+});
+
+describe("paneEntryPrefsKey", () => {
+  it("is the dashboard ref's key, else the pane file's", () => {
+    const ref = { scope: "team" as const, org: "acme", team: "dev", id: "inbox" };
+    expect(paneEntryPrefsKey({ dashboardRef: ref, panesDir: "/p/", fileName: "inbox.html" })).toBe(
+      "dashboard:team:acme:dev/inbox",
+    );
+    expect(paneEntryPrefsKey({ panesDir: "/fixture/panes/", fileName: "inbox.html" })).toBe(
+      "pane:/fixture/panes/inbox.html",
+    );
   });
 });

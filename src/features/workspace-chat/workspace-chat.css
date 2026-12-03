@@ -257,6 +257,26 @@
   color: var(--wc-fg);
   font-weight: 600;
 }
+.wc[data-density="b"] .wc-sys__fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--wc-faint-fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.wc[data-density="b"] .wc-sys__fold:hover,
+.wc[data-density="b"] .wc-sys__fold:focus-visible {
+  color: var(--wc-muted-fg);
+}
+.wc[data-density="b"] .wc-sys__more {
+  font-family: var(--wc-mono);
+  font-size: 10.5px;
+}
 .wc[data-density="b"] .wc-sys__pill time {
   color: var(--wc-faint-fg);
   font-family: var(--wc-mono);

@@ -10,7 +10,8 @@ import { useCallback } from "react";
 import { useWaitingAgentKeys } from "../lib/agent-waiting";
 import type { TileTab } from "./tile-tab-bar";
 
-const waitingMark = (
+/** The "?" itself: after a waiting tab's name, and on its row when it is folded into +N. */
+export const waitingMark = (
   <span
     data-tile-tab-waiting=""
     aria-hidden

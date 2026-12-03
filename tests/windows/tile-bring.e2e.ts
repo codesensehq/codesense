@@ -41,7 +41,7 @@ describe("a shell tile brought to main", () => {
     });
     label = await open({ id: freshId("bring") });
     await browser.switchToWindow(MAIN);
-    await call("window_move_item", { key: tile, target: label });
+    await call("window_move_item", { key: tile, to: label });
   });
 
   after(async () => {

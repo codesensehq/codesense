@@ -172,6 +172,11 @@ export function tabFaceOfKey(
           })
         : fileTabFace({ key, path });
     }
+    case "path": {
+      // A file outside its team's content: its base name, its absolute path in full.
+      const ref = tileRefOfKey(key);
+      return fileTabFace({ key, path: ref?.kind === "path" ? ref.path : key });
+    }
     case "story":
       return storyTabFace({ key, storyId: key.slice("story-page:".length) });
     case "diff":

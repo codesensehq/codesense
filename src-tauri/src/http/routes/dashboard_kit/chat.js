@@ -2883,7 +2883,11 @@
   }
   var CELL_PX = 36;
   var MAX_COLS = 16;
+  var CHROME_PX = 40;
   var emojiIds = 0;
+  function emojiColumns(width, { max = MAX_COLS, chrome = CHROME_PX } = {}) {
+    return Math.max(1, Math.min(max, MAX_COLS, Math.floor((width - chrome) / CELL_PX) || 0));
+  }
   function mountEmojiPicker(el, { onPick = () => {
   }, recents = () => [], tone: toneOf = () => 0, onTone = () => {
   }, hint = () => null, load, anchor = null, onClose = () => {
@@ -3181,7 +3185,7 @@
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
         e.stopPropagation();
-        const items = [...e.target.parentElement.querySelectorAll("button")];
+        const items = [...e.target.parentElement.querySelectorAll("button:not([hidden])")];
         const next = items[(items.indexOf(e.target) + (e.key === "ArrowRight" ? 1 : -1) + items.length) % items.length];
         for (const item of items) item.tabIndex = item === next ? 0 : -1;
         next.focus();
@@ -3510,6 +3514,6 @@
   // src-tauri/src/http/routes/dashboard_kit/chat/index.js
   var cs = window.codesense;
   if (cs && cs.kit && !cs.kit.chat) {
-    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker, emojiShortcodes: mountEmojiShortcodes };
+    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker, emojiColumns, emojiShortcodes: mountEmojiShortcodes };
   }
 })();

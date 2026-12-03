@@ -366,14 +366,13 @@ describe("StoryWorkspaceHeader on a named workspace", () => {
       activeWorkspace: { [TEAM]: NAMED.id },
     });
 
-  it("leaves its row out until someone is in its room, even beside a story", () => {
+  it("names itself from the start, and the Party button joins once someone is in its room", () => {
     useInboxSessionsStore.setState({ sessions: [] });
     show([NAMED]);
-    const { container, rerender } = render(<StoryWorkspaceHeader teamKey={TEAM} />);
-    expect(container.firstChild).toBeNull();
-    act(() => show([NAMED, WS]));
-    rerender(<StoryWorkspaceHeader teamKey={TEAM} />);
-    expect(container.firstChild).toBeNull();
+    render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(screen.getByTestId("workspace-header-title").textContent).toBe("ws:bug-hunt");
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    expect(screen.queryByTestId("workspace-header-story")).toBeNull();
     act(() =>
       useInboxSessionsStore.setState({
         sessions: sampleDayRows().map((r, i) =>
@@ -381,6 +380,61 @@ describe("StoryWorkspaceHeader on a named workspace", () => {
         ),
       }),
     );
-    expect(screen.getByTestId("workspace-header-title").textContent).toBe("ws:bug-hunt");
+    expect(screen.getByTestId("workspace-header-party")).toBeTruthy();
+  });
+
+  it("shows the story it is linked to", () => {
+    useInboxSessionsStore.setState({ sessions: [] });
+    show([{ ...NAMED, storyId: "431" }]);
+    render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(screen.getByTestId("workspace-header-story").textContent).toBe("431");
+  });
+});
+
+describe("StoryWorkspaceHeader on a folder, epic or context worktree workspace", () => {
+  const CONTEXT = {
+    id: "cw_one",
+    kind: "context",
+    contextWorktreeId: "cw_one",
+    contextWorktreeName: "Sprint",
+    cwd: "/wt/one",
+    storyId: "77",
+  } as Workspace;
+  const FOLDER = { id: "generic:/scratch", kind: "generic", cwd: "/scratch" } as Workspace;
+  const EPIC = { id: "epic-e1", kind: "epic", cwd: "/wt/epic", storyId: "E1" } as Workspace;
+  const inRoom = (room: string) =>
+    useInboxSessionsStore.setState({
+      sessions: sampleDayRows().map((r, i) => (i === 0 ? { ...r, chatWorkspaceId: room } : r)),
+    });
+
+  it.each([
+    [CONTEXT, "generic:/wt/one"],
+    [FOLDER, "generic:/scratch"],
+    [EPIC, "generic:/wt/epic"],
+  ])(
+    "always draws its row, with Party once a session's room is the workspace's (%#)",
+    (ws, room) => {
+      useInboxSessionsStore.setState({ sessions: [] });
+      useViewerStore.setState({ workspaces: { [TEAM]: [ws] }, activeWorkspace: { [TEAM]: ws.id } });
+      render(<StoryWorkspaceHeader teamKey={TEAM} />);
+      expect(screen.getByTestId("workspace-header-title")).toBeTruthy();
+      expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+      // A story seat whose tab sits here chats in the workspace's room, not its story's.
+      act(() => inRoom(room));
+      expect(screen.getByTestId("workspace-header-party")).toBeTruthy();
+      act(() => inRoom("generic:/elsewhere"));
+      expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+      expect(screen.getByTestId("workspace-header")).toBeTruthy();
+    },
+  );
+
+  it("draws no header for the Foreman's workspace", () => {
+    const root = { id: "root", kind: "root" } as Workspace;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [root] },
+      activeWorkspace: { [TEAM]: "root" },
+    });
+    render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(screen.queryByTestId("workspace-header")).toBeNull();
   });
 });

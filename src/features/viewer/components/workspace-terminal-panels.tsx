@@ -71,6 +71,13 @@ import { MIN_CELL_WIDTH_PX, MIN_CELL_HEIGHT_PX } from "../lib/tab-grid-layout";
 import { TerminalTileChrome } from "./terminal-tile-chrome";
 import type { SelectTabOptions } from "./terminal-tab-bar";
 import { TileNeedsYouSlot } from "./tile-needs-you-slot";
+import { AgentActivityRow } from "./agent-activity-row";
+import {
+  ChatOverlayExtrasContext,
+  type ChatOverlayExtras,
+} from "@/features/inbox/components/chat-overlay-extras";
+import { showAgentCli, useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import { focusTileQuestion } from "../lib/tile-question-focus";
 import { railNameOf, TileRailFace, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
@@ -2065,21 +2072,78 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   const noLead = useInboxSessionsStore(
     (s) => !!storyId && s.sessions !== null && storyLead(storyId, s.sessions) === null,
   );
-  const noTabs = useWorkspaceTabs(teamKey, workspaceId).tabs.length === 0;
+  const { tabs, activeTabId, actions } = useWorkspaceTileTabs(teamKey, workspaceId);
+  const activeSession = tabs.find((tab) => tab.id === activeTabId)?.sessionId;
+  const activeChat = useAgentInboxRailStore((s) =>
+    activeSession ? s.bySession[activeSession]?.shown === true : false,
+  );
+  // An agent tab's chat says its ask in its activity row, and Answer takes it to the CLI's strip.
+  const extras = useMemo<ChatOverlayExtras>(
+    () => ({
+      activityOf: (sessionId) => (
+        <AgentActivityRow
+          tileKey={workspaceId}
+          sessionId={sessionId}
+          live={isFocused}
+          onOpenCli={() => showAgentCli(sessionId, "focus")}
+          onAnswer={() => {
+            showAgentCli(sessionId, "keep");
+            requestAnimationFrame(() => void focusTileQuestion(workspaceId));
+          }}
+        />
+      ),
+    }),
+    [workspaceId, isFocused],
+  );
+  // The strip leaves out the shown tab's ask while its chat shows it; another tab's still shows.
+  const stripTabs = useMemo(
+    () => (activeChat ? tabs.filter((tab) => tab.id !== activeTabId) : tabs),
+    [activeChat, tabs, activeTabId],
+  );
   if (!ws) return null;
   // A story with no lead and no terminal keeps the CLI empty state's actions in its cell.
-  if (noLead && noTabs) return <NoLeadAgentCell teamKey={teamKey} />;
+  if (noLead && tabs.length === 0) return <NoLeadAgentCell teamKey={teamKey} />;
   return (
-    <WorkspaceTerminalBody
-      workspace={ws}
-      teamKey={teamKey}
-      shown={context.visible}
-      teamHidden={false}
-      isFocused={isFocused}
-      terminalFontPx={terminalFontPx}
-      themeConfig={themeConfig}
-      inTile
-    />
+    <div className="flex h-full min-h-0 flex-col">
+      {/* The agent needs you: a pending ask from one of this workspace's tabs, above the
+          terminal (never over it), as an expanded workspace's strip shows it. */}
+      <TileNeedsYouSlot
+        workspaceId={workspaceId}
+        tabs={stripTabs}
+        activeTabId={activeTabId}
+        onShowTab={actions.onSelectTab}
+      />
+      <div className="relative min-h-0 flex-1">
+        <div className="absolute inset-0">
+          <ChatOverlayExtrasContext.Provider value={extras}>
+            <WorkspaceTerminalBody
+              workspace={ws}
+              teamKey={teamKey}
+              shown={context.visible}
+              teamHidden={false}
+              isFocused={isFocused}
+              terminalFontPx={terminalFontPx}
+              themeConfig={themeConfig}
+              inTile
+            />
+          </ChatOverlayExtrasContext.Provider>
+        </div>
+        {/* The shown tab's diff review and code editor, opened from its tab's ⋯ or ⌘⇧C, as a
+            tile of the CLI area mounts them. */}
+        <SourceDiffOverlay
+          workspace={ws}
+          teamKey={teamKey}
+          activeTabSessionId={activeSession}
+          isFocused={isFocused}
+        />
+        <WorktreeEditorSurface
+          workspace={ws}
+          teamKey={teamKey}
+          activeTabSessionId={activeSession}
+          isFocused={isFocused}
+        />
+      </div>
+    </div>
   );
 });
 

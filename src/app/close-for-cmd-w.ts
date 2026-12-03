@@ -7,8 +7,9 @@
  * closes as the OS closes it.
  *
  * A satellite runs only its own tail case, from its keys and from its frames'
- * `codesense:close-tab`: a `tab` satellite closes its item, an empty one closes its window. A
- * kind it does not name closes nothing. ⌘W never forwards to `main`.
+ * `codesense:close-tab`: a `tab` satellite closes its item, an empty one closes its window, and a
+ * `shell` one (a workspace or group) closes a maximized overlay, then the focused tile's tab, then
+ * itself. A kind it does not name closes nothing. ⌘W never forwards to `main`.
  */
 import { closeAgentResult } from "@/features/viewer/components/agent-result-panel";
 import { isRunOutputFocused } from "@/features/viewer/components/agent-run-output-host";
@@ -56,6 +57,12 @@ export type CmdWContext =
       kind: string;
       closeItem(): void;
       closeWindow(): void;
+      /** A `shell` satellite's cases before the window close: closes a maximized surface in
+       *  front; false when none is. */
+      exitOverlay?(): boolean;
+      /** A `shell` satellite: closes the shown tab of the tile with keyboard focus, the last tab
+       *  closing the tile; false when none has. */
+      closeFocusedTile?(): boolean;
     };
 
 /** `handled`: ⌘W did its work here, so the key is prevented. `pass`: leave the key alone, for
@@ -66,6 +73,10 @@ export function closeForCmdW(ctx: CmdWContext): CmdWOutcome {
   if (ctx.window === "satellite") {
     if (ctx.kind === "tab") ctx.closeItem();
     else if (ctx.kind === "empty") ctx.closeWindow();
+    else if (ctx.kind === "shell") {
+      // The overlay, then the focused tile's tab; with neither, the window closes.
+      if (!ctx.exitOverlay?.() && !ctx.closeFocusedTile?.()) ctx.closeWindow();
+    }
     return "handled";
   }
   const c = ctx.cases;

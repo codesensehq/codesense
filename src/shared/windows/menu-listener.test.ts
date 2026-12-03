@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => {
     windowList: vi.fn(async () => [{ label: "main" }, { label: "pane-1" }]),
     windowFocus: vi.fn(async () => {}),
     dispatchMenuAction: vi.fn(),
-    runDone: vi.fn(() => "done" as const),
+    runDone: vi.fn((_ctx: unknown, _run?: unknown) => "done" as const),
     runForward: vi.fn(() => "forward" as const),
   };
 });
@@ -249,7 +249,8 @@ describe("dispatchSatelliteMenuAction", () => {
 
   it("runs a focused action's runner in the satellite and does not forward it", async () => {
     await dispatchSatelliteMenuAction("test.focused");
-    expect(mocks.runDone).toHaveBeenCalledExactlyOnceWith({ label: "pane-1", kind: "tab" });
+    expect(mocks.runDone).toHaveBeenCalledOnce();
+    expect(mocks.runDone.mock.calls[0]?.[0]).toEqual({ label: "pane-1", kind: "tab" });
     expect(mocks.windowShowMain).not.toHaveBeenCalled();
     expect(mocks.emitTo).not.toHaveBeenCalled();
     expect(mocks.dispatchMenuAction).not.toHaveBeenCalled();
