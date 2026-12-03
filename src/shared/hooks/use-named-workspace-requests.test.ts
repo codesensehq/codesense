@@ -10,6 +10,7 @@ import {
   saveNamedWorkspace,
   setCloseUnsavedPrompt,
   setDiscardedAgentsStopper,
+  setNamedWorkspaceAgents,
   type NamedWorkspaceAgent,
 } from "@/shared/stores/named-workspaces";
 import {
@@ -70,6 +71,30 @@ describe("handleNamedWorkspaceRequest", () => {
     expect(closed).toEqual({ id, status: "discarded" });
     expect(namedWorkspaceById(id)).toBeUndefined();
     expect(stopped[0]?.map((a) => a.sessionId)).toEqual(["s-1"]);
+  });
+
+  it("addAgent names a tab already recorded from the workspace's tabs, keeping one record", async () => {
+    const id = createNamedWorkspace({ name: "Scratch", createdBy: "person" });
+    setNamedWorkspaceAgents(id, [
+      { agentKey: "claude", cwd: "/ctx/wt", name: "Pip", sessionId: "s-1", launchedHere: true },
+    ]);
+    await handleNamedWorkspaceRequest("addAgent", {
+      id,
+      agentKey: "builtin/claude",
+      cwd: "/ctx/wt",
+      sessionId: "s-1",
+      handle: "_worker/o/t/pip",
+    });
+    expect(namedWorkspaceById(id)?.agents).toEqual([
+      {
+        agentKey: "builtin/claude",
+        cwd: "/ctx/wt",
+        name: "Pip",
+        sessionId: "s-1",
+        handle: "_worker/o/t/pip",
+        launchedHere: true,
+      },
+    ]);
   });
 
   it("list flattens the creator for the close rule", async () => {

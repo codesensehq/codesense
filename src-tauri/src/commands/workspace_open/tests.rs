@@ -5819,3 +5819,17 @@ fn machine_wording_follows_the_os() {
         "demo's workspace already lives on machine box; a workspace stays where it was created"
     );
 }
+
+#[test]
+fn a_worktree_tab_launched_from_a_named_workspace_lands_there() {
+    let cwd = PathBuf::from("/ctx/wt");
+    let home = named_home(
+        &active(),
+        "ws:scratch",
+        &cwd,
+        crate::commands::mcp_workspace::SessionView::Background,
+    );
+    assert_eq!(home.descriptor.kind, "named");
+    assert_eq!(home.descriptor.display_name, "ws:scratch");
+    assert_eq!(home.tab_cwd.as_deref(), Some(cwd.as_path()));
+}
