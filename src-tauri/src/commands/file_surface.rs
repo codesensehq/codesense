@@ -59,8 +59,8 @@ impl ContentAccess {
                 _ => Err(NOT_FOUND.into()),
             };
         }
-        let root = self.own.canonicalize().map_err(|_| NOT_FOUND)?;
-        let real = path.canonicalize().map_err(|_| NOT_FOUND)?;
+        let root = canonical(&self.own).map_err(|_| NOT_FOUND)?;
+        let real = canonical(path).map_err(|_| NOT_FOUND)?;
         if real.starts_with(root) {
             Ok(real)
         } else {
@@ -345,6 +345,72 @@ impl ContentAccess {
             .find_map(|path| Result::ok(self.row_for_path(&path)))
             .ok_or_else(|| NOT_FOUND.into())
     }
+    /// The folder `logical` lists, each child admitted on its own through [`Self::row_for_path`].
+    fn per_row_entries(
+        &self,
+        logical: &str,
+    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+        let (_, listed) = self.listed(logical)?;
+        let mut rows = std::collections::BTreeMap::new();
+        for entry in listed {
+            timed(Share::Build, || {
+                if let Ok(row) = self.row_for_path(Path::new(&entry.path)) {
+                    rows.insert(Value::as_str(&row["name"]).unwrap().to_owned(), row);
+                }
+            });
+        }
+        Ok(rows)
+    }
+    /// [`Self::per_row_entries`] for a person, who may see every path in the root: the folder is
+    /// admitted once, and a child that is a plain name in it and no link (its lstat says file or
+    /// folder) is inside the root by construction, so its row is built from that lstat. Any other
+    /// child takes [`Self::row_for_path`]. Should the folder resolve elsewhere once its rows are
+    /// built (it or an ancestor swapped for a link), they are dropped and the folder listed per
+    /// row again, so the swap exposes no more than one row of today's listing would.
+    fn human_entries(
+        &self,
+        logical: &str,
+    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+        let (folder, listed) = self.listed(logical)?;
+        let mut rows = std::collections::BTreeMap::new();
+        for entry in listed {
+            timed(Share::Build, || {
+                let path = Path::new(&entry.path);
+                let row = match plain_child_meta(&folder, path) {
+                    Some(meta) => self.row_from_meta(path, &meta),
+                    None => self.row_for_path(path),
+                };
+                if let Ok(row) = row {
+                    rows.insert(Value::as_str(&row["name"]).unwrap().to_owned(), row);
+                }
+            });
+        }
+        before_folder_recheck();
+        let still = timed(Share::Admit, || canonical(&self.own.join(logical)));
+        if Result::ok(still).as_ref() != Some(&folder) {
+            return self.per_row_entries(logical);
+        }
+        Ok(rows)
+    }
+    /// The admitted, canonical folder `logical` names, and its listing.
+    fn listed(
+        &self,
+        logical: &str,
+    ) -> Result<(PathBuf, Vec<codesense_fs_core::FileEntry>), String> {
+        use codesense_fs_core::{FsService, RootSetFs};
+        timed(Share::Enumerate, || {
+            let folder = self.path(Some(logical))?;
+            let listed = RootSetFs::new(vec![self.own.clone()]).list(&folder)?;
+            Ok((folder, listed))
+        })
+    }
+    /// [`Self::row_for_path`] for a child `path` that [`plain_child_meta`] admitted, from its lstat.
+    fn row_from_meta(&self, path: &Path, meta: &std::fs::Metadata) -> Result<Value, String> {
+        let mut value = row_with_meta(row_meta(), path, meta);
+        value["root"] = json!(self.own);
+        value["relativePath"] = json!(self.logical_path(path)?);
+        Ok(value)
+    }
     fn entries(
         &self,
         relative: &Path,
@@ -354,20 +420,14 @@ impl ContentAccess {
         let _listing = RowTimes::enter();
         let logical = relative.to_str().ok_or(NOT_FOUND)?;
         if self.view.is_none() {
-            use codesense_fs_core::{FsService, RootSetFs};
-            let listed = timed(Share::Enumerate, || {
-                let path = self.path(Some(logical))?;
-                RootSetFs::new(vec![self.own.clone()]).list(&path)
-            })?;
-            let mut rows = std::collections::BTreeMap::new();
-            for entry in listed {
-                timed(Share::Build, || {
-                    if let Ok(row) = self.row_for_path(Path::new(&entry.path)) {
-                        rows.insert(Value::as_str(&row["name"]).unwrap().to_owned(), row);
-                    }
-                });
-            }
-            return Ok(rows);
+            return if matches!(
+                self.caller,
+                crate::context_repo::caller_scope::CallerScope::Human
+            ) {
+                self.human_entries(logical)
+            } else {
+                self.per_row_entries(logical)
+            };
         }
         let mut rows = std::collections::BTreeMap::new();
         for (content, team) in self.layers() {
@@ -962,6 +1022,11 @@ pub(crate) fn row(path: &Path) -> Result<Value, String> {
 /// [`row`] on `cache`.
 fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
     let meta = timed(Share::Stat, || std::fs::metadata(path)).map_err(|_| NOT_FOUND)?;
+    Ok(row_with_meta(cache, path, &meta))
+}
+
+/// [`row_with`] from `path`'s metadata, which the caller read.
+fn row_with_meta(cache: &RowMetaCache, path: &Path, meta: &std::fs::Metadata) -> Value {
     let (kind, head) = if meta.is_dir() {
         ("dir", None)
     } else {
@@ -969,7 +1034,7 @@ fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
             .extension()
             .and_then(|e| e.to_str())
             .and_then(super::pipeline_format::detect_format)
-            .and_then(|format| cached_row_meta(cache, path, &meta, format));
+            .and_then(|format| cached_row_meta(cache, path, meta, format));
         (
             head.as_ref()
                 .map_or("file", |head| RowKind::as_str(head.kind)),
@@ -982,8 +1047,67 @@ fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
         value["title"] = json!(head.title);
         value["status"] = json!(head.status);
     }
-    Ok(value)
+    value
 }
+
+/// `path`'s lstat when the listing may build its row from it alone: `path` is `folder`, which is
+/// admitted and canonical, joined with one plain name, and is a file or a folder rather than a
+/// link, so it is its own canonical path and inside the root.
+fn plain_child_meta(folder: &Path, path: &Path) -> Option<std::fs::Metadata> {
+    let name = Path::file_name(path)?;
+    if PathBuf::as_path(&plain_child(folder, name)?) != path {
+        return None;
+    }
+    let meta = Result::ok(timed(Share::Stat, || std::fs::symlink_metadata(path)))?;
+    let kind = std::fs::Metadata::file_type(&meta);
+    (std::fs::FileType::is_file(&kind) || std::fs::FileType::is_dir(&kind)).then_some(meta)
+}
+
+/// `folder` joined with `name` when `name` is one plain path component: not empty, `.`, `..`, a
+/// path with a separator or a name holding a NUL.
+fn plain_child(folder: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
+    if std::ffi::OsStr::as_encoded_bytes(name).contains(&0) {
+        return None;
+    }
+    let mut parts = Path::components(Path::new(name));
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(part)), None) if part == name => Some(folder.join(part)),
+        _ => None,
+    }
+}
+
+/// `path` canonicalized, counted in tests so a listing's canonicalizes can be budgeted.
+fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    #[cfg(test)]
+    CANONICALIZES.set(CANONICALIZES.get() + 1);
+    std::fs::canonicalize(path)
+}
+
+/// A test's step between a listing's rows and its folder re-check.
+#[cfg(test)]
+type RecheckHook = Option<Box<dyn FnOnce()>>;
+
+#[cfg(test)]
+thread_local! {
+    /// [`canonical`] calls made on this thread.
+    pub(crate) static CANONICALIZES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Run once, between a person's listing building its rows and re-checking its folder, so a
+    /// test can move the folder there.
+    pub(crate) static BEFORE_FOLDER_RECHECK: std::cell::RefCell<RecheckHook> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_folder_recheck() {
+    let hook =
+        std::thread::LocalKey::<std::cell::RefCell<RecheckHook>>::take(&BEFORE_FOLDER_RECHECK);
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(not(test))]
+fn before_folder_recheck() {}
 
 pub(crate) async fn list<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,

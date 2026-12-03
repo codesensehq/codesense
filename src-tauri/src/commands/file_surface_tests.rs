@@ -1110,3 +1110,127 @@ fn team_and_unknown_callers_without_a_view_keep_the_per_row_gate() {
         [json!("org-root"), json!("plain.md"), json!("teams-root")]
     );
 }
+
+#[test]
+fn only_one_plain_name_is_a_listed_child() {
+    let folder = Path::new("/root/folder");
+    assert_eq!(
+        plain_child(folder, std::ffi::OsStr::new("notes.md")),
+        Some(folder.join("notes.md"))
+    );
+    assert_eq!(
+        plain_child(folder, std::ffi::OsStr::new(".notes.md")),
+        Some(folder.join(".notes.md"))
+    );
+    for odd in ["", ".", "..", "a/b", "/abs", "./a", "a/", "a\0b"] {
+        assert_eq!(
+            plain_child(folder, std::ffi::OsStr::new(odd)),
+            None,
+            "{odd:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_persons_listing_equals_row_for_path_for_every_child() {
+    let (_tmp, own) = listing_tree();
+    for (name, text) in [
+        ("epic.md", EPIC),
+        ("page.html", PAGE),
+        ("sub/notes.md", NOTES),
+    ] {
+        std::fs::write(own.join(name), text).unwrap();
+    }
+    std::os::unix::fs::symlink(own.join("sub"), own.join("sub-link")).unwrap();
+    std::os::unix::fs::symlink(own.join("story.md"), own.join("sub/story-link.md")).unwrap();
+    std::os::unix::fs::symlink(own.join("gone.md"), own.join("sub/dangling.md")).unwrap();
+    let access = tests::human(own);
+    for pass in ["cold", "warm"] {
+        for dir in ["", "sub", "sub-link"] {
+            assert_listing_matches_row_for_path(&access, dir);
+        }
+        assert!(!access.lite_rows(None).unwrap().is_empty(), "{pass}");
+    }
+}
+
+/// The canonicalizes a person's listing makes, whatever the folder's size: the root and the
+/// folder when it is admitted, and the folder again after its rows.
+const LISTING_CANONICALIZES: usize = 3;
+
+#[test]
+fn a_persons_listing_canonicalizes_a_constant_number_of_times() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    std::fs::create_dir(own.join("big")).unwrap();
+    for n in 0..100 {
+        std::fs::write(own.join(format!("big/{n}.md")), NOTES).unwrap();
+    }
+    let canonicalizes = |access: &ContentAccess| {
+        CANONICALIZES.take();
+        let rows = access.lite_rows(Some("big")).unwrap();
+        assert_eq!(rows.len(), 100);
+        CANONICALIZES.take()
+    };
+    let person = tests::human(own.clone());
+    assert!(canonicalizes(&person) <= LISTING_CANONICALIZES);
+    assert!(canonicalizes(&person) <= LISTING_CANONICALIZES, "warm");
+    // Other callers still admit every row: two canonicalizes each.
+    let unknown = ContentAccess::new(
+        own,
+        None,
+        crate::context_repo::caller_scope::CallerScope::Unknown,
+    );
+    assert!(canonicalizes(&unknown) >= 200);
+}
+
+/// A root holding `a/one.md` and `b/two.md`, and a folder outside it holding `secret.md`.
+#[cfg(unix)]
+fn swap_tree() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (own, outside) = (base.join("own"), base.join("outside"));
+    for (dir, name) in [
+        (&own, "a/one.md"),
+        (&own, "b/two.md"),
+        (&outside, "secret.md"),
+    ] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, STORY).unwrap();
+    }
+    (tmp, own, outside)
+}
+
+/// Swap `own/a` for a link to `target` between the listing's rows and its folder re-check.
+#[cfg(unix)]
+fn swap_folder_before_recheck(own: &Path, target: &Path) {
+    let (own, target) = (own.to_path_buf(), target.to_path_buf());
+    BEFORE_FOLDER_RECHECK.set(Some(Box::new(move || {
+        std::fs::rename(own.join("a"), own.join("a-moved")).unwrap();
+        std::os::unix::fs::symlink(&target, own.join("a")).unwrap();
+    })));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_for_a_link_out_of_the_root_mid_listing_lists_nothing() {
+    let (_tmp, own, outside) = swap_tree();
+    let access = tests::human(own.clone());
+    swap_folder_before_recheck(&own, &outside);
+    assert_eq!(access.lite_rows(Some("a")).unwrap_err(), NOT_FOUND);
+    assert!(BEFORE_FOLDER_RECHECK.take().is_none(), "the hook ran");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_inside_the_root_mid_listing_is_listed_again_per_row() {
+    let (_tmp, own, _outside) = swap_tree();
+    let access = tests::human(own.clone());
+    swap_folder_before_recheck(&own, &own.join("b"));
+    let rows = access.lite_rows(Some("a")).unwrap();
+    // Listed again through the link: `b`'s entries, as the per-row listing gives them.
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["path"], json!(own.join("b/two.md")));
+    assert_eq!(rows, access.lite_rows(Some("a")).unwrap());
+}
