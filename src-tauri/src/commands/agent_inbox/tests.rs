@@ -8295,7 +8295,7 @@ fn only_the_built_in_inbox_pane_frame_is_the_inbox_pane() {
 async fn inbox_list_never_shows_an_agent_the_inbox_pane_mark() {
     let fake = FakeHost::new();
     from_person(&fake, HUMAN, "H1", pane_gif());
-    let view = list_messages_unbounded(
+    let view = list_messages(
         &*port(&fake),
         &launch_team("default"),
         InboxScope::All,
