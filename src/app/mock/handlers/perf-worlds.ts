@@ -8,9 +8,10 @@ import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/
  * `?perf=tiles12` boots 12 workspaces tiled 4 × 3 in the workspace mosaic (seeded by
  * `terminal-layout.ts`), `?perf=nav5k` answers `scan_pipeline_tree` with a team content tree of
  * exactly 5,000 file rows in nested folders, and `?perf=nav100k` with one of exactly 100,000 file
- * rows in the measured mix's flat folders.
+ * rows in the measured mix's flat folders. `?perf=nav100kStream` reads the same 100,000 files in
+ * `NAV_100K_PARTIALS` partials before its final tree.
  */
-export type PerfWorld = "tiles12" | "nav5k" | "nav100k";
+export type PerfWorld = "tiles12" | "nav5k" | "nav100k" | "nav100kStream";
 
 export function isPerfWorld(search: string, world: PerfWorld): boolean {
   return new URLSearchParams(search).get("perf") === world;
@@ -149,13 +150,55 @@ export function navTree100k(root: string): DerivedPipelineTree {
   );
 }
 
-/** The spec's clock, when it is installed (`window.__perf`). */
-type PerfClock = { start: { ms: number; endState: string } | null };
+/** The streaming world's partials before its final tree. */
+export const NAV_100K_PARTIALS = 3;
+/** Between partials: long enough that one partial's paint is timed before the next arrives. */
+export const NAV_100K_PARTIAL_GAP_MS = 1_000;
+
+/**
+ * The 100,000-file tree as its `index`th of `NAV_100K_PARTIALS` partials shows it: files are read
+ * in tree order, so the first `read` are parsed and the rest are pending rows, a pending story in
+ * its folder's docs as the scanner sends it. Every folder is listed.
+ */
+export function navTree100kPartial(root: string, index: number): DerivedPipelineTree {
+  const read = Math.round((NAV_100K_FILES * (index + 1)) / (NAV_100K_PARTIALS + 1));
+  const unread = (fileName: string) => Number(fileName.slice(5, 11)) >= read;
+  const partial = (node: DerivedPipelineTree): DerivedPipelineTree => ({
+    ...node,
+    stories: node.stories.filter((story) => !unread(story.fileName)),
+    docs: [
+      ...(node.docs ?? []).map((doc) => (unread(doc.fileName) ? { ...doc, pending: true } : doc)),
+      ...node.stories
+        .filter((story) => unread(story.fileName))
+        .map(({ fileName, filePath }) => ({ fileName, filePath, pending: true })),
+    ],
+    subEpics: node.subEpics.map(partial),
+  });
+  return {
+    ...partial(navTree100k(root)),
+    progress: {
+      filesSeen: NAV_100K_FILES,
+      filesPending: NAV_100K_FILES - read,
+      dirsPending: 0,
+      stopped: false,
+    },
+  };
+}
+
+/**
+ * The spec's clock, when it is installed (`window.__perf`). The streaming world stamps when it
+ * sends each partial and the files that partial has read.
+ */
+type PerfClock = {
+  start: { ms: number; endState: string } | null;
+  partials?: { ms: number; read: number }[];
+};
 
 /** Each nav world's tree and the folders its first paint opens, relative to the team content. */
 const NAV_WORLDS = {
   nav5k: { tree: navTree5k, open: ["area-01", "area-01/group-1"] },
   nav100k: { tree: navTree100k, open: NAV_100K_OPEN },
+  nav100kStream: { tree: navTree100k, open: NAV_100K_OPEN },
 } satisfies Record<string, { tree: (root: string) => DerivedPipelineTree; open: string[] }>;
 export type NavWorld = keyof typeof NAV_WORLDS;
 
@@ -163,7 +206,8 @@ export type NavWorld = keyof typeof NAV_WORLDS;
  * `?perf=nav5k` and `?perf=nav100k`: the team's scan answers the world's tree. Its first answer
  * stamps the spec's start clock, which the nav's first paint is timed from; a later rescan leaves
  * it. The app state is `base`'s (the demo's) with the folders the world's first paint needs open,
- * so the nav's first paint draws file rows.
+ * so the nav's first paint draws file rows. The streaming world sends its partials down the
+ * scan's channel, a task apart, before it answers.
  */
 export function navPerfHandlers(base: HandlerRegistry, world: NavWorld = "nav5k"): HandlerRegistry {
   const { tree: build, open } = NAV_WORLDS[world];
@@ -182,13 +226,34 @@ export function navPerfHandlers(base: HandlerRegistry, world: NavWorld = "nav5k"
       return JSON.stringify(state);
     },
     scan_pipeline_tree: (args) => {
-      const tree = build(String(args.teamContentPath).replace(/\/+$/, ""));
+      const root = String(args.teamContentPath).replace(/\/+$/, "");
+      const tree = build(root);
       const clock = (globalThis as { __perf?: PerfClock }).__perf;
       if (clock && !stamped) {
         stamped = true;
         clock.start = { ms: performance.now(), endState: "scan_pipeline_tree" };
       }
-      return tree;
+      const channel = (args.partial as { id?: number } | undefined)?.id;
+      if (world !== "nav100kStream" || channel === undefined) return tree;
+      return streamPartials(root, channel, clock).then(() => tree);
     },
   };
+}
+
+async function streamPartials(root: string, channel: number, clock: PerfClock | undefined) {
+  const { runCallback } = (
+    globalThis as unknown as {
+      __TAURI_INTERNALS__: { runCallback: (id: number, payload: unknown) => void };
+    }
+  ).__TAURI_INTERNALS__;
+  const gap = () => new Promise((resolve) => setTimeout(resolve, NAV_100K_PARTIAL_GAP_MS));
+  for (let index = 0; index < NAV_100K_PARTIALS; index++) {
+    if (index > 0) await gap();
+    const partial = navTree100kPartial(root, index);
+    const { filesSeen, filesPending } = partial.progress!;
+    if (clock)
+      (clock.partials ??= []).push({ ms: performance.now(), read: filesSeen - filesPending });
+    runCallback(channel, { index, message: partial });
+  }
+  await gap();
 }

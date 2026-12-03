@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { TEAM_CONTENT_PATH } from "../fixtures";
 import { createMockBackend } from "../mock-backend";
 import { resolveScenario } from "../scenario";
@@ -8,8 +8,11 @@ import {
   isPerfWorld,
   NAV_100K_FILES,
   NAV_100K_OPEN,
+  NAV_100K_PARTIAL_GAP_MS,
+  NAV_100K_PARTIALS,
   NAV_5K_FILES,
   navTree100k,
+  navTree100kPartial,
   navTree5k,
 } from "./perf-worlds";
 
@@ -154,9 +157,65 @@ describe("the ?perf=nav5k backend", () => {
     ]);
   });
 
+  it("streams ?perf=nav100kStream's partials down the scan's channel, then answers the whole tree", async () => {
+    perf.__perf = { start: null };
+    const runCallback = vi.fn();
+    vi.stubGlobal("__TAURI_INTERNALS__", { runCallback });
+    vi.useFakeTimers();
+    const search = "?perf=nav100kStream";
+    const router = createMockBackend(resolveScenario(search), search);
+    const scan = router("scan_pipeline_tree", {
+      teamContentPath: TEAM_CONTENT_PATH,
+      partial: { id: 7 },
+    }) as Promise<DerivedPipelineTree>;
+    // Each partial waits its gap, so one partial's paint is timed before the next arrives.
+    expect(runCallback).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(NAV_100K_PARTIAL_GAP_MS - 1);
+    expect(runCallback).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(NAV_100K_PARTIAL_GAP_MS * NAV_100K_PARTIALS);
+    const tree = await scan;
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    expect((perf.__perf as { partials?: { read: number }[] }).partials?.map((p) => p.read)).toEqual(
+      [25_000, 50_000, 75_000],
+    );
+    expect(runCallback.mock.calls.map(([id, { index }]) => [id, index])).toEqual([
+      [7, 0],
+      [7, 1],
+      [7, 2],
+    ]);
+    expect(tree.progress).toBeUndefined();
+    expect(walk(tree).files).toHaveLength(100_000);
+  });
+
   it("leaves the default world's scan alone", async () => {
     perf.__perf = { start: null };
     expect(walk(await scanner("")()).files.length).toBeLessThan(5_000);
     expect(perf.__perf.start).toBeNull();
   });
+});
+
+describe("the 100,000-file nav tree read in partials", () => {
+  const pendingIn = (tree: DerivedPipelineTree): string[] => [
+    ...(tree.docs ?? []).filter((doc) => doc.pending).map((doc) => doc.fileName),
+    ...tree.subEpics.flatMap(pendingIn),
+  ];
+
+  it.each(Array.from({ length: NAV_100K_PARTIALS }, (_, i) => i))(
+    "partial %i lists every file and leaves the unread ones pending, in tree order",
+    (index) => {
+      const partial = navTree100kPartial("/root", index);
+      const read = (NAV_100K_FILES * (index + 1)) / (NAV_100K_PARTIALS + 1);
+      expect(walk(partial).files).toHaveLength(NAV_100K_FILES);
+      const pending = pendingIn(partial);
+      expect(pending).toHaveLength(NAV_100K_FILES - read);
+      expect(pending.every((name) => Number(name.slice(5, 11)) >= read)).toBe(true);
+      expect(partial.progress).toEqual({
+        filesSeen: NAV_100K_FILES,
+        filesPending: NAV_100K_FILES - read,
+        dirsPending: 0,
+        stopped: false,
+      });
+    },
+  );
 });

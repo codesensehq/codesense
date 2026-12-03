@@ -84,6 +84,7 @@ import {
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { resetTileFileChangeForTests, useTileFileChange } from "./tile-file-change";
 
 import { act, renderHook } from "@testing-library/react";
 
@@ -100,6 +101,7 @@ import {
   layoutUndoKeyOf,
   letTileTabGo,
   moveFocusedTabToward,
+  openChangeInTiles,
   openFileInTiles,
   openKeyInTiles,
   pickFocusedTab,
@@ -120,6 +122,7 @@ import {
   useTileFilePanel,
 } from "./tile-file-panels";
 import { openToTheSide } from "./tile-menu-moves";
+import { openAppliedCanvas } from "./open-applied-canvas";
 import { isPreviewIn, resetTilePreviewsForTests, tilePreviews } from "./tile-preview";
 import {
   resetTilePrivateOverridesForTests,
@@ -156,6 +159,7 @@ const focused = () => focusOfTeam(useTileFocus.getState().byTeam, TEAM).focused;
 /** Puts keyboard focus in `cell`'s tile frame, as a click on its tab bar does. */
 function focusIn(cell: string) {
   document.body.replaceChildren();
+  resetTileFileChangeForTests();
   const frame = document.createElement("div");
   frame.dataset.tileFrame = cell;
   const tab = frame.appendChild(document.createElement("button"));
@@ -167,6 +171,7 @@ function focusIn(cell: string) {
  *  cell's own frame and tab bar. `focus` puts keyboard focus on that cell's shown tab. */
 function draw(focus?: string) {
   document.body.replaceChildren();
+  resetTileFileChangeForTests();
   for (const cell of leafWorkspaceIds(tree())) {
     const { keys, active } = tabsOf(cells(), cell);
     for (const key of keys) {
@@ -234,6 +239,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   document.body.replaceChildren();
+  resetTileFileChangeForTests();
   vi.restoreAllMocks();
 });
 
@@ -251,6 +257,9 @@ describe("with the flag off, or no tile on screen", () => {
     expect(openKeyInTiles(TEAM, SPEC)).toBe(false);
     useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
     expect(openFileInTiles(TEAM, "/orgs/acme/default/content/spec.md")).toBe(false);
+    expect(openChangeInTiles(TEAM, "/orgs/acme/default", "/orgs/acme/default/content/a.json")).toBe(
+      false,
+    );
     expect(cells().get(BOARD)?.active).toBe(NOTES);
     expect(undo.record).not.toHaveBeenCalled();
   });
@@ -949,6 +958,8 @@ describe("a preview opened with the tiles on", () => {
   });
 });
 
+const readChange = (key: string) => renderHook(() => useTileFileChange(key)).result.current;
+
 describe("a file opened with the tiles on", () => {
   beforeEach(() => {
     useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
@@ -981,11 +992,49 @@ describe("a file opened with the tiles on", () => {
     expect(fileTileKeyOf(TEAM, `${content}/art/logo.bmp`)).toBeNull();
   });
 
+  it("opens a canvas an agent applied as a preview tab, leaving focus where it is", () => {
+    seed(TREE, PLAN);
+    useTileFocus.getState().blurTiles(TEAM);
+    const before = focused();
+    const canvas = "doc:acme:default/flows/login.excalidraw";
+    expect(openAppliedCanvas(`${content}/flows/login.excalidraw`)).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, canvas], active: canvas });
+    expect(isPreviewIn(cells(), tilePreviews(), canvas)).toBe(true);
+    expect(focused()).toBe(before);
+    // Applied again, it is shown where it is.
+    expect(openAppliedCanvas(`${content}/flows/login.excalidraw`)).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN, canvas]);
+  });
+
+  it("leaves a canvas outside every team's content, and any other file, on disk", () => {
+    seed(TREE, PLAN);
+    expect(openAppliedCanvas("/repos/app/docs/flow.excalidraw")).toBe(false);
+    expect(openAppliedCanvas("/orgs/acme/default/repos/app/flow.excalidraw")).toBe(false);
+    expect(openAppliedCanvas(`${content}/docs/spec.md`)).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+  });
+
   it("leaves any other file to today's open", () => {
     seed(TREE, PLAN);
     expect(openFileInTiles(TEAM, `${content}/data.json`)).toBe(false);
     expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
     expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+  });
+
+  it("opens a changed file of any type as a tab showing its Changes", () => {
+    seed(TREE, PLAN);
+    expect(openChangeInTiles(TEAM, "/orgs/acme/default", `${content}/data.json`)).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/data.json");
+    expect(readChange("doc:acme:default/data.json")).toBe("/orgs/acme/default");
+    // A file already open turns to its Changes.
+    expect(openChangeInTiles(TEAM, "/orgs/acme/default", `${content}/docs/spec.md`)).toBe(true);
+    expect(readChange("doc:acme:default/docs/spec.md")).toBe("/orgs/acme/default");
+  });
+
+  it("leaves a changed file outside the team's content to today's open", () => {
+    seed(TREE, PLAN);
+    expect(openChangeInTiles(TEAM, "/repo", "/repo/src/a.ts")).toBe(false);
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
   });
   it("focuses the window that holds a file instead of opening it here", () => {

@@ -26,12 +26,23 @@ import { navViewKey } from "@/shared/lib/view-snapshot";
 import { navDropDirPath } from "@/features/dashboard/lib/nav-file-drop";
 import { useNavFileDrop } from "@/features/dashboard/hooks/use-nav-file-drop";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  agentPathFilter,
+  findAgentByToken,
+  parseAgentToken,
+} from "@/features/agent-context/lib/nav-agent-filter";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { useNavSurface } from "@/features/dashboard/lib/use-nav-surface";
 import { useMergeMarks, type MergeMarks } from "@/features/dashboard/lib/use-merge-marks";
 import { canMergeMark } from "@/features/dashboard/lib/merge-mark";
 import { AppButton } from "@/shared/components/app-button";
+import type { NavReadState } from "@/shared/lib/pipeline-graph/read-state";
+import {
+  MORE_MATCHES_MAY_APPEAR,
+  readStatusCopy,
+} from "@/shared/lib/pipeline-graph/read-state-copy";
+import { NavReadStatus } from "./status-nav/nav-read-status";
 import type {
   DerivedPipelineTree,
   PipelineStatus,
@@ -72,6 +83,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { itemStableKey, renderRow, NavRowDnd, type RowInteractionModel } from "./status-nav/rows";
 import { NavContextMenu, type NavSprintMenu } from "./status-nav/nav-context-menu";
 import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-starter-page";
+import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { isStarterPagePath } from "@/features/viewer/lib/team-starter-page";
 import { NavDialogs } from "./status-nav/nav-dialogs";
 import { useNavFileActions } from "./status-nav/use-nav-file-actions";
@@ -209,6 +221,11 @@ export interface PipelineStatusNavProps {
    *  want set are emphasized with a quiet source tag, the rest muted, and right-click offers
    *  "Add to / Remove from ‹Agent›'s context". Omitted (Team (everything)) → no overlay. */
   agentContext?: NavAgentContext;
+  /** The team's agents, for the search's `agent:<name>` token, which picks that agent's context
+   *  and hides the rows outside it while typed. Omitted → the token is plain text. */
+  contextAgents?: readonly { key: string; name: string }[];
+  /** The read the list shows: reading, stopped or failed. Null or absent when the list is whole. */
+  readState?: NavReadState | null;
 }
 
 // SW-VE-5: `NavProvenance` moved to `./scope-badge` (the provenance-badge home);
@@ -249,6 +266,8 @@ export function NavFileActionsOwner({
   moveActionSlot,
   privateFiles,
   agentContext,
+  contextAgents,
+  readState = null,
   renderNative = (body) => body,
 }: PipelineStatusNavProps & { renderNative?: (body: React.ReactNode) => React.ReactNode }) {
   const scopeTree = fullTeamTree ?? tree;
@@ -287,12 +306,18 @@ export function NavFileActionsOwner({
       }));
     return { stories, agents };
   }, [scopeTree, selectedPath, openTabs, scopeAgents, teamKey]);
+  // A partial or stopped tree (one with `progress`) lists only part of the team, so the live hub
+  // keeps the last complete story list instead of churning on every partial. So does the empty
+  // root the list holds before its first read or after that read failed.
+  const scopeTreeIncomplete =
+    !!scopeTree?.progress || readState?.kind === "cold" || readState?.kind === "failedEmpty";
   useEffect(() => {
+    if (scopeTreeIncomplete) return;
     const at = teamKey.lastIndexOf(":");
     void liveHub
       .writeUi("ui:file-nav", `team:${teamKey.slice(0, at)}/${teamKey.slice(at + 1)}`, { sources })
       .catch(console.error);
-  }, [teamKey, sources]);
+  }, [teamKey, sources, scopeTreeIncomplete]);
   // SW-CP-27: the team's merge-marked content paths (CP-24) + the optimistic
   // set/clear toggle — drives the in-tree merge badge and the Mark/Unmark item.
   // Keyed by the owning clone/team, not the displayed source: the projection below is team-wide.
@@ -468,7 +493,32 @@ export function NavFileActionsOwner({
   // debounced value `useDeferredValue` yields drives the filter walk, so a
   // large-tree walk never runs on every keystroke.
   const [rawSearchQuery, setRawSearchQuery] = useState("");
-  const searchQuery = useDeferredValue(rawSearchQuery);
+  const searchParts = useMemo(
+    () => (contextAgents ? parseAgentToken(rawSearchQuery) : { text: rawSearchQuery }),
+    [contextAgents, rawSearchQuery],
+  );
+  const searchQuery = useDeferredValue(searchParts.text);
+  const tokenAgent = useMemo(
+    () =>
+      searchParts.agent && contextAgents
+        ? findAgentByToken(contextAgents, searchParts.agent)
+        : undefined,
+    [contextAgents, searchParts.agent],
+  );
+  // `agent:<name>` picks that agent's context in the pivot, as the header's menu would.
+  useEffect(() => {
+    if (!tokenAgent) return;
+    const store = useViewerStore.getState();
+    if (store.selectedAgentContext[teamKey]?.agentKey !== tokenAgent.key)
+      store.setSelectedAgentContext(teamKey, { agentKey: tokenAgent.key });
+  }, [teamKey, tokenAgent]);
+  const pathFilter = useMemo(
+    () =>
+      tokenAgent && agentContext?.agentName === tokenAgent.name
+        ? agentPathFilter(agentContext)
+        : undefined,
+    [tokenAgent, agentContext],
+  );
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const focusNonce = useUiStore((s) => s.leftNavSearchFocusNonce);
   useEffect(() => {
@@ -526,8 +576,11 @@ export function NavFileActionsOwner({
   // A changed file opens on its Changes, in an ordinary tab: preview on click, pinned on
   // double-click.
   const openChange = useCallback(
-    (filePath: string, pin: boolean) =>
-      useViewerStore.getState().openChangeTab(teamKey, repoPath, filePath, pin),
+    (filePath: string, pin: boolean) => {
+      // With tiles on, the change opens as a tile tab showing its Changes.
+      if (openChangeInTiles(teamKey, repoPath, filePath, { preview: !pin })) return;
+      useViewerStore.getState().openChangeTab(teamKey, repoPath, filePath, pin);
+    },
     [teamKey, repoPath],
   );
   const openChangePreview = useCallback((p: string) => openChange(p, false), [openChange]);
@@ -604,11 +657,14 @@ export function NavFileActionsOwner({
     onFileSelect,
     onDrillPathChange,
     searchQuery,
+    pathFilter,
     view,
     agentContext,
     changes,
     changesCloneRoot: view.source?.kind === "worktree" ? cloneRoot : null,
     changesCollapsed,
+    reading: !!readState?.reading,
+    cold: readState?.kind === "cold",
   });
 
   useEffect(() => () => externalMenuClose.current?.(), []);
@@ -958,6 +1014,20 @@ export function NavFileActionsOwner({
   const highlightDir = dropHighlight && "dir" in dropHighlight ? dropHighlight.dir : null;
   const highlightRoot = !!dropHighlight && "root" in dropHighlight;
 
+  const rowRead = useMemo(
+    () =>
+      readState
+        ? {
+            reading: readState.reading,
+            failedDirPath:
+              readState.kind === "failedPartway"
+                ? (readState.failure?.absoluteDirPath ?? null)
+                : null,
+            onRetry: readState.retry,
+          }
+        : undefined,
+    [readState],
+  );
   const rowCallbacks: RowInteractionModel = useMemo(
     () => ({
       teamKey,
@@ -988,6 +1058,7 @@ export function NavFileActionsOwner({
       isStarterPage,
       moveActionSlot,
       onToggleStageGroup: toggleStageGroup,
+      read: rowRead,
       ...(changesView
         ? {
             onFileSelect: openChangePreview,
@@ -1023,6 +1094,7 @@ export function NavFileActionsOwner({
       isStarterPage,
       moveActionSlot,
       toggleStageGroup,
+      rowRead,
       changesView,
       openChangePreview,
       openChangePinned,
@@ -1085,28 +1157,36 @@ export function NavFileActionsOwner({
     view.lens !== "everything" ||
     view.arrange === "stage";
   const searchBar = (
-    <div
-      className="@container flex items-center gap-2 px-2 pt-0.5 pb-1.5 border-b flex-shrink-0"
-      style={{ borderColor: "var(--cs-sidebar-border, var(--border))" }}
-    >
-      <NavFilterField
-        repoPath={repoPath}
-        query={rawSearchQuery}
-        onQueryChange={setRawSearchQuery}
-        inputRef={searchInputRef}
-        view={view}
-        onViewChange={setView}
-        counts={lensCounts}
-        changesCount={changes.length}
-        sources={sourceOptions.sources}
-        onSourcesOpen={setSourcesOpen}
+    <>
+      <div
+        className="@container flex items-center gap-2 px-2 pt-0.5 pb-1.5 border-b flex-shrink-0"
+        style={{ borderColor: "var(--cs-sidebar-border, var(--border))" }}
+      >
+        <NavFilterField
+          repoPath={repoPath}
+          query={rawSearchQuery}
+          onQueryChange={setRawSearchQuery}
+          inputRef={searchInputRef}
+          view={view}
+          onViewChange={setView}
+          counts={lensCounts}
+          changesCount={changes.length}
+          sources={sourceOptions.sources}
+          onSourcesOpen={setSourcesOpen}
+        />
+        {!anyChip && (
+          <span className="contents @max-[13rem]:hidden">
+            <ProgressChipRow total={epicTotal} done={epicDone} />
+          </span>
+        )}
+      </div>
+      {/* The one status line: under the filter row in every branch. */}
+      <NavReadStatus
+        state={readState}
+        rootPath={rootPath ?? tree.absoluteDirPath}
+        teamName={teamKey.slice(teamKey.indexOf(":") + 1)}
       />
-      {!anyChip && (
-        <span className="contents @max-[13rem]:hidden">
-          <ProgressChipRow total={epicTotal} done={epicDone} />
-        </span>
-      )}
-    </div>
+    </>
   );
 
   const [privateTarget, setPrivateTarget] = useState<
@@ -1126,6 +1206,26 @@ export function NavFileActionsOwner({
       if (rootAnchor) useFileRefreshStore.getState().bumpFileRefresh(rootAnchor);
     },
   );
+
+  // While the list is read, stopped or failed, its status line speaks: the list claims no "none".
+  const readKind = changesView ? null : (readState?.kind ?? null);
+  const readSpeaks = readKind !== null && readKind !== "empty";
+  // A filter over a list that isn't fully read yet may still find more.
+  const moreMayAppear =
+    isSearching &&
+    (readKind === "cold" ||
+      readKind === "partial" ||
+      readKind === "stopped" ||
+      readKind === "failedPartway");
+  const emptyCopy =
+    readKind === "empty" && readState
+      ? readStatusCopy({
+          kind: "empty",
+          source: readState.source,
+          rootPath: rootAnchor,
+          teamName: teamKey.slice(teamKey.indexOf(":") + 1),
+        })
+      : null;
 
   // What emptied the list, said so the user knows which half to clear.
   const lensLabel = NAV_LENSES.find((l) => l.lens === view.lens)!.label;
@@ -1204,6 +1304,7 @@ export function NavFileActionsOwner({
   if (
     !historyView &&
     flatItems.length === 0 &&
+    !moreMayAppear &&
     !(changesView && (contextStatus?.worktree || sourceNote)) &&
     !contextMenu
   ) {
@@ -1219,22 +1320,31 @@ export function NavFileActionsOwner({
             <PrivateCommitButton teamKey={teamKey} orgRoot={rootAnchor} />
           </div>
         )}
-        <div
-          className="flex flex-1 flex-col items-center justify-start gap-0.5 px-3 pt-[72px] text-center text-xs leading-normal text-muted-foreground"
-          data-testid="left-nav-empty"
-        >
-          {emptyMessage}
-          {!isSearching && !changesView && view.lens === "everything" && rootAnchor && (
-            <AppButton
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => fileActions.setNewFileDir(rootAnchor)}
-            >
-              New file
-            </AppButton>
-          )}
-        </div>
+        {!readSpeaks && (
+          <div
+            className="flex flex-1 flex-col items-center justify-start gap-0.5 px-3 pt-[72px] text-center text-xs leading-normal text-muted-foreground"
+            data-testid="left-nav-empty"
+          >
+            {emptyCopy && !isSearching && view.lens === "everything" ? (
+              <>
+                <span className="font-medium text-foreground">{emptyCopy.title}</span>
+                <span>{emptyCopy.detail}</span>
+              </>
+            ) : (
+              emptyMessage
+            )}
+            {!isSearching && !changesView && view.lens === "everything" && rootAnchor && (
+              <AppButton
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => fileActions.setNewFileDir(rootAnchor)}
+              >
+                New file
+              </AppButton>
+            )}
+          </div>
+        )}
       </>
     );
   }
@@ -1281,7 +1391,18 @@ export function NavFileActionsOwner({
                 ]
               : []),
           ]
-        : flatItems;
+        : moreMayAppear
+          ? [
+              ...flatItems,
+              {
+                type: "section-note",
+                depth: 0,
+                key: "more-matches",
+                tone: "note",
+                text: MORE_MATCHES_MAY_APPEAR,
+              },
+            ]
+          : flatItems;
 
   const worktreeHeading = contextStatus?.worktree;
   const displayItems: FlatNavItem[] =
@@ -1345,6 +1466,7 @@ export function NavFileActionsOwner({
               estimateSize={ROW_HEIGHT}
               getKey={(item) => itemStableKey(item)}
               overscan={10}
+              ariaBusy={!!readState?.reading}
               // SW-VE-7: ring the whole nav when an OS drag is over the root zone
               // (empty space / non-directory row) — the "add to the content root"
               // affordance, distinct from the per-directory-row ring below.

@@ -272,6 +272,15 @@ export const WV_ASSERTION_REVOKED_EVENT = "mcp:wv-assertion-revoked" as const;
  */
 export const OPEN_WORKSPACE_REVEAL_EVENT = "mcp:open-workspace-reveal" as const;
 
+/** `apply_canvas` wrote the canvas at `path`; the main window opens it as a tile tab when it
+ *  is in a team's content. Matches the Rust `CANVAS_APPLIED_EVENT` literal. */
+export const CANVAS_APPLIED_EVENT = "mcp:canvas-applied" as const;
+
+/** Payload for {@link CANVAS_APPLIED_EVENT}. */
+export interface CanvasAppliedPayload {
+  path: string;
+}
+
 /** An MCP workspace tool asks the named-workspace store to act; the viewer answers through
  *  `resolveNamedWorkspaceRequest`. Payload {@link NamedWorkspaceRequestPayload}. */
 export const NAMED_WORKSPACE_REQUEST_EVENT = "named-workspaces:request" as const;

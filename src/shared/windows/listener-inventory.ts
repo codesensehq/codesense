@@ -149,6 +149,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:place-terminal-in-tile", scope: "main-only", why: "an agent's new terminal is placed in main's tiles" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "REMOTE_TERMINAL_REVEAL_EVENT", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:set-viewer-state", scope: "main-only", why: "an agent's viewer patch applies to main only (AC 3)" },
+  { file: "shared/hooks/use-mcp-actions.ts", event: "CANVAS_APPLIED_EVENT", scope: "main-only", why: "an agent's canvas (mcp:canvas-applied) opens in main's tiles" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-groups-changed", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-retired", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-close-keep", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
