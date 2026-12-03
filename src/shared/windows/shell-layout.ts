@@ -55,7 +55,10 @@ export async function resolveLayoutRef(
 }
 
 /** The outcome of a window's ask for its Home: shown, or held by the window `holder`. */
-export type HomeAsk = { kind: "shown" } | { kind: "elsewhere"; holder: string } | { kind: "refused" };
+export type HomeAsk =
+  | { kind: "shown" }
+  | { kind: "elsewhere"; holder: string }
+  | { kind: "refused" };
 
 /** Asks the registry for `teamKey`'s Home in window `label`, with `auto`: a refusal focuses
  *  nothing. */

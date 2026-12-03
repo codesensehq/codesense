@@ -56,10 +56,9 @@ vi.mock("@/shared/stores/viewer-store", () => {
     setTrayMode: vi.fn(),
     switchGroup: vi.fn(),
   };
-  const useViewerStore = Object.assign(
-    (select: (s: typeof state) => unknown) => select(state),
-    { getState: () => state },
-  );
+  const useViewerStore = Object.assign((select: (s: typeof state) => unknown) => select(state), {
+    getState: () => state,
+  });
   return {
     useViewerStore,
     shownGroupsOf: () => GROUPS,

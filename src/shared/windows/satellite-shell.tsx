@@ -63,7 +63,11 @@ export async function settleShell(
   }
   const home = await askHome(label, teamKey);
   if (home.kind === "elsewhere") {
-    return { kind: "home-elsewhere", holder: home.holder, number: await windowNumberOf(home.holder) };
+    return {
+      kind: "home-elsewhere",
+      holder: home.holder,
+      number: await windowNumberOf(home.holder),
+    };
   }
   // Shown: the next slice names Home. Refused: the window keeps showing nothing.
   return { kind: "resolving" };
