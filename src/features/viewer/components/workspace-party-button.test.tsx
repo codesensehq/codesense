@@ -44,7 +44,7 @@ function row(over: Partial<SessionListRow>): SessionListRow {
 const button = () => screen.getByRole("button", { name: /^Party chat/ });
 
 async function renderButton() {
-  render(<WorkspacePartyButton teamKey={TEAM} storyId="431" />);
+  render(<WorkspacePartyButton teamKey={TEAM} storyId="431" room={ROOM} />);
   await act(async () => {});
 }
 
@@ -57,13 +57,17 @@ beforeEach(() => {
 });
 
 describe("partyMember", () => {
-  it("prefers the live story lead's room", () => {
+  it("prefers the live story lead, whatever room it is bound to", () => {
     const rows = [row({}), row({ sessionId: "tab-dev", handle: "dev", launchedBy: "tab-lead" })];
     expect(partyMember("431", rows)).toEqual({
       handle: "_worker/acme/delivery/story-431",
       sessionId: "tab-lead",
-      room: ROOM,
     });
+    // A lead bound elsewhere (adopted into a named workspace) still puts the button up; the
+    // room is the workspace's, never read from the member.
+    expect(partyMember("431", [row({ chatWorkspaceId: "ws:bug-hunt" }), rows[1]])?.sessionId).toBe(
+      "tab-lead",
+    );
   });
 
   it("falls back to another live member with a room", () => {
@@ -91,11 +95,7 @@ describe("partyMember", () => {
         chatWorkspaceId: "ws:bug-hunt",
       }),
     ];
-    expect(partyMember("ws:bug-hunt", rows)).toEqual({
-      handle: "pip",
-      sessionId: "tab-pip",
-      room: "ws:bug-hunt",
-    });
+    expect(partyMember("ws:bug-hunt", rows)).toEqual({ handle: "pip", sessionId: "tab-pip" });
     expect(partyMember("ws:other", rows)).toBeNull();
   });
 
@@ -105,7 +105,6 @@ describe("partyMember", () => {
     expect(partyMember("generic:/wt/one", rows)).toEqual({
       handle: "_worker/acme/delivery/story-431",
       sessionId: "tab-lead",
-      room: "generic:/wt/one",
     });
     expect(partyMember("generic:/wt/two", rows)).toBeNull();
     expect(
@@ -144,6 +143,34 @@ describe("WorkspacePartyButton", () => {
     await renderButton();
     expect(button().getAttribute("aria-label")).toBe("Party chat, 120 unread");
     expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("99+");
+  });
+
+  it("keys the workspace's room, not the lead's, so a reopen finds the same history", async () => {
+    // The lead was launched into another room (adopted into a named workspace).
+    useInboxSessionsStore.setState({ sessions: [row({ chatWorkspaceId: "ws:bug-hunt" })] });
+    await renderButton();
+    fireEvent.click(button());
+    expect(acts.open).toHaveBeenCalledWith(TEAM, `party:${ROOM}`);
+    expect(unread.rooms).toContain(ROOM);
+    expect(unread.rooms).not.toContain("ws:bug-hunt");
+    // The lead changes: a new lead with its own binding, then the old lead exits.
+    act(() => {
+      useInboxSessionsStore.setState({
+        sessions: [
+          row({ state: "exited" }),
+          row({ sessionId: "tab-lead-2", handle: "lead-2", chatWorkspaceId: "generic:/wt/one" }),
+        ],
+      });
+    });
+    fireEvent.click(button());
+    expect(acts.open).toHaveBeenLastCalledWith(TEAM, `party:${ROOM}`);
+    expect(unread.rooms).not.toContain("generic:/wt/one");
+    // Every live member gone: the button goes, and the room's unread is no longer read.
+    act(() => {
+      useInboxSessionsStore.setState({ sessions: [row({ state: "exited" })] });
+    });
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    expect(unread.rooms.at(-1)).toBeNull();
   });
 
   it("opens the room as a Party tab, pressed while that tab is open", async () => {

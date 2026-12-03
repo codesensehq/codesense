@@ -128,7 +128,7 @@ function RoomWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspac
         </Button>
       )}
       <span className="ml-auto" />
-      {party && room && <WorkspacePartyButton teamKey={teamKey} storyId={room} />}
+      {party && room && <WorkspacePartyButton teamKey={teamKey} storyId={room} room={room} />}
     </div>
   );
 }
@@ -182,6 +182,8 @@ export function WorkspaceHeader({
   const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
   const title = facts.title ?? workspace.storyTitle ?? null;
   const merged = isMergedStage(facts.stage);
+  // The Party tab's room is the workspace's own, never the lead's binding.
+  const room = chatIdForWorkspace(workspace);
   return (
     <div
       ref={landmarkRef}
@@ -213,7 +215,7 @@ export function WorkspaceHeader({
       )}
       <NeedsChip teamKey={teamKey} storyId={storyId} />
       <span className="ml-auto" />
-      <WorkspacePartyButton teamKey={teamKey} storyId={storyId} />
+      {room && <WorkspacePartyButton teamKey={teamKey} storyId={storyId} room={room} />}
       <DiffButton teamKey={teamKey} storyId={storyId} merged={merged} />
       <HeaderMenu teamKey={teamKey} storyId={storyId} workspaceId={workspace.id} />
       {merged && (
