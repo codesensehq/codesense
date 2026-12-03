@@ -25,6 +25,7 @@ vi.mock(
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { logger } from "@/shared/lib/logger";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import * as orgStore from "@/shared/stores/org-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -238,8 +239,15 @@ describe("tile items", () => {
     expect(tabs(ORIGIN)).toEqual([DOC]);
   });
 
+  it("a context detach returns removed_team and ends no session", () => {
+    apply({ items: [SHELL, AGENT, BOARD], reason: "removed_team" });
+    expect(closed).not.toHaveBeenCalled();
+    expect(notices.mock.calls).toEqual([["Closed 3 items of docs: the team was removed"]]);
+  });
+
   it("ends the sessions of a removed team's terminal tiles, and opens nothing", () => {
     const open = opened();
+    const deleting = vi.spyOn(orgStore, "teamDeletionInFlight").mockReturnValue(true);
     apply({ items: [SHELL, AGENT, BOARD], reason: "removed_team" });
     expect(open).not.toHaveBeenCalled();
     expect(closed.mock.calls).toEqual([
@@ -247,6 +255,7 @@ describe("tile items", () => {
       ["s-ada", "kill"],
     ]);
     expect(notices.mock.calls).toEqual([["Closed 3 items of docs: the team was removed"]]);
+    deleting.mockRestore();
   });
 });
 
