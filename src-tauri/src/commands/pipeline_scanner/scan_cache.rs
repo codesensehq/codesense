@@ -16,7 +16,9 @@
 //!   scan the deadline cuts short keeps it and the next scan reads only what
 //!   is left.
 //! - **Stat, read, re-stat.** A parse whose stamp moved during the read serves
-//!   its scan but is not stored.
+//!   its scan but is not stored, and so does one whose mtime was within the
+//!   racy-clean window of now when its read began ([`may_store`]): a
+//!   same-length rewrite in the same tick would keep its stamp.
 //! - **Read failures are never stored.** An unchanged stamp is trusted, as the
 //!   frontmatter cache trusts it: a doc made unreadable without a write keeps
 //!   showing its cached row until its mtime or size changes.
@@ -31,6 +33,8 @@
 //!   its first scan of that root and writes it back behind its scans, so a
 //!   relaunch reads only the files that changed. [`scan_cache_for`] itself is
 //!   memory only.
+//!
+//! [`may_store`]: crate::content_engine::mtime_cache::may_store
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -101,7 +105,7 @@ pub(super) fn scan_cache_for(content_root: &Path) -> SharedScanParseCache {
 
 /// A file's stamp from metadata the caller already has. `None` when the
 /// platform gives no mtime; such a file is parsed on every scan.
-pub(super) fn stamp_of(metadata: &std::fs::Metadata) -> Option<FileStamp> {
+pub(crate) fn stamp_of(metadata: &std::fs::Metadata) -> Option<FileStamp> {
     let modified = metadata.modified().ok()?;
     let mtime_ns = modified
         .duration_since(UNIX_EPOCH)
@@ -111,7 +115,7 @@ pub(super) fn stamp_of(metadata: &std::fs::Metadata) -> Option<FileStamp> {
 }
 
 /// The stamp of `path` after its read: the re-stat of stat, read, re-stat.
-pub(super) fn restamp(path: &Path) -> Option<FileStamp> {
+pub(crate) fn restamp(path: &Path) -> Option<FileStamp> {
     #[cfg(test)]
     seams::before_restat(path);
     std::fs::metadata(path).ok().as_ref().and_then(stamp_of)
@@ -190,17 +194,22 @@ impl ScanSession {
     }
 
     /// Store a parse read after the walk stamped the file `before`, if the
-    /// re-stat `after` the read still matches. A file that changed while it
-    /// was read is parsed again next scan.
+    /// racy-clean guard trusted `before` as the read began (`storable`, from
+    /// [`may_store`]) and the re-stat `after` the read still matches. A file
+    /// that changed while it was read, or too recently, is parsed again next
+    /// scan.
+    ///
+    /// [`may_store`]: crate::content_engine::mtime_cache::may_store
     pub(super) fn store_parse(
         &self,
         path: &Path,
         before: Option<FileStamp>,
+        storable: bool,
         after: Option<FileStamp>,
         parse: ScanParse,
     ) {
         if let (Some(before), Some(after)) = (before, after) {
-            if before == after {
+            if storable && before == after {
                 lock_recover(&self.cache).insert(path.to_path_buf(), before, parse);
             }
         }
@@ -223,12 +232,28 @@ impl ScanSession {
 #[cfg(any(test, feature = "bench-support"))]
 pub(super) mod last_counts {
     use std::cell::Cell;
+    use std::time::Duration;
 
     /// `(hits, inline, stale)` of a finished scan.
     pub(in crate::commands::pipeline_scanner) type Counts = (usize, usize, usize);
 
+    /// The partials a finished scan sent, and how long after its start the
+    /// first went.
+    pub(in crate::commands::pipeline_scanner) type Partials = (usize, Option<Duration>);
+
     thread_local! {
         static LAST: Cell<Option<Counts>> = const { Cell::new(None) };
+        static PARTIALS: Cell<Option<Partials>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn record_partials(partials: Partials) {
+        PARTIALS.with(|c| c.set(Some(partials)));
+    }
+
+    /// The partials of the last scan on this thread that finished, then
+    /// cleared.
+    pub(in crate::commands::pipeline_scanner) fn take_partials() -> Option<Partials> {
+        PARTIALS.with(|c| c.take())
     }
 
     pub(in crate::commands::pipeline_scanner) fn record(counts: Counts) {
@@ -242,12 +267,13 @@ pub(super) mod last_counts {
 }
 
 /// Test-only seams: a deadline that fires after a number of reads or listed
-/// dirs, a hook between a read and its re-stat, and the counts of the last
-/// scan.
+/// dirs, a hook between a read and its re-stat, a partial-tree clock that
+/// counts ticks or steps, and the counts of the last scan.
 #[cfg(test)]
-pub(super) mod seams {
+pub(crate) mod seams {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
+    use std::time::{Duration, Instant};
 
     pub(in crate::commands::pipeline_scanner) use super::last_counts::Counts;
 
@@ -258,6 +284,59 @@ pub(super) mod seams {
         /// The budget, and the dirs listed since it was set.
         static LIST_BUDGET: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
         static BEFORE_RESTAT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        /// Every how many ticks a partial is due, and the ticks since it was set.
+        static PARTIAL_EVERY: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        static REINDEX_WINDOW: Cell<Option<Duration>> = const { Cell::new(None) };
+        /// The partial clock's start, its step, and the readings taken.
+        static PARTIAL_CLOCK: Cell<Option<(Instant, Duration, u32)>> = const { Cell::new(None) };
+    }
+
+    /// Step the clock partials run on by `step` at every reading, from now;
+    /// `None` gives the real clock back.
+    pub(in crate::commands::pipeline_scanner) fn set_partial_clock_step(step: Option<Duration>) {
+        PARTIAL_CLOCK.with(|clock| clock.set(step.map(|step| (Instant::now(), step, 0))));
+    }
+
+    /// The partial clock's next reading, one step on, when it is stepped.
+    pub(in crate::commands::pipeline_scanner) fn partial_clock() -> Option<Instant> {
+        PARTIAL_CLOCK.with(|clock| {
+            let (start, step, readings) = clock.get()?;
+            clock.set(Some((start, step, readings + 1)));
+            Some(start + step * (readings + 1))
+        })
+    }
+
+    /// How far the stepped partial clock has gone, without stepping it.
+    pub(in crate::commands::pipeline_scanner) fn partial_clock_elapsed() -> Option<Duration> {
+        PARTIAL_CLOCK.with(|clock| {
+            let (_, step, readings) = clock.get()?;
+            Some(step * readings)
+        })
+    }
+
+    /// Give a scan's index refresh `window` from when it starts, in place of
+    /// its deadline; `None` gives the deadline back.
+    pub(in crate::commands::pipeline_scanner) fn set_reindex_window(window: Option<Duration>) {
+        REINDEX_WINDOW.with(|w| w.set(window));
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn reindex_window() -> Option<Duration> {
+        REINDEX_WINDOW.with(Cell::get)
+    }
+
+    /// Make a partial due at every `n`th tick of a streaming scan, in place
+    /// of the clock; `None` gives the clock back.
+    pub(in crate::commands::pipeline_scanner) fn set_partial_every(n: Option<usize>) {
+        PARTIAL_EVERY.with(|every| every.set(n.map(|n| (n, 0))));
+    }
+
+    /// Whether this tick's partial is due, when the clock is replaced.
+    pub(in crate::commands::pipeline_scanner) fn partial_due() -> Option<bool> {
+        PARTIAL_EVERY.with(|every| {
+            let (n, ticks) = every.get()?;
+            every.set(Some((n, ticks + 1)));
+            Some((ticks + 1) % n == 0)
+        })
     }
 
     /// Make the scan's deadline fire once it has made `reads` reads.
@@ -287,7 +366,7 @@ pub(super) mod seams {
     }
 
     /// Run `hook` between each read and its re-stat.
-    pub(in crate::commands::pipeline_scanner) fn set_before_restat(hook: Option<Hook>) {
+    pub(crate) fn set_before_restat(hook: Option<Hook>) {
         BEFORE_RESTAT.with(|h| *h.borrow_mut() = hook);
     }
 

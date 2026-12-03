@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The scan's first two passes. [`walk`] lists the tree breadth first into a
 //! flat [`DirListing`], reading no file; [`resolve`] then serves each listed
-//! file from the frontmatter cache, the scan cache or a read, in the order the
-//! recursive walk visited them. `build` turns both into the tree.
+//! file from the frontmatter cache, the scan cache or a read, in the same
+//! order. `build` turns both into the tree.
 
 use std::fs;
 use std::ops::Range;
@@ -43,7 +43,7 @@ pub(super) struct ListedDir {
     pub(super) pipeline_json: Option<Result<String, String>>,
     /// Why `read_dir` failed: the dir becomes an `order_error` node.
     pub(super) list_error: Option<String>,
-    /// A deadline scan's failure to read an entry; `resolve` raises it.
+    /// A strict scan's failure to read an entry; `resolve` raises it.
     pub(super) walk_failure: Option<String>,
 }
 
@@ -98,10 +98,10 @@ fn index(at: usize) -> u32 {
 }
 
 /// List `listing.dirs[listed..]` in order until all are listed or the
-/// deadline passes.
+/// budget runs out. A streaming scan sends partials as it goes.
 pub(super) fn walk(listing: &mut DirListing, stats: &ScanStats) {
     while (listing.listed as usize) < listing.dirs.len() {
-        if stats.expired() || !list_next_dir(listing, stats) {
+        if stats.cut_here(listing, &[]) || !list_next_dir(listing, stats) {
             return;
         }
         listing.listed += 1;
@@ -110,12 +110,12 @@ pub(super) fn walk(listing: &mut DirListing, stats: &ScanStats) {
     }
 }
 
-/// The failure a deadline scan keeps for an entry it couldn't read; a scan
-/// with no deadline skips the entry.
+/// The failure a strict scan keeps for an entry it couldn't read; an
+/// unbounded scan skips the entry.
 fn walk_failure(stats: &ScanStats, path: &Path, error: &std::io::Error) -> Option<String> {
     stats
-        .deadline
-        .is_some()
+        .budget
+        .strict()
         .then(|| format!("Failed to read directory: {}: {}", path.display(), error))
 }
 
@@ -158,7 +158,7 @@ fn list_next_dir(listing: &mut DirListing, stats: &ScanStats) -> bool {
     let mut supporting_doc_entries: Vec<(String, ListedFile)> = Vec::new();
 
     for entry in entries {
-        if stats.expired() {
+        if stats.cut_here(listing, &[]) {
             stats.add_walk(walk_t);
             return false;
         }
@@ -307,14 +307,18 @@ pub(super) enum Resolved<'c> {
     Parse(Arc<EntryParse>),
     /// The dir's main doc.
     Main(Arc<MainParse>),
-    /// A deadline scan couldn't read it; the scan fails.
+    /// A strict scan couldn't read it; the scan fails.
     Unread,
     /// Not resolved: not a story or main doc, or past a cut or a failure.
+    /// `build` shows a story or main doc not resolved yet as pending.
     Skipped,
 }
 
-/// Resolve every listed dir's main doc and stories, depth first in pre-order
-/// (the recursive walk's visit order), until done or the deadline passes.
+/// Resolve every listed dir's main doc and stories in the listing's order
+/// (breadth first), until done or the scan's budget cuts it (`cut_here`, which
+/// also sends a streaming scan's partials). The files resolved are then a
+/// prefix of `listing.files`, so a tree built part way shows the shallowest
+/// files first.
 pub(super) fn resolve<'c>(
     listing: &DirListing,
     headings: &[String],
@@ -324,18 +328,16 @@ pub(super) fn resolve<'c>(
     let mut slots: Vec<Resolved<'c>> = std::iter::repeat_with(|| Resolved::Skipped)
         .take(listing.files.len())
         .collect();
-    let mut pending: Vec<u32> = vec![0];
-    while let Some(at) = pending.pop() {
-        let dir = &listing.dirs[at as usize];
+    for dir in &listing.dirs[..listing.listed as usize] {
         if !resolve_dir(listing, dir, headings, cache, stats, &mut slots) {
             break;
         }
-        pending.extend(dir.subdirs.clone().rev());
     }
     slots
 }
 
-/// Resolve one dir's main doc and stories. `false` when the deadline passed.
+/// Resolve one dir's main doc and stories. `false` when the budget cut the
+/// scan here.
 fn resolve_dir<'c>(
     listing: &DirListing,
     dir: &ListedDir,
@@ -344,12 +346,12 @@ fn resolve_dir<'c>(
     stats: &ScanStats,
     slots: &mut [Resolved<'c>],
 ) -> bool {
-    // The walk's failures, raised in visit order: the first one wins.
+    // The walk's failures, raised in the listing's order: the first one wins.
     if let Some(failure) = &dir.walk_failure {
         let mut read_failure = stats.read_failure.borrow_mut();
         read_failure.get_or_insert_with(|| failure.clone());
     }
-    if stats.expired() {
+    if stats.cut_here(listing, slots) {
         return false;
     }
     if let Some(main) = dir.main {
@@ -366,7 +368,7 @@ fn resolve_dir<'c>(
         if file.kind != EntryKind::Story || dir.main == Some(at) {
             continue;
         }
-        if stats.expired() {
+        if stats.cut_here(listing, slots) {
             return false;
         }
         let path = file.path.as_path();
@@ -385,7 +387,7 @@ fn resolve_dir<'c>(
         }
         // RF-perf-11 (AC-1): a read here is the read+parse phase.
         let parse: Option<Arc<EntryParse>> = stats.entry_parse(path, file.stamp);
-        if parse.is_none() && stats.deadline.is_some() {
+        if parse.is_none() && stats.budget.strict() {
             let mut read_failure = stats.read_failure.borrow_mut();
             read_failure
                 .get_or_insert_with(|| format!("Failed to read content file: {}", path.display()));
@@ -393,7 +395,7 @@ fn resolve_dir<'c>(
             // The rest of this dir's stories stay unread; its sub-dirs don't.
             return true;
         }
-        // A legacy scan with no deadline still lists an unreadable file, as a
+        // An unbounded scan still lists an unreadable file, as a
         // doc with default fields.
         let parse: Arc<EntryParse> = parse.unwrap_or_else(|| {
             Arc::new(EntryParse {

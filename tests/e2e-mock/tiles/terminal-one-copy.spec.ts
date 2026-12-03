@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
-
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-renderer";
 import type { SavedNode } from "./fixtures/tile-host";
 
 /**
@@ -124,6 +123,17 @@ const displayOf = (page: Page) =>
   );
 const textOf = async (page: Page) => (await displayOf(page)).text;
 
+/** The renderer the app chose for its terminals, and the override that forced it, if any. */
+const rendererOf = (page: Page) =>
+  page.evaluate(async (module) => {
+    const { terminalManager } = await import(/* @vite-ignore */ module);
+    const choice = terminalManager.chooseRenderer();
+    return {
+      renderer: choice?.renderer as string | undefined,
+      override: choice?.override as string | undefined,
+    };
+  }, MANAGER);
+
 /** The team's tree after `change` (`append` or `prune` of `key`), as another writer saves it. */
 const treeWith = (page: Page, change: "append" | "prune" | "same", key = "") =>
   page.evaluate(
@@ -186,7 +196,10 @@ test("one tile host mounts in the terminal section while it shows; hidden, the f
   expect(await displaysOutsideHost(page)).toBe(0);
 });
 
-test("a terminal moved into a tile keeps its one display and its session @p0", async ({ page }) => {
+test("a terminal moved into a tile keeps its one display and its session @p0", async ({
+  page,
+  browserName,
+}) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
   // The team, the saved trees and the terminal layout are read, so the view stops settling.
@@ -214,6 +227,13 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   await expect(inTile).toHaveCount(1);
   await expect(shellDisplays(page)).toHaveCount(1);
   expect(await sameDisplay(page)).toBe(true);
+  // It draws on the renderer the shared fixture leaves it: DOM by the override for WebKit on a
+  // Linux host, else the app's own WebGL.
+  expect(await rendererOf(page)).toEqual(
+    domRendererHost(browserName)
+      ? { renderer: "dom", override: "dom" }
+      : { renderer: "webgl", override: undefined },
+  );
   // No caption over it: the tile's tab bar names it.
   await expect(page.locator(`[data-testid="terminal-grid-caption-${SHELL}"]`)).toHaveCount(0);
   await expect(page.locator(`[data-tile-body="${SHELL}"] [data-tile-tab="${SHELL}"]`)).toHaveCount(
