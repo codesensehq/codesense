@@ -358,11 +358,12 @@ export function showAgentCli(sessionId: string, how: "focus" | "keep") {
   else closeAgentInboxRail(sessionId);
 }
 
-/** Flip a tab between its chat and its CLI, with the keyboard following (the shortcut). */
-export function flipAgentView(sessionId: string) {
+/** Flip a tab between its chat and its CLI, with the keyboard following (the shortcut).
+ *  `ended`: the tab is an ended agent's, whose chat shows its history (`showAgentChat`). */
+export function flipAgentView(sessionId: string, opts?: { ended?: boolean }) {
   if (useAgentInboxRailStore.getState().bySession[sessionId]?.shown)
     showAgentCli(sessionId, "focus");
-  else showAgentChat(sessionId, "focus");
+  else showAgentChat(sessionId, "focus", opts);
 }
 
 // A CLI started by hand has no launch to start the watch, so it runs from the start. This store
