@@ -2,11 +2,13 @@
 name: Cancel closed pull request runs
 
 # CI runs only a couple of jobs at once, so the queued and running pull_request runs of a pull
-# request that merged or closed would starve every other one. This cancels them. It runs from the
-# base branch, reads only the event payload and checks out nothing, so no pull request code can
-# run here with the actions: write token. Only pull_request runs of this pull request are touched.
+# request that merged or closed would starve every other one. This cancels them. It checks out
+# nothing and uses no action, so no pull request code runs with the actions: write token, and it
+# touches only pull_request runs of this pull request. A closed event runs the workflow file from
+# the pull request's merge ref, so it covers only pull requests whose base already has this file.
+# A fork's pull request gets a read-only token, so the job skips those.
 on:
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 permissions: {}
@@ -18,12 +20,13 @@ concurrency:
 jobs:
   cancel-closed-pr-runs:
     name: Cancel the closed pull request's runs
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Cancel queued and in-progress pull_request runs
+      - name: Cancel unfinished pull_request runs
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -31,18 +34,23 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          THIS_RUN: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          # Same head repository (a fork's branch may share the name) and this pull request's head
-          # commit or number; pull_requests is empty for a fork's run, so the commit covers it.
+          # Never this run itself, which is a pull_request run on the same branch. Same head
+          # repository, and this pull request: by number when the run lists its pull requests (two
+          # pull requests from one branch share a head commit), by head commit only when it lists
+          # none.
           filter='.workflow_runs[]
             | select(.event == "pull_request"
+                and .id != (env.THIS_RUN | tonumber)
                 and .head_repository.full_name == env.HEAD_REPO
-                and (.head_sha == env.HEAD_SHA
-                  or any(.pull_requests[]?; .number == (env.PR_NUMBER | tonumber))))
+                and (if (.pull_requests // []) | length > 0
+                  then any(.pull_requests[]; .number == (env.PR_NUMBER | tonumber))
+                  else .head_sha == env.HEAD_SHA end))
             | .id'
           : > "$RUNNER_TEMP/runs.txt"
-          for status in queued in_progress; do
+          for status in queued in_progress pending waiting requested; do
             gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
               -f branch="$HEAD_REF" -f event=pull_request -f status="$status" -f per_page=100 \
               --jq "$filter" >> "$RUNNER_TEMP/runs.txt"
