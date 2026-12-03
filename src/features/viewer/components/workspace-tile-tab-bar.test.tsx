@@ -18,6 +18,13 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   sessionCwd: vi.fn().mockResolvedValue(null),
 }));
 
+// The switch itself (its agent CLI detection, its counts) is its own file's; here only where it is drawn.
+vi.mock("./session-chat-cli-switch", () => ({
+  SessionChatCliSwitch: ({ tabId, iconOnly }: { tabId: string; iconOnly?: boolean }) => (
+    <span data-testid={`switch-${tabId}`} data-icon-only={String(!!iconOnly)} />
+  ),
+}));
+
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { sessionsRunningProcesses, type RuntimeSessionReference } from "@/tauri/commands";
 import {
@@ -91,6 +98,15 @@ describe("WorkspaceTileTabBar", () => {
     await waitFor(() =>
       expect(screen.getByRole("tab", { name: "Gamma" })).toHaveAttribute("aria-selected", "true"),
     );
+  });
+
+  it("draws the shown terminal's Chat | CLI switch, icon only, among the tile's controls", async () => {
+    renderBar();
+    expect(screen.getByTestId("switch-sid-b")).toHaveAttribute("data-icon-only", "true");
+    expect(screen.queryByTestId("switch-sid-a")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
+    await waitFor(() => expect(screen.getByTestId("switch-sid-c")).toBeInTheDocument());
+    expect(screen.queryByTestId("switch-sid-b")).toBeNull();
   });
 
   it("opens a new terminal in the workspace with + New tab", async () => {

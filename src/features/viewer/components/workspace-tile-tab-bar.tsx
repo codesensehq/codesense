@@ -23,9 +23,16 @@ import { agentRowNames } from "@/features/viewer/lib/agent-row-presentation";
 import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
+import {
+  showAgentChat,
+  showAgentCli,
+  useAgentChatShown,
+} from "@/features/viewer/stores/agent-inbox-rail-store";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
+import { useCliInputNeeded } from "./agent-activity-row";
 import { TabFace } from "./agent-tab-label";
+import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 import { SessionStatusMark } from "./session-status-mark";
 import { useTabFace } from "./terminal-tab-bar";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -51,6 +58,29 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
       <TerminalSquare size={12} className="opacity-70" />
       {status}
     </span>
+  );
+}
+
+/** The shown terminal's Chat | CLI switch, icon only, as an agent tile's and the strip caption's:
+ *  the same view and the same ⌘I. Nothing renders while no agent CLI runs in it. */
+function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
+  const chatShown = useAgentChatShown(tab.sessionId);
+  const inputNeeded = useCliInputNeeded(tab.sessionId);
+  return (
+    <SessionChatCliSwitch
+      tabId={tab.id}
+      sessionId={tab.sessionId}
+      mode={chatShown ? "chat" : "cli"}
+      iconOnly
+      party
+      inputNeeded={inputNeeded}
+      // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
+      onChange={(next, how) => {
+        const focus = how === "pointer" ? "focus" : "keep";
+        if (next === "chat") showAgentChat(tab.sessionId, focus);
+        else showAgentCli(tab.sessionId, focus);
+      }}
+    />
   );
 }
 
@@ -105,6 +135,7 @@ export function WorkspaceTileTabBar({
     [tabs, names, activeKey, joined, view],
   );
   const isJoined = (key: string) => joined.includes(key);
+  const shownTerminal = shownJoined ? null : tabs.find((tab) => tab.id === activeKey);
   return (
     <TileTabBar
       tabs={tileTabs}
@@ -128,6 +159,7 @@ export function WorkspaceTileTabBar({
         if (tab && !tab.origin) dragTerminalIntoTile(teamKey, workspaceId, tab, e);
       }}
       dropGap={dropGap}
+      controls={shownTerminal ? <TerminalTabSwitch tab={shownTerminal} /> : undefined}
     />
   );
 }
