@@ -342,7 +342,7 @@ impl ContentAccess {
         self.layers()
             .into_iter()
             .filter_map(|(content, _)| content.file_path(logical))
-            .find_map(|path| self.row_for_path(&path).ok())
+            .find_map(|path| Result::ok(self.row_for_path(&path)))
             .ok_or_else(|| NOT_FOUND.into())
     }
     fn entries(
@@ -411,7 +411,7 @@ impl ContentAccess {
 
 /// `path` relative to the work tree, which a scoped status passes git; `None` outside it.
 fn scoped_pathspec<'a>(workdir: &Path, path: &'a Path) -> Option<&'a Path> {
-    path.strip_prefix(workdir).ok()
+    Result::ok(path.strip_prefix(workdir))
 }
 
 /// Git tints by absolute file path: the row state and, for a rename, the old file name.
@@ -513,7 +513,10 @@ impl RowTimes {
             ..RowTimesState::IDLE
         });
         let out = call();
-        let state = std::thread::LocalKey::replace(&ROW_TIMES, RowTimesState::IDLE);
+        let state = std::thread::LocalKey::<std::cell::Cell<RowTimesState>>::replace(
+            &ROW_TIMES,
+            RowTimesState::IDLE,
+        );
         let split = RowSplit {
             enumerate: state.shares[Share::Enumerate as usize],
             admit: state.shares[Share::Admit as usize],
@@ -628,7 +631,7 @@ pub(crate) const SUMMARY_FIELDS: [&str; 7] = [
 
 /// Tint each row whose file `tints` holds.
 pub(crate) fn apply_tints<'a>(tints: &Tints, rows: impl IntoIterator<Item = &'a mut Value>) {
-    if tints.is_empty() {
+    if std::collections::HashMap::is_empty(tints) {
         return;
     }
     for row in rows {
@@ -973,7 +976,7 @@ fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
             head,
         )
     };
-    let mut value = json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"kind":kind,"size":(!meta.is_dir()).then_some(meta.len()),"mtime":(!meta.is_dir()).then(||meta.modified().ok()).flatten().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_millis() as u64)});
+    let mut value = json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"kind":kind,"size":(!meta.is_dir()).then_some(meta.len()),"mtime":(!meta.is_dir()).then(||Result::ok(meta.modified())).flatten().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_millis() as u64)});
     if let Some(head) = head {
         value["storyId"] = json!(head.story_id);
         value["title"] = json!(head.title);
@@ -1887,7 +1890,7 @@ pub(crate) fn read_snapshot(path: &Path, max_bytes: Option<usize>) -> Result<Val
     let text = match std::str::from_utf8(&prefix) {
         Ok(text) => Some(text),
         Err(error) if error.error_len().is_none() => {
-            std::str::from_utf8(&prefix[..error.valid_up_to()]).ok()
+            Result::ok(std::str::from_utf8(&prefix[..error.valid_up_to()]))
         }
         Err(_) => None,
     }
