@@ -223,6 +223,9 @@ const OWN_TEAM_BOUNDARIES: &[(&str, usize)] = &[
     ("src-tauri/src/mcp/setup_tools.rs", 4),
     ("src-tauri/src/mcp/team_tools.rs", 3),
     ("src-tauri/src/panes/mod.rs", 3),
+    // The scale harness writes a team-shaped org's `teams.yml`, naming the listed team's parent;
+    // it reads nothing through that name, and lists through `team_view`.
+    ("src-tauri/src/perf_support/team_tree.rs", 1),
     ("src-tauri/src/records/binding.rs", 2),
     ("src-tauri/src/routines/agent_seams.rs", 3),
     ("src-tauri/src/routines/agents.rs", 1),
