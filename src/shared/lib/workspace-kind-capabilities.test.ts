@@ -14,7 +14,7 @@ import {
  */
 describe("workspace-kind-capabilities registry", () => {
   it("has a row for every kind in the union and no stale kinds", () => {
-    const kinds: WorkspaceKind[] = ["root", "story", "epic", "generic", "context"];
+    const kinds: WorkspaceKind[] = ["root", "story", "epic", "generic", "context", "named"];
     expect(Object.keys(WORKSPACE_KIND_CAPABILITIES).sort()).toEqual([...kinds].sort());
     for (const k of kinds) {
       expect(getKindCapabilities(k)).toBe(WORKSPACE_KIND_CAPABILITIES[k]);
@@ -76,6 +76,17 @@ describe("workspace-kind-capabilities registry", () => {
     expect(c.surfaceWatchOnLoad).toBe(false);
     // real user-chosen dir → skip the synthetic-clone gate.
     expect(c.skipsCloneGate).toBe(true);
+  });
+
+  it("named: closable, foreground-tiled, ungrouped, dropped on load (its slice reopens it), no story", () => {
+    const c = getKindCapabilities("named");
+    expect(c.closableByUser).toBe(true);
+    expect(c.foregroundTile).toBe(true);
+    expect(c.trayGroup).toBe("ungrouped");
+    expect(c.loadMigration).toBe("drop");
+    expect(c.statusBadge).toBe(false);
+    expect(c.storyInViewer).toBe(false);
+    expect(c.docPathSource).toBeNull();
   });
 
   it("all kinds are user-closable and foreground-tiled", () => {
