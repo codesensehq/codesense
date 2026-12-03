@@ -97,7 +97,6 @@ import {
   newShellInFocusedAgentTile,
   splitFocusedTileWithShell,
 } from "@/features/viewer/lib/tile-new-shell";
-import { newNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
@@ -1374,19 +1373,6 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void splitActingTileTab("down", getActiveWorkspaceContext().teamKey),
-  },
-  {
-    // A new "Untitled ‹n›" workspace at the team's folder, focused. Tiles on only; no key.
-    id: "viewer.new-named-workspace",
-    label: "New Workspace",
-    defaultKeystroke: "",
-    scope: "team",
-    palette: "Tiles",
-    available: () => useViewerStore.getState().terminalLayout.tiles === true,
-    run: () => {
-      const { teamKey } = getActiveWorkspaceContext();
-      if (teamKey) void newNamedWorkspace(teamKey);
-    },
   },
   {
     // Opens the tab's own menu under it, where Move to ▸ lists the places it can go.

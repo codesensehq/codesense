@@ -30,13 +30,18 @@ export interface PartyMember {
 }
 
 /** The live member whose room is the workspace's: the story lead when it holds one, else the
- *  first other live session on the story that does; null while none does. */
+ *  first other live session on the story that does; null while none does. A named workspace
+ *  (`ws:<slug>`) has no story: its member is the first live session in its room. */
 export function partyMember(
   storyId: string,
   rows: readonly SessionListRow[] | null,
 ): PartyMember | null {
   const holds = (r: SessionListRow | null | undefined): r is SessionListRow =>
     !!r && !!r.sessionId && !!r.chatWorkspaceId && !ENDED.has(r.state);
+  if (storyId.startsWith("ws:")) {
+    const inRoom = (rows ?? []).find((r) => r.chatWorkspaceId === storyId && holds(r));
+    return inRoom ? { handle: inRoom.handle, sessionId: inRoom.sessionId!, room: storyId } : null;
+  }
   const lead = storyLead(storyId, rows);
   const row = holds(lead) ? lead : (rows ?? []).find((r) => r.story === storyId && holds(r));
   return row ? { handle: row.handle, sessionId: row.sessionId!, room: row.chatWorkspaceId! } : null;

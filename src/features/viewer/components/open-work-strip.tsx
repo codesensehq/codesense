@@ -226,7 +226,14 @@ const StripChip = memo(function StripChip({
   const tree = useTeamSurfaceStore((s) => (unlisted ? (s.trees[teamKey] ?? null) : null));
   const facts = useStoryFacts(unlisted, tree);
   const done = isMergedStage(listed !== undefined ? listed : facts.stage);
-  const name = [label, unsaved && "unsaved", key, needs && "needs you", busy && "busy", done && "done"]
+  const name = [
+    label,
+    unsaved && "unsaved",
+    key,
+    needs && "needs you",
+    busy && "busy",
+    done && "done",
+  ]
     .filter(Boolean)
     .join(", ");
   // The selected chip's fill is too dark for muted text, so its hints keep the chip's colour.
@@ -261,7 +268,12 @@ const StripChip = memo(function StripChip({
           </span>
         )}
         {unsaved && (
-          <PenLine aria-hidden size={10} className="shrink-0 text-warning-ink" data-strip-unsaved="" />
+          <PenLine
+            aria-hidden
+            size={10}
+            className="shrink-0 text-warning-ink"
+            data-strip-unsaved=""
+          />
         )}
         <span className={unsaved ? "truncate italic" : "truncate"}>{label}</span>
         {needs && <StatusMark mark="question" size="sm" />}

@@ -51,7 +51,9 @@ function ask(row: NamedWorkspaceRow): Promise<CloseUnsavedChoice> {
 
 /** What Discard stops, as words: "stops Pip and 1 terminal", or that it stops nothing. */
 export function discardStopsText(agents: readonly NamedWorkspaceAgent[]): string {
-  const named = agents.filter((a) => a.agentKey !== TERMINAL_AGENT).map((a) => a.name ?? a.agentKey);
+  const named = agents
+    .filter((a) => a.agentKey !== TERMINAL_AGENT)
+    .map((a) => a.name ?? a.agentKey);
   const terminals = agents.length - named.length;
   const parts = [
     ...named,
