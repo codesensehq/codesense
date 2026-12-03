@@ -393,7 +393,9 @@ export type TileOpen = "opened" | "held" | "full" | "off";
  *  to open the key. A key not yet open starts clean (`forgetFileTileState`). With `empty`, a team
  *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile.
  *  With `focus` false, keyboard focus stays where it is (an open the user did not ask for).
- *  With no workspace open, an open the user asked for opens a new "Untitled ‹n›" for the key. */
+ *  With no workspace open, an open the user asked for opens a new "Untitled ‹n›" for the key;
+ *  one that would join the Foreman's workspace joins the other workspace used most recently
+ *  instead, else a new "Untitled ‹n›". */
 export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
@@ -414,13 +416,18 @@ export function tryOpenKeyInTiles(
   // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
   const item = itemKeyOfTileTab(teamKey, key);
   if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
+  let join = currentWorkspaceOf(scope, recent);
+  // A person's open that would join the Foreman's workspace goes to another one instead.
+  if (takeFocus && join && foremanCheck?.(join) && !tileTakes(scope, key, recent)) {
+    const away = awayFromForeman(teamKey, join);
+    if (away) ({ scope, join } = away);
+  }
   const { layout, workspaces } = scope;
   const leaves = leafWorkspaceIds(layout.tree);
-  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
   // The last tile that takes tabs: a workspace focused since is passed over.
   const lastFocused = recent.find((c) => leaves.includes(c) && !workspaces.has(c)) ?? null;
   const focus = { focused: focusedTile(scope), lastFocused };
-  const join = currentWorkspaceOf(scope, recent);
   const open = leaves.some((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   const asPreview = preview && !open;
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
@@ -448,6 +455,46 @@ let untitledOpener: UntitledOpener | null = null;
  *  workspaces boot); null removes it, so an open with no workspace open does what it did. */
 export function setUntitledOpener(opener: UntitledOpener | null): void {
   untitledOpener = opener;
+}
+
+/** Whether a named workspace is the Foreman's. */
+type ForemanWorkspaceCheck = (id: string) => boolean;
+
+let foremanCheck: ForemanWorkspaceCheck | null = null;
+
+/** Installs what tells the Foreman's workspace (`named-workspaces-app.ts`, once the named
+ *  workspaces boot); null removes it, so an open joins the Foreman's workspace as any other. */
+export function setForemanWorkspaceCheck(check: ForemanWorkspaceCheck | null): void {
+  foremanCheck = check;
+}
+
+/** Whether `key` is open in `scope`'s tiles, or a tile with tabs of its own takes it. */
+function tileTakes(scope: TileScope, key: string, recent: readonly string[]): boolean {
+  const leaves = leafWorkspaceIds(scope.layout.tree);
+  const lastFocused = recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
+  const focus = { focused: focusedTile(scope), lastFocused };
+  return placeKey(scope.layout, key, focus, scope.workspaces) !== null;
+}
+
+/** For a person's open that would join the Foreman's workspace `foreman`: shows the other open
+ *  workspace used most recently (not the Foreman's), else opens a new "Untitled ‹n›", and returns
+ *  it to join with the scope it shows in. Null when neither came on screen. */
+function awayFromForeman(
+  teamKey: string,
+  foreman: string,
+): { scope: TileScope; join: string } | null {
+  const s = useViewerStore.getState();
+  const open = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
+  const other = (s.mruWorkspaceStack[teamKey] ?? []).find(
+    (id) => id !== foreman && open.has(id) && !foremanCheck?.(id),
+  );
+  if (other) s.activateTrayWorkspace(teamKey, other);
+  else if (untitledOpener) untitledOpener(teamKey);
+  else return null;
+  const join = other ?? useViewerStore.getState().activeWorkspace[teamKey];
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  if (!join || join === foreman || !scope) return null;
+  return leafWorkspaceIds(scope.layout.tree).includes(join) ? { scope, join } : null;
 }
 
 /** How many workspaces `teamKey` has open. */

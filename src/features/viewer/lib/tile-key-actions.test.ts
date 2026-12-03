@@ -109,6 +109,7 @@ import {
   reopenLastClosed,
   resetTileKeysForTests,
   resizeTileSplit,
+  setForemanWorkspaceCheck,
   setUntitledOpener,
   shiftFocusedTab,
   stepFocusedTab,
@@ -306,6 +307,77 @@ describe("with the flag off, or no tile on screen", () => {
     } finally {
       setUntitledOpener(null);
     }
+  });
+
+  describe("an open that would join the Foreman's workspace", () => {
+    const UNTITLED = "ws:untitled-1";
+    const opener = vi.fn((teamKey: string) =>
+      s().openWorkspace({
+        teamKey,
+        workspaceId: UNTITLED,
+        kind: "named",
+        cwd: "/acme",
+        focus: true,
+        spawn: false,
+      }),
+    );
+    /** The Foreman's workspace `w1` alone on screen and current; `w2` is open, out of sight. */
+    function foremanCurrent(mru: string[]) {
+      seed(leaf("w1"), "w1");
+      useViewerStore.setState({
+        workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+        mruWorkspaceStack: { [TEAM]: mru },
+      });
+      useTileCellTabs.setState({ byTeam: {} });
+      opener.mockClear();
+      setUntitledOpener(opener);
+      setForemanWorkspaceCheck((id) => id === "w1");
+    }
+    afterEach(() => {
+      setUntitledOpener(null);
+      setForemanWorkspaceCheck(null);
+    });
+
+    it("joins the other workspace used most recently instead", () => {
+      foremanCurrent(["w1", "w2"]);
+      expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+      expect(s().activeWorkspace[TEAM]).toBe("w2");
+      expect(tabsOf(cells(), "w2")).toEqual({ keys: ["w2", SPEC], active: SPEC });
+      expect(cells().has("w1")).toBe(false);
+      expect(opener).not.toHaveBeenCalled();
+    });
+
+    it("joins a new Untitled when no other workspace was used", () => {
+      foremanCurrent(["w1"]);
+      expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+      expect(opener).toHaveBeenCalledWith(TEAM);
+      expect(tabsOf(cells(), UNTITLED)).toEqual({ keys: [UNTITLED, SPEC], active: SPEC });
+      expect(cells().has("w1")).toBe(false);
+    });
+
+    it("passes over another of the Foreman's", () => {
+      foremanCurrent(["w1", "w2"]);
+      setForemanWorkspaceCheck((id) => id === "w1" || id === "w2");
+      expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+      expect(tabsOf(cells(), UNTITLED).keys).toEqual([UNTITLED, SPEC]);
+    });
+
+    it("an agent's open still joins it", () => {
+      foremanCurrent(["w1", "w2"]);
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false })).toBe("opened");
+      expect(tabsOf(cells(), "w1").keys).toEqual(["w1", SPEC]);
+      expect(opener).not.toHaveBeenCalled();
+    });
+
+    it("a tile with tabs of its own still takes it", () => {
+      foremanCurrent(["w1", "w2"]);
+      seed(TREE, BOARD);
+      useViewerStore.setState({ mruWorkspaceStack: { [TEAM]: ["w1", "w2"] } });
+      expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+      expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES, SPEC]);
+      expect(s().activeWorkspace[TEAM]).toBe("w1");
+      expect(opener).not.toHaveBeenCalled();
+    });
   });
 
   it("a workspace's own tabs are not tile tabs", () => {
