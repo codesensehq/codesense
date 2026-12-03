@@ -40,6 +40,9 @@ impl ContentAccess {
         Self { own, view, caller }
     }
     pub fn admits_path(&self, path: &Path) -> Result<PathBuf, String> {
+        timed(Share::Admit, || self.admits_path_untimed(path))
+    }
+    fn admits_path_untimed(&self, path: &Path) -> Result<PathBuf, String> {
         if !self.caller.visible(path) {
             return Err(NOT_FOUND.into());
         }
@@ -347,16 +350,24 @@ impl ContentAccess {
         relative: &Path,
     ) -> Result<std::collections::BTreeMap<String, Value>, String> {
         use crate::agents::content_reader::NodeKind;
+        #[cfg(any(test, feature = "bench-support"))]
+        let _listing = RowTimes::enter();
         let logical = relative.to_str().ok_or(NOT_FOUND)?;
         if self.view.is_none() {
             use codesense_fs_core::{FsService, RootSetFs};
-            let path = self.path(Some(logical))?;
-            return Ok(RootSetFs::new(vec![self.own.clone()])
-                .list(&path)?
-                .into_iter()
-                .filter_map(|entry| self.row_for_path(Path::new(&entry.path)).ok())
-                .map(|row| (row["name"].as_str().unwrap().to_owned(), row))
-                .collect());
+            let listed = timed(Share::Enumerate, || {
+                let path = self.path(Some(logical))?;
+                RootSetFs::new(vec![self.own.clone()]).list(&path)
+            })?;
+            let mut rows = std::collections::BTreeMap::new();
+            for entry in listed {
+                timed(Share::Build, || {
+                    if let Ok(row) = self.row_for_path(Path::new(&entry.path)) {
+                        rows.insert(row["name"].as_str().unwrap().to_owned(), row);
+                    }
+                });
+            }
+            return Ok(rows);
         }
         let mut rows = std::collections::BTreeMap::new();
         for (content, team) in self.layers() {
@@ -414,6 +425,179 @@ thread_local! {
     /// The md/html heads [`row`] has read on this thread, so a test or the scale harness can
     /// count a listing's reads.
     pub(crate) static ROW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The listing [`RowTimes::profile`] is timing, if any.
+    static ROW_TIMES: std::cell::Cell<RowTimesState> = const { std::cell::Cell::new(RowTimesState::IDLE) };
+}
+
+/// The phases a no-view listing's time splits into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Share {
+    /// The folder's admit, its readdir, its entries' stat and their sort.
+    Enumerate,
+    /// Each row's admit.
+    Admit,
+    /// Each row's stat.
+    Stat,
+    /// The rest of each row: its head and its JSON.
+    Build,
+}
+
+/// `call`, timed into `share` while [`RowTimes::profile`] times a listing. Outside test and
+/// bench builds it only runs `call`.
+#[cfg(not(any(test, feature = "bench-support")))]
+#[inline]
+fn timed<T>(_share: Share, call: impl FnOnce() -> T) -> T {
+    call()
+}
+
+#[cfg(any(test, feature = "bench-support"))]
+fn timed<T>(share: Share, call: impl FnOnce() -> T) -> T {
+    RowTimes::timed(share, call)
+}
+
+/// One listing's time by [`Share`], and the whole listing's.
+#[cfg(any(test, feature = "bench-support"))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowSplit {
+    pub(crate) enumerate: std::time::Duration,
+    pub(crate) admit: std::time::Duration,
+    pub(crate) stat: std::time::Duration,
+    pub(crate) build: std::time::Duration,
+    pub(crate) total: std::time::Duration,
+}
+
+#[cfg(any(test, feature = "bench-support"))]
+#[derive(Debug, Clone, Copy)]
+struct RowTimesState {
+    /// The next outermost listing records.
+    armed: bool,
+    /// Listings running on this thread, nested ones included.
+    depth: u32,
+    /// The outermost listing is recording.
+    recording: bool,
+    /// The share being timed.
+    open: Option<Share>,
+    /// By [`Share`] as `usize`. A row's admit and stat are inside its build span.
+    shares: [std::time::Duration; 4],
+    /// Admit and stat time inside build spans, which build doesn't count.
+    nested: std::time::Duration,
+    total: std::time::Duration,
+}
+
+#[cfg(any(test, feature = "bench-support"))]
+impl RowTimesState {
+    const IDLE: Self = Self {
+        armed: false,
+        depth: 0,
+        recording: false,
+        open: None,
+        shares: [std::time::Duration::ZERO; 4],
+        nested: std::time::Duration::ZERO,
+        total: std::time::Duration::ZERO,
+    };
+}
+
+/// Times a listing's phases for the scale harness. Off unless [`RowTimes::profile`] runs, so a
+/// timed listing makes no clock reads.
+#[cfg(any(test, feature = "bench-support"))]
+pub(crate) struct RowTimes;
+
+#[cfg(any(test, feature = "bench-support"))]
+impl RowTimes {
+    /// Run `call`, splitting the first listing it starts into [`Share`]s. Only that outermost
+    /// listing records: not one nested in it, nor the child folders' listings
+    /// [`ContentAccess::untinted_rows`] runs after it for their summaries.
+    pub(crate) fn profile<T>(call: impl FnOnce() -> T) -> (T, RowSplit) {
+        ROW_TIMES.set(RowTimesState {
+            armed: true,
+            ..RowTimesState::IDLE
+        });
+        let out = call();
+        let state = ROW_TIMES.replace(RowTimesState::IDLE);
+        let split = RowSplit {
+            enumerate: state.shares[Share::Enumerate as usize],
+            admit: state.shares[Share::Admit as usize],
+            stat: state.shares[Share::Stat as usize],
+            build: std::time::Duration::saturating_sub(
+                state.shares[Share::Build as usize],
+                state.nested,
+            ),
+            total: state.total,
+        };
+        (out, split)
+    }
+    /// Nothing is armed, recording or recorded.
+    #[cfg(test)]
+    pub(crate) fn is_idle() -> bool {
+        let state = ROW_TIMES.get();
+        !state.armed
+            && state.depth == 0
+            && !state.recording
+            && state.open.is_none()
+            && state.shares == [std::time::Duration::ZERO; 4]
+            && state.nested == std::time::Duration::ZERO
+            && state.total == std::time::Duration::ZERO
+    }
+    /// A listing starts; it records when it is the outermost one and a profile is armed.
+    fn enter() -> RowTimesListing {
+        let mut state = ROW_TIMES.get();
+        state.depth += 1;
+        let start = if state.armed && state.depth == 1 {
+            state.armed = false;
+            state.recording = true;
+            Some(std::time::Instant::now())
+        } else {
+            None
+        };
+        ROW_TIMES.set(state);
+        RowTimesListing { start }
+    }
+    /// `call`, timed into `share` when the outermost listing records and no other share is open,
+    /// or into admit or stat inside a build span.
+    fn timed<T>(share: Share, call: impl FnOnce() -> T) -> T {
+        let mut state = ROW_TIMES.get();
+        if !state.recording || state.depth != 1 {
+            return call();
+        }
+        let outer = state.open;
+        let nests = match outer {
+            None => false,
+            Some(Share::Build) if matches!(share, Share::Admit | Share::Stat) => true,
+            Some(_) => return call(),
+        };
+        state.open = Some(share);
+        ROW_TIMES.set(state);
+        let start = std::time::Instant::now();
+        let out = call();
+        let spent = std::time::Instant::elapsed(&start);
+        let mut state = ROW_TIMES.get();
+        state.open = outer;
+        state.shares[share as usize] += spent;
+        if nests {
+            state.nested += spent;
+        }
+        ROW_TIMES.set(state);
+        out
+    }
+}
+
+/// A running listing; its drop ends it.
+#[cfg(any(test, feature = "bench-support"))]
+struct RowTimesListing {
+    start: Option<std::time::Instant>,
+}
+
+#[cfg(any(test, feature = "bench-support"))]
+impl Drop for RowTimesListing {
+    fn drop(&mut self) {
+        let mut state = ROW_TIMES.get();
+        state.depth -= 1;
+        if let Some(start) = self.start {
+            state.total += std::time::Instant::elapsed(&start);
+            state.recording = false;
+        }
+        ROW_TIMES.set(state);
+    }
 }
 
 /// The status a tint reads. Staged renames keep their old name; pairing unstaged moves is
@@ -774,7 +958,7 @@ pub(crate) fn row(path: &Path) -> Result<Value, String> {
 
 /// [`row`] on `cache`.
 fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
-    let meta = std::fs::metadata(path).map_err(|_| NOT_FOUND)?;
+    let meta = timed(Share::Stat, || std::fs::metadata(path)).map_err(|_| NOT_FOUND)?;
     let (kind, head) = if meta.is_dir() {
         ("dir", None)
     } else {

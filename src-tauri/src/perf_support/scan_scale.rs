@@ -230,8 +230,38 @@ pub struct FolderReport {
     pub list_p50_ms: f64,
     pub list_p95_ms: f64,
     pub warm_files_read: usize,
+    /// One more warm listing, outside the timed runs, split by phase.
+    pub split: ListSplit,
     pub whole: TintCall,
     pub scoped: TintCall,
+}
+
+/// One warm listing of a folder by phase. Its clock reads add time, so it is not one of the
+/// timed runs. The four shares sum to about `total_ms`, the folder's own entries: the child
+/// folders' listings for their summaries are in neither.
+#[derive(Debug, Serialize)]
+pub struct ListSplit {
+    /// The folder's admit, its readdir, its entries' stat and their sort.
+    pub enumerate_ms: f64,
+    /// Each row's admit.
+    pub admit_ms: f64,
+    /// Each row's stat.
+    pub stat_ms: f64,
+    /// The rest of each row: its head and its JSON.
+    pub build_ms: f64,
+    pub total_ms: f64,
+}
+
+impl ListSplit {
+    fn of(split: file_surface::RowSplit) -> Self {
+        Self {
+            enumerate_ms: ms(split.enumerate),
+            admit_ms: ms(split.admit),
+            stat_ms: ms(split.stat),
+            build_ms: ms(split.build),
+            total_ms: ms(split.total),
+        }
+    }
 }
 
 /// One `git_tints` call shape.
@@ -583,6 +613,8 @@ fn measure_html(
         let files_read = file_surface::ROW_READS.take();
         let (rows, list) = time_runs(runs, listed)?;
         let warm_files_read = file_surface::ROW_READS.take();
+        let (profiled, split) = file_surface::RowTimes::profile(listed);
+        profiled?;
         let (whole_tints, whole) = time_runs(runs, || Ok(ContentAccess::git_tints(&access, None)))?;
         let (scoped_tints, scoped) = time_runs(runs, || {
             Ok(ContentAccess::git_tints(&access, Some(&absolute)))
@@ -606,6 +638,7 @@ fn measure_html(
             list_p50_ms: percentile(&list, 50),
             list_p95_ms: percentile(&list, 95),
             warm_files_read,
+            split: ListSplit::of(split),
             whole: tint_call(None, whole_tints.len(), &whole),
             scoped: tint_call(pathspec, scoped_tints.len(), &scoped),
         });
@@ -998,6 +1031,17 @@ impl Report {
                     folder.scoped.pathspec.as_deref().unwrap_or("(none)"),
                     folder.scoped.paths,
                     folder.scoped.p50_ms,
+                ));
+                let split = &folder.split;
+                out.push_str(&format!(
+                    "  {:<24} split: enumerate {:.1}, admit {:.1}, stat {:.1}, build {:.1} of \
+                     {:.1} ms\n",
+                    "",
+                    split.enumerate_ms,
+                    split.admit_ms,
+                    split.stat_ms,
+                    split.build_ms,
+                    split.total_ms,
                 ));
             }
         }
