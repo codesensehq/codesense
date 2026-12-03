@@ -279,6 +279,7 @@ describe("dispatchSelection", () => {
       openForeman: () => calls.push("openForeman"),
       addMachine: () => calls.push("addMachine"),
       focusWindow: (label) => calls.push(`focusWindow:${label}`),
+      openInNewWindow: (railKey) => calls.push(`openInNewWindow:${railKey ?? "home"}`),
     };
   }
 
@@ -359,6 +360,39 @@ describe("dispatchSelection", () => {
       buildStaticItems({ ...base, canNewWorkspace: on }).map((item) => item.id);
     expect(ids(true)).toContain("new-named-workspace");
     expect(ids(false)).not.toContain("new-named-workspace");
+  });
+
+  it("lists one Open in New Window row per entry, with no chord, each routed to its file", () => {
+    const items = buildStaticItems({
+      teams: [],
+      accounts: [],
+      recentEpics: [],
+      canAttach: false,
+      canAddMachine: false,
+      routineRunsWaiting: 0,
+      openInNewWindow: [
+        { railKey: " group:g1", name: "Morning triage" },
+        { railKey: null, name: "Home" },
+      ],
+    }).filter((item) => item.id.startsWith("open-in-new-window"));
+    expect(items.map((item) => item.label)).toEqual([
+      "Open Morning triage in New Window",
+      "Open Home in New Window",
+    ]);
+    expect(items.every((item) => item.chord === undefined)).toBe(true);
+    const h = handlers();
+    for (const item of items) expect(dispatchSelection(item.id, h, null)).toBe(true);
+    expect(h.calls).toEqual(["openInNewWindow: group:g1", "openInNewWindow:home"]);
+    expect(
+      buildStaticItems({
+        teams: [],
+        accounts: [],
+        recentEpics: [],
+        canAttach: false,
+        canAddMachine: false,
+        routineRunsWaiting: 0,
+      }).some((item) => item.id.startsWith("open-in-new-window")),
+    ).toBe(false);
   });
 
   it("routes the Foreman entry to its opener", () => {

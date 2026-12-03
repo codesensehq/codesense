@@ -33,7 +33,8 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
 use super::item_key::{
-    agent_handle, tile_session, ItemKey, TerminalTabRow, TAB_ITEM_KIND, TILE_ITEM_KIND,
+    agent_handle, tile_session, ItemKey, TerminalTabRow, LAYOUT_ITEM_KIND, TAB_ITEM_KIND,
+    TILE_ITEM_KIND,
 };
 use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
@@ -91,6 +92,8 @@ pub mod reason {
     pub const VISIBLE: &str = "visible";
     /// A claim of a key that is not a tile's: a claim moves tile bodies only.
     pub const NOT_TILE: &str = "not_tile";
+    /// A `layout` key: only an open in a new window (`open::window_open`) moves one.
+    pub const NOT_MOVABLE: &str = "not_movable";
 }
 
 /// Who asked for a move, sent on `window:hand-off`.
@@ -127,6 +130,7 @@ pub type KindCheck = fn(&Locked<'_>, &ItemKey, &KindAsk<'_>) -> Option<KindRefus
 const KIND_CHECKS: &[(&str, KindCheck)] = &[
     ("tab", rehydrate_check),
     (TILE_ITEM_KIND, can_move_body_rust),
+    (LAYOUT_ITEM_KIND, layout_check),
 ];
 
 /// The one id scheme that needs `main` to render: a `virtual://` tab.
@@ -181,6 +185,15 @@ fn can_move_body_rust(_: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Optio
     (ask.to != MAIN_LABEL && terminal_refusal::satellite_refused()).then(|| KindRefusal {
         reason: terminal_refusal::reason::SATELLITE,
         text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
+    })
+}
+
+/// A workspace or group file is never an item a move carries: `window_move_item` and every
+/// other move refuse it. Its one way into the move book is `open::window_open`.
+fn layout_check(_: &Locked<'_>, _: &ItemKey, _: &KindAsk<'_>) -> Option<KindRefusal> {
+    Some(KindRefusal {
+        reason: reason::NOT_MOVABLE,
+        text: None,
     })
 }
 
@@ -269,7 +282,7 @@ impl MoveBook {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn open(
+    pub(super) fn open(
         &mut self,
         key: &ItemKey,
         source: &str,
@@ -294,7 +307,7 @@ impl MoveBook {
         m
     }
 
-    fn move_by_id(&self, id: &str) -> Option<&Move> {
+    pub(super) fn move_by_id(&self, id: &str) -> Option<&Move> {
         self.moves.get(id)
     }
 
@@ -305,14 +318,14 @@ impl MoveBook {
     }
 
     /// Tells the caller waiting on move `id`, if any, how it ended.
-    fn wait(&mut self, id: &str) -> tokio::sync::oneshot::Receiver<MoveEnd> {
+    pub(super) fn wait(&mut self, id: &str) -> tokio::sync::oneshot::Receiver<MoveEnd> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.ends.insert(id.to_owned(), tx);
         rx
     }
 
     /// Ends move `id` as `end`, telling whoever waits on it.
-    fn close(&mut self, id: &str, end: MoveEnd) -> Option<Move> {
+    pub(super) fn close(&mut self, id: &str, end: MoveEnd) -> Option<Move> {
         if let Some(tx) = self.ends.remove(id) {
             let _ = tx.send(end);
         }
@@ -368,6 +381,11 @@ pub trait MoveHost: WindowHost {
     }
     /// Builds `label`'s window at `placed` (`placement::create_satellite_window`).
     fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String>;
+    /// [`MoveHost::create_window`] with its native title set at creation.
+    fn create_titled_window(&self, label: &str, placed: &Placed, title: &str) -> Result<(), String> {
+        let _ = title;
+        MoveHost::create_window(self, label, placed)
+    }
     fn destroy_window(&self, label: &str);
     fn schedule(&self, ms: u64, timer: MoveTimer);
 }
@@ -393,6 +411,10 @@ impl<R: Runtime> MoveHost for tauri::AppHandle<R> {
 
     fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
         placement::create_satellite_window(self, label, placed)
+    }
+
+    fn create_titled_window(&self, label: &str, placed: &Placed, title: &str) -> Result<(), String> {
+        placement::create_titled_satellite_window(self, label, placed, Some(title))
     }
 
     fn destroy_window(&self, label: &str) {
@@ -599,6 +621,7 @@ pub(super) fn start_move_into(
         let incoming = Incoming {
             key: key.clone(),
             from_number: Locked::number_of(&locked, &source).unwrap_or(1),
+            name: None,
         };
         if let Err(e) = Locked::add_pending_target(&mut locked, host, &label, incoming) {
             log::warn!(target: "windows", "move target {label} not added: {e}");
@@ -793,6 +816,9 @@ fn commit_locked(
         log::warn!(target: "windows", "move {} has no target {}", m.id, m.target);
         return Err(reason::GONE);
     }
+    if m.key.kind == LAYOUT_ITEM_KIND {
+        return commit_layout_locked(locked, host, m);
+    }
     let write = persist::move_write(locked, &m.key, &m.target).map_err(|e| {
         log::warn!(target: "windows", "move {} not saved: {e}", m.id);
         reason::PERSIST_FAILED
@@ -821,6 +847,27 @@ fn commit_locked(
         if let Err(e) = Locked::clear_target_pending(locked, host, &m.target) {
             log::warn!(target: "windows", "move target {} not cleared: {e}", m.target);
         }
+    }
+    Ok(())
+}
+
+/// A `layout` key's commit: the caller lets the file go and the new window shows it, in one
+/// registry transaction (`Locked::commit_layout`). No item changes owner, so the owner map never
+/// holds a `layout` key and nothing is transferred.
+fn commit_layout_locked(
+    locked: &mut Locked<'_>,
+    host: &impl MoveHost,
+    m: &Move,
+) -> Result<(), &'static str> {
+    let layout = super::open::layout_ref(&m.key.team, &m.key.id);
+    if let Err(e) = Locked::commit_layout(locked, host, &m.source, &m.target, &m.key.team, &layout)
+    {
+        log::warn!(target: "windows", "open {} not committed: {e}", m.id);
+        return Err(reason::GONE);
+    }
+    MoveBook::close(Locked::book(locked), &m.id, MoveEnd::Committed);
+    if let Err(e) = Locked::clear_target_pending(locked, host, &m.target) {
+        log::warn!(target: "windows", "open target {} not cleared: {e}", m.target);
     }
     Ok(())
 }
@@ -1369,6 +1416,8 @@ pub(super) mod bench {
         pub on: BTreeMap<String, MonitorKey>,
         /// Each window built, with the `Placed` it was built at.
         pub placed: RefCell<Vec<(String, Placed)>>,
+        /// Each window built with a title, and the title.
+        pub titles: RefCell<Vec<(String, String)>>,
     }
 
     impl<'a> Rec<'a> {
@@ -1381,6 +1430,7 @@ pub(super) mod bench {
                 monitors: Vec::new(),
                 on: BTreeMap::new(),
                 placed: RefCell::default(),
+                titles: RefCell::default(),
             }
         }
 
@@ -1463,6 +1513,19 @@ pub(super) mod bench {
             self.placed
                 .borrow_mut()
                 .push((label.to_owned(), placed.clone()));
+            Ok(())
+        }
+
+        fn create_titled_window(
+            &self,
+            label: &str,
+            placed: &Placed,
+            title: &str,
+        ) -> Result<(), String> {
+            MoveHost::create_window(self, label, placed)?;
+            self.titles
+                .borrow_mut()
+                .push((label.to_owned(), title.to_owned()));
             Ok(())
         }
 
@@ -1709,7 +1772,8 @@ mod call {
             s.incoming,
             Some(Incoming {
                 key,
-                from_number: 1
+                from_number: 1,
+                name: None,
             })
         );
         let created: Vec<_> = rec
@@ -3057,6 +3121,99 @@ mod bring {
             while_waiting(&reg, || {})
         );
         assert_eq!(out[0].reason.as_deref(), Some(reason::NO_ACK));
+    }
+}
+
+/// A workspace or group file's `layout` key: no move carries it, and an open in a new window
+/// runs through the book like any move into a new window.
+#[cfg(test)]
+mod layout {
+    use super::bench::*;
+    use super::*;
+    use crate::windows::open::{self, OpenAsk};
+
+    fn ask(caller: &str) -> OpenAsk<'_> {
+        OpenAsk {
+            caller,
+            repo: "acme",
+            id: "fg-morning",
+            name: "Morning triage",
+            tiles_on: true,
+        }
+    }
+
+    fn key() -> ItemKey {
+        open::layout_key("acme", "fg-morning")
+    }
+
+    #[test]
+    fn a_move_of_a_layout_key_is_refused_not_movable() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[]);
+        for to in [NEW_WINDOW, "sat-1"] {
+            let why = reason_of(move_item(&rec, &reg, MAIN_LABEL, &key(), to, true));
+            assert_eq!(why, reason::NOT_MOVABLE, "{to}");
+        }
+        assert!(rec.events(HAND_OFF_EVENT).is_empty());
+    }
+
+    #[test]
+    fn ready_hands_off_to_the_caller_and_ok_commits_with_no_owner() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let begun = open::begin(&rec, &reg, &ask(MAIN_LABEL)).unwrap();
+        window_ready(&rec, &reg, &begun.label).unwrap();
+        let offs = rec.events(HAND_OFF_EVENT);
+        assert_eq!(offs.len(), 1);
+        assert_eq!(offs[0].0, MAIN_LABEL);
+        assert_eq!(offs[0].1["key"], serde_json::json!(key()));
+        assert_eq!(offs[0].1["origin"], "push");
+        let id = offs[0].1["moveId"].as_str().unwrap().to_owned();
+        let out = hand_off_ack(&rec, &reg, MAIN_LABEL, &ack(&id, true, None));
+        assert_eq!(out, AckOutcome::Committed);
+        assert_eq!(reg.owner(&key()), MAIN_LABEL);
+        assert!(slice(&reg, MAIN_LABEL).owners.is_empty());
+        let s = slice(&reg, &begun.label);
+        assert!(s.items.is_empty());
+        assert!(!s.pending);
+        assert_eq!(s.incoming, None);
+        assert!(MoveBook::find_key(Locked::book_ref(&reg.locked()), &key()).is_none());
+    }
+
+    #[test]
+    fn a_dirty_ack_aborts_and_drops_the_new_window() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let begun = open::begin(&rec, &reg, &ask(MAIN_LABEL)).unwrap();
+        window_ready(&rec, &reg, &begun.label).unwrap();
+        let id = rec.events(HAND_OFF_EVENT)[0].1["moveId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let out = hand_off_ack(&rec, &reg, MAIN_LABEL, &ack(&id, false, None));
+        assert_eq!(out, AckOutcome::Aborted);
+        assert!(reg.get_slice(MAIN_LABEL, &begun.label).is_err());
+        let aborted = rec.events(MOVE_ABORTED_EVENT);
+        assert_eq!(aborted.len(), 1);
+        assert_eq!(aborted[0].1["reason"], reason::DIRTY);
+    }
+
+    #[test]
+    fn the_pending_timer_ends_the_open_as_timeout() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let begun = open::begin(&rec, &reg, &ask(MAIN_LABEL)).unwrap();
+        let timers = rec.timers();
+        let [MoveTimer::Pending(id)] = timers.as_slice() else {
+            panic!("{timers:?}");
+        };
+        on_timer(&rec, &reg, &MoveTimer::Pending(id.clone()));
+        let aborted = rec.events(MOVE_ABORTED_EVENT);
+        assert_eq!(aborted.len(), 1);
+        assert_eq!(aborted[0].0, MAIN_LABEL);
+        assert_eq!(aborted[0].1["reason"], reason::TIMEOUT);
+        assert!(reg.get_slice(MAIN_LABEL, &begun.label).is_err());
     }
 }
 

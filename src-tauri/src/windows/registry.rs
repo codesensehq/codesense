@@ -60,6 +60,9 @@ pub struct Incoming {
     pub key: ItemKey,
     /// The number of the window the item is moving from.
     pub from_number: u32,
+    /// What the window will show, when the key's id is no name (a workspace or group file).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// One window's entry. `items` is private: only this file's methods change it.
@@ -833,6 +836,56 @@ impl Locked<'_> {
             e.layout_ref.as_deref() == Some(layout)
         })
         .map(|e| e.label.clone())
+    }
+
+    /// Whether `label` is a shell window: a satellite that renders a workspace or group.
+    pub fn is_shell(&self, label: &str) -> bool {
+        self.state.entries.get(label).is_some_and(|e| e.shell)
+    }
+
+    /// The commit of an open in a new window, in one transaction: `caller` lets `layout` go if
+    /// it shows it, and `target` shows `layout` on `repo` as a shell window. Its state stays
+    /// empty, so the satellite's defaults apply. No instant shows `layout` in two windows or in
+    /// none. Each satellite's change is written to `windows.json` at once; a failed write keeps
+    /// it in memory for the next writer.
+    pub fn commit_layout(
+        &mut self,
+        host: &impl WindowHost,
+        caller: &str,
+        target: &str,
+        repo: &str,
+        layout: &str,
+    ) -> Result<(), String> {
+        let state = &mut self.state;
+        state.entry(target)?;
+        let mut repos = vec![Some(repo.to_owned())];
+        let left = match state.entries.get_mut(caller) {
+            Some(e) if e.layout_ref.as_deref() == Some(layout) => {
+                e.layout_ref = None;
+                repos.push(e.repo.clone());
+                Some(e.kind == WindowKind::Satellite)
+            }
+            _ => None,
+        };
+        let entry = state.entries.get_mut(target).expect("checked above");
+        repos.push(std::mem::replace(&mut entry.repo, Some(repo.to_owned())));
+        entry.layout_ref = Some(layout.to_owned());
+        entry.shell = true;
+        if left.is_some() {
+            state.bump_slice(host, caller);
+        }
+        state.bump_slice(host, target);
+        state.bump_shown_in(host, target, &repos);
+        let mut written = vec![target];
+        if left == Some(true) {
+            written.push(caller);
+        }
+        for label in written {
+            if let Err(e) = super::persist::layout_write(self, label) {
+                log::warn!(target: "windows", "{label}'s Layout not saved: {e}");
+            }
+        }
+        Ok(())
     }
 
     pub fn add_pending_target(

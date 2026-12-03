@@ -9,6 +9,7 @@ import { currentWebviewWindow, currentWindowLabel } from "@/shared/lib/current-w
 import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { createHandOff, createReleasedItems, type ReleasedItems } from "./hand-off";
+import { layoutHandOff } from "./hand-off-layout";
 import { tileHandOffSide } from "./hand-off-tile";
 import { applyOwnerMap } from "./owner-map";
 import { applyWindowClaimed } from "./window-claimed";
@@ -48,7 +49,12 @@ export function startSatelliteRegistry(label = currentWindowLabel()): SatelliteR
       return () => listeners.delete(onChange);
     },
   };
-  const handOff = createHandOff(released.side, windowHandOffAck, tileHandOffSide());
+  const handOff = createHandOff(
+    released.side,
+    windowHandOffAck,
+    tileHandOffSide(),
+    layoutHandOff(),
+  );
   void (async () => {
     await currentWebviewWindow().listen<HandOffRequest>(HAND_OFF_EVENT, (event) => {
       void handOff.onHandOff(event.payload);

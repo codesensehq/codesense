@@ -202,6 +202,12 @@ export function leaveGroupFor(teamKey: string, workspaceId: string): void {
   leaveGroup(teamKey);
 }
 
+/** Goes back to the view the first switch left when group `groupId` shows: it opened in a
+ *  window of its own. */
+export function leaveShownGroup(teamKey: string, groupId: string): void {
+  if (shownGroupId(teamKey) === groupId) leaveGroup(teamKey);
+}
+
 /** Goes back to the view the first switch left, keeping the group's focused tile for later. */
 function leaveGroup(teamKey: string): void {
   keepFocus(teamKey);

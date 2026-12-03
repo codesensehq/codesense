@@ -115,6 +115,7 @@ describe("window rows", () => {
       openForeman: record("openForeman"),
       addMachine: record("addMachine"),
       focusWindow: record("focusWindow"),
+      openInNewWindow: record("openInNewWindow"),
     } satisfies CommandPaletteHandlers;
     expect(dispatchSelection("window:pane-1", handlers, null)).toBe(true);
     expect(calls).toEqual(["focusWindow:pane-1"]);

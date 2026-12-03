@@ -11,6 +11,8 @@ type WindowKind = "main" | "satellite";
 interface Incoming {
   key: ItemKey;
   fromNumber: number;
+  /** What the window will show, when the key's id is no name (a workspace or group file). */
+  name?: string;
 }
 
 /** One window's entry, as that window reads it. */
@@ -147,6 +149,20 @@ export type MoveStart =
   | { status: "already_here" };
 
 export type AckOutcome = "committed" | "aborted" | "ignored";
+
+/** The answer to `window_open`. Every answer but `opened` leaves no new window and the caller
+ *  as it was. */
+export type WindowOpenResult =
+  | { opened: string }
+  | { focused: string }
+  | { pending: string }
+  | { refused: { key?: ItemKey; reason: string; text?: string } }
+  | { timedOut: { reason: "timeout" | "no_ack" } }
+  | { aborted: { reason: string } }
+  | "repoNotAttached"
+  | "notFound"
+  | "frozen"
+  | "flagOff";
 
 /** `window_remap_item`'s answer. `remapped` covers a move carrying the key: the move takes
  *  the new key. `collision`: the satellite `label` already holds the new key; the remapped
