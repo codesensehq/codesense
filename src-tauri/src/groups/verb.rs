@@ -170,11 +170,14 @@ pub enum RefusalReason {
     AskOpen,
     /// The ask the asker's screen shows isn't the one its card holds, so an allow isn't typed.
     AskMismatch,
+    /// The ref is from another context repo and the window hasn't pinned it; the person
+    /// confirms the pin first.
+    PinFirst,
 }
 
 impl RefusalReason {
     /// Every reason, in the table's order.
-    pub const ALL: [RefusalReason; 17] = [
+    pub const ALL: [RefusalReason; 18] = [
         RefusalReason::NoSuchWindow,
         RefusalReason::WindowsUnavailable,
         RefusalReason::FlagOff,
@@ -192,6 +195,7 @@ impl RefusalReason {
         RefusalReason::SessionHeld,
         RefusalReason::AskOpen,
         RefusalReason::AskMismatch,
+        RefusalReason::PinFirst,
     ];
 
     /// The reason's key in the refusals table.
@@ -214,6 +218,7 @@ impl RefusalReason {
             RefusalReason::SessionHeld => "sessionHeld",
             RefusalReason::AskOpen => "askOpen",
             RefusalReason::AskMismatch => "askMismatch",
+            RefusalReason::PinFirst => "pinFirst",
         }
     }
 
@@ -290,7 +295,7 @@ impl Reply {
         }
     }
 
-    fn validation(message: impl Into<String>) -> Self {
+    pub(crate) fn validation(message: impl Into<String>) -> Self {
         Reply::Validation {
             message: message.into(),
         }
@@ -397,20 +402,41 @@ pub fn dispatch<V: TileVerb>(
         Ok(label) => label,
         Err(reply) => return Ok(reply),
     };
+    match agent_write(store, session, file, |head| {
+        let ops = V::reduce(head, &args, &window)?;
+        match deferred_hook(&ops) {
+            Some(reply) => Err(reply),
+            None => Ok(ops),
+        }
+    })? {
+        Ok(placed) => Ok(Reply::Ok {
+            result: V::result(&placed),
+        }),
+        Err(reply) => Ok(reply),
+    }
+}
+
+/// Writes the ops `reduce` makes of the group `file`'s head as `Writer::Agent` for `session`,
+/// under [`DISPATCH`]. When a person's commit lands between the read and the write, it reads and
+/// reduces again, up to [`REPLAYS`] times. `Ok(Err(reply))` is a reply that wrote nothing: one
+/// `reduce` returned, or a store refusal. `Err` is a host error.
+pub fn agent_write(
+    store: &GroupStore,
+    session: &str,
+    file: &GroupFileRef,
+    mut reduce: impl FnMut(Option<&SavedNode>) -> Result<Vec<KitOp>, Reply>,
+) -> Result<Result<Placed, Reply>, String> {
     let _dispatch = DispatchGuard::lock();
     for _ in 0..=REPLAYS {
         let (base_rev, head) = match GroupStore::group_head(store, &file.id) {
             Ok(Some((rev, root, _))) => (rev, root),
             Ok(None) => (0, None),
-            Err(error) => return store_reply(error),
+            Err(error) => return store_reply(error).map(Err),
         };
-        let ops = match V::reduce(head.as_ref(), &args, &window) {
+        let ops = match reduce(head.as_ref()) {
             Ok(ops) => ops,
-            Err(reply) => return Ok(reply),
+            Err(reply) => return Ok(Err(reply)),
         };
-        if let Some(reply) = deferred_hook(&ops) {
-            return Ok(reply);
-        }
         let write = StoreWrite {
             writer: Writer::Agent {
                 session: session.to_owned(),
@@ -420,18 +446,14 @@ pub fn dispatch<V: TileVerb>(
             ops,
         };
         match GroupStore::write(store, &file.id, write) {
-            Ok(placed) => {
-                return Ok(Reply::Ok {
-                    result: V::result(&placed),
-                })
-            }
+            Ok(placed) => return Ok(Ok(placed)),
             Err(StoreError::Conflict { .. }) => continue,
-            Err(error) => return store_reply(error),
+            Err(error) => return store_reply(error).map(Err),
         }
     }
     Err(format!(
         "{}: the group kept changing, so nothing was written after {REPLAYS} replays",
-        V::NAME
+        file.id
     ))
 }
 

@@ -139,6 +139,12 @@ function LineBody({
       {line.action && (
         <ActionButton action={line.action} onRun={() => runStatusLineAction(line.id)} />
       )}
+      {line.secondary && (
+        <ActionButton
+          action={line.secondary}
+          onRun={() => runStatusLineAction(line.id, "secondary")}
+        />
+      )}
     </span>
   );
 }

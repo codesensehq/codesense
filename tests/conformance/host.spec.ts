@@ -36,24 +36,24 @@ for (const slotId of ["right-pane", "dock"] as const) {
         });
       });
     });
-    test("a page that throws on load falls back at once to the built-in with its view state", async ({
-      mountPane,
-    }) => {
+    test(`a page that throws on load falls back at once ${
+      dock ? "to the strip alone" : "to the built-in with its view state"
+    }`, async ({ mountPane }) => {
       const { page } = await mountPane(
         dock ? AGENT_LIST_PANE : fixture("throws"),
         {
           ...(dock ? agentListFixtures(3) : {}),
           title: "Broken pane",
           surface: "notes",
-          ui: dock ? { selected: "s1" } : { conversation: "#qa" },
+          ...(dock ? {} : { ui: { conversation: "#qa" } }),
         },
         { awaitFrame: false },
       );
       await expectThrowOnLoadFallback(page, {
         name: "Broken pane",
-        builtIn: dock ? "Agents list" : "Notes",
+        builtIn: dock ? null : "Notes",
         message: "chart failed",
-        selection: dock ? "s1" : "#qa",
+        ...(dock ? {} : { selection: "#qa" }),
       });
     });
 

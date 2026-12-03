@@ -3,6 +3,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { useRef } from "react";
 
+const toastSpy = vi.fn();
+vi.mock("sonner", () => ({ toast: (m: string) => toastSpy(m) }));
+
 /**
  * Tests for the drag-drop-to-terminal hook (SW-EW-26):
  *  1. buildDropText — the sanitize → shell-escape → space-join pipeline (NO
@@ -177,6 +180,25 @@ describe("useTerminalDragDrop — multi-terminal hit-test", () => {
     // Raw path only — xterm's paste() owns bracketed-paste framing per mode.
     expect(pasteA).toHaveBeenCalledWith("/tmp/pic.png");
     expect(pasteB).not.toHaveBeenCalled();
+  });
+
+  it("toasts once for an all-image drop and still pastes the paths", () => {
+    toastSpy.mockClear();
+    const paste = vi.fn();
+    renderTile(paste, rect(0, 100));
+    dispatchDrop({ type: "drop", paths: ["/tmp/a.png", "/tmp/b.JPG"], position: { x: 50, y: 50 } });
+    expect(paste).toHaveBeenCalledWith("/tmp/a.png /tmp/b.JPG");
+    expect(toastSpy).toHaveBeenCalledTimes(1);
+    expect(toastSpy).toHaveBeenCalledWith("Added 2 images");
+  });
+
+  it("does not toast for a mixed drop or a drop outside the tile", () => {
+    toastSpy.mockClear();
+    const paste = vi.fn();
+    renderTile(paste, rect(0, 100));
+    dispatchDrop({ type: "drop", paths: ["/tmp/a.png", "/tmp/n.txt"], position: { x: 50, y: 50 } });
+    dispatchDrop({ type: "drop", paths: ["/tmp/a.png"], position: { x: 500, y: 50 } });
+    expect(toastSpy).not.toHaveBeenCalled();
   });
 
   it("does not paste when the drop misses every tile", () => {

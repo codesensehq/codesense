@@ -126,6 +126,13 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // verbs; the cross-check is one-way).
     "close_terminal_tab",
     "close_workspace",
+    // An agent's tile open, and the verbs that change what the person sees: `pane_open` (the
+    // alias of `tile_open` with the tiles flag on) and `reorder_workspace`. Not `wv_*` verbs,
+    // so deliberately absent from `crate::weft::WV_INTERACTIVE_VERBS` (the cross-check is
+    // one-way). Gated at their `mcp/handler.rs` dispatch branches.
+    "tile_open",
+    "pane_open",
+    "reorder_workspace",
     "workspace_group_edit",
     "workspace_group_list",
     "workspace_group_create",

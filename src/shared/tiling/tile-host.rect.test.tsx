@@ -4,7 +4,7 @@
  * new tree, rects relative to the root, and listeners told only of a change. A body's wrapper
  * is placed by style, so a resize renders no body.
  */
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { createRef, useContext, useEffect, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -75,6 +75,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("the host's dividers", () => {
+  it("are the tiles' divider, never today's handle", () => {
+    mount(row("a", "b"));
+    const handle = screen.getByTestId("handle");
+    expect(handle.hasAttribute("data-tile-divider")).toBe(true);
+    // Its hit area is drawn in the body layer, above the bodies that cover the seam's sides.
+    expect(handle.querySelector("[data-divider-hit]")).toBeNull();
+    expect(document.querySelector("[data-tile-layer] [data-divider-hit]")).not.toBeNull();
+  });
 });
 
 describe("the host's rects", () => {

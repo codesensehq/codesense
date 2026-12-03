@@ -275,6 +275,7 @@ describe("dispatchSelection", () => {
       openAgents: () => calls.push("openAgents"),
       openSetup: () => calls.push("openSetup"),
       openScratchSpace: () => calls.push("openScratchSpace"),
+      newNamedWorkspace: () => calls.push("newNamedWorkspace"),
       openForeman: () => calls.push("openForeman"),
       addMachine: () => calls.push("addMachine"),
       focusWindow: (label) => calls.push(`focusWindow:${label}`),
@@ -340,6 +341,24 @@ describe("dispatchSelection", () => {
     const h = handlers();
     expect(dispatchSelection("open-scratch-space", h, null)).toBe(true);
     expect(h.calls).toEqual(["openScratchSpace"]);
+  });
+
+  it("routes New workspace to its opener, listed only while tiles can open one", () => {
+    const h = handlers();
+    expect(dispatchSelection("new-named-workspace", h, null)).toBe(true);
+    expect(h.calls).toEqual(["newNamedWorkspace"]);
+    const base = {
+      teams: [],
+      accounts: [],
+      recentEpics: [],
+      canAttach: false,
+      canAddMachine: false,
+      routineRunsWaiting: 0,
+    };
+    const ids = (on: boolean) =>
+      buildStaticItems({ ...base, canNewWorkspace: on }).map((item) => item.id);
+    expect(ids(true)).toContain("new-named-workspace");
+    expect(ids(false)).not.toContain("new-named-workspace");
   });
 
   it("routes the Foreman entry to its opener", () => {

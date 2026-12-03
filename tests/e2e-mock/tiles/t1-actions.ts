@@ -50,6 +50,11 @@ export const T1_ACTIONS: TileAction[] = [
     },
   },
   {
+    name: "divider drag",
+    adds: [],
+    run: (host) => host.dragDivider(0, 80),
+  },
+  {
     name: "sibling close",
     adds: [],
     run: (host) => host.call("close", "ws-c").then(() => {}),

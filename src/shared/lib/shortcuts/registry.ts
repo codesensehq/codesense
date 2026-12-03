@@ -66,6 +66,7 @@ import {
   shiftFocusedTab,
   stepFocusedTab,
   tileKeysOn,
+  toggleFocusedTileExpand,
 } from "@/features/viewer/lib/tile-key-actions";
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
@@ -872,6 +873,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     windowScope: "main",
     run: () => {
+      // With tiles on, the focused tile expands in place (nothing is saved).
+      if (toggleFocusedTileExpand()) return;
       // One key in and out: the workspace view → Expanded → Expanded · all tabs,
       // then back out, turning round at each end (the tile's ⛶ button and
       // double-click stay a plain expand / restore).
