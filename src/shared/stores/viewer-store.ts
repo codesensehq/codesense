@@ -9605,10 +9605,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // The live-mode "never leave the area empty" rule, for an in-session close
     // only: closing the last ordinary tab opens a fresh one. Never for a
     // role-tagged agent tab (a roleless replacement would break the role
-    // binding) and never when the caller asked not to (a detach or a rollback).
+    // binding), never when the caller asked not to (a detach or a rollback), and
+    // never with tiles on: a workspace tile its last tab leaves closes instead
+    // (`use-empty-workspace-tile-close.ts`), unless it is the only tile on screen.
     const lastTab =
       shown !== undefined &&
       opts.replace !== false &&
+      s.terminalLayout.tiles !== true &&
       !removed.role &&
       tabs.every((t) => t.id === tabId || closingSessions.has(t.id));
 

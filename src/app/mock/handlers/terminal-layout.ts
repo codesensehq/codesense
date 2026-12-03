@@ -307,6 +307,18 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
   ).__mockTerminalRun = (session, command) => {
     ran.set(session, command);
   };
+  // A tab ended outside this window, as the host announces it: an agent's `close_terminal_tab`
+  // kills the session and drops its entry; a process that exits on its own leaves it exited.
+  (globalThis as { __mockTerminalEnd?: (session: string) => void }).__mockTerminalEnd = (
+    session,
+  ) => {
+    host.closeTab(session, "kill");
+  };
+  (
+    globalThis as { __mockTerminalExit?: (session: string, code: number) => void }
+  ).__mockTerminalExit = (session, code) => {
+    host.exit(session, code);
+  };
   // Each session's PTY size and how many times it changed.
   const sizeOf = new Map<string, { cols: number; rows: number; resizeGen: number }>();
   const sizeFor = (session: string) => sizeOf.get(session) ?? { cols: 80, rows: 24, resizeGen: 0 };

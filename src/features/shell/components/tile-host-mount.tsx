@@ -72,6 +72,7 @@ import {
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
+import { useEmptyWorkspaceTileClose } from "@/features/viewer/hooks/use-empty-workspace-tile-close";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import {
@@ -665,10 +666,11 @@ export function TileHostMount({
   return <ActiveTeamHost teamKey={teamKey} workspaceLeaves={workspaceLeaves} />;
 }
 
-/** Returns tiled terminals no tile holds to their tray. Its own component, so a session list
- *  change redraws no tile. */
-function TiledTerminalReconcile() {
+/** Returns tiled terminals no tile holds to their tray, and closes a workspace tile its last tab
+ *  left. Its own component, so a session list change redraws no tile. */
+function TiledTerminalReconcile({ teamKey }: { teamKey: string | null }) {
   useTiledTerminalReconcile();
+  useEmptyWorkspaceTileClose(teamKey);
   return null;
 }
 
@@ -791,7 +793,7 @@ function ActiveTeamHost({
       }}
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
-      <TiledTerminalReconcile />
+      <TiledTerminalReconcile teamKey={teamKey} />
       {teamKey && (
         <TileExpandChip
           teamKey={teamKey}

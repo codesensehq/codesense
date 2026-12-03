@@ -451,6 +451,13 @@ export function focusTileCell(teamKey: string, cell: string): void {
   if (scope) focusCell(scope, cell);
 }
 
+/** Moves keyboard focus to `cell` of `teamKey`'s tiles whatever the tree holds, workspaces alone
+ *  included: where focus goes when the tile beside it closes. */
+export function focusTileBeside(teamKey: string, cell: string): void {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  if (scope) focusCell(scope, cell);
+}
+
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
 export function tileNameOf(teamKey: string, key: string): string {
   const scope = scopeOf(teamKey);

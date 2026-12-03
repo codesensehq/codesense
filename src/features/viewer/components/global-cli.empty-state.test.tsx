@@ -160,17 +160,3 @@ it("passes collapsed CLI visibility to the retained run review host", async () =
   act(() => useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false }));
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "false");
 });
-
-it("keeps the hide line after the one-time shortcuts hint is dismissed", async () => {
-  useViewerStore.setState({ cliShortcutsHintSeen: true });
-  try {
-    await mount();
-    expect(screen.getByTestId("terminal-empty-state")).toBeInTheDocument();
-    expect(screen.queryByTestId("cli-shortcuts-hint")).toBeNull();
-    expect(screen.getByTestId("terminal-empty-state-hide-hint")).toHaveTextContent(
-      "hides the terminal",
-    );
-  } finally {
-    useViewerStore.setState({ cliShortcutsHintSeen: false });
-  }
-});

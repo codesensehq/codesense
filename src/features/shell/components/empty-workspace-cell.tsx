@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: MIT
 /**
- * The two cells a story workspace shows in place of a blank, tiles on only.
+ * The cell a story workspace shows in place of a blank, tiles on only: the empty workspace cell,
+ * when every tile of the story workspace has closed. It says so, and names the story's agents
+ * that keep running. Show agents (N) opens the agent tile of each agent running on the story,
+ * other teams' included; with none running, Start story lead opens the launch sheet on the
+ * team's story lead. Open story page opens the story page tile, and More holds Reopen closed
+ * tile, the ⇧⌘T action. Until the session list is read it offers neither primary, so it never
+ * flashes Start story lead over agents that run. A single tile with no tab is never drawn: it
+ * closes (`use-empty-workspace-tile-close.ts`).
  *
- * - The empty workspace cell, when every tile of the story workspace has closed: it says so, and
- *   names the story's agents that keep running. Show agents (N) opens the agent tile of each agent
- *   running on the story, other teams' included; with none running, Start story lead opens the
- *   launch sheet on the team's story lead. Open story page opens the story page tile, and More
- *   holds Reopen closed tile, the ⇧⌘T action. Until the session list is read it offers neither
- *   primary, so it never flashes Start story lead over agents that run.
- * - The agent cell of a story with no story lead: the CLI empty state's own actions, Start an
- *   agent and Open workspace, inside the workspace's cell.
- *
- * Each action checks the tiles flag before it acts; with tiles off neither cell mounts.
+ * Each action checks the tiles flag before it acts; with tiles off the cell never mounts.
  */
 import { ChevronDown } from "lucide-react";
 import { memo, useMemo } from "react";
@@ -27,18 +25,14 @@ import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { storyLaunchPrompt } from "@/features/story-launch/story-agent-launch";
 import { useStoryAgentLaunch } from "@/features/story-launch/use-story-agent-launch";
-import { TerminalEmptyState } from "@/features/viewer/components/terminal-empty-state";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
 import { ENDED, storyLead, storyPageKey } from "@/features/viewer/lib/story-workspace";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
-import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { AppButton } from "@/shared/components/app-button";
-import { useTeamContentContext } from "@/shared/hooks/use-team-content-context";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
-import { useUiStore } from "@/shared/stores/ui-store";
 
 const REOPEN = "viewer.reopen-closed-tab";
 /** An agent a team names its story lead. */
@@ -164,25 +158,5 @@ export const EmptyWorkspaceCell = memo(function EmptyWorkspaceCell({
         </DropdownMenu>
       </div>
     </div>
-  );
-});
-
-/** A story workspace's cell while the story has no lead and the workspace no terminal: the CLI
- *  empty state's actions, in its order. */
-export const NoLeadAgentCell = memo(function NoLeadAgentCell({ teamKey }: { teamKey: string }) {
-  const teamContent = useTeamContentContext(teamKey);
-  const setWorkspacePaletteOpen = useUiStore((s) => s.setWorkspacePaletteOpen);
-  return (
-    <TerminalEmptyState
-      onOpenWorkspace={whenTiles(() => setWorkspacePaletteOpen(true))}
-      onStartAgent={whenTiles(() => startAgentInTeam(teamKey))}
-      startAgentUnavailable={
-        teamContent.kind === "ready"
-          ? undefined
-          : teamContent.kind === "loading"
-            ? "Loading team content…"
-            : "Team content is unavailable. Open or refresh this team to start an agent."
-      }
-    />
   );
 });
