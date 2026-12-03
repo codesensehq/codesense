@@ -72,6 +72,7 @@ import {
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
+import { useEmptyWorkspaceTileClose } from "@/features/viewer/hooks/use-empty-workspace-tile-close";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import {
@@ -665,12 +666,14 @@ export function TileHostMount({
   return <ActiveTeamHost teamKey={teamKey} workspaceLeaves={workspaceLeaves} />;
 }
 
-/** Returns tiled terminals no tile holds to their tray. Its own component, so a session list
- *  change redraws no tile. Main's terminal section mounts it while tiles are on, the host shown
- *  or not (`global-cli.tsx`): a closed satellite's terminals return at once with the section
- *  hidden. The cell tabs it reads are in their store, which needs no host. */
-export function TiledTerminalReconcile() {
+/** Returns tiled terminals no tile holds to their tray, and closes a workspace tile of `teamKey`
+ *  its last tab left. Its own component, so a session list change redraws no tile. Main's
+ *  terminal section mounts it while tiles are on, the host shown or not (`global-cli.tsx`): a
+ *  closed satellite's terminals return at once with the section hidden. The cell tabs it reads
+ *  are in their store, which needs no host. */
+export function TiledTerminalReconcile({ teamKey = null }: { teamKey?: string | null }) {
   useTiledTerminalReconcile();
+  useEmptyWorkspaceTileClose(teamKey);
   return null;
 }
 

@@ -11,7 +11,6 @@ vi.mock("@/features/agents/lib/launch-sheet", async (original) => ({
   ...(await original<typeof import("@/features/agents/lib/launch-sheet")>()),
   openLaunchSheet: vi.fn(),
 }));
-vi.mock("@/features/weft/lib/open-fresh-agent", () => ({ startAgentInTeam: vi.fn() }));
 const launch = vi.hoisted(() => ({ agents: [] as { agentKey: string; name: string }[] }));
 vi.mock("@/features/story-launch/use-story-agent-launch", () => ({
   useStoryAgentLaunch: () => ({ agents: launch.agents, launch: () => {} }),
@@ -30,14 +29,10 @@ vi.mock("@/shared/lib/shortcuts/registry", async (original) => {
 
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { WorkspaceLeafBody } from "@/features/viewer/components/workspace-terminal-panels";
-import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { useUiStore } from "@/shared/stores/ui-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { SessionListRow } from "@/tauri/commands";
 
-import { EmptyWorkspaceCell, keepRunningLine, NoLeadAgentCell } from "./empty-workspace-cell";
+import { EmptyWorkspaceCell, keepRunningLine } from "./empty-workspace-cell";
 
 const TEAM = "acme:delivery";
 const STORY = "DEMO-7";
@@ -59,7 +54,6 @@ function seed(rows: SessionListRow[] | null) {
 
 beforeEach(() => {
   vi.mocked(openLaunchSheet).mockClear();
-  vi.mocked(startAgentInTeam).mockClear();
   reopen.mockClear();
   launch.agents = [];
   useInboxSessionsStore.setState({ sessions: [] });
@@ -136,43 +130,5 @@ describe("the empty workspace cell", () => {
     expect(item).toHaveTextContent(formatKeystrokeDisplay("CmdOrCtrl+Shift+T"));
     fireEvent.click(item);
     await waitFor(() => expect(reopen).toHaveBeenCalledTimes(1));
-  });
-});
-
-describe("the agent cell of a story with no story lead", () => {
-  it("keeps the CLI empty state's actions: Start an agent, then Open workspace", async () => {
-    render(<NoLeadAgentCell teamKey={TEAM} />);
-    expect(screen.getByTestId("terminal-empty-state")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Open workspace" }));
-    await waitFor(() => expect(useUiStore.getState().workspacePaletteOpen).toBe(true));
-    const start = screen.getByRole("button", { name: "Start an agent" });
-    expect(start).toBeEnabled();
-    fireEvent.click(start);
-    await waitFor(() => expect(startAgentInTeam).toHaveBeenCalledWith(TEAM));
-    expect(screen.queryByText(/Ask .* to start one/)).toBeNull();
-  });
-});
-
-describe("the workspace cell in a tile", () => {
-  it("shows the no-lead agent cell for a story with no lead and no terminal, else the body", () => {
-    const ws = {
-      id: "story:DEMO-7",
-      kind: "story" as const,
-      cwd: "/wt/DEMO-7",
-      status: "ready" as const,
-      storyId: STORY,
-      storyFilePath: FILE,
-    };
-    useViewerStore.setState({ workspaces: { [TEAM]: [ws] } });
-    const context = { visible: true, reportLoading: () => {} };
-    const view = render(<WorkspaceLeafBody teamKey={TEAM} workspaceId={ws.id} context={context} />);
-    // An unread session list is not "no lead": nothing shows until it is read.
-    seed(null);
-    expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
-    seed([]);
-    expect(screen.getByTestId("terminal-empty-state")).toBeInTheDocument();
-    seed([row(LEAD, STORY)]);
-    expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
-    view.unmount();
   });
 });

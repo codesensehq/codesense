@@ -85,9 +85,10 @@ import { InboxSplit } from "@/features/inbox/components/inbox-split";
 import type { ChatStory } from "@/features/inbox/components/story-pin";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { NoLeadAgentCell } from "@/features/shell/components/empty-workspace-cell";
-import { storyLead } from "../lib/story-workspace";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
+import { openStoryLeadLaunchSheet } from "@/features/story-launch/story-lead-launch";
+import { useStoryAgentLaunch } from "@/features/story-launch/use-story-agent-launch";
+import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
 import { foregroundTilesFor, isSplitActive, epicForegroundTiles } from "../lib/foreground-tiles";
@@ -1734,6 +1735,37 @@ export function dragTerminalIntoTile(
   });
 }
 
+/** Start an agent in a workspace with no terminal: a story's opens the launch sheet on the team's
+ *  story lead with the story's task, the empty workspace cell's path; any other's opens the team's
+ *  launch sheet, as the CLI empty state's does. Its own component, so only an empty body reads
+ *  the team's launch agents. */
+function WorkspaceEmptyStartAgent({
+  teamKey,
+  workspace,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+}) {
+  const launch = useStoryAgentLaunch(teamKey);
+  const storyId = workspace.kind === "story" ? workspace.storyId : undefined;
+  return (
+    <button
+      type="button"
+      data-testid="workspace-terminal-empty-start-agent"
+      onClick={() => {
+        if (storyId) {
+          openStoryLeadLaunchSheet(teamKey, storyId, workspace.storyFilePath ?? "", launch?.agents);
+        } else {
+          startAgentInTeam(teamKey);
+        }
+      }}
+      className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+    >
+      Start an agent
+    </button>
+  );
+}
+
 const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   workspace: ws,
   teamKey,
@@ -2008,24 +2040,27 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
               <TerminalServerNotice />
             )}
             <p className="text-sm text-muted-foreground">No terminals running</p>
-            <button
-              type="button"
-              data-testid="workspace-terminal-empty-new"
-              onClick={() => {
-                newTerminalTab(teamKey, ws.id);
-              }}
-              className="inline-flex items-center gap-2 rounded bg-[#1f6feb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#388bfd] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#58a6ff]"
-            >
-              New terminal
-              {newTerminalKeystroke && (
-                <kbd
-                  data-testid="workspace-terminal-empty-new-shortcut"
-                  className="rounded border border-white/30 bg-white/10 px-1 font-mono text-[10px]"
-                >
-                  {newTerminalKeystroke}
-                </kbd>
-              )}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="workspace-terminal-empty-new"
+                onClick={() => {
+                  newTerminalTab(teamKey, ws.id);
+                }}
+                className="inline-flex items-center gap-2 rounded bg-[#1f6feb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#388bfd] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#58a6ff]"
+              >
+                New terminal
+                {newTerminalKeystroke && (
+                  <kbd
+                    data-testid="workspace-terminal-empty-new-shortcut"
+                    className="rounded border border-white/30 bg-white/10 px-1 font-mono text-[10px]"
+                  >
+                    {newTerminalKeystroke}
+                  </kbd>
+                )}
+              </button>
+              <WorkspaceEmptyStartAgent teamKey={teamKey} workspace={ws} />
+            </div>
           </div>
         )}
       {/* Keyed siblings retain their pane and slot when selection moves. */}
@@ -2054,8 +2089,7 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
 });
 
 /** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
- *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. A story
- *  workspace with no lead and no terminal shows the no-lead agent cell instead. */
+ *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
 export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   teamKey,
   workspaceId,
@@ -2069,11 +2103,6 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
-  const storyId = ws?.kind === "story" ? ws.storyId : undefined;
-  // An unread session list is not "no lead": the cell waits for it rather than flash.
-  const noLead = useInboxSessionsStore(
-    (s) => !!storyId && s.sessions !== null && storyLead(storyId, s.sessions) === null,
-  );
   const { tabs, activeTabId, actions } = useWorkspaceTileTabs(teamKey, workspaceId);
   const activeSession = tabs.find((tab) => tab.id === activeTabId)?.sessionId;
   const activeChat = useAgentInboxRailStore((s) =>
@@ -2103,8 +2132,6 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
     [activeChat, tabs, activeTabId],
   );
   if (!ws) return null;
-  // A story with no lead and no terminal keeps the CLI empty state's actions in its cell.
-  if (noLead && tabs.length === 0) return <NoLeadAgentCell teamKey={teamKey} />;
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* The agent needs you: a pending ask from one of this workspace's tabs, above the

@@ -60,6 +60,7 @@ import {
 import { beforeClose } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
+  closeTile,
   moveTabToward,
   pickTab,
   placeKey,
@@ -459,6 +460,48 @@ function recordTileView(scope: TileScope, before: LayoutSnapshot): void {
 export function focusTileCell(teamKey: string, cell: string): void {
   const scope = scopeOf(teamKey);
   if (scope) focusCell(scope, cell);
+}
+
+/**
+ * Closes the workspace tile `leaf` of `teamKey` as the tile keys close a tile: its leaf leaves the
+ * tree, the tile beside takes its space and, with `focus`, the focus. The close is one layout
+ * undo step and one closed entry, so undo and ⇧⌘T bring the tile back whole, with whatever tabs
+ * the workspace keeps: the workspace itself stays open in the strip. The active workspace is
+ * always drawn, so when it is this one it moves to the tile beside (else another workspace tile)
+ * first, and the close draws no other workspace in the gap. False with the flag off, when the
+ * tiles don't draw `leaf`, when it is the only tile, or when no other workspace tile is on screen
+ * to be the active one.
+ */
+export function closeWorkspaceTile(
+  teamKey: string,
+  leaf: string,
+  { focus = false }: { focus?: boolean } = {},
+): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  if (!scope?.workspaces.has(leaf) || !closeTile(scope.layout, leaf)) return false;
+  const others = leafWorkspaceIds(scope.layout.tree).filter((id) => id !== leaf);
+  const store = useViewerStore.getState();
+  if (store.activeWorkspace[teamKey] === leaf) {
+    const beside = closeTile(scope.layout, leaf)?.focus ?? null;
+    const next = [beside, ...others].find((id) => id && scope.workspaces.has(id));
+    // Every other tile is a doc or a tile of tabs: nothing else can be the active workspace, so
+    // the tile stays, empty, with its New terminal and Start an agent.
+    if (!next) return false;
+    store.switchWorkspace(teamKey, next);
+  }
+  // The switch may have pinned the drawn tree: the close applies to the tiles as they are now.
+  const now = scopeOf(teamKey, { workspacesOnly: true });
+  const closed = now && closeTile(now.layout, leaf);
+  if (!now || !closed) return false;
+  commit(
+    now,
+    closed.layout,
+    { gesture: "tab.close" },
+    { op: "closeToNeighbour", leafId: leaf },
+    { closes: [{ op: "remember", entry: closed.entry }] },
+  );
+  if (focus && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);
+  return true;
 }
 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */

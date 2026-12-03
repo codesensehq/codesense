@@ -109,7 +109,7 @@ export function GlobalCli({
         <div data-testid="global-cli-skeleton" aria-busy="true" className="flex-1 min-h-0" />
       ) : tiles ? (
         <>
-          <TiledTerminalReconcile />
+          <TiledTerminalReconcile teamKey={teamKey} />
           {/* A story workspace's header: an F6 stop after the nav and before the tiles. */}
           {hostTiles && <StoryWorkspaceHeader teamKey={teamKey} />}
           <div className="relative flex flex-col flex-1 min-h-0">

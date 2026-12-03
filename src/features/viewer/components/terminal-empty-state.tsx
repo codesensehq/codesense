@@ -3,8 +3,6 @@ import { SquareTerminal } from "lucide-react";
 
 import { TerminalServerNotice } from "@/features/shell/components/terminal-server-notice";
 import { AppButton } from "@/shared/components/app-button";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
 import { CliShortcutsHint } from "./cli-shortcuts-hint";
 
@@ -38,8 +36,6 @@ export function TerminalEmptyState({
   backgroundCount = 0,
 }: TerminalEmptyStateProps) {
   const hasBackground = backgroundCount > 0;
-  // The live binding for View → Toggle Terminal: follows a rebind, empty when unbound.
-  const hideKey = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-terminal"));
   return (
     <div
       data-testid="terminal-empty-state"
@@ -84,16 +80,6 @@ export function TerminalEmptyState({
       {startAgentUnavailable && (
         <p role="status" className="text-xs text-muted-foreground">
           {startAgentUnavailable}
-        </p>
-      )}
-      {/* Stays after the one-time shortcuts hint is dismissed: the way out of an
-          empty pane, since the shortcut hides it when there is nothing to focus. */}
-      {hideKey && (
-        <p data-testid="terminal-empty-state-hide-hint" className="text-xs text-muted-foreground">
-          <kbd className="rounded border border-b-2 border-[var(--border)] px-1 font-mono text-[10px]">
-            {hideKey}
-          </kbd>{" "}
-          hides the terminal
         </p>
       )}
       <CliShortcutsHint />
