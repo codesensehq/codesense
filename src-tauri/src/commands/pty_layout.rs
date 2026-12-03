@@ -1138,6 +1138,7 @@ pub async fn terminal_place_tab(
     descriptor: Option<WorkspaceDescriptor>,
 ) -> Result<(), String> {
     let target = workspace.clone();
+    let (rebind_app, moved) = (app.clone(), session.session().to_string());
     in_session_host_toward(
         app,
         "terminal_place_tab",
@@ -1149,7 +1150,12 @@ pub async fn terminal_place_tab(
             )
         },
     )
-    .await
+    .await?;
+    // A seat's tab placed in another workspace takes its session's room with it.
+    tauri::async_runtime::spawn(async move {
+        super::dashboard_launch::rebind_moved_seat(&rebind_app, &moved).await;
+    });
+    Ok(())
 }
 
 /// `terminal_place_tab` in the session's host: the entry moves, its session and process

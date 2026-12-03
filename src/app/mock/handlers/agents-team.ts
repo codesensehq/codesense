@@ -426,6 +426,10 @@ export function agentTeamTabs(search: string): AgentTeamTab[] {
   ];
 }
 
+/** A running agent the host holds with no tab: it was started in the background and named no
+ *  workspace, so showing it places its tab wherever the click puts it. */
+export const TABLESS_AGENT_SESSION = "sess-docs-sweep";
+
 /** The tab where a person typed `claude` themselves: the roster has no row for it. */
 export const HAND_STARTED_SESSION = "sess-notify-hand";
 
@@ -675,7 +679,7 @@ function agentTeamRows(withManager: boolean): AgentSessionRow[] {
       story: "BUG-151",
       status: "paused",
     }),
-    row(`${TEAM_KEY}::docs-sweep`, "sess-docs-sweep", 3, {
+    row(`${TEAM_KEY}::docs-sweep`, TABLESS_AGENT_SESSION, 3, {
       displayName: "Docs link sweep",
       agentRevision: "acme/backend/triage@3",
       backgrounded: true,

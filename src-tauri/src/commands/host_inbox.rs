@@ -623,6 +623,9 @@ async fn offer(app: &AppHandle, session: &str, why: Offer, attempt: u32) {
             ChatBindAtOffer::Refresh => {
                 super::dashboard_launch::refresh_chat_binding(app, session).await;
             }
+            ChatBindAtOffer::Rebind => {
+                super::dashboard_launch::rebind_chat_to_tab(app, session).await;
+            }
             ChatBindAtOffer::JoinHand => {
                 // Off the push path: the join may wait on the layout and the chat store.
                 let (app, session) = (app.clone(), session.to_string());
@@ -645,8 +648,13 @@ async fn offer(app: &AppHandle, session: &str, why: Offer, attempt: u32) {
 /// What an offer does about `session`'s chat binding before it pushes.
 #[derive(Debug, PartialEq, Eq)]
 enum ChatBindAtOffer {
-    /// A launched or remote seat with no room yet: bind it to its tab's workspace.
+    /// A remote seat with no room yet: bind it to its tab's workspace.
     Refresh,
+    /// A seat on this Mac (launched here, or a CLI started by hand that joined a room):
+    /// bind it to the room of the workspace its tab is in now, so a tab moved to another
+    /// workspace takes its room with it. A session adopted into a named workspace keeps
+    /// that workspace's room wherever its tab is.
+    Rebind,
     /// A CLI started by hand whose armed waiter has an open MCP connection and is not a
     /// member yet (its bind's join found no room then): join it. A waiter with no
     /// connection (a stale one, or one whose CLI exited) joins nothing.
@@ -660,13 +668,18 @@ fn chat_bind_at_offer(
     armed: Option<bool>,
     connected: bool,
 ) -> ChatBindAtOffer {
-    if launch.is_agent_launch(session) || launch.remote_handle_for_session(session).is_some() {
-        if launch.workspace_for_session(session).is_none() {
+    if DashboardLaunchState::remote_handle_for_session(launch, session).is_some() {
+        if DashboardLaunchState::workspace_for_session(launch, session).is_none() {
             return ChatBindAtOffer::Refresh;
         }
         return ChatBindAtOffer::Nothing;
     }
-    if armed == Some(true) && connected && !launch.is_hand_member(session) {
+    if DashboardLaunchState::is_agent_launch(launch, session)
+        || DashboardLaunchState::is_hand_member(launch, session)
+    {
+        return ChatBindAtOffer::Rebind;
+    }
+    if armed == Some(true) && connected {
         return ChatBindAtOffer::JoinHand;
     }
     ChatBindAtOffer::Nothing
@@ -860,16 +873,97 @@ mod tests {
             ..Default::default()
         };
         launch.join_hand_chat("s-hand", &story, "Claude").unwrap();
-        assert_eq!(bind(Some(true), true), ChatBindAtOffer::Nothing, "a member already");
-        // A launched seat is bound, never joined.
+        // A member already: never joined again, only rebound to where its tab is now.
+        assert_eq!(bind(Some(true), true), ChatBindAtOffer::Rebind);
+        assert_eq!(bind(None, false), ChatBindAtOffer::Rebind);
+        // A launched seat is bound, never joined, and rebound whether or not it has a room.
         launch
             .begin_with_provenance("dev", None, Default::default())
             .unwrap();
         launch.bind("dev", "s-dev", None).unwrap();
         assert_eq!(
             chat_bind_at_offer(&launch, "s-dev", Some(true), true),
-            ChatBindAtOffer::Refresh
+            ChatBindAtOffer::Rebind
         );
+        launch.bind_chat_descriptor("dev", "s-dev", &story);
+        assert_eq!(launch.workspace_for_session("s-dev").as_deref(), Some("story:story-a"));
+        assert_eq!(
+            chat_bind_at_offer(&launch, "s-dev", Some(true), true),
+            ChatBindAtOffer::Rebind,
+            "a bound seat is rebound too, so a moved tab takes its room with it"
+        );
+    }
+
+    #[test]
+    fn a_moved_tab_rebinds_its_room_to_the_workspace_it_sits_in() {
+        use super::super::dashboard_launch::{LaunchMeta, LaunchRecord};
+        use codesense_pty_core::layout::WorkspaceDescriptor;
+        let named = |id: &str| WorkspaceDescriptor {
+            kind: "named".into(),
+            display_name: id.into(),
+            worktree_path: Some("/repo".into()),
+            ..Default::default()
+        };
+        let story = |id: &str| WorkspaceDescriptor {
+            kind: "story".into(),
+            story_id: Some(id.into()),
+            ..Default::default()
+        };
+        let folder = |dir: &str| WorkspaceDescriptor {
+            kind: "generic".into(),
+            worktree_path: Some(dir.into()),
+            ..Default::default()
+        };
+        let launch = DashboardLaunchState::new(8);
+        let room = |session: &str| launch.workspace_for_session(session);
+
+        // A plain seat follows its tab: folder, then a named workspace, then a story's.
+        launch.begin("plain").unwrap();
+        launch.bind("plain", "s-plain", None).unwrap();
+        assert!(launch.bind_chat_descriptor("plain", "s-plain", &folder("/a")));
+        assert_eq!(room("s-plain").as_deref(), Some("generic:/a"));
+        assert!(launch.bind_chat_descriptor("plain", "s-plain", &named("ws:alpha")));
+        assert_eq!(room("s-plain").as_deref(), Some("ws:alpha"));
+        assert!(launch.bind_chat_descriptor("plain", "s-plain", &story("S-2")));
+        assert_eq!(room("s-plain").as_deref(), Some("story:S-2"));
+        assert!(!launch.bind_chat_descriptor("plain", "s-plain", &story("S-2")), "unchanged");
+
+        // A story worker moved into a folder chats in that folder's room, and in a named
+        // workspace's room once moved there; back in no workspace's room, its story's.
+        launch
+            .begin_with_provenance(
+                "worker",
+                None,
+                LaunchRecord {
+                    meta: LaunchMeta {
+                        story: Some("S-1".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        launch.bind("worker", "s-worker", None).unwrap();
+        launch.bind_chat_descriptor("worker", "s-worker", &story("S-1"));
+        assert!(launch.bind_chat_descriptor("worker", "s-worker", &folder("/b")));
+        assert_eq!(room("s-worker").as_deref(), Some("generic:/b"));
+        assert!(launch.bind_chat_descriptor("worker", "s-worker", &named("ws:beta")));
+        assert_eq!(room("s-worker").as_deref(), Some("ws:beta"));
+        let root = WorkspaceDescriptor {
+            kind: "root".into(),
+            ..Default::default()
+        };
+        assert!(launch.bind_chat_descriptor("worker", "s-worker", &root));
+        assert_eq!(room("s-worker").as_deref(), Some("story:S-1"));
+
+        // Adopted into a named workspace: that room wins wherever its tab goes, a story's
+        // workspace included.
+        launch.register("s-hand", "s-hand", None);
+        launch.bind_chat_descriptor("s-hand", "s-hand", &folder("/c"));
+        assert_eq!(launch.adopt_named_workspace("s-hand", "ws:gamma"), Some(true));
+        assert_eq!(room("s-hand").as_deref(), Some("ws:gamma"));
+        assert!(!launch.bind_chat_descriptor("s-hand", "s-hand", &story("S-3")));
+        assert_eq!(room("s-hand").as_deref(), Some("ws:gamma"));
     }
 
     #[test]

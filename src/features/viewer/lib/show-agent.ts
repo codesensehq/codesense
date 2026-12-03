@@ -50,6 +50,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import {
   type AgentSessionRow,
+  dashboardAdoptSessionWorkspace,
   dashboardForegroundSession,
   dashboardListSessions,
 } from "@/tauri/commands";
@@ -480,14 +481,59 @@ async function hostOfSession(
   return { on: "here" };
 }
 
-/** Bring up `teamKey`'s workspace `ws`, open or minimized. A minimized one comes back through
- *  the tray's own rule ({@link ViewerState.activateTrayWorkspace}), which reopens it in place of
- *  the focused tile, as a tray chip click does; when that rule can't bring it up (it is not the
- *  focused tile, yet the rule did nothing), it is opened as a tile. Null when the workspace
- *  did not end up focused: it is not shown, so the caller falls through to its next choice. */
+/** Show `teamKey`'s workspace `workspaceId` without swapping out what the focused tile holds:
+ *  a minimized one reopens as a tile of its own (never in place of the focused tile, as a tray
+ *  chip click would), and one already on screen is focused by the tray's rule. */
+function showWorkspaceBeside(teamKey: string, workspaceId: string): void {
+  const store = useViewerStore.getState();
+  if (store.softClosedWorkspaces[teamKey]?.[workspaceId]) {
+    store.reopenSoftClosedWorkspace(teamKey, workspaceId);
+  } else {
+    store.activateTrayWorkspace(teamKey, workspaceId);
+  }
+}
+
+/** Reopen `teamKey`'s minimized workspace of story `storyId` as a tile of its own, before the
+ *  story's open focuses it, so that open never swaps out the focused tile. A story with a
+ *  workspace on screen is left to that open. */
+function reopenMinimizedStory(teamKey: string, storyId: string): void {
+  const st = useViewerStore.getState();
+  if (st.workspaces[teamKey]?.some((w) => w.storyId === storyId)) return;
+  const shadow = Object.values(st.softClosedWorkspaces[teamKey] ?? {}).find(
+    (sh) => sh.workspace.storyId === storyId,
+  );
+  if (shadow) st.reopenSoftClosedWorkspace(teamKey, shadow.workspace.id);
+}
+
+/** Record on `sessionId` itself that it was adopted into named workspace `workspaceId`, so its
+ *  Party room moves there and the next click reads it from the session. Fire-and-forget: the
+ *  workspace record already places the tab. */
+function recordAdoptionOnSession(sessionId: string, workspaceId: string): void {
+  Promise.resolve()
+    .then(() => dashboardAdoptSessionWorkspace(sessionId, workspaceId))
+    .catch((e: unknown) =>
+      logger.warn(
+        "agents",
+        `recording ${sessionId}'s adoption into ${workspaceId} failed: ${String(e)}`,
+      ),
+    );
+}
+
+/** Whether named workspace `id`'s record lists `sessionId` as adopted, not launched there. */
+function adoptedIn(id: string, sessionId: string): boolean {
+  return (
+    namedWorkspaceById(id)?.agents.some(
+      (a) => a.sessionId === sessionId && a.launchedHere === false,
+    ) ?? false
+  );
+}
+
+/** Bring up `teamKey`'s workspace `ws`, open or minimized ({@link showWorkspaceBeside}); when
+ *  that can't bring it up, it is opened as a tile. Null when the workspace did not end up
+ *  focused: it is not shown, so the caller falls through to its next choice. */
 function bringUpWorkspace(teamKey: string, ws: Workspace): string | null {
   const store = useViewerStore.getState();
-  if (store.activateTrayWorkspace(teamKey, ws.id)) return ws.id;
+  showWorkspaceBeside(teamKey, ws.id);
   if (useViewerStore.getState().activeWorkspace[teamKey] === ws.id) return ws.id;
   store.openWorkspace({
     teamKey,
@@ -620,13 +666,15 @@ export async function runShowPlan(
   };
   if (targetTeam && !opts.stayInTeam && !canSwitchContext(targetTeam)) return refused();
   const switchToTeam = (teamKey: string, workspaceId?: string, tabId?: string): boolean => {
+    // A minimized workspace comes back as a tile of its own first, so the switch only focuses
+    // it: the agent's workspace never replaces what the focused tile holds.
+    if (workspaceId) showWorkspaceBeside(teamKey, workspaceId);
     if (!opts.stayInTeam) {
       switchContext({ teamKey, workspaceId, tabId }, "agent", origin);
       return getActiveTeamKey() === teamKey;
     }
-    if (workspaceId) {
-      useViewerStore.getState().activateTrayWorkspace(teamKey, workspaceId);
-      if (tabId) useViewerStore.getState().setActiveTerminalTab(teamKey, tabId, workspaceId);
+    if (workspaceId && tabId) {
+      useViewerStore.getState().setActiveTerminalTab(teamKey, tabId, workspaceId);
     }
     return true;
   };
@@ -725,6 +773,7 @@ export async function runShowPlan(
         target = (await showNamedWorkspace(plan.teamKey, home.id)) ? home.id : null;
         if (!isCurrent()) return superseded();
       } else if (home?.kind === "story") {
+        reopenMinimizedStory(plan.teamKey, home.storyId);
         target = await store.ensureStoryWorkspaceOpen(plan.teamKey, home.storyId, { isCurrent });
         if (!isCurrent()) return superseded();
       }
@@ -734,6 +783,7 @@ export async function runShowPlan(
           : undefined;
       if (inTabDir) target = bringUpWorkspace(plan.teamKey, inTabDir);
       if (!target && plan.storyId && home?.kind !== "story") {
+        reopenMinimizedStory(plan.teamKey, plan.storyId);
         target = await store.ensureStoryWorkspaceOpen(plan.teamKey, plan.storyId, { isCurrent });
         if (!isCurrent()) return superseded();
       }
@@ -751,6 +801,14 @@ export async function runShowPlan(
         if (shown === true) recordAdoption(adoptedInto, row, plan.sessionId);
         else dropAdoption(adoptedInto, plan.sessionId);
       }
+      // The session itself records the named workspace it was adopted into (now, or by an
+      // earlier click whose record it lacks), and its Party room moves there.
+      const adoptedHome =
+        adoptedInto ??
+        (home?.kind === "named" && target === home.id && adoptedIn(home.id, plan.sessionId)
+          ? home.id
+          : null);
+      if (shown === true && adoptedHome) recordAdoptionOnSession(plan.sessionId, adoptedHome);
       if (shown === "superseded") return superseded();
       if (shown === "refused") return refused();
       if (mayFocus(plan.teamKey)) releaseBackgroundSlot(row.handle, opts.onAfterForeground);

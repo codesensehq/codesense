@@ -209,7 +209,7 @@ export interface StaticIndexInputs {
 }
 
 /** A team's Home (`railKey` null) or group, offered as "Open ‹name› in New Window". */
-export interface PaletteOpenRow {
+interface PaletteOpenRow {
   railKey: string | null;
   name: string;
 }
