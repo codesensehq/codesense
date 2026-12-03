@@ -118,6 +118,15 @@ vi.mock("mermaid", () => ({
   },
 }));
 
+// A link's open with no host opener: the tiles' (`tile-link-navigate.test.ts`).
+const tileLinks = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-link-navigate", () => ({
+  tileLinkNavigate:
+    (teamKey: string) =>
+    (...args: unknown[]) =>
+      tileLinks.open(teamKey, ...args),
+}));
+
 // Import AFTER mocks so the VIEWER_PERF override applies.
 import { MarkdownViewer } from "./markdown-viewer";
 import { fileContentCache } from "@/shared/lib/file-content-cache";
@@ -350,6 +359,47 @@ describe("MarkdownViewer — blocks render mode (options 2 + 3)", () => {
       fireEvent.click(link);
     });
     expect(onNavigate).toHaveBeenCalledWith("/repo/docs/other.md");
+  });
+
+  it("with no host opener, an internal link opens through the tiles of the host's team", async () => {
+    const { container } = await act(async () => {
+      return render(
+        <MarkdownViewer
+          filePath="/repo/docs/intro.md"
+          hostTeamKey="acme:core"
+          teamContentPath=""
+        />,
+      );
+    });
+    await resolveBlocksAnd(container, buildBlocks());
+
+    const link = container.querySelector<HTMLAnchorElement>("a[data-internal-href]")!;
+    await act(async () => {
+      fireEvent.click(link);
+    });
+    expect(tileLinks.open).toHaveBeenCalledWith("acme:core", "/repo/docs/other.md");
+  });
+
+  it("a host's opener takes an internal link, not the tiles", async () => {
+    const onNavigate = vi.fn();
+    const { container } = await act(async () => {
+      return render(
+        <MarkdownViewer
+          filePath="/repo/docs/intro.md"
+          hostTeamKey="acme:core"
+          onNavigate={onNavigate}
+          teamContentPath=""
+        />,
+      );
+    });
+    await resolveBlocksAnd(container, buildBlocks());
+
+    const link = container.querySelector<HTMLAnchorElement>("a[data-internal-href]")!;
+    await act(async () => {
+      fireEvent.click(link);
+    });
+    expect(onNavigate).toHaveBeenCalledWith("/repo/docs/other.md");
+    expect(tileLinks.open).not.toHaveBeenCalled();
   });
 
   // Code-review regression guards below:

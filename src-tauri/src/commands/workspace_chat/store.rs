@@ -19,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::index::{
     chat_root, chats_dir, index_path, load_index, log_path, workspace_slug, write_index,
@@ -139,10 +140,14 @@ struct Inner {
     home: Option<PathBuf>,
     index: PersistedIndex,
     positions: HashMap<String, ChatPositions>,
-    missing_once: HashSet<(String, String)>,
+    /// When each saved cursor's handle was first missing from a live listing, in a row.
+    missing_since: HashMap<(String, String), Instant>,
     /// Media messages appended pending whose fetch this process has not finished.
     fetching: HashSet<(String, i64)>,
 }
+
+/// How long a handle must be missing from the live listing before its read cursor goes.
+const PRUNE_AFTER: Duration = Duration::from_secs(10 * 60);
 
 impl Default for WorkspaceChatStore {
     fn default() -> Self {
@@ -151,7 +156,7 @@ impl Default for WorkspaceChatStore {
                 home: None,
                 index: PersistedIndex::default(),
                 positions: HashMap::new(),
-                missing_once: HashSet::new(),
+                missing_since: HashMap::new(),
                 fetching: HashSet::new(),
             })),
         }
@@ -260,21 +265,25 @@ impl WorkspaceChatStore {
         Ok(result)
     }
 
-    /// A handle may be reused for a new launch. Only the same live session owns
-    /// its saved cursors; restores and reconnects retain that session identity.
+    /// A handle may be reused for a new launch (a handoff, restart or role change). The
+    /// new session keeps the handle's `read` position, clamped to the chat's head, and is
+    /// told only what comes after it; a cursor saved without a session id is adopted as is.
+    /// Only the session that owns the cursor can advance it (see `note_read`, `note_told`).
     pub fn position(
         &self,
         workspace: &str,
         handle: &str,
         session: &str,
     ) -> Result<ChatPosition, ChatStoreError> {
+        let head = self.head_id(workspace);
         self.with_positions(workspace, true, |p| {
             let owned = p.cursors.entry(handle.into()).or_default();
             if owned.session_id != session {
-                *owned = super::state::SessionChatPosition {
-                    session_id: session.into(),
-                    ..Default::default()
-                };
+                if !owned.session_id.is_empty() {
+                    owned.position.read = owned.position.read.min(head);
+                    owned.position.told = owned.position.read;
+                }
+                owned.session_id = session.into();
             }
             owned.position
         })
@@ -403,6 +412,17 @@ impl WorkspaceChatStore {
         })
     }
     pub fn prune_positions(&self, live: &HashSet<String>) -> Result<(), ChatStoreError> {
+        self.prune_positions_at(live, Instant::now())
+    }
+
+    /// Drop the cursors of handles that have had no live session for [`PRUNE_AFTER`]. A
+    /// handle missing from one listing, or a few, keeps its cursor: a handoff can leave it
+    /// out of a sweep, and losing the cursor re-announces the whole chat as new.
+    pub(crate) fn prune_positions_at(
+        &self,
+        live: &HashSet<String>,
+        now: Instant,
+    ) -> Result<(), ChatStoreError> {
         let workspaces: Vec<_> = self.list().into_iter().map(|w| w.workspace_id).collect();
         for ws in workspaces {
             let handles = self.with_positions(&ws, false, |p| {
@@ -414,10 +434,13 @@ impl WorkspaceChatStore {
                 for handle in handles {
                     let key = (ws.clone(), handle.clone());
                     if live.contains(&handle) {
-                        inner.missing_once.remove(&key);
-                    } else if !inner.missing_once.insert(key.clone()) {
+                        inner.missing_since.remove(&key);
+                        continue;
+                    }
+                    let since = *inner.missing_since.entry(key.clone()).or_insert(now);
+                    if now.saturating_duration_since(since) >= PRUNE_AFTER {
                         remove.push(handle);
-                        inner.missing_once.remove(&key);
+                        inner.missing_since.remove(&key);
                     }
                 }
             }

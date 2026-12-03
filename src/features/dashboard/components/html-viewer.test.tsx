@@ -13,6 +13,14 @@ vi.mock("../lib/verb-dispatch", () => ({
   verbAnswer: vi.fn(),
 }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+// A link's open with no host opener: the tiles' (`tile-link-navigate.test.ts`).
+const tileLinks = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-link-navigate", () => ({
+  tileLinkNavigate:
+    (teamKey: string) =>
+    (...args: unknown[]) =>
+      tileLinks.open(teamKey, ...args),
+}));
 // The frame checks read the flag before any tile frame exists, as the tile host mount has them.
 beforeAll(() => readTileFlag());
 vi.mock("@/shared/lib/local-profile-session", () => ({ rendererPrincipal: async () => "42" }));
@@ -473,6 +481,35 @@ describe("HtmlViewer postMessage listener", () => {
       ctrlKey: false,
     });
     expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {});
+  });
+
+  it("with no host opener, a link opens through the tiles of the doc's team", async () => {
+    mockGetHttpApiPort.mockResolvedValue(9123);
+    tileLinks.open.mockClear();
+    render(<HtmlViewer filePath={filePath} teamContentPath="/repo" hostTeamKey="acme:core" />);
+    await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toBeTruthy());
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../readme.md",
+      metaKey: true,
+      ctrlKey: false,
+    });
+    expect(tileLinks.open).toHaveBeenCalledWith("acme:core", "/repo/_bmad-output/readme.md", {
+      openInNewTab: true,
+    });
+  });
+
+  it("a host's opener takes a link, not the tiles", async () => {
+    tileLinks.open.mockClear();
+    const onNavigate = await renderWithNav();
+    dispatchIframeMessage({
+      type: "codesense:navigate",
+      href: "../readme.md",
+      metaKey: false,
+      ctrlKey: false,
+    });
+    expect(onNavigate).toHaveBeenCalledWith("/repo/_bmad-output/readme.md", {});
+    expect(tileLinks.open).not.toHaveBeenCalled();
   });
 
   it("a pane's relative link resolves from its team's content, not its panes/ dir", async () => {

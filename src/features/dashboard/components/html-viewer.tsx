@@ -56,6 +56,7 @@ import { Camera } from "lucide-react";
 import { toast } from "sonner";
 import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
@@ -2226,7 +2227,11 @@ export function HtmlViewer({
       if (typeof href !== "string") return;
 
       if (type === "codesense:navigate") {
-        if (!onNavigate) return;
+        // A host that gives no opener (a tile) has its team's links open in the tiles with
+        // tiles on.
+        const openLink =
+          onNavigate ?? (teamKey === "_none" ? undefined : tileLinkNavigate(teamKey));
+        if (!openLink) return;
         // PTS-2: pass teamContentPath as the fallback root for absolute hrefs.
         // A pane lives beside content/, not in it, and sees content the way a
         // dashboard at its root does, so its links resolve from there.
@@ -2236,7 +2241,7 @@ export function HtmlViewer({
         const fragment = href.split("#")[1];
         const openInNewTab = hasMod(event.data);
         const navigate = (path: string) =>
-          onNavigate(path, {
+          openLink(path, {
             ...(openInNewTab ? { openInNewTab: true } : {}),
             ...(fragment ? { hash: `#${fragment}` } : {}),
           });
@@ -2293,6 +2298,7 @@ export function HtmlViewer({
   }, [
     filePath,
     onNavigate,
+    teamKey,
     teamContentPath,
     live,
     port,

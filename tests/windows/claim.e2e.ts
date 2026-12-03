@@ -26,7 +26,7 @@ describe("a tile claimed by the window that shows it", () => {
     await seed();
     label = await open({ id: freshId("claim") });
     await browser.switchToWindow(MAIN);
-    await call("window_move_item", { key: tile, target: label });
+    await call("window_move_item", { key: tile, to: label });
   });
 
   after(async () => {
