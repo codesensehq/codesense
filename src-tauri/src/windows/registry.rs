@@ -347,8 +347,9 @@ pub struct Seed {
 struct Restore {
     to_build: Vec<String>,
     restoring: BTreeSet<String>,
-    /// `main` has applied its state and shown itself once: until then a failed restore never
-    /// backgrounds the app (`persist::fail_restore`).
+    /// `main` has shown itself once (`State::set_shown`): until then a failed restore never
+    /// backgrounds the app (`persist::fail_restore`). Applying its state is not showing it: the
+    /// frontend shows `main` only after that.
     main_shown: bool,
 }
 
@@ -641,6 +642,9 @@ impl State {
         if entry.shown != shown {
             entry.shown = shown;
             self.bump_slice(host, label);
+        }
+        if shown && label == MAIN_LABEL {
+            self.restore.main_shown = true;
         }
         Ok(())
     }
@@ -943,12 +947,8 @@ impl Locked<'_> {
         Iterator::collect(BTreeSet::iter(&self.state.restore.restoring).cloned())
     }
 
-    /// `main` has applied its saved state, just before it shows itself.
-    pub fn mark_main_shown(&mut self) {
-        self.state.restore.main_shown = true;
-    }
-
-    /// Whether `main` has shown itself once (`Locked::mark_main_shown`).
+    /// Whether `main` has shown itself once: `shown::show` on `main`, which the frontend's
+    /// `showWindow()` reaches through `window_show_self`, sets it.
     pub fn main_shown(&self) -> bool {
         self.state.restore.main_shown
     }
