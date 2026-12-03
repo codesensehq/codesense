@@ -17,7 +17,7 @@ export type RoleChatSession = {
 const fetchRoleChat = (handle: string) =>
   invoke<{ sessions: RoleChatSession[] }>("list_role_chat", { handle });
 
-export const hhmm = (ms: number) =>
+const hhmm = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
 /** The label under a session's row: the running one's start, a past one's span and its jump. */

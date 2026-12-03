@@ -20,7 +20,7 @@ import { resolveNamedWorkspaceRequest } from "@/tauri/commands";
 import { NAMED_WORKSPACE_REQUEST_EVENT, type NamedWorkspaceRequestPayload } from "@/tauri/events";
 
 /** A store row as the MCP tools see it: the creator flattened to the session that made it. */
-export type NamedWorkspaceWireRow = NamedWorkspaceRow & { createdBySession?: string };
+type NamedWorkspaceWireRow = NamedWorkspaceRow & { createdBySession?: string };
 
 function toWire(row: NamedWorkspaceRow): NamedWorkspaceWireRow {
   return typeof row.createdBy === "string"

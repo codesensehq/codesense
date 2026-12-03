@@ -4139,7 +4139,7 @@ fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
     if entry.hand_chat == hand_chat::HandChat::Left {
         return entry.chat_workspace_id.clone();
     }
-    super::workspace_chat::resolve::named_workspace_id(entry.meta.workspace.as_deref())
+    super::workspace_chat::resolve::named_workspace_id(Option::as_deref(&entry.meta.workspace))
         .or_else(|| entry.chat_workspace_id.clone())
         .or_else(|| {
             super::workspace_chat::session_workspace_id(
