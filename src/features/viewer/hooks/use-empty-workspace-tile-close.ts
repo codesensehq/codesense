@@ -20,15 +20,21 @@ import {
 } from "../lib/cli-workspace/store/viewer-access";
 import { endEndedTab } from "../lib/terminal-close";
 import { setTileClosing } from "../lib/tile-closing";
-import { closeWorkspaceTile } from "../lib/tile-key-actions";
+import { canCloseWorkspaceTile, closeWorkspaceTile } from "../lib/tile-key-actions";
 
 /**
  * How long a tab gone from every host layout, with no close this viewer asked for, is waited on
  * before it counts as ended. A host announces a move as two layouts, the workspace it left and
  * then the one it joined (`place` in the host's layout publishes both, one event each), and the
  * app applies each event on its own; a tab seen in neither between the two is moving, not ended.
+ * The rule weighs the wait again when the second lands, so it only covers that gap.
+ *
+ * Measured from the code path: the host builds both events in one batch and emits them in one
+ * synchronous loop, the app's reader forwards each frame as it reads it, and the window applies
+ * each event synchronously. Nothing waits between the two, so they arrive back to back, a few
+ * milliseconds apart at most; the margin covers a long task on the window's main thread.
  */
-export const END_SETTLE_MS = 500;
+export const END_SETTLE_MS = 100;
 
 /** A tab whose process ended cleanly: code 0, no signal. It has nothing left to show, unlike a
  *  failure, whose ended bar stays until the person closes it. */
@@ -191,11 +197,13 @@ interface RuleState {
   pending: Map<string, Pending>;
 }
 
-/** A close waiting out the settle window: the tile's live tabs before its last went. */
+/** A close waiting out the settle window: the tile's live tabs before its last went, and its
+ *  tabs that exited cleanly meanwhile, which the tile's close keeps and anything else closes. */
 interface Pending {
   teamKey: string;
   leaf: string;
   before: Map<string, Seen>;
+  exits: TerminalTab[];
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -215,16 +223,20 @@ function closeLeaf(
   return true;
 }
 
-/** Drops the close waiting on `key`. With `keep`, the tabs it waited on stay what the rule last
- *  saw in that tile, so the close is weighed again when the rule next runs for its team (the team
- *  shown again after a switch). */
+/** Drops the close waiting on `key`, closing the tabs that exited cleanly while it waited. With
+ *  `keep`, the tabs it waited on stay what the rule last saw in that tile, so the close is weighed
+ *  again when the rule next runs for its team (the team shown again after a switch). */
 function cancel(state: RuleState, key: string, { keep = false } = {}): void {
   const pending = state.pending.get(key);
   if (!pending) return;
   clearTimeout(pending.timer);
   state.pending.delete(key);
   setTileClosing(pending.teamKey, pending.leaf, false);
-  if (keep) state.seen.get(pending.teamKey)?.live.set(pending.leaf, pending.before);
+  if (keep) {
+    state.seen.get(pending.teamKey)?.live.set(pending.leaf, pending.before);
+    return;
+  }
+  for (const tab of pending.exits) endEndedTab(pending.teamKey, pending.leaf, tab.id);
 }
 
 /** One pass of the rule over `teamKey`'s tiles; see {@link useEmptyWorkspaceTileClose}. */
@@ -248,6 +260,16 @@ function check(state: RuleState, teamKey: string, doc: Document | undefined): vo
       if (exitedClean(tab) && prev.running.has(tab.sessionId)) exits.push({ leaf, tab });
     }
   }
+  // A close waiting out its window is weighed again: a tab back in the tile, or one that turns up
+  // elsewhere (a move's second layout), cancels it at once.
+  for (const [key, pending] of [...state.pending]) {
+    if (pending.teamKey !== teamKey) continue;
+    const back = (now.live.get(pending.leaf)?.size ?? 0) > 0;
+    const stayed = [...pending.before].some(
+      ([session, seen]) => fateOf(s, held, teamKey, pending.leaf, session, seen) === "stayed",
+    );
+    if (back || stayed) cancel(state, key);
+  }
   const closed = new Set<string>();
   for (const [leaf, live] of now.live) {
     const key = tileKey(teamKey, leaf);
@@ -266,9 +288,13 @@ function check(state: RuleState, teamKey: string, doc: Document | undefined): vo
       if (closeLeaf(teamKey, leaf, last, doc)) closed.add(leaf);
       continue;
     }
+    // A tile that cannot close (the only one, or beside only docs) is never marked closing: it
+    // stays, on its empty body.
+    if (!canCloseWorkspaceTile(teamKey, leaf)) continue;
     // Gone with no close asked here: an end only once it stays gone past the settle window.
     setTileClosing(teamKey, leaf, true);
     const timer = setTimeout(() => {
+      const exited = state.pending.get(key)?.exits ?? [];
       state.pending.delete(key);
       setTileClosing(teamKey, leaf, false);
       const at = getViewerState();
@@ -278,16 +304,20 @@ function check(state: RuleState, teamKey: string, doc: Document | undefined): vo
       const ended = [...before].every(
         ([session, seen]) => fateOf(at, heldNow, teamKey, leaf, session, seen) !== "stayed",
       );
-      if (still && empty && ended) closeLeaf(teamKey, leaf, last, doc);
+      const closes = still && empty && ended && closeLeaf(teamKey, leaf, last, doc);
+      if (!closes) for (const tab of exited) endEndedTab(teamKey, leaf, tab.id);
       check(state, teamKey, doc);
     }, END_SETTLE_MS);
-    state.pending.set(key, { teamKey, leaf, before, timer });
+    state.pending.set(key, { teamKey, leaf, before, exits: [], timer });
   }
   for (const { leaf, tab } of exits) {
-    // Kept by its tile's close, or by one about to happen. A tile that stays (the only one, or
-    // beside only docs) shows its empty body once its last tab closed itself.
-    if (closed.has(leaf) || state.pending.has(tileKey(teamKey, leaf))) continue;
-    endEndedTab(teamKey, leaf, tab.id);
+    // Kept by its tile's close, or held by one about to happen until it does or doesn't. A tile
+    // that stays (the only one, or beside only docs) shows its empty body once its last tab
+    // closed itself.
+    if (closed.has(leaf)) continue;
+    const pending = state.pending.get(tileKey(teamKey, leaf));
+    if (pending) pending.exits.push(tab);
+    else endEndedTab(teamKey, leaf, tab.id);
   }
   if (closed.size > 0 || exits.length > 0) {
     const after = getViewerState();

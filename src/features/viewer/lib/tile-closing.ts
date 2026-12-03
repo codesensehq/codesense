@@ -5,7 +5,8 @@ import { create } from "zustand";
  * The workspace tiles about to close: each one's last tab went from every host layout with no
  * close asked in this window, and the empty-tile rule (`use-empty-workspace-tile-close.ts`) waits
  * out its settle window before it counts that as an end. Meanwhile the tile draws no empty body,
- * so a tile that closes never shows one first.
+ * so a tile that closes never shows one first. A tile that could not close (the only one, or one
+ * beside only docs) is never marked, nor is one whose tab turned up elsewhere.
  */
 const useClosingTiles = create<{ keys: ReadonlySet<string> }>(() => ({ keys: new Set() }));
 

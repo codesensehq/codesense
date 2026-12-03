@@ -469,6 +469,33 @@ export function focusTileCell(teamKey: string, cell: string): void {
   if (scope) focusCell(scope, cell);
 }
 
+/** Whether {@link closeWorkspaceTile} would close `leaf`'s tile now, changing nothing. */
+export function canCloseWorkspaceTile(teamKey: string, leaf: string): boolean {
+  return workspaceTileClose(teamKey, leaf) !== null;
+}
+
+/** Whether `leaf`'s workspace tile can close, and the workspace to make active first when it is
+ *  the active one: null when the tiles don't draw it, it is the only tile, or no other workspace
+ *  tile is on screen to be the active one. */
+function workspaceTileClose(
+  teamKey: string,
+  leaf: string,
+): { wasActive: boolean; next: string | undefined } | null {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  if (!scope?.workspaces.has(leaf) || scope.layout.tree?.kind !== "split") return null;
+  const closed = closeTile(scope.layout, leaf);
+  if (!closed) return null;
+  const wasActive = useViewerStore.getState().activeWorkspace[teamKey] === leaf;
+  if (!wasActive) return { wasActive, next: undefined };
+  const others = leafWorkspaceIds(scope.layout.tree).filter((id) => id !== leaf);
+  const next = [closed.focus, ...others].find(
+    (id): id is string => !!id && scope.workspaces.has(id),
+  );
+  // Every other tile is a doc or a tile of tabs: nothing else can be the active workspace, so
+  // the tile stays, on its empty body.
+  return next ? { wasActive, next } : null;
+}
+
 /**
  * Closes the workspace tile `leaf` of `teamKey` as the tile keys close a tile: its leaf leaves the
  * tree, the tile beside takes its space and, with `focus`, the focus. The close is one layout
@@ -484,20 +511,11 @@ export function closeWorkspaceTile(
   leaf: string,
   { focus = false }: { focus?: boolean } = {},
 ): boolean {
-  const scope = scopeOf(teamKey, { workspacesOnly: true });
-  if (!scope?.workspaces.has(leaf) || !closeTile(scope.layout, leaf)) return false;
-  const others = leafWorkspaceIds(scope.layout.tree).filter((id) => id !== leaf);
+  const plan = workspaceTileClose(teamKey, leaf);
+  if (!plan) return false;
+  const { wasActive, next } = plan;
   const store = useViewerStore.getState();
-  const wasActive = store.activeWorkspace[teamKey] === leaf;
-  let next: string | undefined;
-  if (wasActive) {
-    const beside = closeTile(scope.layout, leaf)?.focus ?? null;
-    next = [beside, ...others].find((id): id is string => !!id && scope.workspaces.has(id));
-    // Every other tile is a doc or a tile of tabs: nothing else can be the active workspace, so
-    // the tile stays, on its empty body.
-    if (!next) return false;
-    store.switchWorkspace(teamKey, next);
-  }
+  if (wasActive) store.switchWorkspace(teamKey, next!);
   // The switch may have pinned the drawn tree: the close applies to the tiles as they are now.
   const now = scopeOf(teamKey, { workspacesOnly: true });
   const closed = now && closeTile(now.layout, leaf);

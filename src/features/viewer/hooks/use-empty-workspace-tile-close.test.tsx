@@ -148,9 +148,8 @@ const personEnds = (session: string, workspaceId: string) =>
 const hostExits = (session: string, code: number | null, signal: string | null = null) =>
   act(() => void terminalHost().exit(session, code, signal));
 
-/** Runs `move` on the host and applies its layouts one at a time, `gap` ms apart: a move as two
- *  layout updates, the workspace it left first. */
-async function inTwoUpdates(move: () => void, gap: number) {
+/** Runs `ops` on the host, holding back the layouts it publishes, in order. */
+function holdLayouts(ops: () => void): LayoutInput[] {
   const real = s().applyLayout;
   const held: LayoutInput[] = [];
   useViewerStore.setState({
@@ -159,12 +158,28 @@ async function inTwoUpdates(move: () => void, gap: number) {
       return "applied";
     },
   } as never);
-  move();
+  ops();
   useViewerStore.setState({ applyLayout: real } as never);
+  return held;
+}
+const applyHeld = (input: LayoutInput) => act(() => void s().applyLayout(input));
+
+/** Runs `move` on the host and applies its layouts one at a time, `gap` ms apart: a move as two
+ *  layout updates, the workspace it left first. `between` runs once the first has landed. */
+async function inTwoUpdates(move: () => void, gap: number, between?: () => void) {
+  const held = holdLayouts(move);
   expect(held).toHaveLength(2);
-  await act(() => void real(held[0]));
+  await applyHeld(held[0]);
+  between?.();
   await wait(gap);
-  await act(() => void real(held[1]));
+  await applyHeld(held[1]);
+}
+
+/** Every value `leaf`'s closing mark has had, by render. */
+function closingMarks(leafId: string): boolean[] {
+  const marks: boolean[] = [];
+  renderHook(() => marks.push(useTileClosing(TEAM, leafId)));
+  return marks;
 }
 
 beforeEach(async () => {
@@ -334,9 +349,11 @@ describe("a workspace tile whose last tab ended", () => {
   it("stays when every other tile is a doc or a tile of tabs: nothing else can be the active workspace", async () => {
     seed(["w1"], row(leaf("w1"), leaf(DOC)), { w1: ["a"] });
     renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+    const marks = closingMarks("w1");
     await hostDrops("a");
     expect(leaves()).toEqual(["w1", DOC]);
     expect(tabsOf("w1")).toEqual([]);
+    expect(marks).not.toContain(true);
   });
 
   it("leaves focus where it is when the person was elsewhere", async () => {
@@ -357,12 +374,14 @@ describe("a workspace tile whose last tab ended", () => {
     expect(s().activeWorkspace[TEAM]).toBe("w2");
   });
 
-  it("stays when it is the only tile on screen", async () => {
+  it("stays when it is the only tile on screen, never marked closing", async () => {
     seed(["w1"], leaf("w1"), { w1: ["a"] });
     renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+    const marks = closingMarks("w1");
     await hostDrops("a");
     expect(leaves()).toEqual(["w1"]);
     expect(tabsOf("w1")).toEqual([]);
+    expect(marks).not.toContain(true);
   });
 
   it("is not a workspace that never had a tab: that one stays", async () => {
@@ -490,12 +509,41 @@ describe("a tab that left its tile without ending", () => {
     expect(leaves()).toEqual(["w1", "w2"]);
   });
 
-  it("moved as two layout updates, the workspace it left first: the tile stays", async () => {
+  it("moved as two layout updates, the workspace it left first: the tile stays, its closing mark cleared when the second lands", async () => {
     seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), { w1: ["a"], w2: ["b"] });
     renderHook(() => useEmptyWorkspaceTileClose(TEAM));
-    await inTwoUpdates(() => terminalHost().placeTab("a", keyOf("w2"), "tab"), 100);
+    const closing = renderHook(() => useTileClosing(TEAM, "w1"));
+    let marked = false;
+    await inTwoUpdates(
+      () => terminalHost().placeTab("a", keyOf("w2"), "tab"),
+      END_SETTLE_MS / 2,
+      () => (marked = closing.result.current),
+    );
+    expect(marked).toBe(true);
+    expect(closing.result.current).toBe(false);
     await pastSettle();
     expect(tabsOf("w2")).toEqual(["b", "a"]);
+    expect(leaves()).toEqual(["w1", "w2"]);
+  });
+
+  it("a clean exit racing a move out of the tile: that tab closes itself once the move lands", async () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), { w1: ["a", "c"], w2: ["b"] });
+    renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+    const closing = renderHook(() => useTileClosing(TEAM, "w1"));
+    const held = holdLayouts(() => {
+      terminalHost().exit("c", 0);
+      terminalHost().placeTab("a", keyOf("w2"), "tab");
+    });
+    // w1 with c exited, w1 without a, w2 with a: the first two land as one update.
+    expect(held).toHaveLength(3);
+    await applyHeld(held[1]);
+    expect(closing.result.current).toBe(true);
+    expect(tabsOf("w1")).toEqual(["c"]);
+    await applyHeld(held[2]);
+    expect(closing.result.current).toBe(false);
+    expect(tabsOf("w1")).toEqual([]);
+    expect(popClosedTab(TEAM)?.tab.sessionId).toBe("c");
+    await pastSettle();
     expect(leaves()).toEqual(["w1", "w2"]);
   });
 
