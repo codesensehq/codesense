@@ -458,6 +458,8 @@ impl ContentAccess {
         if Result::ok(still).as_ref() != Some(&folder) {
             return self.per_row_view_entries(relative);
         }
+        #[cfg(test)]
+        OWN_LAYER_ADMITTED_ONCE.set(true);
         Ok(rows)
     }
     /// The own layer's rows of the folder `relative`, with the folder admitted once: its canonical
@@ -537,9 +539,7 @@ impl ContentAccess {
                         || CallerScope::visible(&self.caller, &Path::join(&lexical, name))
                 });
                 if kept {
-                    let path = Path::join(&self.own, &child);
-                    let value = json!({"id":path,"path":path,"name":name,"kind":"dir","relativePath":child,"root":self.own});
-                    keep_first(&mut rows, name, value);
+                    keep_first(&mut rows, name, self.dir_row(&child, name, None));
                 }
             } else if std::fs::FileType::is_file(&kind) {
                 let row = if name == crate::context_repo::TEAM_CONTENT_DIR {
@@ -557,15 +557,11 @@ impl ContentAccess {
                     if !admitted {
                         continue;
                     }
-                    timed(Share::Build, || {
-                        let mut value = row_with_meta(row_meta(), &real, &meta);
-                        value["root"] = json!(self.own);
-                        value["relativePath"] = json!(child);
-                        if let Some(team) = &inherited_from {
-                            value["inheritedFrom"] = json!(team);
-                        }
-                        Ok(value)
-                    })
+                    let mut value = timed(Share::Build, || row_with_meta(row_meta(), &real, &meta));
+                    if let Some(team) = &inherited_from {
+                        value["inheritedFrom"] = json!(team);
+                    }
+                    Ok(value)
                 };
                 if let Ok(mut value) = row {
                     value["relativePath"] = json!(child);
@@ -585,6 +581,16 @@ impl ContentAccess {
             .per_row_view_entries(&relative)?
             .into_values()
             .collect())
+    }
+    /// A folder's row in a view listing, at its lexical path under the own content, whichever
+    /// layer holds it: `team` names the inherited layer's team.
+    fn dir_row(&self, child: &Path, name: &str, team: Option<&str>) -> Value {
+        let path = Path::join(&self.own, child);
+        let mut value = json!({"id":path,"path":path,"name":name,"kind":"dir","relativePath":child,"root":self.own});
+        if let Some(team) = team {
+            value["inheritedFrom"] = json!(team);
+        }
+        value
     }
     /// The folder `relative` lists through a view: each layer's names, nearest layer first, each
     /// child admitted on its own. A file's row is [`Self::row_for_path`]'s; a folder's is built
@@ -624,12 +630,7 @@ impl ContentAccess {
                 continue;
             };
             if node.kind == NodeKind::Dir {
-                let path = self.own.join(&child);
-                let mut value = json!({"id":path,"path":path,"name":name,"kind":"dir","relativePath":child,"root":self.own});
-                if let Some(team) = &team {
-                    value["inheritedFrom"] = json!(team);
-                }
-                rows.entry(name.to_string()).or_insert(value);
+                keep_first(rows, &name, self.dir_row(&child, &name, team));
             } else if node.kind == NodeKind::File {
                 let Some(path) = timed(Share::Admit, || content.file_path(child_str)) else {
                     continue;
@@ -640,7 +641,7 @@ impl ContentAccess {
                     if let Some(team) = &team {
                         value["inheritedFrom"] = json!(team);
                     }
-                    rows.entry(name.to_string()).or_insert(value);
+                    keep_first(rows, &name, value);
                 }
             }
         }
@@ -1300,6 +1301,10 @@ type RecheckHook = Option<Box<dyn FnOnce()>>;
 
 #[cfg(test)]
 thread_local! {
+    /// Set when a view listing served its own layer's rows with the folder admitted once, so a
+    /// test can tell that path from the per-row loop it falls back to.
+    pub(crate) static OWN_LAYER_ADMITTED_ONCE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
     /// Run once, between a listing building its rows and re-checking its folder, so a test can
     /// move the folder there.
     pub(crate) static BEFORE_FOLDER_RECHECK: std::cell::RefCell<RecheckHook> =

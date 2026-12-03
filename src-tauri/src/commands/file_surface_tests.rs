@@ -1405,17 +1405,68 @@ fn assert_view_listing_is_todays(
     listed
 }
 
+/// Whether `view_pairs(..)[pair]` lists `dir` with its own layer's folder admitted once. Each
+/// pair listing the child team's folder does where the child holds the folder as a real one; the
+/// parent's view over its own folder does where the parent holds it and its child, the caller,
+/// sees it through a shared file. A folder through a link, one the layer doesn't hold, one the
+/// caller is refused, and any listing of an ancestor's folder go per row.
+#[cfg(unix)]
+fn lists_own_layer_once(pair: usize, dir: &str) -> bool {
+    match pair {
+        0..=3 => matches!(dir, "" | "dir" | "dir/sub"),
+        4 => matches!(dir, "" | "dir" | "shared-dir"),
+        _ => false,
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_view_listing_equals_todays_loop_for_every_caller_pair() {
     let (_tmp, _outside, root) = view_tree();
-    for (label, access) in view_pairs(&root) {
+    for (pair, (label, access)) in view_pairs(&root).into_iter().enumerate() {
         for pass in ["cold", "warm"] {
             for dir in ["", "dir", "dir/sub", "shared-dir", "hidden-dir", "link-dir"] {
+                OWN_LAYER_ADMITTED_ONCE.set(false);
                 assert_view_listing_is_todays(&access, dir, &format!("{label} ({pass})"));
+                assert_eq!(
+                    OWN_LAYER_ADMITTED_ONCE.take(),
+                    lists_own_layer_once(pair, dir),
+                    "{label} ({pass}): {dir:?} admitted once"
+                );
             }
         }
     }
+}
+
+/// Rows built from the canonical folder keep today's shape when the org is reached through a
+/// link: a file's id and path are its real path, a folder's its lexical one.
+#[cfg(unix)]
+#[test]
+fn a_team_reached_through_a_link_lists_files_at_their_real_path() {
+    let (_tmp, _outside, root) = view_tree();
+    let aliases = tempfile::tempdir().unwrap();
+    let alias = aliases.path().canonicalize().unwrap().join("org");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    let access = app_access(&alias, Some("child"), "child");
+    assert_eq!(access.own, alias.join("child/content"));
+    OWN_LAYER_ADMITTED_ONCE.set(false);
+    let listed = assert_view_listing_is_todays(&access, "dir", "through a link");
+    assert!(
+        OWN_LAYER_ADMITTED_ONCE.take(),
+        "the folder is admitted once"
+    );
+    for (name, row) in &listed {
+        let path = Path::new(row["path"].as_str().unwrap());
+        assert_eq!(row["id"], row["path"], "{name}");
+        if row["kind"] == "dir" {
+            assert_eq!(path, alias.join("child/content/dir").join(name));
+        } else if name == "shared-in-dir.md" {
+            assert_eq!(path, root.join("parent/content/dir/shared-in-dir.md"));
+        } else {
+            assert_eq!(path, root.join("child/content/dir").join(name), "{name}");
+        }
+    }
+    assert!(listed.contains_key("story.md") && listed.contains_key("sub"));
 }
 
 #[test]
