@@ -9,9 +9,10 @@ import { probeReached } from "../../../src/app/e2e-probe-stage";
 export const MAIN = "main";
 
 /** What a spec asks the seed for beyond the probe org and team (`WindowsE2eSeedOptions` in
- *  `src/app/e2e-windows-control.ts`). `activeTeam`: make the seeded team `main`'s active team,
- *  so its terminal section and tile host show, with what runs only there (the tiled terminal
- *  reconcile); the seed resolves once the tile host mounts. Off by default. */
+ *  `src/app/e2e-windows-control.ts`). `activeTeam`: make the seeded team `main`'s active team
+ *  and show its terminal section; the seed resolves once the tile host mounts. The tiled
+ *  terminal reconcile runs whenever tiles are on, the section shown or hidden; the door can only
+ *  show the section, never hide it. Off by default. */
 interface SeedOptions {
   activeTeam?: boolean;
 }

@@ -181,7 +181,7 @@ describe("the terminal section while it is hidden", () => {
     expect(leaves()).toEqual([]);
   });
 
-  it("still returns orphaned tiled terminals to their tray, with no host mounted", async () => {
+  it("mounts the tiled terminal reconcile, with no host mounted", async () => {
     mount(false);
     await flush();
     expect(host()).toBeNull();

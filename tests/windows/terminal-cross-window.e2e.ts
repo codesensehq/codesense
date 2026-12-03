@@ -41,7 +41,7 @@ async function entries(session: string): Promise<Entry[]> {
 }
 
 /** Waits until `session` is in `main`'s tray: tile tag gone, marked hidden. A timeout says what
- *  `main` showed, and whether it mounts the tile host its reconcile runs in. */
+ *  `main` showed, and whether its tile host is mounted (the reconcile runs without it). */
 async function waitForTray(session: string, why: string): Promise<void> {
   try {
     await browser.waitUntil(
@@ -71,7 +71,8 @@ describe("a shell tile in a satellite", () => {
   let refs: ReturnType<typeof sessionRef>[] = [];
 
   before(async () => {
-    // main returns tiled terminals no tile holds only while its tile host shows.
+    // The seeded team is main's active team, its terminal section shown, so main's tiles
+    // start from a known state. main returns tiled terminals no tile holds either way.
     await seed({ activeTeam: true });
     await openShell(workspace, moved, process.env.HOME!);
     await openShell(workspace, control, process.env.HOME!);
