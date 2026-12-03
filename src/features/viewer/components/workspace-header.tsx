@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * A story workspace's header, above its tiles while tiles are on: who launched the story's lead,
- * the story's id, title and stage, a needs chip while something about the story waits on the
- * person, the Party button once an agent joins the workspace's room, the Diff button, and ⋯
- * (the story's team and its threads). Once the story merged it also reads the merged line and
+ * the story's id, title and stage (a press on the stage opens the stage picker), a needs chip
+ * while something about the story waits on the person, the Party button once an agent joins the
+ * workspace's room, the Diff button, and ⋯ (the story's team and its threads). Once the story merged it also reads the merged line and
  * offers "Close and keep the workspace".
  *
  * It is the `workspace-header` F6 stop, between the nav and the tiles. As it narrows the needs
@@ -33,6 +33,7 @@ import {
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
 import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
+import { StatusSelectorPopover } from "@/shared/components/status-selector-popover";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import {
   selectForegroundTileRoot,
@@ -132,6 +133,41 @@ function RoomWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspac
   );
 }
 
+/** The story's stage pill: a press opens the stage picker, as the CLI area's tile does. A
+ *  workspace whose stage the pipeline has not read yet shows the pill alone. */
+function HeaderStage({
+  teamKey,
+  workspace,
+  label,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const changeStoryStatus = useViewerStore((s) => s.changeStoryStatus);
+  const pill = (
+    <span
+      className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
+      data-testid="workspace-header-stage"
+    >
+      {label}
+    </span>
+  );
+  if (!workspace.storyStatus) return pill;
+  return (
+    <StatusSelectorPopover
+      currentStatus={workspace.storyStatus}
+      onSelect={(status) => changeStoryStatus(teamKey, workspace.id, status)}
+      open={open}
+      onOpenChange={setOpen}
+      triggerAriaLabel={`Stage: ${label}. Change stage`}
+    >
+      {pill}
+    </StatusSelectorPopover>
+  );
+}
+
 export function WorkspaceHeader({
   teamKey,
   workspace,
@@ -142,7 +178,8 @@ export function WorkspaceHeader({
   storyId: string;
 }) {
   const landmarkRef = useLandmark("workspace-header");
-  const facts = useStoryFacts(workspace.storyFilePath);
+  // Read again when the stage changes, from the stage picker or anywhere else.
+  const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
   const title = facts.title ?? workspace.storyTitle ?? null;
   const merged = isMergedStage(facts.stage);
   return (
@@ -168,12 +205,11 @@ export function WorkspaceHeader({
         </span>
       )}
       {facts.stage && (
-        <span
-          className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
-          data-testid="workspace-header-stage"
-        >
-          {merged ? "Done" : facts.stage}
-        </span>
+        <HeaderStage
+          teamKey={teamKey}
+          workspace={workspace}
+          label={merged ? "Done" : facts.stage}
+        />
       )}
       <NeedsChip teamKey={teamKey} storyId={storyId} />
       <span className="ml-auto" />

@@ -20,12 +20,25 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 
 // The switch itself (its agent CLI detection, its counts) is its own file's; here only where it is drawn.
 vi.mock("./session-chat-cli-switch", () => ({
-  SessionChatCliSwitch: ({ tabId, iconOnly }: { tabId: string; iconOnly?: boolean }) => (
-    <span data-testid={`switch-${tabId}`} data-icon-only={String(!!iconOnly)} />
+  SessionChatCliSwitch: ({
+    tabId,
+    iconOnly,
+    agent,
+  }: {
+    tabId: string;
+    iconOnly?: boolean;
+    agent?: boolean;
+  }) => (
+    <span
+      data-testid={`switch-${tabId}`}
+      data-icon-only={String(!!iconOnly)}
+      data-agent={String(!!agent)}
+    />
   ),
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { sessionsRunningProcesses, type RuntimeSessionReference } from "@/tauri/commands";
 import {
   selectActiveTerminalTab,
@@ -107,6 +120,18 @@ describe("WorkspaceTileTabBar", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
     await waitFor(() => expect(screen.getByTestId("switch-sid-c")).toBeInTheDocument());
     expect(screen.queryByTestId("switch-sid-b")).toBeNull();
+  });
+
+  it("keeps the switch on an agent's tab once the agent ended, and on no shell's", async () => {
+    const ended = { sessionId: "sid-b", alive: false, kind: "registered", agentRevision: "a@1" };
+    useAgentListProjectionStore.setState({ sessions: [ended] } as never);
+    renderBar();
+    expect(screen.getByTestId("switch-sid-b")).toHaveAttribute("data-agent", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("switch-sid-c")).toHaveAttribute("data-agent", "false"),
+    );
+    useAgentListProjectionStore.setState({ sessions: null } as never);
   });
 
   it("opens a new terminal in the workspace with + New tab", async () => {

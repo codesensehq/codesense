@@ -346,7 +346,7 @@ describe("an agent tile's switch", () => {
   });
 });
 
-describe("an agent tile's Party badge", () => {
+describe("an agent tile's Chat count", () => {
   const withMail = (row: Partial<SessionListRow>) =>
     useInboxSessionsStore.setState((s) => ({
       sessions: s.sessions!.map((r) =>
@@ -355,21 +355,8 @@ describe("an agent tile's Party badge", () => {
     }));
   const chat = () => screen.getByRole("radio", { name: /^Chat/ });
 
-  it("counts the person's unread in its workspace's Party chat on the Chat icon, apart from its direct mail", () => {
-    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 7 });
-    setRoomUnread({ "story:S-1": 4, "story:S-2": 9 });
-    render(<AgentTileSwitch tileKey={DEV} />);
-    // The room's count for the person, not the posts the agent has yet to read (groupUnread).
-    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread, 4 in Party chat");
-    expect(chat().querySelector("[data-party-count]")!.textContent).toBe("4");
-    // Opening the room reads it: the badge goes with the count.
-    act(() => setRoomUnread({ "story:S-1": 0, "story:S-2": 9 }));
-    expect(chat().querySelector("[data-party-count]")).toBeNull();
-    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
-  });
-
-  it("has no badge for a session in no workspace's chat", () => {
-    withMail({ chatWorkspaceId: null, unread: 1, groupUnread: 0 });
+  it("has no Party badge: the room's count is on the workspace header alone", () => {
+    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 0 });
     setRoomUnread({ "story:S-1": 4 });
     render(<AgentTileSwitch tileKey={DEV} />);
     expect(chat().querySelector("[data-party-count]")).toBeNull();

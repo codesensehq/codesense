@@ -37,6 +37,11 @@ interface AgentInboxRailTarget {
    * moved to another pane) never acts on an old request again.
    */
   composeHandled?: number;
+  /**
+   * Shown after its agent ended (a workspace agent tab's Chat): its history, kept until the
+   * person flips to the CLI, the tab closes or a new CLI starts in it.
+   */
+  ended?: boolean;
 }
 
 interface AgentInboxRailState {
@@ -53,7 +58,8 @@ interface AgentInboxRailState {
   clearOpenedAsAgent: (sessionId: string) => void;
   /** Forget everything about a session: its open chat and its pending mark. */
   forget: (sessionId: string) => void;
-  open: (sessionId: string, opts?: { compose?: boolean }) => void;
+  /** `ended`: an agent that has ended may show its chat too (its history). */
+  open: (sessionId: string, opts?: { compose?: boolean; ended?: boolean }) => void;
   close: (sessionId: string) => void;
   /** Show the session's workspace room; asked again on the chat it flips back, unless `show`. */
   openGroup: (sessionId: string, opts?: { show?: boolean }) => void;
@@ -144,6 +150,8 @@ function watchEligibility(): void {
     // Only a shown chat goes with its agent. A hidden one is the person's choice for the tab,
     // held through the exit and any later CLI there until the tab closes (`forget`).
     const ended = Object.keys(bySession).filter((id) => {
+      // A chat shown after its agent ended stays, until a new CLI starts in the tab.
+      if (bySession[id]?.ended) return isRunningAgent(agent, id);
       if (!bySession[id]?.shown || isRunningAgent(agent, id)) return false;
       // A layout refresh or reconnect temporarily hides live controls. Remember
       // the open rail until current lifecycle evidence confirms the agent ended.
@@ -194,15 +202,17 @@ export const useAgentInboxRailStore = create<AgentInboxRailState>((set) => ({
     ),
   open: (sessionId, opts) =>
     set((s) => {
-      if (!isRunningAgent(useAgentStateStore.getState(), sessionId)) return s;
+      const running = isRunningAgent(useAgentStateStore.getState(), sessionId);
+      if (!running && !opts?.ended) return s;
       watchEligibility();
       const compose = opts?.compose === true;
       const cur = s.bySession[sessionId];
       const composeRequest = compose ? (cur?.composeRequest ?? 0) + 1 : (cur?.composeRequest ?? 0);
-      if (cur?.shown && cur.composeRequest === composeRequest) return s;
-      return {
-        bySession: { ...s.bySession, [sessionId]: { ...cur, composeRequest, shown: true } },
-      };
+      const ended = running ? undefined : true;
+      if (cur?.shown && cur.composeRequest === composeRequest && cur.ended === ended) return s;
+      const next = { ...cur, composeRequest, shown: true, ended };
+      if (!ended) delete next.ended;
+      return { bySession: { ...s.bySession, [sessionId]: next } };
     }),
   openGroup: (sessionId, opts) =>
     set((s) => {
@@ -247,8 +257,10 @@ export const useAgentInboxRailStore = create<AgentInboxRailState>((set) => ({
         !isRunningAgent(useAgentStateStore.getState(), sessionId)
       )
         return s;
+      // A flip to the CLI is the person's choice, held as any other, however the chat showed.
+      const { ended: _, ...kept } = cur ?? { composeRequest: 0 };
       return {
-        bySession: { ...s.bySession, [sessionId]: { composeRequest: 0, ...cur, shown: false } },
+        bySession: { ...s.bySession, [sessionId]: { ...kept, shown: false } },
         pending: { ...s.pending, [sessionId]: undefined },
       };
     }),
@@ -305,11 +317,13 @@ export function useAgentChatShown(sessionId: string): boolean {
   return useAgentInboxRailStore((s) => s.bySession[sessionId]?.shown === true);
 }
 
-/** Whether the chat covers `sessionId`'s tab: it is shown and the agent still runs. */
+/** Whether the chat covers `sessionId`'s tab: it is shown and the agent still runs, or it was
+ *  shown after the agent ended. */
 export function useChatCovers(sessionId: string): boolean {
   const shown = useAgentChatShown(sessionId);
+  const afterEnd = useAgentInboxRailStore((s) => s.bySession[sessionId]?.ended === true);
   const running = useRunningAgent(sessionId);
-  return shown && running;
+  return shown && (running || afterEnd);
 }
 
 const CHAT_PANE = "[data-focus-pane], [data-pane-id], [data-pane-active]";
@@ -327,10 +341,15 @@ function paneOfChat(sessionId: string): Element | null {
 
 /**
  * Show `sessionId`'s chat over its terminal. `focus`: the composer takes the keyboard (a click or
- * the shortcut); `keep`: it stays where it is (an arrow key on the Chat | CLI switch).
+ * the shortcut); `keep`: it stays where it is (an arrow key on the Chat | CLI switch). `ended`:
+ * an agent that has ended shows its chat's history too (a workspace agent tab).
  */
-export function showAgentChat(sessionId: string, how: "focus" | "keep") {
-  useAgentInboxRailStore.getState().open(sessionId, { compose: how === "focus" });
+export function showAgentChat(
+  sessionId: string,
+  how: "focus" | "keep",
+  opts?: { ended?: boolean },
+) {
+  useAgentInboxRailStore.getState().open(sessionId, { compose: how === "focus", ...opts });
 }
 
 /** Show `sessionId`'s CLI, handing it the keyboard on `focus` and leaving it on `keep`. */

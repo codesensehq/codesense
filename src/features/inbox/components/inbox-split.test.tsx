@@ -9,6 +9,8 @@ import {
   closeAgentInboxRail,
   markOpenedAsAgent,
   openAgentInboxRail,
+  showAgentChat,
+  showAgentCli,
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 
@@ -159,6 +161,23 @@ describe("InboxSplit", () => {
     });
     await screen.findByTestId("chat-overlay");
     expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an ended agent's chat, its history, when asked for it over the ended CLI", async () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    render(
+      <InboxSplit tab={TAB} teamKey="o:t">
+        <Terminal />
+      </InboxSplit>,
+    );
+    act(() => showAgentChat(TAB.sessionId, "keep"));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    act(() => showAgentChat(TAB.sessionId, "keep", { ended: true }));
+    expect(await screen.findByTestId("chat-overlay")).toBeVisible();
+    expect(screen.getByTestId("terminal").parentElement).toHaveAttribute("inert");
+    act(() => showAgentCli(TAB.sessionId, "keep"));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    expect(screen.getByTestId("terminal").parentElement).not.toHaveAttribute("inert");
   });
 
   it.each(AGENT_RUNTIMES)(
