@@ -2190,7 +2190,7 @@ mod tests {
     #[test]
     fn kit_chat_text_matches_the_shipped_kit() {
         let kit = kit_section();
-        let chat = kit["chat"].as_str().expect("kit.chat text");
+        let chat = kit["helpers"]["chat"].as_str().expect("kit.chat text");
         for needle in [
             "onDone?",
             "kit.chat.emojiPicker(",
