@@ -69,6 +69,22 @@ export async function seen(workspace: string): Promise<Seen> {
   };
 }
 
+/** Every entry for `session` in any workspace of any live host, as the current window's viewer
+ *  sees it, with the workspace that holds it. */
+export async function everywhere(session: string): Promise<(Tab & { workspace: string })[]> {
+  const replies = ok(
+    "terminal_layout_snapshot",
+    await invoke("terminal_layout_snapshot", { clientBootId: await bootId() }),
+  ) as Reply[];
+  return replies.flatMap((r) =>
+    r.mode === "live" && r.snapshot
+      ? Object.entries(r.snapshot.workspaces).flatMap(([workspace, { tabs }]) =>
+          tabs.filter((t) => t.session === session).map((t) => ({ ...t, workspace })),
+        )
+      : [],
+  );
+}
+
 /** Opens a shell tab `session` in `workspace` (created at `cwd` when absent), 80x24. */
 export async function openShell(workspace: string, session: string, cwd: string): Promise<void> {
   ok(
