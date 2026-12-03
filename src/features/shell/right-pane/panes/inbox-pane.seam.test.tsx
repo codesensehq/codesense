@@ -5636,3 +5636,76 @@ describe("the composer's GIF button", () => {
     expect(p.doc.activeElement).toBe(el(p, "draft"));
   });
 });
+
+describe("the composer's emoji picker inserts through the browser", () => {
+  const EMOJI = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+      "utf8",
+    ),
+  );
+  async function pickFromPicker(p: PaneDoc, typed?: () => void) {
+    (p.win as unknown as { fetch: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => EMOJI,
+    });
+    type(p, "hi there");
+    const draft = el(p, "draft") as HTMLTextAreaElement;
+    draft.setSelectionRange(3, 8);
+    // The typing's own debounced save lands first, so a count starts from the pick.
+    await new Promise((r) => setTimeout(r, 300));
+    typed?.();
+    fireEvent.click(el(p, "emoji"));
+    const cell = await waitFor(() => {
+      const c = p.doc.querySelector<HTMLElement>('.ep [role="gridcell"], .ep [role="option"]');
+      expect(c).not.toBeNull();
+      return c!;
+    });
+    const glyph = cell.textContent!.trim();
+    fireEvent.click(cell);
+    return { draft, glyph };
+  }
+
+  it("takes the pick over the selection as one insertText, one input event and one draft save", async () => {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    await openThread(p);
+    const exec = vi.fn((_command: string, _ui: boolean, text: string) => {
+      const box = p.doc.activeElement as HTMLTextAreaElement;
+      box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+      box.dispatchEvent(new p.win.Event("input", { bubbles: true }) as unknown as Event);
+      return true;
+    });
+    (p.doc as unknown as { execCommand: unknown }).execCommand = exec;
+    const inputs = vi.fn();
+    el(p, "draft").addEventListener("input", inputs);
+    const { draft, glyph } = await pickFromPicker(p, () => inputs.mockClear());
+    expect(inputs).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledTimes(1);
+    expect(exec).toHaveBeenCalledWith("insertText", false, glyph);
+    expect(draft.value).toBe(`hi ${glyph}`);
+    // The input event and the pick's own call share the debounce: the draft is saved once, with
+    // the glyph in it.
+    const withGlyph = () =>
+      calls("save_app_state").filter((c) => JSON.stringify(c[1]).includes(`hi ${glyph}`)).length;
+    await waitFor(() => expect(withGlyph()).toBe(1));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(withGlyph()).toBe(1);
+  }, 20000);
+
+  it.each([
+    ["there is no execCommand", undefined],
+    ["it declines", () => false],
+  ])(
+    "writes the value once when %s",
+    async (_name, exec) => {
+      const p = await openInbox(true, PANE_WITH_GIFS);
+      await openThread(p);
+      (p.doc as unknown as { execCommand: unknown }).execCommand = exec;
+      const { draft, glyph } = await pickFromPicker(p);
+      expect(draft.value).toBe(`hi ${glyph}`);
+      expect(draft.selectionStart).toBe(3 + glyph.length);
+    },
+    20000,
+  );
+});

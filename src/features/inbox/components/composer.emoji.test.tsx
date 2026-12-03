@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
+import { stubInsertText } from "@/test/insert-text-stub";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentSessionRow } from "@/tauri/commands";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -92,7 +93,12 @@ beforeEach(() => {
     cmd === "send_inbox_as_human" ? { status: "sent", messageId: 1 } : undefined,
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+let insertText: ReturnType<typeof stubInsertText> | undefined;
+afterEach(() => {
+  insertText?.restore();
+  insertText = undefined;
+  vi.unstubAllGlobals();
+});
 
 /** The 1:1 chat in an agent tile whose turn is running, so Esc in its box would interrupt. */
 async function openChat() {
@@ -256,4 +262,73 @@ describe("the 1:1 chat's emoji button", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+describe("an emoji insert through the browser's undo stack (an agent's chat)", () => {
+  async function pickRocket() {
+    fireEvent.change(box(), { target: { value: "hi there" } });
+    box().setSelectionRange(3, 8);
+    await openPicker();
+    search().value = "rocket";
+    search().dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() =>
+      expect(picker().querySelector('[role="rowgroup"][aria-label="Results"]')).not.toBeNull(),
+    );
+    fireEvent.keyDown(search(), { key: "Enter" });
+  }
+
+  it("puts a shortcode in as one insertText and one input event, with the draft following", async () => {
+    insertText = stubInsertText();
+    await openChat();
+    await typeText("ship :thumbs");
+    insertText.inputs.count = 0;
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(insertText.calls).toEqual([
+      { args: ["insertText", false, "👍 "], focused: true, start: 5, end: 12 },
+    ]);
+    expect(insertText.inputs.count).toBe(1);
+    expect(insertText.writes).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("ship 👍 ");
+    expect(shortcodes().hidden).toBe(true);
+  });
+
+  it("puts a picker pick in over the selection as one insertText and one input event", async () => {
+    insertText = stubInsertText();
+    await openChat();
+    fireEvent.change(box(), { target: { value: "hi there" } });
+    box().setSelectionRange(3, 8);
+    insertText.inputs.count = 0;
+    await pickRocket();
+    expect(insertText.calls.map((c) => ({ ...c, focused: undefined }))).toEqual([
+      { args: ["insertText", false, "🚀"], focused: undefined, start: 3, end: 8 },
+    ]);
+    expect(insertText.calls[0]!.focused).toBe(true);
+    expect(insertText.inputs.count).toBe(1);
+    expect(insertText.writes).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("hi 🚀");
+    expect(document.activeElement).toBe(box());
+  });
+
+  it.each(["refuses", "throws", "absent"] as const)(
+    "writes a pick's value once, with no input event, when execCommand %s",
+    async (mode) => {
+      insertText = stubInsertText(mode);
+      await openChat();
+      await pickRocket();
+      expect(box()).toHaveValue("hi 🚀");
+      expect(insertText.writes).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(["refuses", "throws", "absent"] as const)(
+    "writes a shortcode's value once when execCommand %s",
+    async (mode) => {
+      insertText = stubInsertText(mode);
+      await openChat();
+      await typeText("ship :thumbs");
+      fireEvent.keyDown(box(), { key: "Enter" });
+      expect(box()).toHaveValue("ship 👍 ");
+      expect(insertText.writes).toHaveBeenCalledTimes(1);
+    },
+  );
 });

@@ -17,6 +17,22 @@
     return node;
   }
   var imeKey = (event) => Boolean(event && (event.isComposing || event.keyCode === 229));
+  function insertUndoable(box, start, end, text) {
+    box.focus();
+    box.setSelectionRange(start, end);
+    let done = false;
+    if (!box.readOnly && typeof document.execCommand === "function") {
+      try {
+        done = document.execCommand("insertText", false, text) === true;
+      } catch {
+        done = false;
+      }
+    }
+    if (!done) {
+      box.setRangeText(text, start, end);
+      box.setSelectionRange(start + text.length, start + text.length);
+    }
+  }
 
   // src-tauri/src/http/routes/dashboard_kit/chat/copy.js
   var CHAT_COPY = {
@@ -2832,11 +2848,6 @@
       return { item, keyword: loose ? item.tags.find((t) => t.startsWith(loose)) ?? null : null, mark: markOf(item.name, words[0]) };
     });
   }
-  function insertAt(value, start, end, text) {
-    const at = (n) => Math.max(0, Math.min(value.length, Number(n) || 0));
-    const [a, b] = [at(start), at(end)].sort((x, y) => x - y);
-    return { value: value.slice(0, a) + text + value.slice(b), caret: a + text.length };
-  }
   var PART = "(?![\\p{Emoji_Modifier}\\p{Regional_Indicator}])(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Emoji_Modifier_Base}(?=\\p{Emoji_Modifier}))\\p{Emoji_Modifier}?";
   var JOINED = "\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?";
   var ONE = `(?:\\p{Regional_Indicator}{2}|\\u{1F3F4}[\\u{E0061}-\\u{E007A}]+\\u{E007F}|[0-9#*]\\uFE0F?\\u20E3|${PART}(?:\\u200D${JOINED})*)`;
@@ -3445,12 +3456,9 @@
       const match = matches[i], found = current();
       if (!found || !match) return;
       const glyph = glyphOf(match.item), { start, end } = found;
-      const { value, caret } = insertAt(box.value, start, end, end < box.value.length ? glyph : glyph + " ");
       close();
-      box.value = value;
-      box.setSelectionRange(caret, caret);
-      box.focus();
-      onInsert(value, { e: match.item.e, name: match.item.name, toneable: match.item.toneable });
+      insertUndoable(box, start, end, end < box.value.length ? glyph : glyph + " ");
+      onInsert(box.value, { e: match.item.e, name: match.item.name, toneable: match.item.toneable });
     }
     const stop = (e) => {
       e.preventDefault();

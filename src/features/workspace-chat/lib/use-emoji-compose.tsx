@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useRef, useState } from "react";
-import { insertAt } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
+import { insertUndoable } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/dom.js";
 import {
   mountEmojiPicker,
   type EmojiPick,
@@ -124,12 +124,10 @@ export function useEmojiCompose({
         remember(item);
         const box = textareaRef.current;
         if (!box) return;
-        const { value, caret } = insertAt(box.value, box.selectionStart, box.selectionEnd, glyph);
-        // On the element first, so the caret can follow before React re-renders the same value.
-        box.value = value;
-        box.setSelectionRange(caret, caret);
-        onChangeRef.current(value);
-        box.focus();
+        // On the element first (as the browser's own edit, so ⌘Z takes it back), so the caret can
+        // follow before React re-renders the same value.
+        insertUndoable(box, box.selectionStart, box.selectionEnd, glyph);
+        onChangeRef.current(box.value);
       },
       onClose: (reason) => {
         releaseSheet();
