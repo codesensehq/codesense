@@ -4980,8 +4980,59 @@ fn validate_team_activation_profile(
 ///
 /// SW-XS-3: activating or switching a team writes no workspace content — there
 /// is no Startup or TeamSwitch wave any more.
+///
+/// The UI's commit. Its first one is the boot restore of the saved team, which
+/// yields to an explicit switch made before it: the backend keeps the switched
+/// team and the switch is announced again, so the UI (which may have started
+/// listening after the first announcement) follows it.
 #[tauri::command]
 pub async fn set_active_team_for_wave<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    codesense_home: String,
+    github_user_id: u64,
+    org_slug: String,
+    team: String,
+    source_repos: Vec<SourceRepoSlug>,
+) -> Result<(), String> {
+    let requested = crate::mcp::state::ActiveTeam {
+        org_slug: org_slug.clone(),
+        team_name: team.clone(),
+    };
+    if let Some(explicit) = app
+        .try_state::<crate::mcp::state::ActiveTeamState>()
+        .and_then(|active| active.ui_commit(&requested))
+    {
+        log::info!(
+            target: "content_engine::sync::wave",
+            "set_active_team_for_wave: boot restore of org={} team={} yields to the explicit switch to org={} team={}",
+            org_slug,
+            team,
+            explicit.org_slug,
+            explicit.team_name
+        );
+        crate::mcp::setup_tools::emit_active_team_switch(
+            &app,
+            &crate::mcp::setup_tools::ActiveTeamSwitched {
+                org_slug: explicit.org_slug,
+                team: explicit.team_name,
+            },
+        );
+        return Ok(());
+    }
+    activate_team_for_wave(
+        app,
+        codesense_home,
+        github_user_id,
+        org_slug,
+        team,
+        source_repos,
+    )
+    .await
+}
+
+/// The team activation itself, for every caller (the UI's commit above and an
+/// MCP `set_active_team`).
+pub(crate) async fn activate_team_for_wave<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     codesense_home: String,
     github_user_id: u64,

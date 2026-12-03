@@ -429,6 +429,97 @@ async fn r9_team_main_clone_edit_adopts_nothing() {
     });
 }
 
+/// A team switch made over MCP while the app boots outlives the boot restore:
+/// the UI's first commit (its saved team) yields, and the backend keeps the
+/// switched team. The UI's next commit applies as usual.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn boot_restore_keeps_an_explicit_team_switch() {
+    let fx = fixture();
+    crate::commands::watch::start_watching(fx.handle(), Some(fx.principal()), Vec::new(), 1)
+        .await
+        .expect("start the real watcher");
+    fx.app.manage(crate::mcp::state::ActiveTeamState::default());
+    let active = fx.app.state::<crate::mcp::state::ActiveTeamState>();
+    let switched = crate::mcp::state::ActiveTeam {
+        org_slug: ORG.to_string(),
+        team_name: "switched".to_string(),
+    };
+    std::fs::create_dir_all(
+        fx.home
+            .join("users/42/orgs/acme/api")
+            .join(&switched.team_name)
+            .join("content"),
+    )
+    .unwrap();
+    // The MCP switch, as `set_active_team` makes it.
+    active.note_explicit_switch(switched.clone());
+    crate::commands::content_engine::activate_team_for_wave(
+        fx.handle(),
+        fx.home.to_string_lossy().into_owned(),
+        USER_ID,
+        ORG.to_string(),
+        switched.team_name.clone(),
+        vec![fx.slug.clone()],
+    )
+    .await
+    .expect("activate the switched team");
+
+    // The boot restore of the saved team.
+    crate::commands::content_engine::set_active_team_for_wave(
+        fx.handle(),
+        fx.home.to_string_lossy().into_owned(),
+        USER_ID,
+        ORG.to_string(),
+        TEAM.to_string(),
+        vec![fx.slug.clone()],
+    )
+    .await
+    .expect("the boot restore settles");
+    assert_eq!(active.get(), Some(switched));
+
+    crate::commands::content_engine::set_active_team_for_wave(
+        fx.handle(),
+        fx.home.to_string_lossy().into_owned(),
+        USER_ID,
+        ORG.to_string(),
+        TEAM.to_string(),
+        vec![fx.slug.clone()],
+    )
+    .await
+    .expect("a later commit applies");
+    assert_eq!(
+        active.get().map(|team| team.team_name),
+        Some(TEAM.to_string())
+    );
+}
+
+/// With no explicit switch, the boot restore commits the saved team.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn boot_restore_without_a_switch_restores_the_saved_team() {
+    let fx = fixture();
+    crate::commands::watch::start_watching(fx.handle(), Some(fx.principal()), Vec::new(), 1)
+        .await
+        .expect("start the real watcher");
+    fx.app.manage(crate::mcp::state::ActiveTeamState::default());
+    crate::commands::content_engine::set_active_team_for_wave(
+        fx.handle(),
+        fx.home.to_string_lossy().into_owned(),
+        USER_ID,
+        ORG.to_string(),
+        TEAM.to_string(),
+        vec![fx.slug.clone()],
+    )
+    .await
+    .expect("the boot restore settles");
+    assert_eq!(
+        fx.app.state::<crate::mcp::state::ActiveTeamState>().get(),
+        Some(crate::mcp::state::ActiveTeam {
+            org_slug: ORG.to_string(),
+            team_name: TEAM.to_string(),
+        })
+    );
+}
+
 /// R11: a both-diverged file (team source AND worktree edited since the last
 /// sync) under every surviving stimulus: no conflict row is recorded and no
 /// `conflict-detected` event fires — nothing even looks at it.
