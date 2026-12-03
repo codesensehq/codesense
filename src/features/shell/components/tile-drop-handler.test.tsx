@@ -496,7 +496,7 @@ describe("a drop", () => {
     const before = cells();
     runStatusLineAction(line.id);
     expect(cells()).toBe(before);
-    expect(lines().line?.text).toBe("Nothing to undo");
+    expect(lines().line?.text).toBe("Nothing to undo: the layout changed since");
   });
 });
 
@@ -608,7 +608,7 @@ describe("a terminal pressed in a workspace's panes", () => {
     runStatusLineAction(line.id);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, AGENT]);
     expect(terminals.toTray).not.toHaveBeenCalled();
-    expect(lines().line?.text).toBe("Nothing to undo");
+    expect(lines().line?.text).toBe("Nothing to undo: the layout changed since");
   });
 
   it("a shell's edge drop is recorded once its host has tagged it tiled, not before", async () => {

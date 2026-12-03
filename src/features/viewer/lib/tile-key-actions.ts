@@ -20,7 +20,8 @@ import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-client";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { postStatusLine } from "@/shared/stores/status-line-store";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { postStatusLine, statusLinePosts } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileExpand } from "@/shared/stores/tile-expand";
@@ -37,8 +38,12 @@ import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { restoreLayout } from "@/shared/tiling/layout-restore";
 import {
+  nextLayoutRedo,
+  nextLayoutUndo,
   recordLayoutChange,
+  redoLayoutChange,
   undoLayoutChange,
+  type LayoutActor,
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
 import { evenSizes, leafWorkspaceIds, swapLeaves } from "@/shared/tiling/mosaic-tree";
@@ -102,6 +107,8 @@ export function tileKeysOn(): boolean {
 export function resetTileKeysForTests(): void {
   flag = false;
   read = null;
+  clearTimeout(pendingOffer);
+  pendingOffer = undefined;
 }
 
 type Cells = TileLayout["cells"];
@@ -223,14 +230,65 @@ function snapshot(scope: TileScope, layout: TileLayout): LayoutSnapshot {
   return { key: scope.layoutKey, tree: layout.tree, tabs };
 }
 
+/** The person's layout gestures whose step the status line offers to undo. */
+const OFFERS_UNDO: ReadonlySet<string> = new Set([
+  "tile.joinSplit",
+  "tab.reorder",
+  "tile.closeKey",
+  "tile.moveTo",
+  "tile.splitRight",
+  "tile.splitDown",
+  "tile.dragJoin",
+  "tile.dragSplit",
+  "tile.dragReorder",
+  "tile.dragSwap",
+  "tile.resize",
+  "sizes.swap",
+  "sizes.evenOut",
+  "sizes.closeTile",
+]);
+
+const PERSON: LayoutActor = { kind: "person" };
+
+/** The Undo offer waiting for its turn: a newer change's offer replaces it. */
+let pendingOffer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Offers Undo (⌥⌘Z) for 10 s on the status line after a person's layout step in `teamKey`,
+ * once the gesture is done: a gesture that says what it did, with its own Undo (a drop, a
+ * removed tile), posts first and this offer stays out of its way.
+ */
+function offerLayoutUndo(teamKey: string): void {
+  const posts = statusLinePosts();
+  clearTimeout(pendingOffer);
+  pendingOffer = setTimeout(() => {
+    pendingOffer = undefined;
+    if (statusLinePosts() !== posts) return;
+    postStatusLine({
+      kind: "undo",
+      text: "Layout changed",
+      action: {
+        label: "Undo",
+        keyHint: formatKeystrokeDisplay("CmdOrCtrl+Alt+Z"),
+        run: () => void undoTileLayout(teamKey),
+      },
+    });
+  });
+}
+
 /** Commits `next` over `scope`'s layout, with `closes` (closed-list ops) in the same commit,
- *  and unless `record` is false records it once for undo. False when the layout didn't change. */
+ *  and unless `record` is false records it once for undo, by `by` (the person by default).
+ *  False when the layout didn't change. */
 function commit(
   scope: TileScope,
   next: TileLayout,
   cause: LayoutCause,
   gesture?: KitOp,
-  { record = true, closes = [] }: { record?: boolean; closes?: readonly KitOp[] } = {},
+  {
+    record = true,
+    closes = [],
+    by = PERSON,
+  }: { record?: boolean; closes?: readonly KitOp[]; by?: LayoutActor } = {},
 ): boolean {
   const { layout, teamKey } = scope;
   const store = useViewerStore.getState();
@@ -241,8 +299,10 @@ function commit(
   }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
-  if (record)
-    recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), { kind: "person" });
+  const recorded = record && recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), by);
+  if (recorded && by.kind === "person" && "gesture" in cause && OFFERS_UNDO.has(cause.gesture)) {
+    offerLayoutUndo(scope.teamKey);
+  }
   return true;
 }
 
@@ -264,14 +324,17 @@ export function commitTileLayout(
 }
 
 /** Records the change from `before` to `teamKey`'s tiles as they are now as one layout undo
- *  step, for a change committed elsewhere (a terminal opened into a tile). A tree of workspaces
- *  alone counts. False with the flag off or nothing changed. */
-export function recordTileLayoutChange(teamKey: string, before: TileLayout): boolean {
+ *  step by `by` (the person by default), for a change committed elsewhere (a terminal opened
+ *  into a tile, an agent's open). A tree of workspaces alone counts. False with the flag off or
+ *  nothing changed. */
+export function recordTileLayoutChange(
+  teamKey: string,
+  before: TileLayout,
+  by: LayoutActor = PERSON,
+): boolean {
   const scope = scopeOf(teamKey, { anyTree: true });
   if (!scope) return false;
-  return recordLayoutChange(snapshot(scope, before), snapshot(scope, scope.layout), {
-    kind: "person",
-  });
+  return recordLayoutChange(snapshot(scope, before), snapshot(scope, scope.layout), by);
 }
 
 /** A divider released over `teamKey`'s tiles, or stepped by its arrow keys (`keyed`): the split at
@@ -287,26 +350,40 @@ export function resizeTileSplit(
   const before = tileLayoutOf(teamKey);
   const cause: LayoutCause = { gesture: keyed ? "sizes.divider" : "tile.resize" };
   useViewerStore.getState().setForegroundNodeSizes(teamKey, path, sizes, cause);
-  return record && recordTileLayoutChange(teamKey, before);
+  const recorded = record && recordTileLayoutChange(teamKey, before);
+  if (recorded) offerLayoutUndo(teamKey);
+  return recorded;
 }
 
 /**
- * Undoes `teamKey`'s last recorded tile layout change: the step's layout before goes back
- * through the same commit a drop or a key makes, with nothing recorded (the step moves to redo).
- * The one place a layout step is applied, for the status line's Undo and the undo key. When the
- * layout drifted from what the step left, or nothing is recorded, nothing changes and the status
- * line says so. False when nothing was undone, and with the flag off or no tile on screen.
+ * Undoes `teamKey`'s last recorded tile layout change, the person's or an agent's: the step's
+ * layout before goes back through the same commit a drop or a key makes, with nothing recorded
+ * (the step moves to redo). With `redo`, the last undone step's layout after comes back the same
+ * way (⌥⇧⌘Z). The one place a layout step is applied, for the status line's Undo and the keys.
+ * When the layout drifted from what the step left, or nothing is recorded, nothing changes and
+ * the status line says so. False when nothing was undone, and with the flag off or no tile on
+ * screen.
  */
-export function undoTileLayout(teamKey: string): boolean {
-  const scope = scopeOf(teamKey);
+export function undoTileLayout(teamKey = getActiveTeamKey(), { redo = false } = {}): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
   if (!scope) return false;
-  const before = undoLayoutChange(snapshot(scope, scope.layout));
-  if (!before) {
-    postStatusLine({ kind: "info", text: "Nothing to undo" });
+  const now = snapshot(scope, scope.layout);
+  const had = (redo ? nextLayoutRedo : nextLayoutUndo)(now.key) !== null;
+  const to = (redo ? redoLayoutChange : undoLayoutChange)(now);
+  if (!to) {
+    const none = redo ? "Nothing to redo" : "Nothing to undo";
+    // A drifted layout cleared its steps: say why the step there was is gone.
+    postStatusLine({ kind: "info", text: had ? `${none}: the layout changed since` : none });
     return false;
   }
-  const back = restoreLayout(before, scope.layout);
-  return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
+  const back = restoreLayout(to, scope.layout);
+  const cause: LayoutCause = { gesture: redo ? "layout.redo" : "layout.undo" };
+  return commit(scope, back, cause, undefined, { record: false });
+}
+
+/** ⌥⇧⌘Z: redoes `teamKey`'s last undone layout step, as `undoTileLayout` undoes one. */
+export function redoTileLayout(teamKey = getActiveTeamKey()): boolean {
+  return undoTileLayout(teamKey, { redo: true });
 }
 
 /**
@@ -413,7 +490,8 @@ export function tryOpenKeyInTiles(
     preview = false,
     empty = false,
     focus: takeFocus = true,
-  }: { preview?: boolean; empty?: boolean; focus?: boolean } = {},
+    by = PERSON,
+  }: { preview?: boolean; empty?: boolean; focus?: boolean; by?: LayoutActor } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
   let scope = scopeOf(teamKey, { empty, workspacesOnly: true });
@@ -446,7 +524,7 @@ export function tryOpenKeyInTiles(
       : placeKey(layout, key, focus, workspaces, join);
   if (!placed) return "full";
   if (!open) forgetFileTileState(key);
-  commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
+  commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open, by });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
   if (takeFocus) {

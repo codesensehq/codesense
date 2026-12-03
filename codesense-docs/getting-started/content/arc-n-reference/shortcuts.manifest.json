@@ -419,6 +419,20 @@
           "menu": "Close tile on the tile's ⋯ menu"
         },
         {
+          "id": "viewer.undo-tile-layout",
+          "label": "Undo Layout Change",
+          "mac": "⌘⌥Z",
+          "winLinux": "Ctrl+Alt+Z",
+          "menu": "Status line → Undo, for 10 seconds after a layout change"
+        },
+        {
+          "id": "viewer.redo-tile-layout",
+          "label": "Redo Layout Change",
+          "mac": "⌘⌥⇧Z",
+          "winLinux": "Ctrl+Alt+Shift+Z",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.focus-landmark-next",
           "label": "Focus Next Region",
           "mac": "F6",

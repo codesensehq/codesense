@@ -117,6 +117,8 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.full-height-tile-up",
   "viewer.full-height-tile-down",
   "viewer.close-tile",
+  "viewer.undo-tile-layout",
+  "viewer.redo-tile-layout",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ];
 /** Workspace actions on the active viewer document, which Settings is not: the story keys
