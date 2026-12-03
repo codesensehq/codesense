@@ -19,6 +19,8 @@ import {
   setCloseUnsavedPrompt,
   setNamedWorkspaceAgents,
   setDiscardedAgentsStopper,
+  setDiscardedTabsDropper,
+  setNamedWorkspaceTabs,
   setNamedWorkspacesPersistence,
   useNamedWorkspaces,
   type NamedWorkspacesPersistence,
@@ -204,5 +206,51 @@ describe("useNamedWorkspaces", () => {
       createNamedWorkspace({ name: "Live", createdBy: "person" });
     });
     expect(result.current.map((r) => r.name)).toEqual(["Live"]);
+  });
+});
+
+describe("joined tabs", () => {
+  const TABS = { keys: ["doc:acme:core/README.md", "party:ws:lobby"], active: "party:ws:lobby" };
+
+  it("save captures the joined tabs and reopen hands them back after a restart", async () => {
+    const id = createNamedWorkspace({ name: "Tabs", createdBy: "person" });
+    setNamedWorkspaceTabs(id, TABS);
+    expect((await captured.list()).length).toBe(0);
+    await saveNamedWorkspace(id);
+    expect((await captured.list())[0]?.tabs).toEqual(TABS);
+
+    resetRowsKeepingBackend();
+    await loadNamedWorkspaces();
+    openNamedWorkspace(id);
+    expect(namedWorkspaceById(id)?.tabs).toEqual(TABS);
+  });
+
+  it("a saved workspace autosaves each change, and no keys clears them", async () => {
+    const id = createNamedWorkspace({ name: "Auto", createdBy: "person" });
+    await saveNamedWorkspace(id);
+    setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"] });
+    expect((await captured.list())[0]?.tabs).toEqual({ keys: ["party:ws:lobby"] });
+    setNamedWorkspaceTabs(id, { keys: [] });
+    expect((await captured.list())[0]).not.toHaveProperty("tabs");
+  });
+
+  it("discard drops the joined tabs", async () => {
+    const dropped: string[] = [];
+    setDiscardedTabsDropper((id) => dropped.push(id));
+    const id = createNamedWorkspace({ name: "Gone", createdBy: "person" });
+    setNamedWorkspaceTabs(id, TABS);
+    expect(await closeNamedWorkspace(id, { discard: true, interactive: false })).toBe("discarded");
+    expect(dropped).toEqual([id]);
+  });
+
+  it("closing a saved workspace keeps its tabs", async () => {
+    const dropped: string[] = [];
+    setDiscardedTabsDropper((id) => dropped.push(id));
+    const id = createNamedWorkspace({ name: "Kept", createdBy: "person" });
+    setNamedWorkspaceTabs(id, TABS);
+    await saveNamedWorkspace(id);
+    expect(await closeNamedWorkspace(id, { interactive: false })).toBe("closed");
+    expect(dropped).toEqual([]);
+    expect((await captured.list())[0]?.tabs).toEqual(TABS);
   });
 });

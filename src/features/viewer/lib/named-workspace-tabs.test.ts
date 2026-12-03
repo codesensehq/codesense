@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  closeNamedWorkspace,
+  createNamedWorkspace,
+  loadNamedWorkspaces,
+  namedWorkspaceById,
+  openNamedWorkspace,
+  resetNamedWorkspacesForTests,
+  saveNamedWorkspace,
+  setDiscardedTabsDropper,
+  setNamedWorkspacesPersistence,
+  type NamedWorkspacesPersistence,
+  type SavedNamedWorkspace,
+} from "@/shared/stores/named-workspaces";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+
+import {
+  dropJoinedTabs,
+  followJoinedTabs,
+  joinedTabsOf,
+  restoreJoinedTabs,
+} from "./named-workspace-tabs";
+
+const TEAM = "acme/core";
+const DOC = "doc:acme:core/README.md";
+const DASH = "dashboard:built-in:acme/overview";
+const ROOM = "party:ws:lobby";
+
+const cells = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+const join = (id: string, key: string) =>
+  useTileCellTabs.getState().update(TEAM, (c) => openTab(c, id, key));
+
+let backend: NamedWorkspacesPersistence;
+let unfollow: () => void = () => {};
+beforeEach(() => {
+  resetNamedWorkspacesForTests();
+  useTileCellTabs.setState({ byTeam: {} });
+  const records = new Map<string, SavedNamedWorkspace>();
+  backend = {
+    list: async () => [...records.values()].map((r) => structuredClone(r)),
+    put: async (r) => void records.set(r.id, structuredClone(r)),
+    delete: async (id) => void records.delete(id),
+  };
+  setNamedWorkspacesPersistence(backend);
+  setDiscardedTabsDropper(dropJoinedTabs);
+  unfollow = followJoinedTabs();
+});
+afterEach(() => {
+  unfollow();
+  resetNamedWorkspacesForTests();
+  useTileCellTabs.setState({ byTeam: {} });
+});
+
+describe("joinedTabsOf", () => {
+  it("keeps the joined keys, never the workspace's own id or a terminal tab", () => {
+    join("ws:a", DOC);
+    join("ws:a", "tab-1");
+    join("ws:a", ROOM);
+    expect(joinedTabsOf(cells(), "ws:a")).toEqual({ keys: [DOC, ROOM], active: ROOM });
+    useTileCellTabs.getState().update(TEAM, (c) => openTab(c, "ws:a", "ws:a"));
+    expect(joinedTabsOf(cells(), "ws:a")).toEqual({ keys: [DOC, ROOM] });
+    expect(joinedTabsOf(cells(), "ws:none")).toBeUndefined();
+  });
+});
+
+describe("a named workspace's joined tabs", () => {
+  it("save captures them, and reopening after a restart puts them back in order", async () => {
+    const id = createNamedWorkspace({ name: "Docs", createdBy: "person" });
+    join(id, DOC);
+    join(id, DASH);
+    join(id, ROOM);
+    useTileCellTabs.getState().update(TEAM, (c) => openTab(c, id, DASH));
+    await saveNamedWorkspace(id);
+    expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC, DASH, ROOM], active: DASH });
+
+    // A change after the save autosaves.
+    useTileCellTabs.getState().update(TEAM, (c) => openTab(c, id, ROOM));
+    expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC, DASH, ROOM], active: ROOM });
+
+    // Restart: the window's cells are gone, the record is read back closed.
+    unfollow();
+    resetNamedWorkspacesForTests();
+    useTileCellTabs.setState({ byTeam: {} });
+    setNamedWorkspacesPersistence(backend);
+    unfollow = followJoinedTabs();
+    await loadNamedWorkspaces();
+    openNamedWorkspace(id);
+    restoreJoinedTabs(TEAM, id, namedWorkspaceById(id)?.tabs);
+    expect(tabsOf(cells(), id)).toEqual({ keys: [id, DOC, DASH, ROOM], active: ROOM });
+  });
+
+  it("restoring keeps the tabs already there and adds no key twice", () => {
+    const id = createNamedWorkspace({ name: "Twice", createdBy: "person" });
+    join(id, ROOM);
+    join("ws:other", DASH);
+    restoreJoinedTabs(TEAM, id, { keys: [DOC, ROOM, DASH], active: DOC });
+    expect(tabsOf(cells(), id)).toEqual({ keys: [id, ROOM, DOC], active: DOC });
+    expect(tabsOf(cells(), "ws:other").keys).toEqual(["ws:other", DASH]);
+  });
+
+  it("closing a saved workspace keeps its record when the cell changes after", async () => {
+    const id = createNamedWorkspace({ name: "Closed", createdBy: "person" });
+    join(id, DOC);
+    await saveNamedWorkspace(id);
+    await closeNamedWorkspace(id, { interactive: false });
+    dropJoinedTabs(id);
+    expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC], active: DOC });
+  });
+
+  it("discard drops the workspace's cell", async () => {
+    const id = createNamedWorkspace({ name: "Gone", createdBy: "person" });
+    join(id, DOC);
+    join("ws:other", ROOM);
+    expect(await closeNamedWorkspace(id, { discard: true, interactive: false })).toBe("discarded");
+    expect(cells().has(id)).toBe(false);
+    expect(cells().has("ws:other")).toBe(true);
+  });
+});
