@@ -603,6 +603,12 @@
   border-radius: 0;
   container: cs-emoji-sheet / size;
 }
+/* Under 88 px above the composer (data-sheet-cover: less than its search and one row), it
+   covers the whole chat as the GIF picker does; closing it brings the draft and Send back. */
+.wc[data-gif-sheet][data-sheet-cover] .wc-emoji-anchor .cs-emoji.ep {
+  inset: 0;
+  height: auto;
+}
 /* The shortcode list stays a list there: just above the composer (--cs-gif-room is the chat's
    height above it), from the field's left edge. */
 .wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.sc {
