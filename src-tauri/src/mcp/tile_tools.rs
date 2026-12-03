@@ -352,15 +352,17 @@ pub fn tile_open<R: tauri::Runtime>(
 }
 
 /// The `doc:` ref of `path` when it is a file of the content of `team_key` (`<org>:<team>`),
-/// whose org is rooted at `org_root`; `None` for a path outside it.
+/// whose org is rooted at `org_root`, as the team's own content admits it; `None` for a path
+/// outside it.
 pub fn doc_ref_of_path(
     org_root: &std::path::Path,
     team_key: &str,
     path: &std::path::Path,
 ) -> Option<String> {
+    use crate::context_repo::inheritance::{team_view, ContentRoot, TeamView};
     let (org, team) = team_key.split_once(':')?;
-    let content = crate::context_repo::path_to_team_content_dir(org_root, team);
-    let rel = Result::ok(path.strip_prefix(&content))?;
+    let view = team_view(org_root, org, team);
+    let rel = ContentRoot::relative(&TeamView::own_content(&view), path)?;
     let parts: Option<Vec<&str>> = Iterator::collect(rel.components().map(|part| match part {
         std::path::Component::Normal(name) => name.to_str(),
         _ => None,
