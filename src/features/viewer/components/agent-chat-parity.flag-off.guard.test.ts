@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * With the tiles flag off, none of the agent tile's chat parts mount: the agent tab's face and its
- * folded and live marks, the Party badge on the Chat icon, the Dev | Party rooms, the activity
+ * folded and live marks, the Dev | Party rooms, the activity
  * row, the closed composer, the caught-up pill and the first-new-line marker under it. Each is set
- * or drawn by one tile file only,
- * and those files mount only under the tile host, whose one mount site reads the flag
+ * or drawn by tile files only (the agent tile body, and a workspace leaf's body for the activity
+ * row and the chat's extras), and those files mount only under the tile host, whose one mount site reads the flag
  * (`tile-host-mount.test.tsx`). Today's chat overlay, switch and tab bar without these props are
  * checked as before in their own tests.
  */
@@ -61,7 +61,7 @@ describe("the agent tile's chat parts have tile-only callers", () => {
       "the activity row",
       /\bAgentActivityRow\b/,
       `${V}/agent-activity-row.tsx`,
-      [`${V}/agent-tile-body.tsx`],
+      [`${V}/agent-tile-body.tsx`, `${V}/workspace-terminal-panels.tsx`],
     ],
     [
       "the closed composer",
@@ -85,10 +85,10 @@ describe("the agent tile's chat parts have tile-only callers", () => {
       "the chat's extras",
       /ChatOverlayExtrasContext\.Provider/,
       "src/features/inbox/components/chat-overlay-extras.ts",
-      [`${V}/agent-tile-body.tsx`],
+      [`${V}/agent-tile-body.tsx`, `${V}/workspace-terminal-panels.tsx`],
     ],
     [
-      "the agent tile's switch, with its Party badge",
+      "the agent tile's switch",
       /\bAgentTileSwitch\b/,
       `${V}/agent-tile-parts.tsx`,
       ["src/features/shell/components/cell-tab-parts.tsx"],
@@ -97,8 +97,8 @@ describe("the agent tile's chat parts have tile-only callers", () => {
     expect(usersOf(pattern, home)).toEqual(callers);
   });
 
-  it("the Party badge is asked for only by the agent tile's switch", () => {
-    expect(usersOf(/^\s*party(=\{true\})?\s*$/m, "")).toEqual([`${V}/agent-tile-parts.tsx`]);
+  it("no switch asks for a Party badge: the room's count is on the workspace header", () => {
+    expect(usersOf(/^\s*party(=\{true\})?\s*$/m, "")).toEqual([]);
   });
 
   it("the rooms show only for a chat whose view a tile sets, and only the agent tile body sets it", () => {
