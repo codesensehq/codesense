@@ -5,7 +5,8 @@
  * protected one: a pin, a key the caller keeps (a cell's active tab) or a key a registered keep
  * predicate names (a file with an unsaved edit, an agent that needs you). Protected bodies count
  * toward the cap; when they alone exceed it every other hidden body goes and the pass stops.
- * Under memory pressure the cap halves (`tileKeepAliveCap`).
+ * Under memory pressure the cap halves (`tileKeepAliveCap`). An evicted body that shows again
+ * mounts anew, and the host reports it (`onEvictedReload`), so its reload is never silent.
  *
  * A visible body is never hidden, so it is never a candidate. A hidden body's frames still count
  * against the frame budget, which applies its own cap; this policy adds none to it.
@@ -70,4 +71,22 @@ export function evictHidden({
     excess -= 1;
   }
   return evicted;
+}
+
+type ReloadListener = (key: string) => void;
+
+const reloadListeners = new Set<ReloadListener>();
+
+/** Listens for a body the host evicted that mounts again, a new mount whose state started over.
+ *  Returns its unsubscribe. */
+export function onEvictedReload(listener: ReloadListener): () => void {
+  reloadListeners.add(listener);
+  return () => {
+    reloadListeners.delete(listener);
+  };
+}
+
+/** Tells the listeners that the host mounted `key` again after evicting it. */
+export function reportEvictedReload(key: string): void {
+  for (const listener of reloadListeners) listener(key);
 }

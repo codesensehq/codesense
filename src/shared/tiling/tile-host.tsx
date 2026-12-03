@@ -40,7 +40,7 @@ import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
 import type { SizesCommitCause, TileDividerOptions } from "./tile-group";
 import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
-import { evictHidden } from "./tile-keep-alive";
+import { evictHidden, reportEvictedReload } from "./tile-keep-alive";
 
 /** Where a body sits, relative to the host's root. A folded body (its cell measures no area)
  *  keeps its last position and size. */
@@ -502,6 +502,16 @@ export function TileHost({
     for (const key of view.displayed) shownAt.current.set(key, ++clock.current);
   }, [view]);
 
+  // The keys the keep-alive evicted: one that mounts again starts over, and says so. Checked
+  // before this commit's eviction, which marks keys still in `mounted`.
+  const evictedKeys = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    for (const key of mounted) {
+      if (!evictedKeys.current.delete(key)) continue;
+      reportEvictedReload(key);
+    }
+  }, [mounted]);
+
   useLayoutEffect(() => {
     const hidden = mounted
       .filter((key) => !view.displayed.has(key))
@@ -515,6 +525,7 @@ export function TileHost({
     if (evicted.length === 0) return;
     const gone = new Set(evicted);
     for (const key of gone) {
+      evictedKeys.current.add(key);
       shownAt.current.delete(key);
       store.forget(key);
     }
