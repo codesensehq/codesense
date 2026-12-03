@@ -314,25 +314,55 @@ describe("a window that never put a file's tabs back", () => {
   });
 });
 
-describe("a tab change alone", () => {
-  it("saves the foreground on screen, never a rail the window doesn't show", async () => {
-    const rail: LayoutTarget = { kind: "foreground", teamKey: TEAM, railKey: "epic" };
-    const railFile = fileOf((await layoutFileRef(rail)).file.id);
-    railFile.rev = 1;
-    railFile.tree = leaf("ws-a");
-    railFile.tabs.set("ws-a", { tabs: ["ws-a", NOTES], active: NOTES });
-    store.tabs.set("ws-a", { tabs: ["ws-a", STORY], active: STORY });
+describe("a tile in the flat foreground and a rail", () => {
+  const RAIL: LayoutTarget = { kind: "foreground", teamKey: TEAM, railKey: "epic" };
+
+  /** A launch that reads the team's flat foreground and its rail, whichever shows. */
+  async function launchBoth() {
     resetLayoutClientForTests();
     useTileCellTabs.setState({ byTeam: {} });
     const s = state();
     s.foregroundLayoutByRail = { [TEAM]: { epic: { root: leaf("ws-a") } } } as never;
     await hydrateLayouts(s, (update) => Object.assign(s, update(s)));
-    commands.groupCommit.mockClear();
+  }
 
-    setCells({ "ws-a": { keys: ["ws-a", STORY, PLAN], active: PLAN } });
+  it("saves a tab closed while grouped to both, so a relaunch keeps it closed, its active tab right", async () => {
+    const railFile = fileOf((await layoutFileRef(RAIL)).file.id);
+    railFile.rev = 1;
+    railFile.tree = leaf("ws-a");
+    for (const f of [store, railFile]) {
+      f.tabs.set("ws-a", { tabs: ["ws-a", STORY, NOTES], active: NOTES });
+    }
+    await launchBoth();
+    setCells({ "ws-a": { keys: ["ws-a", STORY], active: STORY } });
     await flushGroupCommits();
-    expect(store.tabs.get("ws-a")).toEqual({ tabs: ["ws-a", STORY, PLAN], active: PLAN });
-    expect(railFile.tabs.get("ws-a")).toEqual({ tabs: ["ws-a", NOTES], active: NOTES });
-    expect(railFile.rev).toBe(1);
+    for (const f of [store, railFile]) {
+      expect(f.tabs.get("ws-a")).toEqual({ tabs: ["ws-a", STORY], active: STORY });
+    }
+
+    await launchBoth();
+    expect(cells().get("ws-a")).toEqual({ keys: ["ws-a", STORY], active: STORY });
+  });
+});
+
+describe("a file read before the launch", () => {
+  it("has its tabs put back when the window next reads it, and saves them from then on", async () => {
+    const rail: LayoutTarget = { kind: "foreground", teamKey: TEAM, railKey: "later" };
+    const railFile = fileOf((await layoutFileRef(rail)).file.id);
+    railFile.rev = 1;
+    railFile.tree = leaf("ws-z");
+    railFile.tabs.set("ws-z", { tabs: ["ws-z", PLAN], active: PLAN });
+    resetLayoutClientForTests();
+    useTileCellTabs.setState({ byTeam: {} });
+    await readLayout(rail);
+    const s = state();
+    await hydrateLayouts(s, (update) => Object.assign(s, update(s)));
+    expect(cells().has("ws-z")).toBe(false);
+
+    await readLayout(rail);
+    expect(cells().get("ws-z")).toEqual({ keys: ["ws-z", PLAN], active: PLAN });
+    setCells({ "ws-z": { keys: ["ws-z", PLAN, NOTES], active: NOTES } });
+    await flushGroupCommits();
+    expect(railFile.tabs.get("ws-z")).toEqual({ tabs: ["ws-z", PLAN, NOTES], active: NOTES });
   });
 });
