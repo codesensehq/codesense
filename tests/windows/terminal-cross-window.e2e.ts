@@ -15,40 +15,55 @@
 import { browser, expect } from "@wdio/globals";
 
 import { closeWindowAndWait, freshId, invoke, MAIN, open, seed } from "./lib/driver";
-import { call, openShell, seen, sessionRef } from "./lib/terminal";
+import { call, everywhere, openShell, seen, sessionRef } from "./lib/terminal";
 
 const SKIPPED = "the driver cannot mount a tile host in a satellite in this build";
 const TEAM = "root:windows-e2e";
+// A host workspace key, `<team>|<form>` (`src/shared/lib/workspace-key.ts`): `main` reads its
+// tiled terminals only from keys it can split into a team.
+const KEY_SEPARATOR = "|";
 // `TILE_TAG` and `USER_HIDDEN_TAG` (`src/shared/lib/terminal-layout-projection.ts`).
 const TILE = "tile";
 const HIDDEN = "hidden";
 
 interface Entry {
   session: string;
+  workspace: string;
   state: { kind: string };
   tags: Record<string, string>;
 }
 
-/** Every entry for `session` in `workspace`, as `main` sees it. */
-async function entries(workspace: string, session: string): Promise<Entry[]> {
+/** Every entry for `session`, in any workspace, as `main` sees it: a terminal whose home has no
+ *  workspace record is placed in its team's active workspace once it is back in the tray. */
+async function entries(session: string): Promise<Entry[]> {
   await browser.switchToWindow(MAIN);
-  const { tabs } = await seen(workspace);
-  return (tabs as unknown as Entry[]).filter((t) => t.session === session);
+  return (await everywhere(session)) as unknown as Entry[];
 }
 
-async function waitForTray(workspace: string, session: string, why: string): Promise<void> {
-  await browser.waitUntil(
-    async () => {
-      const [entry] = await entries(workspace, session);
-      return !!entry && entry.tags[HIDDEN] === "tab" && !(TILE in entry.tags);
-    },
-    { timeout: 30_000, interval: 250, timeoutMsg: why },
-  );
+/** Waits until `session` is in `main`'s tray: tile tag gone, marked hidden. A timeout says what
+ *  `main` showed, and whether it mounts the tile host its reconcile runs in. */
+async function waitForTray(session: string, why: string): Promise<void> {
+  try {
+    await browser.waitUntil(
+      async () => {
+        const [entry] = await entries(session);
+        return !!entry && entry.tags[HIDDEN] === "tab" && !(TILE in entry.tags);
+      },
+      { timeout: 30_000, interval: 250 },
+    );
+  } catch {
+    const host = await browser.execute(
+      () => document.querySelector("[data-tile-host-mount]") !== null,
+    );
+    throw new Error(
+      `${why}: main shows ${JSON.stringify(await entries(session))}, tile host mounted: ${host}`,
+    );
+  }
 }
 
 describe("a shell tile in a satellite", () => {
   const id = freshId("ws");
-  const workspace = `${TEAM}/${id}`;
+  const workspace = `${TEAM}${KEY_SEPARATOR}${id}`;
   const moved = freshId("tab");
   const control = freshId("tab");
   const tile = { kind: "tile", team: TEAM, id: moved };
@@ -78,9 +93,10 @@ describe("a shell tile in a satellite", () => {
   });
 
   it("stays out of main's tray while the satellite holds it, as the same live session", async () => {
-    await waitForTray(workspace, control, "main never returned the unheld control to its tray");
-    const found = await entries(workspace, moved);
+    await waitForTray(control, "main never returned the unheld control to its tray");
+    const found = await entries(moved);
     expect(found).toHaveLength(1);
+    expect(found[0]!.workspace).toBe(workspace);
     expect(found[0]!.state.kind).toBe("live");
     expect(found[0]!.tags[TILE]).toBe(id);
     expect(found[0]!.tags).not.toHaveProperty(HIDDEN);
@@ -89,8 +105,8 @@ describe("a shell tile in a satellite", () => {
   it("returns to main's tray once when the satellite closes", async () => {
     await browser.switchToWindow(label);
     await closeWindowAndWait();
-    await waitForTray(workspace, moved, "main never returned the shell after its window closed");
-    const found = await entries(workspace, moved);
+    await waitForTray(moved, "main never returned the shell after its window closed");
+    const found = await entries(moved);
     expect(found).toHaveLength(1);
     expect(found[0]!.state.kind).toBe("live");
   });

@@ -57,7 +57,7 @@ describe("a shell tile brought to main", () => {
     after.forEach((n, i) => expect(n).toBe(after[0]! + i));
     const { tabs } = await seen(workspace);
     expect(tabs.find((t: { session: string }) => t.session === session)).toMatchObject({
-      state: "live",
+      state: { kind: "live" },
     });
   });
 });
