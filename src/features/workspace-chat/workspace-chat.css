@@ -324,8 +324,24 @@
 }
 /* A Finder image dragged over the composer. */
 .wc-compose[data-drop-over] .wc-compose__field {
+  position: relative;
+  border-style: dashed;
   border-color: var(--wc-accent);
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--wc-accent) 22%, transparent);
+}
+/* Over the field while a Finder drag is on it; the drop still lands on the form. */
+.wc-compose__drop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--wc-surface-raised) 88%, var(--wc-accent));
+  color: var(--wc-accent);
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
 }
 .wc-compose__field:focus-within {
   border-color: color-mix(in oklab, var(--wc-accent) 55%, var(--wc-border));
