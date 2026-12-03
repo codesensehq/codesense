@@ -161,14 +161,14 @@ function refOfKey(key: string): TileRef | null {
       return { kind: "inbox", org: rest };
     case "party:":
       return { kind: "party", room: rest };
-    // A workspace's `generic:`, `root:`, `story:` or `integration:` id is not a tab kind.
+    // A workspace's `generic:`, `root:`, `story:`, `ws:` or `integration:` id is not a tab kind.
     default:
       return null;
   }
 }
 
 /** The ref a tile key names, held to the leaf-id grammar; null for a key that names no tab
- *  kind, such as a workspace's `generic:`, `root:`, `story:` or `integration:` id, or a key the
+ *  kind, such as a workspace's `generic:`, `root:`, `story:`, `ws:` or `integration:` id, or a key the
  *  store would refuse. */
 export function tileRefOfKey(key: string): TileRef | null {
   const ref = refOfKey(key);

@@ -244,7 +244,7 @@ describe("tile keys and the leaf-id grammar", () => {
   });
 
   // A workspace's prefixed id is valid in a group file but is not a tab kind.
-  const WORKSPACE_PREFIXES = ["generic:", "root:", "story:", "integration:"];
+  const WORKSPACE_PREFIXES = ["generic:", "root:", "story:", "ws:", "integration:"];
   const isWorkspaceKey = (leaf: string) => WORKSPACE_PREFIXES.some((p) => leaf.startsWith(p));
 
   // Every private-layer row, and every row valid in a shared layer, is valid in the private
