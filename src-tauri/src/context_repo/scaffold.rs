@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-//! Scaffolding for a fresh org context repo: init git and seed registry
-//! YAMLs without staging or committing. Idempotent and
+//! Scaffolding for a fresh context repo: init git and nothing else. A context
+//! repo has no required files, so nothing is seeded. Idempotent and
 //! process-wide-serialized.
 //!
 //! See B.2 (scaffold-org-context-repo) for the full contract.
@@ -15,8 +15,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::domain::{OrgConfigFlags, RawOrgYml, RawPeopleYml, RawTeamsYml, RegistryFile};
-
 // ---------- Types ----------
 
 #[derive(Debug, Clone)]
@@ -24,22 +22,18 @@ pub struct ScaffoldOrgInputs {
     /// Stable registry identity, independent of the selected folder basename.
     pub slug: String,
 
-    /// Human-readable display name, shown in codesense's UI. Written to
-    /// `org.yml`'s `display_name` field.
+    /// Human-readable display name, shown in codesense's UI.
     pub display_name: String,
 
     /// Creation timestamp. Always `Utc::now()` in production; tests pass a
-    /// fixed fixture time. Written to `org.yml`'s `created_at`. Explicit
-    /// parameter (not derived inside the function) so tests can produce
-    /// deterministic YAML byte output.
+    /// fixed fixture time.
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScaffoldOutcome {
     /// Fresh scaffold: `org_root` either didn't exist or was an empty
-    /// directory. The `.git/` directory and the three registry YAMLs
-    /// (`org.yml`, `people.yml`, `teams.yml`) were created without a commit.
+    /// directory. Only the `.git/` directory was created, with no commit.
     Created,
 
     /// `org_root` already existed with a `.git/` directory inside. A
@@ -154,40 +148,6 @@ fn directory_state(org_root: &Path) -> DirectoryState {
     }
 }
 
-fn write_yaml_file<T: serde::Serialize>(
-    org_root: &Path,
-    file: RegistryFile,
-    value: &T,
-) -> Result<(), ScaffoldError> {
-    let yaml = serde_yaml::to_string(value)
-        .map_err(|source| ScaffoldError::YamlSerialize { file, source })?;
-    let path = org_root.join(file.filename());
-    std::fs::write(&path, yaml).map_err(|source| ScaffoldError::WriteFile { path, source })?;
-    Ok(())
-}
-
-fn write_registry_files(org_root: &Path, inputs: &ScaffoldOrgInputs) -> Result<(), ScaffoldError> {
-    let raw_org = RawOrgYml {
-        slug: inputs.slug.clone(),
-        display_name: inputs.display_name.clone(),
-        created_at: inputs.created_at,
-        config_flags: OrgConfigFlags::default(),
-        // SW-DX-1: a freshly scaffolded org has no tag registry (unopinionated).
-        // A null raw value is `skip_serializing_if`-omitted, so org.yml stays
-        // free of a spurious `tag_schema:` key.
-        tag_schema: serde_yaml::Value::Null,
-    };
-    write_yaml_file(org_root, RegistryFile::OrgYml, &raw_org)?;
-
-    let raw_people = RawPeopleYml { people: vec![] };
-    write_yaml_file(org_root, RegistryFile::PeopleYml, &raw_people)?;
-
-    let raw_teams = RawTeamsYml { teams: vec![] };
-    write_yaml_file(org_root, RegistryFile::TeamsYml, &raw_teams)?;
-
-    Ok(())
-}
-
 fn init_local_repository(org_root: &Path) -> Result<(), ScaffoldError> {
     let mut opts = git2::RepositoryInitOptions::new();
     opts.initial_head("main");
@@ -206,14 +166,11 @@ fn init_local_repository(org_root: &Path) -> Result<(), ScaffoldError> {
 ///
 /// ```text
 /// {org_root}/
-/// ├── .git/                  (HEAD → refs/heads/main)
-/// ├── org.yml
-/// ├── people.yml
-/// └── teams.yml
+/// └── .git/                  (HEAD → refs/heads/main)
 /// ```
 ///
-/// SW-OB-2: no `{team}/` is scaffolded — a fresh org has zero teams;
-/// each team's directory is created on demand at create-team time.
+/// Nothing else: a context repo has no required files or folders. `agents/`
+/// and `routines/` appear on the first agent or routine save.
 ///
 /// Personal tiers are intentionally NOT scaffolded here — they live
 /// out-of-repo under `{codesense_home}/users/{uid}/personal/{org_slug}/`
@@ -283,7 +240,6 @@ pub fn scaffold_org_context_repo(
     // directory: the next retry sees `Occupied` and returns
     // `RefusingToClobber`.
     let result = (|| -> Result<(), ScaffoldError> {
-        write_registry_files(org_root, inputs)?;
         init_local_repository(org_root)?;
         Ok(())
     })();
@@ -342,81 +298,20 @@ mod tests {
         out
     }
 
-    // ---------- Round-trip tests ----------
+    // ---------- Layout tests ----------
 
     #[test]
-    fn scaffold_output_round_trips_through_a2_parser() {
-        use crate::domain::{parse_org_yml, parse_people_yml, parse_teams_yml};
-
+    fn scaffold_creates_only_a_git_checkout() {
         let tmp = tempfile::TempDir::new().unwrap();
         let org_root = tmp.path().join("alpha-corp--context");
-        let inputs = ScaffoldOrgInputs {
-            slug: "alpha-corp--context".to_string(),
-            display_name: "Alpha Corp".to_string(),
-            created_at: chrono::DateTime::parse_from_rfc3339("2026-04-14T12:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-        };
-
-        let outcome = scaffold_org_context_repo(&org_root, &inputs).unwrap();
+        let outcome = scaffold_org_context_repo(&org_root, &fixture_inputs()).unwrap();
         assert_eq!(outcome, ScaffoldOutcome::Created);
-
-        let org_bytes = std::fs::read(org_root.join("org.yml")).unwrap();
-        let raw_org = parse_org_yml(&org_bytes).unwrap();
-        assert_eq!(raw_org.slug, "alpha-corp--context");
-        assert_eq!(raw_org.display_name, "Alpha Corp");
-
-        let people_bytes = std::fs::read(org_root.join("people.yml")).unwrap();
-        let raw_people = parse_people_yml(&people_bytes).unwrap();
-        assert!(raw_people.people.is_empty());
-
-        let teams_bytes = std::fs::read(org_root.join("teams.yml")).unwrap();
-        let raw_teams = parse_teams_yml(&teams_bytes).unwrap();
-        assert!(raw_teams.teams.is_empty());
-
-        // SW-CR-3 AC-1: a brand-new scaffolded org has no manifest.yml on disk.
-        assert!(
-            !org_root.join("manifest.yml").exists(),
-            "scaffold must not write manifest.yml"
-        );
-    }
-
-    #[test]
-    fn scaffolded_org_yml_does_not_contain_is_personal() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let org_root = tmp.path().join("test-org");
-        let inputs = ScaffoldOrgInputs {
-            slug: "test-org".to_string(),
-            display_name: "Test Org".to_string(),
-            created_at: chrono::Utc::now(),
-        };
-
-        scaffold_org_context_repo(&org_root, &inputs).unwrap();
-
-        let org_yml = std::fs::read_to_string(org_root.join("org.yml")).unwrap();
-        assert!(
-            !org_yml.contains("is_personal"),
-            "org.yml should not contain is_personal after retirement"
-        );
-    }
-
-    #[test]
-    fn scaffold_output_parses_as_raw_serde_yaml() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let org_root = tmp.path().join("raw-parse-check");
-        scaffold_org_context_repo(&org_root, &fixture_inputs()).unwrap();
-
-        let org_text = std::fs::read_to_string(org_root.join("org.yml")).unwrap();
-        let raw_org: RawOrgYml = serde_yaml::from_str(&org_text).unwrap();
-        assert_eq!(raw_org.slug, "alpha-corp--context");
-
-        let people_text = std::fs::read_to_string(org_root.join("people.yml")).unwrap();
-        let raw_people: RawPeopleYml = serde_yaml::from_str(&people_text).unwrap();
-        assert!(raw_people.people.is_empty());
-
-        let teams_text = std::fs::read_to_string(org_root.join("teams.yml")).unwrap();
-        let raw_teams: RawTeamsYml = serde_yaml::from_str(&teams_text).unwrap();
-        assert!(raw_teams.teams.is_empty());
+        let mut top: Vec<_> = std::fs::read_dir(&org_root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        top.sort();
+        assert_eq!(top, vec![".git".to_string()]);
     }
 
     #[test]
@@ -476,7 +371,6 @@ mod tests {
             "do not touch"
         );
         assert!(!org_root.join(".git").exists());
-        assert!(!org_root.join("org.yml").exists());
     }
 
     #[test]
@@ -489,7 +383,6 @@ mod tests {
         let outcome = scaffold_org_context_repo(&org_root, &fixture_inputs()).unwrap();
         assert_eq!(outcome, ScaffoldOutcome::Created);
         assert!(org_root.join(".git").is_dir());
-        assert!(org_root.join("org.yml").is_file());
     }
 
     #[test]
@@ -510,17 +403,16 @@ mod tests {
 
         // Make org_root read+exec only (no write). `directory_state` still
         // returns `Empty` because `read_dir` works on a 0o555 directory,
-        // but the subsequent `fs::write(org_root/org.yml, ...)` fails with
-        // EACCES — exercising the cleanup path inside the write/init
-        // closure.
+        // but the subsequent git init fails with EACCES — exercising the
+        // cleanup path inside the init closure.
         let mut perms = std::fs::metadata(&org_root).unwrap().permissions();
         perms.set_mode(0o555);
         std::fs::set_permissions(&org_root, perms).unwrap();
 
         let err = scaffold_org_context_repo(&org_root, &fixture_inputs()).unwrap_err();
         assert!(
-            matches!(err, ScaffoldError::WriteFile { .. }),
-            "expected WriteFile from EACCES, got {err:?}",
+            matches!(err, ScaffoldError::Git { .. }),
+            "expected Git from EACCES, got {err:?}",
         );
 
         // AC-23: cleanup ran. `remove_dir_all` needs write+exec on the
@@ -534,7 +426,6 @@ mod tests {
         let outcome = scaffold_org_context_repo(&org_root, &fixture_inputs()).unwrap();
         assert_eq!(outcome, ScaffoldOutcome::Created);
         assert!(org_root.join(".git").is_dir());
-        assert!(org_root.join("org.yml").is_file());
     }
 
     // ---------- Git repo state tests ----------
@@ -552,7 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn scaffold_leaves_seed_files_uncommitted() {
+    fn scaffold_leaves_nothing_committed() {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = tmp.path().join("local-context");
         scaffold_org_context_repo(&root, &fixture_inputs()).unwrap();
@@ -562,8 +453,6 @@ mod tests {
             git2::ErrorCode::UnbornBranch
         );
         assert!(repo.index().unwrap().is_empty());
-        assert!(root.join("teams.yml").is_file());
-        assert!(root.join("people.yml").is_file());
     }
 
     // ---------- Guard tests ----------
@@ -600,8 +489,7 @@ mod tests {
     }
 
     /// RF-31: the retired `_org/` reserved dir is no longer created on disk at
-    /// scaffold time — `org.yml` is now the org-root marker, and no `_org/`
-    /// skeleton remains.
+    /// scaffold time; no `_org/` skeleton remains.
     #[test]
     fn scaffold_does_not_create_org_shared_dir() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -653,6 +541,5 @@ mod tests {
             repo.find_reference("HEAD").unwrap().symbolic_target(),
             Ok(Some("refs/heads/main"))
         );
-        assert!(org_root.join("org.yml").is_file());
     }
 }

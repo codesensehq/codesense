@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::org::Org;
 use super::raw_yaml::{
-    classify_domain_error, parse_org_yml, parse_people_yml, parse_teams_yml, ParseError,
-    RawOrgComposition, RawOrgYml, RawPeopleYml, RawTeamsYml, RegistryFile,
+    classify_domain_error, ParseError, RawOrgComposition, RawOrgYml, RawPeopleYml, RawTeamEntry,
+    RawTeamsYml, RegistryFile,
 };
+use crate::context_repo::path::{path_to_repo_settings_file, REPO_TEAM};
 
 /// Inject the runtime `org_root` path into a composed `Org`.
 /// Called after YAML composition because `org_root` is deployment-dependent
@@ -110,38 +111,6 @@ impl FileLoadError {
             message: err.to_string(),
         }
     }
-
-    fn read_error(file: RegistryFile, path: PathBuf, io_err: &std::io::Error) -> Self {
-        // `io::Error`'s Display on most platforms already embeds the
-        // OS-level error name (e.g. "Permission denied (os error 13)"),
-        // so the kind is not duplicated in the message. We deliberately
-        // do NOT format `io::ErrorKind` directly because it's
-        // `#[non_exhaustive]` and its Debug representation is not a
-        // stable API surface.
-        FileLoadError {
-            file,
-            path,
-            kind: if descriptor_exhausted(io_err) {
-                FileLoadErrorKind::TransientReadError
-            } else {
-                FileLoadErrorKind::ReadError
-            },
-            message: if descriptor_exhausted(io_err) {
-                format!("too many open files while loading registry (temporary; retry): {io_err}")
-            } else {
-                io_err.to_string()
-            },
-        }
-    }
-
-    fn not_found(file: RegistryFile, path: PathBuf) -> Self {
-        FileLoadError {
-            file,
-            path,
-            kind: FileLoadErrorKind::NotFound,
-            message: "file not found".to_string(),
-        }
-    }
 }
 
 /// Whether `error` hit a limit on open files, this process's or the
@@ -188,37 +157,23 @@ fn load_org_with_reader(
     remote_url: Option<String>,
     read: &mut impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
 ) -> LoadedOrg {
-    let mut partial = PartialOrg::default();
+    // A context repo has no required schema: no `org.yml`, `people.yml` or `teams.yml` is read.
+    // Its identity is the slug it was connected under, and it has one context (`REPO_TEAM`)
+    // whose settings come from the optional `agents/_config/repo.yml`.
+    let partial = PartialOrg {
+        org_yml: Some(RawOrgYml {
+            display_name: display_name_for(&slug),
+            slug: slug.clone(),
+            created_at: chrono::DateTime::<chrono::Utc>::UNIX_EPOCH,
+            config_flags: Default::default(),
+            tag_schema: serde_yaml::Value::Null,
+        }),
+        people_yml: Some(RawPeopleYml::default()),
+        teams_yml: Some(RawTeamsYml {
+            teams: vec![read_repo_settings(org_root, read)],
+        }),
+    };
     let mut errors = Vec::new();
-
-    load_file(
-        org_root.join("org.yml"),
-        RegistryFile::OrgYml,
-        parse_org_yml,
-        &mut partial.org_yml,
-        &mut errors,
-        read,
-    );
-
-    load_file(
-        org_root.join("people.yml"),
-        RegistryFile::PeopleYml,
-        parse_people_yml,
-        &mut partial.people_yml,
-        &mut errors,
-        read,
-    );
-
-    load_file(
-        org_root.join("teams.yml"),
-        RegistryFile::TeamsYml,
-        parse_teams_yml,
-        &mut partial.teams_yml,
-        &mut errors,
-        read,
-    );
-
-    // Try full composition iff every file-read stage succeeded.
     let org = compose_org(&partial, remote_url, slug.clone(), org_root, &mut errors);
     let org = stamp_org_root(org, org_root);
 
@@ -231,30 +186,53 @@ fn load_org_with_reader(
     }
 }
 
-fn load_file<T, F>(
-    path: PathBuf,
-    file: RegistryFile,
-    parser: F,
-    dest: &mut Option<T>,
-    errors: &mut Vec<FileLoadError>,
+/// The name a repo shows under: the last segment of its slug (`owner/repo` → `repo`).
+fn display_name_for(slug: &str) -> String {
+    slug.rsplit('/').next().unwrap_or(slug).to_string()
+}
+
+/// The repo context's settings (source repos, landing, agent and story pages) from
+/// `agents/_config/repo.yml`. A missing or unreadable file means no settings, never an error.
+fn read_repo_settings(
+    org_root: &Path,
     read: &mut impl FnMut(&Path) -> std::io::Result<Vec<u8>>,
-) where
-    F: FnOnce(&[u8]) -> Result<T, ParseError>,
-{
-    match retry_descriptor_io(|| read(&path)) {
-        Ok(bytes) => match parser(&bytes) {
-            Ok(parsed) => *dest = Some(parsed),
-            Err(parse_err) => {
-                errors.push(FileLoadError::from_parse_error(&path, parse_err));
-            }
-        },
-        Err(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => {
-            errors.push(FileLoadError::not_found(file, path));
-        }
-        Err(io_err) => {
-            errors.push(FileLoadError::read_error(file, path, &io_err));
+) -> RawTeamEntry {
+    let path = path_to_repo_settings_file(org_root);
+    let parsed = match retry_descriptor_io(|| read(&path)) {
+        Ok(bytes) => parse_repo_settings(&bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    };
+    match parsed {
+        Ok(Some(entry)) => entry,
+        Ok(None) => RawTeamEntry::named(REPO_TEAM),
+        Err(error) => {
+            log::warn!(
+                target: "domain::loaded_org",
+                "ignoring unreadable repo settings {}: {error}",
+                path.display()
+            );
+            RawTeamEntry::named(REPO_TEAM)
         }
     }
+}
+
+fn parse_repo_settings(bytes: &[u8]) -> Result<Option<RawTeamEntry>, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let value: serde_yaml::Value = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
+    let mut map = match value {
+        serde_yaml::Value::Null => return Ok(None),
+        serde_yaml::Value::Mapping(map) => map,
+        _ => return Err("expected a mapping".to_string()),
+    };
+    // Teams have no settings: the file holds the repo's, under the repo context's name.
+    for key in ["name", "archived", "parent_team"] {
+        map.remove(key);
+    }
+    map.insert("name".into(), REPO_TEAM.into());
+    serde_yaml::from_value(serde_yaml::Value::Mapping(map))
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 // ---------- Tests ----------
@@ -262,40 +240,96 @@ fn load_file<T, F>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::error::DomainError;
     use std::fs;
     use tempfile::TempDir;
 
-    // Canonical valid fixture bodies.
-    const VALID_ORG: &str = r#"
-slug: alpha-corp
-display_name: Alpha Corp
-created_at: "2026-01-01T00:00:00Z"
-"#;
-    const VALID_PEOPLE: &str = r#"
-people:
-  - github_user_id: 1
-    github_username: alice
-    display_name: Alice
-  - github_user_id: 2
-    github_username: bob
-"#;
-    const VALID_TEAMS: &str = r#"
-teams:
-  - name: backend
-    source_repos:
-      - owner: alderco
-        repo: codesense
-"#;
-
-    fn write(dir: &Path, name: &str, body: &str) {
-        fs::write(dir.join(name), body).unwrap();
+    fn repo_team(loaded: &LoadedOrg) -> &crate::domain::Team {
+        let org = loaded.org.as_ref().expect("a plain repo always loads");
+        assert_eq!(org.teams.len(), 1, "one context per repo");
+        &org.teams[0]
     }
 
-    fn write_all_valid(dir: &Path) {
-        write(dir, "org.yml", VALID_ORG);
-        write(dir, "people.yml", VALID_PEOPLE);
-        write(dir, "teams.yml", VALID_TEAMS);
+    fn write_settings(root: &Path, body: &str) {
+        let path = path_to_repo_settings_file(root);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+
+    #[test]
+    fn a_plain_repo_with_no_codesense_files_loads() {
+        let td = TempDir::new().unwrap();
+        let loaded = load_org("acme/notes", td.path(), None);
+        assert!(loaded.file_errors.is_empty(), "{:?}", loaded.file_errors);
+        let org = loaded.org.as_ref().unwrap();
+        assert_eq!(org.slug, "acme/notes");
+        assert_eq!(org.display_name, "notes");
+        assert!(org.people.is_empty());
+        let team = repo_team(&loaded);
+        assert_eq!(team.name, REPO_TEAM);
+        assert!(team.source_repos.is_empty() && team.landing_page.is_none());
+    }
+
+    #[test]
+    fn registry_files_are_plain_files_now() {
+        let td = TempDir::new().unwrap();
+        fs::write(
+            td.path().join("org.yml"),
+            "slug: other\ndisplay_name: Other\n",
+        )
+        .unwrap();
+        fs::write(td.path().join("teams.yml"), "teams:\n  - name: backend\n").unwrap();
+        fs::write(td.path().join("people.yml"), "not: [valid").unwrap();
+        let loaded = load_org("acme/ctx", td.path(), None);
+        assert!(loaded.file_errors.is_empty());
+        assert_eq!(loaded.org.as_ref().unwrap().display_name, "ctx");
+        assert_eq!(repo_team(&loaded).name, REPO_TEAM);
+    }
+
+    #[test]
+    fn repo_settings_come_from_agents_config() {
+        let td = TempDir::new().unwrap();
+        write_settings(
+            td.path(),
+            "name: ignored\nparent_team: x\narchived: true\nlanding_page: README.md\n\
+             source_repos:\n  - owner: acme\n    repo: api\n",
+        );
+        let loaded = load_org("acme/ctx", td.path(), None);
+        let team = repo_team(&loaded);
+        assert_eq!(team.name, REPO_TEAM);
+        assert_eq!(team.landing_page.as_deref(), Some("README.md"));
+        assert_eq!(team.source_repos.len(), 1);
+        assert!(
+            !team.archived && team.parent_team.is_none(),
+            "teams have no settings"
+        );
+    }
+
+    #[test]
+    fn unreadable_repo_settings_mean_none_not_an_error() {
+        for body in ["not: [valid", "- a list", "\u{0}"] {
+            let td = TempDir::new().unwrap();
+            write_settings(td.path(), body);
+            let loaded = load_org("acme/ctx", td.path(), None);
+            assert!(loaded.file_errors.is_empty());
+            assert!(repo_team(&loaded).source_repos.is_empty());
+        }
+    }
+
+    #[test]
+    fn descriptor_exhaustion_retries_the_settings_read() {
+        let td = TempDir::new().unwrap();
+        write_settings(td.path(), "landing_page: a.md\n");
+        let mut attempts = 0;
+        let loaded = load_org_with_reader("acme/ctx".into(), td.path(), None, &mut |path| {
+            attempts += 1;
+            if attempts <= 2 {
+                Err(std::io::Error::from_raw_os_error(libc::EMFILE))
+            } else {
+                fs::read(path)
+            }
+        });
+        assert_eq!(attempts, 3);
+        assert_eq!(repo_team(&loaded).landing_page.as_deref(), Some("a.md"));
     }
 
     #[test]
@@ -307,442 +341,5 @@ teams:
         });
         assert_eq!(attempts, 1);
         assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EACCES));
-    }
-
-    #[test]
-    fn descriptor_exhaustion_retries_and_recovers_the_org() {
-        for errno in [libc::EMFILE, libc::ENFILE] {
-            let td = TempDir::new().unwrap();
-            write_all_valid(td.path());
-            let mut attempts = 0;
-            let loaded = load_org_with_reader("alpha-corp".into(), td.path(), None, &mut |path| {
-                attempts += 1;
-                if attempts <= 2 {
-                    Err(std::io::Error::from_raw_os_error(errno))
-                } else {
-                    fs::read(path)
-                }
-            });
-            assert!(loaded.org.is_some(), "{:?}", loaded.file_errors);
-            assert_eq!(attempts, 5);
-        }
-    }
-
-    #[test]
-    fn exhausted_registry_reports_clearly_and_next_load_recovers() {
-        let td = TempDir::new().unwrap();
-        write_all_valid(td.path());
-        let mut attempts = 0;
-        let loaded = load_org_with_reader("alpha-corp".into(), td.path(), None, &mut |_| {
-            attempts += 1;
-            Err(std::io::Error::from_raw_os_error(libc::EMFILE))
-        });
-        assert_eq!(attempts, 12, "four attempts per registry file");
-        assert!(loaded.org.is_none());
-        assert!(loaded
-            .file_errors
-            .iter()
-            .all(|e| e.message.contains("too many open files")
-                && e.kind == FileLoadErrorKind::TransientReadError));
-        let recovered = load_org("alpha-corp", td.path(), None);
-        assert!(recovered.org.is_some(), "{:?}", recovered.file_errors);
-    }
-
-    #[test]
-    fn all_clean() {
-        let td = TempDir::new().unwrap();
-        write_all_valid(td.path());
-        let loaded = load_org("alpha-corp", td.path(), Some("git@x".into()));
-        assert!(
-            loaded.file_errors.is_empty(),
-            "expected no errors: {:?}",
-            loaded.file_errors
-        );
-        let org = loaded.org.expect("org should be Some");
-        assert_eq!(org.slug, "alpha-corp");
-        assert_eq!(org.people.len(), 2);
-        assert_eq!(org.teams.len(), 1);
-        assert_eq!(org.remote_url.as_deref(), Some("git@x"));
-    }
-
-    #[test]
-    fn loader_ignores_lingering_manifest_yml() {
-        // SW-CR-3 AC-2: a context repo still carrying an old `manifest.yml` on
-        // disk loads cleanly — the loader stops reading the file (even an
-        // intentionally-malformed one is a no-op).
-        let td = TempDir::new().unwrap();
-        write_all_valid(td.path());
-        write(td.path(), "manifest.yml", "stale: yes\n");
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(
-            loaded.file_errors.is_empty(),
-            "manifest.yml must not surface an error: {:?}",
-            loaded.file_errors
-        );
-        assert!(loaded.org.is_some());
-
-        // Even a malformed on-disk manifest.yml is ignored (loader never reads it).
-        write(td.path(), "manifest.yml", ":::garbage:::");
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(
-            loaded.file_errors.is_empty(),
-            "manifest.yml must not surface an error: {:?}",
-            loaded.file_errors
-        );
-        assert!(loaded.org.is_some());
-    }
-
-    #[test]
-    fn no_synthesized_team_beyond_teams_yml() {
-        // SW-LT-7: the loader adds NO team beyond what `teams.yml` lists — even
-        // if a `_team/org-root/` content dir exists, it is not synthesized into
-        // a team, and a normal team's chain gains no implicit tail.
-        let td = TempDir::new().unwrap();
-        write_all_valid(td.path());
-        fs::create_dir_all(td.path().join("org-root").join("install")).unwrap();
-        let org = load_org("alpha-corp", td.path(), None)
-            .org
-            .expect("org should be Some");
-        assert!(
-            org.team("org-root").is_none(),
-            "no team is synthesized from a content dir (SW-LT-7)"
-        );
-        assert_eq!(org.team_chain("backend"), vec!["backend".to_string()]);
-    }
-
-    #[test]
-    fn org_yml_absent_fails() {
-        let td = TempDir::new().unwrap();
-        write(td.path(), "people.yml", VALID_PEOPLE);
-        write(td.path(), "teams.yml", VALID_TEAMS);
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(loaded.org.is_none());
-        assert_eq!(loaded.file_errors.len(), 1);
-        let err = &loaded.file_errors[0];
-        assert_eq!(err.file, RegistryFile::OrgYml);
-        assert_eq!(err.kind, FileLoadErrorKind::NotFound);
-        assert!(err.path.ends_with("org.yml"));
-    }
-
-    #[test]
-    fn teams_yml_parse_error() {
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        write(td.path(), "people.yml", VALID_PEOPLE);
-        // A malformed struct shape: teams must be a list, not a scalar.
-        write(td.path(), "teams.yml", "teams: not-a-list");
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(loaded.org.is_none());
-        assert!(loaded.partial.org_yml.is_some());
-        assert!(loaded.partial.people_yml.is_some());
-        assert!(loaded.partial.teams_yml.is_none());
-        assert_eq!(loaded.file_errors.len(), 1);
-        assert_eq!(loaded.file_errors[0].file, RegistryFile::TeamsYml);
-        assert_eq!(loaded.file_errors[0].kind, FileLoadErrorKind::Parse);
-    }
-
-    #[test]
-    fn parent_team_cycle_classified_to_teams() {
-        // SLW-IN-3 AC-1: a cyclic parent_team chain (alpha→beta→alpha) makes the
-        // whole org fail to load with a single teams.yml Invariant error naming
-        // a team in the cycle — surfaced through the same pipeline as
-        // duplicate-team / unknown-user, so "Open to repair" points at teams.yml.
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        write(td.path(), "people.yml", "people: []");
-        write(
-            td.path(),
-            "teams.yml",
-            r#"
-teams:
-  - name: alpha
-    parent_team: beta
-  - name: beta
-    parent_team: alpha
-"#,
-        );
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(loaded.org.is_none());
-        assert_eq!(loaded.file_errors.len(), 1);
-        let err = &loaded.file_errors[0];
-        assert_eq!(err.file, RegistryFile::TeamsYml);
-        assert_eq!(err.kind, FileLoadErrorKind::Invariant);
-        assert!(err.path.ends_with("teams.yml"));
-        assert!(
-            err.message.contains("alpha") && err.message.contains("cycle"),
-            "message should name the cycle: {}",
-            err.message
-        );
-    }
-
-    #[test]
-    fn dangling_parent_team_classified_to_teams() {
-        // SLW-IN-3 AC-2: a parent_team naming an absent team is a typed load
-        // error (was a silent resolve-to-absent-dir), naming the missing parent.
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        write(td.path(), "people.yml", "people: []");
-        write(
-            td.path(),
-            "teams.yml",
-            r#"
-teams:
-  - name: alpha
-    parent_team: ghost
-"#,
-        );
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(loaded.org.is_none());
-        assert_eq!(loaded.file_errors.len(), 1);
-        let err = &loaded.file_errors[0];
-        assert_eq!(err.file, RegistryFile::TeamsYml);
-        assert_eq!(err.kind, FileLoadErrorKind::Invariant);
-        assert!(err.path.ends_with("teams.yml"));
-        assert!(
-            err.message.contains("ghost"),
-            "message should name the missing parent: {}",
-            err.message
-        );
-    }
-
-    #[test]
-    fn valid_parent_team_chain_loads_clean() {
-        // Characterization: a well-formed parent chain (child → root) loads with
-        // no errors — SLW-IN-3 validation only rejects malformed chains.
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        write(td.path(), "people.yml", "people: []");
-        write(
-            td.path(),
-            "teams.yml",
-            r#"
-teams:
-  - name: platform
-  - name: child
-    parent_team: platform
-"#,
-        );
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(
-            loaded.file_errors.is_empty(),
-            "expected clean load: {:?}",
-            loaded.file_errors
-        );
-        let org = loaded.org.expect("valid chain should compose");
-        assert_eq!(org.teams.len(), 2);
-    }
-
-    #[test]
-    fn invariant_duplicate_person_classified_to_people() {
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        write(
-            td.path(),
-            "people.yml",
-            r#"
-people:
-  - github_user_id: 1
-    github_username: alice
-  - github_user_id: 1
-    github_username: alice2
-"#,
-        );
-        write(
-            td.path(),
-            "teams.yml",
-            r#"
-teams: []
-"#,
-        );
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(loaded.org.is_none());
-        assert_eq!(loaded.file_errors.len(), 1);
-        let err = &loaded.file_errors[0];
-        assert_eq!(err.file, RegistryFile::PeopleYml);
-        assert_eq!(err.kind, FileLoadErrorKind::Invariant);
-        assert!(err.path.ends_with("people.yml"));
-    }
-
-    #[test]
-    fn invariant_empty_slug_classified_to_org() {
-        // The authoritative slug is the dir name (the param), so a blank dir
-        // slug is what must surface the EmptyField invariant — org.yml::slug
-        // is informational only.
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        write(td.path(), "people.yml", "people: []");
-        write(td.path(), "teams.yml", "teams: []");
-        let loaded = load_org("   ", td.path(), None);
-        assert!(loaded.org.is_none());
-        let err = &loaded.file_errors[0];
-        assert_eq!(err.file, RegistryFile::OrgYml);
-        assert_eq!(err.kind, FileLoadErrorKind::Invariant);
-        assert!(err.path.ends_with("org.yml"));
-        // The DomainError source should be EmptyField { field: "slug" }.
-        // We don't have the source on FileLoadError directly, but the message
-        // comes from ParseError::Display which embeds the DomainError Display.
-        assert!(err.message.contains("slug"));
-    }
-
-    #[test]
-    fn org_slug_derives_from_dir_not_drifted_yaml() {
-        // Drift regression: org.yml::slug holds a short form ("codesense")
-        // while the dir name is the URL-normalized slug. The loader's slug arg
-        // (dir name) must win for Org.slug.
-        let td = TempDir::new().unwrap();
-        write(
-            td.path(),
-            "org.yml",
-            r#"
-slug: codesense
-display_name: Alpha Corp
-created_at: "2026-01-01T00:00:00Z"
-"#,
-        );
-        write(td.path(), "people.yml", "people: []");
-        write(td.path(), "teams.yml", "teams: []");
-        let loaded = load_org("acme--team-context", td.path(), None);
-        let org = loaded.org.expect("org should compose despite slug drift");
-        assert_eq!(org.slug, "acme--team-context");
-    }
-
-    #[test]
-    fn malformed_people_file_is_parse_error() {
-        let td = TempDir::new().unwrap();
-        write(td.path(), "org.yml", VALID_ORG);
-        // `people` must be a sequence; a scalar is a shape mismatch.
-        write(td.path(), "people.yml", "people: not-a-list");
-        write(td.path(), "teams.yml", VALID_TEAMS);
-        let loaded = load_org("alpha-corp", td.path(), None);
-        assert!(loaded.org.is_none());
-        assert_eq!(loaded.file_errors.len(), 1);
-        assert_eq!(loaded.file_errors[0].file, RegistryFile::PeopleYml);
-        assert_eq!(loaded.file_errors[0].kind, FileLoadErrorKind::Parse);
-    }
-
-    #[test]
-    fn io_error_mapping_preserves_message() {
-        // Direct unit test of the ReadError mapping path — avoids flaky
-        // chmod-based tests.
-        let fake = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "simulated-denied");
-        let fle =
-            FileLoadError::read_error(RegistryFile::OrgYml, PathBuf::from("/tmp/org.yml"), &fake);
-        assert_eq!(fle.kind, FileLoadErrorKind::ReadError);
-        assert!(fle.message.contains("simulated-denied"));
-    }
-
-    #[test]
-    fn parse_error_source_returns_domain_error() {
-        // Verifies ParseError::source() exposes the inner DomainError for
-        // the Invariant variant, so downstream callers can downcast and
-        // pattern-match instead of string-matching the Display output.
-        use std::error::Error as _;
-
-        let source = DomainError::DuplicateTeam("backend".into());
-        let parse_err = ParseError::Invariant {
-            file: RegistryFile::TeamsYml,
-            source: source.clone(),
-        };
-        let inner = parse_err.source().expect("Invariant has a source");
-        let downcast = inner
-            .downcast_ref::<DomainError>()
-            .expect("source downcasts to DomainError");
-        assert_eq!(*downcast, source);
-    }
-
-    // ---- SW-ID-9 dispatcher tests ----
-    //
-    // `load_org` always reads the working tree; `remote_url` is threaded through
-    // for identity only and no longer selects a git-origin read.
-
-    #[test]
-    fn read_source_is_independent_of_remote_url() {
-        // `remote_url` selects identity, not read source: `None` and `Some(url)`
-        // read the same working tree and compose the same roster/teams over it.
-        let td = TempDir::new().unwrap();
-        write_all_valid(td.path());
-        let local = load_org("alpha-corp", td.path(), None);
-        let team = load_org("alpha-corp", td.path(), Some("git@remote".to_string()));
-        assert!(local.file_errors.is_empty() && team.file_errors.is_empty());
-        let local_org = local.org.expect("local-only org loads");
-        let team_org = team.org.expect("team-synced org loads");
-        assert_eq!(local_org.people.len(), team_org.people.len());
-        assert_eq!(local_org.teams.len(), team_org.teams.len());
-        // Only the remote identity differs.
-        assert_eq!(local_org.remote_url, None);
-        assert_eq!(team_org.remote_url.as_deref(), Some("git@remote"));
-    }
-
-    #[test]
-    fn remote_url_present_still_reads_working_tree() {
-        // A team-synced org (`remote_url = Some`) reads the working tree, not a
-        // git ref — no git repo is needed at `org_root` — and the remote
-        // identity is preserved on the composed `Org`.
-        let td = TempDir::new().unwrap();
-        write_all_valid(td.path());
-        let loaded = load_org("alpha-corp", td.path(), Some("git@remote".to_string()));
-        assert!(
-            loaded.org.is_some(),
-            "org should be Some: {:?}",
-            loaded.file_errors
-        );
-        assert!(loaded.file_errors.is_empty());
-        assert_eq!(
-            loaded.org.unwrap().remote_url.as_deref(),
-            Some("git@remote")
-        );
-    }
-
-    // AC-1: for a team-synced org, an uncommitted working-tree edit is what
-    // `load_org` returns — even when `origin/HEAD` still holds the pre-edit
-    // registry. This is the durability guarantee the story exists to deliver.
-    #[test]
-    fn team_synced_org_reads_working_tree_edit_over_origin_head() {
-        let tmp = TempDir::new().unwrap();
-
-        // Bare "remote" whose registry has two people (alice + bob), then a
-        // non-bare clone so `origin/HEAD` is set and the files are checked out.
-        let bare_path = tmp.path().join("remote.git");
-        let bare_repo = git2::Repository::init_bare(&bare_path).unwrap();
-        let sig = git2::Signature::now("Test", "test@test.com").unwrap();
-        let mut tb = bare_repo.treebuilder(None).unwrap();
-        for (name, body) in [
-            ("org.yml", VALID_ORG),
-            ("people.yml", VALID_PEOPLE),
-            ("teams.yml", VALID_TEAMS),
-        ] {
-            tb.insert(name, bare_repo.blob(body.as_bytes()).unwrap(), 0o100644)
-                .unwrap();
-        }
-        let tree_oid = tb.write().unwrap();
-        let tree = bare_repo.find_tree(tree_oid).unwrap();
-        bare_repo
-            .commit(Some("refs/heads/main"), &sig, &sig, "init", &tree, &[])
-            .unwrap();
-        bare_repo.set_head("refs/heads/main").unwrap();
-
-        let local_path = tmp.path().join("local");
-        git2::build::RepoBuilder::new()
-            .bare(false)
-            .clone(&format!("file://{}", bare_path.display()), &local_path)
-            .unwrap();
-
-        // Working-tree-only edit (uncommitted, unpublished): drop bob so the
-        // working tree (one person) diverges from `origin/HEAD` (two people).
-        let edited_people =
-            "people:\n  - github_user_id: 1\n    github_username: alice\n    display_name: Alice\n";
-        fs::write(local_path.join("people.yml"), edited_people).unwrap();
-
-        let loaded = load_org("alpha-corp", &local_path, Some("file://remote".to_string()));
-        let org = loaded.org.expect("org should load from the working tree");
-        // Working-tree edit wins over the two-person `origin/HEAD` state.
-        assert_eq!(
-            org.people.len(),
-            1,
-            "expected the edited working-tree roster"
-        );
-        assert_eq!(org.slug, "alpha-corp");
-        assert_eq!(org.teams.len(), 1);
-        assert_eq!(org.remote_url.as_deref(), Some("file://remote"));
     }
 }

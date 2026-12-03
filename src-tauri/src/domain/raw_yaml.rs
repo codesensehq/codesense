@@ -40,7 +40,7 @@ pub struct RawOrgYml {
 // retired keys (e.g. `is_personal`) load cleanly. Unknown keys are
 // silently dropped on read.
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct RawPeopleYml {
     #[serde(default)]
     pub people: Vec<RawPersonEntry>,
@@ -533,6 +533,19 @@ impl RawPersonEntry {
 }
 
 impl RawTeamEntry {
+    /// A row with only a name: no source repos, pages, parent or archive flag.
+    pub(crate) fn named(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            source_repos: Vec::new(),
+            archived: false,
+            parent_team: None,
+            landing_page: None,
+            agent_page: None,
+            story_page: None,
+        }
+    }
+
     /// The team this row names as its parent, as written, or `None` for a root team.
     pub(crate) fn parent(&self) -> Option<&str> {
         self.parent_team.as_deref()
@@ -1423,24 +1436,15 @@ teams:
             "teams:\n  - name: web\n    source_repos: []\n    story_page: pages/story.html\n  - name: docs\n    source_repos: []\n",
         )
         .unwrap();
-        assert_eq!(
-            raw.teams[0].story_page.as_deref(),
-            Some("pages/story.html")
-        );
+        assert_eq!(raw.teams[0].story_page.as_deref(), Some("pages/story.html"));
         assert_eq!(raw.teams[1].story_page, None);
         let team = raw.teams[0].clone().into_domain().unwrap();
-        assert_eq!(
-            team.story_page.as_deref(),
-            Some("pages/story.html")
-        );
+        assert_eq!(team.story_page.as_deref(), Some("pages/story.html"));
         assert_eq!(raw.teams[1].clone().into_domain().unwrap().story_page, None);
         let bare = serde_yaml::to_string(&raw.teams[1]).unwrap();
         assert!(!bare.contains("story_page"), "{bare}");
         let back = serde_yaml::to_string(&raw.teams[0]).unwrap();
-        assert!(
-            back.contains("story_page: pages/story.html"),
-            "{back}"
-        );
+        assert!(back.contains("story_page: pages/story.html"), "{back}");
     }
 
     #[test]

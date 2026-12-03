@@ -171,6 +171,7 @@ fn create_with_attach(
         &Path,
         &Principal,
         &Path,
+        &str,
     ) -> Result<context_attachments::ContextAttachment, String>,
 ) -> Result<super::org::ConnectOrgResult, String> {
     let display_name = display_name.trim();
@@ -218,7 +219,7 @@ fn create_with_attach(
     }
     require_absent(&destination)?;
     publish_new(&staged, &destination)?;
-    let attachment = attach(home, principal, &destination).map_err(|e| format!(
+    let attachment = attach(home, principal, &destination, &slug).map_err(|e| format!(
         "Context repo created at {}, but it is not connected: {e}. Use Connect a context repo… with this folder to retry.", destination.display()
     ))?;
     let loaded_org = super::registry::load_attached_org(&slug, &attachment.root);
@@ -409,7 +410,7 @@ mod tests {
         let home = tmp.path().join("state");
         let root = tmp.path().join("created");
         let principal = Principal::local_guest();
-        let error = create_with_attach(&home, &principal, "Created", &root, None, |_, _, _| {
+        let error = create_with_attach(&home, &principal, "Created", &root, None, |_, _, _, _| {
             Err("disk full".into())
         })
         .unwrap_err();

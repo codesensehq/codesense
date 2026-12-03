@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::domain::{Principal, RawOrgYml};
+use crate::domain::Principal;
 use crate::shared::yaml_io::{read_yaml_or_default, write_yaml_value_atomic};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -176,7 +176,7 @@ pub fn available_root(attachment: &ContextAttachment) -> Result<PathBuf, String>
             attachment.root.display()
         )
     })?;
-    if current != attachment.root || !current.join("org.yml").is_file() {
+    if current != attachment.root {
         return Err(format!("Attached context {} has moved or is no longer valid at {}. Restore the checkout or detach it.", attachment.slug, attachment.root.display()));
     }
     // Metadata-invalidated and bounded: hot resolution does not repeatedly open
@@ -184,7 +184,7 @@ pub fn available_root(attachment: &ContextAttachment) -> Result<PathBuf, String>
     type ValidationCache =
         BTreeMap<(PathBuf, String), (Vec<Option<Fingerprint>>, Result<(), String>)>;
     static VALIDATIONS: OnceLock<Mutex<ValidationCache>> = OnceLock::new();
-    let stamps = ["org.yml", ".git", ".git/config"]
+    let stamps = [".git", ".git/config"]
         .iter()
         .map(|name| {
             if *name == ".git/config" && !current.join(".git").is_dir() {
@@ -210,13 +210,6 @@ pub fn available_root(attachment: &ContextAttachment) -> Result<PathBuf, String>
             if repo.workdir().and_then(|p| p.canonicalize().ok()).as_ref() != Some(&current) {
                 return Err("the registered folder is no longer a Git checkout root".into());
             }
-            let raw: RawOrgYml = serde_yaml::from_slice(
-                &std::fs::read(current.join("org.yml")).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
-            if raw.slug != attachment.slug {
-                return Err(format!("declared identity changed to {}", raw.slug));
-            }
             Ok(())
         })();
         if validations.len() >= 64 {
@@ -236,37 +229,76 @@ pub fn available_root(attachment: &ContextAttachment) -> Result<PathBuf, String>
     Ok(current)
 }
 
+/// Connects any git checkout root as a context repo. Its identity is its `origin` remote's
+/// `owner/repo`, else its folder name; nothing inside the repo is read or required.
 pub fn attach(
     home: &Path,
     principal: &Principal,
     selected: &Path,
 ) -> Result<ContextAttachment, String> {
-    attach_impl(home, principal, selected, false)
+    attach_impl(home, principal, selected, None, false)
+}
+
+/// [`attach`] under a fixed identity (the bundled docs, whose identity ships with the app).
+pub fn attach_as(
+    home: &Path,
+    principal: &Principal,
+    selected: &Path,
+    slug: &str,
+) -> Result<ContextAttachment, String> {
+    attach_impl(home, principal, selected, Some(slug), false)
+}
+
+/// The identity a checkout connects under: `owner/repo` from its `origin` remote, else its
+/// folder name as a slug.
+fn checkout_identity(repository: &git2::Repository, root: &Path) -> Result<String, String> {
+    let from_origin = repository
+        .find_remote("origin")
+        .ok()
+        .and_then(|remote| remote.url().map(str::to_string))
+        .and_then(|url| super::url::normalize_source_repo_url(&url).ok())
+        .map(|normalized| normalized.org_slug);
+    match from_origin {
+        Some(slug) => Ok(slug),
+        None => {
+            let name = root
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("Select a checkout whose folder name is valid UTF-8")?;
+            crate::commands::paths::sanitize_name(name)
+        }
+    }
+}
+
+/// The name a context shows under: the last segment of its slug.
+fn display_name_of(slug: &str) -> String {
+    slug.rsplit('/').next().unwrap_or(slug).to_string()
 }
 
 /// Caller holds the identity admission lock through creation and registration.
 ///
 /// **Lock contract (SW-CR-5):** when `admitted == true`, the caller MUST hold
-/// an admission mutex keyed to the `org.yml` slug of `selected` — the same key
-/// `admission(home, principal, &raw.slug)` would produce. The non-admitted
-/// path takes that mutex internally; the admitted path trusts the caller to
-/// hold the slug-matched key through creation and registration so no concurrent
-/// attach for the same slug can race. `create_at_with` → `create_with_attach`
-/// is the only current caller; it takes `admission(..., &slug)` on the
-/// `sanitize_name` slug (equal to `raw.slug` by scaffold contract) before
-/// handing control to `attach_admitted`.
+/// an admission mutex keyed to `slug` — the same key `admission(home, principal,
+/// slug)` would produce. The non-admitted path takes that mutex internally; the
+/// admitted path trusts the caller to hold the slug-matched key through creation
+/// and registration so no concurrent attach for the same slug can race.
+/// `create_at_with` → `create_with_attach` is the only current caller; it takes
+/// `admission(..., &slug)` on the `sanitize_name` slug before handing control to
+/// `attach_admitted` with that same slug.
 pub(crate) fn attach_admitted(
     home: &Path,
     principal: &Principal,
     selected: &Path,
+    slug: &str,
 ) -> Result<ContextAttachment, String> {
-    attach_impl(home, principal, selected, true)
+    attach_impl(home, principal, selected, Some(slug), true)
 }
 
 fn attach_impl(
     home: &Path,
     principal: &Principal,
     selected: &Path,
+    identity: Option<&str>,
     admitted: bool,
 ) -> Result<ContextAttachment, String> {
     if !selected.is_absolute() {
@@ -288,37 +320,28 @@ fn attach_impl(
     {
         return Err("Select the checkout root, not a subdirectory or bare repository".into());
     }
-    let raw: RawOrgYml = serde_yaml::from_slice(
-        &std::fs::read(root.join("org.yml"))
-            .map_err(|e| format!("Cannot read selected context's org.yml: {e}"))?,
-    )
-    .map_err(|e| format!("Invalid context org.yml: {e}"))?;
-    if let Some(reason) = super::org_slug::validate_org_slug(&raw.slug) {
-        return Err(format!(
-            "Invalid declared context identity {}: {reason}",
-            raw.slug
-        ));
+    let slug = match identity {
+        Some(slug) => slug.to_string(),
+        None => checkout_identity(&repository, &root)?,
+    };
+    if let Some(reason) = super::org_slug::validate_org_slug(&slug) {
+        return Err(format!("Invalid context identity {slug}: {reason}"));
     }
     // SW-CR-1: serialize the collision pre-check under the identity admission
     // lock so two concurrent attach calls for the same slug + different roots
     // see each other's registration (the later admission-held cross-registry
     // and duplicate checks still catch anything that slips through, but the
-    // nicer "edit {new}/org.yml" guidance below only fires when this scope
+    // nicer "disconnect it first" guidance below only fires when this scope
     // holds the lock). Dropped at the end of this fn on every exit, including
     // error returns.
-    let _admission =
-        (!admitted).then(|| admission(home, principal, &raw.slug).blocking_lock_owned());
-    // Honest slug collision — the slug lives in `org.yml` and travels with the
-    // repo, so a user who hits a collision resolves it by editing that file at
-    // the folder they're attaching, not by renaming the already-attached one.
-    // Different-root collisions name BOTH roots and point at the new folder's
-    // `org.yml`. The actionable guidance IS the error — rendered as-is to the
-    // user (no FE classifier case is needed).
-    if let Some(existing) = registered(home, principal, &raw.slug)? {
+    let _admission = (!admitted).then(|| admission(home, principal, &slug).blocking_lock_owned());
+    // Honest slug collision: two checkouts of the same remote (or two folders
+    // with the same name and no remote) share an identity. The error names both
+    // roots; the actionable guidance IS the error, rendered as-is to the user.
+    if let Some(existing) = registered(home, principal, &slug)? {
         if existing.root != root {
             return Err(format!(
-                "Slug {} is already attached at {}; edit {}/org.yml to pick a different slug for this folder, then re-attach.",
-                raw.slug,
+                "Context {slug} is already connected from {}; disconnect it before connecting {}.",
                 existing.root.display(),
                 root.display(),
             ));
@@ -335,8 +358,7 @@ fn attach_impl(
     // SW-CR-5: case-insensitive (ASCII) match on the reserved owner so a
     // mixed-case `_Personal/<x>` slug can't slip past this two-segment guard
     // on a case-folding filesystem.
-    if raw
-        .slug
+    if slug
         .split('/')
         .next()
         .map(|f| f.eq_ignore_ascii_case(super::scoped_key::PERSONAL_OWNER))
@@ -347,19 +369,9 @@ fn attach_impl(
             super::scoped_key::PERSONAL_OWNER
         ));
     }
-    let loaded = crate::domain::load_org(raw.slug.clone(), &root, None);
-    if loaded.org.is_none() {
-        let joined = loaded
-            .file_errors
-            .iter()
-            .map(|e| format!("{}: {}", e.path.display(), e.message))
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(format!("Invalid context registry: {joined}"));
-    }
     let attachment = ContextAttachment {
-        slug: raw.slug,
-        display_name: raw.display_name,
+        display_name: display_name_of(&slug),
+        slug,
         root,
     };
     let path = registry_path(home, principal);
@@ -380,7 +392,7 @@ fn attach_impl(
     if let Some(existing) = registry.attachments.get(&attachment.slug) {
         if existing.root == attachment.root {
             // Same checkout again (every launch re-attaches the bundled docs): keep the
-            // registration, but follow a rename in org.yml so the stored name never goes stale.
+            // registration, but follow a changed display name so it never goes stale.
             if existing.display_name == attachment.display_name {
                 return Ok(existing.clone());
             }
@@ -445,21 +457,17 @@ pub(crate) mod tests {
     use super::*;
     use crate::context_repo::path_to_org_root;
 
+    /// A plain git checkout whose `origin` gives it the identity `slug`: no CodeSense files.
     pub(crate) fn checkout(parent: &Path, folder: &str, slug: &str) -> PathBuf {
         let root = parent.join(folder);
-        git2::Repository::init(&root).unwrap();
-        std::fs::write(
-            root.join("org.yml"),
-            format!("slug: {slug}\ndisplay_name: My context\ncreated_at: 2026-10-01T00:00:00Z\n"),
-        )
-        .unwrap();
-        std::fs::write(root.join("people.yml"), "people: []\n").unwrap();
-        std::fs::write(root.join("teams.yml"), "teams:\n  - name: default\n").unwrap();
+        let repo = git2::Repository::init(&root).unwrap();
+        repo.remote("origin", &format!("https://github.com/{slug}.git"))
+            .unwrap();
         root.canonicalize().unwrap()
     }
 
     #[test]
-    fn attaches_dirty_checkout_by_declared_identity_without_origin_or_binding() {
+    fn attaches_dirty_checkout_by_origin_identity_without_binding() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("state");
         let root = checkout(temp.path(), "arbitrary-folder", "acme/context");
@@ -494,31 +502,70 @@ pub(crate) mod tests {
         assert_eq!(list(&home, &who).unwrap(), vec![attached]);
         detach(&home, &who, "acme/context").unwrap();
         detach(&home, &who, "acme/context").unwrap();
-        assert!(root.join("org.yml").is_file());
         assert!(root.join(".git/config").is_file());
         assert!(list(&home, &who).unwrap().is_empty());
     }
 
     #[test]
-    fn reattaching_the_same_checkout_follows_a_display_name_rename() {
+    fn any_git_checkout_root_attaches_with_no_codesense_files() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("state");
-        let root = checkout(temp.path(), "checkout", "acme/context");
+        let root = temp.path().join("My Notes");
+        git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join("docs/deep")).unwrap();
+        std::fs::write(root.join("docs/deep/plan.md"), "# plan\n").unwrap();
+        let root = root.canonicalize().unwrap();
         let who = Principal::from(42_u64);
-        assert_eq!(
-            attach(&home, &who, &root).unwrap().display_name,
-            "My context"
-        );
-        std::fs::write(
-            root.join("org.yml"),
-            "slug: acme/context\ndisplay_name: Renamed context\ncreated_at: 2026-10-01T00:00:00Z\n",
-        )
-        .unwrap();
-        let again = attach(&home, &who, &root).unwrap();
-        assert_eq!(again.display_name, "Renamed context");
-        assert_eq!(again.root, root);
-        cache().lock().unwrap().remove(&registry_path(&home, &who));
-        assert_eq!(list(&home, &who).unwrap(), vec![again]);
+        let attachment = attach(&home, &who, &root).unwrap();
+        assert_eq!(attachment.slug, "my-notes", "no origin: the folder name");
+        assert_eq!(attachment.display_name, "my-notes");
+        assert_eq!(path_to_org_root(&home, &who, "my-notes").unwrap(), root);
+        let loaded = crate::domain::load_org(attachment.slug, &root, None);
+        assert!(loaded.org.is_some() && loaded.file_errors.is_empty());
+        for missing in [
+            "org.yml",
+            "people.yml",
+            "teams.yml",
+            "content",
+            "agents",
+            "routines",
+        ] {
+            assert!(!root.join(missing).exists(), "connect created {missing}");
+        }
+    }
+
+    #[test]
+    fn origin_owner_and_repo_name_the_context() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("state");
+        let root = checkout(temp.path(), "anything", "acme/team-notes");
+        let attachment = attach(&home, &Principal::from(42_u64), &root).unwrap();
+        assert_eq!(attachment.slug, "acme/team-notes");
+        assert_eq!(attachment.display_name, "team-notes");
+    }
+
+    #[test]
+    fn attach_still_refuses_a_subfolder_or_a_non_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("state");
+        let root = checkout(temp.path(), "repo", "acme/context");
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let who = Principal::from(42_u64);
+        assert!(attach(&home, &who, &root.join("sub")).is_err());
+        let plain = temp.path().join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        assert!(attach(&home, &who, &plain)
+            .unwrap_err()
+            .contains("not a Git checkout"));
+    }
+
+    #[test]
+    fn attach_as_keeps_a_fixed_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("state");
+        let root = checkout(temp.path(), "docs", "someone/else");
+        let attached = attach_as(&home, &Principal::from(42_u64), &root, "codesense/docs").unwrap();
+        assert_eq!(attached.slug, "codesense/docs");
     }
 
     #[test]
@@ -538,7 +585,7 @@ pub(crate) mod tests {
         assert!(found[0].is_attached);
         assert!(found[0].availability_error.is_some());
         detach(&home, &who, "acme/context").unwrap();
-        assert!(moved.join("org.yml").exists());
+        assert!(moved.join(".git").exists());
         assert!(!root.exists());
     }
 
@@ -564,28 +611,27 @@ pub(crate) mod tests {
     }
 
     // SW-CR-1: slug collision across two different roots fails with an error
-    // naming BOTH roots and points the user at the new folder's `org.yml`.
+    // naming BOTH roots.
     #[test]
     fn attach_rejects_slug_collision_from_different_root() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("state");
-        let first = checkout(temp.path(), "first", "notes");
-        let second = checkout(temp.path(), "second", "notes");
+        let first = checkout(temp.path(), "first", "acme/notes");
+        let second = checkout(temp.path(), "second", "acme/notes");
         let who = Principal::local_guest();
         attach(&home, &who, &first).unwrap();
         let error = attach(&home, &who, &second).unwrap_err();
         assert!(error.contains(first.to_str().unwrap()), "{error}");
         assert!(error.contains(second.to_str().unwrap()), "{error}");
-        assert!(error.contains("org.yml"), "{error}");
+        assert!(error.contains("disconnect it"), "{error}");
         // The slug renders plain (not debug-quoted) so the surfaced error
-        // reads naturally — matches the existing "Context <slug> is already"
-        // style in this file.
-        assert!(error.contains("Slug notes "), "{error}");
-        // Still exactly one registered attachment under `notes`.
+        // reads naturally.
+        assert!(error.contains("Context acme/notes is already"), "{error}");
+        // Still exactly one registered attachment under `acme/notes`.
         cache().lock().unwrap().remove(&registry_path(&home, &who));
         let listed = list(&home, &who).unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].slug, "notes");
+        assert_eq!(listed[0].slug, "acme/notes");
         assert_eq!(listed[0].root, first);
     }
 
@@ -607,15 +653,15 @@ pub(crate) mod tests {
 
     // SW-CR-5 (CR-1 R2 follow-up): the identity admission lock serializes two
     // concurrent attach calls for the same slug + different roots so one
-    // succeeds and the other returns the actionable "edit {new}/org.yml"
-    // collision guidance. Without the admission ordering both threads could
+    // succeeds and the other returns the actionable "disconnect it" collision
+    // guidance. Without the admission ordering both threads could
     // see no existing registration under the slug and race on write.
     #[test]
     fn attach_rejects_concurrent_same_slug_different_root() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("state");
-        let first = checkout(temp.path(), "first", "notes");
-        let second = checkout(temp.path(), "second", "notes");
+        let first = checkout(temp.path(), "first", "acme/notes");
+        let second = checkout(temp.path(), "second", "acme/notes");
         let who = Principal::local_guest();
         let barrier = std::sync::Barrier::new(2);
         let (a, b) = std::thread::scope(|scope| {
@@ -651,12 +697,11 @@ pub(crate) mod tests {
             "expected exactly one Err; got a={a:?} b={b:?}"
         );
         let err = a.err().or(b.err()).unwrap();
-        assert!(err.contains("edit "), "{err}");
-        assert!(err.contains("/org.yml to pick a different slug"), "{err}");
+        assert!(err.contains("disconnect it"), "{err}");
         cache().lock().unwrap().remove(&registry_path(&home, &who));
         let listed = list(&home, &who).unwrap();
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].slug, "notes");
+        assert_eq!(listed[0].slug, "acme/notes");
     }
 
     #[test]
@@ -867,25 +912,16 @@ pub(crate) fn location_for_known_path(path: &Path) -> Result<Option<RegisteredLo
     Ok(found)
 }
 
+/// Whether `path` is content of an attached context repo: anything in its checkout except
+/// git's own `.git` folder. The whole repo is the content tree.
 pub(crate) fn path_is_registered_content(home: &Path, path: &Path) -> Result<bool, String> {
     let Some(location) = location_for_path(home, path)? else {
         return Ok(false);
     };
-    let parts: Vec<_> = path
+    let relative = path
         .strip_prefix(&location.attachment.root)
-        .map_err(|e| e.to_string())?
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
-    let Some(team) = parts.first() else {
-        return Ok(false);
-    };
-    if team.is_empty() || (team.starts_with('_') || team.starts_with('.')) {
-        return Ok(false);
-    }
-    Ok(parts.get(1) == Some(&"content")
-        || (parts.get(1) == Some(&"repos")
-            && (parts.get(4) == Some(&"content") || parts.get(5) == Some(&"content"))))
+        .map_err(|e| e.to_string())?;
+    Ok(!relative.as_os_str().is_empty() && !relative.starts_with(".git"))
 }
 
 pub(crate) fn contains_for_identity(
@@ -1029,24 +1065,17 @@ mod consumer_tests {
 mod review_tests {
     use super::*;
     #[test]
-    fn attached_context_identity_changes_are_unavailable_and_repairable() {
+    fn attached_context_stays_available_whatever_its_files_and_repairable() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("state");
         let root = tests::checkout(temp.path(), "checkout", "acme/context");
         let who = Principal::local_guest();
         let a = attach(&home, &who, &root).unwrap();
-        let original = std::fs::read(root.join("org.yml")).unwrap();
-        for bytes in [
-            b"broken: [".as_slice(),
-            b"slug: other/context\ndisplay_name: Changed\ncreated_at: 2026-10-01T00:00:00Z\n"
-                .as_slice(),
-        ] {
-            std::fs::write(root.join("org.yml"), bytes).unwrap();
-            assert!(available_root(&a).is_err());
-            assert_eq!(list(&home, &who).unwrap().len(), 1);
+        // No file in the repo is part of its identity or validity.
+        for (name, bytes) in [("org.yml", "broken: ["), ("teams.yml", "slug: other/x")] {
+            std::fs::write(root.join(name), bytes).unwrap();
+            assert_eq!(available_root(&a).unwrap(), root);
         }
-        std::fs::write(root.join("org.yml"), original).unwrap();
-        assert_eq!(available_root(&a).unwrap(), root);
         std::fs::rename(root.join(".git"), root.join("git-preserved")).unwrap();
         assert!(available_root(&a).is_err());
         detach(&home, &who, &a.slug).unwrap();
@@ -1080,11 +1109,11 @@ mod review_tests {
         let root = tests::checkout(temp.path(), "checkout", "acme/context");
         let who = Principal::local_guest();
         attach(&home, &who, &root).unwrap();
-        let content = root.join("default/content");
+        let content = root.join("docs");
         require_context_path(&home, &content).unwrap();
         detach(&home, &who, "acme/context").unwrap();
         assert!(require_context_path(&home, &content).is_err());
-        assert!(root.join("org.yml").exists());
+        assert!(root.join(".git").exists());
     }
     #[test]
     fn attached_context_collision_rows_remain_detachable() {
@@ -1103,7 +1132,7 @@ mod review_tests {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].availability_error.is_some());
         detach(&home, &who, "acme/context").unwrap();
-        assert!(root.join("org.yml").exists());
+        assert!(root.join(".git").exists());
     }
     #[test]
     fn attached_context_cold_bootstrap_persists_only_successful_guest_registration() {

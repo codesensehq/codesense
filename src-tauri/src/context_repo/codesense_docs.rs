@@ -630,7 +630,7 @@ fn attach_or_registered(
     principal: &Principal,
     root: &Path,
 ) -> Result<ContextAttachment, String> {
-    match context_attachments::attach(home, principal, root) {
+    match context_attachments::attach_as(home, principal, root, &bundle_info().slug) {
         Ok(attachment) => Ok(attachment),
         Err(e) => {
             let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -1545,7 +1545,10 @@ mod tests {
         );
         let repo = git2::Repository::open(root).unwrap();
         assert!(repo.find_remote("origin").is_err());
-        assert_eq!(repo.head().unwrap().shorthand().ok(), Some(info.branch.as_str()));
+        assert_eq!(
+            repo.head().unwrap().shorthand().ok(),
+            Some(info.branch.as_str())
+        );
         let mut options = git2::StatusOptions::new();
         options.include_untracked(true);
         assert!(

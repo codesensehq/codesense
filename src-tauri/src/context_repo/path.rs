@@ -48,6 +48,45 @@ pub const PENDING_ORG_CREATES_FILE: &str = "pending_org_creates.yml";
 // marker* child (`install`/`content`/`repos`/`libraries`); see
 // `LAYER_MARKER_DIRS` and `derive_org_root`.
 
+/// The one context of a context repo, in every `<org>/<team>` shaped key and path argument.
+/// A context repo has no required layout: its whole root is the content tree, and teams are
+/// only a `teams:` field on agents. Path helpers given this team resolve inside the repo root;
+/// any other team name keeps the `{root}/{team}/…` shape, which only the private scratch space
+/// (not a context repo) still uses.
+pub const REPO_TEAM: &str = "repo";
+
+/// The repo-root folder that holds the agents, one folder each. CodeSense creates it on the
+/// first agent save; until then the repo simply has no agents.
+pub const REPO_AGENTS_DIR: &str = "agents";
+
+/// The repo-root folder that holds the routines. Created on the first routine save.
+pub const REPO_ROUTINES_DIR: &str = "routines";
+
+/// Whether `team` is the repo context (see [`REPO_TEAM`]).
+pub fn is_repo_team(team: &str) -> bool {
+    team == REPO_TEAM
+}
+
+/// Where a per-team folder named `leaf` lives: for the repo context, `agents/_{leaf}` (the
+/// `_` keeps it out of the agent list, and CodeSense claims no other root folder); otherwise
+/// the scratch-space shape `{root}/{team}/{leaf}`.
+fn team_leaf_dir(org_root: &Path, team: &str, leaf: &str) -> PathBuf {
+    if is_repo_team(team) {
+        org_root.join(REPO_AGENTS_DIR).join(format!("_{leaf}"))
+    } else {
+        org_root.join(team).join(leaf)
+    }
+}
+
+/// The repo context's settings file (source repos, landing, agent and story pages), in its
+/// config folder `agents/_config/`. Optional: created on the first save, missing means none.
+pub const REPO_SETTINGS_FILE: &str = "repo.yml";
+
+/// `agents/_config/repo.yml`. Pure path math.
+pub fn path_to_repo_settings_file(org_root: &Path) -> PathBuf {
+    path_to_team_config_dir(org_root, REPO_TEAM).join(REPO_SETTINGS_FILE)
+}
+
 /// Per-team content directory name (the `TeamProjection` layer source).
 /// Single source of truth for the layout `{org_root}/{team}/content/`.
 pub const TEAM_CONTENT_DIR: &str = "content";
@@ -460,7 +499,7 @@ pub fn try_path_to_branch_workspace(
 ///     returns  = /home/dev/.codesense/users/42/orgs/acme/api/default/install
 /// ```
 pub fn path_to_team_install_dir(org_root: &Path, team: &str) -> PathBuf {
-    org_root.join(team).join(INSTALL_DIR)
+    team_leaf_dir(org_root, team, INSTALL_DIR)
 }
 
 /// Per-team flat content directory (the `TeamProjection` layer source).
@@ -475,6 +514,9 @@ pub fn path_to_team_install_dir(org_root: &Path, team: &str) -> PathBuf {
 ///     returns  = /home/dev/.codesense/users/42/orgs/acme/api/default/content
 /// ```
 pub fn path_to_team_content_dir(org_root: &Path, team: &str) -> PathBuf {
+    if is_repo_team(team) {
+        return org_root.to_path_buf();
+    }
     org_root.join(team).join(TEAM_CONTENT_DIR)
 }
 
@@ -493,7 +535,7 @@ pub fn path_to_team_content_dir(org_root: &Path, team: &str) -> PathBuf {
 ///     returns  = /home/dev/.codesense/users/42/orgs/acme/api/default/config
 /// ```
 pub fn path_to_team_config_dir(org_root: &Path, team: &str) -> PathBuf {
-    org_root.join(team).join(CONFIG_DIR)
+    team_leaf_dir(org_root, team, CONFIG_DIR)
 }
 
 /// SLW-PT-7: per-team scratch-notes directory (`{org_root}/{team}/notes/`) — the
@@ -504,12 +546,12 @@ pub fn path_to_team_config_dir(org_root: &Path, team: &str) -> PathBuf {
 ///
 /// Pure path math — no filesystem touch, no existence check.
 pub fn path_to_team_notes_dir(org_root: &Path, team: &str) -> PathBuf {
-    org_root.join(team).join(NOTES_DIR)
+    team_leaf_dir(org_root, team, NOTES_DIR)
 }
 
 /// A team's custom right-pane directory (`{org_root}/{team}/panes/`). Pure path math.
 pub fn path_to_team_panes_dir(org_root: &Path, team: &str) -> PathBuf {
-    org_root.join(team).join(PANES_DIR)
+    team_leaf_dir(org_root, team, PANES_DIR)
 }
 
 /// The team config dir as the sibling of an already-resolved team `content/` dir
@@ -519,13 +561,26 @@ pub fn path_to_team_panes_dir(org_root: &Path, team: &str) -> PathBuf {
 /// than hardcoding it at the call site. Falls back to joining onto `content_dir`
 /// itself only if it has no parent (a defensive impossibility for a real team dir).
 pub fn team_config_dir_beside_content(content_dir: &Path) -> PathBuf {
-    content_dir.parent().unwrap_or(content_dir).join(CONFIG_DIR)
+    beside_content(content_dir, CONFIG_DIR)
+}
+
+/// The `leaf` folder for an already-resolved content root: a repo root (the repo context's
+/// content) keeps it in `agents/_{leaf}`; a scratch `content/` dir keeps it as a sibling.
+fn beside_content(content_dir: &Path, leaf: &str) -> PathBuf {
+    if content_dir
+        .file_name()
+        .is_some_and(|name| name == TEAM_CONTENT_DIR)
+    {
+        content_dir.parent().unwrap_or(content_dir).join(leaf)
+    } else {
+        content_dir.join(REPO_AGENTS_DIR).join(format!("_{leaf}"))
+    }
 }
 
 /// The panes dir as the sibling of an already-resolved `content/` dir
 /// (`{team}/content` → `{team}/panes`), for callers holding a content root.
 pub fn team_panes_dir_beside_content(content_dir: &Path) -> PathBuf {
-    content_dir.parent().unwrap_or(content_dir).join(PANES_DIR)
+    beside_content(content_dir, PANES_DIR)
 }
 
 /// The one case-folded dedup key for a logical content path. Case-FOLDED and separator-
@@ -560,9 +615,7 @@ pub fn override_wins_key(logical: &Path) -> String {
 /// ```
 pub fn path_to_repo_install_dir(org_root: &Path, team: &str, slug: &SourceRepoSlug) -> PathBuf {
     try_path_to_repo_install_dir(org_root, team, slug).unwrap_or_else(|_| {
-        org_root
-            .join(team)
-            .join(REPOS_DIR)
+        team_leaf_dir(org_root, team, REPOS_DIR)
             .join(&slug.owner)
             .join(&slug.repo)
             .join(INSTALL_DIR)
@@ -573,7 +626,7 @@ pub fn try_path_to_repo_install_dir(
     team: &str,
     slug: &SourceRepoSlug,
 ) -> Result<PathBuf, crate::domain::DomainError> {
-    try_repo_under(&org_root.join(team), slug, INSTALL_DIR)
+    try_repo_under(&team_leaf_dir(org_root, team, REPOS_DIR), slug, INSTALL_DIR)
 }
 
 /// Team repo-specific **content** dir — the two-way sibling of
@@ -593,9 +646,7 @@ pub fn try_path_to_repo_install_dir(
 /// ```
 pub fn path_to_repo_content_dir(org_root: &Path, team: &str, slug: &SourceRepoSlug) -> PathBuf {
     try_path_to_repo_content_dir(org_root, team, slug).unwrap_or_else(|_| {
-        org_root
-            .join(team)
-            .join(REPOS_DIR)
+        team_leaf_dir(org_root, team, REPOS_DIR)
             .join(&slug.owner)
             .join(&slug.repo)
             .join(TEAM_CONTENT_DIR)
@@ -606,30 +657,29 @@ pub fn try_path_to_repo_content_dir(
     team: &str,
     slug: &SourceRepoSlug,
 ) -> Result<PathBuf, crate::domain::DomainError> {
-    try_repo_under(&org_root.join(team), slug, TEAM_CONTENT_DIR)
+    try_repo_under(
+        &team_leaf_dir(org_root, team, REPOS_DIR),
+        slug,
+        TEAM_CONTENT_DIR,
+    )
 }
 
 /// Shared `repos/{owner}/{repo}/{leaf}/` tail under a tier base. Single source
 /// of truth for the repo-scoped layout so the `install/` and `content/` leaves
 /// can never drift apart.
 fn try_repo_under(
-    base: &Path,
+    repos_dir: &Path,
     slug: &SourceRepoSlug,
     leaf: &str,
 ) -> Result<PathBuf, crate::domain::DomainError> {
-    Ok(slug
-        .physical_path_key()?
-        .append_to(&base.join(REPOS_DIR))
-        .join(leaf))
+    Ok(slug.physical_path_key()?.append_to(repos_dir).join(leaf))
 }
 
 /// Backend-authoritative base directory for a team repository. DTO hydration
 /// uses this so the renderer never formats physical repository keys.
 pub fn path_to_team_repo_dir(org_root: &Path, team: &str, slug: &SourceRepoSlug) -> PathBuf {
     try_path_to_team_repo_dir(org_root, team, slug).unwrap_or_else(|_| {
-        org_root
-            .join(team)
-            .join(REPOS_DIR)
+        team_leaf_dir(org_root, team, REPOS_DIR)
             .join(&slug.owner)
             .join(&slug.repo)
     })
@@ -641,7 +691,7 @@ pub fn try_path_to_team_repo_dir(
 ) -> Result<PathBuf, crate::domain::DomainError> {
     Ok(slug
         .physical_path_key()?
-        .append_to(&org_root.join(team).join(REPOS_DIR)))
+        .append_to(&team_leaf_dir(org_root, team, REPOS_DIR)))
 }
 
 // ---------- Canvas wireframe-library path helpers (SW-SC-5, SW-SC-8) ----------
@@ -666,7 +716,7 @@ pub const LIBRARIES_DIR: &str = "libraries";
 ///
 /// Pure path math — no filesystem touch, no existence check.
 pub fn path_to_team_libraries_dir(org_root: &Path, team: &str) -> PathBuf {
-    org_root.join(team).join(LIBRARIES_DIR)
+    team_leaf_dir(org_root, team, LIBRARIES_DIR)
 }
 
 /// Personal (local-only) canvas-library dir.
@@ -836,8 +886,10 @@ pub fn effective_managed_root_dir(
     }
 }
 
-/// Derive `org_root` by stripping the trailing `{team}/{marker}/...` segments
-/// from a flat context-repo path (SLW-IN-7).
+/// Derive `org_root` (the context repo's checkout root) from a path inside it: a registered
+/// attachment's root, else the nearest ancestor (or the path itself) holding `.git`. Only a
+/// path in no git checkout (the private scratch space) falls back to the layer-marker rule
+/// below, stripping the trailing `{team}/{marker}/...` segments (SLW-IN-7).
 ///
 /// Post-flatten a team dir sits directly at the org root and directly
 /// contains a *layer marker* (`install`/`content`/`repos`/`libraries`,
@@ -858,12 +910,20 @@ pub fn effective_managed_root_dir(
 /// is no parent before the team (a bogus `Some("")` — guarded like the old
 /// `idx > 0` check).
 ///
-/// Pure string math — no filesystem touch.
+/// Checks for `.git` on disk; the marker fallback is pure string math.
 pub fn derive_org_root(context_repo_path: &str) -> Option<&str> {
     if let Some(location) =
         super::context_attachments::location_for_known_path(Path::new(context_repo_path)).ok()?
     {
         return context_repo_path.get(..location.attachment.root.to_str()?.len());
+    }
+    // A context repo is any git checkout: its root is the nearest ancestor holding `.git`
+    // (a dir in a clone, a file in a worktree).
+    if let Some(root) = Path::new(context_repo_path)
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+    {
+        return context_repo_path.get(..root.to_str()?.len());
     }
     // Byte index of the start of the first layer-marker *segment*.
     let bytes = context_repo_path.as_bytes();

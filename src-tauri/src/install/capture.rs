@@ -4,6 +4,7 @@
 //! write stories to the source repo are transparently normalised into the
 //! central context-repo storage.
 
+use crate::context_repo::path::{REPO_AGENTS_DIR, REPO_TEAM};
 use crate::context_repo::{REPOS_DIR, TEAM_CONTENT_DIR};
 
 /// Extract `(team, owner, repo)` from a flat context-repo path (SLW-IN-7).
@@ -28,6 +29,9 @@ use crate::context_repo::{REPOS_DIR, TEAM_CONTENT_DIR};
 pub(crate) fn parse_context_repo_parts(
     context_repo_path: &str,
 ) -> Option<(String, String, String)> {
+    if let Some(parts) = repo_context_parts(context_repo_path) {
+        return Some(parts);
+    }
     let location = crate::context_repo::context_attachments::location_for_known_path(
         std::path::Path::new(context_repo_path),
     )
@@ -62,11 +66,47 @@ pub(crate) fn parse_context_repo_parts(
     }
 }
 
+/// A path inside a context repo (any git checkout) belongs to its one context,
+/// [`REPO_TEAM`]: `agents/_repos/{owner}/{repo}/…` is that repo's tier, anything
+/// else is plain content. `None` for a path in no git checkout.
+fn repo_context_parts(context_repo_path: &str) -> Option<(String, String, String)> {
+    let path = std::path::Path::new(context_repo_path);
+    let root = path.ancestors().find(|dir| dir.join(".git").exists())?;
+    let mut rel = path
+        .strip_prefix(root)
+        .ok()?
+        .components()
+        .map(|c| c.as_os_str().to_str());
+    let tier = [rel.next(), rel.next()];
+    let (owner, repo) = match tier {
+        [Some(Some(REPO_AGENTS_DIR)), Some(Some(dir))] if dir == format!("_{REPOS_DIR}") => {
+            (rel.next()??.to_string(), rel.next()??.to_string())
+        }
+        _ => (String::new(), String::new()),
+    };
+    Some((REPO_TEAM.to_string(), owner, repo))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     // ---- parse_context_repo_parts tests ----
+
+    #[test]
+    fn any_path_in_a_git_checkout_is_the_repo_context() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".git")).unwrap();
+        let root = tmp.path().to_str().unwrap();
+        assert_eq!(
+            parse_context_repo_parts(&format!("{root}/docs/plan.md")),
+            Some((REPO_TEAM.into(), String::new(), String::new()))
+        );
+        assert_eq!(
+            parse_context_repo_parts(&format!("{root}/agents/_repos/acme/api/content/a.md")),
+            Some((REPO_TEAM.into(), "acme".into(), "api".into()))
+        );
+    }
 
     #[test]
     fn parse_valid_context_repo_path() {
