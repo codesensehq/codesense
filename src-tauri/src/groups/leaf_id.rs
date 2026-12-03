@@ -192,12 +192,13 @@ fn is_room_id(room: &str) -> bool {
 
 /// A named workspace's slug: `[a-z0-9][a-z0-9-]{0,63}`.
 fn is_room_slug(slug: &str) -> bool {
-    let bytes = slug.as_bytes();
-    (1..=SEGMENT_MAX).contains(&bytes.len())
-        && bytes[0].is_ascii_alphanumeric()
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+    let mut chars = slug.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    slug.len() <= SEGMENT_MAX
+        && (first.is_ascii_lowercase() || first.is_ascii_digit())
+        && !chars.any(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
 }
 
 /// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid. An org may
