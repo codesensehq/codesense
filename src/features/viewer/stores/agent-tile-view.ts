@@ -144,6 +144,15 @@ export function applyStoredAgentTileView(tileKey: string, sessionId: string): vo
   else if (stored === "cli" && shown) closeAgentInboxRail(sessionId);
 }
 
+/** A tile that follows its role to a successor session keeps its view: the chat state of `from`
+ *  is carried to `to`, which the tile's stored view then overrides if the person chose one. */
+export function carryAgentTileView(from: string, to: string): void {
+  const fromShown = useAgentInboxRailStore.getState().bySession[from]?.shown === true;
+  const toShown = useAgentInboxRailStore.getState().bySession[to]?.shown === true;
+  if (fromShown && !toShown) showAgentChat(to, "keep");
+  else if (!fromShown && toShown) closeAgentInboxRail(to);
+}
+
 /** Forgets every stored view and override (tests). */
 export function resetAgentTileViewsForTests(): void {
   useAgentTileViewStore.setState({ stored: {}, override: {} });
