@@ -86,6 +86,8 @@ export function AgentActivityRow({
   sessionId,
   live,
   cardShown = false,
+  onOpenCli,
+  onAnswer,
 }: {
   tileKey: string;
   sessionId: string;
@@ -93,13 +95,27 @@ export function AgentActivityRow({
   live: boolean;
   /** A permission card shows this agent's ask above the chat. */
   cardShown?: boolean;
+  /** Shows the agent's CLI, where an agent tile's row would flip its tile. */
+  onOpenCli?: () => void;
+  /** Where the question is answered outside the chat: a waiting row offers Answer. */
+  onAnswer?: () => void;
 }) {
   const { mark, state, words } = useAgentActivity(sessionId, cardShown);
   let action: ReactNode = null;
   if (state === "input-needed")
     action = (
-      <button type="button" className="ibx-ov-pins-retry" onClick={() => openAgentCli(tileKey)}>
+      <button
+        type="button"
+        className="ibx-ov-pins-retry"
+        onClick={onOpenCli ?? (() => openAgentCli(tileKey))}
+      >
         Open its CLI
+      </button>
+    );
+  else if (state === "waiting" && onAnswer)
+    action = (
+      <button type="button" className="ibx-ov-pins-retry" onClick={onAnswer}>
+        Answer
       </button>
     );
   else if (state === "crashed")

@@ -115,7 +115,7 @@ export function InboxSplit({
               slot={chatSlot}
               // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
               rooms={shownView !== undefined}
-              activity={extras?.activity}
+              activity={extras?.activity ?? extras?.activityOf?.(tab.sessionId)}
               composerClosed={extras?.composerClosed}
               story={story}
             />
