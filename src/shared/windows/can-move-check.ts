@@ -12,6 +12,8 @@ import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { windowCanMoveCheckAck } from "@/tauri/commands";
 
+import { windowDirty } from "@/shared/tiling/window-dirty";
+
 import { isItemDirty } from "./hand-off";
 import { tileBusy } from "./hand-off-tile";
 import { TILE_ITEM_KIND, type ItemKey } from "./item-key";
@@ -31,7 +33,7 @@ export interface CanMoveCheck {
  *  a tile key whose body cannot go yet (its tab's unsaved edit, or its terminal attaching). */
 function canMoveAnswers(keys: readonly ItemKey[]): CanMoveResult[] {
   return keys.map((key) =>
-    (key.kind === TILE_ITEM_KIND ? tileBusy(key.id) : isItemDirty(key))
+    (key.kind === TILE_ITEM_KIND ? tileBusy(key.id) || windowDirty([key]) : isItemDirty(key))
       ? { key, ok: false, reason: "dirty" }
       : { key, ok: true },
   );
