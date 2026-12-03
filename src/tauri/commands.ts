@@ -2416,6 +2416,12 @@ export const dashboardProbeSessionsAlive = (sessionIds: string[]) =>
 export const dashboardKillByHandle = (handle: string) =>
   invoke<void>("dashboard_kill_by_handle", { handle });
 
+/** Record on session `sessionId` that a click adopted it into named workspace `workspaceId`
+ *  (`ws:<slug>`): its session names that workspace from then on, its Party room moves there,
+ *  and the session rows are re-emitted. */
+export const dashboardAdoptSessionWorkspace = (sessionId: string, workspaceId: string) =>
+  invoke<void>("dashboard_adopt_session_workspace", { sessionId, workspaceId });
+
 /** SW-DX-17d (AC-1/AC-3b): BRING TO FOREGROUND — release the background-limit slot
  *  held by `handle` as it becomes an attended tab (keeps the entry addressable).
  *  Pairs with the FE opening the tab; idempotent no-op if it held no slot. */

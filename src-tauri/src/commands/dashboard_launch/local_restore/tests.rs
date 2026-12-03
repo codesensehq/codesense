@@ -163,6 +163,41 @@ fn a_bound_launch_writes_its_whole_record_as_launch_tags() {
 }
 
 #[test]
+fn an_adoption_into_a_named_workspace_is_saved_on_the_tab_and_restored() {
+    let before = DashboardLaunchState::new(2);
+    before.register("s-hand", "s-hand", None);
+    assert_eq!(before.launch_tags_for_session("s-hand").unwrap()[TAG_LAUNCH_WORKSPACE], None);
+    assert_eq!(
+        crate::commands::dashboard_launch::adopt_session_workspace_in(
+            &before, "s-hand", "ws:untitled-1"
+        ),
+        Ok(true)
+    );
+    let mut recorded = Tags::new();
+    apply(&mut recorded, before.launch_tags_for_session("s-hand").unwrap());
+    assert_eq!(
+        recorded.get(TAG_LAUNCH_WORKSPACE).map(String::as_str),
+        Some("ws:untitled-1")
+    );
+
+    // After a restart its session still names the workspace, so its room is that one's.
+    let launch = restorable_launches(&snapshot(vec![tab("s-hand", recorded, EntryState::Live)]))
+        .remove(0);
+    assert_eq!(launch.workspace.as_deref(), Some("ws:untitled-1"));
+    let after = DashboardLaunchState::new(2);
+    assert!(after.restore_launch(&launch, None, None));
+    assert_eq!(after.workspace_for_session("s-hand").as_deref(), Some("ws:untitled-1"));
+    // A tag that names no named workspace restores none.
+    let forged = restorable_launches(&snapshot(vec![tab(
+        "s-other",
+        tags(&[(TAG_LAUNCH_HANDLE, "s-other"), (TAG_LAUNCH_WORKSPACE, "story:S-1")]),
+        EntryState::Live,
+    )]))
+    .remove(0);
+    assert_eq!(forged.workspace, None);
+}
+
+#[test]
 fn a_rebind_clears_a_stale_revision_but_never_the_launcher() {
     let state = DashboardLaunchState::new(2);
     assert!(state.begin("h").unwrap());

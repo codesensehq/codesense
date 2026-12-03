@@ -204,7 +204,7 @@ export function leaveGroupFor(teamKey: string, workspaceId: string): void {
 
 /** Goes back to the view the first switch left when group `groupId` shows: it opened in a
  *  window of its own. */
-export function leaveShownGroup(teamKey: string, groupId: string): void {
+function leaveShownGroup(teamKey: string, groupId: string): void {
   if (shownGroupId(teamKey) === groupId) leaveGroup(teamKey);
 }
 

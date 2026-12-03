@@ -357,6 +357,7 @@ fn local_restores_keep_the_work_item_and_never_mint() {
         role: None,
         avatar: None,
         story: None,
+        workspace: None,
         chat_workspace_id: None,
         routine_key: None,
         deadline_ms: None,

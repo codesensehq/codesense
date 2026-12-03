@@ -25,6 +25,7 @@ vi.mock("@/shared/lib/private-terminal-authority", async (importOriginal) => ({
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   dashboardForegroundSession: vi.fn(async () => {}),
+  dashboardAdoptSessionWorkspace: vi.fn(async () => {}),
   dashboardListSessions: vi.fn(async () => []),
   saveAppState: vi.fn(async () => {}),
   pushViewerState: vi.fn(async () => {}),
@@ -38,6 +39,7 @@ import {
   namedWorkspaceById,
   resetNamedWorkspacesForTests,
   saveNamedWorkspace,
+  setNamedWorkspaceAgents,
 } from "@/shared/stores/named-workspaces";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
@@ -51,7 +53,7 @@ import {
   seedTerminalTabs,
   terminalHost,
 } from "@/test/terminal-layout-harness";
-import type { AgentSessionRow } from "@/tauri/commands";
+import { dashboardAdoptSessionWorkspace, type AgentSessionRow } from "@/tauri/commands";
 
 import { readShowInputs, resolveAgentShow, sessionHome, showAgent } from "./show-agent";
 
@@ -286,11 +288,14 @@ describe("clicking a CLI started by hand outside any workspace", () => {
     expect(namedWorkspaceById(a)?.agents).toEqual([
       expect.objectContaining({ sessionId: "s-hand", launchedHere: false }),
     ]);
+    // The session itself records the adoption, so its Party room moves to A.
+    expect(dashboardAdoptSessionWorkspace).toHaveBeenCalledExactlyOnceWith("s-hand", a);
 
     // From another workspace, the next click goes back to A: the adoption placed it.
     useViewerStore.setState({ activeWorkspace: { [TEAM]: c } });
     await settle();
     expect(await click(hand)).toEqual({ shown: "tab" });
+    expect(dashboardAdoptSessionWorkspace).toHaveBeenCalledOnce();
     expect(s().activeWorkspace[TEAM]).toBe(a);
     expect(selectActiveTerminalTab(s(), TEAM, a)).toBe("s-hand");
     expect(tabsIn(c)).toEqual(["c-shell"]);
@@ -316,5 +321,98 @@ describe("clicking a CLI started by hand outside any workspace", () => {
       sessionId: "s-hand",
       launchedHere: false,
     });
+    expect(dashboardAdoptSessionWorkspace).toHaveBeenCalledExactlyOnceWith(
+      "s-hand",
+      "ws:untitled-1",
+    );
+  });
+
+  it("records an earlier adoption on the session when it is brought back to that workspace", async () => {
+    const a = openNamed("A");
+    const b = openNamed("B");
+    seedTerminalTabs(TEAM, a, ["a-shell", "s-hand"], { active: "a-shell" });
+    seedTerminalTabs(TEAM, b, ["b-shell"], { active: "b-shell" });
+    setNamedWorkspaceAgents(b, [
+      { agentKey: "terminal", cwd: "/team", sessionId: "s-hand", launchedHere: false },
+    ]);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
+    await settle();
+    expect(await click(row({ sessionId: "s-hand", handle: "s-hand", kind: "registered" }))).toEqual(
+      { shown: "adopted" },
+    );
+    expect(s().activeWorkspace[TEAM]).toBe(b);
+    expect(tabsIn(b)).toEqual(["b-shell", "s-hand"]);
+    expect(dashboardAdoptSessionWorkspace).toHaveBeenCalledExactlyOnceWith("s-hand", b);
+  });
+
+  it("never records an adoption for an agent launched into its named workspace", async () => {
+    const a = openNamed("A");
+    const b = openNamed("B");
+    seedTerminalTabs(TEAM, a, ["a-shell", "s-b"], { active: "a-shell" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
+    await settle();
+    await click(row({ sessionId: "s-b", chatWorkspaceId: b }));
+    expect(s().activeWorkspace[TEAM]).toBe(b);
+    expect(dashboardAdoptSessionWorkspace).not.toHaveBeenCalled();
+  });
+});
+
+describe("clicking an agent whose workspace is minimized", () => {
+  const live = () => (s().workspaces[TEAM] ?? []).map((w) => w.id);
+  const minimized = () => Object.keys(s().softClosedWorkspaces[TEAM] ?? {});
+
+  it("shows its folder workspace beside the focused tile, never in its place", async () => {
+    useViewerStore.setState({
+      workspaces: {
+        [TEAM]: [
+          { id: "w1", kind: "generic", cwd: "/w1", status: "ready" },
+          { id: "w2", kind: "generic", cwd: "/w2", status: "ready" },
+        ],
+      },
+      activeWorkspace: { [TEAM]: "w1" },
+    });
+    seedTerminalTabs(TEAM, "w1", ["w1-shell"], { active: "w1-shell" });
+    seedTerminalTabs(TEAM, "w2", ["s-dir", "w2-shell"], { active: "w2-shell" });
+    await settle();
+    act(() => s().requestCloseWorkspace(TEAM, "w2"));
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: "w1" } });
+    await settle();
+    expect(minimized()).toEqual(["w2"]);
+
+    expect(await click(row({ sessionId: "s-dir", workspace: "/w2" }))).toEqual({
+      shown: "restored",
+    });
+    expect(s().activeWorkspace[TEAM]).toBe("w2");
+    expect(selectActiveTerminalTab(s(), TEAM, "w2")).toBe("s-dir");
+    expect(live()).toEqual(expect.arrayContaining(["w1", "w2"]));
+    expect(minimized()).toEqual([]);
+  });
+
+  it("shows its story's workspace beside the focused tile, never in its place", async () => {
+    const story: Workspace = {
+      id: "SW-1-story",
+      kind: "story",
+      storyId: "SW-1",
+      storyFilePath: "/stories/SW-1-story.md",
+      cwd: "/st",
+      status: "ready",
+    };
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [...s().workspaces[TEAM], story] },
+      activeWorkspace: { [TEAM]: "w1" },
+    });
+    seedTerminalTabs(TEAM, "w1", ["w1-shell"], { active: "w1-shell" });
+    seedTerminalTabs(TEAM, story.id, ["s-story", "st-shell"], { active: "st-shell" });
+    await settle();
+    act(() => s().requestCloseWorkspace(TEAM, story.id));
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: "w1" } });
+    await settle();
+    expect(minimized()).toEqual([story.id]);
+
+    await click(row({ sessionId: "s-story", handle: "SW-1#dev", story: "SW-1" }));
+    expect(s().activeWorkspace[TEAM]).toBe(story.id);
+    expect(selectActiveTerminalTab(s(), TEAM, story.id)).toBe("s-story");
+    expect(live()).toEqual(expect.arrayContaining(["w1", story.id]));
+    expect(minimized()).toEqual([]);
   });
 });

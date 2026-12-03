@@ -61,7 +61,7 @@ jobs:
         run: cargo build --locked -p codesense --release --features bench-support --example scan_scale_harness
       - name: Run the harness
         run: |
-          target/release/examples/scan_scale_harness --generate 10000,100000 --runs 3 \
+          target/release/examples/scan_scale_harness --generate 10000,100000 --runs 5 \
             --json "$RUNNER_TEMP/scan-scale.json" --work-dir "$RUNNER_TEMP" | tee "$RUNNER_TEMP/scan-scale.txt"
           { echo '```text'; cat "$RUNNER_TEMP/scan-scale.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the report
