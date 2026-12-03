@@ -19,13 +19,8 @@ vi.mock("@/tauri/commands", async (original) => ({
   windowTeamContentRoot: vi.fn(async () => "/home/me/work/acme/docs/content"),
 }));
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: calls.open }));
-vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
-  ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
-  openFileInTiles: calls.tiles,
-}));
-vi.mock("@/shared/lib/team-key", async (original) => ({
-  ...(await original<typeof import("@/shared/lib/team-key")>()),
-  getActiveTeamKey: () => "acme:docs",
+vi.mock("@/features/viewer/lib/open-target-in-tiles", () => ({
+  openTargetInTiles: calls.tiles,
 }));
 vi.mock("@/shared/lib/current-window", async (original) => ({
   ...(await original<typeof import("@/shared/lib/current-window")>()),
@@ -66,15 +61,12 @@ describe("from a shell window", () => {
       { path: "plans/a.html" },
       { docPath: `${ROOT}/index.html` },
     );
-    expect(calls.tiles).toHaveBeenCalledExactlyOnceWith("acme:docs", PLAN.path, undefined, {
-      preview: true,
-      focus: false,
-    });
+    expect(calls.tiles).toHaveBeenCalledExactlyOnceWith(PLAN, { preview: true });
     expect(calls.inMain).not.toHaveBeenCalled();
     expect(result).toEqual(PLAN);
   });
 
-  it("a file with an anchor opens here by the default placement, not in main", async () => {
+  it("a file the tiles don't take opens here by the default placement, not in main", async () => {
     inWindow(true, "acme:fg-morning");
     await bridge.openFile({ path: "plans/a.html#risks" }, { docPath: `${ROOT}/index.html` });
     expect(calls.open).toHaveBeenCalledOnce();
