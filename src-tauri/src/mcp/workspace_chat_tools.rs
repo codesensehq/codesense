@@ -137,6 +137,23 @@ impl From<WorkspaceChatMessage> for WorkspaceChatReadMessage {
     fn from(mut message: WorkspaceChatMessage) -> Self {
         let attachments = std::mem::take(&mut message.attachments);
         message.media_team = None;
+        // A picture that isn't a GIF ends the text with the `(N image)` line the CLI view
+        // shows, as `read_messages` does.
+        let images = attachments
+            .iter()
+            .filter(|a| a.attribution().is_none() && a.mime.as_deref() != Some("image/gif"))
+            .count();
+        if images > 0 {
+            let line = format!(
+                "({images} {})",
+                if images == 1 { "image" } else { "images" }
+            );
+            message.text = if message.text.trim().is_empty() {
+                line
+            } else {
+                format!("{}\n\n{line}", message.text)
+            };
+        }
         let state = message.media_state.take();
         let media = attachments.first().map(|a| WorkspaceChatMediaView {
             alt: a.alt.clone(),
