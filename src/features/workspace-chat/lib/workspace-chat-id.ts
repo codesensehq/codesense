@@ -8,7 +8,7 @@ import type { Workspace } from "@/shared/stores/viewer-store";
 export function chatIdForWorkspace(workspace: Workspace): string | null {
   if (workspace.kind === "root") return null;
   if (workspace.kind === "named") return workspace.id;
-  if (workspace.storyId) return `story:${workspace.storyId}`;
+  if (workspace.kind === "story" && workspace.storyId) return `story:${workspace.storyId}`;
   if (workspace.location?.kind === "machine") return `remote:${workspace.id}`;
   return workspace.cwd ? `generic:${workspace.cwd}` : null;
 }
