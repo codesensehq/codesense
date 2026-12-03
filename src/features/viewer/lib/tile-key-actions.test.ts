@@ -698,6 +698,49 @@ describe("layout undo and redo", () => {
     expect(status.post).not.toHaveBeenCalled();
     real.resetStatusLineForTests();
   });
+
+  describe("through the real status line", () => {
+    let real: typeof import("@/shared/stores/status-line-store");
+    const shown = () => real.getStatusLineState().line?.text ?? null;
+
+    beforeEach(async () => {
+      real = await vi.importActual("@/shared/stores/status-line-store");
+      status.post.mockImplementation(real.postStatusLine);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      real.resetStatusLineForTests();
+      status.post.mockReset();
+    });
+
+    it("goes blank when the Undo offer expires, never back to an earlier Nothing to undo", async () => {
+      seed();
+      expect(undoTileLayout(TEAM)).toBe(false);
+      expect(shown()).toBe("Nothing to undo");
+      expect(swapFocusedTileToward("right")).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shown()).toBe("Layout changed");
+      await vi.advanceTimersByTimeAsync(real.STATUS_LINE_UNDO_MS);
+      expect(shown()).toBeNull();
+      expect(real.getStatusLineState().waiting).toEqual([]);
+    });
+
+    it("answers a later attempt in place of the offer, and goes blank after it", async () => {
+      seed();
+      expect(swapFocusedTileToward("right")).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(shown()).toBe("Layout changed");
+      s().setForegroundNodeSizes(TEAM, [], [50, 25, 25]);
+      expect(undoTileLayout(TEAM)).toBe(false);
+      expect(shown()).toBe("Nothing to undo: the layout changed since");
+      expect(undoTileLayout(TEAM)).toBe(false);
+      expect(shown()).toBe("Nothing to undo");
+      await vi.advanceTimersByTimeAsync(real.STATUS_LINE_UNDO_MS);
+      expect(shown()).toBeNull();
+    });
+  });
 });
 
 describe("keyboard focus", () => {
