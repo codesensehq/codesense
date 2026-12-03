@@ -47,7 +47,14 @@ import {
   type LayoutActor,
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
-import { evenSizes, leafWorkspaceIds, swapLeaves } from "@/shared/tiling/mosaic-tree";
+import {
+  buildPresetTree,
+  evenSizes,
+  isPresetTree,
+  leafWorkspaceIds,
+  swapLeaves,
+  type LayoutPreset,
+} from "@/shared/tiling/mosaic-tree";
 import { beforeClose } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
@@ -250,6 +257,7 @@ const OFFERS_UNDO: ReadonlySet<string> = new Set([
   "sizes.swap",
   "sizes.evenOut",
   "sizes.closeTile",
+  "layout.preset",
 ]);
 
 const PERSON: LayoutActor = { kind: "person" };
@@ -835,6 +843,20 @@ export function evenOutTiles(teamKey = getActiveTeamKey()): boolean {
   const next = evenSizes(tree);
   if (next !== tree) {
     commit(scope, { ...scope.layout, tree: next }, { gesture: "sizes.evenOut" }, { op: "evenOut" });
+  }
+  return true;
+}
+
+/** Arrange ▾: `teamKey`'s tiles (the active team's by default) are laid out as `preset` evenly,
+ *  in their order, each keeping its tabs, as one undo step; already so, nothing changes. False
+ *  with the flag off or no tile on screen. */
+export function arrangeTiles(preset: LayoutPreset, teamKey = getActiveTeamKey()): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  const tree = scope?.layout.tree;
+  if (!scope || !tree) return false;
+  const next = buildPresetTree(preset, leafWorkspaceIds(tree));
+  if (next && !isPresetTree(tree, preset)) {
+    commit(scope, { ...scope.layout, tree: next }, { gesture: "layout.preset" });
   }
   return true;
 }

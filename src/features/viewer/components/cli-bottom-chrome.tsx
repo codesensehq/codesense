@@ -2,6 +2,7 @@
 import { Columns2, Rows2, LayoutGrid, SquareDashed, PanelBottom, FolderGit2 } from "lucide-react";
 
 import { InfoTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ShortcutHint } from "@/components/ui/shortcut-hint";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
@@ -26,6 +27,8 @@ import {
   CHROME_ICON,
   CHROME_ICON_BUTTON,
 } from "@/shared/components/chrome-control";
+
+import { TileArrangeMenu } from "./tile-arrange-menu";
 
 /** Which edge of the window the chrome rides: tooltips and the preset popover open
  *  away from it. */
@@ -129,7 +132,8 @@ const PRESET_META: Record<ForegroundPreset, { label: string; Icon: typeof Layout
  *  same target as the ⌘⇧L cycle: an expanded workspace showing all its tabs at
  *  once arranges those tabs; otherwise the workspace mosaic, shown once it holds
  *  ≥2 tiles. Picking a preset (even the current one) lays it out evenly again.
- *  The trigger glyph + tooltip track the active preset. */
+ *  The trigger glyph + tooltip track the active preset. With tiles on, the
+ *  workspace's tiles are arranged by Arrange ▾ (`TileArrangeMenu`) instead. */
 function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide }) {
   // SW-EW-40: reflect the ACTIVE foreground slot (the selected rail's arrangement
   // in grouped mode, the per-team slot in flat) so the preset picker AND the ≥2
@@ -141,7 +145,9 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
   const cycleShortcut = formatKeystrokeDisplay(
     useEffectiveShortcut("viewer.cycle-foreground-layout"),
   );
+  const tiles = useTilesFlag();
   const arrangesTabs = tabGridWorkspaceId !== null && tabGridPreset !== null;
+  if (tiles && !arrangesTabs) return <TileArrangeMenu teamKey={teamKey} side={side} />;
   if (!arrangesTabs && tileCount < 2) return null;
 
   const preset: ForegroundPreset = arrangesTabs ? tabGridPreset : foregroundPreset;

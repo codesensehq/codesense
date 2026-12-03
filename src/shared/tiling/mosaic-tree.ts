@@ -546,6 +546,21 @@ export function buildPresetTree(
   return { kind: "split", axis: "column", children: rows, sizes: evenSplit(rows.length) };
 }
 
+/** Whether `root` is `preset`'s even arrangement of its own leaves, in their order. */
+export function isPresetTree(root: MosaicNode, preset: LayoutPreset): boolean {
+  const even = buildPresetTree(preset, leafWorkspaceIds(root));
+  return sameMosaicStructure(root, even) && evenSizes(root) === root;
+}
+
+/** The preset `root` is laid out as, or `"custom"` when none lays it out so (a drag or a resize
+ *  since). Where two agree (two tiles side by side are also a grid) the first of `columns`,
+ *  `rows`, `grid` names it. */
+export function presetOfTree(root: MosaicNode): LayoutPreset | "custom" {
+  return PRESETS.find((preset) => isPresetTree(root, preset)) ?? "custom";
+}
+
+const PRESETS: readonly LayoutPreset[] = ["columns", "rows", "grid"];
+
 /** The `grid` preset: a balanced ⌈√N⌉ arrangement — a column of rows. Degenerate
  *  single-child levels collapse (N≤cols → one row; N=1 → a leaf). */
 export function buildBalancedGrid(workspaceIds: string[]): MosaicNode | null {

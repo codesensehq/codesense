@@ -23,6 +23,7 @@ import {
   leafPlace,
   pruneLeafToNeighbour,
   restoreLeaf,
+  presetOfTree,
 } from "./mosaic-tree";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id: id });
@@ -517,6 +518,27 @@ describe("buildPresetTree", () => {
 
   it("buildBalancedGrid is the grid preset", () => {
     expect(buildBalancedGrid(ids)).toEqual(buildPresetTree("grid", ids));
+  });
+});
+
+describe("presetOfTree", () => {
+  const ids = ["a", "b", "c"];
+
+  it("names each preset's even tree of its own leaves", () => {
+    expect(presetOfTree(buildPresetTree("columns", ids)!)).toBe("columns");
+    expect(presetOfTree(buildPresetTree("rows", ids)!)).toBe("rows");
+    expect(presetOfTree(buildPresetTree("grid", ["a", "b", "c", "d"])!)).toBe("grid");
+  });
+
+  it("names two tiles side by side as such, not as a grid", () => {
+    expect(presetOfTree(buildPresetTree("grid", ["a", "b"])!)).toBe("columns");
+  });
+
+  it("is custom once a split is resized or the tree is reshaped", () => {
+    const row = buildPresetTree("columns", ids)!;
+    expect(presetOfTree({ ...row, sizes: [50, 25, 25] } as typeof row)).toBe("custom");
+    const nested = splitAt(buildPresetTree("columns", ["a", "b"])!, "b", "column", "after", "c");
+    expect(presetOfTree(nested)).toBe("custom");
   });
 });
 
