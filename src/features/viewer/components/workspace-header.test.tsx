@@ -366,14 +366,13 @@ describe("StoryWorkspaceHeader on a named workspace", () => {
       activeWorkspace: { [TEAM]: NAMED.id },
     });
 
-  it("leaves its row out until someone is in its room, even beside a story", () => {
+  it("names itself from the start, and the Party button joins once someone is in its room", () => {
     useInboxSessionsStore.setState({ sessions: [] });
     show([NAMED]);
-    const { container, rerender } = render(<StoryWorkspaceHeader teamKey={TEAM} />);
-    expect(container.firstChild).toBeNull();
-    act(() => show([NAMED, WS]));
-    rerender(<StoryWorkspaceHeader teamKey={TEAM} />);
-    expect(container.firstChild).toBeNull();
+    render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(screen.getByTestId("workspace-header-title").textContent).toBe("ws:bug-hunt");
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    expect(screen.queryByTestId("workspace-header-story")).toBeNull();
     act(() =>
       useInboxSessionsStore.setState({
         sessions: sampleDayRows().map((r, i) =>
@@ -381,6 +380,13 @@ describe("StoryWorkspaceHeader on a named workspace", () => {
         ),
       }),
     );
-    expect(screen.getByTestId("workspace-header-title").textContent).toBe("ws:bug-hunt");
+    expect(screen.getByTestId("workspace-header-party")).toBeTruthy();
+  });
+
+  it("shows the story it is linked to", () => {
+    useInboxSessionsStore.setState({ sessions: [] });
+    show([{ ...NAMED, storyId: "431" }]);
+    render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    expect(screen.getByTestId("workspace-header-story").textContent).toBe("431");
   });
 });

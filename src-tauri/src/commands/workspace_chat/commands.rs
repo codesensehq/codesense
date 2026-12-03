@@ -275,13 +275,8 @@ pub async fn emit_system_message(
 }
 
 /// What the person reads when their send is refused: a short sentence that says how to
-/// recover, for each refusal of their media; the engine's text otherwise. `with_media`
-/// is whether the send carried media.
-pub(crate) fn human_send_error(refusal: &SendRefusal, with_media: bool) -> String {
-    human_send_error_for(refusal, with_media.then_some(SentMedia::Gif))
-}
-
-/// [`human_send_error`], worded for what the send carried.
+/// recover, for each refusal of their media; the engine's text otherwise. `media` is what
+/// the send carried, for the wording.
 pub(crate) fn human_send_error_for(refusal: &SendRefusal, media: Option<SentMedia>) -> String {
     let noun = match media {
         Some(SentMedia::Image) => "image",

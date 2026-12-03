@@ -6,7 +6,7 @@
  * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
  */
 import { ArrowRight, BookOpen, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
-import { memo, useMemo, useState, type KeyboardEvent } from "react";
+import { memo, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import {
   DropdownMenu,
@@ -15,7 +15,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { frozenTabMachineIn, isRemoteMachineId } from "@/features/machines/lib/machine-offline";
+import { useMachinesStore } from "@/features/machines/stores/machines-store";
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
+import {
+  HostAgentPopover,
+  HostAgentRowMenu,
+  useHostAgentMenu,
+} from "@/features/shell/host-agent-menu";
+import { useAgentStop } from "@/features/viewer/components/agent-stop-dialog";
+import { blockedLine } from "@/features/viewer/components/agents-tree-view";
 import { closeChip } from "@/features/viewer/components/open-work-strip";
 import { useGroupKeyText } from "@/features/viewer/components/group-menu-button";
 import { useTabFace } from "@/features/viewer/components/terminal-tab-bar";
@@ -23,8 +32,10 @@ import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
+import { activityLine } from "@/features/viewer/lib/agent-list-search";
 import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
-import { agentRowLabel } from "@/features/viewer/lib/agent-row-presentation";
+import { agentRowLabel, formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
+import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
 import { leaveGroupFor, switchToGroup } from "@/features/viewer/lib/group-menu";
 import {
@@ -40,12 +51,17 @@ import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
+import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
+import { questionFor } from "@/shared/lib/managed-session";
 import { basename } from "@/shared/lib/path";
-import { markOfAgentStatus } from "@/shared/lib/status-mark";
+import { markOfAgentStatus, markWithAvailability } from "@/shared/lib/status-mark";
+import { agentStatusWord } from "@/shared/lib/terminal-dot-words";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
+import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { saveNamedWorkspace, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
+import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
 
@@ -578,8 +594,10 @@ function RowMenu({
   );
 }
 
-/** One running agent under its workspace: face, name, status and needs-you. A click shows its
- *  tab; one in no workspace (`adopt`) is first adopted into the current named workspace. */
+/** One running agent under its workspace, as the agents dock says it: face, name, status word
+ *  and mark (Offline while its machine is), with its ask or progress and run time in the tooltip,
+ *  and the dock's row menu. A click shows its tab; one in no workspace (`adopt`) is first
+ *  adopted into the current named workspace. */
 const AgentRow = memo(function AgentRow({
   teamKey,
   row,
@@ -593,27 +611,138 @@ const AgentRow = memo(function AgentRow({
 }) {
   const face = useTabFace(row.sessionId ?? "");
   const statusOf = useAgentStatusOf(NO_AGENTS);
+  const status = statusOf(row);
+  const subagents = useSubagentsOpen(row.sessionId);
+  const progress = useSessionProgress(row.sessionId ?? "");
+  const question = useManagedSessionStore((s) =>
+    row.sessionId ? questionFor(s.pendingAsks, row.sessionId) : undefined,
+  );
+  const offlineMachine = useMachinesStore((s) =>
+    frozenTabMachineIn(
+      s.byTeam,
+      isRemoteMachineId(row.machineId) ? { machineId: row.machineId } : null,
+      teamKey,
+    ),
+  );
+  const nowMs = useNow(true, 60_000);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [quickAnchor, setQuickAnchor] = useState<HTMLElement | null>(null);
+  const { requestStop, dialog } = useAgentStop();
+  const rowEl = useRef<HTMLDivElement>(null);
   const label = agentRowLabel(row);
   const needs = !!row.sessionId && waiting.has(row.sessionId);
+  const mark = needs
+    ? "question"
+    : markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
+  const word = mark === "offline" ? "Offline" : agentStatusWord(status, subagents);
+  const ask =
+    status === "awaiting-answer"
+      ? (question ?? "Waiting for your answer")
+      : status === "paused"
+        ? "Waiting for your approval"
+        : status === "blocked"
+          ? blockedLine(progress)
+          : null;
+  const elapsed = formatElapsed(row.startedAtMs, nowMs);
+  const tooltip = [
+    `${label} · ${word}`,
+    ask ?? activityLine(progress),
+    offlineMachine && `${offlineMachine} is offline. CodeSense is reconnecting.`,
+    elapsed && `Running ${elapsed}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
   return (
-    <button
-      type="button"
-      role="treeitem"
-      data-agent-row={row.handle}
-      aria-label={[label, needs && "needs you"].filter(Boolean).join(", ")}
-      className={cn(ROW, "w-full pl-8 text-left")}
-      onClick={() =>
-        void (adopt ? adoptAgentIntoWorkspace(teamKey, row) : showAgent(row, { teamKey }))
-      }
+    <div
+      ref={rowEl}
+      className={cn(ROW, "pl-8")}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
     >
-      {face && <AgentFaceView face={face.face} size={16} tag={face.tag} />}
-      <span className="truncate">{label}</span>
-      <span className="ml-auto flex shrink-0 items-center gap-1">
-        <StatusMark mark={needs ? "question" : markOfAgentStatus(statusOf(row))} size="sm" />
-      </span>
-    </button>
+      <button
+        type="button"
+        role="treeitem"
+        data-agent-row={row.handle}
+        aria-label={[label, needs ? "needs you" : word].join(", ")}
+        title={tooltip}
+        className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
+        onClick={() =>
+          void (adopt ? adoptAgentIntoWorkspace(teamKey, row) : showAgent(row, { teamKey }))
+        }
+      >
+        {face && <AgentFaceView face={face.face} size={16} tag={face.tag} />}
+        <span className="truncate">{label}</span>
+        <span className="ml-auto shrink-0 text-xs text-muted-foreground">{word}</span>
+        <StatusMark mark={mark} size="sm" />
+      </button>
+      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`More for ${label}`}
+            className="invisible shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground group-hover/ws:visible group-focus-within/ws:visible data-[state=open]:visible"
+          >
+            <Ellipsis size={12} aria-hidden />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {menuOpen && (
+            <AgentRowMenu
+              sessionId={row.sessionId}
+              onQuickView={() => {
+                setMenuOpen(false);
+                setQuickAnchor(rowEl.current);
+              }}
+              onClose={() => setMenuOpen(false)}
+              onStop={() => {
+                setMenuOpen(false);
+                requestStop(row);
+              }}
+            />
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {quickAnchor && (
+        <AgentQuickView
+          sessionId={row.sessionId}
+          anchor={quickAnchor}
+          onClose={() => setQuickAnchor(null)}
+        />
+      )}
+      {dialog}
+    </div>
   );
 });
+
+/** The agents dock's row menu for one agent, resolved only while it is open. */
+function AgentRowMenu({
+  sessionId,
+  ...actions
+}: {
+  sessionId: string | null | undefined;
+  onQuickView: () => void;
+  onClose: () => void;
+  onStop: () => void;
+}) {
+  return <HostAgentRowMenu target={useHostAgentMenu(sessionId)} {...actions} />;
+}
+
+/** The dock's quick view of one agent's terminal, from its row menu. */
+function AgentQuickView({
+  sessionId,
+  anchor,
+  onClose,
+}: {
+  sessionId: string | null | undefined;
+  anchor: HTMLElement;
+  onClose: () => void;
+}) {
+  return (
+    <HostAgentPopover target={useHostAgentMenu(sessionId)} anchor={anchor} onClose={onClose} />
+  );
+}
 
 /** Agents running outside any workspace, as one row of their own. */
 function NoWorkspaceRow({
