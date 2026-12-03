@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -78,7 +78,7 @@ describe("StateWord: every row with live instances offers the reveal shortcut, w
         const r = row(c.row);
         const status = agentRowStatus(r, c.instances(live));
         expect(status.state).toBe(c.state);
-        render(<StateWord row={r} status={status} />);
+        render(<StateWord row={r} status={status} onShow={vi.fn()} />);
         const shortcut = screen.queryByTestId("agent-running");
         if (live === 0) {
           expect(shortcut).toBeNull();
@@ -99,7 +99,11 @@ describe("StateWord: every row with live instances offers the reveal shortcut, w
   it("a needs-you row keeps its word in the shortcut", () => {
     const r = row({});
     render(
-      <StateWord row={r} status={agentRowStatus(r, [instance({ handle: "x", state: "needs" })])} />,
+      <StateWord
+        row={r}
+        status={agentRowStatus(r, [instance({ handle: "x", state: "needs" })])}
+        onShow={vi.fn()}
+      />,
     );
     expect(screen.getByTestId("agent-running").textContent).toBe("Needs you · 1");
   });
