@@ -1,24 +1,35 @@
 // SPDX-License-Identifier: MIT
 /**
- * The tile each team has expanded, if any: one cell that fills the tiles' area while the rest
- * stay mounted, hidden. Window-local and not saved; a team's expand ends when its cell leaves
- * the tree (`ActiveTeamHost` reads it against the tree on screen).
+ * The tile each team has expanded, if any, and how: one cell that fills the tiles' area (Expand),
+ * spans its row (full width) or its column (full height) while the tiles it hides stay mounted.
+ * Window-local and not saved; a team's expand ends when its cell leaves the tree
+ * (`ActiveTeamHost` reads it against the tree on screen).
  */
 import { create } from "zustand";
 
+import type { TileViewMode } from "@/shared/tiling/tile-view-zoom";
+
+/** A team's expanded cell and how it is expanded. */
+export interface TileView {
+  cell: string;
+  mode: TileViewMode;
+}
+
 interface TileExpandState {
-  byTeam: Readonly<Record<string, string>>;
-  /** Expands `cell` of `teamKey`, or restores when it is the one expanded. */
-  toggle(teamKey: string, cell: string): void;
+  byTeam: Readonly<Record<string, TileView>>;
+  /** Expands `cell` of `teamKey` by `mode` (Expand by default), or restores when it is already
+   *  expanded that way. */
+  toggle(teamKey: string, cell: string, mode?: TileViewMode): void;
   restore(teamKey: string): void;
 }
 
 export const useTileExpand = create<TileExpandState>((set) => ({
   byTeam: {},
-  toggle: (teamKey, cell) =>
+  toggle: (teamKey, cell, mode = "fill") =>
     set((s) => {
       const { [teamKey]: now, ...rest } = s.byTeam;
-      return { byTeam: now === cell ? rest : { ...rest, [teamKey]: cell } };
+      const same = now?.cell === cell && now.mode === mode;
+      return { byTeam: same ? rest : { ...rest, [teamKey]: { cell, mode } } };
     }),
   restore: (teamKey) =>
     set((s) => {
@@ -28,7 +39,7 @@ export const useTileExpand = create<TileExpandState>((set) => ({
     }),
 }));
 
-/** `teamKey`'s expanded cell, or null. */
-export function expandedCellOf(byTeam: TileExpandState["byTeam"], teamKey: string): string | null {
+/** `teamKey`'s expanded cell and how, or null. */
+export function tileViewOf(byTeam: TileExpandState["byTeam"], teamKey: string): TileView | null {
   return byTeam[teamKey] ?? null;
 }

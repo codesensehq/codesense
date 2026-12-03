@@ -61,6 +61,7 @@ import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/directional-focus";
 import {
   actingTabTileOf,
+  closeFocusedTile,
   evenOutTiles,
   focusTileToward,
   moveFocusedTabToward,
@@ -192,6 +193,17 @@ const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
 /** The id of a move of the focused tile's tab toward a side. */
 const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
 const swapTileActionId = (dir: string): string => `viewer.swap-tile-${dir}`;
+
+/** Full width for ←/→, full height for ↑/↓: either arrow of an axis toggles the same view. */
+const FULL_TILE_VIEWS = FOCUS_PANE_DIRECTIONS.map(({ dir, arrow, label }) => {
+  const width = dir === "left" || dir === "right";
+  return {
+    id: `viewer.full-${width ? "width" : "height"}-tile-${dir}`,
+    arrow,
+    label: `Toggle Full ${width ? "Width" : "Height"} (${label})`,
+    mode: width ? ("width" as const) : ("height" as const),
+  };
+});
 
 /**
  * SW-EW-46 (D6): resolve the `(activePaneId, switchFn)` that drives directional
@@ -1097,6 +1109,37 @@ const shortcutActions: readonly ShortcutAction[] = [
       evenOutTiles();
     },
   },
+  // ⌃⇧⌘←/→: the focused tile spans its row, the tiles beside it hidden; ⌃⇧⌘↑/↓ its column.
+  // Either arrow of an axis; again restores. Tiles on and macOS only.
+  ...FULL_TILE_VIEWS.map(
+    ({ id, arrow, label, mode }): ShortcutAction => ({
+      id,
+      label,
+      menuPath: ["Go", label],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+Shift+${arrow}`,
+      scope: "workspace",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        toggleTileExpand(undefined, undefined, mode);
+      },
+    }),
+  ),
+  // ⌥⇧⌘W: the focused tile closes, every tab in it, after one ask. Tiles on only.
+  {
+    id: "viewer.close-tile",
+    label: "Close Tile",
+    menuPath: ["Go", "Close Tile"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+W",
+    scope: "workspace",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      closeFocusedTile();
+    },
+  },
   // F6 and ⇧F6: focus moves to the window's next or previous landmark (the kit's
   // `LANDMARK_ORDER`). Tiles on only; also caught at capture phase, so a terminal lets go of it.
   {
@@ -1681,6 +1724,8 @@ export const NAV_AXES: readonly NavAxis[] = [
     actionIds: [
       ...FOCUS_PANE_DIRECTIONS.map((d) => swapTileActionId(d.dir)),
       "viewer.even-out-tiles",
+      ...FULL_TILE_VIEWS.map((v) => v.id),
+      "viewer.close-tile",
     ],
     // Tiles on only, like the tile tab moves.
     inNativeMenu: false,

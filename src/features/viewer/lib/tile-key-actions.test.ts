@@ -84,6 +84,7 @@ import {
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useTileExpand } from "@/shared/stores/tile-expand";
 import { resetTileFileChangeForTests, useTileFileChange } from "./tile-file-change";
 
 import { act, renderHook } from "@testing-library/react";
@@ -91,8 +92,10 @@ import { act, renderHook } from "@testing-library/react";
 import {
   actingTabTileOf,
   closeFocusedTab,
+  closeFocusedTile,
   closeTabIn,
   closeTabInTiles,
+  closeTileIn,
   commitTileLayout,
   evenOutTiles,
   fileTileKeyOf,
@@ -117,6 +120,7 @@ import {
   swapFocusedTileToward,
   swapTiles,
   takeTileTabBack,
+  toggleTileExpand,
   tryOpenKeyInTiles,
 } from "./tile-key-actions";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
@@ -494,6 +498,62 @@ describe("sizes even out", () => {
     expect(tree()).toEqual(even);
     expect(client.saveLayout).not.toHaveBeenCalled();
     expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tile's view", () => {
+  afterEach(() => useTileExpand.setState({ byTeam: {} }));
+
+  it("goes full width and back, nothing saved; full height with no column claims the key only", () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
+    expect(useTileExpand.getState().byTeam[TEAM]).toEqual({ cell: PLAN, mode: "width" });
+    expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
+    expect(useTileExpand.getState().byTeam).toEqual({});
+    expect(toggleTileExpand(TEAM, undefined, "height")).toBe(true);
+    expect(useTileExpand.getState().byTeam).toEqual({});
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tile closes", () => {
+  it("every tab after one ask; the tile beside takes its space and focus, one step", async () => {
+    seed();
+    setTileFileDirty(NOTES, true);
+    asker.confirmEnd.mockResolvedValueOnce(true);
+    expect(await closeTileIn(TEAM, BOARD)).toBe(true);
+    expect(asker.confirmEnd).toHaveBeenCalledOnce();
+    // The workspace beside takes the board's space and the focus, as with its last tab's close.
+    expect(tree()).toEqual({ ...TREE, sizes: [70, 30], children: [leaf("w1"), leaf(PLAN)] });
+    expect(isTileFileDirty(NOTES)).toBe(false);
+    expect(focused()).toBeNull();
+    expect(s().activeWorkspace[TEAM]).toBe("w1");
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "sizes.closeTile" });
+    expect(undo.record).toHaveBeenCalledOnce();
+    expect(nextLayoutUndo(KEY)).not.toBeNull();
+  });
+
+  it("keeps the whole tile when the ask is cancelled", async () => {
+    seed();
+    setTileFileDirty(NOTES, true);
+    asker.confirmEnd.mockResolvedValueOnce(false);
+    expect(await closeTileIn(TEAM, BOARD)).toBe(false);
+    expect(tree()).toEqual(TREE);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(isTileFileDirty(NOTES)).toBe(true);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    setTileFileDirty(NOTES, false);
+  });
+
+  it("closes the focused tile by key, never a workspace", async () => {
+    seed(TREE, PLAN);
+    expect(closeFocusedTile()).toBe(true);
+    await settle();
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD]);
+    expect(await closeTileIn(TEAM, "w1")).toBe(false);
+    seed(TREE, "w1");
+    expect(closeFocusedTile()).toBe(false);
   });
 });
 

@@ -236,6 +236,25 @@ export const T1_ACTIONS: TileAction[] = [
     adds: [],
     run: (host) => host.call("evenOut").then(() => {}),
   },
+  // ⌃⇧⌘←/→ and its tab ⋯ row: the tile spans its row, the tiles beside it hidden, and back.
+  {
+    name: "full width and back",
+    adds: [],
+    run: async (host) => {
+      await host.call("view", "ws-a", "width");
+      await host.call("view", null);
+    },
+  },
+  // Close tile and ⌥⇧⌘W: every tab of the tile closes and the tile beside takes its space; the
+  // tile comes back as a hidden one does.
+  {
+    name: "a tile's Close tile",
+    adds: [],
+    run: async (host) => {
+      await host.call("closeTile", "ws-d");
+      await host.call("append", "ws-d");
+    },
+  },
   {
     // The right bar docks beside the tiles and narrows them; its body is drawn from the tiles'
     // own layer, so opening and closing it remounts no body, the pin's included.

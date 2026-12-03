@@ -89,7 +89,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // Named groups: + 9 (viewer.switch-group-1..9 — ⌃⌘1…9, tiles on, main window only).
     // Tile layout: + 5 (viewer.swap-tile-left/right/up/down — ⌃⌥⌘+arrow — and
     // viewer.even-out-tiles — ⌥⌘=).
-    expect(SHORTCUT_ACTIONS).toHaveLength(106);
+    // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
+    // and viewer.close-tile — ⌥⇧⌘W).
+    expect(SHORTCUT_ACTIONS).toHaveLength(111);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -155,6 +157,24 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(isReservedKeystroke("CmdOrCtrl+Shift+[")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+]", {}, "viewer.cycle-terminal-tab-next")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+[", {}, "viewer.cycle-terminal-tab-prev")).toBeNull();
+  });
+
+  it("binds full width, full height and Close tile: ⌃⇧⌘+arrow and ⌥⇧⌘W, each free and focused", () => {
+    const keys: Record<string, string> = {
+      "viewer.full-width-tile-left": "Ctrl+CmdOrCtrl+Shift+ArrowLeft",
+      "viewer.full-width-tile-right": "Ctrl+CmdOrCtrl+Shift+ArrowRight",
+      "viewer.full-height-tile-up": "Ctrl+CmdOrCtrl+Shift+ArrowUp",
+      "viewer.full-height-tile-down": "Ctrl+CmdOrCtrl+Shift+ArrowDown",
+      "viewer.close-tile": "CmdOrCtrl+Alt+Shift+W",
+    };
+    for (const [id, keystroke] of Object.entries(keys)) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(keystroke);
+      expect(action?.windowScope, id).toBe("focused");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(keystroke), id).toBeNull();
+      expect(findConflict(keystroke, {}, id), id).toBeNull();
+    }
   });
 
   it("binds the tile layout keys: ⌃⌥⌘+arrow swaps and ⌥⌘= evens out, each free and focused", () => {

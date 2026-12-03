@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-03T09:45:50.735Z",
+  "generatedAt": "2026-12-03T10:05:05.479Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 96,
+  "totalCount": 101,
   "groups": [
     {
       "slug": "global",
@@ -388,6 +388,37 @@
           "mac": "⌘⌥=",
           "winLinux": "Ctrl+Alt+=",
           "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.full-width-tile-left",
+          "label": "Toggle Full Width (Left)",
+          "mac": "⌃⌘⇧←",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.full-width-tile-right",
+          "label": "Toggle Full Width (Right)",
+          "mac": "⌃⌘⇧→",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.full-height-tile-up",
+          "label": "Toggle Full Height (Up)",
+          "mac": "⌃⌘⇧↑",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.full-height-tile-down",
+          "label": "Toggle Full Height (Down)",
+          "mac": "⌃⌘⇧↓",
+          "menu": "Full width or Full height on the tab's ⋯ menu"
+        },
+        {
+          "id": "viewer.close-tile",
+          "label": "Close Tile",
+          "mac": "⌘⌥⇧W",
+          "winLinux": "Ctrl+Alt+Shift+W",
+          "menu": "Close tile on the tile's ⋯ menu"
         },
         {
           "id": "viewer.focus-landmark-next",

@@ -50,8 +50,11 @@ export interface MosaicViewProps {
   renderLeaf: (id: string) => ReactNode;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
   onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
-  /** The index trail to a zoomed leaf, which then fills the whole region. */
+  /** The index trail to a zoomed node, which then fills the region of the split at `zoomFrom`. */
   zoomPath?: number[] | null;
+  /** The depth of the first split on `zoomPath` that zooms (0, the root: the node fills the
+   *  whole region); the splits above draw as they are. */
+  zoomFrom?: number;
   /** A pixel floor per split axis (a row's cells keep a width, a column's a
    *  height). Without it a tile keeps a percent floor. */
   minSizePx?: Record<Axis, number>;
@@ -111,6 +114,7 @@ export function MosaicView({
   renderLeaf,
   onSizesCommit,
   zoomPath,
+  zoomFrom = 0,
   minSizePx,
   resizeIdentity,
   renderProbe,
@@ -193,7 +197,8 @@ export function MosaicView({
     ],
   );
 
-  const trailKeys = zoomTrail(tree.root, zoomPath);
+  // A split zooms when it is on the trail; the splits above `zoomFrom` are left off it.
+  const trailKeys = zoomTrail(tree.root, zoomPath).slice(zoomFrom);
   const trailId = trailKeys.join("\u0000");
   // Keyed on the joined keys, so an equal trail keeps its identity.
   // eslint-disable-next-line react-hooks/exhaustive-deps

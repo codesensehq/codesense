@@ -6,7 +6,8 @@
  * with the slot's text for that tab. A file's tab ends its moves with Move to New Window, which
  * a shell's and an agent's show disabled, with why. A tile's Swap with ▸ has the window-manager
  * note directly under it and its rows swap with any other tile; Even out sizes runs the ⌥⌘= key's
- * own handler.
+ * own handler, and Close tile closes the whole tile. A tab's Expand, Full width and Full height
+ * toggle its tile that way, the one shown now reading Restore the layout.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -46,16 +47,24 @@ vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   moveWholeTile: moves.moveTile,
 }));
 
-const keys = vi.hoisted(() => ({ swap: vi.fn(), even: vi.fn() }));
+const keys = vi.hoisted(() => ({
+  swap: vi.fn(),
+  even: vi.fn(),
+  view: vi.fn(),
+  close: vi.fn(async () => true),
+}));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   swapTiles: keys.swap,
   evenOutTiles: keys.even,
+  toggleTileExpand: keys.view,
+  closeTileIn: keys.close,
 }));
 
 import { restorePlatform, setPlatform } from "@/test/platform";
 import { resetNotFoundForTests, setNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useTileExpand } from "@/shared/stores/tile-expand";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -115,6 +124,42 @@ describe("the tab menu's moves", () => {
   });
 });
 
+describe("the tab menu's Expand, Full width and Full height", () => {
+  afterEach(() => {
+    useTileExpand.setState({ byTeam: {} });
+    restorePlatform();
+  });
+
+  it("lists each with its key, and toggles the tab's tile that way", () => {
+    setPlatform("MacIntel");
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    const width = screen.getByRole("menuitem", { name: "Full width" });
+    const height = screen.getByRole("menuitem", { name: "Full height" });
+    expect(screen.getByRole("menuitem", { name: "Expand" }).textContent).toMatch(/⇧M$/);
+    expect(width.textContent).toMatch(/⇧→$/);
+    expect(height.getAttribute("aria-keyshortcuts")).toMatch(/ArrowDown/);
+    fireEvent.click(width);
+    expect(keys.view).toHaveBeenCalledWith(TEAM, PLAN, "width");
+  });
+
+  it("reads Restore the layout on the way the tile is shown now", () => {
+    useTileExpand.setState({ byTeam: { [TEAM]: { cell: PLAN, mode: "height" } } });
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(screen.queryByRole("menuitem", { name: "Full height" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Full width" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore the layout" }));
+    expect(keys.view).toHaveBeenCalledWith(TEAM, PLAN, "height");
+  });
+});
+
+describe("the tile menu's Close tile", () => {
+  it("closes the whole tile", () => {
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close tile" }));
+    expect(keys.close).toHaveBeenCalledWith(TEAM, PLAN);
+  });
+});
+
 describe("the Move to rows", () => {
   it("draws each row's key when it has one, and runs its move", () => {
     moves.rows = [row("notes.md's tile", "left"), row("New tile, right", null, true)];
@@ -160,6 +205,9 @@ describe("the tile menu's Swap with and Even out sizes", () => {
     const even = screen.getByRole("menuitem", { name: "Even out sizes" });
     expect(note.nextElementSibling).toBe(even);
     expect(even.textContent).toMatch(/⌘⌥=$/);
+    const close = screen.getByRole("menuitem", { name: "Close tile" });
+    expect(even.nextElementSibling).toBe(close);
+    expect(close.textContent).toMatch(/⌘⇧⌥W$/);
   });
 
   it("has no note off macOS, where the ⌃⌘ chords never fire", () => {

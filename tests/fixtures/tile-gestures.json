@@ -617,16 +617,14 @@
     "gesture": "Resize with a divider",
     "verb": "group_arrange",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.closeTile",
     "gesture": "Close a tile",
     "verb": "tile_close",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "layout.undo",

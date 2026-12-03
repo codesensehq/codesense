@@ -3291,7 +3291,12 @@ export interface ViewerState {
   /** SW-EW-17 AC-4: commit sizes for one split node addressed by index `path`
    *  (`[]` = root). At depth-1 with no custom mosaic this writes the flat `sizes`
    *  (unchanged columns/rows behavior); for a nested mosaic it writes `root`. */
-  setForegroundNodeSizes: (teamKey: string, path: number[], sizes: number[]) => void;
+  setForegroundNodeSizes: (
+    teamKey: string,
+    path: number[],
+    sizes: number[],
+    cause?: LayoutCause,
+  ) => void;
   /** SW-EW-17 AC-1/2: place a workspace into the mosaic at a directional edge
    *  target (split) or focus it (center). Used by directional drag-split and by
    *  drag-restore (via `reopenSoftClosedWorkspace`). */
@@ -8383,7 +8388,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     get().setForegroundNodeSizes(teamKey, [], sizes);
   },
 
-  setForegroundNodeSizes: (teamKey, path, sizes) => {
+  setForegroundNodeSizes: (teamKey, path, sizes, cause = { gesture: "tile.resize" }) => {
     if (teamKey === getActiveTeamKey()) beginContextNavigation();
     set((s) => {
       // SW-EW-40: read/write the active foreground slot (flat per-team, or the
@@ -8410,7 +8415,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       return slot.write({ ...base, root: sized });
     });
     get().persistState();
-    saveActiveForeground(get(), teamKey, { gesture: "tile.resize" }, { op: "resize", path, sizes });
+    saveActiveForeground(get(), teamKey, cause, { op: "resize", path, sizes });
   },
 
   placeWorkspaceTile: (teamKey, workspaceId, target, opts) => {

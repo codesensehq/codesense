@@ -24,6 +24,11 @@ const READS_FOCUSED_ELEMENT = new Set([
   ...["left", "right", "up", "down", "earlier", "later"].map((way) => `viewer.move-tab-${way}`),
   ...["left", "right", "up", "down"].map((way) => `viewer.swap-tile-${way}`),
   "viewer.even-out-tiles",
+  "viewer.full-width-tile-left",
+  "viewer.full-width-tile-right",
+  "viewer.full-height-tile-up",
+  "viewer.full-height-tile-down",
+  "viewer.close-tile",
 ]);
 
 /**
