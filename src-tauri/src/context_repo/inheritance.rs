@@ -70,9 +70,10 @@ fn missing() -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, "not found")
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "bench-support"))]
 thread_local! {
-    /// Canonicalize calls made by this thread (PBF-267 syscall-budget test).
+    /// Canonicalize calls made by this thread, for the query and listing budget tests and the
+    /// scale harness.
     pub(crate) static CANONICALIZE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -80,7 +81,7 @@ fn real_path(path: &Path) -> io::Result<PathBuf> {
     let mut at = path.to_path_buf();
     let mut missing_parts = Vec::new();
     loop {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "bench-support"))]
         CANONICALIZE_CALLS.with(|c| c.set(c.get() + 1));
         match at.canonicalize() {
             Ok(mut real) => {
@@ -130,8 +131,9 @@ impl ScopeMemo {
     pub(crate) fn for_index_rows() -> Self {
         Self::with_rows_are_files(true)
     }
-    /// For one arbitrary path: the ancestor search starts at the path itself.
-    fn for_path() -> Self {
+    /// For one arbitrary path, or a listing's files and folders: the ancestor search starts at
+    /// the path itself.
+    pub(crate) fn for_path() -> Self {
         Self::with_rows_are_files(false)
     }
     /// `real_path(dir)`, computed once per distinct `dir`.

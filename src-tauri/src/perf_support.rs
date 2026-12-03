@@ -16,6 +16,7 @@ pub mod live_hub;
 pub mod scale_profile;
 pub mod scan_scale;
 pub mod shaped_tree;
+pub mod team_tree;
 
 pub use shaped_tree::ShapedTree;
 

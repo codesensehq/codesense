@@ -51,10 +51,10 @@ impl ContentAccess {
             return match view.admits_path(path) {
                 Admit::Own | Admit::Inherited { .. } => view
                     .read_path(path)
-                    .and_then(|path| path.canonicalize())
+                    .and_then(|path| canonical(&path))
                     .map_err(|_| NOT_FOUND.into()),
                 Admit::Denied if view.visible_directory(path) => {
-                    path.canonicalize().map_err(|_| NOT_FOUND.into())
+                    canonical(path).map_err(|_| NOT_FOUND.into())
                 }
                 _ => Err(NOT_FOUND.into()),
             };
@@ -301,7 +301,7 @@ impl ContentAccess {
         let relative = self.logical_path(Path::new(dir.unwrap_or("")))?;
         Ok(self.entries(&relative)?.into_values().collect())
     }
-    fn layers(
+    pub(crate) fn layers(
         &self,
     ) -> Vec<(
         crate::context_repo::inheritance::ContentRoot,
@@ -415,7 +415,6 @@ impl ContentAccess {
         &self,
         relative: &Path,
     ) -> Result<std::collections::BTreeMap<String, Value>, String> {
-        use crate::agents::content_reader::NodeKind;
         #[cfg(any(test, feature = "bench-support"))]
         let _listing = RowTimes::enter();
         let logical = relative.to_str().ok_or(NOT_FOUND)?;
@@ -429,43 +428,224 @@ impl ContentAccess {
                 self.per_row_entries(logical)
             };
         }
+        self.view_entries(relative)
+    }
+    /// [`Self::per_row_entries`]'s view twin: [`Self::per_row_view_entries`], with the own layer's
+    /// folder admitted once (see [`Self::own_layer_rows`]). The inherited layers are listed per
+    /// row after it, as they decide each name through their sharing. Should the folder resolve
+    /// elsewhere once the rows are built (it or an ancestor swapped for a link), they are dropped
+    /// and the folder listed per row again, as [`Self::human_entries`] does.
+    fn view_entries(
+        &self,
+        relative: &Path,
+    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+        let mut layers = std::iter::IntoIterator::into_iter(self.layers());
+        let Some((own, None)) = Iterator::next(&mut layers) else {
+            return self.per_row_view_entries(relative);
+        };
+        let Some((folder, mut rows)) = self.own_layer_rows(&own, relative) else {
+            return self.per_row_view_entries(relative);
+        };
+        for (content, team) in layers {
+            self.layer_rows(&content, Option::as_deref(&team), relative, &mut rows)?;
+        }
+        // The re-check catches a folder that moved and stayed moved. One swapped for a link and
+        // restored between the gate and here goes unseen, and its rows may then hold another
+        // team's file names and heads. Only the same OS user can swap the folder, and that user
+        // can already read those files directly, so the race exposes nothing new.
+        before_folder_recheck();
+        let still = timed(Share::Admit, || canonical(&Path::join(&self.own, relative)));
+        if Result::ok(still).as_ref() != Some(&folder) {
+            return self.per_row_view_entries(relative);
+        }
+        #[cfg(test)]
+        OWN_LAYER_ADMITTED_ONCE.set(true);
+        Ok(rows)
+    }
+    /// The own layer's rows of the folder `relative`, with the folder admitted once: its canonical
+    /// path and the rows, or `None` when the folder isn't admitted that way and the listing goes
+    /// per row. The folder is admitted when the own layer admits its path (no link from the
+    /// content root down), the caller may list it, and it resolves.
+    ///
+    /// Each child is then decided in today's order: a hidden name, one that isn't one plain UTF-8
+    /// name or holds `\`, and a link or anything not a file or folder are dropped. A plain child
+    /// of the canonical folder that lstats as a file or folder is its own canonical path, so the
+    /// caller and the view each decide it from that path, through one memo for the listing,
+    /// neither inferred from the other. A folder is kept when the caller allows it, or sees it
+    /// through a shared descendant; a file when the caller allows it and the view admits it as
+    /// its own or inherited. A file named `content` takes [`Self::row_for_path`], as its owner is
+    /// read from its own name.
+    fn own_layer_rows(
+        &self,
+        own: &crate::context_repo::inheritance::ContentRoot,
+        relative: &Path,
+    ) -> Option<(PathBuf, std::collections::BTreeMap<String, Value>)> {
+        use crate::context_repo::caller_scope::CallerScope;
+        use crate::context_repo::inheritance::{Admit, ContentRoot, ScopeMemo, TeamView};
+        let view = Option::as_deref(&self.view)?;
+        let logical = Path::to_str(relative)?;
+        if ContentRoot::own_path(own) != Some(PathBuf::as_path(&self.own)) {
+            return None;
+        }
+        let lexical = Path::join(&self.own, relative);
+        let folder = timed(Share::Admit, || {
+            let plain = if str::is_empty(logical) {
+                Option::is_some_and(Result::ok(std::fs::symlink_metadata(&self.own)), |meta| {
+                    !std::fs::Metadata::is_symlink(&meta)
+                })
+            } else {
+                ContentRoot::admits(own, logical)
+            };
+            if !plain || !CallerScope::visible(&self.caller, &lexical) {
+                return None;
+            }
+            Result::ok(canonical(&lexical))
+        })?;
+        let names = timed(Share::Enumerate, || {
+            Iterator::collect::<std::io::Result<Vec<_>>>(Iterator::map(
+                std::fs::read_dir(&folder)?,
+                |entry| Result::map(entry, |entry| std::fs::DirEntry::file_name(&entry)),
+            ))
+        });
+        let names = Result::ok(names)?;
+        let inherited_from = Option::filter(
+            Option::map(
+                crate::context_repo::inheritance::content_owner(&lexical),
+                |(_, team)| team,
+            ),
+            |team| view.inherited.iter().any(|layer| layer.team() == team),
+        );
+        let mut memo = ScopeMemo::for_path();
         let mut rows = std::collections::BTreeMap::new();
-        for (content, team) in self.layers() {
-            for name in content.list(&self.caller, logical).unwrap_or_default() {
-                let name = name.to_string_lossy();
-                if codesense_fs_core::filters::is_hidden_from_listing(&name) {
-                    continue;
+        for name in names {
+            let Some(name) = std::ffi::OsStr::to_str(&name) else {
+                continue;
+            };
+            if codesense_fs_core::filters::is_hidden_from_listing(name) || str::contains(name, '\\')
+            {
+                continue;
+            }
+            let Some(real) = plain_child(&folder, std::ffi::OsStr::new(name)) else {
+                continue;
+            };
+            let Ok(meta) = timed(Share::Stat, || std::fs::symlink_metadata(&real)) else {
+                continue;
+            };
+            let kind = std::fs::Metadata::file_type(&meta);
+            let child = Path::join(relative, name);
+            if std::fs::FileType::is_dir(&kind) {
+                let kept = timed(Share::Admit, || {
+                    CallerScope::allows_real(&self.caller, &mut memo, PathBuf::clone(&real))
+                        || CallerScope::visible(&self.caller, &Path::join(&lexical, name))
+                });
+                if kept {
+                    keep_first(&mut rows, name, self.dir_row(&child, name, None));
                 }
-                let child = relative.join(name.as_ref());
-                let Some(child_str) = child.to_str() else {
-                    continue;
-                };
-                let Ok(node) = content.node(&self.caller, child_str) else {
-                    continue;
-                };
-                if node.kind == NodeKind::Dir {
-                    let path = self.own.join(&child);
-                    let mut value = json!({"id":path,"path":path,"name":name,"kind":"dir","relativePath":child,"root":self.own});
-                    if let Some(team) = &team {
+            } else if std::fs::FileType::is_file(&kind) {
+                let row = if name == crate::context_repo::TEAM_CONTENT_DIR {
+                    timed(Share::Build, || {
+                        self.row_for_path(&Path::join(&lexical, name))
+                    })
+                } else {
+                    let admitted = timed(Share::Admit, || {
+                        CallerScope::allows_real(&self.caller, &mut memo, PathBuf::clone(&real))
+                            && matches!(
+                                TeamView::admits_real(view, &mut memo, PathBuf::clone(&real)),
+                                Admit::Own | Admit::Inherited { .. }
+                            )
+                    });
+                    if !admitted {
+                        continue;
+                    }
+                    let mut value = timed(Share::Build, || row_with_meta(row_meta(), &real, &meta));
+                    if let Some(team) = &inherited_from {
                         value["inheritedFrom"] = json!(team);
                     }
-                    rows.entry(name.to_string()).or_insert(value);
-                } else if node.kind == NodeKind::File {
-                    let Some(path) = content.file_path(child_str) else {
-                        continue;
-                    };
-                    if let Ok(mut value) = self.row_for_path(&path) {
-                        value["relativePath"] = json!(child);
-                        value["root"] = json!(self.own);
-                        if let Some(team) = &team {
-                            value["inheritedFrom"] = json!(team);
-                        }
-                        rows.entry(name.to_string()).or_insert(value);
-                    }
+                    Ok(value)
+                };
+                if let Ok(mut value) = row {
+                    value["relativePath"] = json!(child);
+                    value["root"] = json!(self.own);
+                    keep_first(&mut rows, name, value);
                 }
             }
         }
+        Some((folder, rows))
+    }
+    /// [`Self::lite_rows`] of a view's folder, through [`Self::per_row_view_entries`], so the scale
+    /// harness can compare a view listing with today's per-row loop.
+    #[cfg(any(test, feature = "bench-support"))]
+    pub(crate) fn per_row_view_rows(&self, dir: Option<&str>) -> Result<Vec<Value>, String> {
+        let relative = self.logical_path(Path::new(dir.unwrap_or("")))?;
+        Ok(self
+            .per_row_view_entries(&relative)?
+            .into_values()
+            .collect())
+    }
+    /// A folder's row in a view listing, at its lexical path under the own content, whichever
+    /// layer holds it: `team` names the inherited layer's team.
+    fn dir_row(&self, child: &Path, name: &str, team: Option<&str>) -> Value {
+        let path = Path::join(&self.own, child);
+        let mut value = json!({"id":path,"path":path,"name":name,"kind":"dir","relativePath":child,"root":self.own});
+        if let Some(team) = team {
+            value["inheritedFrom"] = json!(team);
+        }
+        value
+    }
+    /// The folder `relative` lists through a view: each layer's names, nearest layer first, each
+    /// child admitted on its own. A file's row is [`Self::row_for_path`]'s; a folder's is built
+    /// here from its lexical path.
+    fn per_row_view_entries(
+        &self,
+        relative: &Path,
+    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+        let mut rows = std::collections::BTreeMap::new();
+        for (content, team) in self.layers() {
+            self.layer_rows(&content, team.as_deref(), relative, &mut rows)?;
+        }
         Ok(rows)
+    }
+    /// One layer's rows of the folder `relative`, each child admitted on its own, added to `rows`
+    /// under the names no nearer layer took.
+    fn layer_rows(
+        &self,
+        content: &crate::context_repo::inheritance::ContentRoot,
+        team: Option<&str>,
+        relative: &Path,
+        rows: &mut std::collections::BTreeMap<String, Value>,
+    ) -> Result<(), String> {
+        use crate::agents::content_reader::NodeKind;
+        let logical = relative.to_str().ok_or(NOT_FOUND)?;
+        let names = timed(Share::Enumerate, || content.list(&self.caller, logical));
+        for name in names.unwrap_or_default() {
+            let name = name.to_string_lossy();
+            if codesense_fs_core::filters::is_hidden_from_listing(&name) {
+                continue;
+            }
+            let child = relative.join(name.as_ref());
+            let Some(child_str) = child.to_str() else {
+                continue;
+            };
+            let Ok(node) = timed(Share::Admit, || content.node(&self.caller, child_str)) else {
+                continue;
+            };
+            if node.kind == NodeKind::Dir {
+                keep_first(rows, &name, self.dir_row(&child, &name, team));
+            } else if node.kind == NodeKind::File {
+                let Some(path) = timed(Share::Admit, || content.file_path(child_str)) else {
+                    continue;
+                };
+                if let Ok(mut value) = timed(Share::Build, || self.row_for_path(&path)) {
+                    value["relativePath"] = json!(child);
+                    value["root"] = json!(self.own);
+                    if let Some(team) = &team {
+                        value["inheritedFrom"] = json!(team);
+                    }
+                    keep_first(rows, &name, value);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -485,14 +665,17 @@ thread_local! {
     /// The md/html heads [`row`] has read on this thread, so a test or the scale harness can
     /// count a listing's reads.
     pub(crate) static ROW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// [`canonical`] calls made on this thread.
+    pub(crate) static CANONICALIZES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The listing [`RowTimes::profile`] is timing, if any.
     static ROW_TIMES: std::cell::Cell<RowTimesState> = const { std::cell::Cell::new(RowTimesState::IDLE) };
 }
 
-/// The phases a no-view listing's time splits into.
+/// The phases a listing's time splits into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Share {
-    /// The folder's admit, its readdir, its entries' stat and their sort.
+    /// The folder's admit, its readdir, its entries' stat and their sort. With a view, each
+    /// layer's readdir and its filter, which decides each name's visibility.
     Enumerate,
     /// Each row's admit.
     Admit,
@@ -524,6 +707,8 @@ pub(crate) struct RowSplit {
     pub(crate) stat: std::time::Duration,
     pub(crate) build: std::time::Duration,
     pub(crate) total: std::time::Duration,
+    /// Canonicalizes the listing made, [`canonical`]'s and the inheritance resolver's together.
+    pub(crate) canonicalizes: usize,
 }
 
 #[cfg(any(test, feature = "bench-support"))]
@@ -542,6 +727,8 @@ struct RowTimesState {
     /// Admit and stat time inside build spans, which build doesn't count.
     nested: std::time::Duration,
     total: std::time::Duration,
+    /// [`canonicalize_count`] when the outermost listing started, then what it made.
+    canonicalizes: usize,
 }
 
 #[cfg(any(test, feature = "bench-support"))]
@@ -554,7 +741,14 @@ impl RowTimesState {
         shares: [std::time::Duration::ZERO; 4],
         nested: std::time::Duration::ZERO,
         total: std::time::Duration::ZERO,
+        canonicalizes: 0,
     };
+}
+
+/// Canonicalizes made on this thread: [`canonical`]'s and the inheritance resolver's.
+#[cfg(any(test, feature = "bench-support"))]
+fn canonicalize_count() -> usize {
+    CANONICALIZES.get() + crate::context_repo::inheritance::CANONICALIZE_CALLS.get()
 }
 
 /// Times a listing's phases for the scale harness. Off unless [`RowTimes::profile`] runs, so a
@@ -586,6 +780,7 @@ impl RowTimes {
                 state.nested,
             ),
             total: state.total,
+            canonicalizes: state.canonicalizes,
         };
         (out, split)
     }
@@ -600,6 +795,7 @@ impl RowTimes {
             && state.shares == [std::time::Duration::ZERO; 4]
             && state.nested == std::time::Duration::ZERO
             && state.total == std::time::Duration::ZERO
+            && state.canonicalizes == 0
     }
     /// A listing starts; it records when it is the outermost one and a profile is armed.
     fn enter() -> RowTimesListing {
@@ -608,6 +804,7 @@ impl RowTimes {
         let start = if state.armed && state.depth == 1 {
             state.armed = false;
             state.recording = true;
+            state.canonicalizes = canonicalize_count();
             Some(std::time::Instant::now())
         } else {
             None
@@ -657,6 +854,7 @@ impl Drop for RowTimesListing {
         state.depth -= 1;
         if let Some(start) = self.start {
             state.total += std::time::Instant::elapsed(&start);
+            state.canonicalizes = usize::saturating_sub(canonicalize_count(), state.canonicalizes);
             state.recording = false;
         }
         ROW_TIMES.set(state);
@@ -986,7 +1184,8 @@ fn cached_row_meta(
     Some(head)
 }
 
-/// Read `path`'s head as `format`. `None` when it can't be opened or read.
+/// Read `path`'s head as `format`. `None` when it can't be opened or read, or is a link: a file
+/// swapped for a link after its row was admitted reads no head through it.
 fn read_row_meta(
     path: &Path,
     format: super::pipeline_format::PipelineFileFormat,
@@ -996,7 +1195,11 @@ fn read_row_meta(
     let mut header = Vec::new();
     #[cfg(any(test, feature = "bench-support"))]
     ROW_READS.set(ROW_READS.get() + 1);
-    Result::ok(std::fs::File::open(path).and_then(|f| f.take(65536).read_to_end(&mut header)))?;
+    before_head_read(path);
+    Result::ok(
+        crate::agents::content_reader::open_no_follow(path)
+            .and_then(|f| f.take(65536).read_to_end(&mut header)),
+    )?;
     let text = String::from_utf8_lossy(&header);
     let fields = extract_meta(format, &text);
     let kind = if fields.document_type.as_deref() == Some("epic") {
@@ -1076,9 +1279,18 @@ fn plain_child(folder: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
     }
 }
 
-/// `path` canonicalized, counted in tests so a listing's canonicalizes can be budgeted.
+/// `value` as `name`'s row, unless a nearer layer's row already has the name.
+fn keep_first(rows: &mut std::collections::BTreeMap<String, Value>, name: &str, value: Value) {
+    std::collections::btree_map::Entry::or_insert(
+        std::collections::BTreeMap::entry(rows, str::to_owned(name)),
+        value,
+    );
+}
+
+/// `path` canonicalized, counted in test and bench builds so a listing's canonicalizes can be
+/// budgeted and reported.
 fn canonical(path: &Path) -> std::io::Result<PathBuf> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "bench-support"))]
     CANONICALIZES.set(CANONICALIZES.get() + 1);
     std::fs::canonicalize(path)
 }
@@ -1089,13 +1301,38 @@ type RecheckHook = Option<Box<dyn FnOnce()>>;
 
 #[cfg(test)]
 thread_local! {
-    /// [`canonical`] calls made on this thread.
-    pub(crate) static CANONICALIZES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Run once, between a person's listing building its rows and re-checking its folder, so a
-    /// test can move the folder there.
+    /// Set when a view listing served its own layer's rows with the folder admitted once, so a
+    /// test can tell that path from the per-row loop it falls back to.
+    pub(crate) static OWN_LAYER_ADMITTED_ONCE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+    /// Run once, between a listing building its rows and re-checking its folder, so a test can
+    /// move the folder there.
     pub(crate) static BEFORE_FOLDER_RECHECK: std::cell::RefCell<RecheckHook> =
         const { std::cell::RefCell::new(None) };
 }
+
+/// A test's step between a row's admission and its head read.
+#[cfg(test)]
+type HeadReadHook = Option<Box<dyn FnOnce(&Path)>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Run once, as a row's head is about to be read, with its path, so a test can swap the
+    /// file there.
+    pub(crate) static BEFORE_HEAD_READ: std::cell::RefCell<HeadReadHook> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn before_head_read(path: &Path) {
+    let hook = std::thread::LocalKey::<std::cell::RefCell<HeadReadHook>>::take(&BEFORE_HEAD_READ);
+    if let Some(hook) = hook {
+        hook(path);
+    }
+}
+
+#[cfg(not(test))]
+fn before_head_read(_path: &Path) {}
 
 #[cfg(test)]
 fn before_folder_recheck() {
