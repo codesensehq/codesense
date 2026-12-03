@@ -2,20 +2,11 @@
 /**
  * The sessions of a role's chat, newest first, for the tile's ⋯ › Sessions rows. Reads
  * `list_role_chat` (RoleChatDto: sessions oldest first, each with its start and end, a null end
- * while it runs). Local stub of the contract until the shared wrapper lands; then swap `fetchRoleChat`.
+ * while it runs). The read takes a handle as well as a tab session id.
  */
-import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
-export type RoleChatSession = {
-  sessionId: string;
-  handle: string;
-  startedAtMs: number;
-  endedAtMs: number | null;
-};
-
-const fetchRoleChat = (handle: string) =>
-  invoke<{ sessions: RoleChatSession[] }>("list_role_chat", { handle });
+import { listRoleChat, type RoleChatSession } from "@/tauri/commands";
 
 const hhmm = (ms: number) =>
   new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -32,7 +23,7 @@ export function useRoleChatSessions(handle: string): RoleChatSession[] {
   useEffect(() => {
     if (!handle) return;
     let live = true;
-    fetchRoleChat(handle)
+    listRoleChat(handle)
       .then((dto) => {
         if (live) setSessions([...dto.sessions].sort((a, b) => b.startedAtMs - a.startedAtMs));
       })
