@@ -2,10 +2,10 @@
 /**
  * An agent's tab in a tile's bar: its face from its own team with its status mark, a chip for an
  * agent of another team (the name shrinks first), its model, folder and what it is doing now in
- * the tooltip, a needs-tone rule while it waits on the person and an accent dot while it has
- * arrived in the background. Nothing on it switches team. A `Profiler` around the bar, and one
- * around the tile's activity row and its switch with the Party badge, shows that another agent's
- * faces, status, progress, mail, needs-you item or room commit nothing here.
+ * the tooltip, a needs marker (no dot, no line) while it waits on the person and an accent dot
+ * while it has arrived in the background. Nothing on it switches team. A `Profiler` around the
+ * bar, and one around the tile's activity row and its switch with the Party badge, shows that
+ * another agent's faces, status, progress, mail, needs-you item or room commit nothing here.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
@@ -240,11 +240,15 @@ describe("an agent's tab", () => {
     expect(promptOptions.get("sa")).toEqual({ followGitMoves: false });
   });
 
-  it("underlines in the needs tone while it waits on the person", async () => {
+  it("marks a tab that waits on the person, adding no dot or underline", async () => {
     await settle([DEV, QA]);
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();
+    const dots = () => tabEl(QA).querySelectorAll(".rounded-full").length;
+    const before = dots();
     act(() => needsYou.push!([{ id: "agent:sq:permission", kind: "permission", session: "sq" }]));
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).not.toBeNull();
+    // The marker sits on an element already drawn; waiting adds no dot of its own.
+    expect(dots()).toBe(before);
     expect(tabEl(DEV).querySelector("[data-tile-tab-needs]")).toBeNull();
     act(() => needsYou.push!([]));
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();

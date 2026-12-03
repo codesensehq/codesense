@@ -187,7 +187,7 @@ function TabKindIcon({ tab, Icon }: { tab: TileTab; Icon: typeof FileText }) {
 }
 
 const PLUS =
-  "mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
+  "flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
@@ -374,7 +374,7 @@ export function TileTabBar({
     <div
       data-testid="tile-tab-bar"
       data-tile-bar=""
-      className="flex h-8 min-w-0 flex-shrink-0 items-end gap-1 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
+      className="flex h-8 min-w-0 flex-shrink-0 items-center gap-0.5 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
       // A press anywhere on the bar belongs to the bar (its buttons, the tiles' drag of this
       // tile from its empty part), never the drag of a tile around it.
       onPointerDown={(e) => {
@@ -388,7 +388,7 @@ export function TileTabBar({
       <div
         role="tablist"
         aria-label="Tabs in this tile"
-        className="flex min-w-0 items-end overflow-hidden"
+        className="flex min-w-0 items-center gap-0.5 overflow-hidden"
       >
         {tabs.map((tab, idx) => {
           const isActive = tab.key === activeKey;
@@ -408,7 +408,7 @@ export function TileTabBar({
               data-tile-tab-lifted={lifted ? "" : undefined}
               data-tile-tab-slid={slides ? "" : undefined}
               style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
-              className={`group relative flex min-w-0 items-end transition-transform duration-150 ${
+              className={`group relative flex min-w-0 items-center transition-transform duration-150 ${
                 lifted ? "opacity-40" : ""
               } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
                 dropGap === tabs.length && idx === tabs.length - 1 ? "border-r-2 border-accent" : ""
@@ -437,10 +437,10 @@ export function TileTabBar({
                 tabIndex={tab.key === stopKey ? 0 : -1}
                 data-active={isActive ? "true" : "false"}
                 data-tile-tab-added={tab.addedBy ? "" : undefined}
-                className={`flex min-w-0 items-center gap-1.5 pl-2.5 pr-7 text-xs transition-colors ${
+                className={`flex h-6 min-w-0 items-center gap-1.5 rounded-[6px] pl-2.5 pr-7 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
                   isActive
-                    ? "relative z-10 -mb-px h-7 rounded-t-md border-x border-t border-border bg-background font-medium text-foreground"
-                    : "mx-0.5 mb-0.5 h-6 text-muted-foreground hover:rounded-md hover:bg-foreground/5 hover:text-foreground"
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
                 }`}
                 onClick={() => onSelect(tab.key)}
                 onFocus={() => setFocusedKey(tab.key)}
@@ -513,7 +513,7 @@ export function TileTabBar({
                 data-tile-tab-close=""
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onClose(tab.key)}
-                className={`absolute right-1 bottom-0.5 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                className={`absolute top-0.5 right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
                   tab.dirty
                     ? "opacity-100"
                     : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
@@ -538,7 +538,7 @@ export function TileTabBar({
                 .filter(Boolean)
                 .join(", ")}
               data-tile-tab-more=""
-              className="relative mb-0.5 flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              className="relative flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
               +{folded.length}
               {foldedWaiting > 0 && (
@@ -671,14 +671,14 @@ export function TileTabBar({
       {identity && (
         <span
           data-tile-identity=""
-          className="mb-1 flex min-w-0 items-center text-xs text-muted-foreground"
+          className="flex min-w-0 items-center text-xs text-muted-foreground"
         >
           {identity}
         </span>
       )}
       <div
         data-tile-controls=""
-        className="mb-0.5 ml-auto flex flex-shrink-0 items-center gap-0.5 self-center"
+        className="ml-auto flex flex-shrink-0 items-center gap-0.5 self-center"
       >
         {controls}
         {menu && (
@@ -726,7 +726,7 @@ function RenameField({
   const byKey = useRef(false);
   return (
     <span
-      className="mx-0.5 mb-0.5 flex h-6 min-w-0 items-center pl-2.5 pr-2 text-xs"
+      className="flex h-6 min-w-0 items-center pl-2.5 pr-2 text-xs"
       onKeyDownCapture={(e) => {
         if (e.key === "Enter" || e.key === "Escape") byKey.current = true;
       }}

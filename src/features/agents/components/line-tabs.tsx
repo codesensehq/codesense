@@ -58,7 +58,7 @@ export function LineTab({ className, ...props }: ComponentProps<typeof TabsTrigg
     <TabsTrigger
       data-tab-value={props.value}
       className={cn(
-        "h-full flex-none gap-1.5 rounded-sm px-3 text-sm after:!bottom-0 after:!inset-x-3 after:!transition-none data-active:text-foreground",
+        "h-full flex-none gap-1.5 px-3 text-sm after:!transition-none data-active:text-foreground",
         className,
       )}
       {...props}

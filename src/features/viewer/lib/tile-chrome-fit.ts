@@ -39,6 +39,10 @@ export const TEXT_XS_CHAR_W = 7;
  *  readable 26px truncated name. Plain terminal icons use the same conservative slot. */
 export const TAB_PILL_MIN_W = 98;
 export const TAB_NAME_MIN_W = TAB_PILL_MIN_W - 72;
+/** The gap after each pill (`gap-0.5`), to the next pill or to the "+". */
+export const TAB_GAP_W = 2;
+/** What one pill takes from the strip: its width and the gap after it. */
+export const TAB_PILL_SLOT_W = TAB_PILL_MIN_W + TAB_GAP_W;
 
 /** Count caps: past these a strip overflows even when there is room, so pills
  *  stay a readable width instead of splitting the space ever thinner. */
@@ -116,10 +120,10 @@ export function fitTileChrome(input: TileChromeFitInput): TileChromeFit {
   // How many pills fit in `space`, or null when the layout doesn't fit at all.
   const pillsIn = (space: number): number | null => {
     if (tabCount === 0) return space >= 0 ? 0 : null;
-    if (tabCount <= maxTabs && tabCount * TAB_PILL_MIN_W <= space) return tabCount;
+    if (tabCount <= maxTabs && tabCount * TAB_PILL_SLOT_W <= space) return tabCount;
     const rest = space - CHROME_OVERFLOW_W;
     if (rest < 0) return null;
-    return Math.min(Math.floor(rest / TAB_PILL_MIN_W), maxTabs, tabCount - 1);
+    return Math.min(Math.floor(rest / TAB_PILL_SLOT_W), maxTabs, tabCount - 1);
   };
 
   const identity = hasIdentity ? CHROME_IDENTITY_MIN_W : 0;

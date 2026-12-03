@@ -33,9 +33,9 @@ export interface TabState {
 
 /**
  * The open-file tabs. Follows the convention people already know from their
- * editors: the active tab joins the editor surface (same background, an accent
- * rule on top), a dirty tab shows a dot that turns into the close button on
- * hover, middle-click closes, and the strip scrolls sideways rather than
+ * editors: the active tab is drawn as a tile's is, a raised fill in an even ring
+ * (`styles/tile-focus.css`), a dirty tab shows a dot that turns into the close
+ * button on hover, middle-click closes, and the strip scrolls sideways rather than
  * squeezing names to nothing. Arrow keys move between tabs (roving tabindex).
  * When tabs run off either end, the edges fade and a count opens a list of
  * every open tab; a mouse wheel scrolls the strip sideways.
@@ -134,11 +134,12 @@ export function EditorTabStrip({
         ref={listRef}
         role="tablist"
         aria-label="Open files"
+        data-editor-tabs=""
         onKeyDown={onKeyDown}
         onScroll={measure}
         onWheel={onWheel}
         style={{ maskImage: edgeMask(overflow.before > 0, overflow.after > 0) }}
-        className="flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto px-1 overflow-y-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((path) => {
           const isActive = path === active;
@@ -164,22 +165,14 @@ export function EditorTabStrip({
               }}
               title={rel}
               className={cn(
-                "group relative flex max-w-[15rem] shrink-0 cursor-pointer select-none items-center gap-1.5 border-r border-[var(--border)] pl-3 pr-1.5 text-xs transition-colors duration-150",
+                "group relative flex h-6 max-w-[15rem] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-[6px] pl-2.5 pr-1 text-xs transition-colors duration-150",
                 "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:[outline-color:var(--ring)]",
                 isActive
-                  ? "bg-[var(--background)] text-foreground shadow-[inset_0_2px_0_var(--accent)]"
-                  : "text-muted-foreground hover:bg-[var(--background)]/60 hover:text-foreground",
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
                 state?.stale && "text-[var(--cs-status-modified)]",
               )}
             >
-              {/* The active tab erases the strip's bottom rule so it reads as
-                  one surface with the editor beneath it. */}
-              {isActive && (
-                <span
-                  aria-hidden
-                  className="absolute inset-x-0 -bottom-px h-px bg-[var(--background)]"
-                />
-              )}
               <FileGlyph path={path} />
               <span className="min-w-0 truncate">{label.name}</span>
               {label.hint && (
