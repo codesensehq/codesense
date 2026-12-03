@@ -573,8 +573,14 @@ export function TileTabBar({
                 }
                 onSelect={() => onSelect(tab.key)}
               >
-                {fit.folders ? tab.name : leafName(tab.name)}
-                {/* A waiting tab's row wears the "?", an agent's or a terminal's alike. */}
+                {/* A waiting tab's row says so in the needs tone, its name and its "?", an agent's
+                    or a terminal's alike. */}
+                <span
+                  data-tile-tab-more-needs-name={tab.waiting ? "" : undefined}
+                  className={tab.waiting ? "text-[var(--cs-status-needs)]" : undefined}
+                >
+                  {fit.folders ? tab.name : leafName(tab.name)}
+                </span>
                 {tab.waiting
                   ? waitingMark
                   : tab.problem && (
