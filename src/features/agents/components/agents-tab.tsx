@@ -25,6 +25,7 @@ import { ScheduleView } from "./schedule-view";
 import { AgentDetailPane } from "./agent-detail";
 import { AgentList } from "./agent-list";
 import { NewAgentDialog } from "./new-agent-dialog";
+import { isConsoleLayout } from "@/features/viewer/lib/terminal-column";
 
 /** What a delete confirm says: a teammate's personal routine using the agent can't be seen
  *  here, so a delete could strand it. Archive keeps everything working. */
@@ -46,7 +47,7 @@ export function AgentsTab({
       !hostTeamKey ||
       (hostTeamKey === activeTeam &&
         s.activeTab[hostTeamKey] === "virtual://agents" &&
-        s.layoutMode !== "console"),
+        !isConsoleLayout(s)),
   );
   useEffect(() => (visible ? watchAgentList() : undefined), [visible]);
   // Routines belong to agents: their list, runs and counts stay live while the tab is open.

@@ -56,7 +56,7 @@ export type { Workspace };
 import type { TerminalLayoutProjection } from "@/shared/lib/terminal-layout-projection";
 import { activeWorkspaceIdForTeam, teamLabelAmong, teamKeyHasTeam } from "@/shared/lib/team-key";
 
-import { isTerminalColumnShown } from "../../terminal-column";
+import { isBottomSlot, isTerminalColumnShown, isTerminalVisible } from "../../terminal-column";
 
 /** The shown-team gate for CLI controls, through the reactive store boundary. */
 export function useTerminalColumnShown(teamKey: string): boolean {
@@ -99,9 +99,15 @@ export function useHasFocusedWorkspace(teamKey: string): boolean {
   });
 }
 
-/** Whether the CLI pane is on screen (one setting for every team, D39). */
+/** Whether the CLI pane is on screen (one setting for every team, D39); the bottom slot always
+ *  is. */
 export function useTerminalVisible(): boolean {
-  return useViewerStore((s) => s.terminalVisible);
+  return useViewerStore(isTerminalVisible);
+}
+
+/** Whether the bottom of the window is a workspace slot this session (see `isBottomSlot`). */
+export function useBottomSlot(): boolean {
+  return useViewerStore(isBottomSlot);
 }
 
 /** A team as text names it ({@link teamLabelAmong}): its name, or `org › team` when an open team

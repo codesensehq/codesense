@@ -24,6 +24,7 @@ import { logger } from "@/shared/lib/logger";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore, type ViewerState } from "@/shared/stores/viewer-store";
+import { isConsoleLayout } from "@/features/viewer/lib/terminal-column";
 import type { Org, Team } from "@/shared/types/domain";
 import {
   resolveTeamLandingPage,
@@ -233,8 +234,8 @@ function isActiveTeam(orgSlug: string, teamName: string): boolean {
 
 /** Opening a file reveals the main pane, which would switch a console layout
  *  to shared: an unprompted open must never change the layout. */
-function inConsoleLayout(s: Pick<ViewerState, "layoutMode">): boolean {
-  return s.layoutMode === "console";
+function inConsoleLayout(s: Pick<ViewerState, "layoutMode" | "terminalLayout">): boolean {
+  return isConsoleLayout(s);
 }
 
 /**

@@ -12,7 +12,7 @@ import { queryShown } from "@/shared/lib/warm-scopes";
 import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
-import { isTerminalColumnShown } from "./terminal-column";
+import { isBottomSlot, isTerminalColumnShown, isTerminalVisible } from "./terminal-column";
 import {
   pickMruResumeTarget,
   railsFromOrder,
@@ -236,7 +236,7 @@ export function activateAndFocus(request: ActivateAndFocusRequest): void {
     )
       return; // a newer activation superseded this one
     const state = getViewerState();
-    if (!state.terminalVisible) return; // terminal not on screen
+    if (!isTerminalVisible(state)) return; // terminal not on screen
     if (!targetWorkspaceId) return;
     if (yieldToEditing && isEditingInTile(targetWorkspaceId)) return;
     focusWorkspaceTerminal(targetWorkspaceId);
@@ -396,7 +396,7 @@ export function focusViewerContent(): void {
 export function runFocusCascade(_teamKey: string): void {
   requestAnimationFrame(() => {
     const state = getViewerState();
-    const termVisible = state.terminalVisible;
+    const termVisible = isTerminalVisible(state);
     const noteOpen = state.rightPaneOpen;
 
     if (termVisible) {
@@ -440,6 +440,8 @@ export function toggleRightPaneWithFocus(teamKey: string): void {
  */
 export function toggleTerminalWithFocus(teamKey: string): void {
   const state = getViewerState();
+  // The bottom slot is always there: nothing hides it.
+  if (isBottomSlot(state)) return;
   const current = state.layoutMode ?? "shared";
   if (current === "viewer") {
     state.setLayoutMode(state.lastTerminalMode);
@@ -470,6 +472,8 @@ export function toggleTerminalWithFocus(teamKey: string): void {
  * for the keyboard shortcut and the menu item, which share the registry action.
  */
 export function revealOrToggleTerminal(teamKey: string): void {
+  // The bottom slot is always there: nothing hides it.
+  if (isBottomSlot(getViewerState())) return;
   const active = typeof document === "undefined" ? null : document.activeElement;
   const host = cliHostRoot();
   // The Agents pane shares the terminal section: hiding the CLI unmounts it, so focus in it

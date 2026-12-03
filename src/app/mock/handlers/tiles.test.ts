@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createMockBackend } from "../mock-backend";
 import { resolveScenario } from "../scenario";
 
@@ -12,5 +12,34 @@ describe("the mock's window pins", () => {
     expect(await invoke("window_pins_write", { keys: pins(64) })).toEqual({ ok: true });
     expect(await invoke("window_pins_write", { keys: pins(65) })).toEqual({ refused: "full" });
     expect(await invoke("window_pins_read", {})).toEqual(pins(64));
+  });
+});
+
+describe("the mock's bottom slot switch", () => {
+  /** The served `viewer.settings.tilesBottomSlot` row's value, or undefined with no row. */
+  const setting = async (search: string) => {
+    const invoke = createMockBackend(resolveScenario(""), search);
+    const view = await invoke("configuration_prepare", { topic: "prefs", scope: "global" });
+    let found: unknown;
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) node.forEach(walk);
+      else if (node && typeof node === "object") {
+        const row = node as { path?: unknown; value?: unknown };
+        if (JSON.stringify(row.path) === '["viewer","settings","tilesBottomSlot"]')
+          found = row.value;
+        else Object.values(node).forEach(walk);
+      }
+    };
+    walk(view);
+    return found;
+  };
+
+  afterEach(() => localStorage.removeItem("mock.tilesBottomSlot"));
+
+  it("serves the setting on from the query or the local key, and not otherwise", async () => {
+    expect(await setting("?tiles=on")).toBeUndefined();
+    expect(await setting("?tiles=on&tilesBottomSlot=on")).toBe(true);
+    localStorage.setItem("mock.tilesBottomSlot", "on");
+    expect(await setting("?tiles=on")).toBe(true);
   });
 });

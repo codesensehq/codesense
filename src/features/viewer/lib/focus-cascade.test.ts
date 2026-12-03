@@ -411,6 +411,20 @@ describe("activateAndFocus (OC-5 coordinator)", () => {
     }
   });
 
+  it("with the bottom slot on, a saved hidden terminal still takes focus: the slot is on screen", () => {
+    state.terminalVisible = false;
+    (state as any).terminalLayout = { bottomSlot: true };
+    try {
+      state.activeWorkspace["acme:default"] = "ws-b";
+      buildTwoWorkspaces();
+      activateAndFocus({ teamKey: "acme:default" });
+      raf.flush();
+      expect(document.activeElement?.id).toBe("ta-b");
+    } finally {
+      delete (state as any).terminalLayout;
+    }
+  });
+
   it("does not focus an off-screen terminal (terminalVisible false)", () => {
     state.terminalVisible = false;
     state.activeWorkspace["acme:default"] = "ws-b";
@@ -731,6 +745,24 @@ describe("toggleTerminalWithFocus (SW-FX-8)", () => {
     state.layoutMode = "viewer";
     toggleTerminalWithFocus("acme:default");
     expect(setLayoutMode).toHaveBeenCalledWith("shared");
+  });
+});
+
+describe("the terminal toggles with the bottom slot", () => {
+  it("neither hides nor reveals anything: the slot is always there", () => {
+    const slotted = state as typeof state & { terminalLayout?: { bottomSlot: boolean } };
+    slotted.terminalLayout = { bottomSlot: true };
+    try {
+      for (const mode of ["shared", "viewer"] as const) {
+        state.layoutMode = mode;
+        toggleTerminalWithFocus("acme:default");
+        revealOrToggleTerminal("acme:default");
+      }
+      expect(setLayoutMode).not.toHaveBeenCalled();
+      expect(revealTerminalInPlace).not.toHaveBeenCalled();
+    } finally {
+      delete slotted.terminalLayout;
+    }
   });
 });
 

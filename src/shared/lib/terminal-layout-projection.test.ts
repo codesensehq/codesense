@@ -215,6 +215,26 @@ describe("applyLayoutInput — the projection's one way in", () => {
       expect(off.byKey[K].tiledTabs).toBeUndefined();
     });
 
+    it("the bottom slot's mirror is its own input, kept across a snapshot, and stale twice", () => {
+      const base = tilesOn(hydrate(tiled()));
+      const on = applyLayoutInput(base, { kind: "bottomSlot", on: true });
+      expect(on.outcome).toBe("applied");
+      expect(on.next.bottomSlot).toBe(true);
+      // Nothing else moves: every member's objects are kept.
+      expect(on.next.byKey).toBe(base.byKey);
+      const again = applyLayoutInput(on.next, { kind: "bottomSlot", on: true });
+      expect(again.outcome).toBe("stale");
+      expect(again.next).toBe(on.next);
+      const later = applyLayoutInput(on.next, {
+        kind: "snapshot",
+        replies: [live(snapshot("e1", 2, tiled().workspaces))],
+      }).next;
+      expect(later.bottomSlot).toBe(true);
+      expect(
+        applyLayoutInput(EMPTY_TERMINAL_LAYOUT, { kind: "bottomSlot", on: false }).outcome,
+      ).toBe("stale");
+    });
+
     it("the same flag twice is stale and keeps every object", () => {
       const on = tilesOn(hydrate(tiled()));
       const again = applyLayoutInput(on, { kind: "tiles", on: true });

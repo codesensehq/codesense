@@ -25,7 +25,7 @@ import { fieldPatch, applyFieldPatch } from "@/shared/lib/field-patch";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
 import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
-import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
+import { isTerminalColumnShown, isTerminalVisible } from "@/features/viewer/lib/terminal-column";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
@@ -8340,7 +8340,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   revealAgentsWorkspace: (teamKey, workspaceId) => {
     const state = get();
-    if (state.workspacePanelCollapsed || !state.terminalVisible) return;
+    if (state.workspacePanelCollapsed || !isTerminalVisible(state)) return;
     set({
       agentsWorkspaceReveal: {
         teamKey,
