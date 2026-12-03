@@ -38,7 +38,10 @@ fn the_landing_table_agrees() {
             case.tree.as_ref(),
             &case.tile,
             &case.file_org,
-            case.caller.as_deref(),
+            Caller {
+                tile: case.caller.as_deref(),
+                ..Caller::default()
+            },
             &case.pins,
         );
         match case.expect.get("refused").and_then(Value::as_str) {
@@ -127,12 +130,27 @@ fn windows(host: &Recorder) -> WindowRegistry {
 }
 
 fn open(registry: &WindowRegistry, home: &Path, caller: Option<&str>, tile: &str) -> OpenOutcome {
+    let caller = Caller {
+        tile: caller,
+        ..Caller::default()
+    };
+    open_as(registry, home, caller, None, tile)
+}
+
+fn open_as(
+    registry: &WindowRegistry,
+    home: &Path,
+    caller: Caller<'_>,
+    fallback: Option<Shown>,
+    tile: &str,
+) -> OpenOutcome {
     open_tile(
         registry,
         |_| Ok(store(home)),
         true,
         "session-1",
         caller,
+        fallback,
         tile,
         None,
     )
@@ -336,4 +354,201 @@ fn the_arrangement_lists_cells_in_reading_order_with_placed_by() {
     );
     assert_eq!(got["owner"], "workspace");
     assert_eq!(got["rev"], file.rev);
+}
+
+fn row(children: Vec<SavedNode>) -> SavedNode {
+    let sizes = vec![100.0 / children.len() as f64; children.len()];
+    SavedNode::Split {
+        axis: Axis::Row,
+        children,
+        sizes,
+    }
+}
+
+const DOC: &str = "doc:acme:core/page.html";
+
+fn in_workspace<'a>(workspace: &'a str, current: Option<&'a str>) -> Caller<'a> {
+    Caller {
+        tile: Some("agent:acme:core/dev"),
+        workspace: Some(workspace),
+        current,
+    }
+}
+
+#[test]
+fn an_agent_whose_workspace_is_the_only_tile_lands_in_a_split_to_its_right() {
+    let tree = leaf("ws:alpha");
+    let got = land(Some(&tree), DOC, ORG, in_workspace("ws:alpha", None), &[]);
+    assert_eq!(
+        got,
+        Ok((
+            Landing::BesideAgent,
+            vec![KitOp::SplitAt {
+                target_leaf_id: "ws:alpha".into(),
+                axis: Axis::Row,
+                side: Side::After,
+                leaf_id: DOC.into(),
+            }]
+        ))
+    );
+}
+
+#[test]
+fn an_agent_among_several_tiles_lands_as_a_tab_in_its_own_workspace_tile() {
+    let tree = row(vec![
+        leaf("ws:beta"),
+        leaf("ws:alpha"),
+        leaf("doc:acme:core/a.md"),
+    ]);
+    // Its own workspace wins over the current one, and nothing is written: the window adds it.
+    let got = land(
+        Some(&tree),
+        DOC,
+        ORG,
+        in_workspace("ws:alpha", Some("ws:beta")),
+        &[],
+    );
+    assert_eq!(got, Ok((Landing::AgentTile, vec![])));
+    assert!(Landing::AgentTile.joins());
+}
+
+#[test]
+fn an_agent_in_no_workspace_lands_in_the_current_workspaces_focused_tile() {
+    let tree = row(vec![leaf("ws:beta"), leaf("doc:acme:core/a.md")]);
+    let caller = Caller {
+        tile: Some("agent:acme:core/dev"),
+        workspace: None,
+        current: Some("ws:beta"),
+    };
+    assert_eq!(
+        land(Some(&tree), DOC, ORG, caller, &[]),
+        Ok((Landing::FocusedTile, vec![]))
+    );
+    // An agent whose workspace isn't in this file lands there too.
+    let elsewhere = in_workspace("ws:gone", Some("ws:beta"));
+    assert_eq!(
+        land(Some(&tree), DOC, ORG, elsewhere, &[]),
+        Ok((Landing::FocusedTile, vec![]))
+    );
+}
+
+#[test]
+fn the_agents_own_tile_and_the_pin_rules_still_come_first() {
+    let tree = row(vec![leaf("ws:alpha"), leaf("agent:acme:core/dev")]);
+    let caller = in_workspace("ws:alpha", None);
+    let Ok((landing, _)) = land(Some(&tree), DOC, ORG, caller, &[]) else {
+        panic!("refused")
+    };
+    assert_eq!(landing, Landing::BesideAgent);
+    assert_eq!(
+        land(Some(&tree), "doc:other:ops/a.md", ORG, caller, &[]),
+        Err(PinFirst)
+    );
+    assert_eq!(
+        land(Some(&tree), "agent:acme:core/dev", ORG, caller, &[]),
+        Ok((Landing::Existing, vec![]))
+    );
+}
+
+#[test]
+fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
+    let home = tempdir().unwrap();
+    let host = Recorder::default();
+    let registry = windows(&host);
+    put(&store(home.path()), "focus", leaf("ws:beta"));
+    put(
+        &store(home.path()),
+        "story",
+        row(vec![leaf("ws:alpha"), leaf("doc:acme:core/a.md")]),
+    );
+    let before = store(home.path()).group_head("story").unwrap();
+    let outcome = open_as(
+        &registry,
+        home.path(),
+        in_workspace("ws:alpha", Some("ws:beta")),
+        None,
+        DOC,
+    );
+    let opened = outcome.opened.unwrap();
+    assert_eq!(opened.shown.window, "sat-1");
+    assert_eq!(opened.landing, Landing::AgentTile);
+    assert_eq!(opened.cell.as_deref(), Some("ws:alpha"));
+    assert_eq!(store(home.path()).group_head("story").unwrap(), before);
+    let Reply::Ok { result } = outcome.reply else {
+        panic!("not ok")
+    };
+    assert_eq!(result["landing"], "agentTile");
+}
+
+#[test]
+fn with_no_window_showing_a_file_it_lands_in_the_workspaces_foreground_in_main() {
+    let home = tempdir().unwrap();
+    let registry = WindowRegistry::new();
+    let ws = WorkspaceLeaf {
+        team_key: format!("{ORG}:core"),
+        leaf: "ws:alpha".into(),
+    };
+    let fallback = ws.main_foreground().unwrap();
+    assert_eq!(fallback.window, MAIN_LABEL);
+    assert_eq!(fallback.org, ORG);
+    assert!(fallback.id.starts_with("fg-"));
+    put(&store(home.path()), &fallback.id, leaf("ws:alpha"));
+    let outcome = open_as(
+        &registry,
+        home.path(),
+        in_workspace("ws:alpha", None),
+        Some(fallback.clone()),
+        DOC,
+    );
+    let opened = outcome.opened.unwrap();
+    assert_eq!(opened.shown, fallback);
+    assert_eq!(opened.landing, Landing::BesideAgent);
+    let (_, tree, _) = store(home.path())
+        .group_head(&fallback.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(leaf_holding(&tree.unwrap(), DOC), Some(DOC));
+}
+
+fn viewer() -> Value {
+    json!({
+        "workspaces": {
+            "acme:core": [
+                {"id": "ws:alpha", "kind": "named"},
+                {"id": "SV-1-a-story", "kind": "story", "storyId": "SV-1"},
+                {"id": "generic:/src/app", "kind": "generic"},
+            ],
+            "acme:ops": [{"id": "ws:alpha", "kind": "named"}],
+        },
+        "activeWorkspace": {"acme:core": "generic:/src/app", "acme:ops": ""},
+    })
+}
+
+#[test]
+fn a_sessions_room_names_its_workspace_leaf() {
+    let view = viewer();
+    let at = |room: &str, active: Option<&str>| {
+        workspace_leaf(&view, room, active).map(|ws| (ws.team_key, ws.leaf))
+    };
+    assert_eq!(
+        at("story:SV-1", None),
+        Some(("acme:core".into(), "SV-1-a-story".into()))
+    );
+    assert_eq!(
+        at("generic:/src/app", None),
+        Some(("acme:core".into(), "generic:/src/app".into()))
+    );
+    // The active team's workspace of that id comes first.
+    assert_eq!(
+        at("ws:alpha", Some("acme:ops")),
+        Some(("acme:ops".into(), "ws:alpha".into()))
+    );
+    assert_eq!(at("ws:missing", None), None);
+    assert_eq!(at("remote:box-1", None), None);
+    assert_eq!(
+        current_workspace_leaf(&view, Some("acme:core")).map(|ws| ws.leaf),
+        Some("generic:/src/app".into())
+    );
+    assert_eq!(current_workspace_leaf(&view, Some("acme:ops")), None);
+    assert_eq!(current_workspace_leaf(&view, None), None);
 }

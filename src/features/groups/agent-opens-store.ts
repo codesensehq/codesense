@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
 /** Where an agent's open landed (`landing.ts`). */
-type AgentOpenLanding = "besideAgent" | "backgroundTab" | "pinned";
+type AgentOpenLanding = "besideAgent" | "backgroundTab" | "pinned" | "agentTile" | "focusedTile";
 
 interface AgentOpen {
   /** The agent's display name. */
