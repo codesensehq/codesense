@@ -28,9 +28,11 @@ import {
   leftNavDemoTabs,
 } from "./left-nav-demo";
 import { isPerfWorld, PERF_TILES, perfTileOutput } from "./perf-worlds";
+import { keptInSession } from "../session-kept";
 import type {
   TerminalCloseMode,
   TerminalGridState,
+  TerminalLayoutSnapshot,
   TerminalOpenTabRequest,
   TerminalPlacement,
   TerminalRespawnScope,
@@ -190,12 +192,18 @@ function seedDemo(host: MockTerminalHost): void {
  * shell runs); `?terminals=demo` boots a world the host kept running.
  */
 export function terminalLayoutHandlers(search: string, events: MockEventBus): HandlerRegistry {
-  const host: MockTerminalHost = new MockTerminalHost((change) =>
+  // The host's layout, kept through a reload with `?persist=session`, as the terminal server
+  // keeps its sessions and their tabs while the app restarts.
+  const kept = keptInSession<TerminalLayoutSnapshot>(search, "terminal-layout");
+  // Read before the world seeds the host: each seed publishes, which writes the kept snapshot.
+  const keptLayout = kept?.read();
+  const host: MockTerminalHost = new MockTerminalHost((change) => {
+    kept?.write(host.snapshot());
     events.emit("terminal-runtime-event", {
       target: host.target(),
       event: { LayoutChanged: change },
-    }),
-  );
+    });
+  });
   // The `?agents=team` world runs in the demo host, with its agents' story workspaces open.
   const agentTeam = isAgentTeamWorld(search);
   const navDemo = isLeftNavDemo(search);
@@ -272,6 +280,7 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
       );
     }
   }
+  if (keptLayout) host.restore(keptLayout);
   let streams = 0;
   // Each session's open output stream: an agent's TUI repaints its current frame
   // on a resize, which is how a reattached agent tab paints (it never replays
