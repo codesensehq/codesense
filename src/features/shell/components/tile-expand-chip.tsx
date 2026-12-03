@@ -7,10 +7,9 @@
  */
 import { useEffect, useState } from "react";
 
-import { focusTileCell } from "@/features/viewer/lib/tile-key-actions";
+import { focusTileCell, restoreTileView } from "@/features/viewer/lib/tile-key-actions";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
-import { useTileExpand } from "@/shared/stores/tile-expand";
 import type { TileViewMode } from "@/shared/tiling/tile-view-zoom";
 
 /** Each way of expanding: the chip's word, how the polite region says it, and its key. */
@@ -46,7 +45,6 @@ export function TileExpandChip({
   hidden: number;
   mode?: TileViewMode;
 }) {
-  const restore = useTileExpand((s) => s.restore);
   const { word, said: say, key } = MODES[mode];
   const keystroke = useEffectiveShortcut(key);
   const expanded = name !== null;
@@ -70,7 +68,7 @@ export function TileExpandChip({
           data-tile-expand-chip=""
           className="pointer-events-auto absolute right-2 top-2 z-20 rounded-full border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow"
           onClick={() => {
-            restore(teamKey);
+            restoreTileView(teamKey);
             if (cell) focusTileCell(teamKey, cell);
           }}
         >

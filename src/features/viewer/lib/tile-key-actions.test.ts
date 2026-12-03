@@ -113,6 +113,7 @@ import {
   recordTileLayoutChange,
   redoTileLayout,
   reopenLastClosed,
+  restoreTileView,
   resetTileKeysForTests,
   resizeTileSplit,
   setForemanWorkspaceCheck,
@@ -508,16 +509,52 @@ describe("sizes even out", () => {
 describe("a tile's view", () => {
   afterEach(() => useTileExpand.setState({ byTeam: {} }));
 
+  const view = () => useTileExpand.getState().byTeam[TEAM];
+
   it("goes full width and back, nothing saved; full height with no column claims the key only", () => {
     seed(TREE, PLAN);
     expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
-    expect(useTileExpand.getState().byTeam[TEAM]).toEqual({ cell: PLAN, mode: "width" });
+    expect(view()).toEqual({ cell: PLAN, mode: "width" });
     expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
     expect(useTileExpand.getState().byTeam).toEqual({});
     expect(toggleTileExpand(TEAM, undefined, "height")).toBe(true);
     expect(useTileExpand.getState().byTeam).toEqual({});
     expect(client.saveLayout).not.toHaveBeenCalled();
-    expect(undo.record).not.toHaveBeenCalled();
+    // The expand and its restore, each a step; full height with nothing to hide none.
+    expect(undo.record).toHaveBeenCalledTimes(2);
+  });
+
+  it("is undone and redone as a layout step, with the Undo offer", async () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
+    expect(nextLayoutUndo(KEY)?.after.view).toEqual({ cell: PLAN, mode: "width" });
+    await settle();
+    expect(status.post.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "undo" });
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(view()).toBeUndefined();
+    expect(redoTileLayout(TEAM)).toBe(true);
+    expect(view()).toEqual({ cell: PLAN, mode: "width" });
+    expect(client.saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("restored from the chip or Esc is a step too", () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM)).toBe(true);
+    restoreTileView(TEAM);
+    expect(view()).toBeUndefined();
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(view()).toEqual({ cell: PLAN, mode: "fill" });
+  });
+
+  it("comes back with the tile a closed tile's undo brings back", async () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM)).toBe(true);
+    expect(await closeTileIn(TEAM, PLAN)).toBe(true);
+    // The host ends an expand whose cell left; the step already holds none.
+    useTileExpand.getState().restore(TEAM);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(view()).toEqual({ cell: PLAN, mode: "fill" });
   });
 });
 

@@ -21,6 +21,8 @@ interface TileExpandState {
    *  expanded that way. */
   toggle(teamKey: string, cell: string, mode?: TileViewMode): void;
   restore(teamKey: string): void;
+  /** Shows `view` for `teamKey`, or restores with null: what a layout undo step held. */
+  show(teamKey: string, view: TileView | null): void;
 }
 
 export const useTileExpand = create<TileExpandState>((set) => ({
@@ -36,6 +38,11 @@ export const useTileExpand = create<TileExpandState>((set) => ({
       if (!(teamKey in s.byTeam)) return s;
       const { [teamKey]: _gone, ...rest } = s.byTeam;
       return { byTeam: rest };
+    }),
+  show: (teamKey, view) =>
+    set((s) => {
+      const { [teamKey]: _now, ...rest } = s.byTeam;
+      return { byTeam: view ? { ...rest, [teamKey]: { ...view } } : rest };
     }),
 }));
 
