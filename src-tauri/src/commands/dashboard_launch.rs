@@ -11040,6 +11040,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_story_seat_chats_in_the_workspace_its_tab_sits_in() {
+        use codesense_pty_core::layout::WorkspaceDescriptor;
+        let state = DashboardLaunchState::new(4);
+        let seat = |handle: &str, session: &str| {
+            state
+                .begin_with_provenance(
+                    handle,
+                    None,
+                    LaunchRecord {
+                        meta: LaunchMeta {
+                            story: Some("SV-X".into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            state.bind(handle, session, None).unwrap();
+        };
+        seat("in-context", "context-session");
+        state.bind_chat_descriptor(
+            "in-context",
+            "context-session",
+            &WorkspaceDescriptor {
+                display_name: "cw_one".into(),
+                kind: "context".into(),
+                worktree_path: Some("/wt/one".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            state.workspace_for_session("context-session").as_deref(),
+            Some("generic:/wt/one")
+        );
+        assert_eq!(
+            state.chat_recipients("generic:/wt/one", None),
+            vec!["in-context".to_string()]
+        );
+        // With no tab read yet, the story is its room, as a story workspace's tab gives it.
+        seat("tabless", "tabless-session");
+        assert_eq!(
+            state.workspace_for_session("tabless-session").as_deref(),
+            Some("story:SV-X")
+        );
+    }
+
+    #[test]
     fn a_remote_launch_has_a_startup_clock_a_candidate_entry_and_one_stamp() {
         let state = DashboardLaunchState::new(4);
         state
