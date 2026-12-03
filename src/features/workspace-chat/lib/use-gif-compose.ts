@@ -19,6 +19,10 @@ const GIF_POPOVER_GAP_PX = 4;
  *  (a short chat, a staged GIF, a long draft, the error row) gets the picker as a sheet over the
  *  whole chat, as one under `TILE_XS_BELOW_PX` wide does. */
 export const GIF_POPOVER_ROOM_PX = GIF_POPOVER_PX + GIF_POPOVER_GAP_PX;
+/** The emoji sheet's search and one row of cells. With less room than that above the composer
+ *  (a staged GIF in a 250 px chat leaves a few px), the sheet covers the whole chat, composer
+ *  included, as the GIF sheet does. */
+const SHEET_COVER_BELOW_PX = 88;
 
 /** The keyboard-focusable controls inside `root`, in order. */
 const focusables = (root: Element) =>
@@ -92,8 +96,8 @@ export interface GifComposeOptions {
   onLockChange?: (locked: boolean) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   /** The chat the picker opens in, whose size decides popover or sheet: the story chat's `.wc`
-   *  by default. It gets `data-gif-sheet` while the picker is a sheet, and `--cs-gif-room`, the
-   *  height above the composer. */
+   *  by default. It gets `data-gif-sheet` while the picker is a sheet, `--cs-gif-room`, the
+   *  height above the composer, and `data-sheet-cover` while that is under 88 px. */
   room?: (root: HTMLElement) => HTMLElement | null;
   /** What in the composer an open sheet makes inert, with the rest of the chat. */
   field?: string;
@@ -142,6 +146,7 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
     const observer = new ResizeObserver(() => {
       const above = wc.clientHeight - formEl.offsetHeight;
       wc.style.setProperty("--cs-gif-room", `${above}px`);
+      wc.toggleAttribute("data-sheet-cover", above < SHEET_COVER_BELOW_PX);
       const narrow = wc.clientWidth < TILE_XS_BELOW_PX;
       const sheet = narrow || above < GIF_POPOVER_ROOM_PX;
       setForm((f) => (f.narrow === narrow && f.sheet === sheet ? f : { narrow, sheet }));
@@ -151,6 +156,7 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
     return () => {
       observer.disconnect();
       wc.style.removeProperty("--cs-gif-room");
+      wc.removeAttribute("data-sheet-cover");
     };
   }, [room]);
   useEffect(() => {

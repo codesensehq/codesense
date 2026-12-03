@@ -5709,3 +5709,96 @@ describe("the composer's emoji picker inserts through the browser", () => {
     20000,
   );
 });
+
+describe("the All emoji grid on a message's reactions", () => {
+  const EMOJI = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+      "utf8",
+    ),
+  );
+  /** The thread with Mia open, and message 1's All emoji grid open over it. */
+  async function openGrid() {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    (p.win as unknown as { fetch: unknown }).fetch = async (url: string) => {
+      expect(String(url)).toContain("/kit/v1/emoji.json");
+      return { ok: true, status: 200, json: async () => EMOJI };
+    };
+    await openThread(p);
+    await menuAction(p, "react", { kind: "message", messageId: 1 });
+    const bar = el(p, "message-1").querySelector<HTMLElement>(".ib-react")!;
+    fireEvent.click(bar.querySelector(".more")!);
+    await waitFor(() =>
+      expect(p.doc.querySelector('#emoji-picker [role="gridcell"]')).not.toBeNull(),
+    );
+    return { p, bar };
+  }
+  const cell = (p: PaneDoc, glyph: string) =>
+    [...p.doc.querySelectorAll<HTMLElement>('#emoji-picker [role="gridcell"]')].find(
+      (c) => c.textContent === glyph,
+    );
+
+  it("shows my reaction as pressed, and a react with it open in the next redraw", async () => {
+    messages[0]!.reactions = [{ emoji: "👍", reactors: ["human"] }];
+    const { p, bar } = await openGrid();
+    expect(cell(p, "👍")!.getAttribute("aria-pressed")).toBe("true");
+    const other = [...bar.querySelectorAll<HTMLButtonElement>("button[data-e]")].find(
+      (b) => b.getAttribute("aria-pressed") === "false",
+    )!;
+    const glyph = other.textContent!;
+    expect(cell(p, glyph)?.getAttribute("aria-pressed") ?? "false").toBe("false");
+    fireEvent.click(other);
+    await waitFor(() => expect(cell(p, glyph)!.getAttribute("aria-pressed")).toBe("true"));
+    expect(cell(p, "👍")!.getAttribute("aria-pressed")).toBe("true");
+  }, 20000);
+
+  it("reacts with a keyboard pick", async () => {
+    const { p } = await openGrid();
+    const search = p.doc.querySelector<HTMLInputElement>('#emoji-picker input[type="search"]')!;
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    const first = p.doc.activeElement as HTMLElement;
+    expect(first.getAttribute("role")).toBe("gridcell");
+    const glyph = first.textContent!;
+    tauriInvoke.mockClear();
+    fireEvent.keyDown(first, { key: "Enter" });
+    await waitFor(() =>
+      expect(p.doc.querySelector("#emoji-picker")!.hasAttribute("hidden")).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        tauriInvoke.mock.calls.some((c) =>
+          JSON.stringify(c[1] ?? null).includes(`"emoji":"${glyph}"`),
+        ),
+      ).toBe(true),
+    );
+    expect(el(p, "message-1").querySelector(".ib-rx")?.textContent).toContain(glyph);
+  }, 20000);
+
+  it("keeps an emoji the composer's picker put mid-text in the saved draft", async () => {
+    const p = await openInbox(true, PANE_WITH_GIFS);
+    (p.win as unknown as { fetch: unknown }).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => EMOJI,
+    });
+    await openThread(p);
+    (p.doc as unknown as { execCommand: unknown }).execCommand = undefined;
+    type(p, "hi there");
+    const draft = el(p, "draft") as HTMLTextAreaElement;
+    draft.setSelectionRange(2, 2);
+    fireEvent.click(el(p, "emoji"));
+    const first = await waitFor(() => {
+      const c = p.doc.querySelector<HTMLElement>('#composer [role="gridcell"]');
+      expect(c).not.toBeNull();
+      return c!;
+    });
+    const glyph = first.textContent!;
+    fireEvent.click(first);
+    expect(draft.value).toBe(`hi${glyph} there`);
+    await waitFor(() =>
+      expect(
+        calls("save_app_state").some((c) => JSON.stringify(c[1]).includes(`hi${glyph} there`)),
+      ).toBe(true),
+    );
+  }, 20000);
+});
