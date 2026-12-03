@@ -2,11 +2,14 @@
 /**
  * The Workspaces list's rows, from the named workspaces, the team's open workspaces and its
  * groups: open rows first, in the strip's order, then saved rows by last use (or by name), each
- * group's members under its header. Search matches names and linked stories.
+ * group's members under its header. Search matches names and linked stories, and takes
+ * `agent:<name>` (workspaces holding that agent) and `kind:story|named|scratch` tokens.
  */
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
 
 export type WorkspaceSort = "recent" | "name";
+
+export type WorkspaceKind = "story" | "named" | "scratch";
 
 /** One row of the list. */
 export interface WorkspaceListRow {
@@ -18,6 +21,7 @@ export interface WorkspaceListRow {
   saved: boolean;
   /** A named workspace (rename, duplicate, save, delete apply), or another kind of open one. */
   named: boolean;
+  kind: WorkspaceKind;
   storyId?: string;
   /** An open story workspace's story file, for its badge's stage. */
   storyFilePath?: string;
@@ -61,15 +65,43 @@ export interface WorkspaceListModel {
   noMatch: boolean;
 }
 
-/** Whether a row matches the search: its name, its story id or its story title. */
+/** A search split into its free text and its `agent:` and `kind:` tokens, lower-cased. */
+export interface WorkspaceQuery {
+  text: string;
+  agent?: string;
+  kind?: string;
+}
+
+export function parseWorkspaceQuery(query: string): WorkspaceQuery {
+  const out: WorkspaceQuery = { text: "" };
+  const text: string[] = [];
+  for (const word of query.trim().toLowerCase().split(/\s+/)) {
+    const token = /^(agent|kind):(.+)$/.exec(word);
+    if (token) out[token[1] as "agent" | "kind"] = token[2];
+    else if (word) text.push(word);
+  }
+  out.text = text.join(" ");
+  return out;
+}
+
+const has = (values: readonly (string | undefined)[], q: string) =>
+  values.some((s) => !!s && s.toLowerCase().includes(q));
+
+/**
+ * Whether a row matches the search: free text on its name, story id or story title; `agent:` on
+ * the names of the agents running in it; `kind:` on story, named or scratch.
+ */
 export function matchesWorkspace(
-  row: Pick<WorkspaceListRow, "name" | "storyId">,
-  query: string,
+  row: Pick<WorkspaceListRow, "name" | "storyId"> & { kind?: WorkspaceKind },
+  query: string | WorkspaceQuery,
   storyTitle?: string,
+  agentNames: readonly string[] = [],
 ): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return [row.name, row.storyId, storyTitle].some((s) => !!s && s.toLowerCase().includes(q));
+  const q = typeof query === "string" ? parseWorkspaceQuery(query) : query;
+  if (q.text && !has([row.name, row.storyId, storyTitle], q.text)) return false;
+  if (q.agent && !has(agentNames, q.agent)) return false;
+  if (q.kind && !row.kind?.startsWith(q.kind)) return false;
+  return true;
 }
 
 const byName = (a: WorkspaceListRow, b: WorkspaceListRow) =>
@@ -91,8 +123,10 @@ export function buildWorkspaceList(input: {
   groups: readonly GroupInput[];
   query: string;
   sort: WorkspaceSort;
+  /** The names of the agents running in each workspace, for `agent:`. */
+  agentNames?: ReadonlyMap<string, readonly string[]>;
 }): WorkspaceListModel {
-  const { named, openWorkspaces, groups, query, sort } = input;
+  const { named, openWorkspaces, groups, query, sort, agentNames } = input;
   const namedById = new Map(named.map((n) => [n.id, n]));
   const titles = new Map<string, string>();
   const fromNamed = (n: NamedWorkspaceRow): WorkspaceListRow => ({
@@ -101,6 +135,7 @@ export function buildWorkspaceList(input: {
     open: n.open,
     saved: n.saved,
     named: true,
+    kind: "named",
     storyId: n.storyId,
     lastOpenedAtMs: n.lastOpenedAtMs,
     madeBy: madeByOf(n),
@@ -121,6 +156,7 @@ export function buildWorkspaceList(input: {
             open: true,
             saved: true,
             named: false,
+            kind: ws.storyId ? "story" : "scratch",
             storyId: ws.storyId,
             storyFilePath: ws.storyFilePath,
             lastOpenedAtMs: 0,
@@ -132,7 +168,9 @@ export function buildWorkspaceList(input: {
   for (const n of named) if (n.open) seen.add(n.id);
 
   const closed = named.filter((n) => n.saved && !seen.has(n.id)).map(fromNamed);
-  const matches = (row: WorkspaceListRow) => matchesWorkspace(row, query, titles.get(row.id));
+  const parsed = parseWorkspaceQuery(query);
+  const matches = (row: WorkspaceListRow) =>
+    matchesWorkspace(row, parsed, titles.get(row.id), agentNames?.get(row.id));
 
   const grouped = new Set<string>();
   const listGroups: WorkspaceListGroup[] = [];

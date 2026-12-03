@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
 
-import { buildWorkspaceList, matchesWorkspace, sortSaved, whenText } from "./workspace-list-model";
+import {
+  buildWorkspaceList,
+  matchesWorkspace,
+  parseWorkspaceQuery,
+  sortSaved,
+  whenText,
+} from "./workspace-list-model";
 
 const row = (over: Partial<NamedWorkspaceRow> & { id: string }): NamedWorkspaceRow => ({
   name: over.id,
@@ -90,6 +96,37 @@ describe("buildWorkspaceList", () => {
   });
 });
 
+describe("search tokens", () => {
+  it("splits free text from agent: and kind:", () => {
+    expect(parseWorkspaceQuery("  Pay  agent:Ada kind:story ")).toEqual({
+      text: "pay",
+      agent: "ada",
+      kind: "story",
+    });
+  });
+
+  it("filters by the agents running in a workspace and by kind", () => {
+    const named = [row({ id: "a", name: "Alpha" }), row({ id: "b", name: "Beta" })];
+    const openWorkspaces = [
+      { id: "s", name: "Story", storyId: "PAY-7" },
+      { id: "t", name: "scratch dir" },
+    ];
+    const agentNames = new Map([
+      ["b", ["Ada"]],
+      ["s", ["Grace"]],
+    ]);
+    const ids = (query: string) => {
+      const m = build(named, { query, openWorkspaces, agentNames });
+      return [...m.open, ...m.saved].map((r) => r.id);
+    };
+    expect(ids("agent:ada")).toEqual(["b"]);
+    expect(ids("agent:grace pay")).toEqual(["s"]);
+    expect(ids("kind:story")).toEqual(["s"]);
+    expect(ids("kind:scr")).toEqual(["t"]);
+    expect(ids("kind:named")).toEqual(["a", "b"]);
+  });
+});
+
 describe("matchesWorkspace and sortSaved", () => {
   it("matches everything on an empty query", () => {
     expect(matchesWorkspace({ name: "x" }, "  ")).toBe(true);
@@ -99,6 +136,7 @@ describe("matchesWorkspace and sortSaved", () => {
     const rows = [row({ id: "b", name: "beta" }), row({ id: "a", name: "Alpha" })].map((n) => ({
       ...n,
       named: true,
+      kind: "named" as const,
     }));
     expect(sortSaved(rows, "name").map((r) => r.id)).toEqual(["a", "b"]);
   });

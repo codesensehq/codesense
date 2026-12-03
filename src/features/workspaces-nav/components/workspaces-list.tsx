@@ -95,12 +95,19 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       })),
     [workspaces],
   );
-  const model = useMemo(
-    () => buildWorkspaceList({ named, openWorkspaces, groups, query, sort }),
-    [named, openWorkspaces, groups, query, sort],
-  );
   const nodes = useAgentListNodes(teamKey);
   const agents = useMemo(() => agentsByWorkspace(placeAgents(nodes)), [nodes]);
+  const agentNames = useMemo(
+    () =>
+      new Map(
+        [...agents].flatMap(([id, rows]) => (id ? [[id, rows.map(agentRowLabel)] as const] : [])),
+      ),
+    [agents],
+  );
+  const model = useMemo(
+    () => buildWorkspaceList({ named, openWorkspaces, groups, query, sort, agentNames }),
+    [named, openWorkspaces, groups, query, sort, agentNames],
+  );
   const waiting = useWaitingSessions(teamPlace(teamKey));
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
 
@@ -161,7 +168,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         {model.noMatch ? (
           <EmptyNote
             title={`No workspace matches “${query.trim()}”`}
-            body="Search looks at names and linked stories."
+            body="Search looks at names and linked stories; agent:‹name› and kind:story, named or scratch narrow it."
           />
         ) : (
           <>

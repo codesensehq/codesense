@@ -71,8 +71,11 @@ export function AgentList({
   onDelete,
   onOpen,
   onShow = showDefinition,
+  filter,
 }: {
   onDelete: (row: AgentRow) => void;
+  /** Which agents to list (the left nav's search); all when unset. */
+  filter?: (row: AgentRow) => boolean;
   /** What a row's click does, in place of showing its definition (the left nav's Agents view). */
   onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
   /** Shows a definition, then runs `after` (default: select it in the Agents tab). */
@@ -107,7 +110,7 @@ export function AgentList({
       <AgentListSkeleton />
     );
   }
-  const { mine, teams } = groupAgents(rows);
+  const { mine, teams } = groupAgents(filter ? rows.filter(filter) : rows);
   const empty = mine.length === 0 && teams.length === 0;
   const count = mine.length + teams.reduce((n, g) => n + g.rows.length, 0);
   return (
