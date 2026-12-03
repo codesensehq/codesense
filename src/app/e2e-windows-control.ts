@@ -2,8 +2,10 @@
 /**
  * The two-window e2e driver's door (`tests/windows/`), registered in `main` only by
  * `App.tsx`'s `webdriver` block: `seed(options?)` gives a fresh home the probe org and team and
- * returns the probe dashboard's path; `open({id, probe?})` opens `pane-<id>` (on the probe
- * route when `probe` is given) and returns its label. A spec then switches to that window.
+ * returns the probe dashboard's path, the org's slug and the team's name; with `activeTeam` it
+ * then makes that team `main`'s active team, as a team click does. `open({id, probe?})` opens
+ * `pane-<id>` (on the probe route when `probe` is given) and returns its label. A spec then
+ * switches to that window.
  *
  * Both call the webdriver build's `e2e_*` commands (`src-tauri/src/windows/e2e.rs`) with
  * `invoke` here rather than through `src/tauri/commands.ts`, which ships, so their names stay
@@ -11,14 +13,41 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 
+import { applyActiveTeamSwitch } from "@/features/org/hooks/use-org-registry-sync";
+
 interface WindowsE2eSeed {
   /** The probe dashboard's absolute path, in the seeded team's content. */
   probeHtml: string;
+  orgSlug: string;
+  team: string;
 }
 
-/** What a spec asks the seed for beyond the probe org and team (`SeedOptions` in `e2e.rs`).
- *  None yet: a spec that needs more seeded adds an optional field on both sides. */
-type WindowsE2eSeedOptions = Record<string, never>;
+/** What a spec asks the seed for beyond the probe org and team. `SeedOptions` in `e2e.rs` holds
+ *  what the seed writes; a spec that needs more written adds an optional field on both sides.
+ *  The fields here are `main`'s own, never sent to the seed. */
+interface WindowsE2eSeedOptions {
+  /** Make the seeded team `main`'s active team, so its terminal section and tile host show (and
+   *  with them what runs only there, like the tiled terminal reconcile). The seed resolves once
+   *  the tile host mounts. Off by default: `main` then keeps the team it booted with. */
+  activeTeam?: boolean;
+}
+
+/** The tile host `main` mounts while a team's terminal section shows (`tile-host-mount.tsx`). */
+const TILE_HOST_SELECTOR = "[data-tile-host-mount]";
+// Under the WebDriver script timeout (30 s), so a spec reads this error, not that one.
+const TILE_HOST_WAIT_MS = 20_000;
+const TILE_HOST_POLL_MS = 100;
+
+/** Switches `main` to the seeded team, then waits for its tile host. */
+async function showSeededTeam({ orgSlug, team }: WindowsE2eSeed): Promise<void> {
+  await applyActiveTeamSwitch({ orgSlug, team });
+  const until = Date.now() + TILE_HOST_WAIT_MS;
+  while (!document.querySelector(TILE_HOST_SELECTOR)) {
+    if (Date.now() > until)
+      throw new Error(`main never mounted its tile host for ${orgSlug}:${team}`);
+    await new Promise((r) => setTimeout(r, TILE_HOST_POLL_MS));
+  }
+}
 
 interface WindowsE2eOpen {
   /** The window is labelled `pane-<id>`; letters, digits, `-` and `_` only. */
@@ -29,7 +58,11 @@ interface WindowsE2eOpen {
 
 export function registerWindowsE2eControl() {
   window.__CODESENSE_WINDOWS_E2E__ = {
-    seed: (options = {}) => invoke<WindowsE2eSeed>("e2e_seed", { options }),
+    seed: async ({ activeTeam = false, ...options } = {}) => {
+      const seeded = await invoke<WindowsE2eSeed>("e2e_seed", { options });
+      if (activeTeam) await showSeededTeam(seeded);
+      return seeded;
+    },
     open: ({ id, probe }) => invoke<string>("e2e_open_window", { id, probe: probe ?? null }),
   };
 }

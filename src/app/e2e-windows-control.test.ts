@@ -3,33 +3,79 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+const switchTeam = vi.hoisted(() => vi.fn());
+vi.mock("@/features/org/hooks/use-org-registry-sync", () => ({
+  applyActiveTeamSwitch: switchTeam,
+}));
 
 import { registerWindowsE2eControl } from "./e2e-windows-control";
 
 describe("the two-window e2e door", () => {
   beforeEach(() => {
     invoke.mockReset();
+    switchTeam.mockReset();
+    document.body.replaceChildren();
     delete window.__CODESENSE_WINDOWS_E2E__;
   });
   afterEach(() => {
     delete window.__CODESENSE_WINDOWS_E2E__;
+    vi.useRealTimers();
   });
 
   it("is absent until the webdriver block registers it", () => {
     expect(window.__CODESENSE_WINDOWS_E2E__).toBeUndefined();
   });
 
-  it("seeds through e2e_seed and returns its answer", async () => {
-    invoke.mockResolvedValue({ probeHtml: "/h/c/windows/content/probe.html" });
+  const SEEDED = {
+    probeHtml: "/h/c/windows/content/probe.html",
+    orgSlug: "windows-e2e",
+    team: "windows",
+  };
+
+  it("seeds through e2e_seed and returns its answer, switching no team", async () => {
+    invoke.mockResolvedValue(SEEDED);
     registerWindowsE2eControl();
-    await expect(window.__CODESENSE_WINDOWS_E2E__!.seed()).resolves.toEqual({
-      probeHtml: "/h/c/windows/content/probe.html",
-    });
+    await expect(window.__CODESENSE_WINDOWS_E2E__!.seed()).resolves.toEqual(SEEDED);
     await window.__CODESENSE_WINDOWS_E2E__!.seed({});
+    await window.__CODESENSE_WINDOWS_E2E__!.seed({ activeTeam: false });
     expect(invoke.mock.calls).toEqual([
       ["e2e_seed", { options: {} }],
       ["e2e_seed", { options: {} }],
+      ["e2e_seed", { options: {} }],
     ]);
+    expect(switchTeam).not.toHaveBeenCalled();
+  });
+
+  it("with activeTeam, switches main to the seeded team and resolves once its tile host mounts", async () => {
+    invoke.mockResolvedValue(SEEDED);
+    switchTeam.mockImplementation(async () => {
+      setTimeout(() => {
+        const host = document.createElement("div");
+        host.setAttribute("data-tile-host-mount", "");
+        document.body.append(host);
+      }, 250);
+    });
+    registerWindowsE2eControl();
+    await expect(window.__CODESENSE_WINDOWS_E2E__!.seed({ activeTeam: true })).resolves.toEqual(
+      SEEDED,
+    );
+    // `activeTeam` is main's, never the seed's: the seed refuses a field it doesn't know.
+    expect(invoke.mock.calls).toEqual([["e2e_seed", { options: {} }]]);
+    expect(switchTeam.mock.calls).toEqual([[{ orgSlug: "windows-e2e", team: "windows" }]]);
+    expect(document.querySelector("[data-tile-host-mount]")).not.toBeNull();
+  });
+
+  it("with activeTeam, fails the seed when main never mounts its tile host", async () => {
+    vi.useFakeTimers();
+    invoke.mockResolvedValue(SEEDED);
+    switchTeam.mockResolvedValue(undefined);
+    registerWindowsE2eControl();
+    const seeded = window.__CODESENSE_WINDOWS_E2E__!.seed({ activeTeam: true });
+    const failed = expect(seeded).rejects.toThrow(
+      "main never mounted its tile host for windows-e2e:windows",
+    );
+    await vi.advanceTimersByTimeAsync(20_200);
+    await failed;
   });
 
   it("opens through e2e_open_window, with or without a probe", async () => {

@@ -71,7 +71,8 @@ describe("a shell tile in a satellite", () => {
   let refs: ReturnType<typeof sessionRef>[] = [];
 
   before(async () => {
-    await seed();
+    // main returns tiled terminals no tile holds only while its tile host shows.
+    await seed({ activeTeam: true });
     await openShell(workspace, moved, process.env.HOME!);
     await openShell(workspace, control, process.env.HOME!);
     const { target } = await seen(workspace);
