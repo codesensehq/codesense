@@ -210,8 +210,7 @@ export function CommandPaletteMount() {
   const groups = useViewerStore((s) => (inTeam ? shownGroupsOf(s, activeTeamKey) : NO_GROUPS));
   const shownGroupId = useViewerStore((s) => (inTeam ? shownGroupIdIn(s, activeTeamKey) : null));
   const openWindowRows = useMemo(
-    () =>
-      canNewWorkspace && inTeam && isMainWindow() ? openRows(groups, shownGroupId) : [],
+    () => (canNewWorkspace && inTeam && isMainWindow() ? openRows(groups, shownGroupId) : []),
     [canNewWorkspace, inTeam, groups, shownGroupId],
   );
 
@@ -447,7 +446,8 @@ export function CommandPaletteMount() {
         const teamKey = getActiveTeamKey();
         if (teamKey === NO_TEAM_SENTINEL) return;
         const groups = shownGroupsOf(useViewerStore.getState(), teamKey);
-        const group = railKey === null ? undefined : groups.find((g) => customRailKey(g.id) === railKey);
+        const group =
+          railKey === null ? undefined : groups.find((g) => customRailKey(g.id) === railKey);
         const name = group?.name ?? homeTarget(teamKey).name;
         void openInNewWindow({ teamKey, railKey: group ? railKey : null, name });
       },

@@ -56,7 +56,9 @@ export function openRows(
     : { railKey: null, name: "Home" };
   return [
     first,
-    ...groups.filter((g) => g !== shown).map((g) => ({ railKey: customRailKey(g.id), name: g.name })),
+    ...groups
+      .filter((g) => g !== shown)
+      .map((g) => ({ railKey: customRailKey(g.id), name: g.name })),
   ];
 }
 

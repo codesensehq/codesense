@@ -33,9 +33,7 @@ async function showing(key: ItemKey): Promise<{ teamKey: string; railKey: string
 }
 
 /** `leave` runs on commit with the team and the group that left, when one did. */
-export function layoutHandOff(
-  leave?: (teamKey: string, groupId: string) => void,
-): LayoutHandOff {
+export function layoutHandOff(leave?: (teamKey: string, groupId: string) => void): LayoutHandOff {
   let shown: { teamKey: string; railKey: string | null } | null = null;
   return {
     async letGo(key) {

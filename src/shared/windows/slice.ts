@@ -29,8 +29,9 @@ export interface SliceView {
   pending?: boolean;
   /** The window's number: 1 for `main`. */
   number?: number;
-  /** A pending move's target only: the item it waits for and where it comes from. */
-  incoming?: { key: ItemKey; fromNumber: number };
+  /** A pending move's target only: the item it waits for and where it comes from; `name`
+   *  when the item is a workspace or group opening in this window. */
+  incoming?: { key: ItemKey; fromNumber: number; name?: string };
   /** The window renders a workspace or group (the tile shell) instead of one item. */
   shell?: boolean;
   /** The context repo (org slug) the window is on. */

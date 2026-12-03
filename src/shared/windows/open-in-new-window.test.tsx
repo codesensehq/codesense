@@ -34,6 +34,7 @@ import {
   openResultText,
   openRows,
 } from "./open-in-new-window";
+import { satelliteContent } from "./satellite-root";
 import type { WindowOpenResult } from "./window-slice";
 
 const GROUPS = [
@@ -157,7 +158,11 @@ describe("what an answer shows", () => {
   it.each(rows)("%s", async (_, result, text) => {
     expect(openResultText(result, "Morning triage")).toBe(text);
     vi.mocked(windowOpen).mockResolvedValue(result);
-    await openInNewWindow({ teamKey: TEAM, railKey: customRailKey("triage"), name: "Morning triage" });
+    await openInNewWindow({
+      teamKey: TEAM,
+      railKey: customRailKey("triage"),
+      name: "Morning triage",
+    });
     expect(windowOpen).toHaveBeenCalledTimes(1);
     if (text === null) expect(toast.error).not.toHaveBeenCalled();
     else expect(vi.mocked(toast.error).mock.calls).toEqual([[text]]);
@@ -175,4 +180,24 @@ describe("what an answer shows", () => {
     expect(windowOpen).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
   });
+});
+
+it("a pending window shows the group's name, not its file id", () => {
+  const key = { kind: "layout", team: "acme", id: "fg-1" };
+  const pending = (name?: string) =>
+    satelliteContent(
+      {
+        label: "pane-1",
+        layoutRef: null,
+        items: [],
+        pending: true,
+        incoming: { key, fromNumber: 1, name },
+      },
+      undefined,
+    );
+  expect(pending("Morning triage")).toEqual({
+    state: "pending",
+    caption: { name: "Morning triage", sourceWindowN: 1 },
+  });
+  expect(pending()).toMatchObject({ caption: { name: "fg-1" } });
 });
