@@ -104,6 +104,7 @@ pub mod perf_support;
 mod perf_support {
     pub(crate) mod scan_scale;
     pub(crate) mod shaped_tree;
+    pub(crate) mod team_tree;
     pub(crate) use shaped_tree::ShapedTree;
 }
 mod principal_lifecycle;
