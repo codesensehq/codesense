@@ -64,17 +64,19 @@ const KEY = "doc:acme:core/epic-a/login.md";
 
 let createNote: ReturnType<typeof vi.fn>;
 let setActiveNote: ReturnType<typeof vi.fn>;
+let openFile: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   resetTileFilePanelsForTests();
   tree.value = {};
   notes.list = [];
-  open.openFileInTiles.mockClear();
+  open.openFileInTiles.mockReset().mockReturnValue(true);
   relate.unrelateDoc.mockClear();
   reveal.revealSlot.mockClear();
   createNote = vi.fn(async () => "new-1");
   setActiveNote = vi.fn(async () => {});
-  useViewerStore.setState({ createNote, setActiveNote } as never);
+  openFile = vi.fn();
+  useViewerStore.setState({ createNote, setActiveNote, openFile } as never);
 });
 
 function RelatePanel() {
@@ -130,6 +132,15 @@ describe("a file tab's Related ▸", () => {
     await openRelated();
     fireEvent.click(screen.getByRole("menuitem", { name: "diagram.md" }));
     expect(open.openFileInTiles).toHaveBeenCalledWith("acme:core", DIAGRAM);
+    expect(openFile).not.toHaveBeenCalled();
+  });
+
+  it("opens a supporting doc the tiles don't take in the viewer, as today", async () => {
+    open.openFileInTiles.mockReturnValue(false);
+    await openRelated();
+    fireEvent.click(screen.getByRole("menuitem", { name: "diagram.md" }));
+    expect(open.openFileInTiles).toHaveBeenCalledWith("acme:core", DIAGRAM);
+    expect(openFile).toHaveBeenCalledWith("acme:core", "", DIAGRAM);
   });
 
   it("unlinks a supporting doc", async () => {

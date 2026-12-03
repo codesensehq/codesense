@@ -1732,9 +1732,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           metadataValid={metadataValidity?.metadataValid}
           metadataChipRef={metadataChipRef}
           regionId="metadata-band-region"
-          onOpenFile={(filePath) =>
-            useViewerStore.getState().openFile(teamKey, navRepoPath, filePath)
-          }
+          // A supporting doc opens to keep, in the tiles with tiles on, as a double-click does.
+          onOpenFile={handleFileDoubleClick}
         />
 
         {/* SLW-MD-1: the in-file metadata band mounts ABOVE the doc.
