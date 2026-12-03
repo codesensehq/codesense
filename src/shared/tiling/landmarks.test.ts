@@ -129,6 +129,46 @@ describe("the F6 landmarks", () => {
     expect(at()).toBe("nav");
   });
 
+  it("a stop of only some elements: the tiles' dividers, after the tiles", () => {
+    region("nav");
+    const tiles = region("tiles");
+    const host = tiles.appendChild(document.createElement("div"));
+    const divider = (n: number) => {
+      const el = host.appendChild(document.createElement("div"));
+      el.tabIndex = 0;
+      el.dataset.tileDivider = "";
+      el.textContent = `divider ${n}`;
+      return el;
+    };
+    const [first, second] = [divider(1), divider(2)];
+    unregisters.push(registerLandmark("dividers", host, { only: "[data-tile-divider]" }));
+    region("cli");
+    focusLandmark(1);
+    focusLandmark(1);
+    expect(at()).toBe("tiles");
+    // Focus beside the dividers is still the tiles': the next stop is the dividers.
+    focusLandmark(1);
+    expect(document.activeElement).toBe(first);
+    second.focus();
+    focusLandmark(1);
+    expect(at()).toBe("cli");
+    focusLandmark(-1);
+    expect(document.activeElement).toBe(second);
+    focusLandmark(-1);
+    expect(document.activeElement).toBe(tiles);
+  });
+
+  it("skips a stop of only some elements while none of them shows", () => {
+    region("nav");
+    const tiles = region("tiles");
+    const host = tiles.appendChild(document.createElement("div"));
+    unregisters.push(registerLandmark("dividers", host, { only: "[data-tile-divider]" }));
+    region("cli");
+    buttonOf(tiles).focus();
+    focusLandmark(1);
+    expect(at()).toBe("cli");
+  });
+
   it("does nothing with no stop registered", () => {
     expect(focusLandmark(1)).toBe(false);
   });

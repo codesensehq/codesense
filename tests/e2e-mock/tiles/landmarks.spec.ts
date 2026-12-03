@@ -12,7 +12,8 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * Inbox and Notes) a named complementary region, and the open-work strip a named navigation. F6
  * visits the regions that show, in order, the pinned edge after the tiles and the strip after
  * the pinned edge, wrapping at the end, and ⇧F6 goes back; a story workspace's header
- * is the stop after the nav and before the tiles. Another writer's change to the layout never
+ * is the stop after the nav and before the tiles, and the tiles' dividers the stop after them,
+ * where the arrows move a divider in 5% steps. Another writer's change to the layout never
  * moves focus. Two tiles pass axe.
  */
 
@@ -52,6 +53,7 @@ const focusedRegion = (page: Page) =>
     if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
     if (active.closest('nav[aria-label="Open work"]')) return "strip";
     if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
+    if (active.closest("[data-tile-divider]")) return "dividers";
     // The tile bodies are drawn in the main row's layer, counted with the tiles.
     if (active.closest('[role="main"], [data-tile-body-layer]')) return "main";
     if (active.closest('[role="group"][aria-label="CLI workspace"]')) return "cli";
@@ -111,26 +113,55 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     return seen;
   };
   // From outside every region, F6 starts at the first and wraps after the last; the active
-  // workspace's header comes before the tiles, the pinned edge after them and the strip after it.
-  expect(await walk("F6", 8)).toEqual([
+  // workspace's header comes before the tiles, their dividers after them, then the pinned edge
+  // and the strip.
+  expect(await walk("F6", 9)).toEqual([
     "banner",
     "navigation",
     "header",
     "main",
+    "dividers",
     "pinned",
     "strip",
     "cli",
     "banner",
   ]);
-  expect(await walk("Shift+F6", 7)).toEqual([
+  expect(await walk("Shift+F6", 8)).toEqual([
     "cli",
     "strip",
     "pinned",
+    "dividers",
     "main",
     "header",
     "navigation",
     "banner",
   ]);
+});
+
+test("F6 lands on the divider, whose arrows move it in 5% steps, and goes on from it @p1", async ({
+  page,
+}) => {
+  await openTwoTiles(page);
+  const sizes = () =>
+    page.evaluate(
+      (teamKey) =>
+        window
+          .__stores!.useViewerStore.getState()
+          .foregroundLayout[teamKey]?.root?.sizes?.map((size: number) => Math.round(size)) ?? null,
+      TEAM_KEY,
+    );
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // Banner, nav, the active workspace's header, the tiles, then their divider.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("F6");
+  expect(await focusedRegion(page)).toBe("dividers");
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(sizes).toEqual([55, 45]);
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(sizes).toEqual([45, 55]);
+  // F6 leaves the dividers for the next stop, as from any other.
+  await page.keyboard.press("F6");
+  expect(await focusedRegion(page)).toBe("pinned");
 });
 
 test("a story workspace's header is the F6 stop after the nav and before the tiles @p1", async ({

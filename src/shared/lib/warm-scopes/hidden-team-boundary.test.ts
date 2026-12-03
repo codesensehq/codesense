@@ -422,6 +422,11 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "portals the tile bodies into the main row's one body layer; the host mounts for the active team only.",
   },
+  "src/shared/tiling/mosaic-view.tsx": {
+    count: 1,
+    reason:
+      "keepLeavesMounted portals each leaf into its own detached element, which a cell of the same mosaic adopts; it never reaches the body, so a hidden team's leaves stay inside its hidden wrapper.",
+  },
   "src/features/shell/right-pane/use-reparenting-panel-bodies.tsx": {
     count: 1,
     reason:

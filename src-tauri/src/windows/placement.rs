@@ -473,6 +473,8 @@ pub enum SkipReason {
     Minimized,
     /// Its frame is the screen.
     FullScreen,
+    /// The registry does not track its label, so nothing was read and nothing is recorded.
+    Untracked,
 }
 
 /// Whose a window event is, from the state the hook read before taking the registry lock.
@@ -557,45 +559,78 @@ pub fn monitor_check_trigger(kind: WindowEventKind, class: Option<Classified>) -
     }
 }
 
+/// What the hook read of a window before taking the registry lock.
+struct Reading {
+    state: WindowState,
+    maximized: bool,
+    monitors: Vec<MonitorInfo>,
+    read: Option<Placement>,
+}
+
+/// One geometry event of `label`: a label the registry does not track is `Skip(Untracked)` before
+/// `reader` runs, so its getters and the monitor read are never made. Otherwise `reader` runs
+/// with the lock released, then the event is classified and recorded under it
+/// ([`persist::window_moved`]). Returns the class and whether the caller arms the debounce.
+fn classify_event(
+    registry: &WindowRegistry,
+    label: &str,
+    reader: impl FnOnce() -> Reading,
+) -> (Classified, bool) {
+    if !Locked::has_window(&WindowRegistry::locked(registry), label) {
+        return (Classified::Skip(SkipReason::Untracked), false);
+    }
+    let reading = reader();
+    let seen = persist::Seen {
+        state: reading.state,
+        maximized: reading.maximized,
+        monitors: &reading.monitors,
+        read: reading.read,
+    };
+    persist::window_moved(
+        &mut WindowRegistry::locked(registry),
+        label,
+        seen,
+        Instant::now(),
+    )
+}
+
 /// The window-event hook's part for `Moved`, `Resized` and `ScaleFactorChanged`, on the main
-/// thread, where the getters are direct calls: reads the window's state and the monitors before
-/// taking the registry lock, then classifies and records under it ([`persist::window_moved`]).
-/// Returns how the event was classified.
+/// thread, where the getters are direct calls: a window the registry does not track is skipped
+/// first. Otherwise it reads the window's state and the monitors before taking the registry
+/// lock, then classifies and records under it ([`classify_event`]). The reads stay at the event
+/// because the state and the settle window they are judged against are the event's own: a
+/// later [`persist::flush_geometry`] could not take them. Returns how the event was classified.
 pub fn window_geometry_event<R: Runtime>(
     window: &tauri::Window<R>,
     kind: WindowEventKind,
 ) -> Classified {
-    let state = WindowState {
-        visible: tauri::Window::is_visible(window).unwrap_or(false),
-        minimized: tauri::Window::is_minimized(window).unwrap_or(true),
-        fullscreen: tauri::Window::is_fullscreen(window).unwrap_or(false),
-    };
-    let maximized = tauri::Window::is_maximized(window).unwrap_or(false);
     let app = tauri::Manager::app_handle(window).clone();
-    let monitors = read_monitors(&app);
-    let read = match (
-        tauri::Window::outer_position(window),
-        tauri::Window::inner_size(window),
-        tauri::Window::scale_factor(window),
-    ) {
-        (Ok(outer), Ok(inner), Ok(scale)) => {
-            to_placement(outer, inner, scale, CoordSpace::native(), &monitors)
-        }
-        _ => None,
-    };
     let registry = tauri::Manager::state::<WindowRegistry>(&app);
-    let seen = persist::Seen {
-        state,
-        maximized,
-        monitors: &monitors,
-        read,
-    };
-    let (class, arm) = persist::window_moved(
-        &mut WindowRegistry::locked(&registry),
-        tauri::Window::label(window),
-        seen,
-        Instant::now(),
-    );
+    let (class, arm) = classify_event(&registry, tauri::Window::label(window), || {
+        let state = WindowState {
+            visible: tauri::Window::is_visible(window).unwrap_or(false),
+            minimized: tauri::Window::is_minimized(window).unwrap_or(true),
+            fullscreen: tauri::Window::is_fullscreen(window).unwrap_or(false),
+        };
+        let maximized = tauri::Window::is_maximized(window).unwrap_or(false);
+        let monitors = read_monitors(&app);
+        let read = match (
+            tauri::Window::outer_position(window),
+            tauri::Window::inner_size(window),
+            tauri::Window::scale_factor(window),
+        ) {
+            (Ok(outer), Ok(inner), Ok(scale)) => {
+                to_placement(outer, inner, scale, CoordSpace::native(), &monitors)
+            }
+            _ => None,
+        };
+        Reading {
+            state,
+            maximized,
+            monitors,
+            read,
+        }
+    });
     if arm {
         MonitorHost::arm_geometry_flush(&app);
     }
@@ -2661,6 +2696,57 @@ mod notice {
                 serde_json::json!({ "reason": "displayGone" })
             )]
         );
+    }
+}
+
+#[cfg(test)]
+mod untracked {
+    use super::fake_host::*;
+    use super::fixtures::*;
+    use super::*;
+    use std::cell::Cell;
+
+    fn reading() -> Reading {
+        Reading {
+            state: WindowState {
+                visible: true,
+                minimized: false,
+                fullscreen: false,
+            },
+            maximized: false,
+            monitors: vec![a()],
+            read: None,
+        }
+    }
+
+    #[test]
+    fn an_untracked_label_reads_nothing_and_a_tracked_one_reads_once() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        reg.add_satellite(&host, "sat-1").unwrap();
+        let reads = Cell::new(0);
+        let read = || {
+            reads.set(reads.get() + 1);
+            reading()
+        };
+        let (class, arm) = classify_event(&reg, "stray", read);
+        assert_eq!(class, Classified::Skip(SkipReason::Untracked));
+        assert!(!arm);
+        assert_eq!(reads.get(), 0, "an untracked label was read");
+        let (class, _) = classify_event(&reg, "sat-1", read);
+        assert_eq!(class, Classified::Person { maximized: false });
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
+    fn an_untracked_event_does_not_run_the_monitor_step() {
+        let class = Some(Classified::Skip(SkipReason::Untracked));
+        assert!(!monitor_check_trigger(WindowEventKind::Moved, class));
+        assert!(!monitor_check_trigger(WindowEventKind::Resized, class));
+        assert!(!monitor_check_trigger(
+            WindowEventKind::ScaleFactorChanged,
+            class
+        ));
     }
 }
 

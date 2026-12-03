@@ -24,6 +24,7 @@ import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileExpand } from "@/shared/stores/tile-expand";
+import { tileViewZoomOf, type TileViewMode } from "@/shared/tiling/tile-view-zoom";
 import {
   activeRailKey,
   focusSatelliteHolding,
@@ -273,17 +274,19 @@ export function recordTileLayoutChange(teamKey: string, before: TileLayout): boo
   });
 }
 
-/** A divider released over `teamKey`'s tiles: the split at `path` ([] = root) takes `sizes`, saved
- *  once and, unless `record` is false, recorded once as one layout undo step. False with nothing
- *  recorded (not asked to, the flag off, no tile on screen, or the same sizes). */
+/** A divider released over `teamKey`'s tiles, or stepped by its arrow keys (`keyed`): the split at
+ *  `path` ([] = root) takes `sizes`, saved once and, unless `record` is false, recorded once as
+ *  one layout undo step. False with nothing recorded (not asked to, the flag off, no tile on
+ *  screen, or the same sizes). */
 export function resizeTileSplit(
   teamKey: string,
   path: number[],
   sizes: number[],
-  { record = true }: { record?: boolean } = {},
+  { record = true, keyed = false }: { record?: boolean; keyed?: boolean } = {},
 ): boolean {
   const before = tileLayoutOf(teamKey);
-  useViewerStore.getState().setForegroundNodeSizes(teamKey, path, sizes);
+  const cause: LayoutCause = { gesture: keyed ? "sizes.divider" : "tile.resize" };
+  useViewerStore.getState().setForegroundNodeSizes(teamKey, path, sizes, cause);
   return record && recordTileLayoutChange(teamKey, before);
 }
 
@@ -306,19 +309,26 @@ export function undoTileLayout(teamKey: string): boolean {
   return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
 }
 
-/** ⇧⌘M with tiles on: expands `cell` (default: the focused one) of `teamKey`, a tile or a
- *  workspace, to fill the area, or restores when it is already expanded. Nothing is saved. False
- *  with the flag off or nothing to act on, so today's zoom runs; with only one leaf there is
- *  nothing to hide, so it does not claim the key either. */
-export function toggleTileExpand(teamKey = getActiveTeamKey(), cell?: string): boolean {
+/**
+ * ⇧⌘M with tiles on: expands `cell` (default: the focused one) of `teamKey`, a tile or a
+ * workspace, to fill the area, or restores when it is already expanded. ⌃⇧⌘←/→ (`width`) make it
+ * span its row and ⌃⇧⌘↑/↓ (`height`) its column the same way (`tile-view-zoom.ts`). Nothing is
+ * saved. False with the flag off or nothing to act on, so today's zoom runs; with nothing to hide
+ * (one leaf for Expand) it does not claim ⇧⌘M either, and full width or height does nothing.
+ */
+export function toggleTileExpand(
+  teamKey = getActiveTeamKey(),
+  cell?: string,
+  mode: TileViewMode = "fill",
+): boolean {
   const scope = scopeOf(teamKey, { anyTree: true });
   const target = cell ?? scope?.focused;
   if (!scope || !target || !leafWorkspaceIds(scope.layout.tree).includes(target)) return false;
   const expand = useTileExpand.getState();
-  if (leafWorkspaceIds(scope.layout.tree).length < 2 && !(scope.teamKey in expand.byTeam)) {
-    return false;
-  }
-  expand.toggle(scope.teamKey, target);
+  const now = expand.byTeam[scope.teamKey];
+  const on = now?.cell === target && now.mode === mode;
+  if (!on && !tileViewZoomOf(scope.layout.tree, target, mode)) return mode !== "fill";
+  expand.toggle(scope.teamKey, target, mode);
   // Focus stays in the leaf, and comes back to it on restore.
   focusCell(scope, target);
   return true;
@@ -811,6 +821,46 @@ export function closeTabInTiles(teamKey: string, cell: string, key: string): boo
   return true;
 }
 
+/** ⌥⇧⌘W: closes the focused tile, as Close tile does. False with no tile of its own focused. */
+export function closeFocusedTile(): boolean {
+  const scope = scopeOf();
+  const cell = focusedTile(scope);
+  if (!scope || !cell) return false;
+  void closeTileIn(scope.teamKey, cell);
+  return true;
+}
+
+/**
+ * Close tile: every tab of `teamKey`'s tile `cell` closes as ⌘W closes one, after one ask for
+ * them all (a cancel keeps the whole tile), and the tile beside takes its space and the focus.
+ * One undo step, unless a shell ended with it (an ended shell has no terminal to bring back).
+ * Resolves false when the tiles don't hold `cell`, it is a workspace, or the close was declined.
+ */
+export async function closeTileIn(teamKey: string, cell: string): Promise<boolean> {
+  const scope = scopeOf(teamKey);
+  if (!scope || scope.workspaces.has(cell)) return false;
+  if (!leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
+  const keys = tabsOf(scope.layout.cells, cell).keys;
+  const asked = await beforeClose(keys, { ask: confirmEnd });
+  if (!asked.closed) return false;
+  const before = tileLayoutOf(teamKey);
+  const cause: LayoutCause = { gesture: "sizes.closeTile" };
+  let closed = false;
+  for (const [i, key] of keys.entries()) {
+    // A tile is named for a tab of its own: with that tab gone it goes by another.
+    const now = scopeOf(teamKey);
+    const at = now && cellHoldingKey(now.layout, key);
+    if (!now || !at) continue;
+    const refocus = i === keys.length - 1;
+    const one = await closeTabOf(now, at, key, { cause, confirm: true, record: false, refocus });
+    closed ||= one;
+  }
+  if (closed && !keys.some((key) => tileKindOf(key) === "shell")) {
+    recordTileLayoutChange(teamKey, before);
+  }
+  return closed;
+}
+
 /** Whether `key` is open in a tile of `teamKey`'s tiles. */
 export function isKeyInTiles(teamKey: string, key: string): boolean {
   const scope = scopeOf(teamKey, { anyTree: true });
@@ -838,7 +888,9 @@ async function closeTabOf(
   {
     cause = { gesture: "tile.closeKey" },
     refocus = true,
-  }: { cause?: LayoutCause; refocus?: boolean } = {},
+    confirm = false,
+    record: recordAny = true,
+  }: { cause?: LayoutCause; refocus?: boolean; confirm?: boolean; record?: boolean } = {},
 ): Promise<boolean> {
   if (!closeKey(scope.layout, cell, key)) return false;
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
@@ -859,15 +911,16 @@ async function closeTabOf(
   };
   if (isTerminalTileKey(key)) {
     // An ended shell has no terminal to bring back, so only an agent's close is undoable.
-    const record = tileKindOf(key) === "agent";
+    const record = recordAny && tileKindOf(key) === "agent";
     const result = await closeTileTab(scope.teamKey, cell, key, {
       ask: confirmEnd,
+      confirm,
       leave: () => leave(record),
     });
     if (!result.closed) return false;
   } else {
-    const asked = await beforeClose([key], { ask: confirmEnd });
-    if (!asked.closed || !leave(true)) return false;
+    const asked = await beforeClose([key], { ask: confirmEnd, confirm });
+    if (!asked.closed || !leave(recordAny)) return false;
   }
   if (!left) return false;
   if (!refocus) return true;
