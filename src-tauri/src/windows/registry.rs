@@ -36,7 +36,7 @@ use tauri::{Emitter, Manager, Runtime};
 
 use super::claims::{ClaimBook, Seen};
 use super::focus_cmd;
-use super::item_key::ItemKey;
+use super::item_key::{ItemKey, LAYOUT_ITEM_KIND};
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
 use super::persist::{self, PendingGeometry, PersistSink, Placements};
@@ -554,8 +554,8 @@ impl State {
     }
 
     /// The one way an entry is made: pending, with `seed`'s items, Layout and placement when
-    /// a restore gives one (a key another window holds already stays there). With items, `main`'s
-    /// owner map is pushed too.
+    /// a restore gives one (an item or a Layout another window holds already stays there). With
+    /// items, `main`'s owner map is pushed too.
     fn add_satellite(
         &mut self,
         host: &impl WindowHost,
@@ -580,7 +580,12 @@ impl State {
                     BTreeSet::insert(&mut entry.items, key);
                 }
             }
-            entry.layout_ref = seed.layout_ref;
+            // A Layout shows in one window: a key another window already holds stays there.
+            entry.layout_ref = Option::filter(seed.layout_ref, |wanted| {
+                !Iterator::any(&mut self.entries.values(), |e| {
+                    e.layout_ref.as_deref() == Some(wanted.as_str())
+                })
+            });
             entry.placement = seed.placement;
         }
         let holds = !BTreeSet::is_empty(&entry.items);
@@ -871,8 +876,10 @@ impl Locked<'_> {
     /// The commit of an open in a new window, in one transaction: `caller` lets `layout` go if
     /// it shows it, and `target` shows `layout` on `repo` as a shell window. Its state stays
     /// empty, so the satellite's defaults apply. No instant shows `layout` in two windows or in
-    /// none. Each satellite's change is written to `windows.json` at once; a failed write keeps
-    /// it in memory for the next writer.
+    /// none: a third window that shows it keeps it, and the commit is refused
+    /// [`reason::SHOWN`](super::moves::reason::SHOWN) with no window changed (`gone` when
+    /// `target` is). Each satellite's change is written to `windows.json` at once; a failed
+    /// write keeps it in memory for the next writer.
     pub fn commit_layout(
         &mut self,
         host: &impl WindowHost,
@@ -880,9 +887,16 @@ impl Locked<'_> {
         target: &str,
         repo: &str,
         layout: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), &'static str> {
         let state = &mut self.state;
-        state.entry(target)?;
+        if Result::is_err(&state.entry(target)) {
+            return Err(super::moves::reason::GONE);
+        }
+        if Iterator::any(&mut state.entries.values(), |e| {
+            e.label != caller && e.label != target && e.layout_ref.as_deref() == Some(layout)
+        }) {
+            return Err(super::moves::reason::SHOWN);
+        }
         let mut repos = vec![Some(repo.to_owned())];
         let left = match state.entries.get_mut(caller) {
             Some(e) if e.layout_ref.as_deref() == Some(layout) => {
@@ -1539,10 +1553,11 @@ impl WindowRegistry {
     /// `<repo>:<id>`, so comparing ids compares (repo, id) pairs. Refused, changing nothing,
     /// when the window has no repo (`noRepo`), is in a move (`moving`) or a close round
     /// (`closing`), or membership is frozen (`frozen`); when a pending window holds the Layout
-    /// (`pending`, nothing focused); and when another window shows it (`focused`: that window
-    /// is focused unless the ask is `auto`). A satellite's first non-null Layout makes it a
-    /// shell window for good. A satellite's change is written to `windows.json` at once; a
-    /// failed write keeps the change in memory for the next writer.
+    /// or an open of it in a new window is in flight (`pending`, nothing focused); and when
+    /// another window shows it (`focused`: that window is focused unless the ask is `auto`). A
+    /// satellite's first non-null Layout makes it a shell window for good. A satellite's change
+    /// is written to `windows.json` at once; a failed write keeps the change in memory for the
+    /// next writer.
     pub fn set_layout_with(
         &self,
         host: &impl WindowHost,
@@ -1576,6 +1591,18 @@ impl WindowRegistry {
             return refused(LayoutRefusal::Moving);
         }
         if let Some(wanted) = layout_ref.as_deref() {
+            // An open of `wanted` in flight holds it for its new window until it commits.
+            let opening = Iterator::find(&mut MoveBook::keys(&state.moves), |k| {
+                k.kind == LAYOUT_ITEM_KIND && super::open::layout_ref(&k.team, &k.id) == wanted
+            });
+            if let Some(m) = Option::and_then(opening, |k| MoveBook::find_key(&state.moves, k)) {
+                if m.target != label {
+                    return Ok(SetLayoutOutcome {
+                        pending: Some(String::clone(&m.target)),
+                        ..SetLayoutOutcome::default()
+                    });
+                }
+            }
             let holder = Iterator::find(&mut state.entries.values(), |e| {
                 e.label != label && e.layout_ref.as_deref() == Some(wanted)
             })
@@ -2672,6 +2699,50 @@ mod accessors {
         let locked = reg.locked();
         assert_eq!(locked.layout_holder("grp_a").as_deref(), Some("sat-3"));
         assert_eq!(locked.layout_holder("grp_b"), None);
+    }
+
+    fn shell_seed(layout: &str) -> Seed {
+        Seed {
+            items: vec![],
+            layout_ref: Some(layout.into()),
+            shell: true,
+            repo: None,
+            placement: None,
+        }
+    }
+
+    #[test]
+    fn two_restored_windows_saved_with_one_layout_restore_it_in_the_first_only() {
+        let host = Recorder::default();
+        let reg = WindowRegistry::new();
+        let mut locked = reg.locked();
+        locked
+            .add_seeded_satellite(&host, "sat-1", shell_seed("grp_a"))
+            .unwrap();
+        locked
+            .add_seeded_satellite(&host, "sat-2", shell_seed("grp_a"))
+            .unwrap();
+        assert_eq!(locked.layout_ref_of("sat-1").as_deref(), Some("grp_a"));
+        assert_eq!(locked.layout_ref_of("sat-2"), None);
+        assert_eq!(locked.layout_holder("grp_a").as_deref(), Some("sat-1"));
+    }
+
+    #[test]
+    fn a_layout_commit_is_refused_shown_while_a_third_window_shows_it_and_changes_nothing() {
+        let host = Recorder::default();
+        let reg = reg(&host);
+        reg.set_layout(&host, MAIN_LABEL, "sat-3", Some("grp_a".into()))
+            .unwrap();
+        host.clear();
+        let err = reg
+            .locked()
+            .commit_layout(&host, MAIN_LABEL, "sat-1", "acme", "grp_a")
+            .unwrap_err();
+        assert_eq!(err, moves::reason::SHOWN);
+        let locked = reg.locked();
+        assert_eq!(locked.layout_ref_of("sat-1"), None);
+        assert_eq!(locked.layout_ref_of("sat-3").as_deref(), Some("grp_a"));
+        assert!(host.sent_to().is_empty(), "no window was told of a change");
     }
 }
 

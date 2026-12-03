@@ -7,7 +7,7 @@ use super::*;
 use crate::windows::item_key::TILE_ITEM_KIND;
 use crate::windows::moves::bench::{ack, satellite, slice, Fx, Rec};
 use crate::windows::moves::{hand_off_ack, on_timer, window_gone, window_ready, AckOutcome};
-use crate::windows::registry::{Frozen, WindowSlice};
+use crate::windows::registry::{Frozen, Seed, WindowSlice};
 use crate::windows::terminal_refusal::{self, TerminalFacts};
 use crate::windows::MAIN_LABEL;
 
@@ -239,6 +239,61 @@ async fn a_second_call_while_pending_answers_pending_with_no_check() {
     .await;
     assert_eq!(out, OpenResult::Pending(begun.label.clone()));
     assert!(created(&rec).is_empty());
+}
+
+#[tokio::test]
+async fn another_window_asking_for_the_file_mid_open_is_told_pending_and_the_open_wins() {
+    let reg = WindowRegistry::new();
+    let rec = Rec::new(&reg);
+    satellite(&rec, "sat-2", &[]);
+    let begun = begin(&rec, &reg, &ask(MAIN_LABEL, REPO, GROUP)).unwrap();
+    let label = begun.label.clone();
+    let layout = layout_ref(REPO, GROUP);
+    let out = reg
+        .set_layout(&rec, "sat-2", "sat-2", Some(layout.clone()))
+        .unwrap();
+    assert_eq!(out.pending.as_deref(), Some(label.as_str()));
+    assert_eq!(slice(&reg, "sat-2").layout_ref, None);
+    window_ready(&rec, &reg, &label).unwrap();
+    let id = handed_off(&rec, MAIN_LABEL);
+    hand_off_ack(&rec, &reg, MAIN_LABEL, &ack(&id, true, None));
+    assert_eq!(finish(begun).await, OpenResult::Opened(label.clone()));
+    assert_eq!(slice(&reg, &label).layout_ref.as_deref(), Some(&*layout));
+    assert_eq!(slice(&reg, "sat-2").layout_ref, None);
+    let counts = holders_over_time(&rec, &layout);
+    assert!(counts.iter().all(|n| *n <= 1), "{counts:?}");
+}
+
+#[tokio::test]
+async fn a_commit_that_finds_the_file_in_a_third_window_aborts_shown_and_changes_no_window() {
+    let reg = WindowRegistry::new();
+    let rec = Rec::new(&reg);
+    let begun = begin(&rec, &reg, &ask(MAIN_LABEL, REPO, GROUP)).unwrap();
+    let label = begun.label.clone();
+    let layout = layout_ref(REPO, GROUP);
+    // A third window comes to hold the file by a path that skips the request-time check.
+    let seed = Seed {
+        items: vec![],
+        layout_ref: Some(layout.clone()),
+        shell: true,
+        repo: Some(REPO.to_owned()),
+        placement: None,
+    };
+    reg.locked()
+        .add_seeded_satellite(&rec, "sat-3", seed)
+        .unwrap();
+    window_ready(&rec, &reg, &label).unwrap();
+    let id = handed_off(&rec, MAIN_LABEL);
+    hand_off_ack(&rec, &reg, MAIN_LABEL, &ack(&id, true, None));
+    assert_eq!(
+        finish(begun).await,
+        OpenResult::Aborted {
+            reason: reason::SHOWN.to_owned()
+        }
+    );
+    assert_eq!(slice(&reg, "sat-3").layout_ref.as_deref(), Some(&*layout));
+    assert!(destroyed(&rec).iter().any(|(l, _)| *l == label));
+    assert_eq!(reg.locked().layout_holder(&layout).as_deref(), Some("sat-3"));
 }
 
 #[tokio::test]
