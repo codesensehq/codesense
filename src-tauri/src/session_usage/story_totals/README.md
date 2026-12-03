@@ -252,3 +252,5 @@ The backfill is the `TOTALS_STEPS` version 9 mark: every computed story walks on
 before them), writes its rows and queues its commits, and the sweep counts
 them at the pace above. Everything is persisted (the marks, the queue, each counted row), so a restart resumes and
 no sha is counted twice. Until a story's last commit is counted its earlier values show with `refreshing: true`.
+The version 10 step re-walks every story's git half once, so a merged branch's commits after its last merge
+leave the landed lines of stories stored before it.

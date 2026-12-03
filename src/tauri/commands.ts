@@ -11085,6 +11085,44 @@ export interface WindowRow {
 /** Every ready window (Go to Window, Next Window), from any window. */
 export const windowList = () => invoke<WindowRow[]>("window_list");
 
+/** A window a tile of one context repo can move to: a `WindowRow` plus the repo and the Layout
+ *  (`<repo>:<file id>`) it shows. */
+export interface MoveTarget extends WindowRow {
+  repo: string;
+  shows: string;
+}
+
+/** The windows a tile of `repo` can move to, from any window: ready windows on `repo` that show a
+ *  workspace or group, minimized ones included, without the caller. */
+export const windowMoveTargets = (repo: string) =>
+  invoke<MoveTarget[]>("window_move_targets", { repo });
+
+/** What `window_move_tile` did: the new revisions of the written files (`toRev` is missing when
+ *  the target already held the tile, `alreadyThere`), a stale base (`conflict`: `file` is the stale
+ *  file, `collided` the tile keys an agent's write took; a collided move is never replayed), or
+ *  why the tile may not move (`refused`: a body check's reason, `otherRepo` or `noWindow`). */
+export type WindowMoveTileReply =
+  | { fromRev: number; toRev?: number; alreadyThere: boolean }
+  | {
+      conflict: { file: "from" | "to"; currentRevision: number; collided?: string[] };
+    }
+  | { refused: { reason: string; text?: string } };
+
+/** Moves the tile `leafId` out of group file `fromFile` and into `toFile`, both of the context
+ *  repo `org`, as this window's person. `toRev` is the target's base (its head when missing: the
+ *  menu); `zone` is a drop's `{targetWorkspaceId, axis, side}`; `tab` is the tile's tab item. */
+export const windowMoveTile = (args: {
+  org: string;
+  toOrg?: string;
+  fromFile: GroupFileRef;
+  fromRev: number;
+  toFile: GroupFileRef;
+  toRev?: number;
+  leafId: string;
+  zone?: { targetWorkspaceId: string; axis: "row" | "column"; side: "before" | "after" };
+  tab?: import("@/shared/windows/item-key").ItemKey | null;
+}) => invoke<WindowMoveTileReply>("window_move_tile", args);
+
 /** Brings a window forward: unminimized, shown and focused; `main` through Show Main Window. */
 export const windowFocus = (label: string) => invoke<void>("window_focus", { label });
 

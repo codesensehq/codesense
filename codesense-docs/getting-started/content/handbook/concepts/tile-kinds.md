@@ -46,6 +46,8 @@ A terminal that moves into a tile is the same terminal: the same session, the sa
 
 A terminal that no tile shows any more goes back to its workspace's Hidden tabs, where you can see it and end it. That happens after a crash, or when a layout change drops its tile. If its workspace is minimized, the workspace reopens first. With the tiles preview off, a terminal from a tile shows in its workspace's Hidden tabs.
 
+A terminal tile can move to another window too, and it is still the same terminal there. The main window counts it as shown, so it never comes back to a Hidden tab while that window has it. Closing a shell's tile in that window ends the shell. Closing an agent's tile, or closing that window, sends the terminal back to its workspace's Hidden tabs, once. A terminal moves into a tile only in the main window, since the other windows have no workspace tabs to move it from.
+
 To move a terminal into a tile, drag it by its caption in its workspace's tile: see [Dragging tabs and tiles](tile-drag.md).
 
 ## An agent in a tile
