@@ -358,7 +358,7 @@ impl InboxHost for FakeHost {
     }
 
     fn media_file(&self, attachment: &crate::media::Attachment) -> Option<std::path::PathBuf> {
-        crate::media::cached_file(&self.media_state()?, attachment)
+        crate::media::cached_file(&*self.media_state()?, attachment)
     }
 
     fn present_media(&self, team: &LaunchTeam, attachments: &mut [crate::media::Attachment]) {

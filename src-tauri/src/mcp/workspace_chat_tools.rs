@@ -402,6 +402,8 @@ pub async fn workspace_chat_read(
             None,
         ));
     }
+    let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
+    let local = host.own_media_sender(&handle).await;
     let app_clone = app.clone();
     let bound_clone = bound_ws.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {
@@ -424,8 +426,6 @@ pub async fn workspace_chat_read(
     })?;
 
     let _ = app.emit("codesense:workspace-chat-updated", ());
-    let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
-    let local = host.own_media_sender(&handle).await;
     let messages = read_view(&*host, &out.page.workspace_id, out.page.messages, local).await;
     Ok(WorkspaceChatReadResult {
         workspace_id: out.page.workspace_id,

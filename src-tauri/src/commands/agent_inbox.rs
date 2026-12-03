@@ -3528,7 +3528,7 @@ impl InboxHost for AppInboxHost {
         }
     }
     fn media_file(&self, attachment: &crate::media::Attachment) -> Option<std::path::PathBuf> {
-        crate::media::cached_file(&crate::media::app_state(&self.app)?, attachment)
+        crate::media::cached_file(&*crate::media::app_state(&self.app)?, attachment)
     }
     async fn own_media_sender(&self, sender: &str) -> bool {
         let tabs = crate::mcp::terminal_tabs::LiveTabs::read(&self.app).await;
