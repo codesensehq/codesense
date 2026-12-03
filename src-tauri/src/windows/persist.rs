@@ -1406,7 +1406,8 @@ pub fn restore_timed_out(host: &impl LifecycleHost, registry: &WindowRegistry, l
 /// (journaled), then its entry goes, then its window is destroyed outside the lock, then the
 /// lifecycle hears a satellite left. It leaves the restoring set. A window whose entry is
 /// already gone is still destroyed. Before `main` has shown itself once the app never
-/// backgrounds: at launch `main` is hidden until its state is applied.
+/// backgrounds: at launch `main` is hidden until its state is applied and it shows itself, so
+/// a restore that times out in between must not take a hidden `main` for one the person hid.
 fn fail_restore(host: &impl LifecycleHost, registry: &WindowRegistry, label: &str) {
     let mut locked = WindowRegistry::locked(registry);
     Locked::restored(&mut locked, label);
@@ -1481,7 +1482,6 @@ pub struct MainStateApplied {
 pub fn main_state_applied(host: &impl MoveHost, registry: &WindowRegistry) -> MainStateApplied {
     let mut locked = WindowRegistry::locked(registry);
     Locked::unfreeze_switch(&mut locked);
-    Locked::mark_main_shown(&mut locked);
     let notices = Locked::take_notices(&mut locked);
     let sink = Locked::sink(&locked);
     let sink = &*sink;
@@ -5374,9 +5374,27 @@ mod restore {
         let host = Probe::new(&reg);
         boot_and_build(&host, &reg);
         main_state_applied(&host, &reg);
+        reg.set_shown(&host, MAIN_LABEL, true).unwrap();
         restore_timed_out(&host, &reg, P1);
         assert_eq!(host.destroyed(), vec![P1.to_owned()]);
         assert_eq!(*host.app_visible.borrow(), vec![false], "on_satellite_removed ran");
+    }
+
+    #[test]
+    fn a_restore_timing_out_before_main_has_shown_does_not_background_the_app() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        main_state_applied(&host, &reg);
+        restore_timed_out(&host, &reg, P1);
+        assert_eq!(host.destroyed(), vec![P1.to_owned()]);
+        assert!(
+            host.app_visible.borrow().is_empty(),
+            "main is hidden because it has not shown yet, not because the person hid it"
+        );
+        assert!(!Locked::main_shown(&reg.locked()));
     }
 
     #[test]
