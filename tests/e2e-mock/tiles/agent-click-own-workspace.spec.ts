@@ -127,7 +127,7 @@ test("with A showing, clicking an agent of a saved and closed B opens B with its
     .toBe(true);
 });
 
-test("clicking an agent started outside any workspace adopts it into a new Untitled workspace, and a second click keeps it there", async ({
+test("clicking an agent started outside any workspace adopts it into a new Untitled workspace, and a second click keeps it there @p1", async ({
   page,
 }) => {
   // A running agent whose session names no workspace of its own.
