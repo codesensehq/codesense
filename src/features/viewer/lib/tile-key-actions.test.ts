@@ -989,7 +989,8 @@ describe("a file opened with the tiles on", () => {
       expect(openFileInTiles(TEAM, `${content}/${path}`)).toBe(true);
       expect(tabsOf(cells(), PLAN).active).toBe(`doc:acme:default/${path}`);
     }
-    expect(fileTileKeyOf(TEAM, `${content}/art/logo.bmp`)).toBeNull();
+    // Any other type has a key too: `OtherDocBody` renders it.
+    expect(fileTileKeyOf(TEAM, `${content}/art/logo.bmp`)).toBe("doc:acme:default/art/logo.bmp");
   });
 
   it("opens a canvas an agent applied as a preview tab, leaving focus where it is", () => {
@@ -1014,9 +1015,17 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
   });
 
-  it("leaves any other file to today's open", () => {
+  it("opens a file of any type in the team's content as a tab", () => {
     seed(TREE, PLAN);
-    expect(openFileInTiles(TEAM, `${content}/data.json`)).toBe(false);
+    expect(openFileInTiles(TEAM, `${content}/data.json`)).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/data.json");
+    expect(openFileInTiles(TEAM, `${content}/src/main.ts`)).toBe(true);
+    expect(openFileInTiles(TEAM, `${content}/specs/brief.pdf`)).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain("doc:acme:default/specs/brief.pdf");
+  });
+
+  it("leaves a file outside the team's content to today's open", () => {
+    seed(TREE, PLAN);
     expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
     expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);

@@ -63,7 +63,6 @@ import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
-import { isExcalidrawFile, isImageFile } from "./tile-doc-file";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { setTileFileChange } from "./tile-file-change";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
@@ -464,13 +463,8 @@ function previewPlacement(
   };
 }
 
-/** A tile shows an HTML, Markdown, image or Excalidraw file of its team's content; any other file
- *  opens as today. */
-const isTileFile = (path: string) =>
-  /\.(html?|md|markdown)$/i.test(path) || isImageFile(path) || isExcalidrawFile(path);
-
 /** Opens the changed file at `filePath` in `teamKey`'s tiles, as a tab showing its Changes read
- *  from the repo at `navRepoPath`: a file of any type in the team's content. The nav's Changes
+ *  from the repo at `navRepoPath`: a file in the team's content. The nav's Changes
  *  filter opens it. A file already open there turns to its Changes. False with the flag off and
  *  for a file outside the team's content, so today's open runs. */
 export function openChangeInTiles(
@@ -480,7 +474,7 @@ export function openChangeInTiles(
   options?: { preview?: boolean },
 ): boolean {
   if (!tileKeysOn()) return false;
-  const key = fileTileKeyOf(teamKey, filePath, true);
+  const key = fileTileKeyOf(teamKey, filePath);
   if (key === null) return false;
   if (placeKeyInTiles(teamKey, key, options) === "off") return false;
   setTileFileChange(key, navRepoPath);
@@ -488,13 +482,14 @@ export function openChangeInTiles(
 }
 
 /**
- * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML,
- * Markdown, image or Excalidraw file in that team's content, showing the team's file. A private file that
+ * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is a file of any
+ * type in that team's content, showing the team's file (`OtherDocBody` renders the types without
+ * a tile body of their own). A private file that
  * replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
  * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. False with the flag
- * off and for any other file, a private one included, so today's open runs. The override is
+ * off and for a file outside the team's content, a private one included, so today's open runs. The override is
  * noted only once the file is in the tiles: when every tile is full nothing is.
  */
 export function openFileInTiles(
@@ -532,12 +527,11 @@ function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: st
   return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
-/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content (any file
- *  with `anyType`, for a changed file's Changes); null for any other file. */
-export function fileTileKeyOf(teamKey: string, filePath: string, anyType = false): string | null {
+/** The tile key of a file of any type in `teamKey`'s content; null for a file outside it. */
+export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
-  if (!team || !orgRoot || !(anyType || isTileFile(filePath))) return null;
+  if (!team || !orgRoot) return null;
   const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
   if (!filePath.startsWith(root)) return null;
   const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });
