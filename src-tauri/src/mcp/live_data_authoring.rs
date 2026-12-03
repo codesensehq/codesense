@@ -2185,8 +2185,6 @@ mod tests {
             .contains("setup {} (no args"));
     }
 
-    /// The kit is documented well enough to match a built-in pane from the contract
-    /// alone: its tokens, classes, every helper and a DAG example.
     /// The `chat` kit text names the callbacks and entries the kit ships: gifStage's onDone
     /// (not onEnter), an optional alt text, and the emoji picker and shortcode list.
     #[test]
@@ -2209,6 +2207,8 @@ mod tests {
         assert!(!chat.contains("required alt"), "the alt text is optional");
     }
 
+    /// The kit is documented well enough to match a built-in pane from the contract
+    /// alone: its tokens, classes, every helper and a DAG example.
     #[test]
     fn contract_teaches_the_dashboard_kit() {
         let c = local_contract_payload();
