@@ -105,6 +105,7 @@ import { useQuitFlushListener } from "@/shared/windows/quit-flush";
 import { useRescueNoticeListener } from "@/shared/windows/rescue-notice";
 import { useWindowListListener } from "@/shared/windows/window-list";
 import { useCanMoveCheckListener } from "@/shared/windows/can-move-check";
+import { useMainRepoSync } from "@/shared/windows/use-main-repo-sync";
 
 registerVirtualTabs();
 
@@ -229,6 +230,8 @@ function App() {
   // The window list, whose numbers name the window a tile is live in.
   useWindowListListener();
   useCanMoveCheckListener();
+  // The registry hears main's context repo, which a new satellite takes.
+  useMainRepoSync();
 
   // The window registry: `main`'s slice keeps its map of satellite-owned items, and
   // `main`'s side of a move hands its tabs off and opens the items that come back.

@@ -337,6 +337,14 @@ function patchTeamInOrgs(
  *  Nothing else writes `org` (satellites never do), so no pre-write load is needed. */
 let persistedOrg: unknown;
 
+/** Set once in a satellite: its active org follows its window's repo and is never saved. */
+let satelliteWindow = false;
+
+/** Marks this window's store as a satellite's, so its org changes never write `org`. */
+export function markSatelliteOrgStore(): void {
+  satelliteWindow = true;
+}
+
 const debouncedPersist = createDebouncedAction(
   () =>
     serializeAppStateWrite(async () => {
@@ -1124,7 +1132,7 @@ export const useOrgStore = create<OrgState>((set, get) => ({
     // block before `loadPersistedState` reads it. Once `stateLoaded`
     // flips true, `loadPersistedState` itself triggers a flush to
     // capture any intervening setter writes.
-    if (!get().stateLoaded) {
+    if (!get().stateLoaded || satelliteWindow) {
       return;
     }
     debouncedPersist.trigger();

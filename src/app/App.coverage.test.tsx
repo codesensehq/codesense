@@ -146,6 +146,7 @@ vi.mock("@/tauri/commands", () => ({
   getTilesEnabled: vi.fn().mockResolvedValue(false),
   // A move hands main's tab off and main acks it.
   windowHandOffAck: vi.fn().mockResolvedValue("ignored"),
+  windowSetRepo: vi.fn().mockResolvedValue(null),
   // Each team draws its agents with its own faces.
   avatarPacksListForTeam: vi.fn().mockResolvedValue({ packs: [], warnings: [] }),
   // Custom right panes: the app-wide pane registration lists them.
