@@ -537,11 +537,35 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(3);
 /// deadline each was given.
 #[cfg(test)]
 mod probe_stub {
-    use std::{cell::RefCell, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    };
 
     type Answer = Box<dyn Fn(&str) -> String>;
     thread_local! {
         static STUB: RefCell<Option<(Answer, Vec<(String, Duration)>)>> = const { RefCell::new(None) };
+        static TIMED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// What a test's probe waits for its fixture when the test is not about the deadline:
+    /// long past any start a loaded machine delays, and under nextest's 300 s slow-timeout
+    /// (`.config/nextest.toml`), so a fixture that never answers fails with its own label.
+    pub(super) const BACKSTOP: Duration = Duration::from_secs(120);
+
+    /// Hold the calling thread's probes to the budget they are given. A test that has not
+    /// asked gives its probes [`BACKSTOP`], so machine load can slow it but not fail it.
+    pub(super) fn timed() {
+        TIMED.with(|timed| timed.set(true));
+    }
+
+    /// The budget the calling thread's probe runs to, for a probe given `budget`.
+    pub(super) fn budget(budget: Duration) -> Duration {
+        if TIMED.with(Cell::get) {
+            budget
+        } else {
+            BACKSTOP
+        }
     }
 
     /// Answer the calling thread's probes with `answer(label)` from now on.
@@ -611,6 +635,8 @@ fn bounded_output_within(
             return Err("runtime probe output unavailable".into());
         }
     }
+    #[cfg(test)]
+    let budget = probe_stub::budget(budget);
     let deadline = Instant::now() + budget;
     let mut bytes = Vec::new();
     loop {
@@ -833,6 +859,7 @@ esac
 
     #[test]
     fn bounded_probe_refuses_timeout_and_oversized_output_and_retires_owned_helpers() {
+        probe_stub::timed();
         for oversized in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let effect = root.path().join("helper-effect");
@@ -1528,6 +1555,56 @@ esac
             .get_argv()
             .iter()
             .any(|arg| arg.to_string_lossy().starts_with("--settings")));
+    }
+
+    /// A test's probes run to the backstop unless its thread asked for their own budget.
+    #[test]
+    fn a_tests_probes_keep_their_budget_only_when_timed() {
+        assert_eq!(probe_stub::budget(PROBE_DEADLINE), probe_stub::BACKSTOP);
+        probe_stub::timed();
+        assert_eq!(probe_stub::budget(PROBE_DEADLINE), PROBE_DEADLINE);
+    }
+
+    /// A loaded machine can start a fixture later than any probe deadline; a test's probe
+    /// waits for the fixture to answer. The fixture answers 500 ms after its deadline has
+    /// passed since it began waiting, so a deadline counted from its spawn lapses first,
+    /// unless the probing thread itself stalls past it until the fixture has exited.
+    #[test]
+    fn a_probe_slower_than_its_deadline_is_waited_for_in_tests() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, mut spec, config) = fixture(
+            NativeLaunch::Cli(AgentCli::Claude),
+            "--mcp-config --strict-mcp-config",
+        );
+        let waiting = root.path().join("waiting");
+        let release = root.path().join("release");
+        let binary = root.path().join("bin/claude");
+        std::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --help ]; then : > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '%s\\n' '--mcp-config --strict-mcp-config'; fi\n",
+                waiting.display(),
+                release.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let deadline = probe_deadline(adapter(AgentCli::Claude).probe());
+        let releaser = std::thread::spawn(move || {
+            while !waiting.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(deadline + Duration::from_millis(500));
+            std::fs::write(release, []).unwrap();
+        });
+        prepare(
+            &mut spec,
+            NativeLaunch::Cli(AgentCli::Claude),
+            &config,
+            "test-session",
+        )
+        .unwrap();
+        releaser.join().unwrap();
     }
 
     /// What the remote account's own Codex lists is switched off in the launch's one

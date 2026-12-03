@@ -21,6 +21,8 @@ export interface EmojiData {
   groups: EmojiGroup[];
 }
 export function loadEmoji(read: () => Promise<unknown>): Promise<EmojiData>;
+/** Every word (folded) is one of the item's name words, whole. */
+export function namesAll(item: EmojiItem, words: string[]): boolean;
 export function searchEmoji(data: EmojiData, query: string): EmojiItem[];
 export function insertAt(
   value: string,
@@ -35,6 +37,8 @@ export function shortcodeAt(
   value: string,
   caret: number,
 ): { start: number; end: number; query: string } | null;
+/** The colon's index when the text before the caret is a shortcode's colon with at most one letter after it, else -1. */
+export function shortcodeOpening(value: string, caret: number): number;
 export function shortcodeMatches(
   data: EmojiData,
   query: string,

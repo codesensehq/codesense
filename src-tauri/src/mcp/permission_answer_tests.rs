@@ -5,10 +5,10 @@
 use std::sync::{Arc, Mutex};
 
 use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
-use codesense_pty_core::agent_cli::permission::PermissionAsk;
+use codesense_pty_core::agent_cli::permission::{AskScreen, PermissionAsk};
 
 use super::*;
-use crate::agent_state::AskHold;
+use crate::agent_state::{AnswerWriteError, AskHold};
 use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord, LaunchTeam};
 
 const PERMISSION_BASH: &str =
@@ -23,6 +23,7 @@ fn ask_of(raw: &str) -> PermissionAsk {
         tool_name: hook.get("tool_name").and_then(Value::as_str),
         tool_input: hook.get("tool_input"),
         permission_suggestions: hook.get("permission_suggestions"),
+        cwd: hook.get("cwd").and_then(Value::as_str),
     };
     permission_ask(hook, 7, |_, _| None)
 }
@@ -66,22 +67,89 @@ fn team_tree() -> DashboardLaunchState {
     state
 }
 
-/// Every PTY write an answer makes.
+/// The captured Claude Code prompt for an ask of `tool`, as its tab's screen shows it.
+fn captured_screen(tool: &str) -> String {
+    const MENU: &str = include_str!("../http/routes/fixtures/claude-hooks/permission-menu.json");
+    let menu: Value = serde_json::from_str(MENU).unwrap();
+    let rows = menu["prompts"][tool]["rendered"].as_array().unwrap();
+    rows.iter()
+        .map(|row| row.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `screen` as an answer's check reads it, with nothing above it.
+fn read_of(screen: String) -> AskScreen {
+    AskScreen {
+        above: screen.clone(),
+        screen,
+    }
+}
+
+/// The asker's screen as an answer's check reads it: the captured prompt of the held ask.
+fn shows_held(token: &PermissionAnswerWrite) -> impl FnOnce(&str) -> Result<AskScreen, String> {
+    let screen = token
+        .allowed_tool()
+        .map(captured_screen)
+        .unwrap_or_default();
+    move |_| Ok(read_of(screen))
+}
+
+/// The asker's screen showing the captured Bash prompt.
+fn bash_screen(_: &str) -> Result<AskScreen, String> {
+    Ok(read_of(captured_screen("Bash")))
+}
+
+/// Every PTY write an answer makes, through its token's check as the app's write makes it, and
+/// the screen it reads before an allow: the held ask's captured prompt unless a test sets one.
 #[derive(Clone, Default)]
-struct Spy(Arc<Mutex<Vec<(String, Vec<u8>)>>>);
+struct Spy(
+    Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    Arc<Mutex<Option<String>>>,
+);
 
 impl Spy {
-    fn write(
+    fn write<'a>(
         &self,
-    ) -> impl FnOnce(String, &'static str) -> std::future::Ready<Result<(), WriteError>> {
+        state: &'a DashboardLaunchState,
+    ) -> impl FnOnce(PermissionAnswerWrite, &'static str) -> std::future::Ready<Result<(), WriteError>>
+           + 'a {
         let spy = self.clone();
-        move |session, keys| {
-            spy.0
-                .lock()
-                .unwrap()
-                .push((session, keys.as_bytes().to_vec()));
-            std::future::ready(Ok(()))
-        }
+        move |token, keys| std::future::ready(spy.write_now(state, token, keys))
+    }
+
+    /// Write `keys` under `token` now, as the app's write does after its spend-cap check.
+    fn write_now(
+        &self,
+        state: &DashboardLaunchState,
+        token: PermissionAnswerWrite,
+        keys: &str,
+    ) -> Result<(), WriteError> {
+        let set = self.1.lock().unwrap().clone();
+        let held = shows_held(&token);
+        state
+            .turns()
+            .write_answer(
+                token,
+                |session| set.map_or_else(|| held(session), |screen| Ok(read_of(screen))),
+                |session| {
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((session.to_owned(), keys.as_bytes().to_vec()));
+                    Ok(())
+                },
+            )
+            .map_err(|error| match error {
+                AnswerWriteError::Stale => WriteError::Stale,
+                AnswerWriteError::Mismatch => WriteError::Mismatch,
+                AnswerWriteError::Failed(error) => WriteError::Failed(error),
+            })
+    }
+
+    /// The asker's screen shows `screen` from now on.
+    fn show(&self, screen: &str) {
+        *self.1.lock().unwrap() = Some(screen.to_owned());
     }
 
     fn written(&self) -> Vec<(String, Vec<u8>)> {
@@ -101,7 +169,17 @@ async fn answer_as(
     choice: &str,
     spy: &Spy,
 ) -> Result<Answered, AnswerError> {
-    answer(true, state, caller, handle, ask_id, choice, 99, spy.write()).await
+    answer(
+        true,
+        state,
+        caller,
+        handle,
+        ask_id,
+        choice,
+        99,
+        spy.write(state),
+    )
+    .await
 }
 
 fn reason_of(reply: &Reply) -> RefusalReason {
@@ -161,7 +239,10 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
     let answered = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
         .await
         .unwrap();
-    assert!(!answered.resolves_card, "the clearing hook resolves an allow's card");
+    assert!(
+        !answered.resolves_card,
+        "the clearing hook resolves an allow's card"
+    );
     assert_eq!(
         spy.written(),
         [("s-w1".to_owned(), card_keys.as_bytes().to_vec())]
@@ -233,13 +314,62 @@ async fn a_lead_outside_the_chain_denies_with_the_cards_esc() {
     );
 }
 
-/// A failed write holds the ask again, so it can still be answered.
+/// A deny's card resolves from the answer alone: the status event it emits carries the tab and
+/// the answer, and no hook or status, which is the shape the card's listener reads as an
+/// agent's answer.
+#[tokio::test]
+async fn a_denys_answer_resolves_its_card_with_an_event_of_its_own() {
+    use tauri::Listener;
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("mock app");
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let sink = seen.clone();
+    app.listen("terminal-status-update", move |event| {
+        sink.lock()
+            .unwrap()
+            .push(serde_json::from_str(event.payload()).unwrap());
+    });
+
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let spy = Spy::default();
+    let answered = answer_as(&state, caller("s-lead-b"), "w1", &ask_id, "deny", &spy)
+        .await
+        .unwrap();
+    assert!(answered.resolves_card);
+    crate::http::routes::terminal::emit_agent_answer(
+        app.handle(),
+        &answered.session,
+        &answered.answer,
+    );
+    let events = seen.lock().unwrap().clone();
+    assert_eq!(
+        events,
+        [serde_json::json!({
+            "tab_session_id": "s-w1",
+            "answered_by": {
+                "askId": ask_id,
+                "askAtMs": answered.answer.ask_at_ms,
+                "by": "lead-b",
+                "choiceId": "deny",
+                "choiceLabel": "No, tell it what to do",
+                "atMs": 99,
+            },
+        })]
+    );
+    assert!(events[0].get("hook_event").is_none() && events[0].get("status").is_none());
+}
+
+/// A failed write reports `staleAsk`, never ok, and holds the ask again, so it can still be
+/// answered.
 #[tokio::test]
 async fn a_failed_write_holds_the_ask_again() {
     let state = team_tree();
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-    let failing =
-        |_: String, _: &'static str| std::future::ready(Err(WriteError::Failed("gone".to_owned())));
+    let failing = |_: PermissionAnswerWrite, _: &'static str| {
+        std::future::ready(Err(WriteError::Failed("gone".to_owned())))
+    };
     let failed = answer(
         true,
         &state,
@@ -250,7 +380,14 @@ async fn a_failed_write_holds_the_ask_again() {
         99,
         failing,
     );
-    assert_eq!(failed.await, Err(AnswerError::Write("gone".into())));
+    let Err(AnswerError::Refused(Reply::Refused {
+        reason, message, ..
+    })) = failed.await
+    else {
+        panic!("a failed write isn't refused");
+    };
+    assert_eq!(reason, RefusalReason::StaleAsk);
+    assert!(message.ends_with("gone"), "{message}");
     let spy = Spy::default();
     answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
         .await
@@ -264,7 +401,7 @@ async fn a_failed_write_holds_the_ask_again() {
 async fn a_held_or_capped_asker_refuses_typed() {
     let state = team_tree();
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-    let capped = |_: String, _: &'static str| {
+    let capped = |_: PermissionAnswerWrite, _: &'static str| {
         std::future::ready(Err(WriteError::Refused(
             "This session is over its spend cap.".to_owned(),
         )))
@@ -544,7 +681,7 @@ async fn the_flag_off_refuses_in_its_own_words() {
         &ask_id,
         "allow-once",
         1,
-        spy.write(),
+        spy.write(&state),
     );
     for reply in [read, refusal(outcome.await, &spy)] {
         let Reply::Refused {
@@ -628,6 +765,7 @@ fn ask_for(tool: &str, input: Value) -> PermissionAsk {
         tool_name: Some(tool),
         tool_input: Some(&input),
         permission_suggestions: None,
+        cwd: None,
     };
     permission_ask(hook, 7, |_, _| None)
 }
@@ -640,7 +778,12 @@ fn read_once(state: &DashboardLaunchState, by: &str, handle: &str) -> Vec<(Strin
     let choices = result["choices"].as_array().unwrap().clone();
     choices
         .into_iter()
-        .map(|c| (c["id"].as_str().unwrap().to_owned(), c["once"] == json!(true)))
+        .map(|c| {
+            (
+                c["id"].as_str().unwrap().to_owned(),
+                c["once"] == json!(true),
+            )
+        })
         .collect()
 }
 
@@ -738,7 +881,15 @@ async fn the_held_ask_is_bound_to_the_tabs_cli_session() {
     };
     assert_eq!(other.hold, Some(AskHold::OtherSession));
     let spy = Spy::default();
-    let outcome = answer_as(&state, caller("s-w2"), "w1", &other.ask_id, "allow-once", &spy).await;
+    let outcome = answer_as(
+        &state,
+        caller("s-w2"),
+        "w1",
+        &other.ask_id,
+        "allow-once",
+        &spy,
+    )
+    .await;
     assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::CliOnly);
     // The bound session's own ask after a person's keystroke is answerable, and only its own
     // clearing hook ends it.
@@ -757,23 +908,30 @@ async fn the_held_ask_is_bound_to_the_tabs_cli_session() {
     );
 }
 
-/// The ask stays held while an answer's keystroke is written, and a second answer refuses
-/// then. A person's keystroke during the write wins: the answer is not kept even when its
-/// write lands, and a failed write never opens the ask the person answered again.
+/// The ask stays held while an answer is admitted and written, and a second answer refuses
+/// then. A person's keystroke between the verb's admit and its write wins, also across the
+/// spend-cap read before the write: the agent's write refuses `staleAsk`, writes nothing and
+/// isn't the answer.
 #[tokio::test]
-async fn a_person_typing_during_an_answer_wins() {
-    for lands in [false, true] {
+async fn a_person_typing_before_an_answers_write_wins() {
+    for across_the_cap_read in [false, true] {
         let state = team_tree();
         let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-        let during = |_: String, _: &'static str| {
+        let spy = Spy::default();
+        let during = |token: PermissionAnswerWrite, keys: &'static str| {
             let second = state.turns().ask_lookup("s-w1");
             assert!(matches!(second, AskLookup::Answered(_)), "{second:?}");
-            state.turns().person_typed("s-w1");
-            std::future::ready(if lands {
-                Ok(())
-            } else {
-                Err(WriteError::Failed("gone".to_owned()))
-            })
+            let (state, spy) = (&state, spy.clone());
+            async move {
+                if across_the_cap_read {
+                    tokio::task::yield_now().await;
+                }
+                state.turns().person_typed("s-w1");
+                if across_the_cap_read {
+                    tokio::task::yield_now().await;
+                }
+                spy.write_now(state, token, keys)
+            }
         };
         let outcome = answer(
             true,
@@ -781,21 +939,154 @@ async fn a_person_typing_during_an_answer_wins() {
             caller("s-w2"),
             "w1",
             &ask_id,
-            "deny",
+            "allow-once",
             99,
             during,
         )
         .await;
-        match outcome {
-            Ok(answered) => assert!(lands && !answered.resolves_card),
-            Err(error) => assert!(!lands && error == AnswerError::Write("gone".into())),
-        }
+        let reply = refusal(outcome, &spy);
+        assert_eq!(reason_of(&reply), RefusalReason::StaleAsk, "{reply:?}");
         assert_eq!(
             state.turns().ask_lookup("s-w1"),
             AskLookup::Dropped(AskDropped::Input),
-            "lands: {lands}"
+            "across the cap read: {across_the_cap_read}"
         );
     }
+}
+
+/// A clearing hook between the verb's admit and its write moves the CLI on: the agent's write
+/// refuses `staleAsk`, writes nothing, and the ask ends as the hook's, not the agent's answer;
+/// no later hook credits the agent.
+#[tokio::test]
+async fn a_clearing_hook_before_an_answers_write_is_not_the_agents_answer() {
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let spy = Spy::default();
+    let during = |token: PermissionAnswerWrite, keys: &'static str| {
+        assert_eq!(
+            state.turns().ask_hook("s-w1", "PostToolUse", None, None),
+            None,
+            "an answer not yet written is never reported"
+        );
+        std::future::ready(spy.write_now(&state, token, keys))
+    };
+    let outcome = answer(
+        true,
+        &state,
+        caller("s-w2"),
+        "w1",
+        &ask_id,
+        "allow-once",
+        99,
+        during,
+    )
+    .await;
+    assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::StaleAsk);
+    assert_eq!(
+        state.turns().ask_lookup("s-w1"),
+        AskLookup::Dropped(AskDropped::Hook)
+    );
+    assert_eq!(
+        state.turns().ask_hook("s-w1", "PostToolUse", None, None),
+        None
+    );
+}
+
+/// An agent's write into the asker waits for an answer's check and write to finish, so it can't
+/// move the prompt between the screen check and the keystroke.
+#[test]
+fn an_agents_write_waits_for_an_answer_under_way() {
+    let state = team_tree();
+    let turns = state.turns();
+    let ask_id = turns.hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let answer = AskAnswer {
+        ask_id,
+        ask_at_ms: 7,
+        by: "w2".into(),
+        choice_id: "allow-once".into(),
+        choice_label: "Allow once".into(),
+        at_ms: 99,
+    };
+    let ((), token) = turns
+        .answer_ask("s-w1", |_| Ok::<_, ()>(((), answer)))
+        .unwrap();
+    let order = &Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let written = turns.write_answer(token, bash_screen, |_| {
+            let (started, ran) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                turns.agent_writing("s-w1", || order.lock().unwrap().push("agent"));
+            });
+            ran.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            order.lock().unwrap().push("answer");
+            Ok(())
+        });
+        assert_eq!(written, Ok(()));
+    });
+    assert_eq!(*order.lock().unwrap(), ["answer", "agent"]);
+}
+
+/// A write whose keystroke fails after it was admitted holds the ask again and is never the
+/// agent's answer; a clearing hook after a landed write reports nothing itself, and the verb
+/// resolves the card with its answer once.
+#[test]
+fn an_answer_is_the_agents_only_once_its_write_lands() {
+    let state = team_tree();
+    let turns = state.turns();
+    let ask_id = turns.hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let admit = |by: &str| {
+        let answer = AskAnswer {
+            ask_id: ask_id.clone(),
+            ask_at_ms: 7,
+            by: by.into(),
+            choice_id: "allow-once".into(),
+            choice_label: "Allow once".into(),
+            at_ms: 99,
+        };
+        let ((), token) = turns
+            .answer_ask("s-w1", |_| Ok::<_, ()>(((), answer.clone())))
+            .unwrap();
+        (answer, token)
+    };
+    let (first, token) = admit("w2");
+    assert_eq!(
+        turns.write_answer(token, bash_screen, |_| Err("gone".into())),
+        Err(AnswerWriteError::Failed("gone".into()))
+    );
+    turns.unanswer("s-w1", &first);
+
+    // A screen that can't be read with the rows above it types no allow.
+    let (unread, token) = admit("w2");
+    let unreadable = |_: &str| Err("no rows above".to_owned());
+    assert_eq!(
+        turns.write_answer(token, unreadable, |_| panic!("an allow typed unchecked")),
+        Err(AnswerWriteError::Failed("no rows above".into()))
+    );
+    turns.unanswer("s-w1", &unread);
+    assert!(matches!(turns.ask_lookup("s-w1"), AskLookup::Held(_)));
+
+    // A token admitted for one answer doesn't write another's.
+    let (_, stale) = admit("w2");
+    let (second, _) = {
+        let held = turns.ask_lookup("s-w1");
+        assert!(matches!(held, AskLookup::Answered(_)), "{held:?}");
+        turns.unanswer("s-w1", &first);
+        admit("lead-b")
+    };
+    assert_eq!(
+        turns.write_answer(stale, bash_screen, |_| Ok(())),
+        Err(AnswerWriteError::Stale)
+    );
+    turns.unanswer("s-w1", &second);
+
+    let (third, token) = admit("lead-b");
+    assert_eq!(turns.write_answer(token, bash_screen, |_| Ok(())), Ok(()));
+    assert_eq!(turns.ask_hook("s-w1", "PostToolUse", None, None), None);
+    assert!(turns.commit_answer("s-w1", &third, false));
+    assert_eq!(turns.ask_lookup("s-w1"), AskLookup::Answered(third));
+    assert_eq!(turns.ask_hook("s-w1", "PostToolUse", None, None), None);
 }
 
 /// A launcher's handle reused by a later session doesn't stand for the launch that held it:
@@ -831,4 +1122,116 @@ async fn the_asker_under_another_handle_is_refused() {
         reason_of(&refusal(outcome, &spy)),
         RefusalReason::OwnLaunchChain
     );
+}
+
+/// An answer's keystroke write blocks only its own session: a person typing into another
+/// session, and any read of the asks, go on while it is written, and a person typing into the
+/// answered session waits for it.
+#[test]
+fn an_answer_being_written_holds_up_only_its_own_session() {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    use std::time::Duration;
+    let turns = Arc::new(crate::agent_state::SessionTurnState::default());
+    turns.hold_ask("s-a", ask_of(PERMISSION_BASH));
+    turns.hold_ask("s-b", ask_of(PERMISSION_BASH));
+    let ((), token) = turns
+        .answer_ask("s-a", |lookup| {
+            let AskLookup::Held(held) = lookup else {
+                panic!("not held: {lookup:?}");
+            };
+            Ok::<_, ()>((
+                (),
+                AskAnswer {
+                    ask_id: held.ask_id,
+                    ask_at_ms: 0,
+                    by: "w2".into(),
+                    choice_id: "allow-once".into(),
+                    choice_label: "Yes".into(),
+                    at_ms: 0,
+                },
+            ))
+        })
+        .unwrap();
+    let (started, write_started) = channel();
+    let (release, released) = channel::<()>();
+    let writer = {
+        let turns = turns.clone();
+        std::thread::spawn(move || {
+            turns.write_answer(token, bash_screen, |_| {
+                started.send(()).unwrap();
+                released.recv().unwrap();
+                Ok(())
+            })
+        })
+    };
+    write_started.recv().unwrap();
+    let typed_in = |session: &'static str| {
+        let (done, typed) = channel();
+        let turns = turns.clone();
+        std::thread::spawn(move || {
+            turns.person_typed(session);
+            done.send(()).unwrap();
+        });
+        typed
+    };
+    typed_in("s-b")
+        .recv_timeout(Duration::from_secs(5))
+        .expect("another session's keystroke waits on no answer");
+    assert_eq!(
+        turns.ask_lookup("s-b"),
+        AskLookup::Dropped(AskDropped::Input)
+    );
+    assert!(matches!(turns.ask_lookup("s-a"), AskLookup::Answered(_)));
+    let typed_a = typed_in("s-a");
+    assert_eq!(
+        typed_a.recv_timeout(Duration::from_millis(200)),
+        Err(RecvTimeoutError::Timeout),
+        "the answered session's keystroke waits for the answer's write"
+    );
+    release.send(()).unwrap();
+    assert!(writer.join().unwrap().is_ok());
+    typed_a.recv_timeout(Duration::from_secs(5)).unwrap();
+}
+
+/// The held ask comes from a hook a process in the asking session could forge, so an allow is
+/// typed only when the asker's screen shows that same call: one it doesn't show refuses
+/// `askMismatch`, writes nothing and leaves the ask open; a deny is typed whatever it shows.
+#[tokio::test]
+async fn an_allow_is_typed_only_when_the_screen_shows_the_held_call() {
+    let other_command = captured_screen("Bash").replace("touch created.txt", "rm -rf ~/work");
+    for screen in [
+        captured_screen("Edit"),
+        other_command.clone(),
+        String::new(),
+    ] {
+        let state = team_tree();
+        let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+        let spy = Spy::default();
+        spy.show(&screen);
+        let outcome = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy).await;
+        let reply = refusal(outcome, &spy);
+        assert_eq!(reason_of(&reply), RefusalReason::AskMismatch, "{screen}");
+        assert!(
+            matches!(state.turns().ask_lookup("s-w1"), AskLookup::Held(held) if held.ask_id == ask_id),
+            "the ask is open to an answer again"
+        );
+    }
+
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let spy = Spy::default();
+    spy.show(&other_command);
+    answer_as(&state, caller("s-w2"), "w1", &ask_id, "deny", &spy)
+        .await
+        .unwrap();
+    assert_eq!(spy.written(), [("s-w1".to_owned(), b"\x1b".to_vec())]);
+
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let spy = Spy::default();
+    spy.show(&captured_screen("Bash"));
+    answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
+        .await
+        .unwrap();
+    assert_eq!(spy.written(), [("s-w1".to_owned(), b"1".to_vec())]);
 }

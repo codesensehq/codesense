@@ -123,7 +123,7 @@ fn reverse_mcp_bridge_context_over_real_ssh() {
         client.prepare_reverse_mcp(&session,format!("{}{}",uuid::Uuid::new_v4().simple(),uuid::Uuid::new_v4().simple()),serve).unwrap();
         client.spawn(SpawnIntent{agent_env:Vec::new(),remote_launch:Default::default(),login_path:None,command:Some(r#"python3 -c 'import json,os,subprocess; c=json.load(open(os.environ["CODESENSE_MCP_CONFIG"]))["mcpServers"]["codesense"]; raise SystemExit(subprocess.call([c["command"]]+c["args"],close_fds=True,env={"PATH":"/usr/bin:/bin"}))'"#.into()),argv:None,shell:Some("/bin/sh".into()),cwd:"/home/dev".into(),cols:240,rows:40,shell_integration:false,starship_preset:None,api_port:None,env_remove:vec![],env:vec![]},registration(session.as_str(),None,false)).unwrap();
         client.claim_writable_typed(&session).unwrap();
-        let send=|value:serde_json::Value|client.write(&session,format!("{value}\n").as_bytes()).unwrap();
+        let send=|value:serde_json::Value|client.write(&session,format!("{value}\n").as_bytes(), codesense_pty_core::domain::InputOrigin::Person).unwrap();
         let response=|id:u64|{
             let deadline=std::time::Instant::now()+std::time::Duration::from_secs(12);
             loop {

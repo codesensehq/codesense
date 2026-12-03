@@ -48,7 +48,10 @@ export function revealOpenedWorkspace(payload: OpenWorkspaceRevealPayload): Prom
     useViewerStore.getState().openWorkspace({
       teamKey: payload.teamKey,
       workspaceId: payload.workspaceId,
-      kind: payload.workspaceKind === "context" ? "context" : "generic",
+      kind:
+        payload.workspaceKind === "context" || payload.workspaceKind === "named"
+          ? payload.workspaceKind
+          : "generic",
       cwd: payload.cwd,
       focus: payload.focus,
       restoreSoftClosed: true,

@@ -72,11 +72,15 @@ Saved state goes through one parse and one serializer:
 <MosaicView
   node={tree}
   renderLeaf={renderLeaf}
-  onSizesCommit={(path, sizes) => setSizes(path, sizes)}
+  onSizesCommit={(path, sizes, cause) => setSizes(path, sizes, cause)}
   zoomPath={zoomPath}
   minSizePx={{ row: 240, column: 120 }}
 />
 ```
+
+`cause` says what moved the divider: `"release"` for a drag let go, `"even"` for
+a double-click's even-out and `"key"` for a keyboard step. A host that keeps undo
+history can record a step only for `"release"`.
 
 `MosaicView` draws the tree as nested resizable groups (`TileGroup` is one
 group). Each render runs `stabilizeTree` against the previous one:
@@ -90,7 +94,7 @@ group). Each render runs `stabilizeTree` against the previous one:
   its path and mounts only the leaves it adds or moves to a new parent.
 
 `onSizesCommit` gets the index path of the split in the tree on screen at
-release time, so it stays right after leaves move.
+commit time, so it stays right after leaves move.
 
 **Keep `renderLeaf` stable.** Wrap it in `useCallback` with the dependencies it
 really reads. A new function every render redraws every leaf. The CLI workspace's tile

@@ -68,6 +68,19 @@ export function removeWorktreeTargetFor(
   };
 }
 
+/** Whether two targets name the same worktree the same way (its branch included). */
+export function sameRemoveTarget(a: RemoveWorktreeTarget, b: RemoveWorktreeTarget): boolean {
+  return (
+    a.teamKey === b.teamKey &&
+    a.workspaceId === b.workspaceId &&
+    a.path === b.path &&
+    a.branch === b.branch &&
+    a.repoPath === b.repoPath &&
+    a.sourceRepoSlug === b.sourceRepoSlug &&
+    a.storyFilePath === b.storyFilePath
+  );
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** This workspace's own terminal sessions (shown or hidden), which ending it stops. */

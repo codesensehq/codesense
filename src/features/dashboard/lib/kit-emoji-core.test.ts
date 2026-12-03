@@ -13,9 +13,11 @@ import {
   insertAt,
   isLoneEmoji,
   loadEmoji,
+  namesAll,
   searchEmoji,
   shortcodeAt,
   shortcodeMatches,
+  shortcodeOpening,
   withTone,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
@@ -163,6 +165,39 @@ describe("shortcodeAt", () => {
     expect(shortcodeAt(":party", -1)).toBeNull();
     expect(shortcodeAt(":party", 99)).toBeNull();
     expect(shortcodeAt(":party", Number.NaN)).toBeNull();
+  });
+});
+
+describe("shortcodeOpening", () => {
+  it("agrees with shortcodeAt on where a shortcode starts, cut to its colon and first letter", () => {
+    for (const text of [":pa|", "Merged and green :party|", "one\n:thumbs|", "so\t:tada| now"]) {
+      const { start } = shortcodeAt(text.replace("|", ""), text.indexOf("|"))!;
+      const cut = text.slice(0, start + 2);
+      expect(shortcodeOpening(cut, cut.length)).toBe(start);
+      expect(shortcodeOpening(cut, cut.length - 1)).toBe(start);
+    }
+  });
+  it.each(["12:", "a:", "12:3", "a:b", ":ab", "::", "x"])("is -1 for %j", (text) => {
+    expect(shortcodeOpening(text, text.length)).toBe(-1);
+  });
+  it("is -1 for a caret outside the value", () => {
+    expect(shortcodeOpening(":", -1)).toBe(-1);
+    expect(shortcodeOpening(":", 2)).toBe(-1);
+  });
+  it("rejects 12: and a: as shortcodeAt does", () => {
+    expect(shortcodeAt("12:ab", 5)).toBeNull();
+    expect(shortcodeAt("a:ab", 4)).toBeNull();
+  });
+});
+
+describe("namesAll", () => {
+  it("is true when every word is a whole name word", async () => {
+    const data = await loadEmoji(async () => RAW);
+    const dog = data.list.find((x) => x.name === "hot dog")!;
+    expect(namesAll(dog, ["dog"])).toBe(true);
+    expect(namesAll(dog, ["hot", "dog"])).toBe(true);
+    expect(namesAll(dog, ["do"])).toBe(false);
+    expect(namesAll(dog, ["dog", "face"])).toBe(false);
   });
 });
 

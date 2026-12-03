@@ -52,6 +52,7 @@ import { listenScoped } from "@/shared/windows/listen-scoped";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
 import { resetNotFoundForTests, setNotFound, type NotFoundRow } from "./not-found-store";
+import { setUnreadableGroupFiles } from "./unreadable-group-files";
 
 /** The layout a group file holds: a team's foreground (`railKey` null when flat, else the
  *  rail's key) or the tab grid of the workspace with that store key. */
@@ -365,8 +366,10 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
   reshow(f, before);
 }
 
-/** Re-reads each file of `org` whose index row is past the rev the window holds. */
+/** Notes the files of `org` the store can't read, then re-reads each file whose index row is
+ *  past the rev the window holds. */
 async function applyIndex(org: string, rows: HubRow[]): Promise<void> {
+  setUnreadableGroupFiles(org, rows);
   for (const f of files.values()) {
     if (f.org !== org) continue;
     const row = rows.find((r) => r.id === f.file.id);

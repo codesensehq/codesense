@@ -91,6 +91,32 @@ test("Add emoji follows Add a GIF, opens All emoji above the composer, and a pic
   expect((await pane.verbs()).filter(({ verb }) => /AsHuman$/.test(verb))).toHaveLength(0);
 });
 
+test("⌘Z after a picker pick over a selection takes the pick back", async ({
+  mountPane,
+  browserName,
+}) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially("hi there");
+  for (let i = 0; i < "there".length; i++) await pane.page.keyboard.press("Shift+ArrowLeft");
+  await frame.getByRole("button", { name: "Add emoji" }).click();
+  const picker = frame.getByRole("dialog", { name: "All emoji" });
+  await picker.getByRole("searchbox").fill("rocket");
+  await picker
+    .getByRole("gridcell", { name: /rocket/i })
+    .first()
+    .click();
+  await expect(draft).toHaveValue("hi 🚀");
+  await expect(draft).toBeFocused();
+  await pane.page.keyboard.press("ControlOrMeta+z");
+  // WebKit merges the typing and the insert into one undo step, so the glyph and the typing go.
+  if (browserName === "webkit") await expect(draft).not.toHaveValue(/🚀/);
+  else await expect(draft).toHaveValue("hi there");
+});
+
 test("Esc in the picker, or on its button while open, closes it back to the draft and goes no further", async ({
   mountPane,
 }) => {

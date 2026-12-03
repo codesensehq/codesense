@@ -18,6 +18,12 @@ const OUTPUT_ACTIVITY_INTERVAL: std::time::Duration = std::time::Duration::from_
 /// turn: only provider evidence or process retirement changes its lifecycle.
 pub const QUIET_TURN: std::time::Duration = std::time::Duration::from_secs(25);
 
+/// Whether a session in `state` is waiting on a permission ask: the one place the host reads
+/// that off its activity, for the owner's own settling and for refusing an agent's input.
+pub fn asks(state: State) -> bool {
+    state == State::NeedsPermission
+}
+
 struct Session {
     pending_native: bool,
     incarnation: String,
@@ -273,7 +279,7 @@ impl Invocation {
 
     /// Leave a permission state nothing holds any more for the turn's own.
     fn settle_answered(&mut self) -> bool {
-        if self.snapshot.state != State::NeedsPermission || self.arbitration.latched {
+        if !asks(self.snapshot.state) || self.arbitration.latched {
             return false;
         }
         let continuation = if self.tools.is_empty() {

@@ -34,8 +34,27 @@ jobs:
           cache: ${{ github.event_name != 'merge_group' && 'pnpm' || '' }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore the Playwright browsers
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-webkit
+      - name: Install the Chromium and WebKit system packages
+        run: pnpm exec playwright install-deps chromium webkit
+      # The browser download from Playwright's CDN can stall mid-file, so each try gets a deadline.
       - name: Install Chromium and WebKit
-        run: pnpm exec playwright install --with-deps chromium webkit
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 16
+        run: |
+          for try in 1 2 3; do
+            timeout 300 pnpm exec playwright install chromium webkit && exit 0
+            echo "::warning::Playwright browser download try $try failed or stalled"
+          done
+          exit 1
       # A failed spec doesn't stop the job here: the gate below counts it against the bar.
       - name: Run the @p1 tile specs
         continue-on-error: true

@@ -469,13 +469,12 @@ for (const arrange of ["manager", "teams"]) {
     await postCommand(pane, "collapse-all");
     await expect(pane.frame.locator(".al-row")).toHaveCount(0);
     const folds = () =>
-      pane.page.evaluate(() => {
-        const saves = (window as any).calls.filter((c: any) => c[0] === "save_app_state");
-        const state = JSON.parse(saves.at(-1)[1].state);
-        return Object.values(state.liveHubUi)
-          .map((v: any) => v.data)
-          .find((v: any) => v.folds)?.folds;
-      });
+      pane.page.evaluate(
+        () =>
+          Object.values((window as any).appState().liveHubUi)
+            .map((v: any) => v.data)
+            .find((v: any) => v.folds)?.folds,
+      );
     await expect.poll(folds).toMatchObject({ "#team-fold:fixture:dev": true });
     await postCommand(pane, "expand-all");
     await expect
@@ -511,12 +510,12 @@ test("bulk fold commands persist 35 workspaces with one write each", async ({
   await expect(pane.frame.locator(".al-row")).toHaveCount(0);
   const writes = () => page.evaluate(() => (window as any).bulkWrites.length);
   const folds = () =>
-    page.evaluate(() => {
-      const saves = (window as any).calls.filter((c: any) => c[0] === "save_app_state");
-      return Object.values(JSON.parse(saves.at(-1)[1].state).liveHubUi)
-        .map((v: any) => v.data)
-        .find((v: any) => v.folds)?.folds;
-    });
+    page.evaluate(
+      () =>
+        Object.values((window as any).appState().liveHubUi)
+          .map((v: any) => v.data)
+          .find((v: any) => v.folds)?.folds,
+    );
   await expect.poll(writes).toBe(1);
   await expect.poll(async () => Object.keys(await folds()).length).toBe(36);
   expect(Object.values(await folds()).every((v) => v === true)).toBe(true);

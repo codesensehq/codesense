@@ -7,6 +7,7 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { showAgentChat, useAgentInboxRailStore } from "./agent-inbox-rail-store";
 import {
   applyStoredAgentTileView,
+  carryAgentTileView,
   chooseAgentTileView,
   flipAgentTile,
   resetAgentTileViewsForTests,
@@ -100,5 +101,19 @@ describe("an agent tile's view", () => {
     for (let n = 0; n <= STORED_VIEWS_KEPT; n++) storeAgentTileView(`agent:acme:core/a${n}`, "cli");
     expect(storedAgentTileView("agent:acme:core/a0")).toBeNull();
     expect(storedAgentTileView(`agent:acme:core/a${STORED_VIEWS_KEPT}`)).toBe("cli");
+  });
+});
+
+describe("a tile that follows its role to a successor session", () => {
+  it("keeps its Chat view, and its CLI view", () => {
+    useAgentStateStore.setState({
+      processAgentBySession: { "s-a": "claude", "s-b": "claude", "s-c": "claude" },
+    });
+    act(() => showAgentChat("s-a", "keep"));
+    act(() => carryAgentTileView("s-a", "s-b"));
+    expect(useAgentInboxRailStore.getState().bySession["s-b"]?.shown).toBe(true);
+    act(() => carryAgentTileView("s-b", "s-c"));
+    act(() => carryAgentTileView("s-d", "s-b"));
+    expect(useAgentInboxRailStore.getState().bySession["s-b"]?.shown).toBe(false);
   });
 });

@@ -19,7 +19,8 @@
  * are saved to its group file through `group_commit`.
  */
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { saveLayout } from "@/shared/stores/layout-store-client";
+import { layoutFileRef, saveLayout } from "@/shared/stores/layout-store-client";
+import { CANT_BE_READ, isUnreadableGroupFile } from "@/shared/stores/unreadable-group-files";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import {
   activeRailKey,
@@ -151,6 +152,12 @@ export async function switchToGroup(teamKey: string, groupId: string): Promise<b
   if (!(await tilesEnabled())) return false;
   const group = groupsOf(teamKey).find((g) => g.id === groupId);
   if (!group || shownGroupId(teamKey) === groupId) return false;
+  const file = await groupFileOf(teamKey, groupId);
+  if (isUnreadableGroupFile(file.org, file.id)) {
+    // The tiles that show stay: the store never reads or writes a file it can't read.
+    postStatusLine({ key: GROUP_LINE, kind: "info", text: `${group.name} ${CANT_BE_READ}` });
+    return false;
+  }
   showGroup(teamKey, group);
   const root = selectForegroundTileRoot(useViewerStore.getState(), teamKey);
   postStatusLine({
@@ -159,6 +166,19 @@ export async function switchToGroup(teamKey: string, groupId: string): Promise<b
     text: tilesText(leafWorkspaceIds(root).length),
   });
   return true;
+}
+
+/** The org and id of the group file holding group `groupId`'s tiles: its rail's. */
+export async function groupFileOf(
+  teamKey: string,
+  groupId: string,
+): Promise<{ org: string; id: string }> {
+  const { org, file } = await layoutFileRef({
+    kind: "foreground",
+    teamKey,
+    railKey: customRailKey(groupId),
+  });
+  return { org, id: file.id };
 }
 
 /** ⌃⌘`n`: shows the group holding key `n`. False when none does. */

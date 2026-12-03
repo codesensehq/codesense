@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! File navigation reads through the team sharing boundary.
+use crate::content_engine::mtime_cache::{
+    lock_recover, shared, FileStamp, MtimeKeyedCache, SharedMtimeCache,
+};
 use crate::context_repo::caller_scope::readback;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -624,40 +627,174 @@ pub(crate) async fn access_for<R: tauri::Runtime>(
     ))
 }
 
+/// What a row shows from an md/html file's head: everything but its size and mtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowMeta {
+    kind: RowKind,
+    story_id: Option<String>,
+    title: Option<String>,
+    status: Option<String>,
+}
+
+/// A doc row's `kind`, from its head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    File,
+    Story,
+    Epic,
+}
+
+impl RowKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Story => "story",
+            Self::Epic => "epic",
+        }
+    }
+}
+
+/// Row metadata kept past this many files starts the map over (about 400 B a file, so about
+/// 60 MB at the cap).
+const ROW_META_CAP: usize = 150_000;
+
+/// [`RowMeta`] by admitted path, each valid while its file's stamp (mtime, size) holds. The lock
+/// is held for one lookup or insert, never across a read.
+struct RowMetaCache {
+    map: SharedMtimeCache<RowMeta>,
+    cap: usize,
+}
+
+impl RowMetaCache {
+    fn new(cap: usize) -> Self {
+        Self {
+            map: shared(MtimeKeyedCache::new()),
+            cap,
+        }
+    }
+    /// The metadata kept for `path` at `stamp`.
+    fn get(&self, path: &Path, stamp: FileStamp) -> Option<RowMeta> {
+        lock_recover(&self.map).get(path, stamp).cloned()
+    }
+    /// Keep `head` for `path` at `stamp`. A new path past the cap starts the map over: there is
+    /// no sweep, as a listing sees only its own folder and would evict every other.
+    fn insert(&self, path: &Path, stamp: FileStamp, head: RowMeta) {
+        let mut map = lock_recover(&self.map);
+        if map.len() >= self.cap && map.remove(path).is_none() {
+            *map = MtimeKeyedCache::new();
+        }
+        map.insert(path.to_path_buf(), stamp, head);
+    }
+    #[cfg(any(test, feature = "bench-support"))]
+    fn len(&self) -> usize {
+        lock_recover(&self.map).len()
+    }
+}
+
+/// Every listing's row metadata, so a warm listing opens no file.
+static ROW_META: std::sync::OnceLock<RowMetaCache> = std::sync::OnceLock::new();
+
+fn row_meta() -> &'static RowMetaCache {
+    ROW_META.get_or_init(|| RowMetaCache::new(ROW_META_CAP))
+}
+
+/// The number of files whose row metadata is kept.
+#[cfg(any(test, feature = "bench-support"))]
+pub(crate) fn row_meta_len() -> usize {
+    RowMetaCache::len(row_meta())
+}
+
+/// Forget the row metadata kept for files under `root`, so its next listing reads every head.
+/// Only `root`'s, as tests run in parallel on the one process-wide cache.
+#[cfg(any(test, feature = "bench-support"))]
+pub(crate) fn clear_row_meta(root: &Path) {
+    lock_recover(&row_meta().map).retain_live(|path| !path.starts_with(root));
+}
+
+/// `path`'s head: kept in `cache` while the stamp in `meta` holds, else read. Stat, read,
+/// re-stat: a read whose stamp moved meanwhile serves this row but isn't kept, and a failed read
+/// never is (a `chmod` doesn't move the stamp, so a kept failure would stick). Nor is a head
+/// whose mtime was racy when its read began (`may_store`, read before the read): a same-length
+/// rewrite within the mtime tick would keep that stamp, so the stale head would be served. A file
+/// with no stamp is read every time.
+fn cached_row_meta(
+    cache: &RowMetaCache,
+    path: &Path,
+    meta: &std::fs::Metadata,
+    format: super::pipeline_format::PipelineFileFormat,
+) -> Option<RowMeta> {
+    use super::pipeline_scanner::scan_cache::{restamp, stamp_of};
+    use crate::content_engine::mtime_cache::may_store;
+    let Some(stamp) = stamp_of(meta) else {
+        return read_row_meta(path, format);
+    };
+    if let Some(head) = RowMetaCache::get(cache, path, stamp) {
+        return Some(head);
+    }
+    let storable = may_store(stamp);
+    let head = read_row_meta(path, format)?;
+    if restamp(path) == Some(stamp) && storable {
+        RowMetaCache::insert(cache, path, stamp, head.clone());
+    }
+    Some(head)
+}
+
+/// Read `path`'s head as `format`. `None` when it can't be opened or read.
+fn read_row_meta(
+    path: &Path,
+    format: super::pipeline_format::PipelineFileFormat,
+) -> Option<RowMeta> {
+    use super::pipeline_format::{extract_meta, extract_meta_title, extract_title};
+    use std::io::Read;
+    let mut header = Vec::new();
+    #[cfg(any(test, feature = "bench-support"))]
+    ROW_READS.set(ROW_READS.get() + 1);
+    Result::ok(std::fs::File::open(path).and_then(|f| f.take(65536).read_to_end(&mut header)))?;
+    let text = String::from_utf8_lossy(&header);
+    let fields = extract_meta(format, &text);
+    let kind = if fields.document_type.as_deref() == Some("epic") {
+        RowKind::Epic
+    } else if fields.story_id.is_some() {
+        RowKind::Story
+    } else {
+        RowKind::File
+    };
+    Some(RowMeta {
+        kind,
+        title: extract_meta_title(format, &text).or_else(|| extract_title(format, &text)),
+        story_id: fields.story_id,
+        status: fields.status,
+    })
+}
+
+/// `path`'s row. Admit it first: the row metadata it keeps is not checked again.
 pub(crate) fn row(path: &Path) -> Result<Value, String> {
+    row_with(row_meta(), path)
+}
+
+/// [`row`] on `cache`.
+fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
     let meta = std::fs::metadata(path).map_err(|_| NOT_FOUND)?;
-    let mut kind = if meta.is_dir() { "dir" } else { "file" };
-    let mut story_meta = json!({});
-    if !meta.is_dir() {
-        use std::io::Read;
-        if let Some(format) = path
+    let (kind, head) = if meta.is_dir() {
+        ("dir", None)
+    } else {
+        let head = path
             .extension()
             .and_then(|e| e.to_str())
             .and_then(super::pipeline_format::detect_format)
-        {
-            let mut header = Vec::new();
-            #[cfg(any(test, feature = "bench-support"))]
-            ROW_READS.set(ROW_READS.get() + 1);
-            if std::fs::File::open(path)
-                .and_then(|f| f.take(65536).read_to_end(&mut header))
-                .is_ok()
-            {
-                let fields =
-                    super::pipeline_format::extract_meta(format, &String::from_utf8_lossy(&header));
-                story_meta = json!({"storyId":fields.story_id,"title":super::pipeline_format::extract_meta_title(format, &String::from_utf8_lossy(&header)).or_else(|| super::pipeline_format::extract_title(format, &String::from_utf8_lossy(&header))),"status":fields.status});
-                if fields.document_type.as_deref() == Some("epic") {
-                    kind = "epic";
-                } else if fields.story_id.is_some() {
-                    kind = "story";
-                }
-            }
-        }
-    }
+            .and_then(|format| cached_row_meta(cache, path, &meta, format));
+        (
+            head.as_ref()
+                .map_or("file", |head| RowKind::as_str(head.kind)),
+            head,
+        )
+    };
     let mut value = json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"kind":kind,"size":(!meta.is_dir()).then_some(meta.len()),"mtime":(!meta.is_dir()).then(||meta.modified().ok()).flatten().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_millis() as u64)});
-    value
-        .as_object_mut()
-        .unwrap()
-        .extend(story_meta.as_object().unwrap().clone());
+    if let Some(head) = head {
+        value["storyId"] = json!(head.story_id);
+        value["title"] = json!(head.title);
+        value["status"] = json!(head.status);
+    }
     Ok(value)
 }
 
@@ -1082,8 +1219,9 @@ pub(crate) mod tests {
         private_root: PathBuf,
         _home: crate::routines::test_support::TempHome,
     }
-    /// A git repository whose `content` folder holds `files`, all committed. Returns the
-    /// content folder, canonical as listings spell it.
+    /// A git repository whose `content` folder holds `files`, all committed and settled
+    /// past the racy-clean window, so their heads are kept. Returns the content folder,
+    /// canonical as listings spell it.
     pub(crate) fn committed_repo(
         files: &[(&str, &str)],
     ) -> (tempfile::TempDir, git2::Repository, PathBuf) {
@@ -1098,6 +1236,7 @@ pub(crate) mod tests {
                 let file = own.join(path);
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(&file, text).unwrap();
+                crate::perf_support::shaped_tree::settle(&file).unwrap();
                 index.add_path(&Path::new("content").join(path)).unwrap();
             }
             index.write().unwrap();

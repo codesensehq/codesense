@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: MIT */
+/* A tab an agent just added pulses once, in the focus colour, until the person touches its tile. */
+@keyframes cs-tile-tab-added {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ring) 70%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+.cs-tile-frame [data-tile-bar] [role="tab"][data-tile-tab-added] {
+  animation: cs-tile-tab-added 900ms ease-out 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-tile-frame [data-tile-bar] [role="tab"][data-tile-tab-added] {
+    animation: none;
+  }
+}

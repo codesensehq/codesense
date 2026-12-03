@@ -22,7 +22,8 @@ mod notify;
 mod reply_check;
 
 pub use command::{
-    command, legacy_verb, HookCommand, HookTarget, Verb, BRIDGE, HOST_ENV, LEGACY_COMMANDS,
+    command, command_for_tab, legacy_verb, token_arg, without_token, HookCommand, HookTarget,
+    HookToken, Verb, BRIDGE, HOST_ENV, LEGACY_COMMANDS, TOKEN_ARG, TOKEN_HEADER,
 };
 pub use notify::{notify, HookEnv, Outcome};
 pub use reply_check::{reply_check, Block, REPLY_CHECK_PATH};

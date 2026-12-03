@@ -1,12 +1,14 @@
 # The pinned edge
 
-_With the tiles preview on, the main window keeps up to three tiles on a thin strip at its right edge, one click away whatever the layout shows. The strip takes the right pane's place: the main window has no right pane while the preview is on. A window starts with the Inbox and Notes pinned. This is a preview: what works today is below._
+_With the tiles preview on, the main window keeps up to 64 tiles on a thin strip at its right edge, one click away whatever the layout shows. The strip takes the right pane's place: the main window has no right pane while the preview is on. A window starts with the Inbox and Notes pinned. This is a preview: what works today is below._
 
 ## Pins
 
 Each pin is a 32 px strip with its kind's icon and its name running down the strip. The Inbox pin carries a badge with how many Inbox items wait on you. A screen reader reads a pin by name, count and state, such as "Inbox, 2 wait on you, pinned", with ", open" while its overlay shows.
 
-Pins belong to the window, not to a team, workspace or group: switching any of them keeps the same pins. A window holds three at most.
+You can also pin a tile by dragging it to the window's right edge (see [Dragging tabs and tiles](tile-drag.md)).
+
+Pins belong to the window, not to a team, workspace or group: switching any of them keeps the same pins. A window holds 64 at most.
 
 ## Opening a pin
 
@@ -16,9 +18,9 @@ Click a pin to open its overlay: the pin's tile shows over the right of the tile
 
 A pin whose tile is also in the layout doesn't open an overlay: clicking it focuses that tile.
 
-## Pinning a fourth tile
+## A full edge
 
-When three tiles are pinned, pinning another asks which to unpin. The "Pinned holds 3" menu lists each pin as "Unpin ‹name›". Use the arrow keys, <kbd>Home</kbd> and <kbd>End</kbd> to move through it, and <kbd>Enter</kbd> or <kbd>Space</kbd> to choose. Cancel, or <kbd>Esc</kbd>, keeps the three you have.
+When 64 tiles are pinned, pinning another pins nothing, and the status line says "The right bar holds 64 pins. Unpin one to add another." The pins you have stay as they are.
 
 ## The Inbox count
 

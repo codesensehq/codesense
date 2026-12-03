@@ -58,6 +58,7 @@ vi.mock("@/tauri/commands", () => ({
   loadAppState: vi.fn().mockResolvedValue("{}"),
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
+  listManagedWorktrees: vi.fn().mockResolvedValue({ rows: [], reaped: 0 }),
   sessionsRunningProcesses: vi.fn(async (ids: string[]) => {
     if (backend.probeFails) throw new Error("ipc down");
     return ids.map((id) =>

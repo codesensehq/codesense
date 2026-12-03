@@ -39,15 +39,11 @@ test("saved dock choices restore on reload before any agent frame paints", async
     },
   });
   await pane.flush();
-  const savedState = () =>
-    pane.page.evaluate(() => {
-      const writes = (window as any).calls.filter(([name]: [string]) => name === "save_app_state");
-      return writes.length ? JSON.parse(writes.at(-1)[1].state) : null;
-    });
+  const savedState = () => pane.page.evaluate(() => (window as any).appState());
   await expect
     .poll(
       async () =>
-        (await savedState())?.liveHubUi?.[JSON.stringify(["ui:dock", "all"])]?.data.hiddenTeams,
+        (await savedState()).liveHubUi?.[JSON.stringify(["ui:dock", "all"])]?.data.hiddenTeams,
     )
     .toEqual(["fixture:ops"]);
   const saved = await savedState();

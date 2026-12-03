@@ -74,8 +74,12 @@ SHA-256 matches its pin. `bash scripts/fetch-bundled.sh --dry-run` prints the UR
 it would fetch. Every Tauri build and dev run first runs it with `--if-missing`,
 which fetches only what is missing and warns, keeping the file, when a binary there
 doesn't match its pin; run it without the flag to replace that binary. Linux's
-starship comes out of an archive whose hash is the one pinned, so a starship already
-in place is kept without a check; after a starship pin bump, run it without the flag.
+starship comes out of an archive whose hash is the one pinned, so each fetch leaves a
+stamp of that hash beside it (`.starship.pin-sha256`). A starship whose stamp names
+another pin, after a pin bump say, is fetched again, and the build stops if that
+download fails. One with no stamp, as every starship fetched before stamps has, is
+fetched again once; offline, it is kept with a warning that it may be stale, and the
+next run tries again.
 If a step fails on a clean checkout, please open an issue.
 
 A build from source uses the `internal` update channel by default and leaves out

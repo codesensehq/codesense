@@ -31,6 +31,7 @@ pub(crate) mod live_data_authoring;
 pub(crate) mod charge_tools;
 pub(crate) mod local_setup;
 pub(crate) mod machine_tools;
+pub(crate) mod named_workspace_tools;
 pub(crate) mod notes_tools;
 pub(crate) mod overview;
 pub(crate) mod probe_environment;
@@ -57,8 +58,10 @@ pub(crate) mod identity_tools;
 pub(crate) mod session_list;
 mod socket_server;
 pub mod state;
+pub(crate) mod terminal_tile;
 pub(crate) mod story_authoring;
 pub(crate) mod terminal_tabs;
+pub(crate) mod tile_tools;
 pub(crate) mod workspace_chat_tools;
 pub(crate) mod worktree_tools;
 

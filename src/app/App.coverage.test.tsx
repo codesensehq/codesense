@@ -124,6 +124,8 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 vi.mock("@/tauri/commands", () => ({
+  // Showing the window natively goes through Rust, which marks it shown.
+  windowShowSelf: vi.fn(() => Promise.resolve()),
   // The needs-you mail notifier reads the inbox on mount: an empty one.
   agentReadInbox: vi.fn().mockResolvedValue({
     conversations: [],

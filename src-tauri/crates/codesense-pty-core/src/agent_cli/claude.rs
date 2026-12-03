@@ -462,6 +462,8 @@ pub struct PermissionHook<'a> {
     pub tool_name: Option<&'a str>,
     pub tool_input: Option<&'a serde_json::Value>,
     pub permission_suggestions: Option<&'a serde_json::Value>,
+    /// The folder the CLI runs in, which its file prompts name a file from.
+    pub cwd: Option<&'a str>,
 }
 
 /// Claude Code's permission ask from its `PermissionRequest` hook: the tool, a bounded preview
@@ -553,6 +555,7 @@ pub fn permission_ask(
         choices,
         at_ms,
         menu_known,
+        cwd: hook.cwd.map(str::to_owned),
     }
 }
 
@@ -666,6 +669,7 @@ mod tests {
             tool_name: hook.get("tool_name").and_then(serde_json::Value::as_str),
             tool_input: hook.get("tool_input"),
             permission_suggestions: hook.get("permission_suggestions"),
+            cwd: hook.get("cwd").and_then(serde_json::Value::as_str),
         };
         permission_ask(hook, 7, |_, _| Some(3))
     }
@@ -876,6 +880,7 @@ mod tests {
                 tool_name: Some("Edit"),
                 tool_input: hook.get("tool_input"),
                 permission_suggestions: None,
+                cwd: None,
             },
             0,
             |path, old| {

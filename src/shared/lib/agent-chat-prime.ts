@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { injectAgentLine, type InjectOutcome } from "@/shared/lib/agent-session-injection";
+import {
+  agentInjectDeps,
+  injectAgentLine,
+  type InjectDeps,
+  type InjectOutcome,
+} from "@/shared/lib/agent-session-injection";
 import { logger } from "@/shared/lib/logger";
 
 /**
@@ -51,16 +56,19 @@ export interface PrimeDeps {
   inject: (
     sessionId: string,
     line: string,
-    deps?: undefined,
+    deps?: InjectDeps,
     opts?: { gate?: "shell" | "none" | "auto" },
   ) => Promise<InjectOutcome>;
 }
 
-const defaultPrimeDeps: PrimeDeps = { inject: injectAgentLine };
+const defaultPrimeDeps: PrimeDeps = {
+  inject: (sessionId, line, _deps, opts) => injectAgentLine(sessionId, line, agentInjectDeps, opts),
+};
 
 /**
  * Inject the prime/ping line into the CONFIRMED-LIVE agent (gate "none" — the
- * caller already waited on the liveness probe). A failure is logged, not fatal:
+ * caller already waited on the liveness probe), as an agent's input: a session waiting on a
+ * permission ask refuses it, so neither the line nor its Enter can answer the ask. A failure is logged, not fatal:
  * the session is still usable and the absent pong will route the user to the
  * AC-3a recovery affordance.
  */

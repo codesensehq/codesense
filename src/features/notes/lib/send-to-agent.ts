@@ -6,6 +6,8 @@ export type AgentSendOutcome =
   | { kind: "sent" }
   /** It may have reached the agent: never sent again on its own. */
   | { kind: "uncertain"; message: string }
+  /** Typed into its input, then an ask opened before Enter: never sent again on its own. */
+  | { kind: "typed"; message: string }
   | { kind: "failed"; message: string };
 
 /**
@@ -24,6 +26,16 @@ export async function sendToAgent(
     result = await sendPromptToAgent(row.handle, row.sessionId, text);
   } catch (e) {
     return { kind: "failed", message: `Couldn't send to ${label}: ${errorText(e)}` };
+  }
+  if (result.status === "typed" && result.code === "askOpen") {
+    const where = result.machine ? ` on ${result.machine}` : "";
+    const why =
+      result.message?.trim().replace(/\.+$/, "") ||
+      "it began waiting on a permission ask; don't send it again";
+    return {
+      kind: "typed",
+      message: `Typed into ${label}${where} but not submitted: ${why}.`,
+    };
   }
   switch (result.status) {
     case "submitted":

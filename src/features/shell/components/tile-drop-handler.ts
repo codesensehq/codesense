@@ -4,13 +4,19 @@
  * tab's own bar or on a terminal's caption in a workspace tile's panes, to its drop. With the tiles flag off nothing starts. The kit's controller
  * (`tile-drag.ts`) follows the pointer; the zones come from the kit's rule over the tiles as
  * drawn (`dragZoneTiles`, `resolveZoneAt`), and the drop runs the kit's op (`dropAt`, `moveTab`)
- * on the layout as it is at the drop.
+ * on the layout as it is at the drop. A tab or a tile dragged over a workspace tile's bar joins
+ * that tile at the bar's gap (`dropOnBar`), the bar marking the gap while it hovers.
  *
  * While the drag is live it holds the status line and posts the zone under the pointer as the
  * hint ("Join as tab: board.html"). Nothing is written until the drop. Esc, a lost pointer, the
  * window losing focus or any change to the layout under the drag (a tile closed, a tab moved by
  * an agent, a dragged terminal ending, exiting or hidden) cancels it: the hint goes, the status
  * line comes back, nothing moves.
+ *
+ * A terminal from a workspace on another machine joins none of these tiles, which are all this
+ * Mac's: it is offered no zone, and the hint says where it can go. A one-tab tile dragged to the
+ * window's right edge, while a pinned edge is in the window, pins there (`pinTileToEdge`); a tab
+ * dragged there is refused, as only a tile is pinned.
  *
  * A drop commits once through `commitTileLayout`, which records one layout undo step, focuses
  * what moved and posts one status line saying where it went, with Undo for 10 s. A terminal moves
@@ -19,6 +25,8 @@
  * rejects records nothing. Its Undo puts the layout back and the terminal in its home's tray.
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { machineLabelOf, UNKNOWN_MACHINE_LABEL } from "@/features/machines/lib/machine-offline";
+import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { getTileDragView, setTileDragView } from "@/features/viewer/lib/tile-drag-state";
 import {
@@ -30,6 +38,7 @@ import {
   undoTileLayout,
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
+import { pinKeyOf, pinTileToEdge } from "@/features/viewer/lib/tile-menu-moves";
 import { droppedBeside, movedText } from "@/features/viewer/lib/tile-move-hint";
 import { onceTerminalShown } from "@/features/viewer/lib/tile-shown-wait";
 import {
@@ -38,6 +47,7 @@ import {
   type TileTarget,
 } from "@/features/viewer/lib/tile-terminals";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import {
   clearStatusLine,
@@ -66,6 +76,7 @@ import {
 import {
   dragZoneTiles,
   dropAt,
+  dropOnBar,
   type TileDragSource,
   type TileDropZone,
 } from "@/shared/tiling/tile-drops";
@@ -81,6 +92,8 @@ import {
   type ZoneRect,
   type ZoneTile,
 } from "@/shared/tiling/zones";
+
+import { pinEdgeBand, pinEdgeZoneAt, type PinEdgeHit } from "@/features/shell/lib/pin-edge-zone";
 
 /** A press that may become a tile drag. */
 export interface TileDragPress {
@@ -165,15 +178,79 @@ function barTabs(bar: HTMLElement): { rect: DOMRect; tabs: BarTab[] } {
   return { rect: bar.getBoundingClientRect(), tabs };
 }
 
+/** Another tile's bar a tab or a tile can join, by its cell: a workspace tile's, whose centre
+ *  refuses a join. */
+interface JoinBar {
+  cell: string;
+  rect: DOMRect;
+  tabs: BarTab[];
+}
+
+/** The workspace tiles' bars `source` can join as drawn: none for a terminal or a workspace. */
+function joinBars(teamKey: string, layout: TileLayout, source: TileDragSource): JoinBar[] {
+  const workspaces = workspaceLeavesOf(teamKey);
+  if (source.kind === "terminal" || workspaces.has(source.cell)) return [];
+  const bars: JoinBar[] = [];
+  for (const cell of leafWorkspaceIds(layout.tree)) {
+    if (cell === source.cell || !workspaces.has(cell)) continue;
+    const frame = queryShown(
+      `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`,
+    );
+    const bar = frame?.querySelector<HTMLElement>(":scope > [data-testid='tile-tab-bar']");
+    if (bar) bars.push({ cell, ...barTabs(bar) });
+  }
+  return bars;
+}
+
+/** The place among `cell`'s tabs of a gap in its bar: before the first of its tabs the bar draws
+ *  past the gap (a workspace's own terminals' tabs are not its tabs), else after the last. */
+function barIndex(layout: TileLayout, bar: JoinBar, gap: number): number {
+  const { keys } = tabsOf(layout.cells, bar.cell);
+  const next = bar.tabs.slice(gap).find((t) => t.key !== bar.cell && keys.includes(t.key));
+  return next ? keys.indexOf(next.key) : keys.length;
+}
+
 const inside = (r: DOMRect, p: DragPoint) =>
   p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+
+const windowRect = (): ZoneRect => ({
+  left: 0,
+  top: 0,
+  width: window.innerWidth,
+  height: window.innerHeight,
+});
+
+/** Why a tab dragged to the pinned edge drops nothing there. */
+const PIN_TILE_ONLY = "Only a tile can be pinned.";
+
+/** Why a terminal from workspace `cell` joins none of these tiles, or null. The tiles are all
+ *  this Mac's, and a terminal running on another machine joins only that machine's tiles. */
+function remoteRefusalOf(teamKey: string, cell: string, name: string): string | null {
+  const record = useViewerStore.getState().workspaces[teamKey]?.find((w) => w.id === cell);
+  if (!isRemoteWorkspace(record)) return null;
+  const machine = machineLabelOf(record.location.machineId);
+  // A machine no loaded list names is "a remote machine": its tiles are "that machine's".
+  const tilesOf = machine === UNKNOWN_MACHINE_LABEL ? "that machine's" : machine;
+  return `${name} runs on ${machine}, so its tab joins only ${tilesOf} tiles. Move to New Window opens it in its own window.`;
+}
+
+/** Where a point drops: a gap in the source's own bar, a zone, or the pinned edge. */
+interface DragTarget {
+  gap: number | null;
+  /** Another tile's bar the drag would join, at `gap`. */
+  join: JoinBar | null;
+  zone: DragZoneHit | null;
+  tiles: ZoneTile[];
+  pin: PinEdgeHit;
+}
 
 /**
  * Follows `press` as a tile drag. Resolves to the drag's handle, or null with the flag off. A
  * press that never moves past the threshold is a click and does nothing.
  */
 export async function startTileDrag(press: TileDragPress): Promise<TileDragHandle | null> {
-  if (!(await tilesEnabled())) return null;
+  const tilesOn = await tilesEnabled();
+  if (!tilesOn) return null;
   current?.cancel();
   const { teamKey, source } = press;
   const start = layoutOf(teamKey);
@@ -182,10 +259,17 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const name = press.name ?? nameOfSource(teamKey, start, source);
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
   const drag = source.kind === "tile" ? "tile" : "tab";
+  const remoteRefusal =
+    source.kind === "terminal" ? remoteRefusalOf(teamKey, source.cell, name) : null;
+  // The pinned edge takes a one-tab tile, while one is in the window.
+  const pinnable =
+    source.kind === "tile" && pinEdgeSlot() !== null && pinKeyOf(teamKey, source.cell) !== null;
+  const pinLabel = `Pin ${name} to the right edge`;
   let hint = "";
   let unsubscribe = () => {};
   // The tiles as drawn when the drag starts: any layout change under it cancels it.
   let tiles: ZoneTile[] = [];
+  let bars: JoinBar[] = [];
 
   const showHint = (text: string) => {
     if (text === hint) return;
@@ -193,24 +277,40 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     postStatusLine({ key: STATUS_LINE_HINT_KEY, kind: "info", text });
   };
 
-  /** Where `point` drops: a gap in the source's own bar, else a zone. */
-  const targetAt = (point: DragPoint) => {
+  /** Where `point` drops: a gap in the source's own bar or in a bar it joins, the pinned edge,
+   *  else a zone. A tab at the edge over no zone is refused there. */
+  const targetAt = (point: DragPoint): DragTarget => {
     if (bar && source.kind === "tab" && inside(bar.rect, point))
-      return { gap: reorderGap(point.x, bar.tabs), zone: null, tiles: [] };
-    return { gap: null, zone: resolveZoneAt(point, tiles, { drag }), tiles };
+      return { gap: reorderGap(point.x, bar.tabs), join: null, zone: null, tiles: [], pin: null };
+    const join = bars.find((b) => inside(b.rect, point)) ?? null;
+    if (join)
+      return { gap: reorderGap(point.x, join.tabs), join, zone: null, tiles: [], pin: null };
+    const edge = pinEdgeZoneAt(point, windowRect(), { drag, tilesOn });
+    if (edge === "pin" && pinnable) return { gap: null, join: null, zone: null, tiles, pin: "pin" };
+    const zone = remoteRefusal ? null : resolveZoneAt(point, tiles, { drag });
+    // A window with no pinned edge has no edge to refuse a tab at.
+    const refused = !zone && edge === "refused" && pinEdgeSlot() !== null;
+    return { gap: null, join: null, zone, tiles, pin: refused ? "refused" : null };
   };
 
   const show = (point: DragPoint) => {
-    const { gap, zone, tiles } = targetAt(point);
+    const { gap, join, zone, tiles, pin } = targetAt(point);
     setTileDragView({
       source,
       name,
       point,
       tiles,
       zone,
-      gap: gap === null ? null : { cell: source.cell, index: gap },
+      gap: gap === null ? null : { cell: join?.cell ?? source.cell, index: gap },
+      pinEdge: pinnable
+        ? { rect: pinEdgeBand(windowRect()), live: pin === "pin", label: pinLabel }
+        : null,
     });
-    if (gap !== null) showHint(`Move ${name} here`);
+    if (join) showHint(`Join as tab: ${tileNameOf(teamKey, join.cell)}`);
+    else if (gap !== null) showHint(`Move ${name} here`);
+    else if (pin === "pin") showHint(pinLabel);
+    else if (remoteRefusal) showHint(remoteRefusal);
+    else if (pin === "refused") showHint(PIN_TILE_ONLY);
     else if (zone) showHint(`${zoneLabel(zone)}: ${tileNameOf(teamKey, zone.tileId)}`);
     else showHint(`Moving ${name}: Esc cancels`);
   };
@@ -229,6 +329,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       onStart: (point) => {
         holdStatusLine();
         tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
+        bars = joinBars(teamKey, start, source);
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
         // save that rebuilds the same tree is no change. So does a dragged terminal ending,
         // exiting or hidden.
@@ -248,9 +349,12 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       },
       onMove: show,
       onDrop: (point) => {
-        const { gap, zone } = targetAt(point);
+        const { gap, join, zone, pin } = targetAt(point);
         end();
-        if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
+        if (join && gap !== null)
+          joinBar(teamKey, source, join.cell, barIndex(start, join, gap), name);
+        else if (pin === "pin" && source.kind === "tile") void pinTileToEdge(teamKey, source.cell);
+        else if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
         else if (zone && source.kind === "terminal") dropTerminal(teamKey, source, zone, name);
         else if (zone) drop(teamKey, source, zone, name);
       },
@@ -279,8 +383,9 @@ function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, na
   const { keys } = tabsOf(layout.cells, source.cell);
   // The gap is among the tabs the bar draws; a bar folding tabs into +N draws fewer, so the gap
   // after the last drawn tab is right after it, before the folded ones.
-  const before = shown[gap]?.key;
-  const last = shown.at(-1)?.key;
+  // A workspace's bar also draws its terminals' tabs, which are not the cell's.
+  const before = shown.slice(gap).find((t) => keys.includes(t.key))?.key;
+  const last = shown.filter((t) => keys.includes(t.key)).at(-1)?.key;
   const at = before ? keys.indexOf(before) : last ? keys.indexOf(last) + 1 : keys.length;
   const to = reorderIndex(keys.indexOf(source.key), at);
   if (to === null) return;
@@ -292,6 +397,22 @@ function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, na
     teamKey,
     next ? `Moved ${name} before ${tileNameOf(teamKey, next)}` : `Moved ${name} to the end`,
   );
+}
+
+/** A tab or a tile dropped in a gap of another tile's bar, joining it there; run on the layout as
+ *  it is now. */
+function joinBar(
+  teamKey: string,
+  source: TileDragSource,
+  cell: string,
+  index: number,
+  name: string,
+) {
+  const dropped = dropOnBar(layoutOf(teamKey), source, cell, index);
+  if (!dropped) return;
+  if (!commitTileLayout(teamKey, dropped.layout, { gesture: "tile.dragJoin" })) return;
+  focusTileCell(teamKey, dropped.cell);
+  announce(teamKey, movedText(name, tileNameOf(teamKey, cell), "center"));
 }
 
 /** A drag dropped on a zone, run on the layout as it is now. */

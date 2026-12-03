@@ -93,6 +93,7 @@ import {
   closeTabIn,
   closeTabInTiles,
   commitTileLayout,
+  fileTileKeyOf,
   focusedTileOf,
   focusTileToward,
   holdsTileTab,
@@ -105,6 +106,7 @@ import {
   readTileKeysFlag,
   reopenLastClosed,
   resetTileKeysForTests,
+  resizeTileSplit,
   shiftFocusedTab,
   stepFocusedTab,
   takeTileTabBack,
@@ -395,6 +397,26 @@ describe("the surface other tile ops build on", () => {
     expect(actingTabTileOf(TEAM)).toBe(PLAN);
     useTileFocus.setState({ byTeam: {} });
     expect(actingTabTileOf(TEAM)).toBeNull();
+  });
+
+  it("a divider's release saves the split's sizes and records one layout step", () => {
+    seed();
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25])).toBe(true);
+    expect(tree()).toMatchObject({ kind: "split", sizes: [50, 25, 25] });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(nextLayoutUndo(KEY)?.before.tree).toMatchObject({ sizes: [40, 30, 30] });
+    expect(nextLayoutUndo(KEY)?.after.tree).toMatchObject({ sizes: [50, 25, 25] });
+    // The same sizes again are no change: no step is recorded.
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25])).toBe(false);
+    expect(undo.record).toHaveLastReturnedWith(false);
+  });
+
+  it("a double-click's even-out or a key step saves the split's sizes and records nothing", () => {
+    seed();
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25], { record: false })).toBe(false);
+    expect(tree()).toMatchObject({ kind: "split", sizes: [50, 25, 25] });
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(nextLayoutUndo(KEY)).toBeNull();
   });
 
   it("commits a layout once and records it under the layout undo key", () => {
@@ -939,6 +961,24 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/docs/spec.md");
     expect(openFileInTiles(TEAM, `${content}/board.html`)).toBe(true);
     expect(focused()).toBe(BOARD);
+  });
+
+  it("opens an image or an Excalidraw drawing of its team's content as its tile key", () => {
+    for (const path of [
+      "art/logo.png",
+      "art/photo.JPG",
+      "art/photo.jpeg",
+      "art/loop.gif",
+      "art/shot.webp",
+      "art/icon.svg",
+      "flows/login.excalidraw",
+    ]) {
+      seed(TREE, PLAN);
+      expect(fileTileKeyOf(TEAM, `${content}/${path}`)).toBe(`doc:acme:default/${path}`);
+      expect(openFileInTiles(TEAM, `${content}/${path}`)).toBe(true);
+      expect(tabsOf(cells(), PLAN).active).toBe(`doc:acme:default/${path}`);
+    }
+    expect(fileTileKeyOf(TEAM, `${content}/art/logo.bmp`)).toBeNull();
   });
 
   it("leaves any other file to today's open", () => {

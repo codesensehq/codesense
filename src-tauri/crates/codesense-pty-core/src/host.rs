@@ -14,10 +14,10 @@ use log::warn;
 #[cfg(not(feature = "e2e-dump"))]
 use crate::domain::DEBUG_DUMP_UNSUPPORTED;
 use crate::domain::{
-    ClientBootId, DebugDump, MonotonicClock, PortUnavailable, PtySessionId, PtySessionRuntime,
-    ReapOutcome, RespawnStart, SubmitOutcome, SubscribeResult, TeardownReason, TerminalDomain,
-    TerminalDomainEvent, TerminalEventSink, TerminalRegistry, TerminalText, ViewerId, ViewportId,
-    WorkspaceKey,
+    ClientBootId, DebugDump, InputOrigin, MonotonicClock, PortUnavailable, PtySessionId,
+    PtySessionRuntime, ReapOutcome, RespawnStart, SubmitOutcome, SubscribeResult, TeardownReason,
+    TerminalDomain, TerminalDomainEvent, TerminalEventSink, TerminalRegistry, TerminalText,
+    ViewerId, ViewportId, WorkspaceKey,
 };
 use crate::emulator::{
     EmulatorConfig, EmulatorDump, EmulatorError, EmulatorStatus, EmulatorSupervisor, EmulatorText,
@@ -496,7 +496,9 @@ impl TerminalHost {
         timeout_ms: u64,
         max_nudges: u32,
         bracket: bool,
+        origin: InputOrigin,
     ) -> Result<SubmitOutcome, PortUnavailable> {
+        let admit = |bytes: &[u8]| self.admit_input(session, origin, bytes);
         let submitted = self
             .runtime(&MonotonicClock::new())
             .submit_line_as(
@@ -507,9 +509,27 @@ impl TerminalHost {
                 timeout_ms,
                 max_nudges,
                 bracket,
+                &admit,
             )
             .map_err(PortUnavailable)?;
         Ok(SubmitOutcome { submitted })
+    }
+
+    /// Whether `bytes` from `origin` may reach `session` now, by its own
+    /// activity snapshot: an agent's input waits out the session's ask.
+    fn admit_input(
+        &self,
+        session: &PtySessionId,
+        origin: InputOrigin,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        crate::domain::refuse_while_asking(
+            self.activity()
+                .snapshot(session.as_str())
+                .map(|snapshot| snapshot.state),
+            origin,
+            bytes,
+        )
     }
 }
 
@@ -634,7 +654,14 @@ impl TerminalDomain for TerminalHost {
             .map_err(PortUnavailable)
     }
 
-    fn write(&self, session: &PtySessionId, bytes: &[u8]) -> Result<(), PortUnavailable> {
+    fn write(
+        &self,
+        session: &PtySessionId,
+        bytes: &[u8],
+        origin: InputOrigin,
+    ) -> Result<(), PortUnavailable> {
+        self.admit_input(session, origin, bytes)
+            .map_err(PortUnavailable)?;
         TerminalRegistry::write(&self.sessions, session.as_str(), bytes).map_err(PortUnavailable)
     }
 
@@ -646,9 +673,10 @@ impl TerminalDomain for TerminalHost {
         confirm_ms: u64,
         timeout_ms: u64,
         max_nudges: u32,
+        origin: InputOrigin,
     ) -> Result<SubmitOutcome, PortUnavailable> {
         self.submit_line_bracketed(
-            session, line, quiet_ms, confirm_ms, timeout_ms, max_nudges, false,
+            session, line, quiet_ms, confirm_ms, timeout_ms, max_nudges, false, origin,
         )
     }
 
@@ -658,10 +686,12 @@ impl TerminalDomain for TerminalHost {
         line: &str,
         quiet_ms: u64,
         timeout_ms: u64,
+        origin: InputOrigin,
     ) -> Result<SubmitOutcome, PortUnavailable> {
+        let admit = |bytes: &[u8]| self.admit_input(session, origin, bytes);
         let submitted = self
             .runtime(&MonotonicClock::new())
-            .submit_shell_line(session.as_str(), line, quiet_ms, timeout_ms)
+            .submit_shell_line(session.as_str(), line, quiet_ms, timeout_ms, &admit)
             .map_err(PortUnavailable)?;
         Ok(SubmitOutcome { submitted })
     }

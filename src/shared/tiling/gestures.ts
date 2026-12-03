@@ -44,13 +44,15 @@ type GestureId = (typeof GESTURE_IDS)[number];
 /**
  * The layout saves no person gesture makes: a key moves, so the layout is saved under the new one,
  * a terminal's move into a new tile fails and the tile is taken back out, or a launch finds no
- * group file and saves the one tile it shows.
+ * group file and saves the one tile it shows, or a workspace drawn only as the active one is kept
+ * when another tile's workspace becomes active.
  */
 export const SYSTEM_SAVES = [
   "rekey.workspace",
   "rekey.team",
   "rollback.tileMove",
   "launch.oneTile",
+  "focus.keepTiles",
 ] as const;
 
 type SystemSave = (typeof SYSTEM_SAVES)[number];

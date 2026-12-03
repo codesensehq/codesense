@@ -78,6 +78,8 @@ import { InboxSplit } from "@/features/inbox/components/inbox-split";
 import type { ChatStory } from "@/features/inbox/components/story-pin";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { NoLeadAgentCell } from "@/features/shell/components/empty-workspace-cell";
+import { storyLead } from "../lib/story-workspace";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
@@ -1862,6 +1864,8 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           autoFocus: isFocused && isActiveTab,
           neighbourTabId: isCell ? cellNeighbour.get(tab.id) : undefined,
           inTile,
+          // A tile's tab bar names its shown terminal; only a grid's cells need their own.
+          caption: !inTile || isCell,
         },
         shared,
       ),
@@ -2030,7 +2034,8 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
 });
 
 /** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
- *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
+ *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. A story
+ *  workspace with no lead and no terminal shows the no-lead agent cell instead. */
 export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   teamKey,
   workspaceId,
@@ -2044,7 +2049,15 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
+  const storyId = ws?.kind === "story" ? ws.storyId : undefined;
+  // An unread session list is not "no lead": the cell waits for it rather than flash.
+  const noLead = useInboxSessionsStore(
+    (s) => !!storyId && s.sessions !== null && storyLead(storyId, s.sessions) === null,
+  );
+  const noTabs = useWorkspaceTabs(teamKey, workspaceId).tabs.length === 0;
   if (!ws) return null;
+  // A story with no lead and no terminal keeps the CLI empty state's actions in its cell.
+  if (noLead && noTabs) return <NoLeadAgentCell teamKey={teamKey} />;
   return (
     <WorkspaceTerminalBody
       workspace={ws}
@@ -2140,6 +2153,15 @@ export const TerminalTabBody = memo(function TerminalTabBody({
     </div>
   );
 });
+
+/** A workspace's terminal tabs, its active tab and the CLI area's tab actions for its tile, for a
+ *  bar drawn outside the team view: a workspace leaf's bar in the tile host. */
+export function useWorkspaceTileTabs(teamKey: string, workspaceId: string) {
+  const { tabs, activeTabId } = useWorkspaceTabs(teamKey, workspaceId);
+  const focusTile = useFocusTile(teamKey, workspaceId);
+  const actions = useTileTabActions(teamKey, workspaceId, focusTile);
+  return { tabs, activeTabId, actions };
+}
 
 // ---------------------------------------------------------------------------
 // useTileTabActions — tab bundle scoped to ONE tile's workspace

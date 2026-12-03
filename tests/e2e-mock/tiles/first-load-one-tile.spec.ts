@@ -157,9 +157,9 @@ test("42 open terminals the host grids: one tile holds them all as tabs, the act
   await expect.poll(() => frameKeys(page)).toEqual([active]);
   const tile = page.locator(`[data-tile-frame="${active}"]`);
   // One body, the active terminal's, where the host's grid drew a cell per terminal.
-  const shown = tile.locator('[data-testid^="terminal-grid-caption-status-"]');
+  const shown = tile.locator("[data-focus-pane]:visible");
   await expect(shown).toHaveCount(1);
-  await expect(shown).toHaveAttribute("data-testid", "terminal-grid-caption-status-tab-07");
+  await expect(shown).toHaveAttribute("data-focus-pane", "tab-07");
   // Every terminal is still the workspace's, as a tab, and the host's grid is untouched.
   expect(
     await page.evaluate(() => {
@@ -222,7 +222,7 @@ test("a terminal shown as a tab is reached with the tab-cycle key @p0", async ({
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
   const { active } = await workspaces(page);
   const tile = page.locator(`[data-tile-frame="${active}"]`);
-  const shown = tile.locator('[data-testid^="terminal-grid-caption-status-"]');
+  const shown = tile.locator("[data-focus-pane]:visible");
   await expect(shown).toHaveCount(1);
   // The terminal after the shown one in the workspace's tab order.
   const next = await page.evaluate(
@@ -233,9 +233,9 @@ test("a terminal shown as a tab is reached with the tab-cycle key @p0", async ({
       const ids = layouts.flatMap((l) => l.tabs.map((t) => t.id));
       return ids[(ids.indexOf(shownId) + 1) % ids.length];
     },
-    [(await shown.getAttribute("data-testid"))!.replace("terminal-grid-caption-status-", "")],
+    [(await shown.getAttribute("data-focus-pane"))!],
   );
   await tile.click({ position: { x: 200, y: 150 } });
   await page.keyboard.press("ControlOrMeta+Shift+BracketRight");
-  await expect(shown).toHaveAttribute("data-testid", `terminal-grid-caption-status-${next}`);
+  await expect(shown).toHaveAttribute("data-focus-pane", next);
 });

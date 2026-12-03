@@ -17,6 +17,22 @@
     return node;
   }
   var imeKey = (event) => Boolean(event && (event.isComposing || event.keyCode === 229));
+  function insertUndoable(box, start, end, text) {
+    box.focus();
+    box.setSelectionRange(start, end);
+    let done = false;
+    if (!box.readOnly && typeof document.execCommand === "function") {
+      try {
+        done = document.execCommand("insertText", false, text) === true;
+      } catch {
+        done = false;
+      }
+    }
+    if (!done) {
+      box.setRangeText(text, start, end);
+      box.setSelectionRange(start + text.length, start + text.length);
+    }
+  }
 
   // src-tauri/src/http/routes/dashboard_kit/chat/copy.js
   var CHAT_COPY = {
@@ -2780,11 +2796,12 @@
     }));
     return { list, groups: data.groups.map((g, i) => ({ key: g.key, label: g.label.charAt(0).toUpperCase() + g.label.slice(1), items: list.filter((x) => x.group === i) })) };
   }
+  var namesAll = (item, words) => words.every((w) => item.names.includes(w));
   function searchEmoji(data, query) {
     const words = fold(query).split(/\s+/).filter(Boolean);
     const tiers = [[], [], []];
     for (const x of data.list) {
-      const tier = words.every((w) => x.names.includes(w)) ? 0 : words.every((w) => x.names.some((n) => n.startsWith(w))) ? 1 : words.every((w) => [...x.names, ...x.tags].some((n) => n.startsWith(w))) ? 2 : -1;
+      const tier = namesAll(x, words) ? 0 : words.every((w) => x.names.some((n) => n.startsWith(w))) ? 1 : words.every((w) => [...x.names, ...x.tags].some((n) => n.startsWith(w))) ? 2 : -1;
       if (tier >= 0) tiers[tier].push(x);
     }
     return tiers.flat();
@@ -2797,13 +2814,20 @@
     const tail = rest[0] === "️" ? rest.slice(1) : rest;
     return first + toneMark(tone) + tail.join("");
   }
-  var SHORTCODE = /(?:^|\s):(\p{L}\p{M}*\p{L}[\p{L}\p{M}\p{N}_-]*)$/u;
+  var LEAD = "(?:^|\\s):";
+  var SHORTCODE = new RegExp(`${LEAD}(\\p{L}\\p{M}*\\p{L}[\\p{L}\\p{M}\\p{N}_-]*)$`, "u");
+  var OPENS = new RegExp(`${LEAD}\\p{L}?$`, "u");
   var SHORTCODE_CHAR = /[\p{L}\p{M}\p{N}_-]/u;
   function shortcodeAt(value, caret) {
     if (typeof value !== "string" || !Number.isInteger(caret) || caret < 0 || caret > value.length) return null;
     if (SHORTCODE_CHAR.test(value.charAt(caret))) return null;
     const m = SHORTCODE.exec(value.slice(0, caret));
     return m ? { start: caret - m[1].length - 1, end: caret, query: m[1] } : null;
+  }
+  function shortcodeOpening(value, caret) {
+    if (typeof value !== "string" || !Number.isInteger(caret) || caret < 0 || caret > value.length) return -1;
+    const before = value.slice(0, caret);
+    return OPENS.test(before) ? before.lastIndexOf(":") : -1;
   }
   function markOf(name, word) {
     for (const m of name.matchAll(/[\p{L}\p{M}\p{N}+]+/gu)) {
@@ -2818,16 +2842,11 @@
     const words = fold(String(query).replace(/[_-]+/g, " ")).split(/\s+/).filter(Boolean);
     if (!words.length) return [];
     const found = searchEmoji(data, words.join(" "));
-    const named = found.filter((item) => words.every((w) => item.names.includes(w))).sort((a, b) => a.name.length - b.name.length);
-    return [...named, ...found.slice(named.length)].slice(0, limit).map((item) => {
+    const named = found.filter((item) => namesAll(item, words)).sort((a, b) => a.name.length - b.name.length);
+    return [...named, ...found.filter((item) => !named.includes(item))].slice(0, limit).map((item) => {
       const loose = words.find((w) => !item.names.some((n) => n.startsWith(w)));
       return { item, keyword: loose ? item.tags.find((t) => t.startsWith(loose)) ?? null : null, mark: markOf(item.name, words[0]) };
     });
-  }
-  function insertAt(value, start, end, text) {
-    const at = (n) => Math.max(0, Math.min(value.length, Number(n) || 0));
-    const [a, b] = [at(start), at(end)].sort((x, y) => x - y);
-    return { value: value.slice(0, a) + text + value.slice(b), caret: a + text.length };
   }
   var PART = "(?![\\p{Emoji_Modifier}\\p{Regional_Indicator}])(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Emoji_Modifier_Base}(?=\\p{Emoji_Modifier}))\\p{Emoji_Modifier}?";
   var JOINED = "\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?";
@@ -3316,7 +3335,6 @@
 
   // src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js
   var shortcodeIds = 0;
-  var OPENING = /(?:^|\s):\p{L}?$/u;
   function mountEmojiShortcodes(box, { load, onInsert = () => {
   }, tone: toneOf = () => 0, host, styles = true } = {}) {
     const doc = box.ownerDocument || document;
@@ -3336,14 +3354,14 @@
     root.append(rows, foot);
     (host ?? box.parentElement).append(root, status);
     box.setAttribute("aria-autocomplete", "list");
-    let data = null, loading = false, failedAt = null, at = null, matches = [], active = 0, dismissed = -1, composing = false, destroyed = false;
+    let data = null, loading = false, failedAt = null, failedText = null, at = null, matches = [], active = 0, dismissed = -1, composing = false, destroyed = false;
     const tone = () => {
       const t = Number(toneOf());
       return Number.isInteger(t) && t >= 0 && t <= 5 ? t : 0;
     };
     const glyphOf = (item) => withTone(item.e, item.toneable, tone());
-    function read(start) {
-      if (data || loading || destroyed || start === failedAt) return;
+    function read(start, retry = false) {
+      if (data || loading || destroyed || start === failedAt && !retry) return;
       loading = true;
       loadEmoji(load).then((d) => {
         data = d;
@@ -3352,6 +3370,7 @@
       }, () => {
         loading = false;
         failedAt = start;
+        failedText = box.value;
       });
     }
     function close() {
@@ -3401,12 +3420,13 @@
       select(0);
     }
     function update() {
+      if (failedText !== null && box.value !== failedText) failedText = null;
       const found = box.readOnly || composing || box.selectionStart !== box.selectionEnd ? null : shortcodeAt(box.value, box.selectionStart);
       if (!found) {
         dismissed = -1;
         close();
-        const before = box.value.slice(0, box.selectionStart);
-        if (!data && !box.readOnly && !composing && box.selectionStart === box.selectionEnd && OPENING.test(before)) read(before.lastIndexOf(":"));
+        const open = shortcodeOpening(box.value, box.selectionStart);
+        if (!data && !box.readOnly && !composing && box.selectionStart === box.selectionEnd && open >= 0) read(open, open === box.selectionStart - 1 && failedText === null);
         return;
       }
       if (found.start === dismissed) {
@@ -3436,12 +3456,9 @@
       const match = matches[i], found = current();
       if (!found || !match) return;
       const glyph = glyphOf(match.item), { start, end } = found;
-      const { value, caret } = insertAt(box.value, start, end, end < box.value.length ? glyph : glyph + " ");
       close();
-      box.value = value;
-      box.setSelectionRange(caret, caret);
-      box.focus();
-      onInsert(value, { e: match.item.e, name: match.item.name, toneable: match.item.toneable });
+      insertUndoable(box, start, end, end < box.value.length ? glyph : glyph + " ");
+      onInsert(box.value, { e: match.item.e, name: match.item.name, toneable: match.item.toneable });
     }
     const stop = (e) => {
       e.preventDefault();

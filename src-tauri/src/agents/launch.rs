@@ -620,6 +620,9 @@ impl fmt::Debug for LaunchSettingsFile {
 impl Drop for LaunchSettingsFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+        if let Some(session) = settings_file_session(&self.path) {
+            super::hook_token::forget(&session, &self.path);
+        }
     }
 }
 
@@ -648,7 +651,7 @@ pub fn apply_generated(
     cwd: &Path,
     attribution_hook_trust: bool,
 ) -> Result<AppliedLaunch, String> {
-    let mut applied = AppliedLaunch::default();
+    let mut applied = <AppliedLaunch as Default>::default();
     let descriptor = codesense_pty_core::agent_cli::descriptor(launch.runtime);
     // Line-attribution capture for a managed worktree. It never fails the launch: a git-ai
     // that is missing or broken comes back as a status with nothing wired.
@@ -717,13 +720,25 @@ pub fn apply_generated(
                         attribution.hook_command.as_deref(),
                     )
                     .ok_or("attribution hooks cannot be reconciled in launch settings")?;
-                    applied.settings = Some(write_settings_file(
+                    let token = super::hook_token::fresh();
+                    let bound = crate::commands::content_engine::bind_launch_hooks_to_tab(
+                        &mut content,
+                        launch.runtime,
+                        codesense_host_proto::hook::HookTarget::local(),
+                        &token,
+                    )
+                    .ok_or("launch settings have invalid hooks")?;
+                    let settings = write_settings_file(
                         &launch_settings_root()?,
                         cwd,
                         session_id,
                         &content,
                         flag,
-                    )?);
+                    )?;
+                    if bound {
+                        super::hook_token::hold(session_id, &settings.path, &token);
+                    }
+                    applied.settings = Some(settings);
                 }
                 overrides @ LaunchSettings::Overrides(_) => {
                     // The keys a saved Agent's startup may carry, and nothing else.
@@ -838,6 +853,15 @@ pub(crate) fn refresh_attribution(
                     plan.hook_command.as_deref(),
                 )
                 .ok_or("attribution hooks cannot be reconciled in the relaunch settings")?;
+                // The exited CLI's token was revoked; the relaunch gets a new one.
+                let token = super::hook_token::fresh();
+                let bound = crate::commands::content_engine::bind_launch_hooks_to_tab(
+                    &mut settings,
+                    request.runtime,
+                    codesense_host_proto::hook::HookTarget::local(),
+                    &token,
+                )
+                .ok_or("the relaunch settings have invalid hooks")?;
                 // Reuse the private-settings writer so replacement remains 0600. The old
                 // session lease continues to own the original path after this atomic rename.
                 let replacement = write_settings_file(
@@ -849,6 +873,9 @@ pub(crate) fn refresh_attribution(
                 )?;
                 std::fs::rename(LaunchSettingsFile::path(&replacement), path)
                     .map_err(|e| e.to_string())?;
+                if bound {
+                    super::hook_token::hold(session_id, path, &token);
+                }
             } else if plan.hook_command.is_some() {
                 plan = plan.unwired(
                     request,

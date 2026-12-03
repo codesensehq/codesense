@@ -218,6 +218,37 @@ describe("the ask a PermissionRequest carries", () => {
     });
   });
 
+  it("resolves the card from a reject's own answer event, which carries no hook or status", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask });
+    const answered_by = {
+      askId: "ask-run-1",
+      askAtMs: ask.at_ms,
+      by: "lead-b",
+      choiceId: "deny",
+      choiceLabel: "No, tell it what to do",
+      atMs: 99,
+    };
+    const statusBefore = useViewerStore.getState().aiStatusBySession["ask-1"];
+    emit("terminal-status-update", {
+      tab_session_id: "ask-1",
+      answered_by: { ...answered_by, askAtMs: 999 },
+    });
+    expect(entry(), "an answer to another ask").toEqual({ ask });
+    emit("terminal-status-update", { tab_session_id: "ask-1", answered_by });
+    expect(entry()).toEqual({
+      cleared: {
+        ask,
+        by: "agent",
+        atMs: expect.any(Number),
+        agent: { by: "lead-b", choice: "No, tell it what to do" },
+      },
+    });
+    expect(useViewerStore.getState().aiStatusBySession["ask-1"], "no status rides it").toBe(
+      statusBefore,
+    );
+  });
+
   it("stops watching the person's input once unmounted", () => {
     const view = renderHook(() => useTerminalStatusEvents());
     hook("PermissionRequest", { ask });
