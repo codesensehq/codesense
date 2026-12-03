@@ -120,6 +120,7 @@ fn a_file_taken_between_the_check_and_the_set_is_refused_naming_the_taker() {
         layout,
         SetLayoutOutcome {
             focused: Some("sat-1".to_owned()),
+            ..Default::default()
         },
     );
     assert_eq!(

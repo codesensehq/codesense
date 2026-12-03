@@ -13,9 +13,21 @@
  * `layoutRef` is null, the `layoutRef` otherwise, and a move state while a move to or
  * from this window is in flight or once its item has moved out.
  *
+ * A `shell: true` slice with the tiles flag on goes to `shellRenderer` (the workspace or group
+ * shell, `satellite-shell.tsx`, loaded only when a shell slice arrives) before the `layoutRef` check, and
+ * marks the org store as a satellite's so its org changes are never saved.
+ *
  * Nothing here imports `App.tsx` or a `skip` row (`boot-inventory.test.ts`).
  */
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
@@ -24,6 +36,8 @@ import type { LiveFrame } from "@/features/dashboard/lib/frame-lifecycle";
 import { frameOf } from "@/features/dashboard/lib/frame-of";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { markSatelliteOrgStore } from "@/shared/stores/org-store";
 import { windowShowMain } from "@/tauri/commands";
 
 import { BOOT_EXPORTS, BootRows, SATELLITE_ROWS } from "./boot-inventory";
@@ -156,6 +170,35 @@ export interface SatelliteRootProps {
   renderer?: SatelliteRenderer;
   /** The items this window has let go of in a move (`hand-off.ts`). */
   released?: ReleasedItems;
+  /** Draws a `shell: true` slice when the tiles flag is on; with the flag off the slice's
+   *  content goes to `renderer`. */
+  shellRenderer?: (slice: SliceView) => ReactNode;
+}
+
+// The shell pulls in the title bar, strip and tile host; a one-item satellite never loads them.
+const LazyShell = lazy(() =>
+  import("./satellite-shell").then((m) => ({ default: m.SatelliteShell })),
+);
+
+const defaultShellRenderer = (slice: SliceView): ReactNode => (
+  <Suspense fallback={null}>
+    <LazyShell slice={slice} />
+  </Suspense>
+);
+
+/** Whether the tiles flag is on, read once; false until the read settles. */
+function useTilesOn(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void tilesEnabled().then((value) => {
+      if (live) setOn(value);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return on;
 }
 
 const NOTHING_RELEASED = {
@@ -167,9 +210,12 @@ export function SatelliteRoot({
   source = EMPTY_SLICE_SOURCE,
   renderer = defaultSatelliteRenderer,
   released,
+  shellRenderer = defaultShellRenderer,
 }: SatelliteRootProps): ReactNode {
   // Installed before the rows first render, so they read this window's slice.
   useState(() => installSliceSource(source));
+  useState(markSatelliteOrgStore);
+  const tilesOn = useTilesOn();
   useEffect(() => installSliceSource(source), [source]);
   useSatellitePathRefresh();
   useReturnCheckListener();
@@ -177,11 +223,12 @@ export function SatelliteRoot({
   const slice = useSyncExternalStore(source.subscribe, source.current);
   const releases = released ?? NOTHING_RELEASED;
   useSyncExternalStore(releases.subscribe, releases.snapshot);
-  const content = satelliteContent(slice, released);
+  const shell = slice?.shell === true && !slice.pending && tilesOn;
+  const content = shell ? null : satelliteContent(slice, released);
   return (
     <div data-satellite-root className="h-screen w-screen overflow-hidden">
       <BootRows rows={SATELLITE_ROWS} />
-      {content && renderer(content)}
+      {shell ? shellRenderer(slice) : content && renderer(content)}
       <Toaster />
     </div>
   );

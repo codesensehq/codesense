@@ -53,8 +53,9 @@ export function satelliteItemTitle(key: ItemKey, teamName: string): string {
   return teamName ? `${name} · ${teamName}` : name;
 }
 
-/** Sets this satellite's native title. Every satellite sets it here, and nothing else does. */
-function useSatelliteTitle(title: string): void {
+/** Sets this satellite's native title: a one-item satellite's here, a shell window's in
+ *  `satellite-shell.tsx`, so each window has one caller. */
+export function useSatelliteTitle(title: string): void {
   useEffect(() => {
     currentWindow()
       .setTitle(title)

@@ -3,7 +3,7 @@
 //! Every window may call them but `window_main_state_applied`, `window_returning`,
 //! `window_confirm_main_flush`, `window_main_close_action`, `window_return_all`,
 //! `window_unfreeze_membership`, `window_remap_item`, `window_rekey_team` and
-//! `window_team_removed`, which `command_acl.json` keeps to `main`; the registry checks what
+//! `window_team_removed` and `window_set_repo`, which `command_acl.json` keeps to `main`; the registry checks what
 //! each window may change.
 
 use tauri::State;
@@ -15,7 +15,9 @@ use super::label::is_main;
 use super::lifecycle::{self, Lifecycle, MainClose, ReturnRefusal, ReturnedAll};
 use super::moves;
 use super::persist::{self, MainStateApplied};
-use super::registry::{RemapOutcome, SetLayoutOutcome, WindowRegistry, WindowSlice};
+use super::registry::{
+    LayoutAsk, RemapOutcome, RepoRefusal, SetLayoutOutcome, WindowRegistry, WindowSlice,
+};
 
 /// `label`'s slice. A window reads its own; `main` reads any.
 #[tauri::command]
@@ -46,16 +48,42 @@ pub fn window_ready(
     Ok(())
 }
 
-/// Sets `label`'s Layout, or focuses the window that already holds it.
+/// Sets `label`'s Layout, or names the window that already holds it (focused unless `auto`).
 #[tauri::command]
 pub fn window_set_layout(
     app: tauri::AppHandle,
     window: tauri::Window,
     registry: State<'_, WindowRegistry>,
+    life: State<'_, Lifecycle>,
     label: String,
     layout_ref: Option<String>,
+    auto: Option<bool>,
 ) -> Result<SetLayoutOutcome, String> {
-    registry.set_layout(&app, window.label(), &label, layout_ref)
+    let ask = LayoutAsk {
+        auto: auto.unwrap_or(false),
+        closing: life.in_round(&label),
+        needs_repo: true,
+    };
+    registry.set_layout_with(&app, window.label(), &label, layout_ref, ask)
+}
+
+/// Sets the context repo `label` is on; refused `repoNotAttached` for a repo that is not a
+/// registered attachment. Main-only (`command_acl.json`): `main` syncs its own from the org
+/// store.
+#[tauri::command]
+pub async fn window_set_repo(
+    app: tauri::AppHandle,
+    label: String,
+    repo: String,
+) -> Result<Option<RepoRefusal>, String> {
+    crate::commands::async_helpers::await_blocking("window_set_repo", move || {
+        let registry = tauri::Manager::state::<WindowRegistry>(&app);
+        // The sink is taken under the lock and read outside it: the read walks the disk.
+        let sink = registry.locked().sink();
+        let attached = persist::PersistSink::attached_repos(&*sink).unwrap_or_default();
+        registry.set_repo(&app, &label, repo, &attached)
+    })
+    .await
 }
 
 /// Focuses the satellite that owns `key`; returns its label, or `None` when `main` owns it.

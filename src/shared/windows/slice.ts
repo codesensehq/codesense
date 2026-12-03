@@ -31,6 +31,12 @@ export interface SliceView {
   number?: number;
   /** A pending move's target only: the item it waits for and where it comes from. */
   incoming?: { key: ItemKey; fromNumber: number };
+  /** The window renders a workspace or group (the tile shell) instead of one item. */
+  shell?: boolean;
+  /** The context repo (org slug) the window is on. */
+  repo?: string | null;
+  /** For this window's repo: each workspace or group id another window shows → its label. */
+  shownIn?: Record<string, string>;
 }
 
 export interface SliceSource {
