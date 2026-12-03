@@ -42,7 +42,7 @@ async function switchTo(page: Page, slug: string) {
 
 const trigger = (page: Page) => page.getByTestId("identity-menu-trigger");
 
-test("the title shows the repo name alone, owner/repo in its tooltip", async ({ page }) => {
+test("the title shows the repo name alone, owner/repo in its tooltip @p0", async ({ page }) => {
   await boot(page);
   await expect(page.getByTestId("identity-menu-org")).toHaveText("CodeSense Docs");
 
@@ -54,15 +54,16 @@ test("the title shows the repo name alone, owner/repo in its tooltip", async ({ 
   await expect(trigger(page)).not.toContainText("/");
   await expect(trigger(page)).not.toContainText("default");
 
-  // A local repo: its name and " · this Mac", never a missing remote.
+  // A local repo: its name and where it lives, never a missing remote. The machine's name
+  // follows the engine's platform: "this Mac" on macOS, "this computer" elsewhere.
   await switchTo(page, "scratch");
   await expect(page.getByTestId("identity-menu-org")).toHaveText("scratch");
-  await expect(trigger(page)).toHaveAttribute("title", "scratch · this Mac");
+  await expect(trigger(page)).toHaveAttribute("title", /^scratch · this (Mac|computer)$/);
   const label = (await trigger(page).getAttribute("aria-label")) ?? "";
   expect(label).not.toMatch(/null|undefined|\//);
 });
 
-test("a long repo name truncates within the trigger and still shows in a narrow window", async ({
+test("a long repo name truncates within the trigger and still shows in a narrow window @p1", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1000, height: 800 });
@@ -77,7 +78,7 @@ test("a long repo name truncates within the trigger and still shows in a narrow 
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
 });
 
-test("the switcher lists the user's repos only, and the Context nav reads no Team", async ({
+test("the switcher lists the user's repos only, and the Context nav reads no Team @p0", async ({
   page,
 }) => {
   await boot(page);
@@ -104,7 +105,7 @@ test("the switcher lists the user's repos only, and the Context nav reads no Tea
   expect((await pivot.getAttribute("aria-label")) ?? "").not.toMatch(/team/i);
 });
 
-test("Help › CodeSense Documentation opens the docs page", async ({ page }) => {
+test("Help › CodeSense Documentation opens the docs page @p0", async ({ page }) => {
   await boot(page);
   await switchTo(page, "acme/widgets");
   // Close the boot's docs tabs, so the action is what opens the page.

@@ -217,6 +217,8 @@ describe("CommandPaletteMount", () => {
         : [],
     );
     render(<CommandPaletteMount />);
+    // Wait for the index through a query: unfiltered, the actions fill the list's first rows.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "target" } });
     await screen.findByText("target");
     const searchAndOpen = () => {
       const input = screen.getByRole("combobox");
@@ -312,6 +314,8 @@ describe("CommandPaletteMount", () => {
       activeWorkspace: { "acme:shown": "previous-workspace" },
     });
     render(<CommandPaletteMount />);
+    // Through a query: unfiltered, the actions can push the team rows past the list's end.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "hidden" } });
     fireEvent.click(screen.getByText("hidden"));
     expect(useOrgStore.getState().activeTeamName).toBe("hidden");
     expect(useViewerStore.getState().contextHistory.back).toEqual([

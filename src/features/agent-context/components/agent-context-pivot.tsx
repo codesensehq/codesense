@@ -334,7 +334,7 @@ export function AgentContextPivot({
               className="px-2 pb-1.5 pt-2 text-xs text-muted-foreground"
               data-testid="agent-context-no-agents"
             >
-              No team agents yet. Create one in Agents.
+              No agents yet. Create one in Agents.
             </div>
           )}
           {agent && repos.length > 0 && (
@@ -347,14 +347,14 @@ export function AgentContextPivot({
                   onPick={() => pick({ agentKey: agent.key })}
                   register={where.register}
                   index={0}
-                  label="Team workspace"
+                  label="Context repo"
                   testId="agent-context-repo-none"
                   leading={
                     <FolderGit2 size={13} className="text-muted-foreground" aria-hidden="true" />
                   }
                 >
                   <span className="block truncate text-xs font-normal text-muted-foreground">
-                    No repo: what a team-workspace launch gets
+                    No repo: what a launch in the context repo gets
                   </span>
                 </Option>
                 {repos.map((r, i) => {

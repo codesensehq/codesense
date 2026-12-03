@@ -697,7 +697,8 @@ describe("IdentityMenu — the space switcher's look", () => {
     seedEveryday();
     render(<IdentityMenu />);
     const mark = within(trigger()).getByTestId("context-repo-mark");
-    expect(mark).toHaveAttribute("data-initials", "AC");
+    // Initials from the name it shows ("widgets"), not the display name ("Acme").
+    expect(mark).toHaveAttribute("data-initials", "WI");
     // The mark is decoration: the trigger's name stays the repo's.
     expect(mark).toHaveAttribute("aria-hidden", "true");
     expect(trigger()).toHaveAccessibleName(ACME);
@@ -708,7 +709,7 @@ describe("IdentityMenu — the space switcher's look", () => {
     render(<IdentityMenu />);
     await openByClick();
     const bolt = screen.getByTestId(`org-switcher-row-${BOLT}`);
-    expect(within(bolt).getByTestId("context-repo-mark")).toHaveAttribute("data-initials", "BO");
+    expect(within(bolt).getByTestId("context-repo-mark")).toHaveAttribute("data-initials", "YA");
     // Initials are generated content, so the row's text is just its name.
     expect(bolt).toHaveTextContent(/^yard$/);
     const user = userEvent.setup();

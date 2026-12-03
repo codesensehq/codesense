@@ -36,6 +36,7 @@ import { runsWaitingText } from "@/shared/lib/runs-waiting-text";
 import { menuItems, useMenuRoving } from "@/shared/hooks/use-menu-roving";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useCurrentUser } from "@/shared/lib/get-current-user";
+import { localMachinePhrase } from "@/shared/lib/local-machine";
 import { switchContextToOrg } from "@/features/viewer/lib/context-switch";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
@@ -87,11 +88,11 @@ function contextRepoName(org: Pick<Org, "slug">): string {
   return org.slug.split("/").pop() || org.slug;
 }
 
-/** Its tooltip: `owner/repo` for a repo with a remote, the name and " · this Mac" for a local
- *  one. */
+/** Its tooltip: `owner/repo` for a repo with a remote; for a local one, the name and where it
+ *  lives (" · this Mac", or " · this computer" off macOS). */
 function contextRepoTitle(org: Pick<Org, "slug" | "remote_url">): string {
   if (isCodesenseDocs(org.slug)) return CODESENSE_DOCS_DISPLAY_NAME;
-  return org.remote_url ? org.slug : `${contextRepoName(org)} · this Mac`;
+  return org.remote_url ? org.slug : `${contextRepoName(org)} · ${localMachinePhrase()}`;
 }
 
 /** Rows in the order of the names they show; two owners' same-named repos by their slug. */
@@ -202,7 +203,7 @@ function IdentityMenuBody({ machinesNeedYou }: { machinesNeedYou: number }) {
         >
           {activeOrg ? (
             <>
-              <ContextRepoMark slug={activeOrg.slug} name={activeOrg.display_name} size={18} />
+              <ContextRepoMark slug={activeOrg.slug} name={contextRepoName(activeOrg)} size={18} />
               <span
                 data-testid="identity-menu-org"
                 className="min-w-0 truncate font-medium text-foreground"
@@ -357,7 +358,7 @@ function ContextRepoSection({
               onClick={() => activate(org.slug)}
               className={cn(MENU_ITEM, canDisable && "pr-8")}
             >
-              <ContextRepoMark slug={org.slug} name={org.display_name} size={20} />
+              <ContextRepoMark slug={org.slug} name={contextRepoName(org)} size={20} />
               <span className="truncate">{contextRepoName(org)}</span>
               {isActive && (
                 <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
@@ -482,7 +483,7 @@ function YouSection({
         <MenuLeadIcon>
           <Bot size={15} strokeWidth={1.75} />
         </MenuLeadIcon>
-        <span>Agent definitions</span>
+        <span>Agents</span>
       </button>
       <button
         type="button"

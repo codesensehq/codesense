@@ -114,7 +114,11 @@ describe("AgentContextPivot (SW-XS-15)", () => {
       within(where)
         .getAllByRole("option")
         .map((o) => o.textContent),
-    ).toEqual(["Team workspaceNo repo: what a team-workspace launch gets", "codesense", "website"]);
+    ).toEqual([
+      "Context repoNo repo: what a launch in the context repo gets",
+      "codesense",
+      "website",
+    ]);
   });
 
   it("picking an agent keeps the repo; picking a repo keeps the agent; Team clears both", () => {
@@ -187,7 +191,7 @@ describe("AgentContextPivot (SW-XS-15)", () => {
     renderPivot(pivot({ agents: [], agent: null, repo: null, view: null }));
     open();
     expect(screen.getByTestId("agent-context-no-agents")).toHaveTextContent(
-      "No team agents yet. Create one in Agents.",
+      "No agents yet. Create one in Agents.",
     );
   });
 });
