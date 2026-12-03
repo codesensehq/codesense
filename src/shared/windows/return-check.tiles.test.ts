@@ -15,6 +15,10 @@ vi.mock("@/tauri/commands", () => ({
   checkPathExists: vi.fn().mockResolvedValue(true),
   windowGetSlice: vi.fn().mockRejectedValue(new Error("no registry")),
   windowReturnCheckAck: vi.fn().mockResolvedValue(true),
+  terminalCloseTab: vi.fn(),
+  terminalCloseWorkspace: vi.fn(),
+  dashboardKillByHandle: vi.fn(),
+  endUnownedTerminalSession: vi.fn(),
 }));
 
 const order = vi.hoisted(() => [] as string[]);
@@ -38,7 +42,15 @@ import {
   resetTileFileEditForTests,
   setTileFileEditing,
 } from "@/features/viewer/lib/tile-file-edit";
-import { windowReturnCheckAck } from "@/tauri/commands";
+import { isTileDirty } from "@/features/viewer/lib/tile-dirty-guard";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  dashboardKillByHandle,
+  endUnownedTerminalSession,
+  terminalCloseTab,
+  terminalCloseWorkspace,
+  windowReturnCheckAck,
+} from "@/tauri/commands";
 
 import type { ItemKey } from "./item-key";
 import { isWindowClosing, onReturnCheck, onReturnCheckCancel } from "./return-check";
@@ -47,6 +59,13 @@ import { installSliceSource } from "./slice";
 const FILE = "doc:acme:docs/a.md";
 const TILE: ItemKey = { kind: "tile", team: "acme:docs", id: FILE };
 const ack = vi.mocked(windowReturnCheckAck);
+const ROUND_REASONS = ["close", "main_close", "profile_switch", "repo_removed"];
+const SESSION_ENDERS = [
+  terminalCloseTab,
+  terminalCloseWorkspace,
+  dashboardKillByHandle,
+  endUnownedTerminalSession,
+].map((fn) => vi.mocked(fn));
 const notice = vi.spyOn(toast, "info").mockImplementation(() => "");
 
 function holding(shell: boolean): void {
@@ -95,4 +114,59 @@ it("a satellite that is not a shell ignores a dirty file tile and answers clean"
   await onReturnCheck({ reason: "close", budgetMs: 500 });
   expect(order).not.toContain("flushGroupCommits");
   expect(ack).toHaveBeenCalledWith(false);
+});
+
+describe.each(ROUND_REASONS)("reason %s: what the round leaves alone", (reason) => {
+  const storeDeletes = () => [
+    vi.spyOn(useViewerStore.getState(), "closeTab"),
+    vi.spyOn(useViewerStore.getState(), "closeAllTabs"),
+  ];
+
+  it.each([
+    ["clean", false],
+    ["dirty", true],
+  ])("a %s window makes no store delete and ends no session", async (_name, dirty) => {
+    holding(true);
+    setTileFileDirty(FILE, dirty);
+    const deletes = storeDeletes();
+    for (const spy of SESSION_ENDERS) spy.mockClear();
+    await onReturnCheck({ reason, budgetMs: 500 });
+    for (const spy of [...deletes, ...SESSION_ENDERS]) expect(spy).not.toHaveBeenCalled();
+    // The file's dirty entry is the round's to keep, not to drop.
+    expect(isTileDirty(FILE)).toBe(dirty);
+    for (const spy of deletes) spy.mockRestore();
+  });
+
+  it("a window whose ack never lands still finishes its round and answers once", async () => {
+    holding(true);
+    ack.mockClear().mockRejectedValue(new Error("no ack channel"));
+    await expect(onReturnCheck({ reason, budgetMs: 500 })).resolves.toBeUndefined();
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledWith(false);
+    // Silence is the registry's to settle; this window stays closing until the cancel.
+    expect(isWindowClosing()).toBe(true);
+    onReturnCheckCancel();
+    expect(isWindowClosing()).toBe(false);
+  });
+});
+
+describe.each(["profile_switch", "main_close"])("reason %s: one answer per round", (reason) => {
+  it("a dirty window acks dirty exactly once and never starts closing", async () => {
+    holding(true);
+    setTileFileDirty(FILE, true);
+    await onReturnCheck({ reason, budgetMs: 500 });
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledWith(true);
+    expect(isWindowClosing()).toBe(false);
+  });
+
+  it("a clean window acks clean exactly once, then the cancel lets edits start again", async () => {
+    holding(true);
+    await onReturnCheck({ reason, budgetMs: 500 });
+    expect(ack).toHaveBeenCalledTimes(1);
+    expect(ack).toHaveBeenCalledWith(false);
+    onReturnCheckCancel();
+    setTileFileEditing(FILE, true);
+    expect(isTileFileEditing(FILE)).toBe(true);
+  });
 });
