@@ -27,8 +27,13 @@ function emojiIcon(doc,name){
  for(const [tag,attrs] of EMOJI_ICONS[name]||[]){const shape=doc.createElementNS(NS,tag);for(const [key,value] of Object.entries(attrs))shape.setAttribute(key,value);svg.append(shape);}
  return svg;
 }
-const CELL_PX=36,MAX_COLS=16;
+const CELL_PX=36,MAX_COLS=16,CHROME_PX=40;
 let emojiIds=0;
+// emojiColumns(width, {max, chrome}): the columns of 36px cells that fit `width`, at least 1 and at most `max` (the picker's 16 by default; a popover passes
+// 8). `chrome` is the picker's padding and scrollbar gutter (chat.css `.cs-emoji.ep`, 40px); pass 0 for a width measured inside them.
+export function emojiColumns(width,{max=MAX_COLS,chrome=CHROME_PX}={}){
+ return Math.max(1,Math.min(max,MAX_COLS,Math.floor((width-chrome)/CELL_PX)||0));
+}
 
 // mountEmojiPicker(el, {onPick, recents, tone, onTone, hint, load, anchor, onClose, styles}): the popover, appended to `el` (closed until open()).
 // - onPick(glyph, item): a pick, with the skin tone applied; the picker has already closed with reason 'pick'.
@@ -260,7 +265,8 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
   if(isTab||radio){
    if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
    e.preventDefault();e.stopPropagation();
-   const items=[...e.target.parentElement.querySelectorAll('button')];
+   // A hidden tab (Recent, with nothing in it) is skipped.
+   const items=[...e.target.parentElement.querySelectorAll('button:not([hidden])')];
    const next=items[(items.indexOf(e.target)+(e.key==='ArrowRight'?1:-1)+items.length)%items.length];
    for(const item of items)item.tabIndex=item===next?0:-1;
    next.focus();

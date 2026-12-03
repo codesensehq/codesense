@@ -269,6 +269,7 @@ describe("kit.chat", () => {
     expect(Object.keys(kitOf().chat).sort()).toEqual([
       "core",
       "createSendState",
+      "emojiColumns",
       "emojiPicker",
       "emojiShortcodes",
       "gifPicker",
