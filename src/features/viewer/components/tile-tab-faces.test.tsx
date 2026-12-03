@@ -255,6 +255,7 @@ describe("a tab's face from its key", () => {
     ["dashboard:built-in:acme/inbox", "dashboard", "inbox", "inbox · acme"],
     ["doc:acme:core/notes/plan.md", "file", "plan.md", "notes/plan.md"],
     ["doc:acme:core/dashboards/status.html", "file", "status.html", "status.html · core"],
+    ["docpath:acme:core//home/me/app/src/main.ts", "file", "main.ts", "/home/me/app/src/main.ts"],
     ["story-page:DEMO-63", "story", "DEMO-63", "DEMO-63"],
     ["diff:context:ctx-demo", "diff", "Diff", undefined],
     ["notes:scratch", "notes", "Notes", undefined],
