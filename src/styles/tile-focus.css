@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* The focused tile (`data-tile-focused` on its frames, from the tile-focus store): a 1 px edge in
-   the focus colour and a bar tinted with it, and only its selected tab underlined in it. Every
-   other tile's selected tab is underlined in grey. Drawn over the body, so a terminal or a page
-   in the tile never covers the edge. */
+   the focus colour and a bar tinted with it. Drawn over the body, so a terminal or a page in the
+   tile never covers the edge.
+
+   A selected tab, in a tile's bar or the editor's strip, is a raised fill with an even 1 px ring
+   that follows its radius; in the focused tile the fill and ring take the focus colour. Never a
+   line along one edge, which a rounded tab would clip. */
 
 .cs-tile-frame {
   position: relative;
@@ -18,9 +21,13 @@
 .cs-tile-frame[data-tile-focused] > [data-tile-bar] {
   background-color: color-mix(in srgb, var(--ring) 18%, var(--background));
 }
-.cs-tile-frame [data-tile-bar] [role="tab"][aria-selected="true"] {
-  box-shadow: inset 0 -2px 0 var(--muted-foreground);
+[data-tile-bar] [role="tab"][aria-selected="true"],
+[data-editor-tabs] [role="tab"][aria-selected="true"] {
+  background-color: var(--theme-surface-viewer-raised);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
 }
-.cs-tile-frame[data-tile-focused] [data-tile-bar] [role="tab"][aria-selected="true"] {
-  box-shadow: inset 0 -2px 0 var(--ring);
+.cs-tile-frame[data-tile-focused] [data-tile-bar] [role="tab"][aria-selected="true"],
+.cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
 }

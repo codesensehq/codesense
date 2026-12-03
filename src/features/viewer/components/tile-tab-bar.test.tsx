@@ -687,13 +687,26 @@ describe("TileTabFrame in the tile host", () => {
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={null} />));
     expect(document.querySelectorAll("[data-tile-focused]")).toHaveLength(0);
 
-    // The stylesheet: the focused tile's selected tab is underlined in the focus colour and its
-    // bar tinted with it; every other tile's selected tab is underlined in grey.
+    // The stylesheet: every selected tab is a raised fill in an even 1 px ring, never a line along
+    // one edge; the focused tile's takes the focus colour, and its bar is tinted with it.
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />));
     const tab = (key: string) => within(frameOf(key)).getByRole("tab", { selected: true });
     const bar = (key: string) => within(frameOf(key)).getByTestId("tile-tab-bar");
-    expect(declared(tab(NOTES), "box-shadow")).toBe("inset 0 -2px 0 var(--ring)");
-    expect(declared(tab(SHELL), "box-shadow")).toBe("inset 0 -2px 0 var(--muted-foreground)");
+    expect(declared(tab(NOTES), "box-shadow")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
+    );
+    expect(declared(tab(NOTES), "background-color")).toBe(
+      "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
+    );
+    expect(declared(tab(SHELL), "box-shadow")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
+    );
+    expect(declared(tab(SHELL), "background-color")).toBe("var(--theme-surface-viewer-raised)");
+    for (const key of [NOTES, SHELL]) {
+      expect(tab(key).className).toMatch(/(^|\s)h-6(\s|$)/);
+      expect(tab(key).className).toMatch(/(^|\s)rounded-\[6px\](\s|$)/);
+      expect(tab(key).className).not.toMatch(/rounded-t-|border-t|-mb-px/);
+    }
     expect(declared(bar(NOTES), "background-color")).toContain("var(--ring)");
     expect(declared(bar(SHELL), "background-color")).toBeUndefined();
   });
