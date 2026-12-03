@@ -10,9 +10,15 @@
  * (`terminal_detach_view`); the target attaches as its own viewer and replays the snapshot. A
  * body this window never mounted acks at once with nothing to flush. A claim finds a body on
  * screen here `visible` and lets nothing go.
+ *
+ * In `main`, a terminal tile let go stays held (`movingTileKeys`) until the owner map names its
+ * new owner or the move aborts, so the orphan reconcile never returns it to a tray mid-move.
  */
+import { movingTileKeys } from "@/features/viewer/lib/tile-terminals";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { terminalManager } from "@/shared/terminal/terminal-manager";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { terminalDetachView } from "@/tauri/commands";
 
 import { isItemDirty, type HandOffSide } from "./hand-off";
@@ -50,10 +56,13 @@ export function tileHandOffSide(): HandOffSide<void> {
       // it, keeps the body here.
       if (origin === "claim" && tileBodyVisible(key.id)) return "visible";
       if (tileBusy(key.id)) return "dirty";
+      const kind = tileKindOf(key.id);
+      if (isMainWindow() && (kind === "shell" || kind === "agent")) movingTileKeys.add(key.id);
       releaseTileBody(key.id);
       return true;
     },
     takeBack(key) {
+      movingTileKeys.delete(key.id);
       restoreTileBody(key.id);
     },
     committed(key) {

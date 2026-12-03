@@ -11,8 +11,14 @@
  * resolves once that is done. While a shell's kill runs it is in `endingTileKeys`, so the orphan
  * reconcile never returns it to a tray; one whose end fails the close returns there itself, and
  * refuses with `endFailed`.
+ *
+ * In a satellite the close returns nothing itself: `main` returns every terminal, so one
+ * window's returns dedupe. A shell's key stays the satellite's in the owner map until its end
+ * settles, so `main` counts it held while the kill runs, and is then let go; an agent's key is
+ * let go at once. `main`'s reconcile returns whatever is still running, once.
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -25,6 +31,7 @@ import {
 } from "@/shared/tiling/tile-before-close";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { closeTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { releaseTileKey } from "@/shared/windows/tile-key-release";
 
 import {
   getViewerState,
@@ -86,11 +93,13 @@ export async function closeTileTab(
   // The ask may have waited: closed meanwhile, there is nothing left to close.
   if (!heldIn(teamKey, cell, key)) return NOT_HELD;
   const kind = tileKindOf(key);
+  const satellite = !isMainWindow();
   const agentSession =
     kind === "agent"
       ? runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions)
       : null;
-  if (kind === "shell") endingTileKeys.add(key);
+  // A satellite never reconciles: `main` holds its shell by the owner map instead.
+  if (kind === "shell" && !satellite) endingTileKeys.add(key);
   let endFailed = false;
   try {
     if (!leave?.()) {
@@ -111,7 +120,7 @@ export async function closeTileTab(
         logger.warn("terminal", `end tiled terminal failed: ${getErrorMessage(e)}`);
         endFailed = true;
       }
-    } else if (agentSession) {
+    } else if (agentSession && !satellite) {
       const s = getViewerState();
       const home = selectSessionHome(s, agentSession);
       if (home?.teamKey === teamKey && selectTerminalPlace(s, key, () => agentSession) === "tile")
@@ -121,7 +130,9 @@ export async function closeTileTab(
     // Whatever threw, the reconcile may return the shell to a tray again.
     if (kind === "shell") endingTileKeys.delete(key);
   }
+  if (satellite && isTerminalTileKey(key)) await releaseTileKey(teamKey, key);
   if (!endFailed) return CLOSED;
+  if (satellite) return END_FAILED;
   // Out of its cell and still running: straight back to its tray, not at the next reconcile.
   await returnToTray({ teamKey, tabId: key });
   return END_FAILED;

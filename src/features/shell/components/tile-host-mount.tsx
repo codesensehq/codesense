@@ -107,7 +107,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
 import { hiddenLeavesOf, tileViewZoomOf } from "@/shared/tiling/tile-view-zoom";
-import { focusTileCell, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
+import { focusTileCell, restoreTileView, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
@@ -785,7 +785,7 @@ function ActiveTeamHost({
       data-tile-host-mount=""
       onKeyDown={(e) => {
         if (e.key === "Escape" && teamKey && zoom && isExpandEscapeTarget(e.target)) {
-          useTileExpand.getState().restore(teamKey);
+          restoreTileView(teamKey);
           if (expandedCell) focusTileCell(teamKey, expandedCell);
         }
       }}

@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import type { MosaicNode } from "./mosaic-tree";
+import type { TileViewMode } from "./tile-view-zoom";
 
 /** A workspace's or a group's layout at one moment: plain data, no tab content. */
 export interface LayoutSnapshot {
@@ -17,6 +18,14 @@ export interface LayoutSnapshot {
   tree: MosaicNode | null;
   /** Each tile's tab ids in order, by tile (leaf) id. */
   tabs: Readonly<Record<string, readonly string[]>>;
+  /** The tile shown expanded, full width or full height, when one is. */
+  view?: LayoutView | null;
+}
+
+/** A tile's view: the cell and how it is expanded, the tiles it hides still in the tree. */
+export interface LayoutView {
+  cell: string;
+  mode: TileViewMode;
 }
 
 /** Who made a layout change: the person, or an agent by its id. */
@@ -67,9 +76,20 @@ function sameTabs(a: LayoutSnapshot["tabs"], b: LayoutSnapshot["tabs"]): boolean
   });
 }
 
-/** Whether two snapshots are the same layout: same key, tree (sizes within float noise) and tabs. */
+/** Whether two views are the same: none, or the same cell expanded the same way. */
+export function sameView(a?: LayoutView | null, b?: LayoutView | null): boolean {
+  return (a?.cell ?? null) === (b?.cell ?? null) && (a?.mode ?? null) === (b?.mode ?? null);
+}
+
+/** Whether two snapshots are the same layout: same key, tree (sizes within float noise), tabs
+ *  and view. */
 function sameLayout(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
-  return a.key === b.key && sameTree(a.tree, b.tree) && sameTabs(a.tabs, b.tabs);
+  return (
+    a.key === b.key &&
+    sameTree(a.tree, b.tree) &&
+    sameTabs(a.tabs, b.tabs) &&
+    sameView(a.view, b.view)
+  );
 }
 
 function copyTree(node: MosaicNode | null): MosaicNode | null {
@@ -87,7 +107,8 @@ function copyTree(node: MosaicNode | null): MosaicNode | null {
 function copySnapshot(s: LayoutSnapshot): LayoutSnapshot {
   const tabs: Record<string, readonly string[]> = {};
   for (const [tile, list] of Object.entries(s.tabs)) tabs[tile] = [...list];
-  return { key: s.key, tree: copyTree(s.tree), tabs };
+  const view = s.view ? { view: { cell: s.view.cell, mode: s.view.mode } } : {};
+  return { key: s.key, tree: copyTree(s.tree), tabs, ...view };
 }
 
 /**

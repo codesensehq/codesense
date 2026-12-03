@@ -24,6 +24,12 @@ import {
   type SeedTab,
 } from "@/test/terminal-layout-harness";
 import { terminalLayoutSourceMock as host } from "@/test/terminal-layout-source-mock";
+import {
+  feedTileKeysFromOwnerMap,
+  reconcileTiledTerminals,
+} from "@/features/viewer/lib/tile-terminals";
+import { canonicalItemKey } from "@/shared/windows/item-key";
+import { applyOwnerMap, resetOwnerMapForTests } from "@/shared/windows/owner-map";
 
 /**
  * A CLI-workspace terminal moved into a tile: the same PTY, out of the strip and tray, still
@@ -388,6 +394,60 @@ describe("a home's close never kills a tile's PTY", () => {
     // Still a tile's, with its home's id and no record: its body shows it without one.
     expect(selectTerminalPlace(s(), "a")).toBe("tile");
     expect(selectSessionHome(s(), "a")).toMatchObject({ workspaceId: "w1", workspace: undefined });
+  });
+});
+
+describe("a tiled tab whose tile a satellite holds keeps its home rules", () => {
+  let stopFeed: () => void = () => {};
+  /** The tab moves into a tile of `main`, then its tile into a satellite's window: `main`'s
+   *  cells let it go, and the owner map names the satellite. */
+  async function intoSatellite(session: string) {
+    s().moveTerminalTabToTile(TEAM, session, CELL);
+    await settle();
+    useTileCellTabs.setState({ byTeam: {} });
+    applyOwnerMap({ [canonicalItemKey({ kind: "tile", team: TEAM, id: session })]: "sat-1" });
+    reconcileTiledTerminals([]);
+    await settle();
+  }
+  beforeEach(() => {
+    useViewerStore.setState({ stateLoaded: true });
+    applyOwnerMap({});
+    stopFeed = feedTileKeysFromOwnerMap();
+  });
+  afterEach(() => {
+    stopFeed();
+    resetOwnerMapForTests();
+  });
+
+  it("moving a workspace's only tab minimizes its home, which stays its home", async () => {
+    seed({ w1: ["a"], w2: ["c"] });
+    await intoSatellite("a");
+    expect(s().softClosedWorkspaces[TEAM]?.w1).toBeDefined();
+    expect(selectTerminalPlace(s(), "a")).toBe("tile");
+    expect(selectSessionHome(s(), "a")).toMatchObject({ workspaceId: "w1", minimized: true });
+    expect(tray("w1")).toEqual([]);
+  });
+
+  it("closeWorkspace with End kills the strip and tray, not the satellite's tab", async () => {
+    seed({ w1: ["a", "b"], w2: ["c"] });
+    await intoSatellite("a");
+    s().closeWorkspace(TEAM, "w1", { killTerminals: true });
+    await settle();
+    expect(terminalHost().contains("b")).toBe(false);
+    expect(terminalHost().contains("a")).toBe(true);
+    expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("killTerminalsForSoftClosedWorkspace leaves the satellite's tab running", async () => {
+    seed({ w1: ["a", "b"], w2: ["c"] });
+    await intoSatellite("a");
+    s().closeWorkspace(TEAM, "w1");
+    await settle();
+    s().killTerminalsForSoftClosedWorkspace(TEAM, "w1");
+    await settle();
+    expect(terminalHost().contains("b")).toBe(false);
+    expect(terminalHost().contains("a")).toBe(true);
+    expect(selectTerminalPlace(s(), "a")).toBe("tile");
   });
 });
 

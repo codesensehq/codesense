@@ -20,6 +20,7 @@ import {
   TERMINAL_TILE_COVERED_REASON,
   TERMINAL_TILE_SATELLITE_REASON,
 } from "@/shared/tiling/terminal-tile-window";
+import { applyOwnerMap, resetOwnerMapForTests } from "@/shared/windows/owner-map";
 import {
   installTerminalLayoutHarness,
   refetchTestLayout,
@@ -135,9 +136,12 @@ beforeEach(() => {
   __setHostDrawsWorkspaceLeavesForTest(true);
   useTileCellTabs.setState({ byTeam: {} });
   s().applyLayout({ kind: "tiles", on: true });
+  // Read, and empty: main owns every key.
+  applyOwnerMap({});
 });
 
 afterEach(() => {
+  resetOwnerMapForTests();
   __setHostDrawsWorkspaceLeavesForTest(false);
   setTileKeysHeldElsewhere("satellite-1", new Set());
   vi.restoreAllMocks();
