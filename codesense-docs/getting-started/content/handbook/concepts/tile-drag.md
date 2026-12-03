@@ -35,7 +35,7 @@ While you drag a tab or tile, the dividers take no pointer, so every drop zone s
 
 What moved keeps running: a terminal keeps its session and scrollback, a dashboard isn't loaded again, and anything you typed stays.
 
-The status line says where it went, such as "Moved notes.md to plan.md, right", with **Undo** for 10 seconds. Undo puts the layout back as it was before that one drop. If the layout has changed since, Undo says "Nothing to undo" and changes nothing.
+The status line says where it went, such as "Moved notes.md to plan.md, right", with **Undo** for 10 seconds. Undo puts the layout back as it was before that one drop. <kbd>⌥⌘Z</kbd> does the same, after the line has gone too, and <kbd>⌥⇧⌘Z</kbd> redoes it (see [Keys](tile-kinds.md#keys)). If the layout has changed since, Undo says "Nothing to undo: the layout changed since" and changes nothing.
 
 Undo for a terminal dragged out of a workspace puts it in that workspace's Hidden tabs, still running, not back in its place among the workspace's tabs. If moving it minimized the workspace, because it was the only tab, the workspace opens again with the terminal in its Hidden tabs.
 

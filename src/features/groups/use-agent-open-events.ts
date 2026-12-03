@@ -18,6 +18,8 @@ import { useEffect } from "react";
 import {
   tileNameOf,
   openKeyInTiles,
+  recordTileLayoutChange,
+  tileLayoutOf,
   tryOpenKeyInTiles,
   undoTileLayout,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -43,12 +45,14 @@ const UNDO_KEY_HINT = formatKeystrokeDisplay("CmdOrCtrl+Alt+Z");
 
 /** Adds a joined open's tab without moving focus or switching workspace: to `cell` behind the
  *  tab it shows, so the agent stays in view, or with no cell to the focused tile. A tab some
- *  tile already holds stays where it is. */
-function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null): void {
+ *  tile already holds stays where it is. The layout undo records it as `agent`'s step. */
+function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null, agent: string): void {
+  const by = { kind: "agent", id: agent } as const;
   if (cell === null) {
-    tryOpenKeyInTiles(teamKey, tileKey, { focus: false });
+    tryOpenKeyInTiles(teamKey, tileKey, { focus: false, by });
     return;
   }
+  const before = tileLayoutOf(teamKey);
   useTileCellTabs
     .getState()
     .update(teamKey, (cells) =>
@@ -56,12 +60,13 @@ function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null): v
         ? openTab(cells, cell, tileKey, { activate: false })
         : cells,
     );
+  recordTileLayoutChange(teamKey, before, by);
 }
 
 function onAgentOpened(opened: TilesAgentOpenedPayload): void {
   const { tileKey, landing, agent } = opened;
   if (opened.join)
-    joinAgentOpen(opened.teamKey ?? getActiveTeamKey(), tileKey, opened.cell ?? null);
+    joinAgentOpen(opened.teamKey ?? getActiveTeamKey(), tileKey, opened.cell ?? null, agent);
   useAgentOpensStore.getState().mark(tileKey, { agent, landing });
   const teamKey = opened.teamKey ?? getActiveTeamKey();
   postStatusLine({

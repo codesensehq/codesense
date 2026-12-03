@@ -255,6 +255,17 @@ export const T1_ACTIONS: TileAction[] = [
       await host.call("append", "ws-d");
     },
   },
+  // ⌥⌘Z and ⌥⇧⌘Z: a closed tile comes back where it was, goes again on redo, and comes back.
+  {
+    name: "undo and redo a layout step",
+    adds: [],
+    run: async (host) => {
+      await host.call("closeTile", "ws-d");
+      await host.call("undo");
+      await host.call("redo");
+      await host.call("undo");
+    },
+  },
   {
     // The right bar docks beside the tiles and narrows them; its body is drawn from the tiles'
     // own layer, so opening and closing it remounts no body, the pin's included.

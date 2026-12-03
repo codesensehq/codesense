@@ -91,7 +91,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // viewer.even-out-tiles — ⌥⌘=).
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
     // and viewer.close-tile — ⌥⇧⌘W).
-    expect(SHORTCUT_ACTIONS).toHaveLength(111);
+    // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
+    expect(SHORTCUT_ACTIONS).toHaveLength(113);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -175,6 +176,23 @@ describe("SHORTCUT_ACTIONS", () => {
       expect(isReservedKeystroke(keystroke), id).toBeNull();
       expect(findConflict(keystroke, {}, id), id).toBeNull();
     }
+  });
+
+  it("binds layout undo and redo to ⌥⌘Z and ⌥⇧⌘Z, free and focused, and leaves ⌘Z alone", () => {
+    const keys: Record<string, string> = {
+      "viewer.undo-tile-layout": "CmdOrCtrl+Alt+Z",
+      "viewer.redo-tile-layout": "CmdOrCtrl+Alt+Shift+Z",
+    };
+    for (const [id, keystroke] of Object.entries(keys)) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(keystroke);
+      expect(action?.windowScope, id).toBe("focused");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(keystroke), id).toBeNull();
+      expect(findConflict(keystroke, {}, id), id).toBeNull();
+    }
+    for (const keystroke of ["CmdOrCtrl+Z", "CmdOrCtrl+Shift+Z"])
+      expect(SHORTCUT_ACTIONS.filter((a) => a.defaultKeystroke === keystroke)).toEqual([]);
   });
 
   it("binds the tile layout keys: ⌃⌥⌘+arrow swaps and ⌥⌘= evens out, each free and focused", () => {

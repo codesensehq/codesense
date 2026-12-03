@@ -66,12 +66,14 @@ import {
   focusTileToward,
   moveFocusedTabToward,
   pickFocusedTab,
+  redoTileLayout,
   reopenLastClosed,
   shiftFocusedTab,
   stepFocusedTab,
   swapFocusedTileToward,
   tileKeysOn,
   toggleTileExpand,
+  undoTileLayout,
 } from "@/features/viewer/lib/tile-key-actions";
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
@@ -1140,6 +1142,34 @@ const shortcutActions: readonly ShortcutAction[] = [
       closeFocusedTile();
     },
   },
+  // ⌥⌘Z and ⌥⇧⌘Z: the team's last layout step undoes or redoes, by whoever made it. ⌘Z stays
+  // the editor's and the terminal's. Tiles on only.
+  {
+    id: "viewer.undo-tile-layout",
+    label: "Undo Layout Change",
+    menuPath: ["Go", "Undo Layout Change"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Z",
+    scope: "workspace",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      undoTileLayout();
+    },
+  },
+  {
+    id: "viewer.redo-tile-layout",
+    label: "Redo Layout Change",
+    menuPath: ["Go", "Redo Layout Change"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+Z",
+    scope: "workspace",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      redoTileLayout();
+    },
+  },
   // F6 and ⇧F6: focus moves to the window's next or previous landmark (the kit's
   // `LANDMARK_ORDER`). Tiles on only; also caught at capture phase, so a terminal lets go of it.
   {
@@ -1726,6 +1756,8 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.even-out-tiles",
       ...FULL_TILE_VIEWS.map((v) => v.id),
       "viewer.close-tile",
+      "viewer.undo-tile-layout",
+      "viewer.redo-tile-layout",
     ],
     // Tiles on only, like the tile tab moves.
     inNativeMenu: false,

@@ -54,6 +54,7 @@ import {
   appendLeaf,
   dropAt,
   evenSizes,
+  leafWorkspaceIds,
   moveLeaf,
   parseMosaicNode,
   pruneLeaf,
@@ -73,6 +74,13 @@ import {
   type TileWidthFloor,
 } from "@/shared/tiling/tile-host";
 import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
+import {
+  recordLayoutChange,
+  redoLayoutChange,
+  undoLayoutChange,
+  type LayoutSnapshot,
+} from "@/shared/tiling/layout-undo";
+import { restoreLayout } from "@/shared/tiling/layout-restore";
 import { closeKey } from "@/shared/tiling/tile-keys";
 import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileViewZoomOf, type TileViewMode } from "@/shared/tiling/tile-view-zoom";
@@ -141,6 +149,26 @@ const subscribe = (changed: () => void) => {
 const tree = () => {
   if (!state.root) throw new Error("seed the harness first");
   return state.root;
+};
+
+/** The harness's layout as the undo stack keeps it, under one key. */
+const snapshotOf = (): LayoutSnapshot => {
+  const tabs: Record<string, readonly string[]> = {};
+  for (const leaf of leafWorkspaceIds(state.root)) tabs[leaf] = tabsOf(state.tabs, leaf).keys;
+  return { key: "harness", tree: state.root, tabs };
+};
+/** Runs `change` as one step ⌥⌘Z undoes, as the app's commit records it. */
+const recorded = (change: () => void) => {
+  const before = snapshotOf();
+  change();
+  recordLayoutChange(before, snapshotOf(), { kind: "person" });
+};
+/** ⌥⌘Z (or ⌥⇧⌘Z with `redo`): the last step walks back through `restoreLayout`, as the app's. */
+const undoStep = (redo: boolean) => {
+  const to = (redo ? redoLayoutChange : undoLayoutChange)(snapshotOf());
+  if (!to) throw new Error(`nothing to ${redo ? "redo" : "undo"}`);
+  const back = restoreLayout(to, { tree: state.root, cells: state.tabs });
+  set({ root: back.tree, tabs: back.cells });
 };
 
 /** The team the harness's group switches run on. */
@@ -216,16 +244,20 @@ const api = {
   },
   /** Close tile and ⌥⇧⌘W: every tab of `cell` closes as ⌘W closes one (`closeKey`), and the tile
    *  beside takes its space. */
-  closeTile: (cell: string) => {
-    let layout = { tree: tree() as MosaicNode | null, cells: state.tabs };
-    for (const key of tabsOf(state.tabs, cell).keys) {
-      const at = [...layout.cells].find(([, tabs]) => tabs.keys.includes(key))?.[0] ?? cell;
-      const closed = closeKey(layout, at, key);
-      if (!closed) throw new Error(`the close of ${key} in ${at} closed nothing`);
-      layout = closed.layout;
-    }
-    set({ root: layout.tree, tabs: layout.cells });
-  },
+  closeTile: (cell: string) =>
+    recorded(() => {
+      let layout = { tree: tree() as MosaicNode | null, cells: state.tabs };
+      for (const key of tabsOf(state.tabs, cell).keys) {
+        const at = [...layout.cells].find(([, tabs]) => tabs.keys.includes(key))?.[0] ?? cell;
+        const closed = closeKey(layout, at, key);
+        if (!closed) throw new Error(`the close of ${key} in ${at} closed nothing`);
+        layout = closed.layout;
+      }
+      set({ root: layout.tree, tabs: layout.cells });
+    }),
+  /** ⌥⌘Z and ⌥⇧⌘Z over the steps `recorded` kept. */
+  undo: () => undoStep(false),
+  redo: () => undoStep(true),
   /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */
   drop: (source: TileDragSource, tileId: string, side: TileDropSide) => {
     const dropped = dropAt({ tree: tree(), cells: state.tabs }, source, { tileId, side });

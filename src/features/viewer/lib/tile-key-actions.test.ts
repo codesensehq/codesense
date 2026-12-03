@@ -110,7 +110,10 @@ import {
   openKeyInTiles,
   pickFocusedTab,
   readTileKeysFlag,
+  recordTileLayoutChange,
+  redoTileLayout,
   reopenLastClosed,
+  restoreTileView,
   resetTileKeysForTests,
   resizeTileSplit,
   setForemanWorkspaceCheck,
@@ -120,8 +123,10 @@ import {
   swapFocusedTileToward,
   swapTiles,
   takeTileTabBack,
+  tileLayoutOf,
   toggleTileExpand,
   tryOpenKeyInTiles,
+  undoTileLayout,
 } from "./tile-key-actions";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
@@ -504,16 +509,52 @@ describe("sizes even out", () => {
 describe("a tile's view", () => {
   afterEach(() => useTileExpand.setState({ byTeam: {} }));
 
+  const view = () => useTileExpand.getState().byTeam[TEAM];
+
   it("goes full width and back, nothing saved; full height with no column claims the key only", () => {
     seed(TREE, PLAN);
     expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
-    expect(useTileExpand.getState().byTeam[TEAM]).toEqual({ cell: PLAN, mode: "width" });
+    expect(view()).toEqual({ cell: PLAN, mode: "width" });
     expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
     expect(useTileExpand.getState().byTeam).toEqual({});
     expect(toggleTileExpand(TEAM, undefined, "height")).toBe(true);
     expect(useTileExpand.getState().byTeam).toEqual({});
     expect(client.saveLayout).not.toHaveBeenCalled();
-    expect(undo.record).not.toHaveBeenCalled();
+    // The expand and its restore, each a step; full height with nothing to hide none.
+    expect(undo.record).toHaveBeenCalledTimes(2);
+  });
+
+  it("is undone and redone as a layout step, with the Undo offer", async () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
+    expect(nextLayoutUndo(KEY)?.after.view).toEqual({ cell: PLAN, mode: "width" });
+    await settle();
+    expect(status.post.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "undo" });
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(view()).toBeUndefined();
+    expect(redoTileLayout(TEAM)).toBe(true);
+    expect(view()).toEqual({ cell: PLAN, mode: "width" });
+    expect(client.saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("restored from the chip or Esc is a step too", () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM)).toBe(true);
+    restoreTileView(TEAM);
+    expect(view()).toBeUndefined();
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(view()).toEqual({ cell: PLAN, mode: "fill" });
+  });
+
+  it("comes back with the tile a closed tile's undo brings back", async () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM)).toBe(true);
+    expect(await closeTileIn(TEAM, PLAN)).toBe(true);
+    // The host ends an expand whose cell left; the step already holds none.
+    useTileExpand.getState().restore(TEAM);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(view()).toEqual({ cell: PLAN, mode: "fill" });
   });
 });
 
@@ -554,6 +595,108 @@ describe("a tile closes", () => {
     expect(await closeTileIn(TEAM, "w1")).toBe(false);
     seed(TREE, "w1");
     expect(closeFocusedTile()).toBe(false);
+  });
+});
+
+describe("layout undo and redo", () => {
+  const ROW = (...ids: string[]) => leafWorkspaceIds(tree()).join() === ids.join();
+  const said = () => status.post.mock.calls.map(([line]) => line.text);
+
+  it("undoes and redoes a swap, an even out and a resize, each as one step", () => {
+    seed();
+    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(evenOutTiles(TEAM)).toBe(true);
+    expect(resizeTileSplit(TEAM, [], [60, 20, 20])).toBe(true);
+    expect(tree()).toMatchObject({ sizes: [60, 20, 20] });
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toMatchObject({ sizes: [100 / 3, 100 / 3, 100 / 3] });
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual({ ...TREE, children: [leaf("w1"), leaf(PLAN), leaf(BOARD)] });
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "layout.undo" });
+    expect(redoTileLayout(TEAM)).toBe(true);
+    expect(ROW("w1", PLAN, BOARD)).toBe(true);
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "layout.redo" });
+    expect(redoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toMatchObject({ sizes: [100 / 3, 100 / 3, 100 / 3] });
+  });
+
+  it("undoes a tab move and a closed tile, tabs and all", async () => {
+    seed();
+    expect(moveFocusedTabToward("right")).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain(NOTES);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(await closeTileIn(TEAM, PLAN)).toBe(true);
+    expect(ROW("w1", BOARD)).toBe(true);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(TREE);
+  });
+
+  it("undoes an agent's change as its own step", () => {
+    seed();
+    const before = tileLayoutOf(TEAM);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (now) => new Map(now).set(PLAN, { keys: [PLAN, SPEC], active: PLAN }));
+    const agent = { kind: "agent", id: "dev" } as const;
+    expect(recordTileLayoutChange(TEAM, before, agent)).toBe(true);
+    expect(undo.record.mock.calls.at(-1)?.[2]).toEqual(agent);
+    expect(nextLayoutUndo(KEY)?.by).toEqual(agent);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+  });
+
+  it("applies nothing on a layout that changed since, and says so", () => {
+    seed();
+    expect(swapFocusedTileToward("right")).toBe(true);
+    // A change nothing recorded: the step no longer matches what is on screen.
+    s().setForegroundNodeSizes(TEAM, [], [50, 25, 25]);
+    status.post.mockClear();
+    client.saveLayout.mockClear();
+    expect(undoTileLayout(TEAM)).toBe(false);
+    expect(ROW("w1", PLAN, BOARD)).toBe(true);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(said()).toEqual(["Nothing to undo: the layout changed since"]);
+    expect(undoTileLayout(TEAM)).toBe(false);
+    expect(said().at(-1)).toBe("Nothing to undo");
+  });
+
+  it("says Nothing to undo or redo when there is none", () => {
+    seed();
+    expect(undoTileLayout(TEAM)).toBe(false);
+    expect(redoTileLayout(TEAM)).toBe(false);
+    expect(said()).toEqual(["Nothing to undo", "Nothing to redo"]);
+    expect(tree()).toEqual(TREE);
+  });
+
+  it("offers Undo in the status line for 10 s after a layout change", async () => {
+    seed();
+    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(status.post).not.toHaveBeenCalled();
+    await settle();
+    expect(status.post).toHaveBeenCalledOnce();
+    const [line] = status.post.mock.calls[0];
+    expect(line).toMatchObject({ kind: "undo", text: "Layout changed" });
+    expect(line.action).toMatchObject({ label: "Undo", keyHint: expect.stringMatching(/Z$/) });
+    line.action.run();
+    expect(tree()).toEqual(TREE);
+  });
+
+  it("offers no Undo when the change posted its own line, nor after an undo", async () => {
+    const real = await vi.importActual<typeof import("@/shared/stores/status-line-store")>(
+      "@/shared/stores/status-line-store",
+    );
+    seed();
+    expect(swapFocusedTileToward("right")).toBe(true);
+    real.postStatusLine({ kind: "undo", text: "Moved", action: { label: "Undo", run: () => {} } });
+    await settle();
+    expect(status.post).not.toHaveBeenCalled();
+    expect(undoTileLayout(TEAM)).toBe(true);
+    await settle();
+    expect(status.post).not.toHaveBeenCalled();
+    real.resetStatusLineForTests();
   });
 });
 
@@ -765,6 +908,8 @@ describe("close and reopen", () => {
     seed();
     focusIn(BOARD);
     expect(closeFocusedTab()).toBe(true);
+    // The close, then its Undo offer.
+    await settle();
     await settle();
     // Each save the reopen sends resolves as the store replies.
     let reply: (placed: Placed) => void = () => {};
