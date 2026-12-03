@@ -32,7 +32,17 @@ vi.mock("@/components/ui/resizable", () => ({
       {children}
     </div>
   ),
-  ResizableHandle: () => <div data-testid="handle" />,
+  ResizableHandle: ({
+    withHandle: _withHandle,
+    className: _className,
+    children,
+    elementRef,
+    ...rest
+  }: any) => (
+    <div data-testid="handle" ref={elementRef} {...rest}>
+      {children}
+    </div>
+  ),
 }));
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -205,7 +215,7 @@ describe("MosaicView without index paths", () => {
       group.pointerDown();
       group.changed({ c: 30, d: 70 });
     });
-    expect(onSizesCommit).toHaveBeenCalledWith([0, 3], [30, 70]);
+    expect(onSizesCommit).toHaveBeenCalledWith([0, 3], [30, 70], "release");
   });
 
   it("zooms a leaf through split keys, and keeps it zoomed after a reorder", () => {
@@ -223,5 +233,27 @@ describe("MosaicView without index paths", () => {
     update(grown, [0, 3, 1]);
     expect(zoom("d")).toBe("active");
     expect(zoom("x")).toBe("collapsed");
+  });
+});
+
+describe("MosaicView's divider", () => {
+  it("draws today's handle at every split without the prop", () => {
+    render(<MosaicView node={build()} renderLeaf={(id) => id} onSizesCommit={vi.fn()} />);
+    expect(screen.getAllByTestId("handle").length).toBeGreaterThan(0);
+    expect(document.querySelector("[data-tile-divider]")).toBeNull();
+  });
+
+  it("passes the tiles' divider to every split with the prop", () => {
+    render(
+      <MosaicView
+        node={build()}
+        renderLeaf={(id) => id}
+        onSizesCommit={vi.fn()}
+        tileDivider={{}}
+      />,
+    );
+    const handles = screen.getAllByTestId("handle");
+    expect(handles.length).toBeGreaterThan(0);
+    for (const handle of handles) expect(handle.hasAttribute("data-tile-divider")).toBe(true);
   });
 });

@@ -503,10 +503,57 @@ pub(crate) fn session_prompt<R: Runtime>(
     app: &AppHandle<R>,
     reference: &super::machines::RuntimeSessionReference,
 ) -> Result<codesense_pty_core::git_prompt::SessionPrompt, String> {
+    read_session_prompt(app, reference).map(|(prompt, _, _)| prompt)
+}
+
+/// The caption's read: [`session_prompt`], and a local session's checkout followed from the
+/// cwd it reports, so a Git change made elsewhere reaches the caption at once
+/// ([`super::session_git_watch`]). Machine restore and resume read with the plain
+/// [`session_prompt`] and register nothing.
+pub(crate) fn caption_session_prompt<R: Runtime>(
+    app: &AppHandle<R>,
+    reference: &super::machines::RuntimeSessionReference,
+) -> Result<codesense_pty_core::git_prompt::SessionPrompt, String> {
+    let (prompt, policy, answered) = read_session_prompt(app, reference)?;
+    if let Some(cwd) = caption_watch(&policy, bool::then_some(answered, &prompt)) {
+        super::session_git_watch::note_caption_read(app, reference.session(), &cwd);
+    }
+    Ok(prompt)
+}
+
+/// The cwd whose checkout a caption read follows (leaving any other; outside any, leaving),
+/// or `None` to leave the session where it is. `answered` is `None` when the host's read
+/// failed and only the cwd came back. Only a session on This Mac is followed: a remote
+/// Machine's filesystem cannot be watched from here, whichever arm answered. A failed read,
+/// or one with no cwd, changes nothing.
+fn caption_watch(
+    policy: &TerminalBackendPolicy,
+    answered: Option<&codesense_pty_core::git_prompt::SessionPrompt>,
+) -> Option<std::path::PathBuf> {
+    match policy {
+        TerminalBackendPolicy::RemoteAdmitted => None,
+        TerminalBackendPolicy::LocalInProcess | TerminalBackendPolicy::LocalSidecar => {
+            Option::clone(&answered?.cwd)
+        }
+    }
+}
+
+fn read_session_prompt<R: Runtime>(
+    app: &AppHandle<R>,
+    reference: &super::machines::RuntimeSessionReference,
+) -> Result<
+    (
+        codesense_pty_core::git_prompt::SessionPrompt,
+        TerminalBackendPolicy,
+        bool,
+    ),
+    String,
+> {
     use codesense_pty_core::git_prompt;
     let backend = resolve_session_reference(app, reference, true)?;
     backend.revalidate(app)?;
     let session = PtySessionId::new(reference.session());
+    let mut answered = true;
     let prompt = match (&backend.sidecar, &backend.policy) {
         (Some(client), policy) => match client.session_prompt(&session) {
             Ok(Some(prompt)) => prompt,
@@ -521,6 +568,7 @@ pub(crate) fn session_prompt<R: Runtime>(
             // connection fails the cwd read below too.
             Err(error) => {
                 log::debug!(target: "pty_backend", "session prompt unavailable: {}", String::from(error));
+                answered = false;
                 let cwd = backend.domain.session_cwd(&session).map_err(String::from)?;
                 git_prompt::SessionPrompt {
                     cwd,
@@ -552,7 +600,7 @@ pub(crate) fn session_prompt<R: Runtime>(
         }
     };
     backend.revalidate(app)?;
-    Ok(prompt)
+    Ok((prompt, backend.policy.clone(), answered))
 }
 
 /// Off-reader registration capture. Unknown sidecar presence is not absence.
@@ -6695,5 +6743,279 @@ mod tests {
             mock.join().unwrap().as_slice(),
             [Request::LayoutSnapshot { .. }]
         ));
+    }
+
+    /// Only a session on This Mac follows its checkout: a remote Machine's answer names a
+    /// path on that Machine, even when the same path exists here.
+    #[test]
+    fn only_a_local_caption_read_follows_its_checkout() {
+        use crate::commands::context_git_watch::{ContextGitMoved, GitWatches, MoveCoalescer};
+        use crate::commands::session_git_watch::{Checkout, LayerWatch, SessionCheckouts};
+        use crate::content_engine::{Dispatcher, WatchSetup, Watcher};
+
+        let repo = tempfile::tempdir().unwrap();
+        let ran = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        let prompt = codesense_pty_core::git_prompt::SessionPrompt {
+            cwd: Some(repo.path().to_path_buf()),
+            home: None,
+            git: None,
+        };
+        let dispatcher = Arc::new(Dispatcher::new(50, 1_000, 60_000, 500));
+        let watcher = Watcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&dispatcher)).unwrap();
+        let watches = GitWatches::default();
+        let coalescer = Arc::new(MoveCoalescer::new(
+            std::time::Duration::from_millis(10),
+            std::time::Duration::from_millis(10),
+            Arc::new(|_: ContextGitMoved| {}),
+        ));
+        let mut sessions = SessionCheckouts::default();
+        let mut watched_after =
+            |policy: &TerminalBackendPolicy,
+             answered: Option<&codesense_pty_core::git_prompt::SessionPrompt>| {
+                let mut layer = LayerWatch {
+                    watches: &watches,
+                    watcher: Some(&watcher),
+                    dispatcher: &dispatcher,
+                    coalescer: &coalescer,
+                };
+                if let Some(cwd) = caption_watch(policy, answered) {
+                    let checkout = Checkout::of(&cwd);
+                    sessions.track(
+                        &mut layer,
+                        "s",
+                        checkout.as_ref(),
+                        std::time::Instant::now(),
+                    );
+                }
+                let mut paths = watcher.watched_paths().unwrap();
+                paths.sort();
+                sessions.release(&mut layer, "s");
+                paths
+            };
+
+        let remote = watched_after(&TerminalBackendPolicy::RemoteAdmitted, Some(&prompt));
+        assert!(remote.is_empty(), "a remote read attached {remote:?}");
+        for policy in [
+            TerminalBackendPolicy::LocalSidecar,
+            TerminalBackendPolicy::LocalInProcess,
+        ] {
+            let local = watched_after(&policy, Some(&prompt));
+            assert!(!local.is_empty(), "a local read attached nothing");
+            assert!(watched_after(&policy, None).is_empty());
+            let no_cwd = codesense_pty_core::git_prompt::SessionPrompt::default();
+            assert!(watched_after(&policy, Some(&no_cwd)).is_empty());
+        }
+        assert!(watcher.watched_paths().unwrap().is_empty());
+    }
+
+    /// A mock app with an in-process host and a started watcher, and a temp repo.
+    struct CaptionApp {
+        runtime: tokio::runtime::Runtime,
+        _sidecar: TestServer,
+        local: Arc<TerminalHost>,
+        app: tauri::App<tauri::test::MockRuntime>,
+        watcher: Arc<crate::content_engine::Watcher>,
+        dispatcher: Arc<crate::content_engine::Dispatcher>,
+        _repo: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl CaptionApp {
+        fn new() -> Self {
+            use crate::content_engine::{WatchSetup, Watcher};
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let sidecar = TestServer::start();
+            let local = in_process(&runtime);
+            let app = app_with_hosts(Arc::clone(&local), &sidecar);
+            let state = crate::commands::watch::WatcherState::default();
+            let dispatcher = Arc::clone(&state.dispatcher);
+            let watcher = Arc::new(
+                Watcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&dispatcher)).unwrap(),
+            );
+            *state.watcher.lock().unwrap() = Some(Arc::clone(&watcher));
+            app.manage(state);
+            let repo = tempfile::tempdir().unwrap();
+            let root = repo.path().canonicalize().unwrap();
+            let ran = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&root)
+                .status()
+                .unwrap();
+            assert!(ran.success());
+            Self {
+                runtime,
+                _sidecar: sidecar,
+                local,
+                app,
+                watcher,
+                dispatcher,
+                _repo: repo,
+                root,
+            }
+        }
+
+        /// A local session whose shell reports the repo as its cwd, once the host has it.
+        fn session_in_repo(
+            &self,
+            session: &str,
+        ) -> crate::commands::machines::RuntimeSessionReference {
+            // The host keeps an OSC 7 cwd only for a session with OSC parsing on.
+            let mut reg = registration(session, None, false);
+            reg.osc_enabled = true;
+            register(
+                &self.runtime,
+                &self.local,
+                &format!(
+                    "printf '\\033]7;file://host{}\\007'; sleep 60",
+                    self.root.display()
+                ),
+                reg,
+            );
+            let reference =
+                crate::commands::machines::RuntimeSessionReference::Legacy(session.into());
+            let read_cwd =
+                || session_prompt(self.app.handle(), &reference).map(|prompt| prompt.cwd);
+            assert!(
+                wait_until(|| read_cwd() == Ok(Some(self.root.clone()))),
+                "{:?}",
+                read_cwd()
+            );
+            reference
+        }
+
+        fn watched(&self) -> Vec<PathBuf> {
+            self.watcher.watched_paths().unwrap()
+        }
+    }
+
+    /// Machine restore and resume read a session's prompt with the plain [`session_prompt`]:
+    /// a local session in a checkout is not followed, and no watch attaches. The caption's
+    /// read of the same session follows it.
+    #[test]
+    fn a_restore_or_resume_prompt_read_follows_no_checkout() {
+        use crate::commands::session_git_watch::{app_follows, release_session};
+
+        let rig = CaptionApp::new();
+        let session = "plain-prompt-read";
+        let reference = rig.session_in_repo(session);
+        let handle = rig.app.handle();
+        session_prompt(handle, &reference).unwrap();
+        assert!(!app_follows(session));
+        assert!(rig.watched().is_empty());
+
+        caption_session_prompt(handle, &reference).unwrap();
+        assert!(app_follows(session));
+        assert!(!rig.watched().is_empty());
+
+        release_session(handle, session);
+        assert!(!app_follows(session));
+        assert!(rig.watched().is_empty());
+        rig.local.kill(&sid(session)).unwrap();
+    }
+
+    /// A caption read still in flight when its session was removed lands after that session's
+    /// release: the host answers it is gone, so it follows nothing and no watch outlives it.
+    #[test]
+    fn a_caption_read_landing_after_its_session_ended_follows_nothing() {
+        use crate::commands::session_git_watch::{app_follows, note_caption_read};
+
+        let rig = CaptionApp::new();
+        assert_eq!(
+            has_session(rig.app.handle(), "ended-before-its-read"),
+            Liveness::Known(false)
+        );
+        note_caption_read(rig.app.handle(), "ended-before-its-read", &rig.root);
+        assert!(!app_follows("ended-before-its-read"));
+        assert!(rig.watched().is_empty());
+    }
+
+    /// A read whose session no host can answer for (here, no hosts at all) is not taken as
+    /// removed: it keeps following its checkout until the session's release.
+    #[test]
+    fn a_caption_read_no_host_can_answer_for_keeps_its_follow() {
+        use crate::commands::session_git_watch::{app_follows, note_caption_read, release_session};
+        use crate::content_engine::{WatchSetup, Watcher};
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let state = crate::commands::watch::WatcherState::default();
+        let watcher = Arc::new(
+            Watcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&state.dispatcher)).unwrap(),
+        );
+        *state.watcher.lock().unwrap() = Some(Arc::clone(&watcher));
+        app.manage(state);
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().canonicalize().unwrap();
+        let ran = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        assert_eq!(has_session(app.handle(), "unanswered"), Liveness::Unknown);
+
+        note_caption_read(app.handle(), "unanswered", &root);
+        assert!(app_follows("unanswered"));
+        assert!(!watcher.watched_paths().unwrap().is_empty());
+        release_session(app.handle(), "unanswered");
+        assert!(!app_follows("unanswered"));
+        assert!(watcher.watched_paths().unwrap().is_empty());
+    }
+
+    /// The app's own wiring: a caption read follows the checkout, and a move in it is a
+    /// `session-git-moved` naming the session, never a `context-git-moved`.
+    #[test]
+    fn a_followed_checkouts_move_is_a_session_event_not_a_context_event() {
+        use crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT;
+        use crate::commands::session_git_watch::{release_session, SESSION_GIT_MOVED_EVENT};
+        use tauri::Listener;
+
+        let rig = CaptionApp::new();
+        let (session_tx, session_rx) = std::sync::mpsc::channel();
+        let session_tx = Mutex::new(session_tx);
+        rig.app.listen_any(SESSION_GIT_MOVED_EVENT, move |event| {
+            let _ = session_tx.lock().unwrap().send(event.payload().to_string());
+        });
+        let (context_tx, context_rx) = std::sync::mpsc::channel();
+        let context_tx = Mutex::new(context_tx);
+        rig.app.listen_any(CONTEXT_GIT_MOVED_EVENT, move |event| {
+            let _ = context_tx.lock().unwrap().send(event.payload().to_string());
+        });
+        let session = "followed-checkout";
+        let reference = rig.session_in_repo(session);
+        let handle = rig.app.handle();
+        caption_session_prompt(handle, &reference).unwrap();
+        // Wait out what the live watcher reports of the fixture's own git writes: a burst, then
+        // the read's cache entry the emit waits for.
+        let settle = crate::commands::context_git_watch::MAX_GATHER
+            + codesense_pty_core::git_prompt::CACHE_TTL
+            + std::time::Duration::from_millis(500);
+        while session_rx.recv_timeout(settle).is_ok() {}
+        while context_rx.try_recv().is_ok() {}
+
+        rig.dispatcher
+            .dispatch(&rig.root.join(".git").join("index"));
+        // The payload as `SessionGitMoved` serializes it, fields in declaration order.
+        assert_eq!(
+            session_rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap(),
+            format!(
+                r#"{{"repoPath":"{}","kinds":["index"],"sessionIds":["{session}"]}}"#,
+                rig.root.display()
+            )
+        );
+        assert!(context_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .is_err());
+
+        release_session(handle, session);
+        rig.local.kill(&sid(session)).unwrap();
     }
 }

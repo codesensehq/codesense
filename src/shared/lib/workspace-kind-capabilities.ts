@@ -22,7 +22,7 @@
 /** The workspace kind union — the single source of truth (viewer-store's
  *  `Workspace.kind` imports this). Adding a kind = a union member here + a row in
  *  {@link WORKSPACE_KIND_CAPABILITIES} (TS Record exhaustiveness forces the row). */
-export type WorkspaceKind = "root" | "story" | "epic" | "generic" | "context";
+export type WorkspaceKind = "root" | "story" | "epic" | "generic" | "context" | "named";
 
 /** Where a workspace's chip sorts in the bottom tray (group-workspaces-by-epic.ts):
  *  `root` = the leading ROOTS rail (SW-EW-38); `epic-member` = grouped under its
@@ -217,6 +217,26 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     // returned it; the staleness sweep re-validates it), so the synthetic-clone
     // attach gate is a no-op — skip it. (Same OUTCOME as epic/root, though their
     // cwds are artifact-provisioned rather than user-picked.)
+    skipsCloneGate: true,
+  },
+  named: {
+    // A workspace a person or an agent makes by name (`ws:<slug>`), rooted at a folder it was
+    // given or the team's context content. Its record lives in the named-workspaces slice, which
+    // reopens it, so the viewer drops it on load rather than keep a second copy.
+    closableByUser: true,
+    canSoftClose: true,
+    foregroundTile: true,
+    trayGroup: "ungrouped",
+    loadMigration: "drop",
+    statusBadge: false,
+    storyInViewer: false,
+    sourceCapable: true,
+    diffCapable: true,
+    resolvesDocTitle: false,
+    docPathSource: null,
+    frontmatterReconcile: false,
+    surfaceWatchOnLoad: false,
+    worktreeStalenessCheck: false,
     skipsCloneGate: true,
   },
 };

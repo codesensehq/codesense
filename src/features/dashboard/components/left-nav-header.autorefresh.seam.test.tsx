@@ -262,19 +262,24 @@ describe("the context repo's status and changes follow file writes", () => {
     ).toBe(9);
   });
 
-  it("a commit no event reported still shows on the safety-net poll, and the changed files follow", async () => {
+  it("a commit no event reported shows on the next status event, and the changed files follow", async () => {
     await mount();
-    // The agent committed and pushed: nothing in the working tree changed.
+    // The agent committed and pushed: nothing in the working tree changed, and an idle clone
+    // is not polled, so the commit waits for the next status event.
     cmd.contextRepoStatus.mockResolvedValue({ ...STATUS, headSha: "9f00d1e", ahead: 1 });
     cmd.getPublishSet.mockResolvedValue(setOf());
-    await tick(60_400);
+    await tick(10 * 60_000);
+    expect(cmd.contextRepoStatus).toHaveBeenCalledTimes(1);
+    act(() => void window.dispatchEvent(new Event("online")));
+    await tick(2_000);
     expect(cmd.contextRepoStatus).toHaveBeenCalledTimes(2);
     expect(useContextGitStore.getState().byTeam[TEAM].status?.ahead).toBe(1);
     await tick(400);
     expect(cmd.getPublishSet).toHaveBeenCalledTimes(2);
     expect(useContextGitStore.getState().byTeam[TEAM].changes).toEqual([]);
-    // The next quiet poll finds the same commits: the changed files are left alone.
-    await tick(60_400);
+    // The next status event finds the same commits: the changed files are left alone.
+    act(() => void window.dispatchEvent(new Event("offline")));
+    await tick(2_400);
     expect(cmd.contextRepoStatus).toHaveBeenCalledTimes(3);
     expect(cmd.getPublishSet).toHaveBeenCalledTimes(2);
   });
@@ -289,9 +294,9 @@ describe("the context repo's status and changes follow file writes", () => {
     expect(cmd.contextRepoStatus).toHaveBeenCalledTimes(2);
   });
 
-  it("a quiet repo is polled only as a slow safety net", async () => {
+  it("a quiet clone is not polled", async () => {
     await mount();
-    await tick(59_000);
+    await tick(10 * 60_000);
     expect(cmd.contextRepoStatus).toHaveBeenCalledTimes(1);
   });
 

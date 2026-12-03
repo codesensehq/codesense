@@ -1391,6 +1391,22 @@ button.ibx-chip::after,
   color: var(--ibx-mfg);
   padding: 2px 0;
 }
+/* A role's later session begins: one centred row in the same conversation. */
+.ibx-session {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 11px var(--ibx-mono);
+  color: var(--ibx-mfg);
+  padding: 4px 0;
+}
+.ibx-session::before,
+.ibx-session::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--ibx-border);
+}
 .ibx-m {
   max-width: 88%;
   display: grid;

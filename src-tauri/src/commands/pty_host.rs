@@ -1873,6 +1873,9 @@ impl LocalEffectDelivery {
                     .admission
                     .effects
                     .settled(&claim);
+                // Every local end settles here (an exit, a kill, a sidecar's missed end): the
+                // session's caption no longer follows its checkout.
+                super::session_git_watch::release_session(&app, &claim.session);
             }
             let closed = delivery.0.lock().unwrap_or_else(|e| e.into_inner()).closed;
             if !closed && local_legacy_effect_is_safe(&app, &claim) {

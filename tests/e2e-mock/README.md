@@ -36,6 +36,13 @@ The **Tile specs** job checks the full list of both projects first, with
 `scripts/tile-tags.mjs`: a spec with no gate tag, two of them, or listed for only
 one engine fails it.
 
+A spec that draws a terminal (`.xterm`, `openTerminalInTile` or a saved layout's
+`demo-shell` leaf) imports `test` from `tiles/fixtures/terminal-renderer.ts`, and
+tile-tags fails one that doesn't.
+The fixture puts WebKit's terminals on the DOM renderer when the host is Linux,
+where WebGL draws in software and every frame wait runs seconds long; on a Mac,
+and on Chromium, they keep the app's WebGL. No spec sets the renderer itself.
+
 ### The probe dashboard
 
 `tiles/fixtures/probe-dashboard.html` is a pane that counts its own loads, so a

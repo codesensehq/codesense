@@ -800,6 +800,7 @@ mod tests {
                 &[],
             )
             .unwrap();
+        repo.set_head("refs/heads/main").unwrap();
         let parent = repo.find_commit(base).unwrap();
         let tip = repo
             .commit(
@@ -1258,6 +1259,7 @@ mod seed_fallback_tests {
         let base = repo
             .commit(Some("refs/heads/main"), &sig, &sig, "base", &tree, &[])
             .unwrap();
+        repo.set_head("refs/heads/main").unwrap();
         // A second branch whose tree object is then removed from the seed.
         let mut other = repo.treebuilder(None).unwrap();
         other

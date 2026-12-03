@@ -9,6 +9,7 @@ vi.mock("@/tauri/commands", () => ({
   saveAppState: vi.fn().mockResolvedValue(undefined),
   loadAppState: vi.fn().mockResolvedValue("{}"),
   listNotes: vi.fn().mockResolvedValue([]),
+  listManagedWorktrees: vi.fn().mockResolvedValue({ rows: [], reaped: 0 }),
   readNote: vi
     .fn()
     .mockResolvedValue({ id: "n1", title: "Scratch", pinned: false, lastOpenedAt: 0, content: "" }),

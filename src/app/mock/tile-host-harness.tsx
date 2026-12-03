@@ -104,6 +104,8 @@ interface HarnessState {
   floor: boolean;
   /** The floor collapsed the nav, and has not given it back. */
   navFolded: boolean;
+  /** The bar opens over the right of the tiles, as a window too narrow to dock it does. */
+  over: boolean;
 }
 
 let state: HarnessState = {
@@ -118,6 +120,7 @@ let state: HarnessState = {
   dragLayer: false,
   floor: false,
   navFolded: false,
+  over: false,
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<HarnessState>) => {
@@ -222,6 +225,7 @@ const api = {
   width: (px: number) => set({ width: px }),
   nav: (open: boolean) => set({ nav: open, navFolded: false }),
   floor: (on: boolean) => set({ floor: on }),
+  over: (on: boolean) => set({ over: on }),
   cap: (n: number | undefined) => set({ cap: n }),
   keep: (key: string) => void kept.add(key),
   hold: (key: string) => set({ held: new Set([...state.held, key]) }),
@@ -345,6 +349,7 @@ export function TileHostHarness() {
               pins={pins}
               paneKey={paneKey}
               paneSlot={paneKey === null ? null : slot}
+              paneOver={s.over}
               bodyLayer={layer}
             />
           </TileTabsContext.Provider>
@@ -353,8 +358,12 @@ export function TileHostHarness() {
           <div
             ref={setSlot}
             data-testid="right-bar"
-            className="shrink-0"
-            style={{ flex: `0 0 ${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }}
+            className={s.over ? "pointer-events-none absolute inset-y-0 right-0" : "shrink-0"}
+            style={
+              s.over
+                ? { width: `${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }
+                : { flex: `0 0 ${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }
+            }
           />
         )}
         {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}

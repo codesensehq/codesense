@@ -105,6 +105,24 @@ describe("partyMember", () => {
     expect(partyMember("431", [row({ story: "418" })])).toBeNull();
     expect(partyMember("431", null)).toBeNull();
   });
+
+  it("finds a named workspace's member by its room, not by a story", () => {
+    const rows = [
+      row({}),
+      row({
+        sessionId: "tab-pip",
+        handle: "pip",
+        story: undefined,
+        chatWorkspaceId: "ws:bug-hunt",
+      }),
+    ];
+    expect(partyMember("ws:bug-hunt", rows)).toEqual({
+      handle: "pip",
+      sessionId: "tab-pip",
+      room: "ws:bug-hunt",
+    });
+    expect(partyMember("ws:other", rows)).toBeNull();
+  });
 });
 
 describe("WorkspacePartyButton", () => {

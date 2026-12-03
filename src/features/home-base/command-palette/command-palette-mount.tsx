@@ -21,7 +21,13 @@ import { useEffect, useMemo, useState } from "react";
 import { QuickOpenDialog } from "@/features/viewer/components/quick-open-dialog";
 import { logger } from "@/shared/lib/logger";
 import { relative } from "@/shared/lib/path";
-import { buildTeamKey, parseTeamKey, useActiveTeamKey } from "@/shared/lib/team-key";
+import {
+  buildTeamKey,
+  getActiveTeamKey,
+  NO_TEAM_SENTINEL,
+  parseTeamKey,
+  useActiveTeamKey,
+} from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useActiveOrg } from "@/shared/stores/use-active-org";
 import { numericPrincipal, useLocalProfileStore } from "@/shared/stores/local-profile-store";
@@ -55,6 +61,7 @@ import { openRoutines } from "@/features/routines/routines-virtual-tab";
 import { openAgents } from "@/features/agents/agents-virtual-tab";
 import { openCodesenseSetup } from "@/features/org/lib/codesense-docs-landing";
 import { openScratchSpace } from "@/features/scratch-space/scratch-space-virtual-tab";
+import { newNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { openForeman } from "@/features/foreman/open-foreman";
 import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashboard-action-id";
 import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
@@ -191,6 +198,7 @@ export function CommandPaletteMount() {
   // The Routines row carries the waiting-runs count the title-bar entry keeps live.
   const routineRunsWaiting = useRoutinesStore((s) => s.runsAwaitingCount);
   const foremanMailWaiting = useForemanMailWaiting(open);
+  const canNewWorkspace = useViewerStore((s) => s.terminalLayout.tiles === true);
 
   const profiles = useLocalProfileStore((s) => s.status);
   const openedViewerPaths = useViewerStore((s) => s.openedViewerPaths);
@@ -245,6 +253,7 @@ export function CommandPaletteMount() {
         storyDashboardChord,
         windows,
         nextWindowChord,
+        canNewWorkspace,
       }),
     [
       teams,
@@ -258,6 +267,7 @@ export function CommandPaletteMount() {
       storyDashboardChord,
       windows,
       nextWindowChord,
+      canNewWorkspace,
     ],
   );
 
@@ -406,6 +416,10 @@ export function CommandPaletteMount() {
       openAgents: () => openAgents(),
       openSetup: () => openCodesenseSetup({ resume: true }),
       openScratchSpace: () => openScratchSpace(),
+      newNamedWorkspace: () => {
+        const teamKey = getActiveTeamKey();
+        if (teamKey !== NO_TEAM_SENTINEL) void newNamedWorkspace(teamKey);
+      },
       openForeman: () => openForeman(),
       addMachine: () => openMachinesPanel({ mode: "add" }),
       focusWindow: (label) =>

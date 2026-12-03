@@ -224,6 +224,7 @@ fn refusal_table_holds_the_tile_and_permission_reasons() {
             "sessionHeld",
             "askOpen",
             "askMismatch",
+            "pinFirst",
         ]
     );
 }

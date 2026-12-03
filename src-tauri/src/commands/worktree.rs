@@ -3170,30 +3170,43 @@ pub async fn list_managed_worktrees(
                     role: s.meta.role.clone(),
                 })
                 .collect();
-            let mut row = WorktreeRow::git_only(
-                WorktreeKind::Context,
-                record.id.clone(),
-                &record.root,
-                Some(record.branch),
-                !agents.is_empty(),
-                &context_facts,
-            );
-            row.org_slug = Some(record.org);
-            row.team = Some(record.team);
-            row.context = Some(ContextWorktreeFields {
-                id: record.id,
-                name: record.name,
-                launch_cwd: record.launch_cwd.to_string_lossy().into_owned(),
-                base_sha: record.base_sha,
-                created_at: record.created_at,
-                last_used_at: record.last_used_at,
-                agents,
-            });
-            listing.rows.push(row);
+            listing
+                .rows
+                .push(context_row(record, agents, &context_facts));
         }
         Ok(listing)
     })
     .await
+}
+
+/// A context worktree's row. Its branch is the one checked out there, so a `git switch` in it
+/// shows; the branch it was registered on stands in when that is unknown or HEAD is detached.
+fn context_row(
+    record: crate::install::worktree_index::ContextWorktreeRecord,
+    agents: Vec<ContextWorktreeAgent>,
+    facts: &FactsMap,
+) -> WorktreeRow {
+    let checked_out = facts.get(&record.root).branch;
+    let mut row = WorktreeRow::git_only(
+        WorktreeKind::Context,
+        record.id.clone(),
+        &record.root,
+        checked_out.or(Some(record.branch)),
+        !agents.is_empty(),
+        facts,
+    );
+    row.org_slug = Some(record.org);
+    row.team = Some(record.team);
+    row.context = Some(ContextWorktreeFields {
+        id: record.id,
+        name: record.name,
+        launch_cwd: record.launch_cwd.to_string_lossy().into_owned(),
+        base_sha: record.base_sha,
+        created_at: record.created_at,
+        last_used_at: record.last_used_at,
+        agents,
+    });
+    row
 }
 
 /// Whether a launched session, recorded at `worktree_dir` as `session_id`, is alive at
@@ -4485,7 +4498,7 @@ pub async fn check_branch_exists(repo_path: String, branch_name: String) -> Resu
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn committed_repo_without_origin(path: &Path) -> git2::Repository {
@@ -5753,7 +5766,7 @@ worktree_dir: "../{repo-wt/{slug}"
         assert!(!root.exists());
     }
 
-    fn init_repo_with_commit(dir: &Path) {
+    pub(crate) fn init_repo_with_commit(dir: &Path) {
         // Mirror the convention from commands/git.rs tests: initial branch
         // is pinned to `master` via init.defaultBranch so behavior is the
         // same regardless of the developer's global git config.
@@ -6382,6 +6395,106 @@ detached
         assert_eq!(statuses_under(&all).len(), 58 + 2 * 11);
         assert_eq!((statuses_in(&wts[0]), statuses_in(&wts[1])), (11, 11));
         assert!(wts[2..].iter().all(|wt| statuses_in(wt) == 1));
+    }
+
+    /// A branch switched in one of 60 idle worktrees: the next listing reads only that worktree
+    /// again, keeps every row, and names the new branch. The listing's gate and deadline stay
+    /// as they are.
+    #[test]
+    fn a_branch_switch_in_one_of_sixty_worktrees_reads_only_that_one_again() {
+        use super::super::worktree_probe::test_hooks::spawned_under;
+        use super::super::worktree_probe::{LISTING_GIT_SLOTS, PROBE_TIMEOUT};
+        let tmp = TempDir::new().unwrap();
+        let (home, ctx, slug, wts) = recorded_worktrees(&tmp, 60);
+        let paths = |listing: &ManagedWorktreeListing| {
+            let mut paths: Vec<String> = listing.rows.iter().map(|r| r.path.clone()).collect();
+            paths.sort();
+            paths
+        };
+        let first = list_once(&home, &ctx, &slug, &nobody_live());
+        assert_eq!(first.rows.len(), 60);
+        let before: Vec<usize> = wts.iter().map(|wt| spawned_under(wt).len()).collect();
+
+        run_git(&["switch", "-c", "feat/w7-switched"], &wts[7]).unwrap();
+        let after = list_once(&home, &ctx, &slug, &nobody_live());
+
+        assert_eq!(paths(&after), paths(&first), "membership changed");
+        let switched = wts[7].to_string_lossy();
+        let row = after.rows.iter().find(|r| r.path == switched).unwrap();
+        assert_eq!(row.branch.as_deref(), Some("feat/w7-switched"));
+        assert!(spawned_under(&wts[7]).len() > before[7]);
+        for (i, wt) in wts.iter().enumerate().filter(|(i, _)| *i != 7) {
+            assert_eq!(spawned_under(wt).len(), before[i], "w{i} was read again");
+        }
+        assert_eq!(LISTING_GIT_SLOTS, 4);
+        assert_eq!(PROBE_TIMEOUT, Duration::from_secs(3));
+    }
+
+    /// A context worktree registered on `branch` at `root`.
+    fn context_record(
+        root: &Path,
+        branch: &str,
+    ) -> crate::install::worktree_index::ContextWorktreeRecord {
+        crate::install::worktree_index::ContextWorktreeRecord {
+            owner: None,
+            schema_version: crate::install::worktree_index::SCHEMA_VERSION,
+            kind: "context".into(),
+            id: format!("cw_{}", root.file_name().unwrap().to_string_lossy()),
+            org: "acme".into(),
+            team: "team".into(),
+            name: "Context".into(),
+            branch: branch.into(),
+            base_sha: "abc".into(),
+            launch_cwd: root.to_path_buf(),
+            root: root.to_path_buf(),
+            created_at: 1,
+            last_used_at: 2,
+            extras: Default::default(),
+            work_item: None,
+        }
+    }
+
+    /// A context row names the branch checked out in its worktree, not the one registered when
+    /// it was made; a detached worktree keeps the registered one. A switch in one worktree reads
+    /// only that worktree again.
+    #[test]
+    fn a_context_row_names_the_branch_checked_out_in_it() {
+        use super::super::worktree_probe::Session;
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        init_repo_with_commit(&repo);
+        let switched = add_worktree(&repo, "ctx/a", &tmp.path().join("ctx/a"));
+        let still = add_worktree(&repo, "ctx/b", &tmp.path().join("ctx/b"));
+        let list = || {
+            let facts = warm_listing_git_facts(vec![
+                (switched.clone(), Session::Idle),
+                (still.clone(), Session::Idle),
+            ]);
+            [&switched, &still]
+                .map(|wt| context_row(context_record(wt, "ctx/registered"), Vec::new(), &facts))
+                .map(|row| row.branch)
+        };
+        assert_eq!(list(), [Some("ctx/a".into()), Some("ctx/b".into())]);
+
+        let (switched_reads, still_reads) = (statuses_in(&switched), statuses_in(&still));
+        run_git(&["switch", "-c", "ctx/a-switched"], &switched).unwrap();
+        assert_eq!(
+            list(),
+            [Some("ctx/a-switched".into()), Some("ctx/b".into())]
+        );
+        assert_eq!(statuses_in(&switched), switched_reads + 1);
+        assert_eq!(
+            statuses_in(&still),
+            still_reads,
+            "an unchanged worktree was read again"
+        );
+
+        run_git(&["switch", "--detach"], &switched).unwrap();
+        assert_eq!(
+            list(),
+            [Some("ctx/registered".into()), Some("ctx/b".into())]
+        );
     }
 
     /// AC 5: unknown liveness is idle for the age; the first known listing reads once more what
@@ -9577,7 +9690,7 @@ detached
 
     /// `git worktree add -b <branch> <path>` off `clone`, creating parents. Returns
     /// the worktree path.
-    fn add_worktree(clone: &Path, branch: &str, path: &Path) -> PathBuf {
+    pub(crate) fn add_worktree(clone: &Path, branch: &str, path: &Path) -> PathBuf {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }

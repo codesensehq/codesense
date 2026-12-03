@@ -118,7 +118,11 @@ mod tests {
         // The write path never opens the repo — a working-tree write leaves
         // `main` untouched. Init a repo, write, assert `main` is unmoved.
         let tmp = tempdir().unwrap();
-        let repo = git2::Repository::init(tmp.path()).unwrap();
+        let repo = git2::Repository::init_opts(
+            tmp.path(),
+            git2::RepositoryInitOptions::new().initial_head("main"),
+        )
+        .unwrap();
         let sig = git2::Signature::now("test", "test@test.com").unwrap();
         let tree_oid = repo.index().unwrap().write_tree().unwrap();
         let tree = repo.find_tree(tree_oid).unwrap();

@@ -22,7 +22,9 @@ vi.mock("@/shared/lib/terminal-layout-projection", () => ({
   sessionTarget: () => targetMock(),
 }));
 
+import { SESSION_GIT_MOVED_EVENT, type SessionGitMovedPayload } from "@/tauri/events";
 import {
+  BACKSTOP_MS,
   refreshSessionPrompt,
   resetSessionPrompts,
   useSessionPrompt,
@@ -39,6 +41,7 @@ function deferred<T>() {
 }
 
 let oscHandler: ((e: { payload: { session_id: string; kind: string } }) => void) | null = null;
+let gitHandler: ((e: { payload: SessionGitMovedPayload }) => void) | null = null;
 
 beforeEach(() => {
   resetSessionPrompts();
@@ -48,8 +51,10 @@ beforeEach(() => {
   targetMock.mockReturnValue(undefined);
   layoutState.terminalLayout = null;
   oscHandler = null;
-  listenMock.mockImplementation(async (_event: string, handler: typeof oscHandler) => {
-    oscHandler = handler;
+  gitHandler = null;
+  listenMock.mockImplementation(async (event: string, handler: never) => {
+    if (event === SESSION_GIT_MOVED_EVENT) gitHandler = handler;
+    else oscHandler = handler;
     return () => undefined;
   });
 });
@@ -147,7 +152,7 @@ describe("useSessionPrompt", () => {
     expect(sessionPromptMock.mock.calls.length).toBe(before);
   });
 
-  it("an OSC 133 mark on a caption that is off screen waits for the next on-screen poll", async () => {
+  it("an OSC 133 mark on a caption that is off screen waits for the next on-screen backstop read", async () => {
     vi.useFakeTimers();
     sessionPromptMock.mockResolvedValue(prompt("/a"));
     const el = document.createElement("div");
@@ -164,10 +169,10 @@ describe("useSessionPrompt", () => {
       vi.advanceTimersByTime(200);
     });
     expect(sessionPromptMock).toHaveBeenCalledTimes(1);
-    // Back on screen: the next poll tick reads, even inside the usual wait.
+    // Back on screen: the next backstop tick reads, even inside the usual wait.
     laidOut = true;
     await act(async () => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(BACKSTOP_MS);
     });
     expect(sessionPromptMock).toHaveBeenCalledTimes(2);
   });
@@ -273,7 +278,7 @@ describe("useSessionPrompt", () => {
     renderHook(() => useSessionPrompt("s1"));
     resetSessionPrompts();
     renderHook(() => useSessionPrompt("s2"));
-    expect(listenMock).toHaveBeenCalledTimes(2);
+    expect(listenMock.mock.calls.filter(([event]) => event === "pty-osc133")).toHaveLength(2);
     await act(async () => {
       first.resolve(unlistenFirst);
       await new Promise((r) => setTimeout(r, 0));
@@ -281,7 +286,7 @@ describe("useSessionPrompt", () => {
     expect(unlistenFirst).toHaveBeenCalledTimes(1);
   });
 
-  it("a wall clock set backwards doesn't stall polling", async () => {
+  it("a wall clock set backwards doesn't stall the backstop", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-05T12:00:00Z"));
     sessionPromptMock.mockResolvedValue(prompt("/a"));
@@ -291,14 +296,16 @@ describe("useSessionPrompt", () => {
     });
     vi.setSystemTime(new Date("2026-10-05T11:00:00Z"));
     await act(async () => {
-      vi.advanceTimersByTime(5000);
+      vi.advanceTimersByTime(BACKSTOP_MS);
     });
     expect(sessionPromptMock).toHaveBeenCalledTimes(2);
   });
 
   it("the reset seam also drops the OSC 133 listener", async () => {
     const unlisten = vi.fn();
-    listenMock.mockImplementation(async () => unlisten);
+    listenMock.mockImplementation(async (event: string) =>
+      event === "pty-osc133" ? unlisten : () => undefined,
+    );
     sessionPromptMock.mockResolvedValue(prompt("/a"));
     renderHook(() => useSessionPrompt("s1"));
     await act(async () => {
@@ -321,5 +328,203 @@ describe("useSessionPrompt", () => {
     targetMock.mockReturnValue(undefined);
     await refreshSessionPrompt("s10");
     expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+});
+
+/** A caption element whose layout the test controls. */
+function caption(): { ref: { current: HTMLElement }; show: (on: boolean) => void } {
+  const el = document.createElement("div");
+  let laidOut = true;
+  el.getClientRects = () => (laidOut ? [{}] : []) as unknown as DOMRectList;
+  return { ref: { current: el }, show: (on) => (laidOut = on) };
+}
+
+const moved = (sessionIds: string[]): { payload: SessionGitMovedPayload } => ({
+  payload: { repoPath: "/repo", kinds: ["index"], sessionIds },
+});
+
+/** Mount, let the mount read land, and clear the call count. */
+async function mounted(render: () => void): Promise<void> {
+  render();
+  await act(async () => {
+    await Promise.resolve();
+  });
+  sessionPromptMock.mockClear();
+}
+
+describe("useSessionPrompt and the checkout's git moves", () => {
+  it("a git move in the session's checkout reads once and renders, with no timer", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValueOnce(prompt("/before"));
+    const { result } = renderHook(() => useSessionPrompt("s1", caption().ref));
+    await mounted(() => undefined);
+    expect(gitHandler).not.toBeNull();
+    const staged: SessionPrompt = {
+      cwd: "/repo",
+      home: "/h",
+      git: {
+        branch: "main",
+        detached: false,
+        sha: null,
+        upstream: null,
+        staged: 1,
+        modified: 0,
+        untracked: 0,
+        conflicted: 0,
+        ahead: 0,
+        behind: 0,
+      },
+    };
+    sessionPromptMock.mockResolvedValueOnce(staged);
+    await act(async () => {
+      gitHandler!(moved(["s1"]));
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock).toHaveBeenCalledTimes(1);
+    expect(sessionPromptMock).toHaveBeenLastCalledWith("s1");
+    expect(result.current).toEqual(staged);
+  });
+
+  it("two captions of one session read once per move", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    await mounted(() => {
+      renderHook(() => useSessionPrompt("s1", caption().ref));
+      renderHook(() => useSessionPrompt("s1", caption().ref));
+    });
+    await act(async () => {
+      gitHandler!(moved(["s1"]));
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a move naming only sessions this window has no caption for does nothing", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    await mounted(() => renderHook(() => useSessionPrompt("s1", caption().ref)));
+    await act(async () => {
+      gitHandler!(moved(["elsewhere"]));
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+
+  it("a hidden caption reads nothing on a move, and once when shown again", async () => {
+    vi.useFakeTimers();
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private cb: () => void) {
+          observers.push(() => this.cb());
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      sessionPromptMock.mockResolvedValue(prompt("/a"));
+      const c = caption();
+      await mounted(() => renderHook(() => useSessionPrompt("s1", c.ref)));
+      c.show(false);
+      await act(async () => {
+        gitHandler!(moved(["s1"]));
+        vi.advanceTimersByTime(BACKSTOP_MS * 2);
+        await Promise.resolve();
+      });
+      expect(sessionPromptMock).not.toHaveBeenCalled();
+      c.show(true);
+      await act(async () => {
+        observers.forEach((o) => o());
+        await Promise.resolve();
+      });
+      expect(sessionPromptMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a reader of the cwd alone reads nothing on a move, and doesn't count a hidden caption as shown", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    const c = caption();
+    await mounted(() => {
+      renderHook(() => useSessionPrompt("s1", c.ref));
+      renderHook(() => useSessionPrompt("s1", undefined, { followGitMoves: false }));
+      renderHook(() => useSessionPrompt("s2", undefined, { followGitMoves: false }));
+    });
+    c.show(false);
+    await act(async () => {
+      gitHandler!(moved(["s1", "s2"]));
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+
+  it("a hidden window reads nothing on a move", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    await mounted(() => renderHook(() => useSessionPrompt("s1", caption().ref)));
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      await act(async () => {
+        gitHandler!(moved(["s1"]));
+        await Promise.resolve();
+      });
+      expect(sessionPromptMock).not.toHaveBeenCalled();
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it("the backstop reads an on-screen caption at 30 s, not at 5 s, and never a hidden one", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    const c = caption();
+    await mounted(() => renderHook(() => useSessionPrompt("s1", c.ref)));
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+    await act(async () => {
+      vi.advanceTimersByTime(BACKSTOP_MS - 5000);
+    });
+    expect(sessionPromptMock).toHaveBeenCalledTimes(1);
+    expect(BACKSTOP_MS).toBe(30_000);
+    c.show(false);
+    await act(async () => {
+      vi.advanceTimersByTime(BACKSTOP_MS * 3);
+    });
+    expect(sessionPromptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a remote-held caption makes no extra read on a move", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/remote"));
+    layoutState.terminalLayout = {};
+    heldMock.mockReturnValue(true);
+    targetMock.mockReturnValue({ machineId: "m1", session: "r1" });
+    await mounted(() => renderHook(() => useSessionPrompt("r1", caption().ref)));
+    // Rust never names a remote session; a move for the local ones leaves it alone.
+    await act(async () => {
+      gitHandler!(moved(["s1"]));
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+
+  it("the reset seam also drops the git-move listener", async () => {
+    const unlisten = vi.fn();
+    listenMock.mockImplementation(async (event: string) =>
+      event === SESSION_GIT_MOVED_EVENT ? unlisten : () => undefined,
+    );
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    renderHook(() => useSessionPrompt("s1"));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    resetSessionPrompts();
+    expect(unlisten).toHaveBeenCalledTimes(1);
   });
 });

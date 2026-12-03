@@ -135,8 +135,33 @@ jobs:
           cache: ${{ github.event_name != 'merge_group' && 'pnpm' || '' }}
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore the Playwright browsers
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-webkit
+      - name: Install the Chromium and WebKit system packages
+        run: pnpm exec playwright install-deps chromium webkit
+      # The browser download from Playwright's CDN can stall mid-file, so each try gets a deadline.
       - name: Install Chromium and WebKit
-        run: pnpm exec playwright install --with-deps chromium webkit
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 16
+        run: |
+          for try in 1 2 3; do
+            timeout 300 pnpm exec playwright install chromium webkit && exit 0
+            echo "::warning::Playwright browser download try $try failed or stalled"
+          done
+          exit 1
+      - name: Save the Playwright browsers
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
       # Over the full list, not the grep runs below, which never see an untagged or @nightly spec:
       # every tile spec runs on both engines and carries exactly one gate tag.
       - name: Check the tile specs' tags and engines
@@ -216,8 +241,33 @@ jobs:
       - name: Install dependencies
         # build.rs runs the docs generators, which import packages.
         run: pnpm install --frozen-lockfile
+      - name: Read the Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore the Playwright browsers
+        id: playwright-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-webkit
+      - name: Install the Chromium and WebKit system packages
+        run: pnpm exec playwright install-deps chromium webkit
+      # The browser download from Playwright's CDN can stall mid-file, so each try gets a deadline.
       - name: Install Chromium and WebKit
-        run: pnpm exec playwright install --with-deps chromium webkit
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 16
+        run: |
+          for try in 1 2 3; do
+            timeout 300 pnpm exec playwright install chromium webkit && exit 0
+            echo "::warning::Playwright browser download try $try failed or stalled"
+          done
+          exit 1
+      - name: Save the Playwright browsers
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
       - name: Set up Rust
         # Matches ci.yml; rustup's proxies read the channel in rust-toolchain.toml.
         run: rustup toolchain install stable --profile minimal

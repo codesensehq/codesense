@@ -2026,6 +2026,28 @@ fn an_edit_between_compute_and_apply_is_kept() {
 }
 
 #[test]
+fn hub_update_rereads_one_edited_file() {
+    use crate::commands::file_surface::{tests::story_tree, ROW_READS};
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own.clone());
+    reset(&mut view);
+    settle(&mut view);
+    ROW_READS.take();
+    update(
+        &mut view,
+        &[(own.join("notes.md"), PathBuf::from("notes.md"))].into(),
+    );
+    assert_eq!(ROW_READS.take(), 0, "an unchanged file's head is kept");
+    std::fs::write(own.join("notes.md"), "# Notes, edited").unwrap();
+    update(
+        &mut view,
+        &[(own.join("notes.md"), PathBuf::from("notes.md"))].into(),
+    );
+    assert_eq!(ROW_READS.take(), 1, "the edited file alone");
+    assert_eq!(view.rows["notes.md"]["title"], "Notes, edited");
+}
+
+#[test]
 fn an_event_under_a_folder_mid_fill_reruns_its_fill() {
     use crate::commands::file_surface::tests::story_tree;
     let (_dir, _repo, own) = story_tree();

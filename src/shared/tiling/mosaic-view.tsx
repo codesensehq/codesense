@@ -16,7 +16,12 @@ import { InfoTip } from "@/components/ui/tooltip";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { stabilizeTree, type StableNode, type StableTree } from "./stabilize-tree";
-import { TileGroup, type TileLike } from "./tile-group";
+import {
+  TileGroup,
+  type SizesCommitCause,
+  type TileDividerOptions,
+  type TileLike,
+} from "./tile-group";
 import { TILE_RAIL_PX } from "./size-class";
 import { arrangementPathKey, NO_ARRANGEMENT, type TileArrangement } from "./width-solver";
 
@@ -42,7 +47,7 @@ export interface MosaicViewProps {
    *  function redraws every leaf. */
   renderLeaf: (id: string) => ReactNode;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
-  onSizesCommit: (path: number[], sizes: number[]) => void;
+  onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
   /** The index trail to a zoomed leaf, which then fills the whole region. */
   zoomPath?: number[] | null;
   /** A pixel floor per split axis (a row's cells keep a width, a column's a
@@ -65,13 +70,17 @@ export interface MosaicViewProps {
   railSpacer?: boolean;
   /** A rail was clicked or dragged back out. */
   onUnfold?: (id: string) => void;
+  /** The tiles' divider at every split, in place of today's handle: set by the tile host only.
+   *  Keep it stable: a new object redraws every split. */
+  tileDivider?: TileDividerOptions;
 }
 
 interface MosaicContextValue {
   renderLeaf: (id: string) => ReactNode;
   minSizePx?: Record<Axis, number>;
   resizeIdentity?: string;
-  commit: (split: StableNode, sizes: number[]) => void;
+  tileDivider?: TileDividerOptions;
+  commit: (split: StableNode, sizes: number[], cause: SizesCommitCause) => void;
   renderProbe?: MosaicRenderProbe;
   /** Set when an arrangement is drawn: the rails, and each split's drawn sizes by stable key. */
   folding?: {
@@ -102,6 +111,7 @@ export function MosaicView({
   renderRailName,
   railSpacer = false,
   onUnfold,
+  tileDivider,
 }: MosaicViewProps) {
   const committedRef = useRef<StableTree | null>(null);
   const tree = useMemo(() => stabilizeTree(committedRef.current, node), [node]);
@@ -114,10 +124,10 @@ export function MosaicView({
   useLayoutEffect(() => {
     onSizesCommitRef.current = onSizesCommit;
   }, [onSizesCommit]);
-  const commit = useCallback((split: StableNode, sizes: number[]) => {
+  const commit = useCallback((split: StableNode, sizes: number[], cause: SizesCommitCause) => {
     const root = committedRef.current?.root;
     const path = root ? pathTo(root, split) : null;
-    if (path) onSizesCommitRef.current(path, sizes);
+    if (path) onSizesCommitRef.current(path, sizes, cause);
   }, []);
 
   const onUnfoldRef = useRef(onUnfold);
@@ -147,11 +157,12 @@ export function MosaicView({
           ? undefined
           : { row: minRow, column: minColumn },
       resizeIdentity,
+      tileDivider,
       commit,
       renderProbe,
       folding,
     }),
-    [renderLeaf, minRow, minColumn, resizeIdentity, commit, renderProbe, folding],
+    [renderLeaf, minRow, minColumn, resizeIdentity, tileDivider, commit, renderProbe, folding],
   );
 
   const trailKeys = zoomTrail(tree.root, zoomPath);
@@ -299,7 +310,7 @@ interface FrameTile extends TileLike {
 }
 
 function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
-  const { minSizePx, resizeIdentity, commit, renderProbe, folding } = useMosaic();
+  const { minSizePx, resizeIdentity, tileDivider, commit, renderProbe, folding } = useMosaic();
   const trail = useContext(ZoomTrailContext);
   renderProbe?.(stable.key, "render");
   useEffect(() => {
@@ -336,7 +347,7 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
       resizeIdentity={resizeIdentity}
       direction={node.axis}
       sizes={node.sizes}
-      onSizesCommit={(sizes) => commit(stable, sizes)}
+      onSizesCommit={(sizes, cause) => commit(stable, sizes, cause)}
       zoomedKey={zoomedChildKey}
       disabled={hidden}
       minSizePx={minSizePx?.[node.axis]}
@@ -344,6 +355,7 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
       railKeys={node.axis === "row" ? railKeys : undefined}
       railPx={TILE_RAIL_PX}
       onUnfold={unfoldTile}
+      tileDivider={tileDivider}
       renderTile={(tile) => (
         <MosaicNodeView
           stable={tile.stable}

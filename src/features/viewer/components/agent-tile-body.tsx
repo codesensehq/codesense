@@ -25,7 +25,7 @@
  * tile's last frame or its skeleton under the label, never a blank tile. An agent the session
  * list still has no row for a while after it was read says it isn't running.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
@@ -60,8 +60,16 @@ import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
 import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
-import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
-import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
+import {
+  handleOfAgentKey,
+  runningSessionOfAgentKey,
+  shownHandleOfAgentKey,
+} from "../lib/session-of-agent-key";
+import {
+  applyStoredAgentTileView,
+  carryAgentTileView,
+  useAgentTileView,
+} from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { AgentCaughtUpPill } from "./agent-caught-up-pill";
 import { AgentFlipHint } from "./agent-flip-hint";
@@ -76,7 +84,7 @@ const SHORT_TILE_MESSAGES = 3;
 
 /** The agents list's row for the agent `tileKey` names, or undefined, read now. */
 export function agentRowOfKey(tileKey: string): AgentSessionRow | undefined {
-  const handle = handleOfAgentKey(tileKey);
+  const handle = shownHandleOfAgentKey(tileKey, useInboxSessionsStore.getState().sessions);
   const rows = useAgentListProjectionStore.getState().sessions;
   return handle ? rows?.find((row) => row.handle === handle) : undefined;
 }
@@ -88,7 +96,8 @@ export function useAgentRowFields<T>(
   tileKey: string,
   pick: (row: AgentSessionRow | undefined) => T,
 ): T {
-  const handle = handleOfAgentKey(tileKey);
+  // The row of the session the tile shows, which a handoff moves to the successor's handle.
+  const handle = useInboxSessionsStore((s) => shownHandleOfAgentKey(tileKey, s.sessions));
   return useAgentListProjectionStore(
     useShallow((s) => pick(handle ? s.sessions?.find((row) => row.handle === handle) : undefined)),
   );
@@ -206,8 +215,13 @@ export function AgentTileBody({
     [tileKey, tabId, live, cardShown, crashed, name],
   );
   // In a tile, the view the person left it on comes back as it mounts.
+  // A handoff moves the tile to the successor's session: the view carries over with it.
+  const lastTab = useRef("");
   useEffect(() => {
-    if (tabId) applyStoredAgentTileView(tileKey, tabId);
+    if (!tabId) return;
+    if (lastTab.current && lastTab.current !== tabId) carryAgentTileView(lastTab.current, tabId);
+    lastTab.current = tabId;
+    applyStoredAgentTileView(tileKey, tabId);
   }, [tileKey, tabId]);
 
   if (headless) {

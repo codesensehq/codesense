@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { currentWebview } from "@/shared/lib/current-window";
 import { shellEscape, stripControlChars } from "@/shared/lib/shell-escape";
 import { dropPositionHitsElement } from "@/shared/lib/drag-drop-hit-test";
+import { imageDropToast, isImageDrop } from "@/shared/lib/image-drop";
 
 // Re-exported so existing importers (and this hook's tests) keep resolving it
 // here; the implementation now lives in the shared, dependency-free hit-test lib
@@ -90,6 +92,8 @@ export function useTerminalDragDrop(
         const paths = event.payload.paths;
         if (paths.length === 0) return;
         pasteText(buildDropText(paths));
+        // Images still paste their paths (the agent reads them from disk); the toast says they landed.
+        if (isImageDrop(paths)) toast(imageDropToast(paths.length));
       }
     });
 

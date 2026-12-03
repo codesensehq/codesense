@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
-
 import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
  * An agent in a tile asks for permission: its chat shows a card with the runtime's own choices,

@@ -35,6 +35,7 @@ vi.mock("@/tauri/commands", () => ({
   removeWorktree: vi.fn().mockResolvedValue(undefined),
   worktreeLiveSessionCount: vi.fn().mockResolvedValue(0),
   dashboardProbeSessionsAlive: vi.fn().mockResolvedValue([]),
+  listManagedWorktrees: vi.fn(),
 }));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -109,6 +110,11 @@ beforeEach(() => {
   seedTabs(A, B, M);
   vi.clearAllMocks();
   vi.mocked(commands.workspaceGroupEdit).mockReset();
+  // The roster's listing answers with what the store already holds unless a test says otherwise.
+  vi.mocked(commands.listManagedWorktrees).mockImplementation(async () => ({
+    rows: useWorktreeRosterStore.getState().rows ?? [],
+    reaped: 0,
+  }));
 });
 
 function renderTray(onNewWorkspace = vi.fn()) {
@@ -180,6 +186,43 @@ describe("WorkspaceTray (SW-EW-33)", () => {
       const dialog = await screen.findByTestId("remove-worktree-dialog");
       expect(dialog).toHaveTextContent(`/${A}`);
       expect(dialog).toHaveTextContent("feat/a");
+    } finally {
+      useWorktreeRosterStore.setState({ rows: null });
+    }
+  });
+
+  it("opening the chip menu reloads the roster once and the open dialog follows that reload", async () => {
+    const row = {
+      kind: "story",
+      workspaceKey: "SW-1",
+      path: `/${A}`,
+      branch: "feat/old",
+      dirty: false,
+      repoPath: "/clones/acme/api",
+      liveCliSession: false,
+    } as WorktreeRow;
+    useWorktreeRosterStore.setState({ rows: [row] });
+    // The listing answers late, after the click, with the branch a `git switch` left behind.
+    let answer!: (rows: WorktreeRow[]) => void;
+    vi.mocked(commands.listManagedWorktrees).mockImplementation(
+      () => new Promise((resolve) => (answer = (rows) => resolve({ rows, reaped: 0 }))),
+    );
+    try {
+      renderTray();
+      fireEvent.contextMenu(
+        document.querySelector(`[data-tray-chip="${A}"] button`) as HTMLElement,
+      );
+      expect(commands.listManagedWorktrees).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByText("Remove worktree…"));
+      const dialog = await screen.findByTestId("remove-worktree-dialog");
+      expect(dialog).toHaveTextContent("feat/old");
+      await act(async () => answer([{ ...row, branch: "feat/new" }]));
+      expect(dialog).toHaveTextContent("feat/new");
+      expect(dialog).not.toHaveTextContent("feat/old");
+      expect(commands.listManagedWorktrees).toHaveBeenCalledTimes(1);
+      // A row that leaves the roster keeps the dialog on its last target.
+      act(() => useWorktreeRosterStore.setState({ rows: [] }));
+      expect(screen.getByTestId("remove-worktree-dialog")).toHaveTextContent("feat/new");
     } finally {
       useWorktreeRosterStore.setState({ rows: null });
     }

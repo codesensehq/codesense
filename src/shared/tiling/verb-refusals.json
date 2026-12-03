@@ -66,5 +66,9 @@
   "askMismatch": {
     "text": "The ask its screen shows isn't the call this ask holds, so the allow wasn't typed. Read its screen with read_terminal_tab; a person answers it on the card or in the CLI.",
     "fix": null
+  },
+  "pinFirst": {
+    "text": "That view is from another context repo and isn't pinned here. The person confirms the pin first.",
+    "fix": null
   }
 }
