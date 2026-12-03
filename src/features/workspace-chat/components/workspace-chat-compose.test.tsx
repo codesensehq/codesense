@@ -392,11 +392,16 @@ describe("Recent and skin tone across a reload", () => {
 });
 
 describe("the GIF button and picker", () => {
-  it("is the first item in the foot, labelled, and opens the picker with focus in search", async () => {
+  it("follows the + in the foot, labelled, and opens the picker with focus in search", async () => {
     const w = fakeAdapter();
     render(<Harness gifAdapter={w.factory} />);
     const foot = document.querySelector(".wc-compose__foot")!;
-    expect(foot.firstElementChild).toBe(gifButton());
+    // The "+" opens the foot at the left; the GIF button follows it.
+    expect(foot.firstElementChild).toBe(screen.getByTestId("compose-attach"));
+    expect(
+      screen.getByTestId("compose-attach").compareDocumentPosition(gifButton()) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(gifButton()).toHaveAttribute("aria-label", "Add a GIF");
     expect(gifButton()).toHaveAttribute("aria-haspopup", "dialog");
     expect(gifButton()).toHaveAttribute("aria-expanded", "false");

@@ -1400,7 +1400,14 @@ export function agentTeamInboxHandlers(
       const text = String(args.text ?? "");
       const media = humanMedia(args.media);
       if (typeof media === "string") return { status: "invalid", message: media };
-      if (!text.trim() && !media) return { status: "invalid", message: "text must not be blank" };
+      // The person's own image, staged from a drop or paste: cached here, nothing to fetch.
+      const imageToken = typeof args.imageToken === "string" && args.imageToken ? "image" : null;
+      if (imageToken && media) {
+        return { status: "invalid", message: "Not sent: a picture or a GIF, not both." };
+      }
+      if (!text.trim() && !media && !imageToken) {
+        return { status: "invalid", message: "text must not be blank" };
+      }
       const raw = String(args.to ?? "").trim();
       const bare = raw.replace(/^@/, "");
       // `role:<id>` (the Reply-To spelling, also after `#`) names the role `<id>`.
@@ -1424,7 +1431,7 @@ export function agentTeamInboxHandlers(
       // The real send refuses a blank recipient and a role queue named `human`.
       if (!to) return { status: "invalid", message: "Not sent: no recipient." };
       if (role === "human") return { status: "invalid", message: "Not sent: human is not a role." };
-      if (role && media) {
+      if (role && (media || imageToken)) {
         return { status: "invalid", message: "Not sent: media can't go to a role queue." };
       }
       const messageId = next++;
@@ -1442,6 +1449,9 @@ export function agentTeamInboxHandlers(
         summary: storedSummary(args.summary),
         ...(role ? { delivery: queued() } : {}),
         ...(media ? { attachments: [media] } : {}),
+        ...(imageToken
+          ? { attachments: [{ kind: "image", alt: "Image", state: "cached", mime: "image/png" }] }
+          : {}),
       };
       rows.push(row);
       // Answering a message reads it, as the real send does (`mark_answered`).
