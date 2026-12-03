@@ -104,6 +104,9 @@ export interface TileTab {
   badge?: ReactNode;
   /** Unsaved edits: the 6 px dot replaces ✕ as the tab's close control, "Unsaved, close". */
   dirty?: boolean;
+  /** Unloaded while hidden, to save memory: it reloads when it shows. Its icon is dimmed and its
+   *  tooltip and accessible name say so. */
+  unloaded?: boolean;
   /** A preview tab, replaced by the next preview open: its name is in italics. */
   preview?: boolean;
   /** An agent added this tab and the person has not touched it yet: the tab pulses once and says
@@ -388,7 +391,8 @@ export function TileTabBar({
         {tabs.map((tab, idx) => {
           const isActive = tab.key === activeKey;
           const own = tab.fullName ?? tab.name;
-          const detailed = details[idx] ? `${own} · ${details[idx]}` : own;
+          const described = details[idx] ? `${own} · ${details[idx]}` : own;
+          const detailed = tab.unloaded ? `${described} · unloaded to save memory` : described;
           const full = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
           const Icon = KIND_ICONS[tab.kind];
           const ids = idsOf?.(tab.key);
@@ -452,7 +456,11 @@ export function TileTabBar({
                   }
                 }}
               >
-                <span className="flex flex-shrink-0 items-center" aria-hidden>
+                <span
+                  className={`flex flex-shrink-0 items-center ${tab.unloaded ? "opacity-50" : ""}`}
+                  data-tile-tab-unloaded={tab.unloaded ? "" : undefined}
+                  aria-hidden
+                >
                   {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
                 </span>
                 <MiddleTruncate
