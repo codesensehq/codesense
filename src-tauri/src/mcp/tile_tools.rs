@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 use tauri::{Emitter, EventTarget, Manager};
 
 use crate::groups::commands::{active_store, store_for};
-use crate::groups::landing::{arrangement, note_placed_by, open_tile, shown_in_window, Shown};
+use crate::groups::landing::{
+    arrangement, current_workspace_leaf, note_placed_by, open_tile, shown_in_window,
+    workspace_leaf, Caller, Landing, Shown, WorkspaceLeaf,
+};
 use crate::groups::shape::OwnerKind;
 use crate::groups::store::StoreError;
 use crate::groups::verb::{resolve_window, RefusalReason, Reply};
@@ -81,6 +84,10 @@ struct AgentOpened<'a> {
     landing: crate::groups::landing::Landing,
     agent: &'a str,
     rev: u64,
+    /// The window adds the tab itself, to `cell` (its focused tile when `None`) of `team_key`.
+    join: bool,
+    cell: Option<&'a str>,
+    team_key: Option<&'a str>,
 }
 
 /// What the landing window is told of a pin-first refusal.
@@ -241,6 +248,32 @@ fn agent_name(handle: Option<&str>) -> String {
         .to_owned()
 }
 
+/// Where `session` works: its own workspace and the current one, as foreground leaves, by the
+/// viewer mirror. Its workspace follows the rule a click on the agent does (its chat room).
+fn workspaces_of<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &str,
+) -> (Option<WorkspaceLeaf>, Option<WorkspaceLeaf>) {
+    let Some(viewer) = app.try_state::<super::state::McpViewerState>() else {
+        return (None, None);
+    };
+    let viewer = super::state::McpViewerState::get(&viewer);
+    let active = app
+        .try_state::<super::state::ActiveTeamState>()
+        .and_then(|state| super::state::ActiveTeamState::get(&state))
+        .map(|team| format!("{}:{}", team.org_slug, team.team_name));
+    let room = app
+        .try_state::<crate::commands::dashboard_launch::DashboardLaunchState>()
+        .and_then(|launch| {
+            crate::commands::dashboard_launch::DashboardLaunchState::workspace_for_session(
+                &launch, session,
+            )
+        });
+    let own = room.and_then(|room| workspace_leaf(&viewer, &room, active.as_deref()));
+    let current = current_workspace_leaf(&viewer, active.as_deref());
+    (own, current)
+}
+
 /// `tile_open` of `tile` for `session`, whose verified handle is `handle`. Publishes the group
 /// change, and tells the landing window what landed or that the person must pin first.
 pub fn tile_open<R: tauri::Runtime>(
@@ -254,13 +287,21 @@ pub fn tile_open<R: tauri::Runtime>(
     let registry = app
         .try_state::<WindowRegistry>()
         .ok_or_else(|| "the window registry is not ready".to_string())?;
-    let caller = handle.and_then(crate::groups::landing::agent_key_of_handle);
+    let agent_tile = handle.and_then(crate::groups::landing::agent_key_of_handle);
+    let (own, current) = workspaces_of(app, session);
+    let caller = Caller {
+        tile: agent_tile.as_deref(),
+        workspace: own.as_ref().map(|ws| String::as_str(&ws.leaf)),
+        current: current.as_ref().map(|ws| String::as_str(&ws.leaf)),
+    };
+    let home_of = own.as_ref().or(current.as_ref());
     let outcome = open_tile(
         &registry,
         |org| store_for(app, tiles, org),
         tiles,
         session,
-        caller.as_deref(),
+        caller,
+        home_of.and_then(WorkspaceLeaf::main_foreground),
         tile,
         window.map(Into::into),
     )?;
@@ -280,6 +321,14 @@ pub fn tile_open<R: tauri::Runtime>(
             landing: opened.landing,
             agent: &agent,
             rev: opened.rev,
+            join: opened.landing.joins(),
+            cell: opened.cell.as_deref(),
+            team_key: match opened.landing {
+                Landing::AgentTile => own.as_ref(),
+                Landing::FocusedTile => current.as_ref(),
+                _ => None,
+            }
+            .map(|ws| String::as_str(&ws.team_key)),
         };
         let target = EventTarget::labeled(opened.shown.window.as_str());
         if let Err(e) = app.emit_to(target, AGENT_OPENED_EVENT, told) {
@@ -300,6 +349,64 @@ pub fn tile_open<R: tauri::Runtime>(
         }
     }
     Ok(outcome.reply)
+}
+
+/// The `doc:` ref of `path` when it is a file of the content of `team_key` (`<org>:<team>`),
+/// whose org is rooted at `org_root`, as the team's own content admits it; `None` for a path
+/// outside it.
+pub fn doc_ref_of_path(
+    org_root: &std::path::Path,
+    team_key: &str,
+    path: &std::path::Path,
+) -> Option<String> {
+    use crate::context_repo::inheritance::{team_view, ContentRoot, TeamView};
+    let (org, team) = team_key.split_once(':')?;
+    let view = team_view(org_root, org, team);
+    let rel = ContentRoot::relative(&TeamView::own_content(&view), path)?;
+    let parts: Option<Vec<&str>> = Iterator::collect(rel.components().map(|part| match part {
+        std::path::Component::Normal(name) => name.to_str(),
+        _ => None,
+    }));
+    let parts = parts?;
+    let tile = format!("doc:{org}:{team}/{}", parts.join("/"));
+    crate::groups::leaf_id::leaf_ref_problem(&tile, crate::groups::leaf_id::Layer::Shared)
+        .is_none()
+        .then_some(tile)
+}
+
+/// The `doc:` ref of the canvas `apply_canvas` wrote at `path` for `session`: a file of the
+/// content of the team of the session's workspace, the current workspace or the active team, in
+/// that order. `None` with the tiles flag off or a path in none of them (a source repo's).
+pub fn canvas_ref<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tiles: bool,
+    session: &str,
+    codesense_home: &std::path::Path,
+    principal: &crate::domain::Principal,
+    path: &std::path::Path,
+) -> Option<String> {
+    if !tiles {
+        return None;
+    }
+    let (own, current) = workspaces_of(app, session);
+    let active = app
+        .try_state::<super::state::ActiveTeamState>()
+        .and_then(|state| super::state::ActiveTeamState::get(&state))
+        .map(|team| format!("{}:{}", team.org_slug, team.team_name));
+    let teams = [
+        own.map(|ws| ws.team_key),
+        current.map(|ws| ws.team_key),
+        active,
+    ];
+    Iterator::find_map(&mut Iterator::flatten(teams.into_iter()), |team_key| {
+        let (org, _) = team_key.split_once(':')?;
+        let root = Result::ok(crate::context_repo::path_to_org_root(
+            codesense_home,
+            principal,
+            org,
+        ))?;
+        doc_ref_of_path(&root, &team_key, path)
+    })
 }
 
 /// The dashboard tile ref of a pane's panel id (`pane:<org>:<team>/<id>` or
@@ -340,6 +447,28 @@ pub fn pane_alias_reply(panel_id: &str, path: &str, tile: &str, reply: &Reply) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_canvas_in_a_teams_content_is_that_teams_doc() {
+        let root = std::path::Path::new("/home/u/orgs/acme");
+        let content = crate::context_repo::path_to_team_content_dir(root, "core");
+        assert_eq!(
+            doc_ref_of_path(root, "acme:core", &content.join("design/flow.excalidraw")).as_deref(),
+            Some("doc:acme:core/design/flow.excalidraw")
+        );
+        assert_eq!(
+            doc_ref_of_path(root, "acme:ops", &content.join("flow.excalidraw")),
+            None
+        );
+        assert_eq!(
+            doc_ref_of_path(
+                root,
+                "acme:core",
+                std::path::Path::new("/src/app/flow.excalidraw")
+            ),
+            None
+        );
+    }
 
     #[test]
     fn a_panel_id_names_its_dashboard_ref() {

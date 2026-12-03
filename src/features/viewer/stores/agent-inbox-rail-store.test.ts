@@ -233,9 +233,7 @@ describe("opened as an agent", () => {
     showAgentChat(NEW, "keep", { ended: true });
     expect(open()).toEqual({ composeRequest: 0, shown: true, ended: true });
     // Agent-state news about the ended session leaves it shown.
-    useAgentStateStore
-      .getState()
-      .recordPtyExit(NEW, { code: 0, signal: null, requested: false });
+    useAgentStateStore.getState().recordPtyExit(NEW, { code: 0, signal: null, requested: false });
     expect(open()).toEqual({ composeRequest: 0, shown: true, ended: true });
     useAgentStateStore.setState({ exitBySession: {} });
     becomeAgent();

@@ -49,6 +49,11 @@ export function createTileClaims(deps: TileClaimsDeps): TileClaims {
       deps.tell([tile]);
   };
 
+  const withdraw = (tile: string) =>
+    deps
+      .withdraw(tile)
+      .catch((e) => logger.warn("windows", `claim of ${tile} not withdrawn: ${String(e)}`));
+
   const start = async (tile: string) => {
     const mine = ++seq;
     claims.set(tile, { phase: "flight", seq: mine });
@@ -66,8 +71,13 @@ export function createTileClaims(deps: TileClaimsDeps): TileClaims {
       logger.warn("windows", `claim of ${tile} failed: ${String(e)}`);
       end = { status: "refused", reason: "gone" };
     }
-    // A withdraw or a newer claim ended this one's say over the drawing.
-    if (!current()) return;
+    // A withdraw or a newer claim ended this one's say over the drawing. A withdraw that
+    // reached the host before this claim booked found nothing to drop, so a claim that ends
+    // pending with no newer claim behind it is withdrawn again.
+    if (!current()) {
+      if (end.status === "pending" && !claims.has(tile)) void withdraw(tile);
+      return;
+    }
     if (end.status === "committed" || end.status === "already_here") {
       set(tile, deps.owns(tile) ? null : "landing");
     } else {
@@ -88,10 +98,7 @@ export function createTileClaims(deps: TileClaimsDeps): TileClaims {
       if (!held) return;
       set(tile, null);
       // A claim still asked for, in flight or pending, is withdrawn; a landed one is done.
-      if (held.phase !== "landing")
-        deps
-          .withdraw(tile)
-          .catch((e) => logger.warn("windows", `claim of ${tile} not withdrawn: ${String(e)}`));
+      if (held.phase !== "landing") void withdraw(tile);
     },
     claiming(tile) {
       const phase = claims.get(tile)?.phase;

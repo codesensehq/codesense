@@ -467,18 +467,23 @@ export interface WindowPinsChangedPayload {
   org: string;
 }
 
-/** An agent's `tile_open` wrote a tile into the landing window's group. Payload
- *  `{org, groupId, tileKey, landing, agent, rev}`, `agent` its display name: the window marks the
- *  tab and posts the status line. Emitted to that window only (`src-tauri/src/mcp`). */
+/** An agent's `tile_open` landed in the landing window's group. Payload
+ *  `{org, groupId, tileKey, landing, agent, rev, join, cell, teamKey}`, `agent` its display name:
+ *  the window marks the tab and posts the status line. With `join` nothing was written and the
+ *  window adds the tab itself, to `cell` of `teamKey` (its focused tile when `cell` is null).
+ *  Emitted to that window only (`src-tauri/src/mcp`). */
 export const TILES_AGENT_OPENED_EVENT = "tiles:agent-opened" as const;
 
 export interface TilesAgentOpenedPayload {
   org: string;
   groupId: string;
   tileKey: string;
-  landing: "besideAgent" | "backgroundTab" | "pinned";
+  landing: "besideAgent" | "backgroundTab" | "pinned" | "agentTile" | "focusedTile";
   agent: string;
   rev: number;
+  join?: boolean;
+  cell?: string | null;
+  teamKey?: string | null;
 }
 
 /** An agent tried to open a ref from another context repo that the window has not pinned, and

@@ -8,6 +8,7 @@ const hoisted = vi.hoisted(() => ({
   unlisten: vi.fn(),
   show: vi.fn(),
   undo: vi.fn(),
+  tryOpen: vi.fn(),
 }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => Promise.resolve(hoisted.enabled.value),
@@ -21,6 +22,7 @@ vi.mock("@/shared/windows/listen-scoped", () => ({
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   tileNameOf: (_team: string, key: string) => key.slice(key.lastIndexOf("/") + 1),
   openKeyInTiles: hoisted.show,
+  tryOpenKeyInTiles: hoisted.tryOpen,
   undoTileLayout: hoisted.undo,
 }));
 vi.mock("@/shared/lib/team-key", () => ({ getActiveTeamKey: () => "acme:core" }));
@@ -31,6 +33,8 @@ import {
   resetStatusLineForTests,
   runStatusLineAction,
 } from "@/shared/stores/status-line-store";
+
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
 import { resetAgentOpensForTests, useAgentOpensStore } from "./agent-opens-store";
 import { useAgentOpenEvents } from "./use-agent-open-events";
@@ -56,6 +60,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetAgentOpensForTests();
   resetStatusLineForTests();
+  useTileCellTabs.setState({ byTeam: {} });
 });
 afterEach(cleanup);
 
@@ -117,5 +122,50 @@ describe("an agent's tile_open events", () => {
     await Promise.resolve();
     unmount();
     expect(hoisted.unlisten).toHaveBeenCalledTimes(2);
+  });
+
+  it("a joined open adds its tab behind the agent's own tile, without focus", async () => {
+    render(<Host />);
+    await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
+    useTileCellTabs
+      .getState()
+      .update("acme:ops", (cells) =>
+        new Map(cells).set("ws:alpha", { keys: ["ws:alpha"], active: "ws:alpha" }),
+      );
+    const payload = {
+      ...opened,
+      landing: "agentTile",
+      join: true,
+      cell: "ws:alpha",
+      teamKey: "acme:ops",
+    };
+    hoisted.handlers.get("tiles:agent-opened")!({ payload });
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, "acme:ops");
+    expect(cells.get("ws:alpha")).toEqual({ keys: ["ws:alpha", KEY], active: "ws:alpha" });
+    expect(hoisted.tryOpen).not.toHaveBeenCalled();
+    expect(hoisted.show).not.toHaveBeenCalled();
+    // A second open of the same key adds nothing.
+    hoisted.handlers.get("tiles:agent-opened")!({ payload });
+    expect(
+      cellsOfTeam(useTileCellTabs.getState().byTeam, "acme:ops").get("ws:alpha")?.keys,
+    ).toEqual(["ws:alpha", KEY]);
+    runStatusLineAction(getStatusLineState().line!.id);
+    expect(hoisted.show).toHaveBeenCalledWith("acme:ops", KEY);
+  });
+
+  it("a joined open with no cell goes to the focused tile, without focus", async () => {
+    render(<Host />);
+    await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
+    const payload = { ...opened, landing: "focusedTile", join: true, cell: null, teamKey: null };
+    hoisted.handlers.get("tiles:agent-opened")!({ payload });
+    expect(hoisted.tryOpen).toHaveBeenCalledWith("acme:core", KEY, { focus: false });
+  });
+
+  it("a written open adds no tab itself", async () => {
+    render(<Host />);
+    await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
+    hoisted.handlers.get("tiles:agent-opened")!({ payload: opened });
+    expect(hoisted.tryOpen).not.toHaveBeenCalled();
+    expect(useTileCellTabs.getState().byTeam).toEqual({});
   });
 });

@@ -2525,7 +2525,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked."
+        description = "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked. A patch the viewer would not show is refused with status invalid naming the field, and nothing is applied."
     )]
     async fn set_viewer_state(
         &self,
@@ -2550,6 +2550,11 @@ impl CodesenseHandler {
             return ok_json(
                 serde_json::json!({"status":"validation","message":"Use workspace_group tools to edit groups."}),
             );
+        }
+        if let Some(message) =
+            super::viewer_tabs::tab_patch_error(&patch, &current, self.tiles_on())
+        {
+            return ok_json(serde_json::json!({"status":"invalid", "message":message}));
         }
         if let Some(nav_lens) = params.nav_lens {
             patch["navLens"] = nav_lens;
@@ -3406,7 +3411,39 @@ impl CodesenseHandler {
         .await
         .map_err(|e| ErrorData::internal_error(format!("canvas write failed: {e}"), None))?;
 
-        // The main window opens a canvas of a team's content as a tile tab; any other path
+        // With tiles on, a canvas of a team's content lands as any agent open does, beside the
+        // agent in its workspace (`tile_open`).
+        let session = self.connection_session().unwrap_or_default();
+        let tiles = self.tiles_on();
+        let app = self.app_handle.clone();
+        let ctx = Result::ok(derive_active_context(&self.app_handle).await);
+        let written = PathBuf::from(&path_str);
+        let tile = match ctx {
+            Some(ctx) => Option::flatten(Result::ok(
+                commands::await_blocking("mcp.apply_canvas.ref", move || {
+                Ok::<_, String>(super::tile_tools::canvas_ref(
+                    &app,
+                    tiles,
+                    &session,
+                    &ctx.codesense_home,
+                    &ActiveContext::principal(&ctx),
+                    &written,
+                ))
+                })
+                .await,
+            )),
+            None => None,
+        };
+        if let Some(tile) = tile {
+            if let Err(error) = self.open_tile(&tile, None).await {
+                log::warn!("apply_canvas: the canvas did not land: {error:?}");
+            }
+            return ok_json(
+                serde_json::json!({ "writtenPath": path_str, "elementCount": element_count }),
+            );
+        }
+
+        // Else the main window opens a canvas of a team's content as a tile tab; any other path
         // stays where it is.
         let applied = serde_json::json!({ "path": path_str });
         if let Err(error) = self.app_handle.emit(CANVAS_APPLIED_EVENT, applied) {
@@ -3580,7 +3617,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window whose workspace shows your own tile, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`), or, with your tile not shown, at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
+        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
     )]
     async fn tile_open(
         &self,
@@ -16438,8 +16475,10 @@ fn bridge_tools_in(
 const VIEWER_STATE_FIELDS: &str = concat!(
     "Viewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n",
     "- openedTeams: [teamKey] — teams the user has visited this session\n",
-    "- activeTab: {teamKey: filePath} — which file is shown per team\n",
-    "- openTabs: {teamKey: [{name, path}]} — open file tabs per team\n",
+    "- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab ",
+    "open in that team (the patch's openTabs or the current)\n",
+    "- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, ",
+    "files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n",
     "- drillPaths: {teamKey: dirPath} — nav drill root per team\n",
     "- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, ",
     "agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A ",

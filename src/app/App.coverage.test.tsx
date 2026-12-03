@@ -86,6 +86,9 @@ const { mockIsTerminalFocused, mockCloseActiveTerminalTab } = vi.hoisted(() => (
 vi.mock("@/features/viewer/components/session-timers-loader", () => ({
   SessionTimersLoader: () => null,
 }));
+// `main`'s Layout announce reads the viewer store's rail helper this file's partial mock leaves
+// out; it has its own tests.
+vi.mock("@/shared/windows/use-main-layout-sync", () => ({ useMainLayoutSync: () => {} }));
 vi.mock("@/shared/lib/focus-utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/lib/focus-utils")>()),
   isTerminalFocused: mockIsTerminalFocused,

@@ -5,7 +5,9 @@
  *
  * - `tiles:agent-opened`: marks the tab (`agent-opens-store.ts`) and posts one status line,
  *   "<agent> opened <tile> · Show", with Undo for the layout. Show is the person's own focus on
- *   the tile; the open itself never moves focus.
+ *   the tile; the open itself never moves focus. An open landing as a tab of an existing tile
+ *   (`join`) wrote nothing to the file, since a tile's tabs live in the window: this adds it, to
+ *   the agent's own tile behind the tab it shows, or to the focused tile.
  * - `tiles:pin-first`: asks the person to pin a ref from another context repo, which nothing was
  *   written for (`PinFirstDialog`).
  *
@@ -13,12 +15,19 @@
  */
 import { useEffect } from "react";
 
-import { tileNameOf, openKeyInTiles, undoTileLayout } from "@/features/viewer/lib/tile-key-actions";
+import {
+  tileNameOf,
+  openKeyInTiles,
+  tryOpenKeyInTiles,
+  undoTileLayout,
+} from "@/features/viewer/lib/tile-key-actions";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { postStatusLine } from "@/shared/stores/status-line-store";
+import { cellHoldingTab, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { openTab } from "@/shared/tiling/tile-tabs";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import {
   TILES_AGENT_OPENED_EVENT,
@@ -32,9 +41,29 @@ import { useAgentOpensStore } from "./agent-opens-store";
 /** The undo key the status line's Undo shows. */
 const UNDO_KEY_HINT = formatKeystrokeDisplay("CmdOrCtrl+Alt+Z");
 
-function onAgentOpened({ tileKey, landing, agent }: TilesAgentOpenedPayload): void {
+/** Adds a joined open's tab without moving focus or switching workspace: to `cell` behind the
+ *  tab it shows, so the agent stays in view, or with no cell to the focused tile. A tab some
+ *  tile already holds stays where it is. */
+function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null): void {
+  if (cell === null) {
+    tryOpenKeyInTiles(teamKey, tileKey, { focus: false });
+    return;
+  }
+  useTileCellTabs
+    .getState()
+    .update(teamKey, (cells) =>
+      cellHoldingTab(cells, tileKey) === null
+        ? openTab(cells, cell, tileKey, { activate: false })
+        : cells,
+    );
+}
+
+function onAgentOpened(opened: TilesAgentOpenedPayload): void {
+  const { tileKey, landing, agent } = opened;
+  if (opened.join)
+    joinAgentOpen(opened.teamKey ?? getActiveTeamKey(), tileKey, opened.cell ?? null);
   useAgentOpensStore.getState().mark(tileKey, { agent, landing });
-  const teamKey = getActiveTeamKey();
+  const teamKey = opened.teamKey ?? getActiveTeamKey();
   postStatusLine({
     kind: "offer",
     text: `${agent} opened ${tileNameOf(teamKey, tileKey)}`,

@@ -240,7 +240,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("send_to_session", &["handle", "text"]),
     ("permission_ask_read", &["handle"]),
     ("permission_answer", &["handle", "askId", "choice"]),
-    ("tile_open", &["ref", "target"]),
+    ("tile_open", &["ref", "target", "target.window"]),
 ];
 
 fn classify(name: &str) -> Option<Class> {
@@ -387,6 +387,8 @@ fn target_field(name: &str, field: &Field) -> bool {
     (TARGET_TOOLS.contains(&name) && ["sessionId", "session_id"].contains(&key))
         || (["list_sessions", "session_usage"].contains(&name) && ["launchedBy", "launched_by"].contains(&key))
         || (name == "wv_upsert_attention" && key == "owner")
+        // group_list's `owner` filters by the kind of file (workspace, group or starter).
+        || (name == "group_list" && key == "owner")
         || ([
             "routine_run",
             "routine_cancel",
@@ -410,7 +412,7 @@ pub(super) fn check_tool(name: &str, schema: &Value) -> Result<(), String> {
             .find(|(tool, _)| *tool == name)
             .expect("explicit connection-only classification");
         for field in &fields {
-            if field.path.len() != 1 || !data_keys.contains(&field.path[0].as_str()) {
+            if !data_keys.contains(&field.path.join(".").as_str()) {
                 return Err(format!(
                     "{name}{}: undeclared argument on connection-only identity tool",
                     pointer(&field.path)
