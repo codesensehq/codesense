@@ -446,6 +446,33 @@ export interface WindowPinsChangedPayload {
   org: string;
 }
 
+/** An agent's `tile_open` wrote a tile into the landing window's group. Payload
+ *  `{org, groupId, tileKey, landing, agent, rev}`, `agent` its display name: the window marks the
+ *  tab and posts the status line. Emitted to that window only (`src-tauri/src/mcp`). */
+export const TILES_AGENT_OPENED_EVENT = "tiles:agent-opened" as const;
+
+export interface TilesAgentOpenedPayload {
+  org: string;
+  groupId: string;
+  tileKey: string;
+  landing: "besideAgent" | "backgroundTab" | "pinned";
+  agent: string;
+  rev: number;
+}
+
+/** An agent tried to open a ref from another context repo that the window has not pinned, and
+ *  nothing was written. Payload `{org, groupId, tileKey, repo, agent}`, `repo` that repo's org:
+ *  the window asks the person to pin it. Emitted to the landing window only. */
+export const TILES_PIN_FIRST_EVENT = "tiles:pin-first" as const;
+
+export interface TilesPinFirstPayload {
+  org: string;
+  groupId: string;
+  tileKey: string;
+  repo: string;
+  agent: string;
+}
+
 /** An agent thread's pin list changed. Payload `{org, team, agentId, storyId}`: the team
  *  whose store holds the list and the thread (saved agent + story, `""` for none). Must
  *  match the Rust `AGENT_PINS_CHANGED_EVENT` literal

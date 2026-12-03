@@ -224,6 +224,8 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "wv_wait",
     "wv_watch_list",
     "wv_write_dispatch",
+    "group_get",
+    "group_list",
 ];
 
 // These callers carry identity only in the connection. Enumerate their data
@@ -235,6 +237,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("send_to_session", &["handle", "text"]),
     ("permission_ask_read", &["handle"]),
     ("permission_answer", &["handle", "askId", "choice"]),
+    ("tile_open", &["ref", "target"]),
 ];
 
 fn classify(name: &str) -> Option<Class> {

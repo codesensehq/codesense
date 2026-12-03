@@ -190,6 +190,19 @@ describe("queue and lifecycle", () => {
     expect(shown()).toBeNull();
   });
 
+  it("a secondary action runs alone, closes the line, and a post without one has none", () => {
+    const secondary = { label: "Undo", run: vi.fn() };
+    postStatusLine({ text: "Offer", kind: "offer", action: show(), secondary });
+    const line = getStatusLineState().line!;
+    expect(line.secondary).toBe(secondary);
+    runStatusLineAction(line.id, "secondary");
+    runStatusLineAction(line.id, "secondary");
+    expect(secondary.run).toHaveBeenCalledTimes(1);
+    expect(shown()).toBeNull();
+    postStatusLine({ text: "Plain", kind: "offer", action: show() });
+    expect(getStatusLineState().line).not.toHaveProperty("secondary");
+  });
+
   it("running a waiting offer's action or dismissing it removes it from the queue", () => {
     const two = show();
     postStatusLine({ text: "Offer one", kind: "offer" });

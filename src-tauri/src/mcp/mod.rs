@@ -59,6 +59,7 @@ mod socket_server;
 pub mod state;
 pub(crate) mod story_authoring;
 pub(crate) mod terminal_tabs;
+pub(crate) mod tile_tools;
 pub(crate) mod workspace_chat_tools;
 pub(crate) mod worktree_tools;
 

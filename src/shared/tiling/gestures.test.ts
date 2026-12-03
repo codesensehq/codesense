@@ -214,6 +214,7 @@ describe("the verb refusals table", () => {
       "otherTeam",
       "ownLaunchChain",
       "personOnly",
+      "pinFirst",
       "remoteSession",
       "sessionHeld",
       "shownIn",
