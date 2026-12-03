@@ -162,8 +162,9 @@ export function Workbench() {
   // Full screen needs a view to give way to: with the active team not (yet) open, the empty-state
   // ladder stays reachable beside the CLI.
   const isConsole = useViewerStore((s) => isConsoleLayout(s, shownTeam !== null));
-  // With tiles on, one tile host mounts: in the terminal section while it shows, else over the
-  // content area, where it leaves the workspaces to the team view. A toggle remounts its bodies.
+  // With tiles on, the tile host mounts in the terminal section while it shows; while it is hidden
+  // no tile host mounts, and the content area shows with no tiles over it. A toggle remounts the
+  // host's bodies.
   const terminalSectionShown = cliTeam !== null && (isConsole || terminalSplitShown);
 
   // SW-LN-B37: the first run with no saved layout settles it once, from the first team the CLI
