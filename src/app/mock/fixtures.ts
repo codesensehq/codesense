@@ -221,3 +221,10 @@ export const mockFirstRunAppState = JSON.stringify({
     openedTeams: [`${MOCK_CODESENSE_ORG_SLUG}:${CODESENSE_TEAM}`],
   },
 });
+
+/** The `?windowOpen=` world's group: one shell tile, the team's content workspace. The spec
+ *  saves it as a named group and opens it in a new window (`handlers/window-open.ts`). */
+export const WINDOW_OPEN_GROUP = {
+  name: "Morning triage",
+  tile: `generic:${TEAM_CONTENT_PATH}`,
+} as const;
