@@ -63,7 +63,14 @@ fn ids(items: &[NeedsYouItem]) -> Vec<&str> {
 fn inbox_with(
     mail: &[(&str, &str, &str, crate::weft::inbox::MessageKind)],
 ) -> crate::live_hub::inbox::InboxProjection {
-    let mut inbox = crate::live_hub::inbox::InboxProjection::default();
+    inbox_into(crate::live_hub::inbox::InboxProjection::default(), mail)
+}
+
+/// [`inbox_with`], loaded into `inbox`.
+fn inbox_into(
+    mut inbox: crate::live_hub::inbox::InboxProjection,
+    mail: &[(&str, &str, &str, crate::weft::inbox::MessageKind)],
+) -> crate::live_hub::inbox::InboxProjection {
     let mut stores = BTreeMap::new();
     for (team, from, text, kind) in mail {
         let (_dir, store) = stores.entry(*team).or_insert_with(|| {
@@ -168,6 +175,50 @@ fn a_failed_agent_counts_and_an_fyi_about_a_failed_run_does_not() {
             "{kind:?}"
         );
     }
+}
+
+/// A projection keeping two rows per class gives the needs-you set an unbounded one gives:
+/// cards older than the window count, with their words.
+#[test]
+fn a_windowed_inbox_gives_the_same_needs_you_set() {
+    use crate::weft::inbox::MessageKind;
+    let mut mail = Vec::new();
+    for n in 0..12 {
+        let team = if n % 2 == 0 { "delivery" } else { "steward" };
+        let kind = if n % 3 == 0 {
+            MessageKind::Update
+        } else {
+            MessageKind::NeedsYou
+        };
+        mail.push((
+            team,
+            "tab-story-431",
+            ["Which branch?", "Rerun the judge?"][n % 2],
+            kind,
+        ));
+    }
+    let windowed = inbox_into(
+        crate::live_hub::inbox::InboxProjection::with_window(2),
+        &mail,
+    );
+    let unbounded = inbox_into(
+        crate::live_hub::inbox::InboxProjection::with_window(usize::MAX),
+        &mail,
+    );
+    assert!(windowed.message_count() < unbounded.message_count());
+    assert_eq!(windowed.needs_you_cards(), unbounded.needs_you_cards());
+    let set = |inbox: &crate::live_hub::inbox::InboxProjection| {
+        needs_you(&hub_inputs(
+            &[],
+            &[],
+            inbox.needs_you_cards(),
+            &[],
+            &BTreeMap::new(),
+        ))
+    };
+    assert_eq!(set(&windowed), set(&unbounded));
+    assert_eq!(windowed.needs_you_cards().len(), 8);
+    assert_eq!(windowed.count_rows(), unbounded.count_rows());
 }
 
 /// Each team's Inbox numbers its own messages, so two teams' first cards are two items, each

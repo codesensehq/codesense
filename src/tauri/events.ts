@@ -143,6 +143,20 @@ export interface ContextGitMovedPayload {
   kinds: ContextGitMoveKind[];
 }
 
+/** A local terminal session's checkout's git state moved (a stage, commit, switch, pull or
+ *  rebase by anyone), once per settled burst. Rust `SESSION_GIT_MOVED_EVENT`; never sent
+ *  for a remote Machine's sessions. */
+export const SESSION_GIT_MOVED_EVENT = "session-git-moved" as const;
+
+/** Payload for {@link SESSION_GIT_MOVED_EVENT} (Rust `SessionGitMoved`). */
+export interface SessionGitMovedPayload {
+  /** The worktree's canonical root. */
+  repoPath: string;
+  kinds: ContextGitMoveKind[];
+  /** The local sessions whose cwd is in that worktree. */
+  sessionIds: string[];
+}
+
 /**
  * SW-AU-34 (AC-5): emitted the first time a window close is handled as
  * background-on-close (the app hides instead of quitting). Payloadless — the FE
@@ -430,6 +444,33 @@ export const WINDOW_PINS_CHANGED_EVENT = "window-pins-changed" as const;
 
 export interface WindowPinsChangedPayload {
   org: string;
+}
+
+/** An agent's `tile_open` wrote a tile into the landing window's group. Payload
+ *  `{org, groupId, tileKey, landing, agent, rev}`, `agent` its display name: the window marks the
+ *  tab and posts the status line. Emitted to that window only (`src-tauri/src/mcp`). */
+export const TILES_AGENT_OPENED_EVENT = "tiles:agent-opened" as const;
+
+export interface TilesAgentOpenedPayload {
+  org: string;
+  groupId: string;
+  tileKey: string;
+  landing: "besideAgent" | "backgroundTab" | "pinned";
+  agent: string;
+  rev: number;
+}
+
+/** An agent tried to open a ref from another context repo that the window has not pinned, and
+ *  nothing was written. Payload `{org, groupId, tileKey, repo, agent}`, `repo` that repo's org:
+ *  the window asks the person to pin it. Emitted to the landing window only. */
+export const TILES_PIN_FIRST_EVENT = "tiles:pin-first" as const;
+
+export interface TilesPinFirstPayload {
+  org: string;
+  groupId: string;
+  tileKey: string;
+  repo: string;
+  agent: string;
 }
 
 /** An agent thread's pin list changed. Payload `{org, team, agentId, storyId}`: the team

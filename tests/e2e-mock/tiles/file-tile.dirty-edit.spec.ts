@@ -267,6 +267,19 @@ test("each Markdown tile keeps its own scroll as focus moves between them @p0", 
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, by);
     await expect.poll(() => scrollOf(page, cell)).toBeGreaterThan(by / 2);
+    // WebKit's wheel scroll is smooth: wait for it to stop before reading the offset to keep.
+    let last = Number.NaN;
+    await expect
+      .poll(
+        async () => {
+          const now = await scrollOf(page, cell);
+          const still = now === last;
+          last = now;
+          return still;
+        },
+        { intervals: [250] },
+      )
+      .toBe(true);
   }
   const left = await scrollOf(page, LEFT);
   const right = await scrollOf(page, RIGHT);

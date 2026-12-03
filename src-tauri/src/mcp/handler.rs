@@ -2455,7 +2455,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. Optional sections: [names] returns only those parts: localProfile, dependencies, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections."
+        description = "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections."
     )]
     async fn get_viewer_state(
         &self,
@@ -2514,6 +2514,7 @@ impl CodesenseHandler {
             "repos_registered": self.repo_count(),
             "localProfile": local_profile,
             "dependencies": deps,
+            "group": super::tile_tools::viewer_group(handle, self.tiles_on()),
         });
         let response = viewer_state_response(&params, top, viewer, layouts).await;
 
@@ -2625,12 +2626,14 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Reorder a workspace card in its team's shared display order, as native card drag and the page moveWorkspace verb do. Pass teamKey (org:team), workspaceId and exactly one anchor workspace id: before or after. This changes display order only; move_workspace moves a workspace to another machine. Returns {requested:true} after dispatch to the desktop viewer; unknown ids and unchanged placements are no-ops. Read agentList for the resulting order."
+        description = "Reorder a workspace card in its team's shared display order, as native card drag and the page moveWorkspace verb do. Pass teamKey (org:team), workspaceId and exactly one anchor workspace id: before or after. This changes display order only; move_workspace moves a workspace to another machine. Gated by the Interactive tier. Returns {requested:true} after dispatch to the desktop viewer; unknown ids and unchanged placements are no-ops. Read agentList for the resulting order."
     )]
     async fn reorder_workspace(
         &self,
         Parameters(params): Parameters<super::reorder_workspace::ReorderWorkspaceParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("reorder_workspace")
+            .map_err(gate_err)?;
         params
             .validate()
             .map_err(|message| ErrorData::invalid_params(message, None))?;
@@ -3472,12 +3475,14 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract."
+        description = "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). Gated by the Interactive tier. With the tiles flag on, it is an alias of tile_open: the pane opens as a dashboard tile by tile_open's landing rule, whatever team is active, `intent` is not forwarded, and the reply is tile_open's envelope plus `data:{panelId, path, placed, tileKey, landing}`, `alias:true` and `tool:\"tile_open\"`. How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract."
     )]
     async fn pane_open(
         &self,
         Parameters(params): Parameters<pane_tools::PaneOpenParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("pane_open").map_err(gate_err)?;
+        let tiles = self.tiles_on();
         let caller = routine_reader(&self.app_handle).await?;
         let scope = self.caller_scope().await;
         let target = match pane_target(
@@ -3512,6 +3517,18 @@ impl CodesenseHandler {
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
         if let tool_envelope::ToolEnvelope::Ok(opened) = &envelope {
+            if tiles {
+                // The alias: the pane lands as a dashboard tile, whatever team is active.
+                let tile = super::tile_tools::dashboard_ref_of_panel(&opened.panel_id)
+                    .ok_or_else(|| ErrorData::internal_error("not a pane panel id", None))?;
+                let reply = self.open_tile(&tile, None).await?;
+                return ok_json(super::tile_tools::pane_alias_reply(
+                    &opened.panel_id,
+                    &opened.path,
+                    &tile,
+                    &reply,
+                ));
+            }
             if opened.placed {
                 self.app_handle
                     .emit(crate::panes::PANE_OPEN_EVENT, opened)
@@ -3519,6 +3536,53 @@ impl CodesenseHandler {
             }
         }
         envelope_json(&envelope)
+    }
+
+    #[tool(
+        description = "List the context repo's saved arrangements (workspaces, groups and starters), one group file each. Optional `org` (the active context repo when omitted) and `owner` (`workspace`, `group` or `starter`). Needs the tiles flag. Not gated. Returns `{status:\"ok\", result:{org, groups:[{id, owner, rev, cells}]}}` (`cells` is how many cells the arrangement has; an unreadable file is `{id, unreadable:true}`), or `{status:\"refused\", reason:\"flagOff\"}`. Read one with group_get."
+    )]
+    async fn group_list(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::GroupListParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let app = self.app_handle.clone();
+        let tiles = self.tiles_on();
+        let reply = commands::await_blocking("mcp.group_list", move || {
+            super::tile_tools::group_list(&app, tiles, params)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
+        description = "Read one saved arrangement: its cells in reading order, each cell's tiles (tabs) in order with `placedBy` (the agent that opened the tile in this run of the app, else null) and its `front` tile. Pass `id` (from group_list) and optional `org`, or `window` (a window number, 1 is the main window) for the file that window shows; with neither, the focused window's. Needs the tiles flag. Not gated. Returns `{status:\"ok\", result:{org, id, owner, rev, cells:[{id, tiles:[{tileKey, placedBy}], front}]}}`, `{status:\"validation\", message}` or `{status:\"refused\", reason}` (flagOff, noSuchWindow). To open a tile, call tile_open."
+    )]
+    async fn group_get(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::GroupGetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let app = self.app_handle.clone();
+        let tiles = self.tiles_on();
+        let reply = commands::await_blocking("mcp.group_get", move || {
+            super::tile_tools::group_get(&app, tiles, params)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
+        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window whose workspace shows your own tile, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`), or, with your tile not shown, at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
+    )]
+    async fn tile_open(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileOpenParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_open").map_err(gate_err)?;
+        let window = params.target.and_then(|target| target.window);
+        let reply = self.open_tile(&params.tile, window).await?;
+        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?)
     }
 
     #[tool(
@@ -8105,6 +8169,24 @@ impl CodesenseHandler {
     }
 
     /// Whether tiles are on for this launch; off when the flag isn't managed.
+    /// `tile_open` of `tile` for this connection's session, as the agent its handle names.
+    async fn open_tile(
+        &self,
+        tile: &str,
+        window: Option<u32>,
+    ) -> Result<crate::groups::verb::Reply, ErrorData> {
+        let session = self.connection_session().unwrap_or_default();
+        let handle = self.verified_handle(&session);
+        let app = self.app_handle.clone();
+        let tiles = self.tiles_on();
+        let tile = tile.to_owned();
+        commands::await_blocking("mcp.tile_open", move || {
+            super::tile_tools::tile_open(&app, tiles, &session, handle.as_deref(), &tile, window)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))
+    }
+
     fn tiles_on(&self) -> bool {
         self.app_handle
             .try_state::<crate::flags::TilesFlag>()
@@ -13453,7 +13535,7 @@ fn viewer_state_answer(
     sections: Option<&[String]>,
 ) -> serde_json::Value {
     const ALWAYS: [&str; 2] = ["app_version", "repos_registered"];
-    const TOP: [&str; 2] = ["localProfile", "dependencies"];
+    const TOP: [&str; 3] = ["localProfile", "dependencies", "group"];
     let Some(sections) = sections else {
         return response;
     };
@@ -18181,6 +18263,9 @@ pub(crate) mod tests {
         "pane_list",
         "pane_write",
         "pane_open",
+        "group_list",
+        "group_get",
+        "tile_open",
         // Canvas render read-back. Renders a `.excalidraw` via the
         // live webview's Excalidraw exporter and returns the PNG sidecar path.
         "render_canvas",

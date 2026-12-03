@@ -182,7 +182,7 @@ pub fn write_pins(
 }
 
 /// The store of the active org, or `None` when no org is active.
-fn active_store<R: tauri::Runtime>(
+pub(crate) fn active_store<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     tiles: bool,
 ) -> Result<Option<GroupStore>, String> {
@@ -195,7 +195,7 @@ fn active_store<R: tauri::Runtime>(
 }
 
 /// The store of the active profile's private layer for the context repo `org`.
-pub(super) fn store_for<R: tauri::Runtime>(
+pub(crate) fn store_for<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     tiles: bool,
     org: &str,

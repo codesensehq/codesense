@@ -377,7 +377,11 @@ mod tests {
     /// Init a git repo with a `main` branch + seeded registry files so
     /// `load_org` can compose it. Mirrors the minimal on-disk org shape.
     fn init_org_repo(dir: &Path, teams_yml: &str) {
-        let repo = git2::Repository::init(dir).unwrap();
+        let repo = git2::Repository::init_opts(
+            dir,
+            git2::RepositoryInitOptions::new().initial_head("main"),
+        )
+        .unwrap();
         std::fs::write(
             dir.join("org.yml"),
             "slug: acme\ndisplay_name: Acme\ncreated_at: 2026-01-01T00:00:00Z\nconfig_flags: {}\n",

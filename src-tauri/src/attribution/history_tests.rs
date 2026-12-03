@@ -1024,7 +1024,11 @@ fn a_status_is_done_whatever_its_case() {
 fn a_merge_links_by_its_second_parent_in_every_walk() {
     let home = tempfile::tempdir().unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let repo = git2::Repository::init(dir.path()).unwrap();
+    let repo = git2::Repository::init_opts(
+        dir.path(),
+        git2::RepositoryInitOptions::new().initial_head("main"),
+    )
+    .unwrap();
     let sig = git2::Signature::new("t", "t@example.com", &git2::Time::new(1000, 0)).unwrap();
     let blob = |text: &str| {
         let mut builder = repo.treebuilder(None).unwrap();

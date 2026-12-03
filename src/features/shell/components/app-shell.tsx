@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentLaunchSheetHost } from "@/features/agents/components/agent-launch-sheet-host";
+import { PinFirstDialog } from "@/features/groups/pin-first-dialog";
 import { CloseUnsavedWorkspaceDialog } from "@/features/viewer/components/close-unsaved-workspace-dialog";
 import { EndConfirmDialog } from "@/features/viewer/components/end-confirm-dialog";
 
@@ -40,6 +41,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <EndConfirmDialog />
       {/* Save / Discard / Cancel before closing a workspace that was never saved. */}
       <CloseUnsavedWorkspaceDialog />
+      {/* An agent tried to open a ref from another repo: pin it first? */}
+      <PinFirstDialog />
       {/* The launch sheet, opened from the agents list or an agent's page. */}
       <AgentLaunchSheetHost />
       {/* The shared Inbox surface (⇧⌘I or a rail's expand). */}

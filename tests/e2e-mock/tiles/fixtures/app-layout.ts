@@ -14,6 +14,10 @@ type GroupsWindow = Window & {
     rev: (teamKey: string) => Promise<number>;
     liveIn: (tileKey: string, label: string, number: number) => void;
     showIn: (teamKey: string, label: string, number: number) => Promise<unknown>;
+    agentOpen: (
+      teamKey: string,
+      open: { ref: string; caller: string | null; agent: string },
+    ) => Promise<string>;
   };
 };
 
@@ -37,6 +41,19 @@ export const writeLayout = (page: Page, teamKey: string, root: SavedNode) =>
   page.evaluate(
     ([teamKey, root]) => (window as unknown as GroupsWindow).__mockGroups.write(teamKey, root),
     [teamKey, root] as const,
+  );
+
+/** An agent's `tile_open` of `ref` on the team's layout file, as the host would run it: the tile is
+ *  written as a store delta and the window hears `tiles:agent-opened` (or `tiles:pin-first`).
+ *  `caller` is the agent's own tile key, when it has one shown. Resolves to where it landed. */
+export const agentOpen = (
+  page: Page,
+  teamKey: string,
+  open: { ref: string; caller: string | null; agent: string },
+) =>
+  page.evaluate(
+    ([teamKey, open]) => (window as unknown as GroupsWindow).__mockGroups.agentOpen(teamKey, open),
+    [teamKey, open] as const,
   );
 
 /** The active team's key, `org:team`. */

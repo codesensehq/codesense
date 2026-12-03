@@ -520,14 +520,15 @@ pub mod admitted_commands {
     /// The terminal caption's prompt segment for `pty_id` — its cwd, the host
     /// account's home and the Git status of the checkout the cwd is in — read
     /// on the host that runs the session (a remote tab's Machine included).
-    /// Polled by the caption while visible; each host caches per path.
+    /// Read by the caption while visible; each host caches per path. A local
+    /// session's checkout is watched from here on (`session_git_watch`).
     #[tauri::command]
     pub async fn session_prompt_cmd(
         app: tauri::AppHandle,
         pty_id: RuntimeSessionReference,
     ) -> Result<codesense_pty_core::git_prompt::SessionPrompt, String> {
         await_blocking("session_prompt_cmd", move || {
-            crate::commands::pty_backend::session_prompt(&app, &pty_id)
+            crate::commands::pty_backend::caption_session_prompt(&app, &pty_id)
         })
         .await
     }

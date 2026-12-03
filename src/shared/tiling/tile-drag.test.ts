@@ -117,6 +117,25 @@ describe("beginTileDrag", () => {
     expect(heard).not.toHaveBeenCalled();
   });
 
+  it("an OS file drag entering the window ends a drag whose release was lost, and lights nothing", () => {
+    const fileDrag = (types: string[]) => {
+      const e = new Event("dragenter", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "dataTransfer", { value: { types } });
+      return e;
+    };
+    const { cb } = liveDrag();
+    // An in-app drag (no files) is not the OS's: the tile drag goes on.
+    window.dispatchEvent(fileDrag(["text/plain"]));
+    expect(cb.onCancel).not.toHaveBeenCalled();
+    window.dispatchEvent(fileDrag(["Files"]));
+    expect(cb.onCancel).toHaveBeenCalledTimes(1);
+    expect(document.documentElement.classList.contains("dragging")).toBe(false);
+    // Nothing follows: the file drag's moves start no tile drag.
+    window.dispatchEvent(pointer("pointermove", 200, 200));
+    expect(cb.onMove).not.toHaveBeenCalled();
+    expect(cb.onDrop).not.toHaveBeenCalled();
+  });
+
   it("cancel() is the one cancel path a caller uses, say for a tile closed mid-drag", () => {
     const { cb, drag } = liveDrag();
     drag.cancel();
