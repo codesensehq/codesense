@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test-utils";
 import { stubInsertText } from "@/test/insert-text-stub";
 import { invoke } from "@tauri-apps/api/core";
 import type { AgentSessionRow } from "@/tauri/commands";
@@ -40,6 +40,19 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), ...api }));
 
+// The Inbox pane's prefs entry, where Recent and tone persist across a reload.
+const prefs = vi.hoisted(() => ({ data: {} as Record<string, unknown> }));
+vi.mock("@/features/dashboard/lib/dashboard-prefs", async (orig) => ({
+  ...(await orig<typeof import("@/features/dashboard/lib/dashboard-prefs")>()),
+  readDashboardPrefs: vi.fn(async () => ({ ...prefs.data })),
+  updateDashboardPrefs: vi.fn(async (_key, fn: (d: Record<string, unknown>) => object) => {
+    prefs.data = { ...prefs.data, ...fn({ ...prefs.data }) };
+    return { ...prefs.data };
+  }),
+}));
+
+import { resetEmojiPrefs } from "@/features/workspace-chat/lib/emoji-prefs";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { ChatOverlay } from "./chat-overlay";
 import { clearInboxDrafts } from "./inbox-view-context";
 
@@ -54,6 +67,9 @@ const SESSION = "sess-login-lead";
 beforeEach(() => {
   clearInboxDrafts();
   vi.clearAllMocks();
+  prefs.data = {};
+  resetEmojiPrefs();
+  useOrgStore.setState({ activeOrgSlug: TEAM.org, activeTeamName: TEAM.team });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(EMOJI)),
@@ -261,6 +277,48 @@ describe("the 1:1 chat's emoji button", () => {
     await act(async () => {});
     expect(screen.queryByRole("listbox")).toBeNull();
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the 1:1 chat's Recent and skin tone across a reload", () => {
+  /** A reload: the composer goes and the session's memory with it; the prefs stay. */
+  function reload(unmount: () => void) {
+    unmount();
+    resetEmojiPrefs();
+  }
+  const recent = () =>
+    [...picker().querySelectorAll('[role="rowgroup"][aria-label="Recent"] [role="gridcell"]')].map(
+      (cell) => cell.textContent,
+    );
+
+  it("keeps a pick in Recent, first", async () => {
+    await openChat();
+    await openPicker();
+    search().value = "rocket";
+    search().dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() =>
+      expect(picker().querySelector('[role="rowgroup"][aria-label="Results"]')).not.toBeNull(),
+    );
+    fireEvent.keyDown(search(), { key: "Enter" });
+    await waitFor(() => expect(prefs.data.reactionRecents).toEqual([["🚀", "rocket", 0]]));
+    reload(cleanup);
+    await openChat();
+    await openPicker();
+    await waitFor(() => expect(recent()[0]).toBe("🚀"));
+  });
+
+  it("keeps the skin tone, and a shortcode goes in toned", async () => {
+    await openChat();
+    await openPicker();
+    fireEvent.click(picker().querySelector(".ep-tone")!);
+    fireEvent.click(screen.getByRole("radio", { name: "Medium" }));
+    await waitFor(() => expect(prefs.data.skinTone).toBe(3));
+    reload(cleanup);
+    await openChat();
+    await waitFor(() => expect(prefs.data.skinTone).toBe(3));
+    await typeText(":thumbs");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box()).toHaveValue("👍🏽 ");
   });
 });
 

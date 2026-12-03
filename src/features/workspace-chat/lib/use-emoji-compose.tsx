@@ -3,9 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { insertUndoable } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/dom.js";
 import {
   mountEmojiPicker,
-  type EmojiPick,
   type EmojiPicker,
-  type EmojiRecent,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js";
 import {
   mountEmojiShortcodes,
@@ -14,6 +12,7 @@ import {
 import emojiUrl from "../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json?url";
 // The kit's picker styles, mounted with styles:false; each composer maps their tokens.
 import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
+import { useEmojiPrefs } from "./emoji-prefs";
 import { stopEscape, type ChatSheet } from "./use-gif-compose";
 
 /** The kit's emoji data, read once for every composer; a failed read is tried again. */
@@ -29,14 +28,6 @@ function loadEmojiData(): Promise<unknown> {
       throw e;
     });
   return emojiData;
-}
-
-/** What Recent shows (newest first) and the skin tone, shared by every composer this session. */
-const RECENT_MAX = 16;
-let recents: EmojiRecent[] = [];
-let tone = 0;
-function remember(item: EmojiPick) {
-  recents = [item, ...recents.filter((r) => r.e !== item.e)].slice(0, RECENT_MAX);
 }
 
 /** The kit's cell and the picker's padding and scrollbar (chat.css `.cs-emoji.ep`), and the
@@ -79,6 +70,8 @@ export function useEmojiCompose({
   /** The chat's sheet, from `useGifCompose`. */
   sheet?: ChatSheet;
 }) {
+  // Recent and tone, shared with every composer and the Inbox pane, kept in its prefs.
+  const prefs = useEmojiPrefs();
   const hostRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPicker | null>(null);
@@ -115,13 +108,11 @@ export function useEmojiCompose({
       load: loadEmojiData,
       anchor,
       styles: false,
-      recents: () => recents,
-      tone: () => tone,
-      onTone: (next) => {
-        tone = next;
-      },
+      recents: prefs.recents,
+      tone: prefs.tone,
+      onTone: prefs.setTone,
       onPick: (glyph, item) => {
-        remember(item);
+        prefs.remember(item);
         const box = textareaRef.current;
         if (!box) return;
         // On the element first (as the browser's own edit, so ⌘Z takes it back), so the caret can
@@ -149,9 +140,9 @@ export function useEmojiCompose({
         load: loadEmojiData,
         host,
         styles: false,
-        tone: () => tone,
+        tone: prefs.tone,
         onInsert: (value, item) => {
-          remember(item);
+          prefs.remember(item);
           onChangeRef.current(value);
         },
       });
@@ -164,7 +155,7 @@ export function useEmojiCompose({
       shortcodes?.destroy();
       if (shortcodesRef.current === shortcodes) shortcodesRef.current = null;
     };
-  }, [textareaRef, releaseSheet, fitColumns]);
+  }, [textareaRef, releaseSheet, fitColumns, prefs]);
 
   useEffect(() => {
     if (visible) return;
