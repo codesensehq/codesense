@@ -451,11 +451,27 @@ function macWindowCycleReason(str: string): ReservedKeyReason | null {
   return { message: "macOS reserves ⌘` for cycling windows" };
 }
 
+/** What macOS does with ⌃⌘ and these keys, held with nothing else. */
+const MAC_CTRL_CMD_CHORDS: Readonly<Record<string, string>> = {
+  Q: "locking the screen",
+  F: "full screen",
+  Space: "the emoji picker",
+  D: "looking up a word",
+};
+
+/** macOS's own ⌃⌘ chords: lock screen, full screen, the emoji picker and look up. */
+function macCtrlCmdReason(parts: KeystrokeParts): ReservedKeyReason | null {
+  if (!isMac() || !parts.ctrl || !parts.cmdOrCtrl || parts.shift || parts.alt) return null;
+  const what = MAC_CTRL_CMD_CHORDS[parts.key];
+  return what ? { message: `macOS reserves ⌃⌘${parts.key} for ${what}` } : null;
+}
+
 /**
  * Blocked only without additional modifiers (`⌘⇧Q` is NOT blocked), except macOS's ⌘` and
  * ⌘⇧` (window cycling), which Shift doesn't free.
  *
- * Platform-specific (macOS only): Q / M / H / Tab / Space — reserved by the OS.
+ * Platform-specific (macOS only): Q / M / H / Tab / Space — reserved by the OS — and ⌃⌘ with
+ * Q / F / Space / D (lock screen, full screen, emoji, look up).
  * Universal (all platforms): W (app-bound tab/Settings close), and
  * C / V / X / Z / A — clipboard + undo + select-all. These are so
  * near-universally expected that rebinding them is almost certainly
@@ -473,6 +489,8 @@ export function isReservedKeystroke(str: string): ReservedKeyReason | null {
   }
   const windowCycle = macWindowCycleReason(str);
   if (windowCycle) return windowCycle;
+  const ctrlCmd = macCtrlCmdReason(parts);
+  if (ctrlCmd) return ctrlCmd;
   if (!parts.cmdOrCtrl || parts.ctrl || parts.shift || parts.alt) return null;
 
   const primary = isMac() ? "⌘" : "Ctrl+";

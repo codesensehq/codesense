@@ -2,7 +2,8 @@
 /**
  * The group menu: one menu for the workspace or group that shows, opened from its button at the
  * strip's right end ("Group: Morning triage", or "Workspace: ‹name›"). It lists the team's groups
- * with their ⌃⌘ keys, the one showing checked, then "Save as group…"; with a group showing,
+ * with their ⌃⌘ keys, the one showing checked, then "Save as group…" and, with tiles on, "Even
+ * out sizes" (⌥⌘=, as the tile ⋯ menu's row); with a group showing,
  * "This group" holds Rename…, Open in New Window and Delete; with a story workspace showing,
  * "This workspace" holds Open in New Window and "Close and keep the workspace". After the groups
  * come "New workspace", the saved named workspaces not open, and, with a named workspace showing,
@@ -56,6 +57,7 @@ import {
 
 import { useShortcutText } from "../hooks/use-shortcut-text";
 import { GroupFileFailedRow, useFailedGroupFile } from "./group-file-failed";
+import { EvenOutItem } from "./tile-move-menu";
 import {
   closeAndKeepRow,
   deleteGroup,
@@ -245,6 +247,11 @@ function NameField({
 }
 
 /** Open in New Window for `target`; nothing with tiles off. */
+function EvenOutRow({ teamKey }: { teamKey: string }) {
+  const tilesOn = useViewerStore((s) => s.terminalLayout.tiles === true);
+  return tilesOn ? <EvenOutItem teamKey={teamKey} /> : null;
+}
+
 function OpenInNewWindowItem({ target }: { target: OpenTarget }) {
   const tilesOn = useViewerStore((s) => s.terminalLayout.tiles === true);
   if (!tilesOn) return null;
@@ -343,6 +350,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
             Save as group…
           </DropdownMenuItem>
         )}
+        <EvenOutRow teamKey={teamKey} />
         {shown && (
           <>
             <DropdownMenuSeparator />

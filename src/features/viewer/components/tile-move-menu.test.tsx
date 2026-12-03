@@ -4,7 +4,9 @@
  * and never the Pinned edge row; a tile's Move to rows show their keys only on a one-tab tile,
  * and its Pinned edge row is drawn only while a pin slot is registered and the tile has one tab,
  * with the slot's text for that tab. A file's tab ends its moves with Move to New Window, which
- * a shell's and an agent's show disabled, with why.
+ * a shell's and an agent's show disabled, with why. A tile's Swap with ▸ has the window-manager
+ * note directly under it and its rows swap with any other tile; Even out sizes runs the ⌥⌘= key's
+ * own handler.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -16,10 +18,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { registerPinEdge, resetPinEdgeForTests } from "@/features/viewer/lib/pin-edge-slot";
-import type { MoveRow } from "@/features/viewer/lib/tile-menu-moves";
+import type { MoveRow, SwapRow } from "@/features/viewer/lib/tile-menu-moves";
 
 const moves = vi.hoisted(() => ({
   rows: [] as MoveRow[],
+  swapRows: [] as SwapRow[],
   pin: vi.fn(),
   move: vi.fn(),
   split: vi.fn(),
@@ -35,6 +38,7 @@ vi.mock("@/shared/windows/move-commands", async (actual) => ({
 vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-menu-moves")>()),
   moveRowsOf: () => moves.rows,
+  swapRowsOf: () => moves.swapRows,
   pinKeyOf: (_team: string, cell: string) => moves.pinKey(cell),
   pinTileToEdge: moves.pin,
   moveTileTab: moves.move,
@@ -42,11 +46,26 @@ vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   moveWholeTile: moves.moveTile,
 }));
 
+const keys = vi.hoisted(() => ({ swap: vi.fn(), even: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  swapTiles: keys.swap,
+  evenOutTiles: keys.even,
+}));
+
+import { restorePlatform, setPlatform } from "@/test/platform";
 import { resetNotFoundForTests, setNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { MoveToRows, TabMoveItems, TileMoveItems } from "./tile-move-menu";
+import {
+  EvenOutItem,
+  MoveToRows,
+  swapKeysNote,
+  SwapWithRows,
+  TabMoveItems,
+  TileMoveItems,
+} from "./tile-move-menu";
 
 const TEAM = "acme:default";
 const PLAN = "doc:acme:default/plan.md";
@@ -71,6 +90,7 @@ function menu(items: ReactNode) {
 
 afterEach(() => {
   resetPinEdgeForTests();
+  moves.swapRows = [];
   moves.pinKey = (cell) => cell;
   vi.clearAllMocks();
 });
@@ -114,6 +134,65 @@ describe("the Move to rows", () => {
     menu(<MoveToRows teamKey={TEAM} cell={PLAN} what={{ kind: "tile" }} />);
     const tile = screen.getByRole("menuitem", { name: "notes.md's tile" });
     expect(tile.getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+});
+
+describe("the tile menu's Swap with and Even out sizes", () => {
+  const swapRow = (tileId: string, key: SwapRow["key"]): SwapRow => ({
+    label: `${tileId}'s tile`,
+    tileId,
+    key,
+  });
+
+  afterEach(restorePlatform);
+
+  it("lists Swap with, the note directly under it, then Even out sizes with ⌥⌘=", () => {
+    setPlatform("MacIntel");
+    moves.swapRows = [swapRow("notes.md", "left")];
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    const swap = screen.getByRole("menuitem", { name: "Swap with" });
+    const text =
+      "⌃⌘⌥ chords may be taken by window-manager apps (e.g. Rectangle); rebindable in Settings › Shortcuts";
+    expect(swapKeysNote()).toBe(text);
+    const note = screen.getByText(text);
+    expect(swap.nextElementSibling).toBe(note);
+    expect(swap.getAttribute("aria-describedby")).toBe(note.id);
+    const even = screen.getByRole("menuitem", { name: "Even out sizes" });
+    expect(note.nextElementSibling).toBe(even);
+    expect(even.textContent).toMatch(/⌘⌥=$/);
+  });
+
+  it("has no note off macOS, where the ⌃⌘ chords never fire", () => {
+    setPlatform("Win32");
+    moves.swapRows = [swapRow("notes.md", "left")];
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(swapKeysNote()).toBeNull();
+    expect(screen.queryByText(/window-manager/)).toBeNull();
+    const swap = screen.getByRole("menuitem", { name: "Swap with" });
+    expect(swap.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("disables Swap with on a tile that is alone", () => {
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    const swap = screen.getByRole("menuitem", { name: "Swap with" });
+    expect(swap.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("draws ⌃⌥⌘+arrow on a neighbour's row, and swaps with a tile that is no neighbour", () => {
+    moves.swapRows = [swapRow("notes.md", "left"), swapRow("board.html", null)];
+    menu(<SwapWithRows teamKey={TEAM} cell={PLAN} />);
+    const near = screen.getByRole("menuitem", { name: "notes.md's tile" });
+    expect(near.getAttribute("aria-keyshortcuts")).toMatch(/Control\+.*Alt\+.*ArrowLeft/);
+    const far = screen.getByRole("menuitem", { name: "board.html's tile" });
+    expect(far.getAttribute("aria-keyshortcuts")).toBeNull();
+    fireEvent.click(far);
+    expect(keys.swap).toHaveBeenCalledWith(TEAM, PLAN, "board.html");
+  });
+
+  it("Even out sizes runs the key's handler", () => {
+    menu(<EvenOutItem teamKey={TEAM} />);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Even out sizes" }));
+    expect(keys.even).toHaveBeenCalledWith(TEAM);
   });
 });
 

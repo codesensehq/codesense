@@ -85,6 +85,11 @@ export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
   "viewer.split-tile-tab-right",
   "viewer.split-tile-tab-down",
   "viewer.move-tile-tab-to",
+  "viewer.swap-tile-left",
+  "viewer.swap-tile-right",
+  "viewer.swap-tile-up",
+  "viewer.swap-tile-down",
+  "viewer.even-out-tiles",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ]);
 

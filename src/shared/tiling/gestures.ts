@@ -37,6 +37,8 @@ export const GESTURE_IDS = [
   "notFound.remove",
   "docTile.openSide",
   "group.saveAs",
+  "sizes.swap",
+  "sizes.evenOut",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];

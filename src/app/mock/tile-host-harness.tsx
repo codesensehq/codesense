@@ -53,12 +53,14 @@ import { menuDropOf, type MoveTarget, type MoveWhat } from "@/features/viewer/li
 import {
   appendLeaf,
   dropAt,
+  evenSizes,
   moveLeaf,
   parseMosaicNode,
   pruneLeaf,
   serializeMosaicNode,
   setNodeSizes,
   splitAt,
+  swapLeaves,
   type Axis,
   type MosaicNode,
   type SplitSide,
@@ -214,6 +216,14 @@ const api = {
     if (!moved) throw new Error(`the menu move out of ${cell} to ${to.tileId} moved nothing`);
     set({ root: moved.layout.tree, tabs: moved.layout.cells });
   },
+  /** Swap with ▸ and ⌃⌥⌘+arrow: tiles `a` and `b` trade places, through `swapLeaves`. */
+  swap: (a: string, b: string) => {
+    const root = swapLeaves(tree(), a, b);
+    if (root === state.root) throw new Error(`the swap of ${a} and ${b} moved nothing`);
+    set({ root });
+  },
+  /** Even out sizes and ⌥⌘=: every split's sizes even, through `evenSizes`. */
+  evenOut: () => set({ root: evenSizes(tree()) }),
   /** A tab dragged along its bar to `index`, as the drag's reorder does (`moveTab`). */
   reorder: (cell: string, key: string, index: number) => {
     const tabs = moveTab(state.tabs, cell, key, index);

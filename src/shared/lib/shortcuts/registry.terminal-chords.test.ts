@@ -37,6 +37,11 @@ const GENERATED_UNCHANGED: ReadonlyArray<[string, string]> = [
   ["viewer.move-tab-down", "CmdOrCtrl+Alt+Shift+ArrowDown"],
   ["viewer.move-tab-earlier", "CmdOrCtrl+Alt+Shift+,"],
   ["viewer.move-tab-later", "CmdOrCtrl+Alt+Shift+."],
+  ["viewer.swap-tile-left", "Ctrl+CmdOrCtrl+Alt+ArrowLeft"],
+  ["viewer.swap-tile-right", "Ctrl+CmdOrCtrl+Alt+ArrowRight"],
+  ["viewer.swap-tile-up", "Ctrl+CmdOrCtrl+Alt+ArrowUp"],
+  ["viewer.swap-tile-down", "Ctrl+CmdOrCtrl+Alt+ArrowDown"],
+  ["viewer.even-out-tiles", "CmdOrCtrl+Alt+="],
 ];
 
 /** [action id, default binding, terminal chord off macOS]. */

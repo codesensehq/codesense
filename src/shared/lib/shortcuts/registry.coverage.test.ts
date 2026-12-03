@@ -87,7 +87,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
     // Named groups: + 9 (viewer.switch-group-1..9 — ⌃⌘1…9, tiles on, main window only).
-    expect(SHORTCUT_ACTIONS).toHaveLength(101);
+    // Tile layout: + 5 (viewer.swap-tile-left/right/up/down — ⌃⌥⌘+arrow — and
+    // viewer.even-out-tiles — ⌥⌘=).
+    expect(SHORTCUT_ACTIONS).toHaveLength(106);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -153,6 +155,24 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(isReservedKeystroke("CmdOrCtrl+Shift+[")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+]", {}, "viewer.cycle-terminal-tab-next")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+[", {}, "viewer.cycle-terminal-tab-prev")).toBeNull();
+  });
+
+  it("binds the tile layout keys: ⌃⌥⌘+arrow swaps and ⌥⌘= evens out, each free and focused", () => {
+    const keys: Record<string, string> = {
+      "viewer.swap-tile-left": "Ctrl+CmdOrCtrl+Alt+ArrowLeft",
+      "viewer.swap-tile-right": "Ctrl+CmdOrCtrl+Alt+ArrowRight",
+      "viewer.swap-tile-up": "Ctrl+CmdOrCtrl+Alt+ArrowUp",
+      "viewer.swap-tile-down": "Ctrl+CmdOrCtrl+Alt+ArrowDown",
+      "viewer.even-out-tiles": "CmdOrCtrl+Alt+=",
+    };
+    for (const [id, keystroke] of Object.entries(keys)) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(keystroke);
+      expect(action?.windowScope, id).toBe("focused");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(keystroke), id).toBeNull();
+      expect(findConflict(keystroke, {}, id), id).toBeNull();
+    }
   });
 
   it("includes the OC-6 epic-nav actions (Cmd+Alt+Shift+[ / ], workspace-scoped, conflict-free)", () => {
@@ -606,6 +626,8 @@ describe("NAV_AXES", () => {
       "Pane Focus",
       // Tiles on: the focused tile's shown tab into the tile beside, or along its bar.
       "Tile Tab",
+      // Tiles on: ⌃⌥⌘+arrow swaps the focused tile, ⌥⌘= evens every tile out.
+      "Tile Layout",
       // Tiles on: F6 and ⇧F6 between the window's regions.
       "Region",
       "Workspace Position",

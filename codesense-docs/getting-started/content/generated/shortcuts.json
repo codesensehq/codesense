@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-02T06:25:19.036Z",
+  "generatedAt": "2026-12-03T09:45:50.735Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 91,
+  "totalCount": 96,
   "groups": [
     {
       "slug": "global",
@@ -356,6 +356,37 @@
           "label": "Move Tab Later in Bar",
           "mac": "⌘⌥⇧.",
           "winLinux": "Ctrl+Alt+Shift+.",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-left",
+          "label": "Swap Tile Left",
+          "mac": "⌃⌘⌥←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-right",
+          "label": "Swap Tile Right",
+          "mac": "⌃⌘⌥→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-up",
+          "label": "Swap Tile Up",
+          "mac": "⌃⌘⌥↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-down",
+          "label": "Swap Tile Down",
+          "mac": "⌃⌘⌥↓",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.even-out-tiles",
+          "label": "Even Out Tile Sizes",
+          "mac": "⌘⌥=",
+          "winLinux": "Ctrl+Alt+=",
           "menu": "(not in menu)"
         },
         {

@@ -61,12 +61,14 @@ import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/directional-focus";
 import {
   actingTabTileOf,
+  evenOutTiles,
   focusTileToward,
   moveFocusedTabToward,
   pickFocusedTab,
   reopenLastClosed,
   shiftFocusedTab,
   stepFocusedTab,
+  swapFocusedTileToward,
   tileKeysOn,
   toggleTileExpand,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -189,6 +191,7 @@ const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
 
 /** The id of a move of the focused tile's tab toward a side. */
 const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
+const swapTileActionId = (dir: string): string => `viewer.swap-tile-${dir}`;
 
 /**
  * SW-EW-46 (D6): resolve the `(activePaneId, switchFn)` that drives directional
@@ -1063,6 +1066,37 @@ const shortcutActions: readonly ShortcutAction[] = [
       },
     }),
   ),
+  // ⌃⌥⌘+arrow: the focused tile swaps places with the tile that way. Tiles on and macOS only,
+  // where ⌃ held with ⌘ is a chord.
+  ...FOCUS_PANE_DIRECTIONS.map(
+    ({ dir, arrow, label }): ShortcutAction => ({
+      id: swapTileActionId(dir),
+      label: `Swap Tile ${label}`,
+      menuPath: ["Go", `Swap Tile ${label}`],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+Alt+${arrow}`,
+      scope: "workspace",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        swapFocusedTileToward(dir);
+      },
+    }),
+  ),
+  // ⌥⌘=: every tile evens out. Tiles on only.
+  {
+    id: "viewer.even-out-tiles",
+    label: "Even Out Tile Sizes",
+    menuPath: ["Go", "Even Out Tile Sizes"],
+    defaultKeystroke: "CmdOrCtrl+Alt+=",
+    scope: "workspace",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      evenOutTiles();
+    },
+  },
   // F6 and ⇧F6: focus moves to the window's next or previous landmark (the kit's
   // `LANDMARK_ORDER`). Tiles on only; also caught at capture phase, so a terminal lets go of it.
   {
@@ -1640,6 +1674,15 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.move-tile-tab-to",
     ],
     // Tiles on only: no native menu item to show with the flag off.
+    inNativeMenu: false,
+  },
+  {
+    label: "Tile Layout",
+    actionIds: [
+      ...FOCUS_PANE_DIRECTIONS.map((d) => swapTileActionId(d.dir)),
+      "viewer.even-out-tiles",
+    ],
+    // Tiles on only, like the tile tab moves.
     inNativeMenu: false,
   },
   {

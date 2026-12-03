@@ -603,16 +603,14 @@
     "gesture": "Swap two tiles",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.evenOut",
     "gesture": "Even out the tile sizes",
     "verb": "group_arrange",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "sizes.divider",
