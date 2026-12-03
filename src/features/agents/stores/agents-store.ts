@@ -357,7 +357,21 @@ export const useAgentsStore = create<AgentsState>((set, get) => {
     cancelLeave: () => set({ pendingLeave: null, capFocusKey: null, request: null }),
 
     saveAgent: async (form, baseRevision) => {
-      const reply = await agentSave(form, baseRevision);
+      // An edit shows on its own row at once; the read after the save confirms or undoes it.
+      if (baseRevision !== undefined && form.key)
+        set((s) => ({
+          rows:
+            s.rows?.map((r) =>
+              r.key === form.key && (r.name !== form.name || r.description !== form.description)
+                ? { ...r, name: form.name, description: form.description }
+                : r,
+            ) ?? null,
+        }));
+      const reply = await agentSave(form, baseRevision).catch(async (err: unknown) => {
+        await get().loadList();
+        throw err;
+      });
+      if (reply.outcome !== "saved" && baseRevision !== undefined) await get().loadList();
       if (reply.outcome === "saved") {
         set((s) => ({
           saveWarnings: {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { showAgent } from "./agents-tab-nav";
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -246,7 +246,7 @@ function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: Agent
           key={row.key}
           row={row}
           onDelete={onDelete}
-          own={byAgent ? (byAgent.get(row.key) ?? []) : null}
+          own={byAgent ? (byAgent.get(row.key) ?? NO_ROUTINES) : null}
           now={now}
           instances={instances.get(row.key) ?? NO_INSTANCES}
           onOpen={onOpen}
@@ -267,8 +267,10 @@ const RoutinesByAgent = createContext<{
 }>({ byAgent: null, now: 0, instances: new Map(), onShow: showDefinition });
 
 const NO_INSTANCES: readonly RunningInstance[] = [];
+const NO_ROUTINES: RoutineRow[] = [];
 
-function AgentListRow({
+/** Memoised: a read keeps unchanged rows' objects, so a save re-renders only the row it changed. */
+const AgentListRow = memo(function AgentListRow({
   row,
   onDelete,
   own,
@@ -584,7 +586,7 @@ function AgentListRow({
       )}
     </li>
   );
-}
+});
 
 /**
  * A row's second line. A CLI's Preview badge follows its word; on a can't-launch line it goes
