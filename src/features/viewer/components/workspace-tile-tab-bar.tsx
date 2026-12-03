@@ -3,7 +3,9 @@
  * A workspace tile's tab bar, with tiles on: the tile tab bar every other tile shows, with one
  * tab per terminal of the workspace (an agent's tab wears its face and name, a shell's its
  * terminal glyph), each with its status mark and, while its agent has timers, the alarm glyph after
- * its name, which opens the Timers popover. A press on a tab shows that terminal, ✕ and
+ * its name, which opens the Timers popover. A tab whose agent waits on you wears the needs-tone
+ * rule under it and stays ahead in a narrow bar; one waiting, crashed or offline and folded into
+ * +N gives +N its mark, as an agent tile's tab does. A press on a tab shows that terminal, ✕ and
  * middle-click close it with the CLI area's close verb (Hide when running, End when idle), + New
  * tab opens a new terminal in the workspace, and a double-click or F2 renames it. ⋯ and a
  * right-click on a terminal's tab show its menu (`WorkspaceTabMenu`); a joined tab's is its own.
@@ -17,7 +19,7 @@
  * CLI area's strip here instead changes this file only.
  */
 import { TerminalSquare } from "lucide-react";
-import { useContext, useMemo, useState, type SyntheticEvent } from "react";
+import { useCallback, useContext, useMemo, useState, type SyntheticEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { tabTimerTarget, useTabTimers } from "@/features/viewer/hooks/use-session-timers";
@@ -27,7 +29,12 @@ import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-pr
 import { agentRowNames } from "@/features/viewer/lib/agent-row-presentation";
 import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
+import { useWaitingSessions } from "@/features/viewer/lib/agent-waiting";
 import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
+import { useTileProblemsFlag } from "@/features/viewer/lib/tile-problems-flag";
+import { useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
+import { MARK_WORDS } from "@/shared/lib/status-mark";
+import { selectAgentCrashStands, useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { timerTargetKey } from "@/features/viewer/lib/session-timers";
 import {
   useSessionTimersStore,
@@ -41,7 +48,9 @@ import {
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { useCliInputNeeded } from "./agent-activity-row";
+import { useProblemTabMark } from "./agent-tab-problem";
 import { TabFace } from "./agent-tab-label";
+import { useWaitingTabMark } from "./agent-tab-waiting";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 import { SessionStatusMark } from "./session-status-mark";
 import { SessionTimersPopover } from "./session-timers-popover";
@@ -56,6 +65,8 @@ import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
  *  terminal glyph with the mark. */
 function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean }) {
   const face = useTabFace(tab.sessionId);
+  // The one needs-you set, the host's, as an agent tile's tab reads it.
+  const needs = useOpenItemOf(tab.sessionId).kind !== null;
   const status = (
     <SessionStatusMark
       sessionId={tab.sessionId}
@@ -74,6 +85,12 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
           <TerminalSquare size={12} className="opacity-70" />
           {status}
         </span>
+      )}
+      {needs && (
+        <span
+          data-tile-tab-needs=""
+          className="pointer-events-none absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-[var(--cs-status-needs)]"
+        />
       )}
     </span>
   );
@@ -177,6 +194,18 @@ function useTimerFlags(tabs: readonly TerminalTab[]): boolean[] {
   );
 }
 
+/** Each tab's problem mark, for the bar's +N: crashed, or its machine offline. The face's own
+ *  status mark draws it on the tab. None with the tile problems flag off. */
+function useProblemMarks(tabs: readonly TerminalTab[]): ("crashed" | "offline" | null)[] {
+  const on = useTileProblemsFlag();
+  const crashed = useAgentStateStore(
+    useShallow((s) => tabs.map((tab) => on && selectAgentCrashStands(tab.sessionId)(s))),
+  );
+  return tabs.map((tab, i) =>
+    !on ? null : tab.origin?.offlineSince !== undefined ? "offline" : crashed[i] ? "crashed" : null,
+  );
+}
+
 export function WorkspaceTileTabBar({
   teamKey,
   workspaceId,
@@ -187,6 +216,9 @@ export function WorkspaceTileTabBar({
   const { tabs, activeTabId, actions } = useWorkspaceTileTabs(teamKey, workspaceId);
   const names = useAgentNames(tabs);
   const timed = useTimerFlags(tabs);
+  const waiting = useWaitingSessions(tabs.map((tab) => tab.sessionId));
+  const problems = useProblemMarks(tabs);
+  const problemsKey = problems.join();
   const view = useContext(TileTabsContext);
   const dropGap = useTileDropGap(workspaceId);
   // The tile's cell: the workspace's own tab, then the tabs joined to it.
@@ -196,24 +228,36 @@ export function WorkspaceTileTabBar({
     [cell, workspaceId],
   );
   const shownJoined = cell && cell.active !== workspaceId ? cell.active : null;
+  // A joined agent's tab carries its waiting and problem marks, as in any other tile.
+  const waitingMark = useWaitingTabMark(joined);
+  const problemMark = useProblemTabMark(joined);
+  const joinedMark = useCallback(
+    (face: TileTab) => waitingMark(problemMark(face)),
+    [waitingMark, problemMark],
+  );
   const activeKey = shownJoined ?? activeTabId ?? tabs[0]?.id ?? "";
   const tileTabs = useMemo<TileTab[]>(
     () => [
       ...tabs.map((tab, i) => {
         const primary = names[2 * i];
-        const full = names[2 * i + 1];
+        const full = names[2 * i + 1] ?? tab.name;
+        const problem = problems[i];
         return {
           key: tab.id,
           kind: primary ? "agent" : "shell",
           name: primary ?? tab.name,
-          fullName: full ?? tab.name,
+          fullName: problem ? `${full}, ${MARK_WORDS[problem].toLowerCase()}` : full,
+          waiting: waiting[i],
+          problem: problem ?? undefined,
           icon: <TerminalTabIcon tab={tab} active={tab.id === activeKey} />,
           badge: timed[i] ? <TabTimers tab={tab} active={tab.id === activeKey} /> : undefined,
         } satisfies TileTab;
       }),
-      ...joined.map((key) => ({ ...view!.describe(key), key })),
+      ...joined.map((key) => joinedMark({ ...view!.describe(key), key })),
     ],
-    [tabs, names, timed, activeKey, joined, view],
+    // `problemsKey` stands for `problems`, a new array on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tabs, names, timed, waiting, problemsKey, activeKey, joined, view, joinedMark],
   );
   const isJoined = (key: string) => joined.includes(key);
   const shownTerminal = shownJoined ? null : tabs.find((tab) => tab.id === activeKey);
