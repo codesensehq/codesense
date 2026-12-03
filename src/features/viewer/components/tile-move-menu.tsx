@@ -5,7 +5,8 @@
  * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
  * tile by name and a new tile on each side (`moveRowsOf`). A tile's Swap with ▸ lists the other
  * tiles by name (`swapRowsOf`), with the window-manager note directly under it, then Even out
- * sizes, which the workspace's menu also has (`EvenOutItem`). A row the ⌥⇧⌘+arrow keys also do
+ * sizes, which the workspace's menu also has (`EvenOutItem`), then Close tile. A tab's menu also
+ * has Expand, Full width and Full height for its tile. A row the ⌥⇧⌘+arrow keys also do
  * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
  * move through `tile-menu-moves.ts`. A file's tab menu ends its moves with Move to New Window
  * (a shell's and an agent's show it disabled: a terminal doesn't move to a window yet). A
@@ -24,7 +25,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
-import { evenOutTiles, swapTiles, toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
+import {
+  closeTileIn,
+  evenOutTiles,
+  swapTiles,
+  toggleTileExpand,
+} from "@/features/viewer/lib/tile-key-actions";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import {
   moveRowsOf,
@@ -52,7 +58,9 @@ import {
 } from "@/shared/lib/shortcuts/keystroke";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
+import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
 import type { TileDirection } from "@/shared/tiling/tile-keys";
+import type { TileViewMode } from "@/shared/tiling/tile-view-zoom";
 
 interface MoveMenuProps {
   teamKey: string;
@@ -205,12 +213,32 @@ function MoveToSub(props: MoveMenuProps & { what: MoveWhat }) {
   );
 }
 
-/** A tab's move rows: Split Right, Split Down, Move to ▸ and Move to New Window. Never the
- *  Pinned edge row: a tab is not a tile. */
+const VIEW_ROWS: ReadonlyArray<{ mode: TileViewMode; label: string; action: string }> = [
+  { mode: "fill", label: "Expand", action: "viewer.toggle-terminal-zoom" },
+  { mode: "width", label: "Full width", action: "viewer.full-width-tile-right" },
+  { mode: "height", label: "Full height", action: "viewer.full-height-tile-down" },
+];
+
+/** Expand, Full width or Full height for `cell`, with its key; the one `cell` is in now reads
+ *  Restore the layout, the way back. */
+function ViewItem({ teamKey, cell, row }: MoveMenuProps & { row: (typeof VIEW_ROWS)[number] }) {
+  const key = useEffectiveShortcut(row.action);
+  const on = useTileExpand((s) => {
+    const view = tileViewOf(s.byTeam, teamKey);
+    return view?.cell === cell && view.mode === row.mode;
+  });
+  return (
+    <KeyedItem keystroke={key} onSelect={() => toggleTileExpand(teamKey, cell, row.mode)}>
+      {on ? "Restore the layout" : row.label}
+    </KeyedItem>
+  );
+}
+
+/** A tab's move rows: Split Right, Split Down, Expand, Full width, Full height, Move to ▸ and
+ *  Move to New Window. Never the Pinned edge row: a tab is not a tile. */
 export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey: string }) {
   const rows = moveRowsOf(teamKey, cell, { kind: "tab", key: tabKey });
   // A split that changes nothing (a one-tab tile's own tab) is disabled, as its Move to row is.
-  const expandKey = useEffectiveShortcut("viewer.toggle-terminal-zoom");
   const stays = (side: "right" | "bottom") =>
     rows.find((row) => row.to.tileId === cell && row.to.side === side)?.disabled ?? false;
   return (
@@ -227,17 +255,9 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
       >
         Split Down
       </DropdownMenuItem>
-      <DropdownMenuItem
-        aria-keyshortcuts={expandKey ? ariaKeyshortcuts(expandKey) : undefined}
-        onSelect={() => toggleTileExpand(teamKey, cell)}
-      >
-        Expand
-        {expandKey && (
-          <DropdownMenuShortcut aria-hidden>
-            {formatKeystrokeDisplay(expandKey)}
-          </DropdownMenuShortcut>
-        )}
-      </DropdownMenuItem>
+      {VIEW_ROWS.map((row) => (
+        <ViewItem key={row.mode} teamKey={teamKey} cell={cell} row={row} />
+      ))}
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
       <MoveToNewWindowItem teamKey={teamKey} tabKey={tabKey} />
     </>
@@ -313,9 +333,20 @@ function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
+/** Close tile, with its key (⌥⇧⌘W): every tab of `cell` closes after one ask, and the tile
+ *  beside takes its space. */
+function CloseTileItem({ teamKey, cell }: MoveMenuProps) {
+  const key = useEffectiveShortcut("viewer.close-tile");
+  return (
+    <KeyedItem keystroke={key} onSelect={() => void closeTileIn(teamKey, cell)}>
+      Close tile
+    </KeyedItem>
+  );
+}
+
 /** A tile's ⋯ move rows: Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
- *  sizes, then the Pinned edge row, last, while a pin slot is registered and the tile has one
- *  tab. */
+ *  sizes, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
+ *  tile has one tab. */
 export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
   const pins = pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
   return (
@@ -323,6 +354,7 @@ export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
       <SwapWithSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
+      <CloseTileItem teamKey={teamKey} cell={cell} />
       {pins && (
         <>
           <DropdownMenuSeparator />

@@ -39,6 +39,8 @@ export const GESTURE_IDS = [
   "group.saveAs",
   "sizes.swap",
   "sizes.evenOut",
+  "sizes.divider",
+  "sizes.closeTile",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];

@@ -10,6 +10,10 @@
  *
  * A stop can have parts drawn outside its element (the tile bodies, drawn in one layer over the
  * main row): focus in a part counts as focus in the stop.
+ *
+ * A stop can be only some elements inside its own (`only`, a selector: the tiles' dividers): focus
+ * elsewhere in it is the enclosing stop's, entering it with no last focus focuses the first shown
+ * one, and with none shown it is skipped.
  */
 import { useEffect, useState } from "react";
 
@@ -30,17 +34,25 @@ export type LandmarkStop = (typeof LANDMARK_ORDER)[number];
 const regions = new Map<LandmarkStop, HTMLElement>();
 const lastFocus = new WeakMap<HTMLElement, Element>();
 const parts = new Map<HTMLElement, LandmarkStop>();
+const onlyOf = new WeakMap<HTMLElement, string>();
 
-/** Registers `el` as `stop` until the returned unregister is called. */
-export function registerLandmark(stop: LandmarkStop, el: HTMLElement): () => void {
+/** Registers `el` as `stop` until the returned unregister is called; with `only`, the stop is
+ *  just the elements inside `el` that match it. */
+export function registerLandmark(
+  stop: LandmarkStop,
+  el: HTMLElement,
+  { only }: { only?: string } = {},
+): () => void {
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
     if (target instanceof Element && innermostOf(target) === el) lastFocus.set(el, target);
   };
   regions.set(stop, el);
+  if (only) onlyOf.set(el, only);
   el.addEventListener("focusin", onFocusIn);
   return () => {
     el.removeEventListener("focusin", onFocusIn);
+    onlyOf.delete(el);
     if (regions.get(stop) === el) regions.delete(stop);
   };
 }
@@ -101,11 +113,19 @@ function innermostOf(el: Element): HTMLElement | null {
 function innermostRegionOf(el: Element): HTMLElement | null {
   let inner: HTMLElement | null = null;
   for (const region of regions.values()) {
-    if (region.contains(el) && isShown(region) && (!inner || inner.contains(region))) {
+    if (holds(region, el) && isShown(region) && (!inner || inner.contains(region))) {
       inner = region;
     }
   }
   return inner;
+}
+
+/** Whether `region` holds `el`: inside it, and one of its `only` elements when it has them. */
+function holds(region: HTMLElement, el: Element): boolean {
+  const only = onlyOf.get(region);
+  if (!only) return region.contains(el);
+  const match = el.closest(only);
+  return !!match && region.contains(match);
 }
 
 function isShown(el: HTMLElement): boolean {
@@ -116,13 +136,20 @@ function isShown(el: HTMLElement): boolean {
   );
 }
 
-/** Focuses where focus last was in `region`, else `region` itself; false if neither took it.
- *  A last focus that a stop registered since inside `region` holds is that stop's, not this. */
+/** Focuses where focus last was in `region`, else `region` itself (the first shown of its `only`
+ *  elements when it has them); false if none took it. A last focus that a stop registered since
+ *  inside `region` holds is that stop's, not this. */
 function enter(region: HTMLElement): boolean {
   const last = lastFocus.get(region);
   if (last instanceof HTMLElement && innermostOf(last) === region && !last.closest("[inert]")) {
     last.focus();
     if (document.activeElement === last) return true;
+  }
+  const only = onlyOf.get(region);
+  if (only) {
+    const first = [...region.querySelectorAll<HTMLElement>(only)].find(isShown);
+    first?.focus();
+    return !!first && document.activeElement === first;
   }
   if (!region.hasAttribute("tabindex")) region.tabIndex = -1;
   region.focus();

@@ -142,8 +142,12 @@ export interface TileHostProps {
   wrapBody?: ComponentType<{ tileKey: string; overlay: boolean; children: ReactNode }>;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
   onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
-  /** The index trail to an Expanded leaf. */
+  /** The index trail to the node an expanded tile fills: the tile itself for Expand, the branch
+   *  holding it across its row or down its column for full width or height. */
   zoomPath?: number[] | null;
+  /** The depth of the first split on `zoomPath` that zooms; the splits above draw as they are.
+   *  0 (Expand) by default. */
+  zoomFrom?: number;
   minSizePx?: Record<Axis, number>;
   resizeIdentity?: string;
   /** Each cell's tabs, by leaf id. A cell not here holds one tab, its leaf id. */
@@ -411,8 +415,12 @@ const TileCellSlot = memo(function TileCellSlot({ id }: { id: string }) {
 
 const renderCell = (id: string) => <TileCellSlot id={id} />;
 
-/** The leaves behind an Expand: every leaf outside the zoomed node. */
-function collapsedLeaves(root: MosaicNode | null, zoomPath: number[] | null | undefined) {
+/** The leaves behind an Expand: every leaf beside the trail at the splits that zoom. */
+function collapsedLeaves(
+  root: MosaicNode | null,
+  zoomPath: number[] | null | undefined,
+  zoomFrom: number,
+) {
   const collapsed = new Set<string>();
   if (!root || !zoomPath?.length) return collapsed;
   const collect = (node: MosaicNode) => {
@@ -420,9 +428,9 @@ function collapsedLeaves(root: MosaicNode | null, zoomPath: number[] | null | un
     else node.children.forEach(collect);
   };
   let at: MosaicNode = root;
-  for (const i of zoomPath) {
+  for (const [depth, i] of zoomPath.entries()) {
     if (at.kind !== "split" || !at.children[i]) return new Set<string>();
-    at.children.forEach((child, j) => j !== i && collect(child));
+    if (depth >= zoomFrom) at.children.forEach((child, j) => j !== i && collect(child));
     at = at.children[i];
   }
   return collapsed;
@@ -446,10 +454,11 @@ interface HostView {
 function readView(
   node: MosaicNode | null,
   zoomPath: number[] | null | undefined,
+  zoomFrom: number,
   tabs: ReadonlyMap<string, CellTabs>,
 ): HostView {
   const cells = leavesOf(node);
-  const collapsed = collapsedLeaves(node, zoomPath);
+  const collapsed = collapsedLeaves(node, zoomPath, zoomFrom);
   const active = new Set<string>();
   const displayed = new Set<string>();
   for (const cell of cells) {
@@ -468,6 +477,7 @@ export function TileHost({
   wrapBody,
   onSizesCommit,
   zoomPath,
+  zoomFrom = 0,
   minSizePx,
   resizeIdentity,
   cellTabs = NO_TABS,
@@ -487,7 +497,10 @@ export function TileHost({
   const [handle] = useState(() => store.handle());
   useImperativeHandle(handleRef, () => handle, [handle]);
 
-  const view = useMemo(() => readView(node, zoomPath, cellTabs), [node, zoomPath, cellTabs]);
+  const view = useMemo(
+    () => readView(node, zoomPath, zoomFrom, cellTabs),
+    [node, zoomPath, zoomFrom, cellTabs],
+  );
   // Only a pin shows in the pane, and only while the pane has a place.
   const open = paneKey !== null && paneSlot !== null && pins.has(paneKey) ? paneKey : null;
   useLayoutEffect(
@@ -601,6 +614,7 @@ export function TileHost({
             renderLeaf={renderCell}
             onSizesCommit={onSizesCommit}
             zoomPath={zoomPath}
+            zoomFrom={zoomFrom}
             minSizePx={minSizePx}
             resizeIdentity={resizeIdentity}
             arrangement={widthFloor ? arrangement.drawn : undefined}

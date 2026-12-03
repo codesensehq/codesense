@@ -105,8 +105,8 @@ import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
-import { expandedCellOf, useTileExpand } from "@/shared/stores/tile-expand";
-import { findLeafPath, leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
+import { hiddenLeavesOf, tileViewZoomOf } from "@/shared/tiling/tile-view-zoom";
 import { focusTileCell, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   activeForegroundLayout,
@@ -120,7 +120,7 @@ import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
 import { useViewProblem } from "@/features/viewer/lib/view-problem";
-import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
+import { registerLandmark, registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
 import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
@@ -718,6 +718,11 @@ function ActiveTeamHost({
   useEffect(() => (bodyLayer ? inertUnderSheets(bodyLayer) : undefined), [bodyLayer]);
   // The bodies are drawn in the layer, outside the tiles' region: F6 still counts them in it.
   useEffect(() => (bodyLayer ? registerLandmarkPart("tiles", bodyLayer) : undefined), [bodyLayer]);
+  // The dividers are the stop after the tiles: F6 lands on the first, and the arrows move it.
+  useEffect(() => {
+    const host = hostEl?.querySelector<HTMLElement>("[data-tile-host]");
+    return host ? registerLandmark("dividers", host, { only: "[data-tile-divider]" }) : undefined;
+  }, [hostEl]);
   const hostRef = useCallback(
     (el: HTMLDivElement | null) => {
       landmarkRef(el);
@@ -748,25 +753,28 @@ function ActiveTeamHost({
   // recorded once for undo. Its key steps are saved too, with no undo step recorded here.
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[], cause: SizesCommitCause) => {
-      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: cause !== "key" });
+      const keyed = cause === "key";
+      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: !keyed, keyed });
     },
     [teamKey],
   );
-  // An expanded tile fills the area; the rest stay mounted, hidden (`TileHost`'s zoom path).
-  const expandedCell = useTileExpand((s) => (teamKey ? expandedCellOf(s.byTeam, teamKey) : null));
-  const expandPath = useMemo(
-    () => (expandedCell && root ? findLeafPath(root, expandedCell) : null),
-    [expandedCell, root],
+  // An expanded tile fills the area, or spans its row or column; the tiles it hides stay
+  // mounted (`TileHost`'s zoom path).
+  const view = useTileExpand((s) => (teamKey ? tileViewOf(s.byTeam, teamKey) : null));
+  const expandedCell = view?.cell ?? null;
+  const zoom = useMemo(
+    () => (view && root ? tileViewZoomOf(root, view.cell, view.mode) : null),
+    [view, root],
   );
   const expandName =
-    teamKey && expandPath?.length && expandedCell
+    teamKey && zoom && expandedCell
       ? tileNameOf(teamKey, tabs.cells.get(expandedCell)?.active ?? expandedCell)
       : null;
-  const expandHidden = root ? leafWorkspaceIds(root).length - 1 : 0;
-  // A cell that left the tree ends its expand.
+  const expandHidden = hiddenLeavesOf(root, zoom).length;
+  // A cell that left the tree, or no longer has anything to hide that way, ends its expand.
   useEffect(() => {
-    if (teamKey && expandedCell && root && !expandPath) useTileExpand.getState().restore(teamKey);
-  }, [teamKey, expandedCell, root, expandPath]);
+    if (teamKey && view && root && !zoom) useTileExpand.getState().restore(teamKey);
+  }, [teamKey, view, root, zoom]);
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
@@ -776,7 +784,7 @@ function ActiveTeamHost({
       aria-label={label}
       data-tile-host-mount=""
       onKeyDown={(e) => {
-        if (e.key === "Escape" && teamKey && expandPath?.length && isExpandEscapeTarget(e.target)) {
+        if (e.key === "Escape" && teamKey && zoom && isExpandEscapeTarget(e.target)) {
           useTileExpand.getState().restore(teamKey);
           if (expandedCell) focusTileCell(teamKey, expandedCell);
         }
@@ -790,6 +798,7 @@ function ActiveTeamHost({
           name={expandName}
           hidden={expandHidden}
           cell={expandedCell}
+          mode={view?.mode ?? "fill"}
         />
       )}
       <TileDragLayer />
@@ -802,7 +811,8 @@ function ActiveTeamHost({
               <TileHost
                 // No tree until the org root is known, so no body mounts against a missing root.
                 node={orgRoot ? root : null}
-                zoomPath={expandPath}
+                zoomPath={zoom?.path ?? null}
+                zoomFrom={zoom?.from ?? 0}
                 renderBody={renderBody}
                 renderSkeleton={renderSkeleton}
                 wrapBody={TabFrame}

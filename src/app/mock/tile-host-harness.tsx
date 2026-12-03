@@ -73,7 +73,9 @@ import {
   type TileWidthFloor,
 } from "@/shared/tiling/tile-host";
 import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
-import { moveTab } from "@/shared/tiling/tile-tabs";
+import { closeKey } from "@/shared/tiling/tile-keys";
+import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tileViewZoomOf, type TileViewMode } from "@/shared/tiling/tile-view-zoom";
 import type { TileDropSide } from "@/shared/tiling/zones";
 import { TileSizeProvider, useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 import {
@@ -96,6 +98,8 @@ const paneOf = (key: string) => `${run}-${key.replace(/[^a-z0-9]+/gi, "-")}`;
 interface HarnessState {
   root: MosaicNode | null;
   zoomPath: number[] | null;
+  /** The depth of the first split that zooms: 0 for Expand, deeper for full width or height. */
+  zoomFrom: number;
   tabs: ReadonlyMap<string, CellTabs>;
   width: number;
   nav: boolean;
@@ -113,6 +117,7 @@ interface HarnessState {
 let state: HarnessState = {
   root: null,
   zoomPath: null,
+  zoomFrom: 0,
   tabs: new Map(),
   width: 1000,
   nav: true,
@@ -201,7 +206,26 @@ const api = {
       to === null ? now.foregroundLayout[GROUP_TEAM] : now.foregroundLayoutByRail[GROUP_TEAM]?.[to];
     set({ root: next?.root ?? null });
   },
-  zoom: (path: number[] | null) => set({ zoomPath: path }),
+  zoom: (path: number[] | null) => set({ zoomPath: path, zoomFrom: 0 }),
+  /** Full width or full height for `cell`, as ⌃⇧⌘+arrow shows it (`tileViewZoomOf`); null
+   *  restores. */
+  view: (cell: string | null, mode: TileViewMode = "width") => {
+    const zoom = cell === null ? null : tileViewZoomOf(tree(), cell, mode);
+    if (cell !== null && !zoom) throw new Error(`${cell} has nothing to hide by ${mode}`);
+    set({ zoomPath: zoom?.path ?? null, zoomFrom: zoom?.from ?? 0 });
+  },
+  /** Close tile and ⌥⇧⌘W: every tab of `cell` closes as ⌘W closes one (`closeKey`), and the tile
+   *  beside takes its space. */
+  closeTile: (cell: string) => {
+    let layout = { tree: tree() as MosaicNode | null, cells: state.tabs };
+    for (const key of tabsOf(state.tabs, cell).keys) {
+      const at = [...layout.cells].find(([, tabs]) => tabs.keys.includes(key))?.[0] ?? cell;
+      const closed = closeKey(layout, at, key);
+      if (!closed) throw new Error(`the close of ${key} in ${at} closed nothing`);
+      layout = closed.layout;
+    }
+    set({ root: layout.tree, tabs: layout.cells });
+  },
   /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */
   drop: (source: TileDragSource, tileId: string, side: TileDropSide) => {
     const dropped = dropAt({ tree: tree(), cells: state.tabs }, source, { tileId, side });
@@ -353,6 +377,7 @@ export function TileHostHarness() {
               wrapBody={HarnessFrame}
               onSizesCommit={api.sizes}
               zoomPath={s.zoomPath}
+              zoomFrom={s.zoomFrom}
               cellTabs={s.tabs}
               keepAliveCap={s.cap}
               widthFloor={widthFloor}
