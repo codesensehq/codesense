@@ -62,42 +62,27 @@ import {
 /** The header's row: its height is the one the tiles below are laid out under. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace, when it is a story's. Its row is held while any
- *  story workspace of the team is open, so the tiles below never move as one becomes active. */
+/** The header of `teamKey`'s active workspace, when it is a story's or a named one with someone
+ *  in its room. With nothing to show there is no row: the tiles take its height. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
     teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
   );
-  const storyOpen = useViewerStore(
-    (s) => !!teamKey && !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId),
-  );
   if (teamKey && workspace?.kind === "named") {
-    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} held={storyOpen} />;
+    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
   }
-  if (!teamKey || !storyOpen) return null;
-  if (workspace?.kind !== "story" || !workspace.storyId)
-    return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
+  if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
   return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
 }
 
 /** A named workspace's header: its name and its room's Party button. With no one in the room
- *  there is nothing the strip doesn't already name, so the row is left out, or held empty
- *  (`held`) while a story workspace keeps the tiles under it. */
-function NamedWorkspaceHeader({
-  teamKey,
-  workspace,
-  held,
-}: {
-  teamKey: string;
-  workspace: Workspace;
-  held: boolean;
-}) {
+ *  there is nothing the strip doesn't already name, so the row is left out. */
+function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const landmarkRef = useLandmark("workspace-header");
   const name = useWorkspaceLabel(workspace);
   const party = useInboxSessionsStore((s) => partyMember(workspace.id, s.sessions) !== null);
-  if (!party)
-    return held ? <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} /> : null;
+  if (!party) return null;
   return (
     <div
       ref={landmarkRef}
