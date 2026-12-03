@@ -61,6 +61,26 @@ fn no_repo_closing_and_frozen_refuse_and_change_nothing() {
 }
 
 #[test]
+fn a_window_in_a_move_refuses_moving_and_changes_nothing() {
+    let host = Recorder::default();
+    let reg = on_repo(&host, &["sat-1"]);
+    let key = ItemKey { kind: "tab".to_owned(), team: "org/team".to_owned(), id: "a.md".to_owned() };
+    let started = moves::move_item(&host, &reg, MAIN_LABEL, &key, "sat-1", true);
+    assert!(matches!(started, moves::MoveStart::Started { .. }), "{started:?}");
+    let before = reg.get_slice(MAIN_LABEL, "sat-1").unwrap();
+    host.clear();
+    for label in ["sat-1", MAIN_LABEL] {
+        let out = reg
+            .set_layout_with(&host, MAIN_LABEL, label, Some("org-a:g".into()), needs_repo())
+            .unwrap();
+        assert_eq!(out.refused, Some(LayoutRefusal::Moving), "{label}");
+    }
+    assert_eq!(reg.get_slice(MAIN_LABEL, "sat-1").unwrap(), before);
+    assert_eq!(reg.showing("org-a", "g"), None);
+    assert!(host.effects.borrow().is_empty(), "a refusal emits nothing");
+}
+
+#[test]
 fn a_satellite_sets_only_its_own_and_main_sets_any() {
     let host = Recorder::default();
     let reg = on_repo(&host, &["sat-1", "sat-2"]);
