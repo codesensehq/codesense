@@ -17,7 +17,6 @@ import {
   type RespawnRequest,
   relaunchAgentSession,
   IN_FLIGHT_STALE_MS,
-  resumeArgs,
 } from "@/shared/lib/agent-session-launcher";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
@@ -181,19 +180,19 @@ describe("connectAgentSession orchestration (AC-1/2/3/5/7)", () => {
     expect(deps.provision).not.toHaveBeenCalled();
   });
 
-  it("resumes a reopened Claude agent's conversation and starts another CLI fresh", async () => {
-    expect(resumeArgs("/bin/claude", "abc")).toEqual(["--resume", "abc"]);
-    expect(resumeArgs("/bin/codex", "abc")).toEqual([]);
-    expect(resumeArgs("/bin/claude", undefined)).toEqual([]);
+  it("appends the consumer's resume args to the launch, prepared or not", async () => {
     const { deps } = makeDeps();
-    await connectAgentSession({ ...params, role: "resumed", resumeCliSession: "abc" }, deps);
+    await connectAgentSession(
+      { ...params, role: "resumed", resumeArgs: () => ["--resume", "abc"] },
+      deps,
+    );
     expect(vi.mocked(deps.launchAgentLine).mock.calls[0][1]).toContain("'--resume' 'abc'");
     const prepared = makeDeps();
     await connectAgentSession(
       {
         ...params,
         role: "resumed-prepared",
-        resumeCliSession: "abc",
+        resumeArgs: () => ["--resume", "abc"],
         prepare: async () => ({
           agentPath: "/bin/claude",
           args: ["--model", "x"],

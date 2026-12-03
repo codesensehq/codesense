@@ -19,6 +19,7 @@ import {
   deleteNamedWorkspaceTile,
   nameNamedWorkspace,
   newNamedWorkspace,
+  resumeArgs,
   TERMINAL_AGENT,
   workspaceNameProblem,
 } from "./named-workspaces-app";
@@ -68,6 +69,14 @@ describe("closing and deleting", () => {
     await deleteNamedWorkspaceTile(TEAM, id);
     expect(hide).toHaveBeenCalledWith(TEAM, id);
     expect(namedWorkspaceById(id)).toBeUndefined();
+  });
+});
+
+describe("resumeArgs", () => {
+  it("resumes a reopened Claude agent's conversation and starts another CLI fresh", () => {
+    expect(resumeArgs("/bin/claude", "abc")).toEqual(["--resume", "abc"]);
+    expect(resumeArgs("/bin/codex", "abc")).toEqual([]);
+    expect(resumeArgs("/bin/claude", undefined)).toEqual([]);
   });
 });
 

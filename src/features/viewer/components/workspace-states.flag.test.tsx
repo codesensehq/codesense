@@ -26,6 +26,7 @@ vi.mock("./workspace-terminal-panels", () => ({
     <div data-workspace-of={workspaceId} />
   ),
   TerminalTabBody: () => null,
+  useWorkspaceTileTabs: () => ({ tabs: [], activeTabId: null, actions: {} }),
 }));
 vi.mock("./agent-run-output-host", () => ({ AgentRunOutputHost: () => null }));
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({

@@ -185,15 +185,9 @@ export interface LaunchParams {
   prepare?: (sessionId: string) => Promise<PreparedShellLaunch>;
   /** A background launch nobody watches: its tab does not open on the agent's chat. */
   headless?: boolean;
-  /** The CLI conversation a reopened workspace's agent picks up again: Claude resumes it,
-   *  any other CLI starts fresh in the same cwd. */
-  resumeCliSession?: string;
-}
-
-/** The args that resume CLI conversation `cliSessionId` at `agentPath`: Claude's
- *  `--resume <id>`; none for another CLI or no conversation, so it starts fresh. */
-export function resumeArgs(agentPath: string, cliSessionId: string | undefined): string[] {
-  return cliSessionId && agentBasename(agentPath) === "claude" ? ["--resume", cliSessionId] : [];
+  /** The args that pick a reopened workspace's CLI conversation up again, given the agent
+   *  that launches. The consumer knows each CLI's resume flag; none starts it fresh. */
+  resumeArgs?: (agentPath: string) => string[];
 }
 
 export interface LaunchResult {
@@ -259,8 +253,7 @@ async function connectAgentSessionInner(
   params: LaunchParams,
   deps: LaunchDeps,
 ): Promise<LaunchResult> {
-  const { teamKey, orgRoot, agentPath, role, workspaceKey, title, headless, resumeCliSession } =
-    params;
+  const { teamKey, orgRoot, agentPath, role, workspaceKey, title, headless, resumeArgs } = params;
 
   if (!params.prepare) await deps.provision(orgRoot);
   const workspaceId = workspaceKey;
@@ -306,7 +299,7 @@ async function connectAgentSessionInner(
       environmentBinding = scope.environmentBinding ?? undefined;
       execution = scope.execution;
     }
-    const resume = resumeArgs(prepared?.agentPath ?? agentPath, resumeCliSession);
+    const resume = resumeArgs?.(prepared?.agentPath ?? agentPath) ?? [];
     const spec: AgentLaunchSpec = prepared
       ? {
           agentPath: prepared.agentPath,

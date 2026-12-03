@@ -42,22 +42,19 @@ const SHORT_CAUSE: Record<ScanFailureCause, string> = {
 
 const number = (n: number) => n.toLocaleString("en-US");
 
+/** Why the read failed, in a sentence, by cause. Unknown and missing causes say something
+ *  went wrong. */
+const CAUSE_SENTENCE: Record<ScanFailureCause, (path: string, source: ReadSource) => string> = {
+  missing: (path) => `The folder ${path} isn't there. It may have been moved or renamed.`,
+  permission: (path) => `CodeSense isn't allowed to open ${path}. Check its permissions in Finder.`,
+  disk: (path) => `CodeSense couldn't read ${path} from disk.`,
+  crashed: () => "The scan stopped unexpectedly.",
+  timedOut: (_, source) => `Reading ${NOUN[source]} timed out.`,
+  unknown: (_, source) => `Something went wrong reading ${NOUN[source]}.`,
+};
+
 function causeSentence(source: ReadSource, failure: ScanFailure | null | undefined, root: string) {
-  const path = failure?.path ?? root;
-  switch (failure?.cause) {
-    case "missing":
-      return `The folder ${path} isn't there. It may have been moved or renamed.`;
-    case "permission":
-      return `CodeSense isn't allowed to open ${path}. Check its permissions in Finder.`;
-    case "disk":
-      return `CodeSense couldn't read ${path} from disk.`;
-    case "crashed":
-      return "The scan stopped unexpectedly.";
-    case "timedOut":
-      return `Reading ${NOUN[source]} timed out.`;
-    default:
-      return `Something went wrong reading ${NOUN[source]}.`;
-  }
+  return CAUSE_SENTENCE[failure?.cause ?? "unknown"](failure?.path ?? root, source);
 }
 
 /** The status line's or block's words for a read state. */

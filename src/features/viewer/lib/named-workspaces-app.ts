@@ -13,7 +13,11 @@
  *
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
-import { connectAgentSession, makeRealLaunchDeps } from "@/shared/lib/agent-session-launcher";
+import {
+  agentBasename,
+  connectAgentSession,
+  makeRealLaunchDeps,
+} from "@/shared/lib/agent-session-launcher";
 import { logger } from "@/shared/lib/logger";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -143,7 +147,9 @@ async function relaunch(
         role: `${id}#${i}`,
         workspaceKey: id,
         ...(agent.name ? { title: agent.name } : {}),
-        ...(agent.cliSessionId ? { resumeCliSession: agent.cliSessionId } : {}),
+        ...(agent.cliSessionId
+          ? { resumeArgs: (agentPath: string) => resumeArgs(agentPath, agent.cliSessionId) }
+          : {}),
       },
       makeRealLaunchDeps(async () => {}),
     );
@@ -151,6 +157,12 @@ async function relaunch(
   } catch (error) {
     logger.warn("viewer", `reopening ${id}: ${agent.agentKey} did not start: ${String(error)}`);
   }
+}
+
+/** The args that resume CLI conversation `cliSessionId` at `agentPath`: Claude's
+ *  `--resume <id>`; none for another CLI or no conversation, so it starts fresh. */
+export function resumeArgs(agentPath: string, cliSessionId: string | undefined): string[] {
+  return cliSessionId && agentBasename(agentPath) === "claude" ? ["--resume", cliSessionId] : [];
 }
 
 /** Points `agent`'s record at the session that now runs it. */
