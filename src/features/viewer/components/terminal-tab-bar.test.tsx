@@ -569,7 +569,7 @@ describe("TerminalTabBar — agent tabs", () => {
     expect(status.closest(".ag-tab-face-status")?.parentElement).toHaveClass("ag-tab-face");
     expect(status).not.toHaveClass("absolute");
     expect(screen.getByTestId("terminal-tab-t2").style.getPropertyValue("--ag-tab-cut")).toBe(
-      "#000001",
+      "var(--cs-tab-fill, #000001)",
     );
     expect(screen.getByTestId("terminal-tab-t1").style.getPropertyValue("--ag-tab-cut")).toBe(
       "#000002",

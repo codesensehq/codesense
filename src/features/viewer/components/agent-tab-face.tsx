@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * An agent's tab in a tile's bar: its face from its own team with its status mark on the face's
- * corner, an accent dot while it has arrived in the background, and a needs-tone rule under the
- * tab while it waits on the person. Its model, folder and what it is doing now follow its name in
+ * corner, an accent dot while it has arrived in the background, and a needs-tone dot before its
+ * label while it waits on the person. Its model, folder and what it is doing now follow its name in
  * the tab's tooltip (`tile-tab-live.ts`); nothing about them is drawn in the bar.
  *
  * Every read is this agent's own (its session's face, mark and progress) but whether it waits on
@@ -72,6 +72,16 @@ export function useAgentTabDetail(
   );
 }
 
+/** A tab that waits on the person: a 6 px dot in the needs tone before its label, never a line
+ *  along the tab's edge, which its rounded corners would clip. */
+export const needsDot = (
+  <span
+    data-tile-tab-needs=""
+    aria-hidden
+    className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[var(--cs-status-needs)]"
+  />
+);
+
 export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   const sessionId = useInboxSessionsStore(
     (s) => runningSessionOfAgentKey(tileKey, s.sessions) ?? "",
@@ -103,12 +113,7 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
           />
         )}
       </span>
-      {needs && (
-        <span
-          data-tile-tab-needs=""
-          className="pointer-events-none absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-[var(--cs-status-needs)]"
-        />
-      )}
+      {needs && needsDot}
     </>
   );
 }

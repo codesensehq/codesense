@@ -5,7 +5,7 @@
  * terminal glyph), each with its status mark. After its name, as on the strip's tab: the mail-off
  * glyph for a CLI typed by hand with no inbox waiter, the machine a remote tab runs on, and while
  * its agent has timers the alarm glyph, which opens the Timers popover. A tab whose agent waits on
- * you wears the needs-tone rule under it and stays ahead in a narrow bar; one waiting, crashed or
+ * you wears the needs-tone dot before its label and stays ahead in a narrow bar; one waiting, crashed or
  * offline and folded into +N gives +N its mark, as an agent tile's tab does. A tab's tooltip adds
  * its live folder and git branch, and an agent's its model and what it is doing now. A press on a
  * tab shows that terminal, ✕ and
@@ -54,7 +54,7 @@ import {
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { useCliInputNeeded } from "./agent-activity-row";
-import { useAgentTabDetail } from "./agent-tab-face";
+import { needsDot, useAgentTabDetail } from "./agent-tab-face";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { TabFace } from "./agent-tab-label";
 import { useWaitingTabMark } from "./agent-tab-waiting";
@@ -100,12 +100,7 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
           {status}
         </span>
       )}
-      {needs && (
-        <span
-          data-tile-tab-needs=""
-          className="pointer-events-none absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-[var(--cs-status-needs)]"
-        />
-      )}
+      {needs && needsDot}
     </span>
   );
 }

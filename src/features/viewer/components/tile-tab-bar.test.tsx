@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -13,6 +12,7 @@ import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { declared } from "@/test/declared-css";
 import { setTileDragView } from "@/features/viewer/lib/tile-drag-state";
 import {
   requestTileTabMenu,
@@ -486,17 +486,8 @@ describe("TileTabBar in a narrow tile", () => {
   });
 });
 
-/** What `styles/tile-focus.css` declares for `prop` on `el`: the last rule that matches, its rules
- *  being written in the order they override (jsdom's computed style drops `var()`). */
-function declared(el: Element, prop: string): string | undefined {
-  const css = readFileSync("src/styles/tile-focus.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  let value: string | undefined;
-  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
-    const at = body.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`));
-    if (at && el.matches(selector.trim())) value = at[1].trim();
-  }
-  return value;
-}
+/** What `styles/tile-focus.css` declares for `prop` on `el`. */
+const focusCss = (el: Element, prop: string) => declared("src/styles/tile-focus.css", el, prop);
 
 describe("TileTabFrame in the tile host", () => {
   const counts = bodyCounts();
@@ -692,22 +683,48 @@ describe("TileTabFrame in the tile host", () => {
     act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />));
     const tab = (key: string) => within(frameOf(key)).getByRole("tab", { selected: true });
     const bar = (key: string) => within(frameOf(key)).getByTestId("tile-tab-bar");
-    expect(declared(tab(NOTES), "box-shadow")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
+    for (const key of [NOTES, SHELL]) {
+      expect(focusCss(tab(key), "background-color")).toBe("var(--cs-tab-fill)");
+      expect(focusCss(tab(key), "box-shadow")).toBe("var(--cs-tab-ring)");
+    }
+    // Light: the surfaces sit close together, so the ring carries the tab.
+    expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe("inset 0 0 0 1px var(--ring)");
+    expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 50%, transparent)",
     );
-    expect(declared(tab(NOTES), "background-color")).toBe(
-      "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
-    );
-    expect(declared(tab(SHELL), "box-shadow")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
-    );
-    expect(declared(tab(SHELL), "background-color")).toBe("var(--theme-surface-viewer-raised)");
+    expect(focusCss(tab(SHELL), "--cs-tab-fill")).toBe("var(--background)");
     for (const key of [NOTES, SHELL]) {
       expect(tab(key).className).toMatch(/(^|\s)h-6(\s|$)/);
       expect(tab(key).className).toMatch(/(^|\s)rounded-\[6px\](\s|$)/);
       expect(tab(key).className).not.toMatch(/rounded-t-|border-t|-mb-px/);
     }
-    expect(declared(bar(NOTES), "background-color")).toContain("var(--ring)");
-    expect(declared(bar(SHELL), "background-color")).toBeUndefined();
+    expect(focusCss(bar(NOTES), "background-color")).toContain("var(--ring)");
+    expect(focusCss(bar(SHELL), "background-color")).toBeUndefined();
+  });
+
+  it("raises a dark theme's selected tabs and tints the focused tile's with the accent", () => {
+    // Set before the render: jsdom's selector cache does not see a later theme change.
+    document.documentElement.classList.add("dark");
+    try {
+      const NOTES = "doc:acme:core/notes.md";
+      const cells = openTab(new Map(), DOC.key, SHELL);
+      render(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />);
+      const tab = (key: string) =>
+        within(
+          screen.getByTestId(`body-${key}`).closest("[data-tile-frame]") as HTMLElement,
+        ).getByRole("tab", { selected: true });
+      expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
+        "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
+      );
+      expect(focusCss(tab(NOTES), "--cs-tab-fill")).toBe(
+        "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
+      );
+      expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
+        "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
+      );
+      expect(focusCss(tab(SHELL), "--cs-tab-fill")).toBe("var(--theme-surface-viewer-raised)");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
   });
 });

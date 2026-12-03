@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The focus rule on agent tiles: the focused tile's frames carry the focus edge, tinted bar and
- * accent underline (`styles/tile-focus.css`) whether the tile shows its agent's chat or its CLI,
+ * accent-ringed selected tab (`styles/tile-focus.css`) whether the tile shows its agent's chat or its CLI,
  * and the rule sits on the tile ⌘I flips, moving with it. The frames read the focused tile the
  * way the tile host does; ⌘I reads it through `focusedTileOf`, over the real stores.
  */

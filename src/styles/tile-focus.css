@@ -3,9 +3,12 @@
    the focus colour and a bar tinted with it. Drawn over the body, so a terminal or a page in the
    tile never covers the edge.
 
-   A selected tab, in a tile's bar or the editor's strip, is a raised fill with an even 1 px ring
-   that follows its radius; in the focused tile the fill and ring take the focus colour. Never a
-   line along one edge, which a rounded tab would clip. */
+   A selected tab, in a tile's bar, a terminal tile's strip or the editor's strip, is a raised
+   fill with an even 1 px ring that follows its radius; in the focused tile the fill and ring take
+   the focus colour. Never a line along one edge, which a rounded tab would clip. The fill and ring
+   are custom properties on the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring.
+   Light themes' surfaces sit within a few percent of each other, so there the ring carries the
+   tab: at least 3:1 against its bar. */
 
 .cs-tile-frame {
   position: relative;
@@ -21,13 +24,30 @@
 .cs-tile-frame[data-tile-focused] > [data-tile-bar] {
   background-color: color-mix(in srgb, var(--ring) 18%, var(--background));
 }
+
 [data-tile-bar] [role="tab"][aria-selected="true"],
+[data-terminal-tabs] [role="tab"][aria-selected="true"],
 [data-editor-tabs] [role="tab"][aria-selected="true"] {
-  background-color: var(--theme-surface-viewer-raised);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
+  --cs-tab-fill: var(--background);
+  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 50%, transparent);
+  background-color: var(--cs-tab-fill);
+  box-shadow: var(--cs-tab-ring);
 }
 .cs-tile-frame[data-tile-focused] [data-tile-bar] [role="tab"][aria-selected="true"],
+.cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
 .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
-  background-color: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
+  --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--background));
+  --cs-tab-ring: inset 0 0 0 1px var(--ring);
+}
+.dark [data-tile-bar] [role="tab"][aria-selected="true"],
+.dark [data-terminal-tabs] [role="tab"][aria-selected="true"],
+.dark [data-editor-tabs] [role="tab"][aria-selected="true"] {
+  --cs-tab-fill: var(--theme-surface-viewer-raised);
+  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
+}
+.dark .cs-tile-frame[data-tile-focused] [data-tile-bar] [role="tab"][aria-selected="true"],
+.dark .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
+.dark .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
+  --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
+  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
 }

@@ -437,7 +437,7 @@ export function TileTabBar({
                 tabIndex={tab.key === stopKey ? 0 : -1}
                 data-active={isActive ? "true" : "false"}
                 data-tile-tab-added={tab.addedBy ? "" : undefined}
-                className={`flex h-6 min-w-0 items-center gap-1.5 rounded-[6px] pl-2.5 pr-7 text-xs transition-colors ${
+                className={`flex h-6 min-w-0 items-center gap-1.5 rounded-[6px] pl-2.5 pr-7 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
                   isActive
                     ? "font-medium text-foreground"
                     : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"

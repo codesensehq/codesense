@@ -2,7 +2,7 @@
 /**
  * An agent's tab in a tile's bar: its face from its own team with its status mark, a chip for an
  * agent of another team (the name shrinks first), its model, folder and what it is doing now in
- * the tooltip, a needs-tone rule while it waits on the person and an accent dot while it has
+ * the tooltip, a needs-tone dot while it waits on the person and an accent dot while it has
  * arrived in the background. Nothing on it switches team. A `Profiler` around the bar, and one
  * around the tile's activity row and its switch with the Party badge, shows that another agent's
  * faces, status, progress, mail, needs-you item or room commit nothing here.
@@ -240,7 +240,7 @@ describe("an agent's tab", () => {
     expect(promptOptions.get("sa")).toEqual({ followGitMoves: false });
   });
 
-  it("underlines in the needs tone while it waits on the person", async () => {
+  it("shows a needs-tone dot, not an underline, while it waits on the person", async () => {
     await settle([DEV, QA]);
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();
     act(() => needsYou.push!([{ id: "agent:sq:permission", kind: "permission", session: "sq" }]));
