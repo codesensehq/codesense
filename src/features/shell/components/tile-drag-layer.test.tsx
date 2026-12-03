@@ -3,6 +3,7 @@ import { act, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setTileDragView, type TileDragView } from "@/features/viewer/lib/tile-drag-state";
+import type { TileDropSide, ZoneAction } from "@/shared/tiling/zones";
 
 import { TileDragLayer } from "./tile-drag-layer";
 
@@ -28,29 +29,102 @@ describe("TileDragLayer", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("draws the zones of the tile under the pointer from the kit's bands, the live one labelled", () => {
+  it("draws the tile's other zones from the kit's bands, dimmed, and the live one as where it lands", () => {
     const { container } = render(<TileDragLayer />);
     act(() => setTileDragView(VIEW));
-    // The disabled left is not drawn; the others are, over tile b only.
+    // The disabled left is not drawn; the others are, over tile b only, the live one last.
     expect(zones(container).map((z) => z.dataset.dropZone)).toEqual([
-      "right",
       "top",
       "bottom",
       "center",
+      "right",
     ]);
+    // The live right is the right half of tile b, labelled, not its quarter band.
     const right = container.querySelector<HTMLElement>('[data-drop-zone="right"]')!;
     expect(right.dataset.live).toBe("true");
+    expect(right.dataset.dropLanding).toBe("");
     expect(right.textContent).toBe("Split right");
     expect(right.style).toMatchObject({
-      left: "1000px",
+      left: "800px",
       top: "0px",
-      width: "200px",
+      width: "400px",
       height: "400px",
     });
+    // The others keep their bands: where to aim.
     const centre = container.querySelector<HTMLElement>('[data-drop-zone="center"]')!;
     expect(centre.dataset.live).toBe("false");
+    expect(centre.dataset.dropLanding).toBeUndefined();
     expect(centre.textContent).toBe("");
     expect(centre.style).toMatchObject({ left: "600px", top: "100px", width: "400px" });
+    const top = container.querySelector<HTMLElement>('[data-drop-zone="top"]')!;
+    expect(top.style).toMatchObject({ left: "600px", top: "0px", width: "400px", height: "100px" });
+  });
+
+  describe("the live zone's preview is the space the drop takes", () => {
+    // Tile a: 400 × 400 at the origin, every side offered.
+    const on = (side: TileDropSide, action: ZoneAction = "split"): TileDragView => ({
+      ...VIEW,
+      zone: { tileId: "a", side, action },
+    });
+    const landing = (root: HTMLElement) => root.querySelector<HTMLElement>("[data-drop-landing]")!;
+    const box = (el: HTMLElement) => ({
+      left: el.style.left,
+      top: el.style.top,
+      width: el.style.width,
+      height: el.style.height,
+    });
+
+    it.each([
+      ["left", { left: "0px", top: "0px", width: "200px", height: "400px" }, "Split left"],
+      ["right", { left: "200px", top: "0px", width: "200px", height: "400px" }, "Split right"],
+      ["top", { left: "0px", top: "0px", width: "400px", height: "200px" }, "Split up"],
+      ["bottom", { left: "0px", top: "200px", width: "400px", height: "200px" }, "Split down"],
+    ] as const)("outlines the %s half of the tile for a split", (side, rect, label) => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView(on(side)));
+      const el = landing(container);
+      expect(el.dataset.dropZone).toBe(side);
+      expect(el.dataset.live).toBe("true");
+      expect(box(el)).toEqual(rect);
+      expect(el.textContent).toBe(label);
+    });
+
+    it("outlines the whole tile for a tab joining it", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView(on("center", "join")));
+      const el = landing(container);
+      expect(box(el)).toEqual({ left: "0px", top: "0px", width: "400px", height: "400px" });
+      expect(el.textContent).toBe("Join as tab");
+    });
+
+    it("outlines the whole tile for a tile swapping with it", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView(on("center", "swap")));
+      const el = landing(container);
+      expect(box(el)).toEqual({ left: "0px", top: "0px", width: "400px", height: "400px" });
+      expect(el.textContent).toBe("Swap");
+    });
+
+    it("is one element across zones, so it slides, and cuts with Reduce Motion on", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView(on("left")));
+      const first = landing(container);
+      expect(first.className).toContain("transition-[left,top,width,height]");
+      expect(first.className).toContain("motion-reduce:transition-none");
+      act(() => setTileDragView(on("bottom")));
+      expect(landing(container)).toBe(first);
+      expect(box(first)).toEqual({ left: "0px", top: "200px", width: "400px", height: "200px" });
+      // Into another tile too.
+      act(() => setTileDragView(VIEW));
+      expect(landing(container)).toBe(first);
+      expect(box(first)).toEqual({ left: "800px", top: "0px", width: "400px", height: "400px" });
+    });
+
+    it("draws no landing with no zone under the pointer", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView({ ...VIEW, zone: null }));
+      expect(container.querySelector("[data-drop-landing]")).toBeNull();
+    });
   });
 
   it("follows the pointer with a ghost naming what is dragged, and takes no pointer input", () => {

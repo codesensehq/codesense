@@ -46,6 +46,18 @@ export const EDGE_SPLIT: Readonly<Record<TileEdgeSide, { axis: Axis; side: Split
 /** The centre, the part of a tile no edge band holds: what a drag's centre zone covers. */
 export const CENTRE_BAND: Readonly<Omit<EdgeBand, "side">> = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
 
+/** Where a drop lands, as fractions of its tile's box: the half of the tile toward an edge for a
+ *  split, the whole tile for the centre (a tab joins it, a tile swaps with it). The drag's overlay
+ *  outlines this for the live zone, so what lights is the space the dropped tile will take, while
+ *  the bands above stay the hit areas. */
+export const LANDING_BANDS: Readonly<Record<TileDropSide, Omit<EdgeBand, "side">>> = {
+  left: { x: 0, y: 0, w: 0.5, h: 1 },
+  right: { x: 0.5, y: 0, w: 0.5, h: 1 },
+  top: { x: 0, y: 0, w: 1, h: 0.5 },
+  bottom: { x: 0, y: 0.5, w: 1, h: 0.5 },
+  center: { x: 0, y: 0, w: 1, h: 1 },
+};
+
 /** What a drag holds: one tab, or a whole tile, grabbed by the empty part of its tab bar. */
 export type TileDragKind = "tab" | "tile";
 
@@ -91,6 +103,11 @@ export function bandRect(rect: ZoneRect, band: Omit<EdgeBand, "side">): ZoneRect
     width: band.w * rect.width,
     height: band.h * rect.height,
   };
+}
+
+/** The box a drop on `side` of a tile lands in: see `LANDING_BANDS`. */
+export function landingRect(rect: ZoneRect, side: TileDropSide): ZoneRect {
+  return bandRect(rect, LANDING_BANDS[side]);
 }
 
 const contains = (r: ZoneRect, p: { x: number; y: number }) =>
