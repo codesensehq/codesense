@@ -1844,6 +1844,28 @@ export type ThreadInboxDto = SessionInboxDto & {
 export const listThreadInbox = (agentId: string, storyId: string | null, session?: string) =>
   invoke<ThreadInboxDto>("list_thread_inbox", { agentId, storyId, session });
 
+/** One session of a role's chat (mirror of Rust `RoleChatSessionDto`). `endedAtMs` is null
+ *  while it runs. */
+export type RoleChatSession = {
+  sessionId: string;
+  handle: string;
+  startedAtMs: number;
+  endedAtMs: number | null;
+};
+
+/** A role's chat across its handoffs (mirror of Rust `RoleChatDto`): every session of the
+ *  role, oldest first, and their mail in time order. */
+export type RoleChatDto = {
+  sessions: RoleChatSession[];
+  messages: ConversationMessage[];
+};
+
+/** The chat of the role `sessionId` (a tab session id or a handle) holds: the sessions its saved
+ *  agent's launch chain links before and after it, plus its agent + story thread. Marks nothing
+ *  read, claims nothing. Refetch on `agent-inbox-changed`. */
+export const listRoleChat = (sessionId: string) =>
+  invoke<RoleChatDto>("list_role_chat", { sessionId });
+
 /** Every synced team's messages and role queues, for the full-screen rollup. */
 export const listInboxRollup = (frameId?: string, page?: string) =>
   frameId || page

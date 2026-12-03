@@ -1,30 +1,17 @@
 // SPDX-License-Identifier: MIT
-import { invoke } from "@tauri-apps/api/core";
+import { listRoleChat, type RoleChatSession } from "@/tauri/commands";
 
 import {
   isCommandUnavailable,
   loadSessionInbox,
   loadThreadInbox,
   threadReadKey,
-  type ConversationMessage,
   type InboxSource,
   type SessionInboxDto,
 } from "../api";
 
 /** One session of a role's handoff chain (mirror of Rust `RoleChatDto.sessions[]`). */
-export type RoleSession = {
-  sessionId: string;
-  handle: string;
-  startedAtMs: number;
-  /** Null while it runs. */
-  endedAtMs: number | null;
-};
-
-/** A role's conversation: every session of its handoff chain and their mail, oldest first. */
-type RoleChatDto = { sessions: RoleSession[]; messages: ConversationMessage[] };
-
-const listRoleChat = (sessionId: string) =>
-  invoke<RoleChatDto | undefined>("list_role_chat", { sessionId });
+export type RoleSession = RoleChatSession;
 
 /** An agent's chat: its seat's handle, the mail, and the role's sessions when the backend
  *  reads the role (empty: no chain known, today's per-session or per-thread chat). */
@@ -56,7 +43,10 @@ export async function loadRoleChat(
 ): Promise<{ dto: RoleChatRead; source: InboxSource }> {
   const [session, agentId, storyId] = JSON.parse(key) as [string, string, string];
   try {
-    const dto = await listRoleChat(session);
+    // A mock or older backend may answer nothing.
+    const dto = (await listRoleChat(session)) as
+      | Awaited<ReturnType<typeof listRoleChat>>
+      | undefined;
     if (dto && Array.isArray(dto.sessions)) {
       return {
         dto: {
