@@ -415,7 +415,6 @@ impl ContentAccess {
         &self,
         relative: &Path,
     ) -> Result<std::collections::BTreeMap<String, Value>, String> {
-        use crate::agents::content_reader::NodeKind;
         #[cfg(any(test, feature = "bench-support"))]
         let _listing = RowTimes::enter();
         let logical = relative.to_str().ok_or(NOT_FOUND)?;
@@ -429,6 +428,17 @@ impl ContentAccess {
                 self.per_row_entries(logical)
             };
         }
+        self.per_row_view_entries(relative)
+    }
+    /// The folder `relative` lists through a view: each layer's names, nearest layer first, each
+    /// child admitted on its own. A file's row is [`Self::row_for_path`]'s; a folder's is built
+    /// here from its lexical path.
+    fn per_row_view_entries(
+        &self,
+        relative: &Path,
+    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+        use crate::agents::content_reader::NodeKind;
+        let logical = relative.to_str().ok_or(NOT_FOUND)?;
         let mut rows = std::collections::BTreeMap::new();
         for (content, team) in self.layers() {
             let names = timed(Share::Enumerate, || content.list(&self.caller, logical));
