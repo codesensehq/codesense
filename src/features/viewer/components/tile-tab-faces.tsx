@@ -8,7 +8,15 @@
  * Faces are pure: the window reads a tab's data and hands it in.
  */
 import { createContext, useContext } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Lock, Users } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Image as ImageIcon,
+  Lock,
+  PenTool,
+  Users,
+} from "lucide-react";
 
 import {
   DropdownMenu,
@@ -23,6 +31,7 @@ import { worktreeActions } from "@/features/git-sync/lib/use-story-worktrees";
 import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
 import { StageRail } from "@/shared/components/stage-rail";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
+import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
@@ -53,7 +62,8 @@ export function storyTabFace({
   };
 }
 
-/** A file in a team's content: its name, its folder muted after it, its path in full. */
+/** A file in a team's content: its name, its folder muted after it, its path in full; an image
+ *  wears the image glyph, an Excalidraw drawing the pen. */
 export function fileTabFace({ key, path }: { key: string; path: string }): TileTab {
   return {
     key,
@@ -61,6 +71,8 @@ export function fileTabFace({ key, path }: { key: string; path: string }): TileT
     name: basename(path),
     folder: dirname(path) || undefined,
     fullName: path,
+    ...(isImageFile(path) ? { icon: <ImageIcon size={12} className="opacity-70" /> } : {}),
+    ...(isExcalidrawFile(path) ? { icon: <PenTool size={12} className="opacity-70" /> } : {}),
   };
 }
 

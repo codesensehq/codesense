@@ -528,6 +528,59 @@ export function dayHeads(
   });
 }
 
+/** A session divider: where a role's later session begins in its one conversation. */
+export interface SessionHead {
+  sessionId: string;
+  /** "New session at HH:MM (session N) · same conversation"; empty for the first session,
+   *  which only marks where a jump to it lands. */
+  label: string;
+}
+
+/** A role session as the divider reads it (a `RoleSession`'s time fields). */
+export interface SessionStart {
+  sessionId: string;
+  startedAtMs: number;
+}
+
+const sessionHead = (s: SessionStart, n: number): SessionHead => ({
+  sessionId: s.sessionId,
+  label:
+    n === 1
+      ? ""
+      : `New session at ${formatClock(s.startedAtMs)} (session ${n}) · same conversation`,
+});
+
+/**
+ * The session dividers to draw before each message, and after the last (`after`: sessions that
+ * began after its newest message). `sessions` is the role's chain, oldest first; session N counts
+ * from the first. A message belongs to the newest session that began by its time; the first
+ * message shown gets its own session's divider only (what came before is not shown). With one
+ * session or none there are no dividers.
+ */
+export function sessionHeads(
+  messages: readonly ConversationMessage[],
+  sessions: readonly SessionStart[],
+): { before: (SessionHead[] | null)[]; after: SessionHead[] } {
+  if (sessions.length < 2) return { before: messages.map(() => null), after: [] };
+  let next = 0;
+  const before = messages.map((m, i) => {
+    const heads: SessionHead[] = [];
+    while (next < sessions.length && sessions[next].startedAtMs <= m.createdAtMs) {
+      heads.push(sessionHead(sessions[next], next + 1));
+      next++;
+    }
+    if (i === 0) {
+      // Mail older than the first recorded start is the first session's.
+      if (next === 0) next = 1;
+      return [heads.at(-1) ?? sessionHead(sessions[0], 1)];
+    }
+    return heads.length > 0 ? heads : null;
+  });
+  if (messages.length === 0) return { before, after: [] };
+  const after = sessions.slice(next).map((s, j) => sessionHead(s, next + j + 1));
+  return { before, after };
+}
+
 /**
  * Whether `m` is news against a snapshot of what was shown: not among `seen`, sent by someone
  * else, and no older than `since` (the newest time shown then), so older history filled in

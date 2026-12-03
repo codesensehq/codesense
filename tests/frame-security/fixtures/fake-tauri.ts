@@ -13,6 +13,7 @@ import { terminalManager } from "../../../src/shared/terminal/terminal-manager";
 import { useViewerStore } from "../../../src/shared/stores/viewer-store";
 import { DEFAULT_NAV_LENS } from "../../../src/shared/lib/nav-lens";
 import { useOrgStore } from "../../../src/shared/stores/org-store";
+import { applyFieldPatch } from "../../../src/shared/lib/field-patch";
 import { pathToTeamContentDirSync } from "../../../src/shared/lib/team-content-path";
 
 type Row = Record<string, unknown> & { id: string };
@@ -106,6 +107,13 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
         ]),
     ),
   });
+  /** Stores a save_app_state payload as the host does: a patch merges, a full state replaces. */
+  const saveAppState = (args: { state: string; patch?: boolean }) => {
+    appState = args.patch
+      ? JSON.stringify(applyFieldPatch(JSON.parse(appState), JSON.parse(args.state)))
+      : args.state;
+  };
+  api.appState = () => JSON.parse(appState);
   const revs = new Map<string, number>();
   const subscriptions = new Map<
     string,
@@ -503,7 +511,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
       }
       if (command === "load_app_state") return appState;
       if (command === "save_app_state") {
-        appState = args.state;
+        saveAppState(args);
         return null;
       }
       return null;
@@ -626,7 +634,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
       await ready;
       if (command === "load_app_state") return appState;
       if (command === "save_app_state") {
-        appState = args.state;
+        saveAppState(args);
         return null;
       }
       if (command === "records_call" && args.operation === "write" && failWrites)

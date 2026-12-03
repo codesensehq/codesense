@@ -6,11 +6,17 @@
 #
 # Usage: scripts/fetch-pinned.sh <pin> <dest> [--dry-run | [--if-missing] [--from <file>]]
 #   --dry-run      print the URL it would fetch and exit
-#   --if-missing   fetch only when <dest> is missing. A present <dest> is kept: silently when its
-#                  SHA-256 matches the pin, with a warning naming both hashes when it doesn't.
-#                  An archive pin's hash is the archive's, not its member's, so a present member
-#                  is kept unchecked. It exits 1 when <dest> exists but isn't a regular file, or
-#                  can't be hashed. After a failed download it also names scripts/fetch-bundled.sh.
+#   --if-missing   fetch when <dest> is missing, or is an archive member not stamped with this
+#                  pin. A present raw binary is kept: silently when its SHA-256 matches the pin,
+#                  with a warning naming both hashes when it doesn't.
+#                  An archive pin's hash is the archive's, not its member's, so an install writes
+#                  the pin's sha256 to a stamp beside the member (<dest dir>/.<name>.pin-sha256).
+#                  A present member whose stamp matches is kept. One with another pin's stamp
+#                  is fetched again, and the run exits 1 if that download fails. One with no
+#                  stamp (installed before stamps) gets one quick download attempt, and is kept
+#                  with a warning, still unstamped, if it fails. It exits 1 when <dest> exists
+#                  but isn't a regular file, or can't be hashed. After a failed download it also
+#                  names scripts/fetch-bundled.sh.
 #   --from <file>  use a local file instead of downloading (tests); the SHA-256 check still applies
 # A relative <pin> or <dest> is relative to the repository root, so it runs from any directory.
 # scripts/fetch-bundled.sh picks the pins for this host; call that rather than this.
@@ -101,40 +107,76 @@ if (( dry_run )); then
 fi
 
 name="${dest##*/}"
-# Kept either way: a binary that isn't the pinned one may be a local build kept on purpose, or
-# one from before a pin bump. CI and releases fetch without --if-missing, so it never ships.
+# The pin's sha256 when the member was installed, for an archive pin only.
+stamp="${dest%/*}/.$name.pin-sha256"
+# Why a present archive member is fetched again under --if-missing, or empty.
+replacing=''
+no_stamp='it has no pin stamp'
 if (( if_missing )) && [[ -e "$dest" || -L "$dest" ]]; then
   if [[ ! -f "$dest" ]]; then
     printf '%s at %s is not a regular file\n' "$name" "${dest#"$root"/}" >&2
     exit 1
   fi
-  [[ -z "$archive" ]] || exit 0
-  actual="$(sha256_of "$dest")" || exit 1
-  if [[ "$actual" != "$sha256" ]]; then
-    printf 'warning: %s at %s does not match its pin (SHA-256 expected %s, got %s); building with it anyway. Run scripts/fetch-bundled.sh to replace it with the pinned one.\n' \
-      "$name" "${dest#"$root"/}" "$sha256" "$actual" >&2
+  if [[ -n "$archive" ]]; then
+    if [[ ! -f "$stamp" ]]; then
+      replacing=$no_stamp
+    elif [[ "$(<"$stamp")" != "$sha256" ]]; then
+      replacing='its pin stamp names another SHA-256'
+    else
+      exit 0
+    fi
+  else
+    # Kept either way: a raw binary that isn't the pinned one may be a local build kept on
+    # purpose, or one from before a pin bump. A bundle fetches without --if-missing.
+    actual="$(sha256_of "$dest")" || exit 1
+    if [[ "$actual" != "$sha256" ]]; then
+      printf 'warning: %s at %s does not match its pin (SHA-256 expected %s, got %s); building with it anyway. Run scripts/fetch-bundled.sh to replace it with the pinned one.\n' \
+        "$name" "${dest#"$root"/}" "$sha256" "$actual" >&2
+    fi
+    exit 0
   fi
-  exit 0
 fi
 staged="${dest%/*}/.$name.tmp.$$"
+stamp_staged="$stamp.tmp.$$"
 scratch="$(mktemp -d)"
-trap 'rm -rf "$scratch" "$staged"' EXIT
+trap 'rm -rf "$scratch" "$staged" "$stamp_staged"' EXIT
+status=0
 if [[ -n "$from" ]]; then
-  cp "$from" "$scratch/$asset"
+  cp "$from" "$scratch/$asset" || status=$?
 else
   # -q ignores ~/.curlrc, and no Authorization header is ever sent, so no credential follows the
   # CDN redirect. Transient failures are retried (scripts/lib/download-retry.sh).
   # shellcheck source-path=SCRIPTDIR source=lib/download-retry.sh
   . "$root/scripts/lib/download-retry.sh"
-  status=0
-  download_with_retry "$scratch/$asset" "$url" --proto '=https' --proto-redir '=https' --tlsv1.2 || status=$?
+  curl_args=(--proto '=https' --proto-redir '=https' --tlsv1.2)
+  if [[ "$replacing" == "$no_stamp" ]]; then
+    # One quick attempt, no retries: every member installed before stamps has none, and an
+    # offline build mustn't wait out the retry budget on every run until it gets one.
+    DOWNLOAD_RETRY_DELAYS=' ' download_with_retry "$scratch/$asset" "$url" "${curl_args[@]}" --connect-timeout 10 || status=$?
+  else
+    download_with_retry "$scratch/$asset" "$url" "${curl_args[@]}" || status=$?
+  fi
   if (( status != 0 )); then
     printf '%s download failed (curl exit %s, HTTP %s): %s\n' "$name" "$status" "${DOWNLOAD_HTTP_CODE:-none}" "$url" >&2
-    if (( if_missing )); then
-      printf 'The app bundle needs %s; run scripts/fetch-bundled.sh once the download can succeed.\n' "${dest#"$root"/}" >&2
-    fi
+  fi
+fi
+if (( status != 0 )); then
+  # A member from before stamps is most likely the pinned one: an offline build keeps working
+  # with it, is told it may be stale, and tries again next run. One stamped for another pin is
+  # known stale, so the build stops.
+  if [[ "$replacing" == "$no_stamp" ]]; then
+    printf 'warning: %s at %s may be stale (%s, pin %s %s) and fetching it again failed; building with it anyway. Run scripts/fetch-bundled.sh once the download can succeed.\n' \
+      "$name" "${dest#"$root"/}" "$replacing" "${pin#"$root"/}" "$version" >&2
+    exit 0
+  elif [[ -n "$replacing" ]]; then
+    printf '%s at %s is stale (%s, pin %s %s) and fetching the pinned one failed. Run scripts/fetch-bundled.sh once the download can succeed.\n' \
+      "$name" "${dest#"$root"/}" "$replacing" "${pin#"$root"/}" "$version" >&2
     exit 1
   fi
+  if (( if_missing )) && [[ -z "$from" ]]; then
+    printf 'The app bundle needs %s; run scripts/fetch-bundled.sh once the download can succeed.\n' "${dest#"$root"/}" >&2
+  fi
+  exit 1
 fi
 actual="$(sha256_of "$scratch/$asset")" || exit 1
 if [[ "$actual" != "$sha256" ]]; then
@@ -160,4 +202,13 @@ mkdir -p "${dest%/*}"
 # Copy beside the target, then rename, so an interrupted copy never leaves a partial binary in place.
 install -m 755 "$source_file" "$staged"
 mv -f "$staged" "$dest"
+# Written after the member, so a crash between the two leaves no stamp and the next
+# --if-missing run fetches the member again.
+if [[ -n "$archive" ]]; then
+  printf '%s\n' "$sha256" >"$stamp_staged"
+  mv -f "$stamp_staged" "$stamp"
+fi
+if [[ -n "$replacing" ]]; then
+  printf 'Replaced %s at %s (%s, pin %s %s)\n' "$name" "${dest#"$root"/}" "$replacing" "${pin#"$root"/}" "$version"
+fi
 printf 'Bundled %s %s verified at %s\n' "$name" "$version" "${dest#"$root"/}"

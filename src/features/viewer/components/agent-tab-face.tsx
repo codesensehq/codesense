@@ -53,7 +53,8 @@ function homeRelative(path: string, home: string | null | undefined): string {
  *  doing now, each left out while it is not known. */
 function useAgentTabDetail(sessionId: string, handle: string | null): string | null {
   const facts = useSessionRecord(sessionId ? handle : null, sessionId || null);
-  const prompt = useSessionPrompt(sessionId || undefined);
+  // The tooltip shows only the folder, which a git move never changes.
+  const prompt = useSessionPrompt(sessionId || undefined, undefined, { followGitMoves: false });
   const progress = useSessionProgress(sessionId);
   const cwd = prompt?.cwd?.trim() ? prompt.cwd : null;
   const model = facts?.model ? modelLabel(facts.model) : null;

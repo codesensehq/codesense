@@ -38,6 +38,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useStoryFacts } from "../hooks/use-story-facts";
+import { useWorkspaceLabel } from "../hooks/use-workspace-label";
 import { useStoryDiff } from "../hooks/use-story-diff";
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
@@ -58,14 +59,47 @@ import {
   type NeedsYouRow,
 } from "../lib/workspace-header-model";
 
-/** The header of `teamKey`'s active workspace, when it is a story's; nothing otherwise. */
+/** The header's row: its height is the one the tiles below are laid out under. */
+const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
+
+/** The header of `teamKey`'s active workspace, when it is a story's. Its row is held while any
+ *  story workspace of the team is open, so the tiles below never move as one becomes active. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
     teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
   );
-  if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
+  const storyOpen = useViewerStore(
+    (s) => !!teamKey && !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId),
+  );
+  if (teamKey && workspace?.kind === "named") {
+    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
+  }
+  if (!teamKey || !storyOpen) return null;
+  if (workspace?.kind !== "story" || !workspace.storyId)
+    return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
   return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+}
+
+/** A named workspace's header: its name and its room's Party button. */
+function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+  const landmarkRef = useLandmark("workspace-header");
+  const name = useWorkspaceLabel(workspace);
+  return (
+    <div
+      ref={landmarkRef}
+      role="toolbar"
+      aria-label="Workspace header"
+      data-testid="workspace-header"
+      className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
+    >
+      <span className="min-w-0 truncate font-medium" data-testid="workspace-header-title">
+        {name}
+      </span>
+      <span className="ml-auto" />
+      <WorkspacePartyButton teamKey={teamKey} storyId={workspace.id} />
+    </div>
+  );
 }
 
 export function WorkspaceHeader({
@@ -87,7 +121,7 @@ export function WorkspaceHeader({
       role="toolbar"
       aria-label="Workspace header"
       data-testid="workspace-header"
-      className="flex h-8 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border px-2 text-xs"
+      className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
     >
       <LeadChain storyId={storyId} />
       <span className="shrink-0 font-medium" data-testid="workspace-header-id">

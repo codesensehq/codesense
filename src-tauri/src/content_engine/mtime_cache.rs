@@ -31,10 +31,20 @@
 //! **No lock across I/O.** Callers hold the shared lock only for the map get/
 //! insert; the file read/hash happens off-lock (see the `story_linker` call site),
 //! so a shared cache never stalls the async runtime while a worker reads a file.
+//!
+//! **Racy-clean guard.** A file rewritten at the same length within its mtime's
+//! tick keeps its stamp, so a cache that stored a read made in that tick would
+//! serve the old value until the file changes again. [`may_store`] refuses an
+//! entry whose mtime is within [`RACY_WINDOW`] of now (or after it), as git does
+//! for its index. The scan cache and the file view's row cache call it before
+//! they read a file and store only what it trusted;
+//! [`MtimeKeyedCache::insert`] itself doesn't call it, so its other users keep
+//! their behaviour.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Identity stamp for a source file: mtime (ns since UNIX_EPOCH) **and** byte
 /// size, both from a single `metadata` read
@@ -48,6 +58,66 @@ pub struct FileStamp {
 impl FileStamp {
     pub fn new(mtime_ns: u128, size: u64) -> Self {
         Self { mtime_ns, size }
+    }
+}
+
+/// How long after its mtime a file's read can be stored. Coarse filesystems
+/// floor mtime to their tick (FAT32 2 s, some network volumes 1 s), so a
+/// rewrite up to a tick after the read can land on the same mtime.
+pub const RACY_WINDOW: Duration = Duration::from_secs(2);
+
+/// Whether a cache may store a value read under `stamp`. False when the mtime
+/// is within [`RACY_WINDOW`] of now or after now: a same-length rewrite could
+/// still land on that mtime, or the clock was wrong when it was written. The
+/// caller still serves what it read; the next read of the file reads it again.
+/// Call it before the read, with the stamp from before the read, and store only
+/// when the re-stat after the read matches that stamp too. A rewrite during the
+/// read then has an mtime of at least the now read here, so it moves the stamp;
+/// a now read later would trust a rewrite that lands on the stored tick.
+pub fn may_store(stamp: FileStamp) -> bool {
+    let Ok(now) = SystemTime::duration_since(&clock::now(), UNIX_EPOCH) else {
+        return false;
+    };
+    u128::saturating_add(stamp.mtime_ns, Duration::as_nanos(&RACY_WINDOW))
+        <= Duration::as_nanos(&now)
+}
+
+/// The clock [`may_store`] reads. Under `cfg(test)` a thread can set its now
+/// with [`clock::set_now`]; otherwise, and by default in tests, it is the real
+/// clock.
+pub mod clock {
+    use std::time::SystemTime;
+
+    pub(super) fn now() -> SystemTime {
+        #[cfg(test)]
+        if let Some(now) = std::thread::LocalKey::with(&NOW, std::cell::Cell::get) {
+            return now;
+        }
+        SystemTime::now()
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        static NOW: std::cell::Cell<Option<SystemTime>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Restores the now that was set before it when dropped.
+    #[cfg(test)]
+    #[must_use = "the clock goes back when the guard drops"]
+    pub struct NowGuard(Option<SystemTime>);
+
+    /// Make [`super::may_store`] read `now` on this thread until the guard
+    /// drops.
+    #[cfg(test)]
+    pub fn set_now(now: SystemTime) -> NowGuard {
+        NowGuard(NOW.with(|cell| std::cell::Cell::replace(cell, Some(now))))
+    }
+
+    #[cfg(test)]
+    impl Drop for NowGuard {
+        fn drop(&mut self) {
+            NOW.with(|cell| std::cell::Cell::set(cell, self.0));
+        }
     }
 }
 
@@ -318,6 +388,53 @@ mod tests {
         c.retain_live(|path| path != Path::new("/a"));
         assert_eq!(c.generation(), 5, "a prune that dropped an entry");
         assert!(c.is_empty());
+    }
+
+    fn stamp_at(time: SystemTime) -> FileStamp {
+        stamp(time.duration_since(UNIX_EPOCH).unwrap().as_nanos(), 1)
+    }
+
+    #[test]
+    fn racy_guard_refuses_within_window() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let _clock = clock::set_now(now);
+        let ns = Duration::from_nanos(1);
+        for (refused, at) in [
+            ("mtime = now", now),
+            ("one ns inside the window", now - RACY_WINDOW + ns),
+            ("a future mtime", now + Duration::from_secs(5)),
+        ] {
+            assert!(!may_store(stamp_at(at)), "{refused}");
+        }
+        for (allowed, at) in [
+            ("the window's edge", now - RACY_WINDOW),
+            ("one ns past the edge", now - RACY_WINDOW - ns),
+            ("an old file", now - RACY_WINDOW * 100),
+        ] {
+            assert!(may_store(stamp_at(at)), "{allowed}");
+        }
+    }
+
+    #[test]
+    fn racy_guard_reads_now_through_the_seam() {
+        let mtime = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        {
+            let _clock = clock::set_now(mtime);
+            assert!(!may_store(stamp_at(mtime)), "now at the mtime");
+            {
+                let _later = clock::set_now(mtime + RACY_WINDOW);
+                assert!(may_store(stamp_at(mtime)), "now a window later");
+            }
+            assert!(!may_store(stamp_at(mtime)), "an inner guard restores");
+        }
+        assert!(
+            may_store(stamp_at(mtime)),
+            "the real clock is back once the guard drops"
+        );
+        assert!(
+            !may_store(stamp_at(SystemTime::now())),
+            "and it refuses a fresh mtime"
+        );
     }
 
     #[test]

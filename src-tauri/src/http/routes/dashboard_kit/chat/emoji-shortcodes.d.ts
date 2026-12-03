@@ -5,7 +5,7 @@ import type { EmojiPick } from "./emoji-picker.js";
 export interface EmojiShortcodesOptions {
   /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read when a shortcode's `:` is typed and kept. A failed read is tried again on a new shortcode. */
   load: () => Promise<unknown>;
-  /** A pick replaced the shortcode with the emoji (and a space when nothing follows); the textarea's value and caret are already set. */
+  /** A pick replaced the shortcode with the emoji (and a space when nothing follows); the textarea's value and caret are already set. The insert is the browser's own edit (⌘Z takes it back), so it also fires one `input` event on the textarea, which a page handling both sees twice. */
   onInsert?: (value: string, item: EmojiPick) => void;
   /** The skin tone the rows show and a pick inserts, 0 (default) to 5 (dark). */
   tone?: () => number;

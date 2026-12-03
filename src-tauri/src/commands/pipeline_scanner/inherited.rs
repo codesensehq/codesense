@@ -33,11 +33,14 @@ use crate::context_repo::inheritance::{content_owner, org_slug_of, team_view, Co
 
 /// Overlay admitted ancestor files, reading metadata only after admission.
 /// Folder coordinates stay in the child's tree; files keep their real paths.
+/// `tick` sees the tree after each file the overlay takes, with the parent
+/// layers merged so far: a layer's rows show only once it has merged.
 pub(super) fn overlay_inherited_teams(
     tree: &mut DerivedPipelineTree,
     team_content_path: &Path,
     pipeline_root: &str,
     mut read_doc: impl FnMut(&Path) -> Result<DocRef, String>,
+    mut tick: impl FnMut(&DerivedPipelineTree),
 ) -> Result<(), String> {
     let Some((root, team)) = content_owner(team_content_path) else {
         return Ok(());
@@ -99,6 +102,7 @@ pub(super) fn overlay_inherited_teams(
                     folder = &mut folder.sub_epics[index];
                 }
             }
+            tick(tree);
         }
         merge_inherited(tree, parent_tree, layer.team(), &carried);
     }
@@ -118,6 +122,8 @@ fn empty_tree(root: &Path, dir: &str) -> DerivedPipelineTree {
         order: None,
         order_error: None,
         main_doc: None,
+        pending: false,
+        progress: None,
     }
 }
 struct Carried<'a> {
@@ -144,6 +150,11 @@ fn merge_inherited(
     team: &str,
     carried: &Carried,
 ) {
+    // A dir the walk stopped before listing stays an empty pending node: its
+    // own files aren't known, so no parent's file can be placed beside them.
+    if own.pending {
+        return;
+    }
     let mut taken: HashSet<String> = own
         .docs
         .iter()
@@ -217,6 +228,8 @@ fn adopt_folder(
         order: None,
         order_error: None,
         main_doc: None,
+        pending: false,
+        progress: None,
     })
 }
 
@@ -237,6 +250,7 @@ fn inherited_docs(folder: &DerivedPipelineTree, team: &str, carried: &Carried) -
         subject_id: None,
         source_team: Some(team.to_string()),
         overrides_team: None,
+        pending: false,
     });
     let main = folder.main_doc.iter().filter_map(|m| {
         Some(DocRef {
@@ -247,6 +261,7 @@ fn inherited_docs(folder: &DerivedPipelineTree, team: &str, carried: &Carried) -
             subject_id: None,
             source_team: Some(team.to_string()),
             overrides_team: None,
+            pending: m.pending,
         })
     });
     docs.chain(stories)
@@ -326,6 +341,49 @@ mod tests {
     }
 
     const STORY: &str = "---\ntype: story\nstatus: todo\n---\n# s\n";
+
+    /// A parent's main doc comes in as a row that keeps its `pending`: one
+    /// not read yet stays pending.
+    #[test]
+    fn an_inherited_main_doc_keeps_its_pending() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write_org(
+            root,
+            "teams:\n  - name: default\n    parent_team: parent\n  - name: parent\n",
+            &["default", "parent"],
+        );
+        let readme = root.join("parent/content/epic/README.md");
+        write(&readme, "# Epic\n");
+        let view = team_view(root, &org_slug_of(root).unwrap(), "default");
+        let content = view.inherited[0].content();
+        let carried = Carried {
+            root: &content,
+            excludes: &content.excludes(),
+        };
+        for pending in [true, false] {
+            let mut folder = empty_tree(&root.join("default/content"), "epic");
+            folder.main_doc = Some(super::super::MainDoc {
+                file_path: readme.display().to_string(),
+                title_meta: None,
+                story_id: None,
+                status: None,
+                sprint: None,
+                metadata_valid: true,
+                metadata_invalid_reason: None,
+                supporting_docs: None,
+                purpose_text: None,
+                subject_id: None,
+                pending,
+            });
+            let docs = inherited_docs(&folder, "parent", &carried);
+            let [main] = &docs[..] else {
+                panic!("one row: {docs:#?}");
+            };
+            assert_eq!((main.file_name.as_str(), main.pending), ("README.md", pending));
+            assert_eq!(main.source_team.as_deref(), Some("parent"));
+        }
+    }
 
     #[test]
     fn scan_fills_source_team_for_files_inherited_from_parent_teams() {

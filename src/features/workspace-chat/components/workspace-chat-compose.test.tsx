@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@/test-utils";
+import { stubInsertText } from "@/test/insert-text-stub";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { HumanMedia } from "@/tauri/commands";
 import { TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
@@ -120,7 +121,10 @@ beforeEach(() => {
     vi.fn(async () => new Response(EMOJI)),
   );
 });
+let insertText: ReturnType<typeof stubInsertText> | undefined;
 afterEach(() => {
+  insertText?.restore();
+  insertText = undefined;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -910,4 +914,71 @@ describe("the box while a send is on its way", () => {
     expect(textarea()).not.toHaveAttribute("readonly");
     expect(document.activeElement).toBe(textarea());
   });
+});
+
+describe("an emoji insert through the browser's undo stack (Party chat)", () => {
+  it("puts a shortcode in as one insertText and one input event, with the draft following", async () => {
+    insertText = stubInsertText();
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await typeText("Merged and green :party");
+    insertText.inputs.count = 0;
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(insertText.calls).toEqual([
+      { args: ["insertText", false, "🎉 "], focused: true, start: 17, end: 23 },
+    ]);
+    expect(insertText.inputs.count).toBe(1);
+    expect(insertText.writes).not.toHaveBeenCalled();
+    expect(textarea()).toHaveValue("Merged and green 🎉 ");
+    expect(shortcodes().hidden).toBe(true);
+  });
+
+  it("puts a picker pick in over the selection as one insertText and one input event", async () => {
+    insertText = stubInsertText();
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    const box = textarea() as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "hi there" } });
+    box.setSelectionRange(3, 8);
+    insertText.inputs.count = 0;
+    await pickEmoji("rocket");
+    expect(insertText.calls).toEqual([
+      { args: ["insertText", false, "🚀"], focused: true, start: 3, end: 8 },
+    ]);
+    expect(insertText.inputs.count).toBe(1);
+    expect(insertText.writes).not.toHaveBeenCalled();
+    expect(box).toHaveValue("hi 🚀");
+    expect(box.selectionStart).toBe(3 + "🚀".length);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it.each(["refuses", "throws", "absent"] as const)(
+    "writes a pick's value once, with no input event, when execCommand %s",
+    async (mode) => {
+      insertText = stubInsertText(mode);
+      render(<Harness gifAdapter={fakeAdapter().factory} />);
+      const box = textarea() as HTMLTextAreaElement;
+      fireEvent.change(box, { target: { value: "hi there" } });
+      box.setSelectionRange(3, 8);
+      insertText.inputs.count = 0;
+      await pickEmoji("rocket");
+      expect(box).toHaveValue("hi 🚀");
+      expect(insertText.writes).toHaveBeenCalledTimes(1);
+      expect(insertText.inputs.count).toBe(0);
+    },
+  );
+
+  it.each(["refuses", "throws", "absent"] as const)(
+    "writes a shortcode's value once when execCommand %s",
+    async (mode) => {
+      insertText = stubInsertText(mode);
+      render(<Harness gifAdapter={fakeAdapter().factory} />);
+      await typeText("Merged and green :party");
+      insertText.inputs.count = 0;
+      fireEvent.keyDown(textarea(), { key: "Enter" });
+      await settle();
+      expect(textarea()).toHaveValue("Merged and green 🎉 ");
+      expect(insertText.writes).toHaveBeenCalledTimes(1);
+      expect(insertText.inputs.count).toBe(0);
+    },
+  );
 });

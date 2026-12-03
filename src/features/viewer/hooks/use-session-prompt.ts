@@ -5,6 +5,7 @@ import { ownsSession } from "@/shared/windows/slice";
 
 import * as commands from "@/tauri/commands";
 import type { RuntimeSessionReference, SessionPrompt } from "@/tauri/commands";
+import { SESSION_GIT_MOVED_EVENT, type SessionGitMovedPayload } from "@/tauri/events";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { heldRemotely, sessionTarget } from "@/shared/lib/terminal-layout-projection";
 import { logger } from "@/shared/lib/logger";
@@ -18,14 +19,19 @@ import { logger } from "@/shared/lib/logger";
  * Kept cheap, the way a shell prompt is:
  * - read when a caption mounts, and again when the session's shell reaches a
  *   prompt or finishes a command (OSC 133 `prompt-start` / `command-end`);
- * - otherwise at most every {@link PROMPT_POLL_MS} while the caption is on
- *   screen (a hidden workspace's caption, or a hidden window, never polls);
+ * - read when the git state of a local session's checkout moves (a stage,
+ *   commit, switch or pull from another terminal; {@link SESSION_GIT_MOVED_EVENT}).
+ *   A remote Machine's checkout cannot be watched from here, so its captions
+ *   rely on marks and the backstop;
+ * - otherwise at most every {@link BACKSTOP_MS} while the caption is on
+ *   screen, for what writes nothing under `.git` (unstaged edits, new files);
+ *   a hidden workspace's caption, or a hidden window, never reads;
  * - one read in flight per session, shared by every caption showing it, and
  *   each host caches `git status` per path (`git_prompt.rs`).
  */
 export type { GitPromptStatus, SessionPrompt } from "@/tauri/commands";
 
-export const PROMPT_POLL_MS = 5000;
+export const BACKSTOP_MS = 30_000;
 /** OSC 133 marks arrive in bursts (prompt-start right after command-end). */
 const MARK_DEBOUNCE_MS = 150;
 
@@ -41,21 +47,20 @@ const inFlight = new Map<string, Promise<void>>();
  *  predate the change (a `cd`), so one more read follows it. */
 const rerun = new Set<string>();
 const lastRead = new Map<string, number>();
-/** Sessions whose shell moved on (an OSC 133 mark) while no caption showing
+/** Sessions whose shell or checkout moved on (an OSC 133 mark, a git move) while no caption showing
  *  them was on screen: the first caption to come back on screen reads. */
 const staleOffScreen = new Set<string>();
 const listeners = new Map<string, Set<Listener>>();
 const markTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Per session, whether each mounted caption is on screen right now. */
 const visibility = new Map<string, Set<() => boolean>>();
+/** The same, for the captions that follow the session's checkout (all but the opted out). */
+const gitFollowers = new Map<string, Set<() => boolean>>();
 const evictTimers = new Map<string, ReturnType<typeof setTimeout>>();
-let unlistenMarks: (() => void) | null = null;
-let markSubscribers = 0;
-let markListenPending = false;
 /** Bumped by {@link resetSessionPrompts}: a read begun before it writes nothing. */
 let epoch = 0;
 
-/** A monotonic clock: a wall-clock jump back must not stall polling. */
+/** A monotonic clock: a wall-clock jump back must not stall the backstop. */
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 function notify(sessionId: string): void {
@@ -137,12 +142,38 @@ export function refreshSessionPrompt(
   return read;
 }
 
+/** Read `sessionId` now if a caption shows it on screen; otherwise mark it so
+ *  the first caption back on screen reads. */
+function readWhenOnScreen(sessionId: string): void {
+  if (anyOnScreen(sessionId)) {
+    void refreshSessionPrompt(sessionId, { fresh: true });
+    return;
+  }
+  lastRead.delete(sessionId);
+  staleOffScreen.add(sessionId);
+}
+
+/** The session's checkout moved: Rust names every session in it, for every
+ *  window; this one reads only the captions it has. */
+function onGitMoved(sessionIds: readonly string[] | undefined): void {
+  for (const sessionId of sessionIds ?? []) {
+    const checks = gitFollowers.get(sessionId);
+    if (!checks?.size) continue;
+    if ([...checks].some((visible) => visible())) {
+      void refreshSessionPrompt(sessionId, { fresh: true });
+    } else {
+      lastRead.delete(sessionId);
+      staleOffScreen.add(sessionId);
+    }
+  }
+}
+
 function onMark(sessionId: string): void {
   if (!listeners.has(sessionId)) return;
   clearTimeout(markTimers.get(sessionId));
   markTimers.delete(sessionId);
   // No caption showing it on screen: read when one comes back on screen (or
-  // at the next on-screen poll tick) instead of reading now.
+  // at the next on-screen backstop tick) instead of reading now.
   if (!anyOnScreen(sessionId)) {
     lastRead.delete(sessionId);
     staleOffScreen.add(sessionId);
@@ -153,12 +184,7 @@ function onMark(sessionId: string): void {
     setTimeout(() => {
       markTimers.delete(sessionId);
       // Hidden during the debounce: wait for it to come back instead.
-      if (!anyOnScreen(sessionId)) {
-        lastRead.delete(sessionId);
-        staleOffScreen.add(sessionId);
-        return;
-      }
-      void refreshSessionPrompt(sessionId, { fresh: true });
+      readWhenOnScreen(sessionId);
     }, MARK_DEBOUNCE_MS),
   );
 }
@@ -170,49 +196,77 @@ function anyOnScreen(sessionId: string): boolean {
   return !checks || checks.size === 0 || [...checks].some((visible) => visible());
 }
 
-function subscribeMarks(): () => void {
+/** One app-wide listener shared by every caption: up while any is mounted. */
+interface SharedListener {
+  unlisten: (() => void) | null;
+  subscribers: number;
+  pending: boolean;
+  start: () => Promise<() => void>;
+}
+
+function sharedListener(start: () => Promise<() => void>): SharedListener {
+  return { unlisten: null, subscribers: 0, pending: false, start };
+}
+
+const marks = sharedListener(() =>
+  listenScoped<{ session_id: string; kind: string }>(
+    "pty-osc133",
+    "owning-window",
+    (event) => {
+      const { session_id, kind } = event.payload ?? {};
+      if (session_id && (kind === "prompt-start" || kind === "command-end")) onMark(session_id);
+    },
+    (payload) => ownsSession(payload?.session_id),
+  ),
+);
+
+// Every window: the payload names sessions, not one, and each window keeps
+// only those it has captions for.
+const gitMoves = sharedListener(() =>
+  listenScoped<SessionGitMovedPayload>(SESSION_GIT_MOVED_EVENT, "every-window", (event) =>
+    onGitMoved(event.payload?.sessionIds),
+  ),
+);
+
+function subscribeShared(shared: SharedListener): () => void {
   const subscribedIn = epoch;
-  markSubscribers += 1;
+  shared.subscribers += 1;
   // Any subscriber (re)starts the listener when none is up: a failed `listen`
   // is retried by the next caption, not only after every caption unmounts.
-  if (!unlistenMarks && !markListenPending) {
-    markListenPending = true;
+  if (!shared.unlisten && !shared.pending) {
+    shared.pending = true;
     try {
-      void Promise.resolve(
-        listenScoped<{ session_id: string; kind: string }>(
-          "pty-osc133",
-          "owning-window",
-          (event) => {
-            const { session_id, kind } = event.payload ?? {};
-            if (session_id && (kind === "prompt-start" || kind === "command-end"))
-              onMark(session_id);
-          },
-          (payload) => ownsSession(payload?.session_id),
-        ),
-      )
+      void Promise.resolve(shared.start())
         .then((un) => {
           // A reset while `listen` was pending: that listener is orphaned.
-          if (subscribedIn !== epoch || markSubscribers === 0 || unlistenMarks) un?.();
-          else unlistenMarks = un ?? null;
+          if (subscribedIn !== epoch || shared.subscribers === 0 || shared.unlisten) un?.();
+          else shared.unlisten = un ?? null;
         })
         .catch(() => undefined)
         .finally(() => {
-          if (subscribedIn === epoch) markListenPending = false;
+          if (subscribedIn === epoch) shared.pending = false;
         });
     } catch {
-      // No Tauri event bridge (tests, storybook): polling still refreshes.
-      markListenPending = false;
+      // No Tauri event bridge (tests, storybook): the backstop still refreshes.
+      shared.pending = false;
     }
   }
   return () => {
     // A reset since this subscribed already dropped its count.
     if (subscribedIn !== epoch) return;
-    markSubscribers -= 1;
-    if (markSubscribers === 0) {
-      unlistenMarks?.();
-      unlistenMarks = null;
+    shared.subscribers -= 1;
+    if (shared.subscribers === 0) {
+      shared.unlisten?.();
+      shared.unlisten = null;
     }
   };
+}
+
+function resetShared(shared: SharedListener): void {
+  shared.unlisten?.();
+  shared.unlisten = null;
+  shared.subscribers = 0;
+  shared.pending = false;
 }
 
 function subscribe(sessionId: string, listener: Listener): () => void {
@@ -266,21 +320,24 @@ export function resetSessionPrompts(): void {
   evictTimers.clear();
   listeners.clear();
   visibility.clear();
-  unlistenMarks?.();
-  unlistenMarks = null;
-  markSubscribers = 0;
-  markListenPending = false;
+  gitFollowers.clear();
+  resetShared(marks);
+  resetShared(gitMoves);
 }
 
 /**
  * The prompt segment for `sessionId`, or `null` until the host has answered.
- * `visibleRef` is the caption element: polling pauses while it is not laid
- * out.
+ * `visibleRef` is the caption element: reads pause while it is not laid
+ * out. `followGitMoves: false` is for a reader of the cwd alone, which a git
+ * move never changes: the checkout's moves neither read for it nor count it
+ * as on screen.
  */
 export function useSessionPrompt(
   sessionId: string | undefined,
   visibleRef?: RefObject<HTMLElement | null>,
+  options: { followGitMoves?: boolean } = {},
 ): SessionPrompt | null {
+  const followGitMoves = options.followGitMoves ?? true;
   const subscribeSession = useCallback(
     (cb: Listener) => (sessionId ? subscribe(sessionId, cb) : () => undefined),
     [sessionId],
@@ -293,18 +350,25 @@ export function useSessionPrompt(
 
   useEffect(() => {
     if (!sessionId) return;
-    const unmarks = subscribeMarks();
+    const unmarks = subscribeShared(marks);
+    const ungitMoves = followGitMoves ? subscribeShared(gitMoves) : () => undefined;
     const isVisible = () => onScreen(visibleRef?.current);
     let checks = visibility.get(sessionId);
     if (!checks) visibility.set(sessionId, (checks = new Set()));
     checks.add(isVisible);
+    let follows: Set<() => boolean> | undefined;
+    if (followGitMoves) {
+      follows = gitFollowers.get(sessionId);
+      if (!follows) gitFollowers.set(sessionId, (follows = new Set()));
+      follows.add(isVisible);
+    }
     void refreshSessionPrompt(sessionId);
     const timer = setInterval(() => {
       if (!isVisible()) return;
       const last = lastRead.get(sessionId);
-      if (last !== undefined && now() - last < PROMPT_POLL_MS - 50) return;
+      if (last !== undefined && now() - last < BACKSTOP_MS - 50) return;
       void refreshSessionPrompt(sessionId);
-    }, PROMPT_POLL_MS);
+    }, BACKSTOP_MS);
     const onVisible = () => {
       // Coming back to the window refreshes only the captions on screen.
       if (document.visibilityState === "visible" && onScreen(visibleRef?.current)) {
@@ -313,8 +377,8 @@ export function useSessionPrompt(
     };
     document.addEventListener("visibilitychange", onVisible);
     // A hidden workspace shown again (its caption laid out once more) reads
-    // at once when the shell moved on while it was hidden — not at the next
-    // poll tick, up to PROMPT_POLL_MS later.
+    // at once when the shell or its checkout moved on while it was hidden —
+    // not at the next backstop tick, up to BACKSTOP_MS later.
     const el = visibleRef?.current;
     const resize =
       el && typeof ResizeObserver !== "undefined"
@@ -330,11 +394,16 @@ export function useSessionPrompt(
       resize?.disconnect();
       document.removeEventListener("visibilitychange", onVisible);
       unmarks();
+      ungitMoves();
       const set = visibility.get(sessionId);
       set?.delete(isVisible);
       if (set?.size === 0 && visibility.get(sessionId) === set) visibility.delete(sessionId);
+      follows?.delete(isVisible);
+      if (follows?.size === 0 && gitFollowers.get(sessionId) === follows) {
+        gitFollowers.delete(sessionId);
+      }
     };
-  }, [sessionId, visibleRef]);
+  }, [sessionId, visibleRef, followGitMoves]);
 
   return prompt;
 }

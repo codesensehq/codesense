@@ -393,6 +393,13 @@ fn facts_stamp(worktree: &Path) -> Option<u64> {
     ]))
 }
 
+/// What changes when a worktree's `HEAD` file does: a branch switched or HEAD detached. A
+/// commit moves the branch's ref and a stage the index, so neither changes it.
+pub(crate) fn head_stamp(worktree: &Path) -> Option<u64> {
+    let gitdir = gitdir_of(worktree)?;
+    Some(hash_of(&[file_stamp(&gitdir.join("HEAD"))]))
+}
+
 /// What changes when a worktree's parent clone does: its `.git` entry.
 fn clone_stamp(worktree: &Path) -> Option<u64> {
     let stamp = file_stamp(&worktree.join(".git"));

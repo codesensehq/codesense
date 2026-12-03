@@ -43,10 +43,10 @@ import { usePublishSet } from "./use-publish-set";
  * anyone, arrives as one `context-git-moved` per settled burst: the status is read at once,
  * and when that read lands the changed files follow a move of HEAD, the index or a ref, and
  * History a move of HEAD, a ref or a fetch. A status read that shows HEAD or the upstream
- * moved does the same, so the slow safety-net poll ({@link STATUS_POLL_MS}) still carries a
- * move no event reported. While a sync is under way the poll is faster
- * ({@link STATUS_POLL_BUSY_MS}): "stopped partway" and a stale "syncing" report are decided
- * by time, and a stalled git writes nothing.
+ * moved does the same. The clone needs no poll; a selected context worktree, whose edits no
+ * event reports, is read every {@link STATUS_POLL_MS} while on screen. While a sync is under
+ * way every source is polled faster ({@link STATUS_POLL_BUSY_MS}): "stopped partway" and a
+ * stale "syncing" report are decided by time, and a stalled git writes nothing.
  */
 export const STATUS_POLL_MS = 60_000;
 export const STATUS_POLL_BUSY_MS = 30_000;
@@ -191,7 +191,7 @@ export function useContextGitSource(
     active: windowVisible,
     trigger: fileChanges,
     refreshOnFocus: true,
-    pollMs: isBusy(status) ? STATUS_POLL_BUSY_MS : STATUS_POLL_MS,
+    pollMs: isBusy(status) ? STATUS_POLL_BUSY_MS : selected ? STATUS_POLL_MS : undefined,
   });
 
   useEffect(() => {

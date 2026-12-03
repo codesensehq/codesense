@@ -597,11 +597,8 @@ mod tests {
         assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 1);
     }
 
-    // Unix only: the stub CLIs are made executable with a unix mode.
-    #[cfg(unix)]
     #[test]
     fn non_cached_adapters_run_the_live_version_probe() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         for cli in AgentCli::ALL {
             let adapter = crate::agent_cli::adapter(cli);
@@ -609,33 +606,22 @@ mod tests {
                 continue;
             }
             let program = root.path().join(cli.as_str());
-            std::fs::write(
-                &program,
-                "#!/bin/sh\nprintf 'live-version\\n'\nprintf live > \"$0.ran\"\n",
-            )
-            .unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // The cache keys on the file; the test answers the probe, so nothing runs it.
+            std::fs::write(&program, "").unwrap();
             crate::agent_cli::version_cache::seed_for_test(&program, "cached-version").unwrap();
-            // A generous budget: under full-suite load the 1 s production budget
-            // can kill the shim before it writes its marker.
-            let _ = version_qualified_within(
-                program.as_os_str(),
-                adapter,
-                None,
-                std::time::Duration::from_secs(10),
-            );
-            assert!(
-                program.with_extension("ran").is_file(),
+            // The test answers the probe: one that is asked at all got past the cache.
+            probe_stub::install("live-version");
+            let _ = version_qualified(program.as_os_str(), adapter, None);
+            assert_eq!(
+                probe_stub::budgets(),
+                [adapter.probe().version_budget],
                 "{cli}: the live probe must run"
             );
         }
     }
 
-    // Unix only: the stub CLIs are made executable with a unix mode.
-    #[cfg(unix)]
     #[test]
     fn hand_typed_release_probes_ignore_poisoned_cache_without_a_managed_identity() {
-        use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let shims = root.path().join("shims");
         std::fs::create_dir(&shims).unwrap();
@@ -653,24 +639,24 @@ mod tests {
                 "Hermes Agent v0.22.6",
             ),
         ] {
-            std::fs::write(
-                &program,
-                format!("#!/bin/sh\nprintf '%s\\n' '{live}'\nprintf live > \"$0.ran\"\n"),
-            )
-            .unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            // The cache keys on the file; the test answers the probe, so nothing runs it.
+            std::fs::write(&program, "").unwrap();
             crate::agent_cli::version_cache::seed_for_test(&program, cached).unwrap();
             assert_eq!(
                 crate::agent_cli::version_cache::peek_for_test(&program).as_deref(),
                 Some(cached)
             );
+            // The test answers the probe: one that is asked at all got past the cache.
+            probe_stub::install(live);
+            let adapter = crate::agent_cli::adapter(cli);
             assert_eq!(
-                observed_release(crate::agent_cli::adapter(cli), program.as_os_str(), None),
+                observed_release(adapter, program.as_os_str(), None),
                 (None, true)
             );
-            assert!(
-                program.with_extension("ran").exists(),
-                "the live script must run"
+            assert_eq!(
+                probe_stub::budgets(),
+                [adapter.probe().version_budget],
+                "{cli}: the live probe must run"
             );
         }
     }

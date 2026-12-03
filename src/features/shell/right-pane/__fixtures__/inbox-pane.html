@@ -6393,7 +6393,15 @@
                 $("draft").focus({ preventScroll: true }),
               onPick: (glyph, item) => {
                 const draft = $("draft");
-                draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                // The browser's own insert, so undo takes it back; the value is written where it won't.
+                const [start, end] = [draft.selectionStart, draft.selectionEnd];
+                draft.focus();
+                draft.setSelectionRange(start, end);
+                let done = false;
+                try {
+                  done = document.execCommand?.("insertText", false, glyph) === true;
+                } catch {}
+                if (!done) draft.setRangeText(glyph, start, end, "end");
                 rememberReaction([item.e, item.name, item.toneable]);
                 rememberDraft();
                 drawComposer();
