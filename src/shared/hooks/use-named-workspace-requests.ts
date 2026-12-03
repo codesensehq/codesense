@@ -79,7 +79,15 @@ export async function handleNamedWorkspaceRequest(
         ...(handle ? { handle } : {}),
         launchedHere: true,
       };
-      setNamedWorkspaceAgents(row.id, [...row.agents, agent]);
+      // The tab may already be recorded from the workspace's running tabs: it gains the
+      // launch's names in place.
+      const known = sessionId ? row.agents.findIndex((a) => a.sessionId === sessionId) : -1;
+      setNamedWorkspaceAgents(
+        row.id,
+        known < 0
+          ? [...row.agents, agent]
+          : row.agents.map((a, i) => (i === known ? { ...a, ...agent } : a)),
+      );
       return { id: row.id, agents: rowOf(row.id).agents.length };
     }
     case "save": {
