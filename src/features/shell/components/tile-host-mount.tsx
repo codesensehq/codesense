@@ -666,8 +666,10 @@ export function TileHostMount({
 }
 
 /** Returns tiled terminals no tile holds to their tray. Its own component, so a session list
- *  change redraws no tile. */
-function TiledTerminalReconcile() {
+ *  change redraws no tile. Main's terminal section mounts it while tiles are on, the host shown
+ *  or not (`global-cli.tsx`): a closed satellite's terminals return at once with the section
+ *  hidden. The cell tabs it reads are in their store, which needs no host. */
+export function TiledTerminalReconcile() {
   useTiledTerminalReconcile();
   return null;
 }
@@ -791,7 +793,6 @@ function ActiveTeamHost({
       }}
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
-      <TiledTerminalReconcile />
       {teamKey && (
         <TileExpandChip
           teamKey={teamKey}

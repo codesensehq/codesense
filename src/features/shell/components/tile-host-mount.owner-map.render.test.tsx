@@ -2,7 +2,8 @@
 /**
  * A change of the keys another window holds runs only the orphan reconcile: the owner map's
  * update commits no tile body and remounts nothing, and writes neither store the strip and the
- * tile host draw from. Each doc body sits in its own `Profiler`, as in the pressure test.
+ * tile host draw from. The reconcile mounts beside the host, as the terminal section mounts it.
+ * Each doc body sits in its own `Profiler`, as in the pressure test.
  */
 import { act, render } from "@/test-utils";
 import { Profiler } from "react";
@@ -57,7 +58,7 @@ vi.mock("@/features/viewer/lib/tile-terminals", async (original) => {
   };
 });
 
-import { TileHostMount } from "./tile-host-mount";
+import { TiledTerminalReconcile, TileHostMount } from "./tile-host-mount";
 
 const KEYS = ["doc:acme:alpha/d0.html", "doc:acme:alpha/d1.html"];
 const FILES = ["/orgs/acme/alpha/content/d0.html", "/orgs/acme/alpha/content/d1.html"];
@@ -87,7 +88,12 @@ async function settle() {
 
 describe("an owner-map change with a satellite's terminal key", () => {
   it("reruns the reconcile, commits no tile body, keeps every node and writes no store", async () => {
-    const { container } = render(<TileHostMount teamKey="acme:alpha" />);
+    const { container } = render(
+      <>
+        <TiledTerminalReconcile />
+        <TileHostMount teamKey="acme:alpha" />
+      </>,
+    );
     await settle();
     const nodes = [...container.querySelectorAll<HTMLElement>("[data-doc]")];
     expect(nodes.map((n) => n.dataset.doc)).toEqual(FILES);

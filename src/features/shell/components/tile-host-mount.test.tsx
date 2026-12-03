@@ -344,11 +344,11 @@ describe("the tile host mount", () => {
     expect(view.container.querySelector('[data-tile-body="ws-1"] [data-tile-kind]')).toBeNull();
   });
 
-  it("with the flag on, turns tiles on in the layout and returns orphaned tiled terminals", async () => {
+  it("with the flag on, turns tiles on in the layout and leaves the orphan reconcile to the section", async () => {
     flag.on = true;
     await mount();
     expect(store.state.applyLayout).toHaveBeenCalledWith({ kind: "tiles", on: true });
-    expect(terminals.reconciles).toBeGreaterThan(0);
+    expect(terminals.reconciles).toBe(0);
   });
 
   it("with the flag off, leaves the layout's tiles off", async () => {
