@@ -99,10 +99,12 @@ pub(crate) fn viewer_setting(json: &str, key: &str) -> Option<serde_json::Value>
         .map(serde_json::Value::take)
 }
 
-/// The tiles release flag's local setting, `viewer.settings.tiles`: on only when it is the
-/// boolean `true`. Missing, malformed or any other value is off, so no migration is needed.
+/// The tiles release flag's local setting, `viewer.settings.tiles`: a saved boolean is kept,
+/// and anything else (missing, malformed or not a boolean) is the default, on.
 pub(crate) fn parse_tiles_setting(json: &str) -> bool {
-    viewer_setting(json, "tiles") == Some(serde_json::Value::Bool(true))
+    viewer_setting(json, "tiles")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(true)
 }
 
 /// Resolve the contexts dir path without creating it (or its parent). Single
@@ -508,26 +510,29 @@ mod tests {
     // ----- The tiles release flag's local setting -----------------------------
 
     #[test]
-    fn the_tiles_setting_is_on_only_when_it_is_true() {
+    fn a_saved_tiles_setting_is_kept() {
         let at =
             |value: &str| format!(r#"{{ "viewer": {{ "settings": {{ "tiles": {value} }} }} }}"#);
         assert!(parse_tiles_setting(&at("true")));
-        for off in ["false", "\"true\"", "1", "null", "{}", "[]"] {
-            assert!(!parse_tiles_setting(&at(off)), "{off}");
-        }
+        assert!(!parse_tiles_setting(&at("false")));
     }
 
     #[test]
-    fn a_missing_tiles_setting_is_off() {
+    fn a_missing_or_non_boolean_tiles_setting_is_on() {
+        let at =
+            |value: &str| format!(r#"{{ "viewer": {{ "settings": {{ "tiles": {value} }} }} }}"#);
+        for value in ["\"false\"", "0", "null", "{}", "[]"] {
+            assert!(parse_tiles_setting(&at(value)), "{value}");
+        }
         for json in [
             "{}",
             r#"{ "viewer": {} }"#,
             r#"{ "viewer": { "settings": {} } }"#,
-            r#"{ "settings": { "tiles": true } }"#,
+            r#"{ "settings": { "tiles": false } }"#,
             "not json {{",
             "",
         ] {
-            assert!(!parse_tiles_setting(json), "{json}");
+            assert!(parse_tiles_setting(json), "{json}");
         }
     }
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The tiles flag's local setting, `viewer.settings.tiles`: the settings writer persists it in
- * app-state, a missing or non-boolean value reads as off, and a change acts at the next launch,
+ * app-state, a saved value is kept, a missing or non-boolean value is unset (the default, on, as
+ * the app reads it at launch), and a change acts at the next launch,
  * since `tilesEnabled()` keeps the value the app read at startup.
  */
 import "@/test/prefs-state-fixture";
@@ -68,11 +69,11 @@ describe("the tiles setting", () => {
   });
 
   it.each([
-    ["a string", { tiles: "yes" }],
-    ["a number", { tiles: 1 }],
+    ["a string", { tiles: "false" }],
+    ["a number", { tiles: 0 }],
     ["null", { tiles: null }],
-  ])("reads as off when %s", async (_name, settings) => {
-    expect((await loadSettings(settings)).tiles).toBe(false);
+  ])("reads as unset, not off, when %s", async (_name, settings) => {
+    expect((await loadSettings(settings)).tiles).toBeUndefined();
   });
 
   it("acts at the next launch: the session keeps the flag it read at startup", async () => {

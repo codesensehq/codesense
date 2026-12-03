@@ -4,8 +4,9 @@
 //!
 //! There is one flag, `tiles`. It is on when both of its inputs say so:
 //!
-//! - the local setting `viewer.settings.tiles` in `app-state.json`, on only when it is the
-//!   boolean `true` (missing or any other value is off);
+//! - the local setting `viewer.settings.tiles` in `app-state.json`: a saved `true` or `false`
+//!   is kept, and anything else (no app state, a missing key or a non-boolean) is on, the
+//!   default for a fresh install;
 //! - no remote kill. The beta and beta-staging builds read the static update manifest
 //!   (`license::static_channel`), and each read that parses caches its override in
 //!   [`CACHE_FILE`] in the app data folder. Only the literal JSON `false` at `flags.tiles`
@@ -80,8 +81,11 @@ fn decide(local: bool, app_dir: &Path, internal: bool) -> bool {
 /// The tiles flag for a launch from the app data folder: the local setting AND NOT a cached
 /// kill (the local setting alone in an internal build).
 pub fn tiles_at_boot(app_dir: &Path) -> bool {
-    let local = std::fs::read_to_string(crate::commands::system::app_state_file_in(app_dir))
-        .is_ok_and(|json| crate::commands::system::parse_tiles_setting(&json));
+    // No app state yet (a fresh install) has no saved value, so it is the default, on.
+    let local = match std::fs::read_to_string(crate::commands::system::app_state_file_in(app_dir)) {
+        Ok(json) => crate::commands::system::parse_tiles_setting(&json),
+        Err(_) => true,
+    };
     decide(local, app_dir, cfg!(cs_channel = "internal"))
 }
 
@@ -219,11 +223,20 @@ pub(crate) mod tests {
     #[test]
     fn the_boot_value_reads_the_local_setting_from_app_state() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!tiles_at_boot(dir.path()), "no app state: off");
+        assert!(
+            tiles_at_boot(dir.path()),
+            "no app state (a fresh install): on"
+        );
+        std::fs::write(
+            crate::commands::system::app_state_file_in(dir.path()),
+            r#"{ "viewer": { "settings": {} } }"#,
+        )
+        .unwrap();
+        assert!(tiles_at_boot(dir.path()), "no saved value: on");
         local_tiles(dir.path(), false);
-        assert!(!tiles_at_boot(dir.path()));
+        assert!(!tiles_at_boot(dir.path()), "a saved false is kept");
         local_tiles(dir.path(), true);
-        assert!(tiles_at_boot(dir.path()));
+        assert!(tiles_at_boot(dir.path()), "a saved true is kept");
     }
 
     /// The flag is read before the update tick starts, so a manifest read in this session

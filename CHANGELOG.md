@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Tiles are on by default.** A fresh install opens with tiles on, so you can split a workspace into tiles and tear them off into other windows without editing a file. Settings → General has a new "Tiles (workspaces with tiles)" row to turn them off or on again; a change takes effect the next time you open CodeSense. A value you saved before is kept.
 - **Images you send from chat no longer carry the camera's location.** When you drop or paste a JPEG, PNG or WebP, CodeSense removes its EXIF and XMP data (GPS position, device and time) before the image is stored or sent, without re-encoding the picture. A JPEG that needs turning keeps just its orientation.
 
 ## [0.1.1] - 2026-11-23
