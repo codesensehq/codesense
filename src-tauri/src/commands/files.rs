@@ -675,31 +675,102 @@ pub(crate) fn validate_main_window_read_path_owned<R: tauri::Runtime>(
     Ok(p)
 }
 
-/// Refuses a path that a symlink carries out of the root that admitted it: the
-/// root gates above are lexical, so where the path resolves (its nearest existing
-/// ancestor, for a path that does not exist yet) must lie inside that root's real
-/// spelling too. A link that stays inside its root is followed.
+/// Refuses a path that resolves outside the active profile's root that admitted it
+/// ([`resolves_inside_a_read_root`]): the root gates above are lexical and admit every
+/// profile's tree, so where the path resolves (its nearest existing ancestor, for a
+/// path that does not exist yet) must lie inside that root's real spelling. A link that
+/// stays inside its root is followed.
 fn require_resolved_inside_root<R: tauri::Runtime>(
     path: &Path,
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
-    use crate::context_repo::inheritance::real_path;
-    if let Ok(real) = real_path(path) {
-        let holds = |root: &PathBuf| real_path(root).is_ok_and(|root| real.starts_with(root));
-        // Cheap-first, as the reader gate: a context path never reads the worktree index.
-        if matched_context_root(path, app).is_some_and(|root| holds(&root))
-            || codesense_home_dir()
-                .map(|home| crate::install::worktree_index::worktree_roots(&home))
-                .unwrap_or_default()
-                .iter()
-                .filter(|root| path_within_any_root(path, std::slice::from_ref(*root)))
-                .any(holds)
-        {
-            return Ok(());
-        }
+    if resolves_inside_a_read_root(path, app) {
+        return Ok(());
     }
     warn!(target: "files", "read refused: path resolves outside its root: {}", path.display());
     Err("Access denied: path resolves outside the context repo and any registered worktree".into())
+}
+
+/// Whether `path` resolves inside a root of the active profile that holds it: the contexts
+/// dir; in the profile's own tree, the org root holding it (its clone, a context worktree
+/// or the placed docs, reached without a link) or that org's scratch space, or the
+/// profile's scratch for a scratch path; else the profile's attachment, context worktree
+/// and story worktree roots. Another profile's tree holds none of them. Cheap-first, as
+/// the reader gate: a path in the profile's tree never reads the worktree index.
+fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<R>) -> bool {
+    use crate::context_repo::{inheritance, path_to_user_home, scratch_space};
+    use crate::install::worktree_index::{iter_records, WorktreeRecord};
+    let Ok(real) = inheritance::real_path(path) else {
+        return false;
+    };
+    let holds = |root: &Path| inheritance::real_path(root).is_ok_and(|root| real.starts_with(root));
+    let normalized = normalize_path_components(path);
+    if contexts_dir(app).is_ok_and(|contexts| normalized.starts_with(&contexts) && holds(&contexts)) {
+        return true;
+    }
+    let (Some(home), Some(profile)) = (
+        codesense_home_dir(),
+        crate::commands::local_profile::peek_active(app),
+    ) else {
+        return false;
+    };
+    let principal = &profile.principal;
+    let own = path_to_user_home(&home, principal);
+    let own_real = inheritance::real_path(&own).ok();
+    // `path` spelled below the profile's tree, from either spelling of it.
+    let inside = std::iter::once(own.as_path())
+        .chain(own_real.as_deref())
+        .find_map(|spelled| normalized.strip_prefix(spelled).ok())
+        .map(|rest| own.join(rest));
+    if let Some(inside) = inside {
+        let scratch = scratch_space::scratch_root(&home, principal);
+        if inside.starts_with(&scratch) {
+            if holds(&scratch) {
+                return true;
+            }
+        } else if let Some(org) = inside
+            .ancestors()
+            .take_while(|dir| dir.starts_with(&own))
+            .find(|dir| dir.join("org.yml").is_file())
+            .filter(|org| reached_without_a_link(org, &own, own_real.as_deref()))
+        {
+            if holds(org)
+                || inheritance::org_slug_of(org).is_some_and(|slug| {
+                    scratch_space::scratch_org_root(&home, principal, &slug)
+                        .is_ok_and(|space| holds(&space))
+                })
+            {
+                return true;
+            }
+        }
+    }
+    match crate::context_repo::context_attachments::location_for_path(&home, &normalized) {
+        Ok(Some(location)) if location.principal == *principal => {
+            if holds(&location.attachment.root) {
+                return true;
+            }
+        }
+        Ok(_) => {}
+        Err(error) => log::warn!("{error}"),
+    }
+    iter_records(&home, principal)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|record| match record {
+            WorktreeRecord::Story(record) => record.code_repo_path,
+            WorktreeRecord::Context(record) => record.root,
+        })
+        .any(|root| path_within_any_root(path, std::slice::from_ref(&root)) && holds(&root))
+}
+
+/// Whether `dir`, below the profile's tree `own`, is where it is spelled rather than
+/// where a link in the profile's tree points: a link to another org root must not make
+/// that root the bound.
+fn reached_without_a_link(dir: &Path, own: &Path, own_real: Option<&Path>) -> bool {
+    let (Some(own_real), Ok(rest)) = (own_real, dir.strip_prefix(own)) else {
+        return false;
+    };
+    crate::context_repo::inheritance::real_path(dir).is_ok_and(|real| real == own_real.join(rest))
 }
 
 fn editor_read_fs_for<R: tauri::Runtime>(

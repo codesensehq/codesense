@@ -894,7 +894,7 @@ impl TeamView {
             .find(|p| p.join("teams.yml").is_file() || p.join("org.yml").is_file())
         {
             let slug = org_slug_of(source).ok_or_else(missing)?;
-            return Ok((self.org == slug).then(|| source.to_path_buf()));
+            return Ok((self.org == slug && same_profile(source, root)).then(|| source.to_path_buf()));
         }
         Ok(None)
     }
@@ -928,7 +928,7 @@ impl TeamView {
             match start.and_then(|d| memo.source_dir(d)) {
                 Some(source) => {
                     let slug = memo.slug(&source).ok_or_else(missing)?;
-                    if self.org == slug {
+                    if self.org == slug && same_profile(&source, &root) {
                         Some(source)
                     } else if is_placed_docs(memo, &source, &slug) {
                         None
@@ -1019,6 +1019,15 @@ impl TeamView {
 /// root of the profile the path sits in and under the bundle's slug. Neither
 /// alone is enough, and a profile-shaped folder inside any org's repo is not a
 /// profile, so a copy nested in another org never passes.
+/// False when `source` and the reader's `root` lie in two different profiles' trees:
+/// another profile's clone of the reader's org is that profile's, not the reader's.
+fn same_profile(source: &Path, root: &Path) -> bool {
+    match (profile_namespace(source), profile_namespace(root)) {
+        (Some(source), Some(root)) => source == root,
+        _ => true,
+    }
+}
+
 fn is_placed_docs(memo: &mut ScopeMemo, source: &Path, slug: &str) -> bool {
     use super::codesense_docs::{bundle_info, docs_root};
     slug == bundle_info().slug

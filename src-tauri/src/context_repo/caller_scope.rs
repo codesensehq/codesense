@@ -482,11 +482,12 @@ pub(crate) fn for_page<R: tauri::Runtime>(
         .unwrap_or(CallerScope::Human))
 }
 
-/// The main window's read authority for `path`: the scope of the team that owns it, when
-/// that team's org is one the active profile has, so with one team active the person still
-/// reads every team's content (their writes already check as the person). Any other path,
-/// including another profile's org, keeps the active team's scope. Frames, satellites and
-/// MCP keep [`for_page`] with their own page and frame.
+/// The read authority of the person's own windows for `path`: the scope of the team that
+/// owns it, when that team's org is one the active profile has (its clone or one of its
+/// context worktrees), so with one team active the person still reads every team's content
+/// (their writes already check as the person). Any other path, including another profile's
+/// org, keeps the active team's scope. The main window and the pane windows share these
+/// read commands; frames and MCP keep [`for_page`] with their own page and frame.
 pub(crate) fn for_main_window_read<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     path: &Path,
@@ -506,12 +507,17 @@ fn profile_has_org<R: tauri::Runtime>(app: &tauri::AppHandle<R>, view: &TeamView
     ) else {
         return false;
     };
-    super::path_to_org_root(&home, &profile.principal, view.org()).is_ok_and(|root| {
-        inheritance::normalize(&root) == inheritance::normalize(view.root())
+    let is_root = |root: &Path| {
+        inheritance::normalize(root) == inheritance::normalize(view.root())
             || root
                 .canonicalize()
                 .is_ok_and(|real| view.root().canonicalize().is_ok_and(|own| own == real))
-    })
+    };
+    super::path_to_org_root(&home, &profile.principal, view.org()).is_ok_and(|root| is_root(&root))
+        || crate::install::worktree_index::context_records(&home, &profile.principal)
+            .unwrap_or_default()
+            .iter()
+            .any(|record| record.org == view.org() && is_root(&record.root))
 }
 
 /// Architecture: native host identity is independent of the selected content checkout.
