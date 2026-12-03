@@ -13,6 +13,7 @@ vi.mock("@/shared/stores/viewer-store", async (importOriginal) => ({
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
+  duplicateNamedWorkspace,
   loadNamedWorkspaces,
   namedWorkspaceById,
   openNamedWorkspace,
@@ -25,12 +26,13 @@ import {
   type SavedNamedWorkspace,
 } from "@/shared/stores/named-workspaces";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
   dropJoinedTabs,
   followJoinedTabs,
   joinedTabsOf,
+  resetSharedTabsForTests,
   restoreJoinedTabs,
 } from "./named-workspace-tabs";
 
@@ -47,6 +49,7 @@ let backend: NamedWorkspacesPersistence;
 let unfollow: () => void = () => {};
 beforeEach(() => {
   tree = null;
+  resetSharedTabsForTests();
   resetNamedWorkspacesForTests();
   useTileCellTabs.setState({ byTeam: {} });
   const records = new Map<string, SavedNamedWorkspace>();
@@ -128,6 +131,31 @@ describe("a named workspace's joined tabs", () => {
     };
     restoreJoinedTabs(TEAM, id, { keys: [DOC, DASH], active: DASH });
     expect(tabsOf(cells(), id).keys).toEqual([id, DOC]);
+  });
+
+  it("a copy keeps the tabs the original still shows when its own cell changes", () => {
+    const id = createNamedWorkspace({ name: "Source", createdBy: "person" });
+    join(id, DOC);
+    join(id, ROOM);
+    const copy = duplicateNamedWorkspace(id);
+    restoreJoinedTabs(TEAM, copy, namedWorkspaceById(copy)?.tabs);
+    expect(tabsOf(cells(), copy).keys).toEqual([copy]);
+
+    // A tab joined to the copy: its record still lists the shared ones after it.
+    join(copy, DASH);
+    expect(namedWorkspaceById(copy)?.tabs).toEqual({ keys: [DASH, DOC, ROOM], active: DASH });
+    // The original's record is its own cell's, nothing shared.
+    expect(namedWorkspaceById(id)?.tabs?.keys).toEqual([DOC, ROOM]);
+  });
+
+  it("a tab moved out of a workspace leaves its record", () => {
+    const id = createNamedWorkspace({ name: "Mover", createdBy: "person" });
+    join(id, DOC);
+    join(id, ROOM);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => openTab(closeTab(c, id, ROOM).cells, "ws:other", ROOM));
+    expect(namedWorkspaceById(id)?.tabs?.keys).toEqual([DOC]);
   });
 
   it("closing a saved workspace keeps its record when the cell changes after", async () => {
