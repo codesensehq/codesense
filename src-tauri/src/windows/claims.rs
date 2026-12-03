@@ -145,7 +145,9 @@ impl ClaimBook {
     }
 
     /// Books `claimer`'s claim of `key` in flight, once its move has passed every refusal; a
-    /// claim of its own pending on the key flies again. Returns the claim's generation.
+    /// claim of its own pending on the key flies again, and one already in flight is left as
+    /// it is (a second claim whose move started before the first booked). Returns the claim's
+    /// generation.
     fn book(&mut self, claimer: &str, key: &ItemKey, facts: &BodyFacts, seen: Seen) -> u64 {
         let flight = Phase::Flight {
             seen,
@@ -153,6 +155,9 @@ impl ClaimBook {
             withdrawn: false,
         };
         if let Some(i) = self.claim_at(claimer, key) {
+            if matches!(self.claims[i].phase, Phase::Flight { .. }) {
+                return self.claims[i].generation;
+            }
             self.claims[i].facts = facts.clone();
             self.claims[i].phase = flight;
             return self.claims[i].generation;
@@ -367,9 +372,9 @@ pub async fn claim_item(
 /// under the key's lock and refuses with the move's reasons (the freeze, `held`, `moving`); its
 /// end is awaited with the registry's lock free. `generation` is the claim's booking, or None
 /// for a new claim, which its move books once it passes the refusals, or which is booked to
-/// wait when the refusal is a wait; one refused outright is never booked. A booked claim lands in the book, which runs the claims due then (one may
-/// have waited on this flight), and flies again once if an event marked it and it ended
-/// pending.
+/// wait when the refusal is a wait; one refused outright is never booked. A booked claim lands
+/// in the book, which runs the claims due then (one may have waited on this flight), and flies
+/// again once if an event marked it and it ended pending.
 ///
 /// [`start_move`]: super::moves::start_move
 async fn fly(
@@ -1033,6 +1038,32 @@ mod pending {
         };
         ClaimBook::land(&mut book, MAIN_LABEL, &key, second, &visible, seen);
         assert!(matches!(book.claims[0].phase, Phase::Pending { .. }));
+    }
+
+    #[test]
+    fn a_second_booking_leaves_a_claim_in_flight_alone() {
+        let mut book = ClaimBook::default();
+        let key = tile(PAGE);
+        let body = facts();
+        let seen: Seen = ("sat-1".to_owned(), key.clone());
+        // Two claims by one claimer reached the move before either booked.
+        let first = ClaimBook::book(&mut book, MAIN_LABEL, &key, &body, seen.clone());
+        book.claims[0].phase = Phase::Flight {
+            seen: seen.clone(),
+            marked: true,
+            withdrawn: true,
+        };
+        let second = ClaimBook::book(&mut book, MAIN_LABEL, &key, &body, seen.clone());
+        assert_eq!(first, second);
+        assert_eq!(book.claims.len(), 1);
+        assert!(matches!(
+            book.claims[0].phase,
+            Phase::Flight {
+                marked: true,
+                withdrawn: true,
+                ..
+            }
+        ));
     }
 
     #[tokio::test]

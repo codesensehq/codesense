@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * A new named workspace heads its tiles with its name from the start (`?agents=team&tiles=on`),
+ * and its Party button joins the header once an agent's room is that workspace. Creating it
+ * keeps the page: no reload, so a caller awaiting it in the page gets its id back.
+ */
+
+// The agents world's team.
+const TEAM_KEY = "acme/widgets:default";
+
+/** The viewer has read its saved state and the terminal layout. */
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
+
+test.beforeEach(async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
+  // Saved workspaces kept in memory: the mock backend has no store for them.
+  await page.evaluate(async () => {
+    const records = await import("/src/shared/stores/named-workspaces.ts");
+    records.setNamedWorkspacesPersistence({
+      list: async () => [],
+      put: async () => {},
+      delete: async () => {},
+    });
+  });
+});
+
+test("a new named workspace shows its name, then Party once an agent is in its room @p0", async ({
+  page,
+}) => {
+  const id = await page.evaluate(async (team) => {
+    const app = await import("/src/features/viewer/lib/named-workspaces-app.ts");
+    return app.newNamedWorkspace(team, { name: "Release prep" });
+  }, TEAM_KEY);
+  expect(id).toMatch(/^ws:/);
+  const header = page.getByTestId("workspace-header");
+  await expect(header.getByTestId("workspace-header-title")).toHaveText("Release prep");
+  await expect(header.getByTestId("workspace-header-party")).toHaveCount(0);
+
+  // An agent's room becomes the workspace, as the host binds it when its tab sits there.
+  await page.evaluate(async (room) => {
+    const { useInboxSessionsStore } =
+      await import("/src/features/inbox/hooks/use-inbox-sessions.ts");
+    const s = useInboxSessionsStore.getState();
+    const [first, ...rest] = s.sessions;
+    if (!first) throw new Error("the agents world has no sessions");
+    useInboxSessionsStore.setState({
+      sessions: [{ ...first, story: undefined, chatWorkspaceId: room }, ...rest],
+    });
+  }, id!);
+  await expect(header.getByTestId("workspace-header-party")).toBeVisible();
+});

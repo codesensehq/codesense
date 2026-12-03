@@ -34,7 +34,7 @@ fn exif_orientation(tiff: &[u8]) -> Option<u16> {
         _ => return None,
     };
     let u16_at = |at: usize| -> Option<u16> {
-        let b: [u8; 2] = tiff.get(at..at + 2)?.try_into().ok()?;
+        let b: [u8; 2] = Result::ok(tiff.get(at..at + 2)?.try_into())?;
         Some(if big {
             u16::from_be_bytes(b)
         } else {
@@ -42,7 +42,7 @@ fn exif_orientation(tiff: &[u8]) -> Option<u16> {
         })
     };
     let u32_at = |at: usize| -> Option<u32> {
-        let b: [u8; 4] = tiff.get(at..at + 4)?.try_into().ok()?;
+        let b: [u8; 4] = Result::ok(tiff.get(at..at + 4)?.try_into())?;
         Some(if big {
             u32::from_be_bytes(b)
         } else {
@@ -128,7 +128,7 @@ fn strip_png(data: &[u8]) -> Option<Vec<u8>> {
     let mut at = 8;
     let mut dropped = false;
     while at < data.len() {
-        let len = u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?) as usize;
+        let len = u32::from_be_bytes(Result::ok(data.get(at..at + 4)?.try_into())?) as usize;
         let kind = data.get(at + 4..at + 8)?;
         let end = at.checked_add(12)?.checked_add(len)?;
         let body = data.get(at + 8..at + 8 + len)?;
@@ -152,7 +152,7 @@ fn strip_webp(data: &[u8]) -> Option<Vec<u8>> {
     let mut dropped = false;
     while at < data.len() {
         let kind = data.get(at..at + 4)?;
-        let len = u32::from_le_bytes(data.get(at + 4..at + 8)?.try_into().ok()?) as usize;
+        let len = u32::from_le_bytes(Result::ok(data.get(at + 4..at + 8)?.try_into())?) as usize;
         let end = (at.checked_add(8)?.checked_add(len)?.checked_add(len & 1)?).min(data.len());
         data.get(at + 8..at + 8 + len)?;
         if kind == b"EXIF" || kind == b"XMP " {
