@@ -2128,6 +2128,20 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
             />
           </ChatOverlayExtrasContext.Provider>
         </div>
+        {/* The shown tab's diff review and code editor, opened from its tab's ⋯ or ⌘⇧C, as a
+            tile of the CLI area mounts them. */}
+        <SourceDiffOverlay
+          workspace={ws}
+          teamKey={teamKey}
+          activeTabSessionId={activeSession}
+          isFocused={isFocused}
+        />
+        <WorktreeEditorSurface
+          workspace={ws}
+          teamKey={teamKey}
+          activeTabSessionId={activeSession}
+          isFocused={isFocused}
+        />
       </div>
     </div>
   );
