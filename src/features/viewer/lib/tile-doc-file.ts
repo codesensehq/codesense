@@ -14,6 +14,12 @@ import {
 /** Whether `path` is a Markdown file: the files a tile draws as Markdown and can edit. */
 export const isMarkdownFile = (path: string): boolean => /\.(md|markdown)$/i.test(path);
 
+/** Whether `path` is an image a tile draws: PNG, JPEG, GIF, WebP or SVG. */
+export const isImageFile = (path: string): boolean => /\.(png|jpe?g|gif|webp|svg)$/i.test(path);
+
+/** Whether `path` is an Excalidraw drawing, which a tile draws on its editable canvas. */
+export const isExcalidrawFile = (path: string): boolean => /\.excalidraw$/i.test(path);
+
 /** A file tile's file, the content folder its links resolve from, and its team. */
 export interface TileDocFile {
   filePath: string;

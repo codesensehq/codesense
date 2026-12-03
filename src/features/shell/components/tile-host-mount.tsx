@@ -48,6 +48,8 @@ import {
   type DocBadge,
   type FrameShortcutHandler,
 } from "@/features/dashboard/components/html-viewer";
+import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
+import { ImageViewer } from "@/features/dashboard/components/image-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
@@ -71,7 +73,12 @@ import {
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
+import {
+  isExcalidrawFile,
+  isImageFile,
+  isMarkdownFile,
+  useTileDocFile,
+} from "@/features/viewer/lib/tile-doc-file";
 import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
@@ -261,6 +268,34 @@ function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   );
 }
 
+/** An image in its team's content, in the viewer an image tab opens: fitted to the tile, its
+ *  aspect kept, never scaled up. */
+export function ImageDocBody({ tileKey }: { tileKey: string }) {
+  const file = useTileDocFile(tileKey);
+  if (!file) return null;
+  return (
+    <ViewerPath filePath={file.filePath}>
+      <ImageViewer filePath={file.filePath} teamContentPath={file.teamContentPath} refreshKey={0} />
+    </ViewerPath>
+  );
+}
+
+/** An Excalidraw drawing in its team's content, on the canvas an `.excalidraw` tab opens: editable,
+ *  saving back to the file. */
+export function ExcalidrawDocBody({ tileKey }: { tileKey: string }) {
+  const file = useTileDocFile(tileKey);
+  if (!file) return null;
+  return (
+    <ViewerPath filePath={file.filePath}>
+      <ExcalidrawViewer
+        filePath={file.filePath}
+        teamContentPath={file.teamContentPath}
+        refreshKey={0}
+      />
+    </ViewerPath>
+  );
+}
+
 /** A content kind's body in the place on screen when it first mounted. */
 function onFirstPlace(Body: TileBodyKind["Body"]): BodyKind["Body"] {
   const Pinned = memo(Body);
@@ -294,6 +329,16 @@ const KINDS: readonly BodyKind[] = [
   {
     matches: (key) => isMarkdownFile(docRef(key)?.path ?? ""),
     Body: MarkdownDocBody,
+    skeleton: docSkeleton,
+  },
+  {
+    matches: (key) => isImageFile(docRef(key)?.path ?? ""),
+    Body: ImageDocBody,
+    skeleton: docSkeleton,
+  },
+  {
+    matches: (key) => isExcalidrawFile(docRef(key)?.path ?? ""),
+    Body: ExcalidrawDocBody,
     skeleton: docSkeleton,
   },
   {

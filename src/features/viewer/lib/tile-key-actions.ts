@@ -63,6 +63,7 @@ import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
+import { isExcalidrawFile, isImageFile } from "./tile-doc-file";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
@@ -442,18 +443,20 @@ function previewPlacement(
   };
 }
 
-/** A tile shows an HTML or Markdown file of its team's content; any other file opens as today. */
-const TILE_FILE = /\.(html?|md|markdown)$/i;
+/** A tile shows an HTML, Markdown, image or Excalidraw file of its team's content; any other file
+ *  opens as today. */
+const isTileFile = (path: string) =>
+  /\.(html?|md|markdown)$/i.test(path) || isImageFile(path) || isExcalidrawFile(path);
 
 /**
- * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML or
- * Markdown file in that team's content, showing the team's file. A private file that replaces
- * one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the private file
- * (`tile-private-override.ts`), unless another window holds the team file. A tile that is
- * editing keeps the file it edits and is only focused. `preview` opens it as a preview tab
- * (`openKeyInTiles`). False with the flag off and for any other file, a private one included, so
- * today's open runs. The override is noted only once the file is in the tiles: when every tile is
- * full nothing is.
+ * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML,
+ * Markdown, image or Excalidraw file in that team's content, showing the team's file. A private file that
+ * replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
+ * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
+ * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
+ * tab (`openKeyInTiles`). False with the flag off and for any other file, a private one included,
+ * so today's open runs. The override is noted only once the file is in the tiles: when every tile
+ * is full nothing is.
  */
 export function openFileInTiles(
   teamKey: string,
@@ -490,11 +493,12 @@ function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: st
   return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
-/** The tile key of an HTML or Markdown file in `teamKey`'s content; null for any other file. */
+/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content; null for
+ *  any other file. */
 export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
-  if (!team || !orgRoot || !TILE_FILE.test(filePath)) return null;
+  if (!team || !orgRoot || !isTileFile(filePath)) return null;
   const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
   if (!filePath.startsWith(root)) return null;
   const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });

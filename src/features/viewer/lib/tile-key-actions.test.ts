@@ -93,6 +93,7 @@ import {
   closeTabIn,
   closeTabInTiles,
   commitTileLayout,
+  fileTileKeyOf,
   focusedTileOf,
   focusTileToward,
   holdsTileTab,
@@ -960,6 +961,24 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/docs/spec.md");
     expect(openFileInTiles(TEAM, `${content}/board.html`)).toBe(true);
     expect(focused()).toBe(BOARD);
+  });
+
+  it("opens an image or an Excalidraw drawing of its team's content as its tile key", () => {
+    for (const path of [
+      "art/logo.png",
+      "art/photo.JPG",
+      "art/photo.jpeg",
+      "art/loop.gif",
+      "art/shot.webp",
+      "art/icon.svg",
+      "flows/login.excalidraw",
+    ]) {
+      seed(TREE, PLAN);
+      expect(fileTileKeyOf(TEAM, `${content}/${path}`)).toBe(`doc:acme:default/${path}`);
+      expect(openFileInTiles(TEAM, `${content}/${path}`)).toBe(true);
+      expect(tabsOf(cells(), PLAN).active).toBe(`doc:acme:default/${path}`);
+    }
+    expect(fileTileKeyOf(TEAM, `${content}/art/logo.bmp`)).toBeNull();
   });
 
   it("leaves any other file to today's open", () => {
