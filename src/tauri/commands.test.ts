@@ -9,14 +9,19 @@
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
-const { mockInvoke } = vi.hoisted(() => ({
+const { mockInvoke, FakeChannel } = vi.hoisted(() => ({
   mockInvoke: vi.fn(),
+  // jsdom has no `__TAURI_INTERNALS__`, so the real `Channel` can't be built here.
+  FakeChannel: class<T> {
+    constructor(public onmessage: (message: T) => void) {}
+  },
 }));
 
 vi.mock("@/shared/lib/local-profile-session", () => ({ rendererPrincipal: async () => "42" }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: mockInvoke,
+  Channel: FakeChannel,
 }));
 
 import {
@@ -304,6 +309,20 @@ describe("Pipeline scanner", () => {
       validTeams: null,
     });
     expect(result).toBe(tree);
+  });
+
+  it("scanPipelineTree sends a partial channel only when it is given onPartial", async () => {
+    mockInvoke.mockResolvedValue(null);
+    const onPartial = vi.fn();
+    await scanPipelineTree("/ctx", "", "", "README.md", undefined, undefined, undefined, onPartial);
+    const args = mockInvoke.mock.calls.at(-1)?.[1] as { partial: InstanceType<typeof FakeChannel> };
+    expect(args.partial).toBeInstanceOf(FakeChannel);
+    const partial = { dirPath: "", progress: { filesSeen: 3 } };
+    args.partial.onmessage(partial);
+    expect(onPartial).toHaveBeenCalledWith(partial);
+
+    await scanPipelineTree("/ctx", "", "", "README.md");
+    expect(mockInvoke.mock.calls.at(-1)?.[1]).not.toHaveProperty("partial");
   });
 
   it("findNearestValidScope invokes find_nearest_valid_scope with camelCase params and returns string", async () => {

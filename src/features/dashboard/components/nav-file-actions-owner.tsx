@@ -287,12 +287,16 @@ export function NavFileActionsOwner({
       }));
     return { stories, agents };
   }, [scopeTree, selectedPath, openTabs, scopeAgents, teamKey]);
+  // A partial or stopped tree (one with `progress`) lists only part of the team, so the live hub
+  // keeps the last complete story list instead of churning on every partial.
+  const scopeTreeIncomplete = !!scopeTree?.progress;
   useEffect(() => {
+    if (scopeTreeIncomplete) return;
     const at = teamKey.lastIndexOf(":");
     void liveHub
       .writeUi("ui:file-nav", `team:${teamKey.slice(0, at)}/${teamKey.slice(at + 1)}`, { sources })
       .catch(console.error);
-  }, [teamKey, sources]);
+  }, [teamKey, sources, scopeTreeIncomplete]);
   // SW-CP-27: the team's merge-marked content paths (CP-24) + the optimistic
   // set/clear toggle — drives the in-tree merge badge and the Mark/Unmark item.
   // Keyed by the owning clone/team, not the displayed source: the projection below is team-wide.

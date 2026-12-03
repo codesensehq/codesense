@@ -22,6 +22,8 @@ import { useConfigStore, type RepoState } from "@/shared/stores/config-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { seedFileRefresh } from "@/shared/stores/__test-utils__/seed-file-refresh";
 import { buildTree, buildStoryRef } from "./test-fixtures/derived-tree";
+import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
+import type { DerivedPipelineTree } from "./types";
 
 function setHydrated(flag: boolean) {
   useConfigStore.setState({ initialized: flag });
@@ -116,6 +118,8 @@ describe("usePipelineTree", () => {
       expect.anything(),
       undefined,
       undefined,
+      // Every hook scan streams its partials.
+      expect.any(Function),
     );
     expect(result.current.tree).toEqual(tree);
   });
@@ -169,6 +173,8 @@ describe("usePipelineTree", () => {
       // repoPath (`/r1`) since there's no org/team to resolve.
       undefined,
       undefined,
+      // Every hook scan streams its partials.
+      expect.any(Function),
     );
     expect(result.current.tree).toBe(tree);
     expect(result.current.loading).toBe(false);
@@ -500,6 +506,8 @@ describe("usePipelineTree repoOverride (SLW-FX-14)", () => {
       // configuredSourceRepos / validTeams resolve undefined.
       undefined,
       undefined,
+      // Every hook scan streams its partials.
+      expect.any(Function),
     );
     expect(result.current.tree).toBe(tree);
   });
@@ -525,6 +533,115 @@ describe("usePipelineTree repoOverride (SLW-FX-14)", () => {
       ["Purpose", "Story"],
       undefined,
       undefined,
+      // Every hook scan streams its partials.
+      expect.any(Function),
     );
+  });
+});
+
+describe("usePipelineTree partial trees", () => {
+  const progress = (stopped = false) => ({
+    filesSeen: 3,
+    filesPending: 1,
+    dirsPending: 0,
+    stopped,
+  });
+  const unread = { fileName: "b.md", filePath: "/ctx/pipe/b.md", pending: true };
+  const partial = (): DerivedPipelineTree => ({
+    ...buildTree("", { stories: [buildStoryRef("a.md")] }),
+    docs: [unread],
+    progress: progress(),
+  });
+  const stoppedTree = (): DerivedPipelineTree => ({ ...partial(), progress: progress(true) });
+  // Streaming reads in flight: their partial senders and finishers, oldest first.
+  const reads: Array<{
+    emit: (tree: DerivedPipelineTree) => void;
+    finish: (tree: DerivedPipelineTree) => void;
+    fail: (error: Error) => void;
+  }> = [];
+  const streamingRead = (...args: unknown[]) =>
+    new Promise<DerivedPipelineTree>((finish, fail) => {
+      const emit = args[7] as (tree: DerivedPipelineTree) => void;
+      reads.push({ emit, finish, fail });
+      pendingReads.push(finish);
+    });
+  const settle = async (run?: () => void) => {
+    await act(async () => {
+      run?.();
+      await flushPromises();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flushPromises();
+    });
+  };
+
+  beforeEach(() => {
+    reads.splice(0);
+    seedRepo();
+    setHydrated(true);
+    scanMock.mockImplementation(streamingRead);
+  });
+
+  it("shows the latest partial while no complete tree is held, then the final tree", async () => {
+    const { result } = renderHook(() => usePipelineTree("/r1", ""));
+    await settle();
+    expect(scanMock.mock.calls[0][7]).toBeTypeOf("function");
+    const first = partial();
+    const second = partial();
+    await settle(() => reads[0].emit(first));
+    expect(result.current).toMatchObject({ tree: null, loading: true, partialTree: first });
+    expect(result.current.progress).toEqual(progress());
+    await settle(() => reads[0].emit(second));
+    expect(result.current.partialTree).toBe(second);
+    const final = buildTree("", { stories: [buildStoryRef("a.md"), buildStoryRef("b.md")] });
+    await settle(() => reads[0].finish(final));
+    expect(result.current).toMatchObject({ tree: final, loading: false, partialTree: null });
+    expect(result.current.progress).toBeUndefined();
+    expect(result.current.stopped).toBe(false);
+  });
+
+  it("ignores a rescan's partials behind a complete tree", async () => {
+    const { result } = renderHook(() => usePipelineTree("/r1", ""));
+    await settle();
+    const complete = buildTree("", { stories: [buildStoryRef("a.md")] });
+    await settle(() => reads[0].finish(complete));
+    await settle(() => useFileRefreshStore.getState().bumpFileRefresh("/r1", undefined, true));
+    await settle(() => reads[1].emit(partial()));
+    expect(result.current).toMatchObject({ tree: complete, loading: false, partialTree: null });
+  });
+
+  it("keeps the last partial on a rejection, with the error and no tree", async () => {
+    const { result } = renderHook(() => usePipelineTree("/r1", ""));
+    await settle();
+    const shown = partial();
+    await settle(() => reads[0].emit(shown));
+    await settle(() => reads[0].fail(new Error("walk failed")));
+    expect(result.current).toMatchObject({
+      tree: null,
+      loading: false,
+      error: "walk failed",
+      partialTree: shown,
+    });
+  });
+
+  it("commits a stopped tree without its unread rows, keeps the raw one as the partial, and shows a Retry's partials", async () => {
+    const { result } = renderHook(() => usePipelineTree("/r1", ""));
+    await settle();
+    const stopped = stoppedTree();
+    await settle(() => reads[0].finish(stopped));
+    expect(result.current.tree?.docs).toEqual([]);
+    expect(result.current.tree?.stories).toEqual(stopped.stories);
+    expect(result.current).toMatchObject({ loading: false, stopped: true, partialTree: stopped });
+    expect(result.current.progress).toEqual(progress(true));
+    await settle(() => result.current.refetch());
+    const retried = partial();
+    await settle(() => reads[1].emit(retried));
+    expect(result.current.partialTree).toBe(retried);
+    // The same stopped tree again still commits, replacing the Retry's partial.
+    const again = stoppedTree();
+    await settle(() => reads[1].finish(again));
+    expect(result.current.partialTree).toBe(again);
+    expect(result.current.loading).toBe(false);
   });
 });

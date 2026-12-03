@@ -44,7 +44,7 @@ function NativeSelection() {
   const slot = useNativeSlot();
   return (
     <output data-testid="native-selection">
-      {String(slot?.state.selected ?? slot?.state.conversation ?? slot?.intent?.conversation ?? "")}
+      {String(slot?.state.conversation ?? slot?.intent?.conversation ?? "")}
     </output>
   );
 }
@@ -151,7 +151,6 @@ function Host() {
             <div style={{ height: "100%", display: visible ? "block" : "none" }}>
               <SlotDashboardHost
                 slotId={fixtures.slotId ?? "right-pane"}
-                renderNative={fixtures.slotId === "dock" ? () => <NativeSelection /> : undefined}
                 headerless={fixtures.slotId === "dock" || fixtures.slotId === "file-nav"}
                 refreshKey={refreshKey}
                 contentRoot="/fixture"

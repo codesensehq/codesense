@@ -49,6 +49,7 @@ import { useContextMoveRowSlot } from "@/features/context-mobility/context-mobil
 import { useSprintRegistry } from "@/features/viewer/hooks/use-sprint-registry";
 import { LeftNavHeader } from "@/features/dashboard/components/left-nav-header";
 import { findScopedSubtree } from "@/shared/lib/pipeline-graph/pipeline-utils";
+import { withoutPendingRows } from "@/shared/lib/pipeline-graph/without-pending-rows";
 import { useStrandedDrillFallback } from "../hooks/use-stranded-drill-fallback";
 import { buildPipelineGraph } from "@/shared/lib/pipeline-graph/pipeline-graph";
 import type { DerivedPipelineTree, PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -108,8 +109,8 @@ import { getActivePaneType, isRowPopupFocused, type PaneType } from "@/shared/li
 import { readFile, type ContextFile } from "@/tauri/commands";
 import { writePipelineStatus } from "@/shared/lib/pipeline-status-writer";
 import { fileContentCache } from "@/shared/lib/file-content-cache";
+import { BOOTSTRAP_DEADLINE_MS } from "@/shared/hooks/use-loading-deadline";
 import {
-  CONTENT_SCAN_TIMEOUT_MS,
   fileListErrorMessage,
   isNotIndexedError,
   requestContentFileIndex,
@@ -268,13 +269,18 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     tree: fullPipelineTree,
     loading: fullTreeLoading,
     error: fullTreeError,
+    partialTree: fullPartialTree,
+    stopped: fullTreeStopped,
     refetch: refetchTree,
   } = usePipelineTree(navRepoPath, "", undefined, isActiveView, teamKey);
   // The shell's surfaces for the active team (the shared tray, the epic repos overlay) read this
   // one scan. Published before paint, so a switch draws the team's grouping in its first frame.
   useLayoutEffect(() => {
-    if (!fullTreeLoading && fullPipelineTree) publishTeamTree(teamKey, fullPipelineTree);
-  }, [teamKey, fullPipelineTree, fullTreeLoading]);
+    // A stopped tree lists only part of the team, so the tray keeps its last grouping.
+    if (!fullTreeLoading && fullPipelineTree && !fullTreeStopped) {
+      publishTeamTree(teamKey, fullPipelineTree);
+    }
+  }, [teamKey, fullPipelineTree, fullTreeLoading, fullTreeStopped]);
   // W.8 + R-18: reconcile workspace frontmatter fields (storyStatus, storyId,
   // sourceRepoSlug) against the latest pipeline tree.
   // R-18 Phase B (AC #27): also re-fire whenever the workspace count for
@@ -286,9 +292,9 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   const syncFrontmatter = useViewerStore((s) => s.syncWorkspaceFrontmatter);
   const workspaceCount = useWorkspaceCount(teamKey);
   useEffect(() => {
-    if (!fullPipelineTree) return;
+    if (!fullPipelineTree || fullTreeStopped) return;
     syncFrontmatter(teamKey, fullPipelineTree);
-  }, [fullPipelineTree, teamKey, syncFrontmatter, workspaceCount]);
+  }, [fullPipelineTree, fullTreeStopped, teamKey, syncFrontmatter, workspaceCount]);
 
   // N.1: derive the scoped pipeline tree for the status nav.
   // When drilled into a sub-epic, show only that subtree.
@@ -302,10 +308,26 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     teamKey,
   );
   const selectedFullTree = isPrivate ? privateTree.tree : fullPipelineTree;
+  const selectedStopped = isPrivate ? privateTree.stopped : fullTreeStopped;
+  // While a scan runs with no complete tree yet, the nav shows its latest partial, with the rows
+  // still being read left out. Every other consumer keeps `selectedFullTree`.
+  const selectedPartialTree = isPrivate ? privateTree.partialTree : fullPartialTree;
+  const selectedTreeError = isPrivate ? privateTree.error : fullTreeError;
+  const shownPartialTree = useMemo(
+    () =>
+      selectedPartialTree && !selectedTreeError ? withoutPendingRows(selectedPartialTree) : null,
+    [selectedPartialTree, selectedTreeError],
+  );
+  const navSourceTree = selectedFullTree ?? shownPartialTree;
   const scopedPipelineTree = useMemo(() => {
-    if (!selectedFullTree) return null;
-    return findScopedSubtree(selectedFullTree, pipelineScope);
-  }, [selectedFullTree, pipelineScope]);
+    if (!navSourceTree) return null;
+    const scoped = findScopedSubtree(navSourceTree, pipelineScope);
+    // A drilled-into folder of a partial or stopped tree keeps the root's `progress`, so the nav
+    // still knows the list is incomplete.
+    return scoped && navSourceTree.progress && scoped !== navSourceTree
+      ? { ...scoped, progress: navSourceTree.progress }
+      : scoped;
+  }, [navSourceTree, pipelineScope]);
 
   // SW-FX-1: full-graph readiness seam, built once from the full tree (NOT the
   // drilled subtree). The nav renders the scoped tree but resolves readiness
@@ -811,7 +833,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       cancelled = true;
       setQuickOpenLoading(false);
       setQuickOpenError("Loading team files timed out. Close and reopen to retry.");
-    }, CONTENT_SCAN_TIMEOUT_MS);
+    }, BOOTSTRAP_DEADLINE_MS);
     const attempt = () => {
       requestContentFileIndex(quickOpenRoot)
         .then((files) => {
@@ -947,7 +969,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // back out to the nearest folder that still exists.
   useStrandedDrillFallback({
     tree: selectedFullTree,
-    loading: isPrivate ? privateTree.loading : fullTreeLoading,
+    // A stopped tree may simply not have listed the drilled-into folder yet.
+    loading: (isPrivate ? privateTree.loading : fullTreeLoading) || !!selectedStopped,
     scopePath: pipelineScope,
     drillPath,
     onDrill: handleDrillPathChange,
@@ -1566,6 +1589,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                 // practice; coerce null to undefined to satisfy the
                 // optional prop type. (SLW-NC-1: `navTree` = context
                 // scoped tree + any installed groups.)
+                // While a scan's partial fills the nav there is no full
+                // tree yet, so the graph is absent.
                 graph={
                   (isPrivate && privateTree.tree
                     ? buildPipelineGraph(privateTree.tree)

@@ -30,6 +30,7 @@ import {
 } from "@/features/git-sync/store/use-context-git-store";
 import type { NavChange } from "@/features/git-sync/lib/nav-changes";
 import type { Org } from "@/shared/types/domain";
+import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { useTeamSurfaceStore } from "../lib/team-surface-store";
 import { TeamWorkspaceView } from "./team-workspace-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
@@ -987,7 +988,7 @@ it("shows a private scan error with Retry and a working Source picker", async ()
   await screen.findAllByText("team-handbook");
 });
 
-it("can leave Private through the Source picker after its initial scan times out", async () => {
+it("can leave Private through the Source picker after its initial scan stalls", async () => {
   render(
     <TooltipProvider>
       <TeamWorkspaceView teamKey={key} />
@@ -1017,8 +1018,13 @@ it("can leave Private through the Source picker after its initial scan times out
   await act(async () => {
     await vi.advanceTimersByTimeAsync(200);
   });
+  // A streaming scan is not given up at 10 s; it stalls 15 s after its last sign of progress.
   await act(async () => {
     await vi.advanceTimersByTimeAsync(11_000);
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(4_000);
   });
   expect(screen.getByRole("alert")).toHaveTextContent(/timed out/i);
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
@@ -1355,4 +1361,187 @@ it("keeps team merge marks in the shared files projection when the native Source
     view.unmount();
     internals.invoke = original;
   }
+});
+
+describe("the file list during a streaming scan", () => {
+  type Partial = { id: number };
+  type StreamInternals = Internals & { runCallback: (id: number, payload: unknown) => void };
+  const doc = (name: string, pending?: boolean) => ({
+    fileName: `${name}.md`,
+    filePath: `${root}/${name}.md`,
+    ...(pending ? { pending: true } : {}),
+  });
+  const tree = (extra: Record<string, unknown>) => ({
+    dirPath: "",
+    dirName: "content",
+    absoluteDirPath: root,
+    stories: [],
+    docs: [doc("parsed-plan"), doc("unread-plan", true)],
+    subEpics: [],
+    orderError: null,
+    mainDoc: null,
+    ...extra,
+  });
+  const progress = (stopped: boolean) => ({
+    filesSeen: 2,
+    filesPending: 1,
+    dirsPending: 0,
+    stopped,
+  });
+
+  /** Holds the team scan open; the test sends its partials and settles it. */
+  function streamTeamScan() {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: StreamInternals })
+      .__TAURI_INTERNALS__;
+    const original = internals.invoke.bind(internals);
+    const scans: Array<{
+      partial: Partial;
+      index: number;
+      resolve: (tree: unknown) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    internals.invoke = (command, args) => {
+      if (command !== "scan_pipeline_tree" || args?.teamContentPath !== root || !args.partial)
+        return original(command, args);
+      return new Promise((resolve, reject) => {
+        scans.push({ partial: args.partial as Partial, index: 0, resolve, reject });
+      });
+    };
+    // A scan a failed test leaves open would hold the shared scan queue for the next test.
+    endScans = () => {
+      for (const scan of scans) scan.reject(new Error("test ended"));
+      internals.invoke = original;
+    };
+    const latest = () => scans[scans.length - 1];
+    return {
+      scans,
+      send: (message: unknown) =>
+        act(async () => {
+          const scan = latest();
+          internals.runCallback(scan.partial.id, { index: scan.index++, message });
+          await Promise.resolve();
+        }),
+      settle: (outcome: { tree: unknown } | { error: string }) =>
+        act(async () => {
+          if ("tree" in outcome) latest().resolve(outcome.tree);
+          else latest().reject(new Error(outcome.error));
+          await Promise.resolve();
+        }),
+    };
+  }
+
+  function spyOnConsumers() {
+    const published: unknown[] = [];
+    const unsubscribe = useTeamSurfaceStore.subscribe((state) => {
+      if (state.trees[key]) published.push(state.trees[key]);
+    });
+    const { syncWorkspaceFrontmatter, syncDrillPath } = useViewerStore.getState();
+    const synced = vi.fn();
+    const onDrill = vi.fn();
+    useViewerStore.setState({ syncWorkspaceFrontmatter: synced, syncDrillPath: onDrill });
+    const writeUi = vi.spyOn(liveHub, "writeUi");
+    // The nav's story list; the slot host's own `selected` writes are not under test.
+    const fileNavWrites = () =>
+      writeUi.mock.calls.filter(
+        ([topic, , patch]) => topic === "ui:file-nav" && "sources" in (patch as object),
+      );
+    restoreSpies = () => {
+      unsubscribe();
+      writeUi.mockRestore();
+      useViewerStore.setState({ syncWorkspaceFrontmatter, syncDrillPath });
+    };
+    return { published, synced, onDrill, fileNavWrites };
+  }
+  let restoreSpies = () => {};
+  let endScans = () => {};
+
+  beforeEach(() => {
+    useTeamSurfaceStore.setState({ trees: {} });
+  });
+  afterEach(() => {
+    cleanup();
+    restoreSpies();
+    restoreSpies = () => {};
+    endScans();
+    endScans = () => {};
+  });
+
+  it("fills the nav from a partial without its pending rows, and a rejection shows today's error frame", async () => {
+    const scan = streamTeamScan();
+    const spies = spyOnConsumers();
+    render(
+      <TooltipProvider>
+        <TeamWorkspaceView teamKey={key} />
+      </TooltipProvider>,
+    );
+    await waitFor(() => expect(scan.scans).toHaveLength(1));
+    await scan.send(tree({ pending: true, progress: progress(false) }));
+    await screen.findByText("parsed-plan");
+    expect(screen.queryByText("unread-plan")).toBeNull();
+    // The nav's loading row gives way; the empty centre pane still says the scan is loading.
+    const navLoading = screen
+      .queryAllByText("Loading team context…")
+      .filter((el) => el.getAttribute("role") === "status");
+    expect(navLoading).toEqual([]);
+    expect(spies.published).toEqual([]);
+    expect(spies.synced).not.toHaveBeenCalled();
+    expect(spies.fileNavWrites()).toEqual([]);
+
+    await scan.settle({ error: "Failed to scan" });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to scan");
+    expect(screen.queryByText("parsed-plan")).toBeNull();
+    expect(spies.published).toEqual([]);
+    expect(spies.synced).not.toHaveBeenCalled();
+    expect(spies.fileNavWrites()).toEqual([]);
+
+    // The spies see the complete tree a Retry reads.
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(scan.scans).toHaveLength(2));
+    const complete = tree({ docs: [doc("parsed-plan"), doc("read-plan")] });
+    await scan.settle({ tree: complete });
+    await screen.findByText("read-plan");
+    expect(spies.published).toEqual([complete]);
+    expect(spies.synced).toHaveBeenCalledWith(key, complete);
+    await waitFor(() => expect(spies.fileNavWrites()).not.toEqual([]));
+  });
+
+  it("keeps a stopped tree from the tray, the frontmatter sync, the live hub and the drill fallback", async () => {
+    useViewerStore.setState({
+      pipelineScope: { [key]: "drafts" },
+      drillPaths: { [key]: `${root}/drafts` },
+    });
+    const scan = streamTeamScan();
+    const spies = spyOnConsumers();
+    render(
+      <TooltipProvider>
+        <TeamWorkspaceView teamKey={key} />
+      </TooltipProvider>,
+    );
+    await waitFor(() => expect(scan.scans).toHaveLength(1));
+    const drafts = {
+      dirPath: "drafts",
+      dirName: "drafts",
+      absoluteDirPath: `${root}/drafts`,
+      stories: [],
+      docs: [{ fileName: "draft.md", filePath: `${root}/drafts/draft.md` }],
+      subEpics: [],
+      orderError: null,
+      mainDoc: null,
+    };
+    await scan.send(tree({ subEpics: [drafts], progress: progress(false) }));
+    await screen.findByText("draft");
+    expect(spies.fileNavWrites()).toEqual([]);
+
+    // The scan hit its limit before it listed `drafts`.
+    await scan.settle({ tree: tree({ progress: progress(true) }) });
+    await waitFor(() => expect(screen.queryByText("draft")).toBeNull());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(spies.onDrill).not.toHaveBeenCalled();
+    expect(useViewerStore.getState().drillPaths[key]).toBe(`${root}/drafts`);
+    expect(spies.published).toEqual([]);
+    expect(spies.synced).not.toHaveBeenCalled();
+    expect(spies.fileNavWrites()).toEqual([]);
+  });
 });
