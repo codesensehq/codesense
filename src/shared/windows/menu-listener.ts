@@ -44,14 +44,15 @@ export function satelliteVerdict(
 ): "done" | "forward" {
   if (action.windowScope !== "focused" || !action.satellite) return "forward";
   if (action.available && !action.available()) return "done";
-  return action.satellite(ctx);
+  return action.satellite(ctx, action.run);
 }
 
-/** What a satellite shows, as its runners read it: `tab` or `empty`, which every runner names,
+/** What a satellite shows, as its runners read it: `tab`, `empty` or `shell`, which the runners name,
  *  else a kind no runner names yet (`pending` before its slice settles, `layout` for a layout),
  *  which runs no key on `main`'s workspace. */
 export function satelliteKind(slice: SliceView | null): string {
   if (!slice || slice.pending) return "pending";
+  if (slice.shell === true) return "shell";
   if (slice.layoutRef != null) return "layout";
   return slice.items[0]?.kind ?? "empty";
 }

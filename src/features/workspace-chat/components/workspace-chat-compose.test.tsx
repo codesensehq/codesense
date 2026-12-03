@@ -13,6 +13,19 @@ import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { HumanMedia } from "@/tauri/commands";
 import { TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
 import type { GifAdapter } from "../lib/gif-act";
+// The Inbox pane's prefs entry, where Recent and tone persist across a reload.
+const prefs = vi.hoisted(() => ({ data: {} as Record<string, unknown> }));
+vi.mock("@/features/dashboard/lib/dashboard-prefs", async (orig) => ({
+  ...(await orig<typeof import("@/features/dashboard/lib/dashboard-prefs")>()),
+  readDashboardPrefs: vi.fn(async () => ({ ...prefs.data })),
+  updateDashboardPrefs: vi.fn(async (_key, fn: (d: Record<string, unknown>) => object) => {
+    prefs.data = { ...prefs.data, ...fn({ ...prefs.data }) };
+    return { ...prefs.data };
+  }),
+}));
+
+import { useOrgStore } from "@/shared/stores/org-store";
+import { resetEmojiPrefs } from "../lib/emoji-prefs";
 import {
   ARCHIVED_ERROR,
   GIF_POPOVER_ROOM_PX,
@@ -116,6 +129,9 @@ async function openAndPick(w: ReturnType<typeof fakeAdapter>) {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  prefs.data = {};
+  resetEmojiPrefs();
+  useOrgStore.setState({ activeOrgSlug: TEAM.org, activeTeamName: TEAM.team });
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(EMOJI)),
@@ -293,16 +309,11 @@ describe("the : shortcode list", () => {
       fireEvent.click(emojiButton());
     };
     await chooseTone("Medium");
-    try {
-      await typeText(":thumbs");
-      expect(options()[0]!.querySelector(".sc-em")!.textContent).toBe("👍🏽");
-      fireEvent.keyDown(textarea(), { key: "Enter" });
-      await settle();
-      expect(textarea()).toHaveValue("👍🏽 ");
-    } finally {
-      // The tone is the session's, shared by every composer: back to the default for the rest.
-      await chooseTone("Default");
-    }
+    await typeText(":thumbs");
+    expect(options()[0]!.querySelector(".sc-em")!.textContent).toBe("👍🏽");
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(textarea()).toHaveValue("👍🏽 ");
   });
 
   it("Tab inserts too, and Recent then offers the emoji", async () => {
@@ -334,6 +345,49 @@ describe("the : shortcode list", () => {
     expect(shortcodes().hidden).toBe(false);
     rerender(<Harness gifAdapter={fakeAdapter().factory} visible={false} />);
     expect(shortcodes().hidden).toBe(true);
+  });
+});
+
+describe("Recent and skin tone across a reload", () => {
+  /** A reload: the composer goes and the session's memory with it; the prefs stay. */
+  function reload(unmount: () => void) {
+    unmount();
+    resetEmojiPrefs();
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+  }
+
+  it("keeps a pick in Recent, first", async () => {
+    const { unmount } = render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await settle();
+    await pickEmoji("rocket");
+    expect(prefs.data.reactionRecents).toEqual([["🚀", "rocket", 0]]);
+    reload(unmount);
+    await settle();
+    fireEvent.click(emojiButton());
+    await settle();
+    const recent = emojiPicker().querySelector(
+      '[role="rowgroup"][aria-label="Recent"] [role="gridcell"]',
+    );
+    expect(recent?.textContent).toBe("🚀");
+  });
+
+  it("keeps the skin tone, and a shortcode goes in toned", async () => {
+    const { unmount } = render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await settle();
+    fireEvent.click(emojiButton());
+    await settle();
+    fireEvent.click(emojiPicker().querySelector<HTMLElement>(".ep-tone")!);
+    fireEvent.click(
+      emojiPicker().querySelector<HTMLElement>('[role="radio"][aria-label="Medium"]')!,
+    );
+    await settle();
+    expect(prefs.data.skinTone).toBe(3);
+    reload(unmount);
+    await settle();
+    await typeText(":thumbs");
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(textarea()).toHaveValue("👍🏽 ");
   });
 });
 

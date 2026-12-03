@@ -3,10 +3,12 @@
  * A workspace tile's terminal tab ⋯ and right-click rows, with tiles on: the strip tab menu's
  * own verbs for this tile's workspace. Remind this agent… (an interactive agent that runs), then
  * Hide, Restart (a local tab whose process ended) and End…, then the agent's Role ▸ and Face ▸,
- * Edit agent (a saved agent) and Sessions ▸ (its role's sessions). A plain shell has only Hide,
- * Restart and End….
+ * Edit agent (a saved agent) and Sessions ▸ (its role's sessions), then the strip caption's tools:
+ * Open in editor and Open diff (the tile's code editor and diff, where its workspace has them),
+ * Copy path and Copy ▸ its branch and commit SHA. A plain shell has no agent rows.
  */
 import { Check } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   DropdownMenuItem,
@@ -17,10 +19,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { openAgentEditor } from "@/features/agents/agents-virtual-tab";
 import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
+import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
 import { useTabAgentLook } from "@/features/viewer/hooks/use-tab-agent-look";
 import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { agentKeyOfRevision } from "@/features/viewer/lib/agent-rows";
+import {
+  toggleSourceDiffShownAction,
+  toggleWorktreeEditorOpenAction,
+  useSessionHomeWorkspace,
+  useSourceDiffShown,
+  useWorktreeEditorOpen,
+} from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import {
@@ -28,6 +38,8 @@ import {
   sessionSub,
   useRoleChatSessions,
 } from "@/features/viewer/lib/role-chat-sessions";
+
+import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 
 import { DROPDOWN_MENU_KIT, FaceChoices, RoleChoices } from "./agent-identity-menus";
 import { useSessionEnd } from "./session-status-mark";
@@ -38,12 +50,76 @@ export interface WorkspaceTabMenuActions {
   onRestartTab: (tabId: string) => void;
 }
 
+/** Copies `text` to the clipboard and says whether it worked, as the strip caption does. */
+function copyText(text: string, what: string) {
+  const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+  if (!clipboard) {
+    toast.error(`Couldn't copy the ${what}`);
+    return;
+  }
+  void clipboard
+    .writeText(text)
+    .then(() => toast.success(`Copied ${what}`))
+    .catch(() => toast.error(`Couldn't copy the ${what}`));
+}
+
+/** The strip caption's tools for `tab`, in its workspace of `teamKey`. */
+function CaptionToolRows({ tab, teamKey }: { tab: TerminalTab; teamKey: string }) {
+  const ws = useSessionHomeWorkspace(tab.sessionId);
+  const diffOpen = useSourceDiffShown(tab.sessionId);
+  const editorOpen = useWorktreeEditorOpen(tab.sessionId);
+  const prompt = useSessionPrompt(tab.sessionId);
+  const cwd = prompt?.cwd?.trim() ? prompt.cwd : null;
+  const git = prompt?.git ?? null;
+  const branch = git && !git.detached ? git.branch : null;
+  const sha = git?.sha ?? null;
+  const caps = ws ? getKindCapabilities(ws.kind) : null;
+  const triple = ws ? { sessionId: tab.sessionId, workspaceId: ws.id, teamKey } : null;
+  return (
+    <>
+      {triple && caps?.sourceCapable && !editorOpen && (
+        <DropdownMenuItem onSelect={() => toggleWorktreeEditorOpenAction(triple)}>
+          Open in editor
+        </DropdownMenuItem>
+      )}
+      {triple && caps?.diffCapable && !diffOpen && (
+        <DropdownMenuItem onSelect={() => toggleSourceDiffShownAction(triple)}>
+          Open diff
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem disabled={!cwd} onSelect={() => cwd && copyText(cwd, "path")}>
+        Copy path
+      </DropdownMenuItem>
+      {(branch || sha) && (
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger>Copy</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent>
+            {branch && (
+              <DropdownMenuItem onSelect={() => copyText(branch, "branch name")}>
+                Branch name
+              </DropdownMenuItem>
+            )}
+            {sha && (
+              <DropdownMenuItem onSelect={() => copyText(sha, "commit SHA")}>
+                Commit SHA
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+      )}
+    </>
+  );
+}
+
 export function WorkspaceTabMenu({
   tab,
+  teamKey,
   actions,
   onRemind,
 }: {
   tab: TerminalTab;
+  /** The team whose workspace holds the tab. */
+  teamKey: string;
   actions: WorkspaceTabMenuActions;
   /** Opens Remind this agent… for the tab; the popover outlives the menu. */
   onRemind: (tabId: string) => void;
@@ -126,6 +202,8 @@ export function WorkspaceTabMenu({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       )}
+      <DropdownMenuSeparator />
+      <CaptionToolRows tab={tab} teamKey={teamKey} />
     </>
   );
 }

@@ -50,17 +50,26 @@ function homeRelative(path: string, home: string | null | undefined): string {
 }
 
 /** What follows the agent's name in its tab's tooltip: its model, its folder and what it is
- *  doing now, each left out while it is not known. */
-function useAgentTabDetail(sessionId: string, handle: string | null): string | null {
-  const facts = useSessionRecord(sessionId ? handle : null, sessionId || null);
-  // The tooltip shows only the folder, which a git move never changes.
-  const prompt = useSessionPrompt(sessionId || undefined, undefined, { followGitMoves: false });
+ *  doing now, each left out while it is not known. A workspace tile's terminal tab reads it too,
+ *  for a shell as well (folder alone), and with `branch` adds its git branch after the folder. */
+export function useAgentTabDetail(
+  sessionId: string,
+  handle: string | null,
+  branch = false,
+): string | null {
+  const facts = useSessionRecord(sessionId && handle ? handle : null, sessionId || null);
+  // Without the branch the tooltip shows only the folder, which a git move never changes.
+  const prompt = useSessionPrompt(sessionId || undefined, undefined, { followGitMoves: branch });
   const progress = useSessionProgress(sessionId);
   const cwd = prompt?.cwd?.trim() ? prompt.cwd : null;
   const model = facts?.model ? modelLabel(facts.model) : null;
   const path = cwd ? homeRelative(cwd, prompt?.home) : null;
+  const git = branch && prompt?.git && !prompt.git.detached ? prompt.git.branch : null;
   const now = activityLine(progress) || null;
-  return useMemo(() => [model, path, now].filter(Boolean).join(" · ") || null, [model, path, now]);
+  return useMemo(
+    () => [model, path, git, now].filter(Boolean).join(" · ") || null,
+    [model, path, git, now],
+  );
 }
 
 export function AgentTabIcon({ tileKey }: { tileKey: string }) {

@@ -108,3 +108,31 @@ describe("⌘W in a satellite", () => {
     expect(emitTo).not.toHaveBeenCalled();
   });
 });
+
+describe("⌘W in a workspace or group window", () => {
+  function shell(over: { overlay?: boolean; tile?: boolean }) {
+    const ctx = {
+      window: "satellite" as const,
+      kind: "shell",
+      closeItem: vi.fn(),
+      closeWindow: vi.fn(),
+      exitOverlay: vi.fn(() => over.overlay ?? false),
+      closeFocusedTile: vi.fn(() => over.tile ?? false),
+    };
+    return { ctx, outcome: closeForCmdW(ctx) };
+  }
+
+  it("closes an overlay first, then the tile's tab, then the window", () => {
+    const a = shell({ overlay: true, tile: true });
+    expect(a.ctx.closeFocusedTile).not.toHaveBeenCalled();
+    expect(a.ctx.closeWindow).not.toHaveBeenCalled();
+    const b = shell({ tile: true });
+    expect(b.ctx.closeFocusedTile).toHaveBeenCalled();
+    expect(b.ctx.closeWindow).not.toHaveBeenCalled();
+    const c = shell({});
+    expect(c.ctx.closeWindow).toHaveBeenCalledOnce();
+    expect([a, b, c].map((x) => x.outcome)).toEqual(["handled", "handled", "handled"]);
+    expect(c.ctx.closeItem).not.toHaveBeenCalled();
+    expect(emitTo).not.toHaveBeenCalled();
+  });
+});

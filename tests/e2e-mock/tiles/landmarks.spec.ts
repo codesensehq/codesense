@@ -110,22 +110,24 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     }
     return seen;
   };
-  // From outside every region, F6 starts at the first and wraps after the last; the pinned edge
-  // comes after the tiles and the strip after the pinned edge.
-  expect(await walk("F6", 7)).toEqual([
+  // From outside every region, F6 starts at the first and wraps after the last; the active
+  // workspace's header comes before the tiles, the pinned edge after them and the strip after it.
+  expect(await walk("F6", 8)).toEqual([
     "banner",
     "navigation",
+    "header",
     "main",
     "pinned",
     "strip",
     "cli",
     "banner",
   ]);
-  expect(await walk("Shift+F6", 6)).toEqual([
+  expect(await walk("Shift+F6", 7)).toEqual([
     "cli",
     "strip",
     "pinned",
     "main",
+    "header",
     "navigation",
     "banner",
   ]);
@@ -170,9 +172,8 @@ test("a story workspace's header is the F6 stop after the nav and before the til
 test("another writer's change to the layout never moves focus @p1", async ({ page }) => {
   await openTwoTiles(page);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await page.keyboard.press("F6");
-  await page.keyboard.press("F6");
-  await page.keyboard.press("F6");
+  // Banner, nav, the active workspace's header, then the tiles.
+  for (let i = 0; i < 4; i++) await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("main");
   const before = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200));
 

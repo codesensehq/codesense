@@ -65,12 +65,13 @@ test("the first click into a story's tile fills its header in and moves no tile 
     split("row", [leaf(STORY_WS), split("column", [leaf(TILES[1]), leaf(TILES[2])])]),
   );
   for (const key of TILES) await expect(page.locator(`[data-tile-body="${key}"]`)).toHaveCount(1);
-  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
+  // The active folder workspace heads the row with its name; no story's header yet.
+  await expect(page.getByTestId("workspace-header-id")).toHaveCount(0);
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const before = await tileRects(page);
 
   await page.locator(`[data-tile-body="${STORY_WS}"]`).click({ position: { x: 20, y: 20 } });
-  await expect(page.getByTestId("workspace-header")).toBeVisible();
+  await expect(page.getByTestId("workspace-header-id")).toHaveText("431");
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const after = await tileRects(page);
   for (const key of TILES)
