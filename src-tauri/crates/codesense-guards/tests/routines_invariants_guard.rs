@@ -872,7 +872,10 @@ fn the_fresh_mode_reads_start_a_new() {
         if is_test_file(&rel) {
             continue;
         }
-        let src = strip_comments(&fs::read_to_string(&file).unwrap()).to_lowercase();
+        // An ended agent's "Start a fresh session" is its own action, not the routine mode word.
+        let src = strip_comments(&fs::read_to_string(&file).unwrap())
+            .to_lowercase()
+            .replace("start a fresh session", "");
         for retired in ["start a fresh", ">fresh<", "\"fresh\" : \"wake\""] {
             if src.contains(retired) {
                 offenders.push(format!("{rel}: `{retired}`"));

@@ -252,7 +252,7 @@
     {
       "id": "arc-c-workspace-and-tab-lifecycle",
       "title": "Workspace and tab lifecycle",
-      "tools": ["open_remote_tab", "list_move_intents", "update_workspace_base", "list_sessions", "rename_terminal_tab", "close_terminal_tab", "close_workspace", "workspace_group_list", "workspace_group_create", "workspace_group_rename", "workspace_group_set_members", "workspace_group_add", "workspace_group_remove", "workspace_group_delete", "rename_workspace"],
+      "tools": ["open_remote_tab", "list_move_intents", "update_workspace_base", "list_sessions", "rename_terminal_tab", "close_terminal_tab", "close_workspace", "workspace_group_list", "workspace_group_create", "workspace_group_rename", "workspace_group_set_members", "workspace_group_add", "workspace_group_remove", "workspace_group_delete", "rename_workspace", "workspace_list", "workspace_save", "workspace_close"],
       "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "searchTerms": ["workspace", "tab", "lifecycle"],
       "calls": [{"tool": "workspace_group_list", "arguments": {}}]
