@@ -22,6 +22,8 @@ import { SHORTCUT_ACTIONS } from "./registry";
 const READS_FOCUSED_ELEMENT = new Set([
   "viewer.rename-terminal-tab",
   ...["left", "right", "up", "down", "earlier", "later"].map((way) => `viewer.move-tab-${way}`),
+  ...["left", "right", "up", "down"].map((way) => `viewer.swap-tile-${way}`),
+  "viewer.even-out-tiles",
 ]);
 
 /**

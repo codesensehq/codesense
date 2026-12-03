@@ -224,6 +224,18 @@ export const T1_ACTIONS: TileAction[] = [
         .call("menuMove", "ws-a", { kind: "tile" }, { tileId: "ws-d", side: "left" })
         .then(() => {}),
   },
+  // A tile's Swap with ▸ and ⌃⌥⌘+arrow, then Even out sizes and ⌥⌘=: each the kit op the
+  // menu row and its key commit.
+  {
+    name: "a tile's Swap with another",
+    adds: [],
+    run: (host) => host.call("swap", "ws-a", "ws-b").then(() => {}),
+  },
+  {
+    name: "even out sizes",
+    adds: [],
+    run: (host) => host.call("evenOut").then(() => {}),
+  },
   {
     // The right bar docks beside the tiles and narrows them; its body is drawn from the tiles'
     // own layer, so opening and closing it remounts no body, the pin's included.

@@ -3,14 +3,16 @@
  * The move rows of a tile tab's menu and of a tile's ⋯ menu. A tab's are Split Right, Split Down
  * and Move to ▸; a tile's are Move to ▸ for the whole tile, then the Pinned edge row while a pin
  * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
- * tile by name and a new tile on each side (`moveRowsOf`). A row the ⌥⇧⌘+arrow keys also do
+ * tile by name and a new tile on each side (`moveRowsOf`). A tile's Swap with ▸ lists the other
+ * tiles by name (`swapRowsOf`), with the window-manager note directly under it, then Even out
+ * sizes, which the workspace's menu also has (`EvenOutItem`). A row the ⌥⇧⌘+arrow keys also do
  * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
  * move through `tile-menu-moves.ts`. A file's tab menu ends its moves with Move to New Window
  * (a shell's and an agent's show it disabled: a terminal doesn't move to a window yet). A
  * shell's or an agent's tab menu also has Rename…, which edits
  * its name in place (`tile-tab-rename.ts`).
  */
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 
 import {
   DropdownMenuItem,
@@ -22,7 +24,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
-import { toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
+import { evenOutTiles, swapTiles, toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import {
   moveRowsOf,
@@ -31,6 +33,7 @@ import {
   pinKeyOf,
   pinTileToEdge,
   splitTileTab,
+  swapRowsOf,
   type MoveWhat,
 } from "@/features/viewer/lib/tile-menu-moves";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -41,7 +44,12 @@ import {
 } from "@/shared/windows/move-commands";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { NOT_REHYDRATABLE_TEXT } from "@/shared/windows/rehydratable";
-import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import {
+  ariaKeyshortcuts,
+  ctrlCmdChordsFire,
+  formatKeystrokeDisplay,
+  formatModifiersDisplay,
+} from "@/shared/lib/shortcuts/keystroke";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import type { TileDirection } from "@/shared/tiling/tile-keys";
@@ -60,6 +68,101 @@ function useMoveKeys(): Record<TileDirection, string> {
     up: useEffectiveShortcut("viewer.move-tab-up"),
     down: useEffectiveShortcut("viewer.move-tab-down"),
   };
+}
+
+/** The ⌃⌥⌘+arrow keys as bound now, by direction. */
+function useSwapKeys(): Record<TileDirection, string> {
+  return {
+    left: useEffectiveShortcut("viewer.swap-tile-left"),
+    right: useEffectiveShortcut("viewer.swap-tile-right"),
+    up: useEffectiveShortcut("viewer.swap-tile-up"),
+    down: useEffectiveShortcut("viewer.swap-tile-down"),
+  };
+}
+
+/** A menu row's key, drawn after its label and announced with `aria-keyshortcuts`. */
+function KeyedItem({
+  keystroke,
+  onSelect,
+  children,
+}: {
+  keystroke: string;
+  onSelect: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <DropdownMenuItem
+      aria-keyshortcuts={keystroke ? ariaKeyshortcuts(keystroke) : undefined}
+      onSelect={onSelect}
+    >
+      {children}
+      {keystroke && (
+        <DropdownMenuShortcut aria-hidden>{formatKeystrokeDisplay(keystroke)}</DropdownMenuShortcut>
+      )}
+    </DropdownMenuItem>
+  );
+}
+
+/** Why a ⌃⌥⌘ key may not reach the app, shown directly under Swap with ▸ where the keys fire
+ *  (macOS). */
+export function swapKeysNote(): string | null {
+  if (!ctrlCmdChordsFire()) return null;
+  const chord = formatModifiersDisplay({ ctrl: true, cmdOrCtrl: true, alt: true, shift: false });
+  return `${chord} chords may be taken by window-manager apps (e.g. Rectangle); rebindable in Settings › Shortcuts`;
+}
+
+/** The rows of Swap with ▸ for `cell`: each other tile, with its ⌃⌥⌘+arrow when it is a
+ *  neighbour. */
+export function SwapWithRows({ teamKey, cell }: MoveMenuProps) {
+  const keys = useSwapKeys();
+  return (
+    <>
+      {swapRowsOf(teamKey, cell).map((row) => (
+        <KeyedItem
+          key={row.tileId}
+          keystroke={row.key ? keys[row.key] : ""}
+          onSelect={() => swapTiles(teamKey, cell, row.tileId)}
+        >
+          {row.label}
+        </KeyedItem>
+      ))}
+    </>
+  );
+}
+
+/** Swap with ▸ for `cell` and the note under it. Disabled with no other tile. */
+function SwapWithSub({ teamKey, cell }: MoveMenuProps) {
+  const id = useId();
+  const alone = swapRowsOf(teamKey, cell).length === 0;
+  const note = swapKeysNote();
+  return (
+    <>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger disabled={alone} aria-describedby={note ? id : undefined}>
+          Swap with
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent data-tile-swap-menu="">
+          <SwapWithRows teamKey={teamKey} cell={cell} />
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      {note && (
+        <p id={id} className="max-w-64 px-2 pb-1 text-xs text-muted-foreground">
+          {note}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Even out sizes, with its key (⌥⌘=): every tile of `teamKey`'s workspace evens out, as the key
+ *  does. The tile ⋯ menu and the workspace's menu both show it. */
+export function EvenOutItem({ teamKey }: { teamKey: string }) {
+  const key = useEffectiveShortcut("viewer.even-out-tiles");
+  return (
+    <KeyedItem keystroke={key} onSelect={() => evenOutTiles(teamKey)}>
+      Even out sizes
+    </KeyedItem>
+  );
 }
 
 /** The rows of Move to ▸ for `what` in `cell`. */
@@ -210,13 +313,16 @@ function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
-/** A tile's ⋯ move rows: Move to ▸ for the whole tile, then the Pinned edge row, last, while a
- *  pin slot is registered and the tile has one tab. */
+/** A tile's ⋯ move rows: Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
+ *  sizes, then the Pinned edge row, last, while a pin slot is registered and the tile has one
+ *  tab. */
 export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
   const pins = pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
   return (
     <>
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
+      <SwapWithSub teamKey={teamKey} cell={cell} />
+      <EvenOutItem teamKey={teamKey} />
       {pins && (
         <>
           <DropdownMenuSeparator />

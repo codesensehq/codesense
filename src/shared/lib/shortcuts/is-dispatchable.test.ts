@@ -107,6 +107,11 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.split-tile-tab-right",
   "viewer.split-tile-tab-down",
   "viewer.move-tile-tab-to",
+  "viewer.swap-tile-left",
+  "viewer.swap-tile-right",
+  "viewer.swap-tile-up",
+  "viewer.swap-tile-down",
+  "viewer.even-out-tiles",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ];
 /** Workspace actions on the active viewer document, which Settings is not: the story keys

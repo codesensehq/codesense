@@ -40,7 +40,7 @@ import {
   undoLayoutChange,
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { evenSizes, leafWorkspaceIds, swapLeaves } from "@/shared/tiling/mosaic-tree";
 import { beforeClose } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
@@ -674,6 +674,47 @@ export function focusTileToward(direction: TileDirection): boolean {
   if (!scope?.focused) return false;
   const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
   if (neighbour) focusCell(scope, neighbour);
+  return true;
+}
+
+/** ⌃⌥⌘+arrow: the focused tile swaps places with the tile beside, both bodies kept, as one undo
+ *  step; at an edge nothing happens. A tree of workspaces alone takes it too. */
+export function swapFocusedTileToward(direction: TileDirection): boolean {
+  const scope = scopeOf(getActiveTeamKey(), { workspacesOnly: true });
+  if (!scope?.focused) return false;
+  const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
+  if (neighbour) swapIn(scope, scope.focused, neighbour);
+  return true;
+}
+
+/** Swap with ▸: tiles `a` and `b` of `teamKey` swap places, both bodies kept, as one undo step,
+ *  and `a` keeps the focus. False with the flag off, no tile on screen, or nothing swapped. */
+export function swapTiles(teamKey: string, a: string, b: string): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  return !!scope && swapIn(scope, a, b);
+}
+
+function swapIn(scope: TileScope, a: string, b: string): boolean {
+  const { tree } = scope.layout;
+  const next = tree && swapLeaves(tree, a, b);
+  if (!next || next === tree) return false;
+  const layout = { ...scope.layout, tree: next };
+  commit(scope, layout, { gesture: "sizes.swap" }, { op: "swap", a, b });
+  focusCell({ ...scope, layout }, a);
+  return true;
+}
+
+/** ⌥⌘= and Even out sizes: every split of `teamKey`'s tiles (the active team's by default)
+ *  evens out, as one undo step; already even, nothing changes. False with the flag off or no
+ *  tile on screen. */
+export function evenOutTiles(teamKey = getActiveTeamKey()): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
+  const tree = scope?.layout.tree;
+  if (!scope || !tree) return false;
+  const next = evenSizes(tree);
+  if (next !== tree) {
+    commit(scope, { ...scope.layout, tree: next }, { gesture: "sizes.evenOut" }, { op: "evenOut" });
+  }
   return true;
 }
 

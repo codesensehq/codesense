@@ -357,6 +357,37 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "viewer.swap-tile-left",
+          "label": "Swap Tile Left",
+          "mac": "⌃⌘⌥←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-right",
+          "label": "Swap Tile Right",
+          "mac": "⌃⌘⌥→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-up",
+          "label": "Swap Tile Up",
+          "mac": "⌃⌘⌥↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.swap-tile-down",
+          "label": "Swap Tile Down",
+          "mac": "⌃⌘⌥↓",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.even-out-tiles",
+          "label": "Even Out Tile Sizes",
+          "mac": "⌘⌥=",
+          "winLinux": "Ctrl+Alt+=",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.focus-landmark-next",
           "label": "Focus Next Region",
           "mac": "F6",

@@ -94,6 +94,7 @@ import {
   closeTabIn,
   closeTabInTiles,
   commitTileLayout,
+  evenOutTiles,
   fileTileKeyOf,
   focusedTileOf,
   focusTileToward,
@@ -113,6 +114,8 @@ import {
   setUntitledOpener,
   shiftFocusedTab,
   stepFocusedTab,
+  swapFocusedTileToward,
+  swapTiles,
   takeTileTabBack,
   tryOpenKeyInTiles,
 } from "./tile-key-actions";
@@ -427,6 +430,70 @@ describe("tabs move", () => {
     expect(moveFocusedTabToward("left")).toBe(true);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+});
+
+describe("tiles swap", () => {
+  it("with the tile beside, bodies and sizes kept, focus following, and records once", () => {
+    seed();
+    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(tree()).toEqual({ ...TREE, children: [leaf("w1"), leaf(PLAN), leaf(BOARD)] });
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(focused()).toBe(BOARD);
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      { gesture: "sizes.swap" },
+      { op: "swap", a: BOARD, b: PLAN },
+    ]);
+    expect(undo.record).toHaveBeenCalledOnce();
+  });
+
+  it("with a workspace too, and nowhere at an edge", () => {
+    seed();
+    expect(swapFocusedTileToward("left")).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([BOARD, "w1", PLAN]);
+    seed(TREE, PLAN);
+    expect(swapFocusedTileToward("right")).toBe(true);
+    expect(swapFocusedTileToward("up")).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("with a tile that is no neighbour, from the menu", () => {
+    seed();
+    expect(swapTiles(TEAM, "w1", PLAN)).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([PLAN, BOARD, "w1"]);
+    expect(swapTiles(TEAM, "w1", "gone")).toBe(false);
+    expect(undo.record).toHaveBeenCalledOnce();
+  });
+});
+
+describe("sizes even out", () => {
+  it("every split at once, as one recorded step", () => {
+    seed({
+      kind: "split",
+      axis: "row",
+      sizes: [70, 30],
+      children: [
+        leaf("w1"),
+        { kind: "split", axis: "column", sizes: [20, 80], children: [leaf(BOARD), leaf(PLAN)] },
+      ],
+    });
+    expect(evenOutTiles(TEAM)).toBe(true);
+    expect(tree()).toMatchObject({ sizes: [50, 50], children: [{}, { sizes: [50, 50] }] });
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      { gesture: "sizes.evenOut" },
+      { op: "evenOut" },
+    ]);
+    expect(undo.record).toHaveBeenCalledOnce();
+  });
+
+  it("changes nothing on even sizes", () => {
+    const even = { ...TREE, sizes: [100 / 3, 100 / 3, 100 / 3] };
+    seed(even);
+    expect(evenOutTiles(TEAM)).toBe(true);
+    expect(tree()).toEqual(even);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
   });
 });
 

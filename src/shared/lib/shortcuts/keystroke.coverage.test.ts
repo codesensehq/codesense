@@ -448,6 +448,21 @@ describe("isReservedKeystroke", () => {
       expect(reason!.message).toMatch(matcher);
     });
 
+    it.each([
+      ["Ctrl+CmdOrCtrl+Q", /locking the screen/],
+      ["Ctrl+CmdOrCtrl+F", /full screen/],
+      ["Ctrl+CmdOrCtrl+Space", /emoji/],
+      ["Ctrl+CmdOrCtrl+D", /looking up/],
+    ])("blocks macOS's own %s", (str, matcher) => {
+      expect(isReservedKeystroke(str)?.message).toMatch(matcher);
+    });
+
+    it("leaves other ⌃⌘ chords, and these with another modifier, free", () => {
+      expect(isReservedKeystroke("Ctrl+CmdOrCtrl+1")).toBeNull();
+      expect(isReservedKeystroke("Ctrl+CmdOrCtrl+Alt+Left")).toBeNull();
+      expect(isReservedKeystroke("Ctrl+CmdOrCtrl+Shift+F")).toBeNull();
+    });
+
     it("renders the ⌘ glyph in the error message", () => {
       expect(isReservedKeystroke("CmdOrCtrl+C")!.message).toMatch(/⌘C/);
     });
@@ -695,8 +710,8 @@ describe("the Ctrl modifier (⌃, held with ⌘)", () => {
 
   it("is not reserved as the plain ⌘ chord is", () => {
     setPlatform("MacIntel");
-    expect(isReservedKeystroke("CmdOrCtrl+Q")).not.toBeNull();
-    expect(isReservedKeystroke("Ctrl+CmdOrCtrl+Q")).toBeNull();
+    expect(isReservedKeystroke("CmdOrCtrl+W")).not.toBeNull();
+    expect(isReservedKeystroke("Ctrl+CmdOrCtrl+W")).toBeNull();
   });
 });
 

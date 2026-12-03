@@ -80,6 +80,7 @@ import {
   pinKeyOf,
   pinTileToEdge,
   splitTileTab,
+  swapRowsOf,
 } from "./tile-menu-moves";
 
 installTerminalLayoutHarness();
@@ -314,6 +315,21 @@ describe("the Move to ▸ rows", () => {
     expect(one.find((r) => r.label === "New tile, right")).toMatchObject({ disabled: true });
     const many = moveRowsOf(TEAM, BOARD, { kind: "tile" });
     expect(many.every((r) => r.key === null)).toBe(true);
+  });
+});
+
+describe("the Swap with ▸ rows", () => {
+  it("lists every other tile by name, workspaces too, with ⌃⌥⌘+arrow on a neighbour only", () => {
+    seed();
+    expect(swapRowsOf(TEAM, PLAN)).toEqual([
+      { label: `${tileNameOf(TEAM, "w1")}'s tile`, tileId: "w1", key: null },
+      { label: `${tileNameOf(TEAM, NOTES)}'s tile`, tileId: BOARD, key: "left" },
+    ]);
+  });
+
+  it("is empty for a tile alone", () => {
+    seed(leaf("w1"));
+    expect(swapRowsOf(TEAM, "w1")).toEqual([]);
   });
 });
 
