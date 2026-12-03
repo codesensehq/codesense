@@ -229,6 +229,40 @@ describe("the slot is the one size owner", () => {
     expect(transport.resizePty).toHaveBeenCalledTimes(2);
   });
 
+  it("a tile divider's drag refits the grid once, at its release, and keeps the scrollback", async () => {
+    const { el } = await mountMeasured();
+    const term = manager.terminal("s1")!;
+    const lines = Array.from({ length: 80 }, (_, i) => `line ${i}`).join("\r\n");
+    let written = false;
+    term.write(lines, () => {
+      written = true;
+    });
+    while (!written) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+    }
+    const kept = term.buffer.active.length;
+    const fit = vi.mocked(manager.fitAddon("s1")!.proposeDimensions);
+    fit.mockClear();
+    transport.resizePty.mockClear();
+    // The divider moves the panel's width frame by frame; the slot follows it.
+    for (let w = 792; w >= 640; w -= 8) {
+      resizeTo(el, w, 480);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4);
+      });
+    }
+    expect(transport.resizePty).not.toHaveBeenCalled();
+    await settle();
+    expect(fit).toHaveBeenCalled();
+    expect(transport.resizePty.mock.calls).toEqual([["s1", 80, 30]]);
+    await settle();
+    expect(term.cols).toBe(80);
+    expect(term.buffer.active.length).toBeGreaterThanOrEqual(kept);
+    expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("line 0");
+  });
+
   it("a zero-size or unmeasured slot never resizes", async () => {
     const { el } = await mountMeasured();
     transport.resizePty.mockClear();

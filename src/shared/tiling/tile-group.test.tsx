@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { reconcileSizes, TileGroup } from "./tile-group";
+import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
+import { reconcileSizes, TILE_DRAGGING_ATTR, TileGroup } from "./tile-group";
 
 // SW-EW-3 Task 2: the reusable tiling primitive. We test MY composition
 // (N panels, reconciled sizes) by mocking the react-resizable-panels wrapper
@@ -9,19 +10,34 @@ import { reconcileSizes, TileGroup } from "./tile-group";
 // available under happy-dom and aren't ours to test.
 const resizeProbe = vi.hoisted(() => ({
   changed: null as ((layout: Record<string, number>) => void) | null,
+  live: null as ((layout: Record<string, number>) => void) | null,
+  targetMin: null as { fine: number; coarse: number } | null,
+  // The group a test hands the component, for the double-click's even-out.
+  group: null as {
+    getLayout: () => Record<string, number>;
+    setLayout: (layout: Record<string, number>) => Record<string, number>;
+  } | null,
 }));
 vi.mock("@/components/ui/resizable", () => ({
   ResizablePanelGroup: ({
     children,
     orientation,
     onLayoutChanged,
+    onLayoutChange,
+    resizeTargetMinimumSize,
     defaultLayout,
     onPointerDownCapture,
+    onKeyDownCapture,
+    groupRef,
   }: any) => {
+    if (groupRef && resizeProbe.group) groupRef.current = resizeProbe.group;
     resizeProbe.changed = onLayoutChanged;
+    resizeProbe.live = onLayoutChange ?? null;
+    resizeProbe.targetMin = resizeTargetMinimumSize ?? null;
     return (
       <div
         onPointerDownCapture={onPointerDownCapture}
+        onKeyDownCapture={onKeyDownCapture}
         data-testid="panel-group"
         data-direction={orientation}
         data-onlayout={!!onLayoutChanged}
@@ -39,8 +55,19 @@ vi.mock("@/components/ui/resizable", () => ({
       {children}
     </div>
   ),
-  ResizableHandle: ({ className }: any) => (
-    <div data-testid="handle" data-separator="" className={className} />
+  // Forward what a handle is given (its own attributes, handlers and children), as the real
+  // separator does; `withHandle` only picks the grip.
+  ResizableHandle: ({ className, withHandle, children, elementRef, ...rest }: any) => (
+    <div
+      ref={elementRef}
+      data-testid="handle"
+      data-separator=""
+      data-with-handle={withHandle ? "" : undefined}
+      className={className}
+      {...rest}
+    >
+      {children}
+    </div>
   ),
 }));
 
@@ -254,7 +281,7 @@ it("cancels an in-flight resize when the persistent mosaic changes teams, even w
   expect(screen.getByTestId("live-same-a")).toBe(tile);
   fireEvent.pointerDown(screen.getByTestId("panel-group"));
   act(() => resizeProbe.changed?.({ "same-a": 40, "same-b": 60 }));
-  expect(commitB).toHaveBeenCalledWith([40, 60]);
+  expect(commitB).toHaveBeenCalledWith([40, 60], "release");
 });
 
 describe("a rail and a floor-clamped tile", () => {
@@ -367,5 +394,387 @@ describe("a rail and a floor-clamped tile", () => {
     const [sizes] = commit.mock.calls[0] as [number[]];
     expect(sizes[0]).toBe(30);
     expect(sizes[1] + sizes[2]).toBeCloseTo(70);
+  });
+});
+
+describe("the tiles' divider (opt-in)", () => {
+  const ab = [{ key: "a" }, { key: "b" }];
+  const renderTile = (tile: { key: string }) => (
+    <span data-testid={`live-${tile.key}`}>{tile.key}</span>
+  );
+
+  it("without the prop, today's handle: no hit area, no readout, the library's hit target", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+      />,
+    );
+    const handle = screen.getByTestId("handle");
+    expect(handle.hasAttribute("data-with-handle")).toBe(true);
+    expect(handle.hasAttribute("data-tile-divider")).toBe(false);
+    expect(handle.querySelector("[data-divider-hit]")).toBeNull();
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    expect(resizeProbe.live).toBeNull();
+    expect(resizeProbe.targetMin).toBeNull();
+  });
+
+  it("draws a 9 px hit area over the gap with the resize pointer, lit on hover", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const handle = screen.getByTestId("handle");
+    expect(handle.hasAttribute("data-tile-divider")).toBe(true);
+    const hit = handle.querySelector<HTMLElement>("[data-divider-hit]")!;
+    expect(hit.className).toContain("w-[9px]");
+    expect(hit.className).toContain("cursor-col-resize");
+    // The library hit-tests the same 9 px for a mouse.
+    expect(resizeProbe.targetMin?.fine).toBe(9);
+    expect(handle.getAttribute("data-lit")).toBe("false");
+    fireEvent.pointerEnter(handle);
+    expect(handle.getAttribute("data-lit")).toBe("true");
+    fireEvent.pointerLeave(handle);
+    expect(handle.getAttribute("data-lit")).toBe("false");
+  });
+
+  it("a column's divider is 9 px tall with the row-resize pointer", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="column"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const hit = screen.getByTestId("handle").querySelector<HTMLElement>("[data-divider-hit]")!;
+    expect(hit.className).toContain("h-[9px]");
+    expect(hit.className).toContain("cursor-row-resize");
+  });
+
+  it("reads the split as percentages while held, commits once at the pointer's end, remounts no tile", () => {
+    const commit = vi.fn();
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={commit}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const a = screen.getByTestId("live-a");
+    const handle = screen.getByTestId("handle");
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    fireEvent.pointerDown(handle);
+    expect(handle.getAttribute("data-lit")).toBe("true");
+    act(() => resizeProbe.live?.({ a: 55, b: 45 }));
+    act(() => resizeProbe.live?.({ a: 62, b: 38 }));
+    expect(handle.querySelector("[data-divider-readout]")?.textContent).toBe("62 / 38");
+    // Moving commits nothing: the readout is the handle's own.
+    expect(commit).not.toHaveBeenCalled();
+    act(() => resizeProbe.changed?.({ a: 62, b: 38 }));
+    fireEvent.pointerUp(window);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledWith([62, 38], "release");
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    expect(handle.getAttribute("data-lit")).toBe("false");
+    expect(screen.getByTestId("live-a")).toBe(a);
+  });
+
+  it("reads only the held divider's pair, as its own share", () => {
+    render(
+      <TileGroup
+        tiles={[{ key: "a" }, { key: "b" }, { key: "c" }]}
+        direction="row"
+        sizes={[20, 30, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const [first, second] = screen.getAllByTestId("handle");
+    fireEvent.pointerDown(second);
+    act(() => resizeProbe.live?.({ a: 20, b: 40, c: 40 }));
+    expect(second.querySelector("[data-divider-readout]")?.textContent).toBe("50 / 50");
+    expect(first.querySelector("[data-divider-readout]")).toBeNull();
+    fireEvent.pointerCancel(window);
+    expect(second.querySelector("[data-divider-readout]")).toBeNull();
+  });
+
+  it("keeps the double-click even-out and hands keys and the double-click to its props", () => {
+    const commit = vi.fn();
+    const onKeyDown = vi.fn();
+    const onDoubleClick = vi.fn();
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[70, 30]}
+        onSizesCommit={commit}
+        renderTile={renderTile}
+        tileDivider={{ onKeyDown, onDoubleClick }}
+      />,
+    );
+    const handle = screen.getByTestId("handle");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(onKeyDown).toHaveBeenCalledWith(0, expect.objectContaining({ key: "ArrowLeft" }));
+    fireEvent.doubleClick(handle);
+    expect(onDoubleClick).toHaveBeenCalledWith(0);
+  });
+
+  it("tells its caller why the sizes changed: a release, a double-click's even-out or a key step", () => {
+    let layout: Record<string, number> = { a: 70, b: 30 };
+    resizeProbe.group = {
+      getLayout: () => layout,
+      setLayout: (next) => {
+        layout = next;
+        // The library reports a layout it was given, as it does one it was dragged to.
+        resizeProbe.changed?.(next);
+        return next;
+      },
+    };
+    const commit = vi.fn();
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[70, 30]}
+        onSizesCommit={commit}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const handle = screen.getByTestId("handle");
+    fireEvent.doubleClick(handle);
+    expect(commit.mock.calls).toEqual([[[50, 50], "even"]]);
+    commit.mockClear();
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    act(() => resizeProbe.changed?.({ a: 45, b: 55 }));
+    expect(commit.mock.calls).toEqual([[[45, 55], "key"]]);
+    commit.mockClear();
+    fireEvent.pointerDown(handle);
+    act(() => resizeProbe.changed?.({ a: 60, b: 40 }));
+    fireEvent.pointerUp(window);
+    expect(commit.mock.calls).toEqual([[[60, 40], "release"]]);
+    resizeProbe.group = null;
+  });
+
+  it("is hidden while a tile is zoomed", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        zoomedKey="a"
+        tileDivider={{}}
+      />,
+    );
+    expect(screen.getByTestId("handle").className).toContain("hidden");
+  });
+});
+
+describe("the tiles' divider over a body layer", () => {
+  const ab = [{ key: "a" }, { key: "b" }];
+  const renderTile = (tile: { key: string }) => <span>{tile.key}</span>;
+  let seam = { left: 500, top: 0, width: 1, height: 600 };
+  let layer: HTMLDivElement;
+
+  beforeEach(() => {
+    seam = { left: 500, top: 0, width: 1, height: 600 };
+    layer = document.body.appendChild(document.createElement("div"));
+    layer.dataset.layer = "";
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.testid === "handle")
+        return new DOMRect(seam.left, seam.top, seam.width, seam.height);
+      if (this === layer) return new DOMRect(0, 0, 1000, 600);
+      return new DOMRect(0, 0, 0, 0);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    layer.remove();
+  });
+
+  const mount = (props: Partial<Parameters<typeof TileGroup>[0]> = {}, options = {}) =>
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{ hitLayer: layer, ...options }}
+        {...props}
+      />,
+    );
+  const strip = () => layer.querySelector<HTMLElement>("[data-divider-hit]");
+
+  it("draws the 9 px strip in the layer, centred on the seam, and none in the separator", () => {
+    mount();
+    expect(screen.getByTestId("handle").querySelector("[data-divider-hit]")).toBeNull();
+    expect(strip()!.style).toMatchObject({
+      left: "496px",
+      top: "0px",
+      width: "9px",
+      height: "600px",
+    });
+    expect(strip()!.className).toContain("cursor-col-resize");
+    expect(strip()!.className).toContain("pointer-events-auto");
+  });
+
+  it("draws the strip above the bodies and under a pane open over the tiles (z-10)", () => {
+    mount();
+    expect(strip()!.className).toMatch(/(^| )z-\[5\]( |$)/);
+  });
+
+  it("draws the readout in the layer, at the strip's centre, while held", () => {
+    mount();
+    const handle = screen.getByTestId("handle");
+    fireEvent.pointerDown(strip()!, { clientX: 503, clientY: 200, pointerId: 7 });
+    act(() => resizeProbe.live?.({ a: 62, b: 38 }));
+    const readout = strip()!.querySelector<HTMLElement>("[data-divider-readout]");
+    expect(readout?.textContent).toBe("62 / 38");
+    expect(readout!.className).toContain("top-1/2");
+    expect(readout!.className).toContain("left-1/2");
+    expect(readout!.className).not.toContain("pointer-events-none");
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    // Held, the strip stacks over a crossing divider's, so nothing covers its readout.
+    expect(strip()!.className).toMatch(/(^| )z-\[6\]( |$)/);
+    fireEvent.pointerUp(window);
+    expect(layer.querySelector("[data-divider-readout]")).toBeNull();
+    expect(strip()!.className).toMatch(/(^| )z-\[5\]( |$)/);
+  });
+
+  it("places the strip again when its hidden team is shown, the seam moved meanwhile", () => {
+    for (const k of ["tiles:a", "tiles:b"]) warmScopes.forget(k);
+    act(() => warmScopes.activate("tiles:a"));
+    render(
+      <OwningScopeProvider scope="tiles:a">
+        <TileGroup
+          tiles={ab}
+          direction="row"
+          sizes={[50, 50]}
+          onSizesCommit={vi.fn()}
+          renderTile={renderTile}
+          tileDivider={{ hitLayer: layer }}
+        />
+      </OwningScopeProvider>,
+    );
+    expect(strip()!.style.left).toBe("496px");
+    act(() => warmScopes.activate("tiles:b"));
+    expect(strip()).toBeNull();
+    seam = { ...seam, left: 300 };
+    act(() => warmScopes.activate("tiles:a"));
+    expect(strip()!.style).toMatchObject({ left: "296px", width: "9px", height: "600px" });
+    for (const k of ["tiles:a", "tiles:b"]) warmScopes.forget(k);
+  });
+
+  it("draws no strip while the group is disabled (hidden under a zoom elsewhere)", () => {
+    mount({ disabled: true });
+    expect(strip()).toBeNull();
+  });
+
+  it("goes inert while a tile or tab drag is live", () => {
+    mount();
+    expect(strip()!.className).toContain(`[[${TILE_DRAGGING_ATTR}]_&]:pointer-events-none`);
+  });
+
+  it("re-measures when the window resizes", () => {
+    mount();
+    seam = { ...seam, left: 600 };
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(strip()!.style.left).toBe("596px");
+  });
+
+  it("re-measures each time the host measures its tiles, and stops on unmount", () => {
+    const listeners = new Set<() => void>();
+    const subscribeLayout = (changed: () => void) => {
+      listeners.add(changed);
+      return () => void listeners.delete(changed);
+    };
+    const view = mount({}, { subscribeLayout });
+    expect(listeners.size).toBe(1);
+    seam = { ...seam, left: 700 };
+    act(() => listeners.forEach((changed) => changed()));
+    expect(strip()!.style.left).toBe("696px");
+    view.unmount();
+    expect(listeners.size).toBe(0);
+  });
+
+  it("re-measures when the split's sizes change", () => {
+    const view = mount();
+    seam = { ...seam, left: 300 };
+    view.rerender(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[30, 70]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{ hitLayer: layer }}
+      />,
+    );
+    expect(strip()!.style.left).toBe("296px");
+  });
+
+  it("a press on the strip holds the divider and starts the library's drag on the separator", () => {
+    mount();
+    const handle = screen.getByTestId("handle");
+    const pressed = vi.fn();
+    handle.addEventListener("pointerdown", (e) => pressed((e as PointerEvent).clientX));
+    const capture = vi.fn();
+    strip()!.setPointerCapture = capture;
+    fireEvent.pointerDown(strip()!, { clientX: 503, clientY: 200, pointerId: 7 });
+    expect(capture).toHaveBeenCalledWith(7);
+    expect(pressed).toHaveBeenCalledWith(503);
+    expect(handle.getAttribute("data-lit")).toBe("true");
+    expect(strip()!.dataset.lit).toBe("true");
+  });
+
+  it("lights on hover over the strip and evens the pair on its double-click", () => {
+    const onDoubleClick = vi.fn();
+    mount({}, { onDoubleClick });
+    fireEvent.pointerEnter(strip()!);
+    expect(screen.getByTestId("handle").getAttribute("data-lit")).toBe("true");
+    fireEvent.pointerLeave(strip()!);
+    expect(screen.getByTestId("handle").getAttribute("data-lit")).toBe("false");
+    fireEvent.doubleClick(strip()!);
+    expect(onDoubleClick).toHaveBeenCalledTimes(1);
+    expect(onDoubleClick).toHaveBeenCalledWith(0);
+  });
+
+  it("draws no strip while a tile is zoomed, and takes it away on unmount", () => {
+    const view = mount({ zoomedKey: "a" });
+    expect(strip()).toBeNull();
+    view.rerender(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{ hitLayer: layer }}
+      />,
+    );
+    expect(strip()).not.toBeNull();
+    view.unmount();
+    expect(strip()).toBeNull();
   });
 });

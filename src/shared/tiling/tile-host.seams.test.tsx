@@ -170,6 +170,12 @@ describe("isBodyVisible", () => {
     expect(body.style.visibility).toBe("visible");
   });
 
+  it("draws a tile body as its own stacking context, so its content stays under the dividers", () => {
+    mount({ node: row("a", "b") });
+    const body = document.querySelector<HTMLElement>('[data-tile-body="a"]')!;
+    expect(body.className.split(" ")).toContain("isolate");
+  });
+
   it("shows no key in the pane that is not a pin", () => {
     const { host } = mount({ node: row("a"), paneKey: "x" });
     expect(host.isBodyVisible("x")).toBe(false);

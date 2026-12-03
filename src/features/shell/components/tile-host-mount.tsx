@@ -100,7 +100,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
-import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { readTileKeysFlag, resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
@@ -108,6 +108,7 @@ import { useViewProblem } from "@/features/viewer/lib/view-problem";
 import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
 import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
+import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { startBodyMovable } from "@/shared/windows/body-movable";
@@ -574,12 +575,13 @@ function ActiveTeamHost({
   );
   // A drag over one team's tiles ends when another team shows.
   useEffect(() => cancelTileDrag, [teamKey]);
-  const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
+  // A divider's release is one layout step: saved once, recorded once for undo. Its
+  // double-click's even-out and its key steps are saved too, with no undo step recorded here.
   const onSizesCommit = useCallback(
-    (path: number[], sizes: number[]) => {
-      if (teamKey) setNodeSizes(teamKey, path, sizes);
+    (path: number[], sizes: number[], cause: SizesCommitCause) => {
+      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: cause === "release" });
     },
-    [teamKey, setNodeSizes],
+    [teamKey],
   );
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer

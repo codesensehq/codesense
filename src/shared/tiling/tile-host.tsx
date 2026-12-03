@@ -38,6 +38,7 @@ import { createPortal } from "react-dom";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
+import type { SizesCommitCause, TileDividerOptions } from "./tile-group";
 import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
 import { evictHidden } from "./tile-keep-alive";
 
@@ -134,7 +135,7 @@ export interface TileHostProps {
    *  the pane rather than in a tile. Keep it stable. */
   wrapBody?: ComponentType<{ tileKey: string; overlay: boolean; children: ReactNode }>;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
-  onSizesCommit: (path: number[], sizes: number[]) => void;
+  onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
   /** The index trail to an Expanded leaf. */
   zoomPath?: number[] | null;
   minSizePx?: Record<Axis, number>;
@@ -193,6 +194,7 @@ class TileHostStore implements TileHostHandle {
   private bodies = new Map<string, HTMLElement>();
   private ownerListeners = new Map<string, Set<() => void>>();
   private widthListeners = new Set<() => void>();
+  private measuredListeners = new Set<() => void>();
   /** The root's width at the last measure. */
   width = 0;
   /** The latest render's view of the tree, for the reads. */
@@ -283,7 +285,14 @@ class TileHostStore implements TileHostHandle {
     if (this.paneKey !== null && this.paneSlot) {
       this.setRect(this.paneKey, rectOf(this.paneSlot));
     }
+    this.measuredListeners.forEach((changed) => changed());
   }
+
+  /** Calls `changed` after each measure: the dividers' hit areas follow the tiles on it. */
+  subscribeMeasured = (changed: () => void) => {
+    this.measuredListeners.add(changed);
+    return () => void this.measuredListeners.delete(changed);
+  };
 
   private setRect(key: string, measured: TileRect) {
     const prev = this.rects.get(key);
@@ -526,8 +535,16 @@ export function TileHost({
 
   // Rects: on each new tree and arrangement, then on every resize the observer sees.
   const drawn = arrangement.drawn;
-  const [ownLayer, setOwnLayer] = useState<HTMLDivElement | null>(null);
-  const layerEl = bodyLayer ?? ownLayer;
+  // The bodies' own layer, inside the body layer when one is given.
+  const [tileLayer, setTileLayer] = useState<HTMLDivElement | null>(null);
+  const layerEl = bodyLayer ?? tileLayer;
+  // The tiles' divider at every split (the host mounts only with the tiles flag on), its hit
+  // area drawn among the bodies, above those that cover the seam's sides and under a pane open
+  // over the tiles.
+  const tileDivider = useMemo<TileDividerOptions>(
+    () => ({ hitLayer: tileLayer, subscribeLayout: store.subscribeMeasured }),
+    [tileLayer, store],
+  );
   useLayoutEffect(() => {
     store.registerLayer(bodyLayer);
     store.registerPaneSlot(paneSlot);
@@ -535,11 +552,7 @@ export function TileHost({
   useLayoutEffect(() => store.measure(), [store, view, drawn, open, layerEl, paneOver]);
 
   const layer = (
-    <div
-      ref={bodyLayer ? undefined : setOwnLayer}
-      data-tile-layer=""
-      className="pointer-events-none absolute inset-0 z-0"
-    >
+    <div ref={setTileLayer} data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
       {mounted.map((key) => (
         <TileBody
           key={key}
@@ -576,6 +589,7 @@ export function TileHost({
             renderRailName={widthFloor?.renderRailName}
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
+            tileDivider={tileDivider}
           />
           {bodyLayer ? createPortal(layer, bodyLayer) : layer}
         </div>
@@ -777,7 +791,9 @@ const TileBody = memo(function TileBody({
           ? "absolute z-10 border-l border-border bg-background shadow-xl outline-none"
           : inPane
             ? "absolute bg-background outline-none"
-            : "absolute"
+            : // Its own stacking context, so the body's z-indexed content (a terminal's
+              // scrollbar) stays under the dividers' hit strips.
+              "absolute isolate"
       }
       style={{
         visibility: shown ? "visible" : "hidden",
