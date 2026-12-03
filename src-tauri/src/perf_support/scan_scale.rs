@@ -586,10 +586,16 @@ const SAMPLED_ROWS: usize = 500;
 /// Up to [`SAMPLED_ROWS`] of `folder`'s listed rows, spread over the listing, each equal to the
 /// row [`ContentAccess::row_for_logical_path`] gives its path: [`ContentAccess::row_for_path`]'s,
 /// in the nearest layer holding it. A view's listing builds its folder rows itself, so only its
-/// file rows are compared. Outside the timed runs. The unit tests check this on Linux; here it
-/// runs on the harness's filesystem, whose name case and Unicode normalisation may differ.
+/// file rows are compared, and the whole listing must equal today's per-row loop's. Outside the
+/// timed runs. The unit tests check this on Linux; here it runs on the harness's filesystem,
+/// whose name case and Unicode normalisation may differ.
 fn assert_rows_match_per_row(access: &ContentAccess, folder: &str) -> Result<(), String> {
     let rows = access.lite_rows(Some(folder))?;
+    if access.view.is_some() && rows != access.per_row_view_rows(Some(folder))? {
+        return Err(format!(
+            "{folder:?}: the listing differs from the per-row loop's"
+        ));
+    }
     let step = usize::max(usize::div_ceil(rows.len(), SAMPLED_ROWS), 1);
     for row in rows.iter().step_by(step) {
         if access.view.is_some() && row["kind"] == "dir" {
