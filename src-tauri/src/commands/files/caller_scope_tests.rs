@@ -101,3 +101,152 @@ fn workspace_reader_uses_host_frame_and_filters_adjacent_parent_files() {
     assert!(!rows.contains("secret.md"));
     assert!(!rows.contains("board.html"));
 }
+
+#[test]
+fn main_window_reads_another_teams_content_with_one_team_active() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let secret = f.fixture.path("parent", "content/secret.md");
+    // The active team (child) is not shown its parent's unshared file...
+    assert_eq!(
+        validate_context_path(&secret, app),
+        validate_context_path(&f.fixture.path("parent", "content/missing.md"), app)
+    );
+    // ...but the main window reads and lists it as the person, through the
+    // owning team's scope: the editor reader and the pipeline scanner's gate.
+    assert_eq!(
+        editor_read_fs(app).read(&secret).unwrap(),
+        "parent-secret.md-bytes"
+    );
+    let rows = editor_read_fs(app)
+        .list(&f.fixture.path("parent", "content"))
+        .unwrap();
+    assert!(rows.iter().any(|row| row.name == "secret.md"));
+    let content = f.fixture.path("parent", "content");
+    assert_eq!(
+        validate_main_window_read_path_owned(&content.to_string_lossy(), app).unwrap(),
+        content
+    );
+    assert!(validate_main_window_read_path_owned(&secret.to_string_lossy(), app).is_ok());
+}
+
+#[test]
+fn frames_and_mcp_keep_the_active_teams_scope() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let secret = f.fixture.path("parent", "content/secret.md");
+    let missing = f.fixture.path("parent", "content/missing.md");
+    // frames.rs gates a frame's document and content root with validate_context_path.
+    assert_eq!(
+        validate_context_path(&secret, app),
+        validate_context_path(&missing, app)
+    );
+    let page = f
+        .fixture
+        .write("child", "content/board.html", "<title>Board</title>");
+    let frame = f.frame(&page, "workspace");
+    let scope = crate::context_repo::caller_scope::for_page(
+        app,
+        Some(&page.to_string_lossy()),
+        Some(&frame.frame_id),
+    )
+    .unwrap();
+    tauri::async_runtime::block_on(async {
+        let read = |path: &PathBuf| {
+            read_file_snapshot_for(
+                app.clone(),
+                path.to_string_lossy().into(),
+                None,
+                scope.clone(),
+            )
+        };
+        assert_eq!(
+            read(&secret).await.unwrap_err(),
+            read(&missing).await.unwrap_err()
+        );
+    });
+}
+
+#[test]
+fn main_window_reads_refuse_paths_outside_every_root() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let outside = f
+        .fixture
+        .temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("outside.md");
+    std::fs::write(&outside, "outside-bytes").unwrap();
+    let escape = f
+        .fixture
+        .path("parent", "content/../../../../../../../../outside.md");
+    assert_eq!(
+        crate::context_repo::inheritance::normalize(&escape),
+        outside
+    );
+    for path in [&outside, &escape] {
+        assert!(editor_read_fs(app).read(path).is_err(), "{path:?}");
+        assert!(
+            validate_main_window_read_path_owned(&path.to_string_lossy(), app).is_err(),
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn main_window_reads_keep_another_profiles_org_hidden() {
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let other = f.fixture.home.join("users/2/orgs/zeta/ctx");
+    std::fs::create_dir_all(other.join("ops/content")).unwrap();
+    std::fs::write(
+        other.join("org.yml"),
+        "slug: zeta/ctx\ndisplay_name: Zeta\ncreated_at: '2026-01-01T00:00:00Z'\n",
+    )
+    .unwrap();
+    std::fs::write(other.join("teams.yml"), "teams:\n  - name: ops\n").unwrap();
+    let plan = other.join("ops/content/plan.md");
+    std::fs::write(&plan, "zeta-plan-bytes").unwrap();
+    assert!(editor_read_fs(app).read(&plan).is_err());
+    assert!(validate_main_window_read_path_owned(&plan.to_string_lossy(), app).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn main_window_reads_refuse_a_link_out_and_follow_a_link_inside() {
+    use std::os::unix::fs::symlink;
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let temp = f.fixture.temp.path().canonicalize().unwrap();
+    std::fs::write(temp.join("outside.md"), "outside-bytes").unwrap();
+    std::fs::create_dir(temp.join("outside-dir")).unwrap();
+    std::fs::write(temp.join("outside-dir/inner.md"), "inner-bytes").unwrap();
+    let content = f.fixture.path("parent", "content");
+    symlink(temp.join("outside.md"), content.join("link-out.md")).unwrap();
+    symlink(temp.join("outside-dir"), content.join("dir-out")).unwrap();
+    symlink(
+        f.fixture.path("sibling", "content/secret.md"),
+        content.join("link-in.md"),
+    )
+    .unwrap();
+    for path in [
+        content.join("link-out.md"),
+        content.join("dir-out/inner.md"),
+        content.join("dir-out/not-yet.md"),
+    ] {
+        assert!(editor_read_fs(app).read(&path).is_err(), "{path:?}");
+        assert!(
+            validate_main_window_read_path_owned(&path.to_string_lossy(), app).is_err(),
+            "{path:?}"
+        );
+    }
+    assert!(editor_read_fs(app).list(&content.join("dir-out")).is_err());
+    assert_eq!(
+        editor_read_fs(app)
+            .read(&content.join("link-in.md"))
+            .unwrap(),
+        "sibling-secret.md-bytes"
+    );
+}

@@ -77,7 +77,7 @@ thread_local! {
     pub(crate) static CANONICALIZE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn real_path(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn real_path(path: &Path) -> io::Result<PathBuf> {
     let mut at = path.to_path_buf();
     let mut missing_parts = Vec::new();
     loop {
@@ -696,6 +696,10 @@ impl TeamView {
     }
     pub(crate) fn org(&self) -> &str {
         &self.org
+    }
+    /// The org repo root this view reads from.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
     }
     /// The team's `teams.yml` row, when `teams.yml` can be read and lists it.
     pub(crate) fn teams_yml_row(&self) -> Option<&RawTeamEntry> {

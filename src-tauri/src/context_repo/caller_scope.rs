@@ -482,6 +482,38 @@ pub(crate) fn for_page<R: tauri::Runtime>(
         .unwrap_or(CallerScope::Human))
 }
 
+/// The main window's read authority for `path`: the scope of the team that owns it, when
+/// that team's org is one the active profile has, so with one team active the person still
+/// reads every team's content (their writes already check as the person). Any other path,
+/// including another profile's org, keeps the active team's scope. Frames, satellites and
+/// MCP keep [`for_page`] with their own page and frame.
+pub(crate) fn for_main_window_read<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &Path,
+) -> CallerScope {
+    if let Some(CallerScope::Team(view)) = for_content(path) {
+        if profile_has_org(app, &view) {
+            return CallerScope::Team(view);
+        }
+    }
+    for_page(app, None, None).unwrap_or(CallerScope::Unknown)
+}
+
+fn profile_has_org<R: tauri::Runtime>(app: &tauri::AppHandle<R>, view: &TeamView) -> bool {
+    let (Some(home), Some(profile)) = (
+        crate::commands::paths::codesense_home_dir(),
+        crate::commands::local_profile::peek_active(app),
+    ) else {
+        return false;
+    };
+    super::path_to_org_root(&home, &profile.principal, view.org()).is_ok_and(|root| {
+        inheritance::normalize(&root) == inheritance::normalize(view.root())
+            || root
+                .canonicalize()
+                .is_ok_and(|real| view.root().canonicalize().is_ok_and(|own| own == real))
+    })
+}
+
 /// Architecture: native host identity is independent of the selected content checkout.
 pub(crate) fn for_host<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,

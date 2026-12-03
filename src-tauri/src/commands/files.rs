@@ -633,12 +633,73 @@ where
     }
 }
 
-/// The live reader service: the app's context roots, then the registered
-/// worktree roots.
+/// The main window's reader service: each path is judged with the scope of the
+/// team that owns it ([`for_main_window_read`]), then the app's context roots and
+/// the registered worktree roots, and where it resolves must stay inside the root
+/// that admitted it ([`require_resolved_inside_root`]).
+///
+/// [`for_main_window_read`]: crate::context_repo::caller_scope::for_main_window_read
 fn editor_read_fs<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> impl FsService + '_ {
-    let scope = crate::context_repo::caller_scope::for_page(app, None, None)
-        .unwrap_or(crate::context_repo::caller_scope::CallerScope::Unknown);
-    editor_read_fs_for(app, scope)
+    MainWindowReadFs {
+        app,
+        inner: EditorReadFs {
+            in_context: move |p: &Path| path_in_context_roots(p, app),
+            in_worktree: path_in_worktree_roots,
+        },
+    }
+}
+
+struct MainWindowReadFs<'a, R: tauri::Runtime, F> {
+    app: &'a tauri::AppHandle<R>,
+    inner: F,
+}
+impl<R: tauri::Runtime, F: FsGate> FsGate for MainWindowReadFs<'_, R, F> {
+    fn admit(&self, path: &Path) -> Result<(), String> {
+        crate::context_repo::caller_scope::for_main_window_read(self.app, path).require(path)?;
+        self.inner.admit(path)?;
+        require_resolved_inside_root(path, self.app)
+    }
+}
+
+/// [`validate_context_path_owned`] for a main-window READ: the scope of the team
+/// that owns the path instead of the active team's, and the resolved path must
+/// stay inside the root that admitted it. Frames keep [`validate_context_path`].
+pub(crate) fn validate_main_window_read_path_owned<R: tauri::Runtime>(
+    path_str: &str,
+    app: &tauri::AppHandle<R>,
+) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path_str);
+    let scope = crate::context_repo::caller_scope::for_main_window_read(app, &p);
+    validate_context_path_for(&p, app, &scope)?;
+    require_resolved_inside_root(&p, app)?;
+    Ok(p)
+}
+
+/// Refuses a path that a symlink carries out of the root that admitted it: the
+/// root gates above are lexical, so where the path resolves (its nearest existing
+/// ancestor, for a path that does not exist yet) must lie inside that root's real
+/// spelling too. A link that stays inside its root is followed.
+fn require_resolved_inside_root<R: tauri::Runtime>(
+    path: &Path,
+    app: &tauri::AppHandle<R>,
+) -> Result<(), String> {
+    use crate::context_repo::inheritance::real_path;
+    if let Ok(real) = real_path(path) {
+        let holds = |root: &PathBuf| real_path(root).is_ok_and(|root| real.starts_with(root));
+        // Cheap-first, as the reader gate: a context path never reads the worktree index.
+        if matched_context_root(path, app).is_some_and(|root| holds(&root))
+            || codesense_home_dir()
+                .map(|home| crate::install::worktree_index::worktree_roots(&home))
+                .unwrap_or_default()
+                .iter()
+                .filter(|root| path_within_any_root(path, std::slice::from_ref(*root)))
+                .any(holds)
+        {
+            return Ok(());
+        }
+    }
+    warn!(target: "files", "read refused: path resolves outside its root: {}", path.display());
+    Err("Access denied: path resolves outside the context repo and any registered worktree".into())
 }
 
 fn editor_read_fs_for<R: tauri::Runtime>(

@@ -24,7 +24,7 @@ use log::{debug, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::commands::files::{is_derived_render_artifact, validate_context_path_owned};
+use crate::commands::files::{is_derived_render_artifact, validate_main_window_read_path_owned};
 use crate::commands::pipeline_format;
 use crate::content_engine::atomic_io;
 use crate::content_engine::mtime_cache::{may_store, FileStamp};
@@ -2408,7 +2408,7 @@ pub async fn scan_pipeline_tree(
             "scan_pipeline_tree: content={}, root={}, scope={}, main_doc={}",
             team_content_path, pipeline_root, scope_path, main_doc
         );
-        let repo = validate_context_path_owned(&team_content_path, &app)?;
+        let repo = validate_main_window_read_path_owned(&team_content_path, &app)?;
         // R-14 + code-review P11: snapshot-clone the frontmatter cache at scan
         // entry (via the shared `frontmatter_cache_snapshot` boundary), then walk
         // against the owned snapshot. Trades one brief read lock + `Arc` clone for
@@ -2514,7 +2514,7 @@ pub async fn get_story_details(
 ) -> Result<StoryDetails, String> {
     let headings = effective_headings(summary_headings.unwrap_or_default());
     crate::commands::await_blocking("get_story_details", move || {
-        let path = validate_context_path_owned(&file_path, &app)?;
+        let path = validate_main_window_read_path_owned(&file_path, &app)?;
         let body = extract_body(&path, &headings);
         Ok(StoryDetails {
             title: body.title,
@@ -2654,14 +2654,14 @@ pub async fn read_epic_repos(
     epic_file_path: String,
 ) -> Result<Vec<String>, String> {
     crate::commands::await_blocking("read_epic_repos", move || {
-        let path = validate_context_path_owned(&epic_file_path, &app)?;
+        let path = validate_main_window_read_path_owned(&epic_file_path, &app)?;
         read_epic_repo_slugs(&path)
     })
     .await
 }
 
 /// SW-EW-9 AC-3/4/5/6: persist the epic's `repos:` and return the re-read list.
-/// The path is sandboxed by [`validate_context_path_owned`] (normalizes away
+/// The path is sandboxed by [`validate_context_write_path_owned`](crate::commands::files::validate_context_write_path_owned) (normalizes away
 /// `..` and rejects anything outside the context/users tree) — the proper
 /// containment guard, since this command writes to disk.
 #[tauri::command]
@@ -2696,7 +2696,7 @@ pub async fn find_nearest_valid_scope(
             "find_nearest_valid_scope: content={}, root={}, scope={}",
             team_content_path, pipeline_root, scope_path
         );
-        let repo = validate_context_path_owned(&team_content_path, &app)?;
+        let repo = validate_main_window_read_path_owned(&team_content_path, &app)?;
         find_nearest_valid_scope_impl(&repo, &pipeline_root, &scope_path)
     })
     .await
