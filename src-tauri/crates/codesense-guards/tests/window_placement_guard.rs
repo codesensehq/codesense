@@ -4,7 +4,8 @@
 //! - **Builders.** No `*WindowBuilder::new(..)` chain calls [`BUILDER`], and no path call
 //!   `*WindowBuilder::<name>(..)` names one: a window opens at the size and place
 //!   `placement::place` gives it, applied by `apply_placement`. [`ANY_RECEIVER`] fail with
-//!   arguments on any receiver, so a builder held in a variable is caught too.
+//!   arguments on any receiver, and so does a `position` with two, so a builder held in a
+//!   variable is caught too.
 //! - **Setters.** No file under `src/` or a `crates/*/src/` other than [`OWNER`] calls
 //!   [`SETTERS`], as a method or a path call, unless `window_placement_allowlist.txt` lists the
 //!   file with its reason (a `tar` header's `set_size` is not a window's).
@@ -15,7 +16,9 @@
 //!   `thread::spawn`, and no `sleep` inside a loop body (the settle window is a deadline).
 //!
 //! Test code is scanned too. Calls are parsed with `syn`, so spacing and line breaks do not
-//! hide them, and `Iterator::position` is not a builder's. Point `CODESENSE_GUARD_ROOT` at
+//! hide them, and `Iterator::position` is not a builder's. Macro bodies are scanned too: an
+//! invocation's tokens parse as expressions or as statements, and tokens that parse as neither
+//! are read for the same call shapes. Point `CODESENSE_GUARD_ROOT` at
 //! another `src-tauri` to run it on that tree. The seeded cases live under
 //! `tests/fixtures/window_placement/`.
 
@@ -44,6 +47,13 @@ const BUILDER: [&str; 5] = [
 /// The [`BUILDER`] names no other type uses with arguments: they fail on any receiver. A
 /// window's `inner_size()` getter takes none.
 const ANY_RECEIVER: [&str; 3] = ["inner_size", "maximized", "fullscreen"];
+
+/// Whether a method call of `name` with `args` arguments is a window builder's on any receiver:
+/// [`ANY_RECEIVER`] with arguments, or `position(x, y)`. `Iterator::position` takes one argument
+/// and a store's takes three.
+fn builder_on_any_receiver(name: &str, args: usize) -> bool {
+    (ANY_RECEIVER.contains(&name) && args > 0) || (name == "position" && args == 2)
+}
 
 /// Window calls that move, size or maximize a window.
 const SETTERS: [&str; 7] = [
@@ -106,6 +116,65 @@ struct Scan {
 }
 
 impl Scan {
+    /// Takes the calls `other` found in the parsed body of a macro, which it borrows only here.
+    fn absorb(&mut self, other: Scan) {
+        self.builder.extend(other.builder);
+        self.setters.extend(other.setters);
+        self.monitors.extend(other.monitors);
+        self.timers.extend(other.timers);
+    }
+
+    /// The calls in the tokens of a macro that parse as neither expressions nor statements, read
+    /// as a textual guard would: `.name(..)`, `Path::name(..)`, `name(..)` and the groups inside.
+    fn tokens(&mut self, stream: proc_macro2::TokenStream) {
+        use proc_macro2::{Delimiter, TokenTree};
+        let trees: Vec<TokenTree> = stream.into_iter().collect();
+        let punct = |at: usize, back: usize, ch: char| {
+            at.checked_sub(back)
+                .and_then(|index| trees.get(index))
+                .is_some_and(|tree| matches!(tree, TokenTree::Punct(p) if p.as_char() == ch))
+        };
+        let ident = |at: usize, back: usize| match at.checked_sub(back).and_then(|i| trees.get(i)) {
+            Some(TokenTree::Ident(ident)) => Some(ident.to_string()),
+            _ => None,
+        };
+        for (at, tree) in trees.iter().enumerate() {
+            if let TokenTree::Group(group) = tree {
+                self.tokens(group.stream());
+            }
+            let TokenTree::Ident(name) = tree else {
+                continue;
+            };
+            let Some(TokenTree::Group(args)) = trees.get(at + 1) else {
+                continue;
+            };
+            if args.delimiter() != Delimiter::Parenthesis {
+                continue;
+            }
+            if ident(at, 1).as_deref() == Some("fn") {
+                continue;
+            }
+            let (name, line) = (name.to_string(), name.span().start().line);
+            let method = punct(at, 1, '.');
+            let path = punct(at, 1, ':') && punct(at, 2, ':');
+            let owner = if path { ident(at, 3) } else { None };
+            let builder = if method {
+                builder_on_any_receiver(&name, top_level_args(args.stream()))
+            } else {
+                BUILDER.contains(&name.as_str())
+                    && owner.as_deref().is_some_and(|o| o.ends_with("WindowBuilder"))
+            };
+            if builder {
+                self.builder.push((line, name.clone()));
+            }
+            let names: Vec<String> = owner.iter().cloned().chain([name.clone()]).collect();
+            self.watch(line, &name, Some(&names));
+            if SETTERS.contains(&name.as_str()) {
+                self.setters.push((line, name));
+            }
+        }
+    }
+
     fn watch(&mut self, line: usize, name: &str, path: Option<&[String]>) {
         if name == "available_monitors" || name == "run_monitor_step" {
             self.monitors.push((line, name.to_owned()));
@@ -129,7 +198,7 @@ impl<'ast> Visit<'ast> for Scan {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = call.method.to_string();
         let line = call.method.span().start().line;
-        let any_receiver = ANY_RECEIVER.contains(&name.as_str()) && !call.args.is_empty();
+        let any_receiver = builder_on_any_receiver(&name, call.args.len());
         if any_receiver || BUILDER.contains(&name.as_str()) && builder_chain(&call.receiver) {
             self.builder.push((line, name.clone()));
         }
@@ -172,6 +241,25 @@ impl<'ast> Visit<'ast> for Scan {
         visit::visit_expr_call(self, call);
     }
 
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        use syn::parse::Parser;
+        let tokens = mac.tokens.clone();
+        let mut inner = Scan {
+            loops: self.loops,
+            ..Scan::default()
+        };
+        if let Ok(args) = syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated
+            .parse2(tokens.clone())
+        {
+            args.iter().for_each(|arg| inner.visit_expr(arg));
+        } else if let Ok(stmts) = syn::Block::parse_within.parse2(tokens.clone()) {
+            stmts.iter().for_each(|stmt| inner.visit_stmt(stmt));
+        } else {
+            inner.tokens(tokens);
+        }
+        self.absorb(inner);
+    }
+
     fn visit_expr_loop(&mut self, expr: &'ast syn::ExprLoop) {
         self.in_loop(&expr.body);
     }
@@ -184,6 +272,17 @@ impl<'ast> Visit<'ast> for Scan {
     fn visit_expr_for_loop(&mut self, expr: &'ast syn::ExprForLoop) {
         self.visit_expr(&expr.expr);
         self.in_loop(&expr.body);
+    }
+}
+
+/// The comma-separated arguments in `stream`, not counting a trailing comma.
+fn top_level_args(stream: proc_macro2::TokenStream) -> usize {
+    use proc_macro2::TokenTree;
+    let trees: Vec<_> = stream.into_iter().collect();
+    let comma = |tree: &TokenTree| matches!(tree, TokenTree::Punct(p) if p.as_char() == ',');
+    match trees.last() {
+        None => 0,
+        Some(last) => trees.iter().filter(|tree| comma(tree)).count() + usize::from(!comma(last)),
     }
 }
 
@@ -413,6 +512,49 @@ fn a_builder_held_in_a_variable_fails() {
     assert!(found[0].contains(".inner_size("), "{found:?}");
     assert!(found[1].contains(".maximized("), "{found:?}");
     assert!(found[2].contains(".fullscreen("), "{found:?}");
+}
+
+#[test]
+fn a_two_argument_position_on_a_held_builder_fails() {
+    let found = seeded("windows/moves.rs", "builder_position_held.rs", &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains(".position("), "{found:?}");
+}
+
+#[test]
+fn calls_inside_macro_bodies_fail() {
+    let found = seeded("windows/moves.rs", "macro_bodies.rs", &[]);
+    assert_eq!(found.len(), 8, "{found:?}");
+    for call in [
+        ".inner_size(",
+        ".position(",
+        ".maximized(",
+        "`set_size`",
+        "`maximize`",
+        "`available_monitors`",
+        "`run_monitor_step`",
+    ] {
+        assert!(found.iter().any(|line| line.contains(call)), "{call}: {found:?}");
+    }
+    let sizes = found.iter().filter(|line| line.contains("`set_size`")).count();
+    assert_eq!(sizes, 2, "{found:?}");
+}
+
+#[test]
+fn a_timer_inside_a_macro_body_in_placement_fails() {
+    let found = seeded(OWNER, "macro_timers.rs", &[]);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains("`interval`"), "{found:?}");
+    assert!(found[1].contains("`thread::spawn`"), "{found:?}");
+    assert!(found[2].contains("`sleep`"), "{found:?}");
+}
+
+#[test]
+fn macro_bodies_without_watched_calls_pass() {
+    assert_eq!(
+        seeded("commands/list.rs", "macro_clean.rs", &[]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
