@@ -1,0 +1,48 @@
+/* The staged image's line in a composer, and the refusal for a file that isn't one. The kit's
+   .cs-gif.gs carries the row; --cs-danger is set on both composers (workspace chat, inbox). */
+.cs-gif.gs .gs-f {
+  flex: 1;
+  min-width: 0;
+}
+.cs-gif.gs .gs-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding-top: 2px;
+  color: var(--cs-muted-fg);
+  font-size: var(--cs-text-xs, 11.5px);
+}
+.cs-gif.gs .gs-help > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cs-fg);
+}
+.cs-gif.gs.gs--refused {
+  align-items: center;
+  border-bottom-color: color-mix(in oklab, var(--cs-danger) 45%, var(--cs-border));
+}
+.cs-gif.gs.gs--refused .gs-help,
+.cs-gif.gs.gs--refused .gs-help > span:first-child {
+  color: var(--cs-danger);
+  font-size: var(--cs-text-sm, 12.5px);
+}
+.cs-gif.gs .gs-rm {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--cs-radius-full, 999px);
+  color: var(--cs-muted-fg);
+}
+.cs-gif.gs .gs-rm svg {
+  width: 12px;
+  height: 12px;
+}
+.cs-gif.gs .gs-rm:hover,
+.cs-gif.gs .gs-rm:focus-visible {
+  background: var(--cs-hover, color-mix(in oklab, var(--cs-fg) 10%, transparent));
+  color: var(--cs-fg);
+}
