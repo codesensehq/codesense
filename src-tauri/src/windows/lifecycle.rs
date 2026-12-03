@@ -2113,14 +2113,25 @@ mod repo_removed {
     }
 
     #[test]
-    fn the_shared_detach_calls_repo_removed_once_before_team_removed_in_org() {
-        let src = include_str!("../commands/context_attachments.rs");
-        let body = &src[src.find("pub async fn detach_context_repository").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap()];
-        assert_eq!(body.matches("lifecycle::repo_removed(").count(), 1);
-        assert!(
-            body.find("lifecycle::repo_removed(").unwrap()
-                < body.find("team_removed_in_org(").unwrap()
-        );
+    fn a_detach_detaches_a_window_once_and_a_repeat_call_changes_nothing() {
+        let (reg, life) = (WindowRegistry::new(), Lifecycle::default());
+        let host = setup(&reg, &life);
+        shell_on(&host, "pane-1", "acme", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        host.clear();
+        // The detach command's order: `repo_removed`, then `team_removed_in_org`.
+        let first = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert_eq!(first.closed, vec!["pane-1".to_owned()]);
+        assert!(reg.team_removed_in_org(&host, "acme").is_empty());
+        assert_eq!(host.events(RETURN_CHECK_EVENT).len(), 1);
+        assert_eq!(host.returned().len(), 1);
+        assert_eq!(host.returned()[0]["reason"], "repo_removed");
+        assert_eq!(host.destroyed(), vec!["pane-1".to_owned()]);
+        // A second call for the same repo, as a second call site would make, finds no window.
+        host.clear();
+        let again = run(repo_removed(&host, &reg, &life, "acme", WAIT));
+        assert!(again.closed.is_empty() && again.kept.is_empty());
+        assert!(host.events(RETURN_CHECK_EVENT).is_empty());
+        assert!(host.returned().is_empty() && host.destroyed().is_empty());
     }
 }
