@@ -530,11 +530,22 @@ describe("TerminalTileChrome — the selected tab pill", () => {
     renderChrome({ isFocused: false });
     expect(focusCss(selected(), "background-color")).toBe("var(--cs-tab-fill)");
     expect(focusCss(selected(), "box-shadow")).toBe("var(--cs-tab-ring)");
-    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
-    );
+    // The strip is darker than the terminal, so a light theme rings its tab in solid foreground.
+    expect(focusCss(selected(), "--cs-tab-ring")).toBe("inset 0 0 0 1px var(--foreground)");
     expect(selected().className).toMatch(/(^|\s)h-6(\s|$)/);
     expect(selected().className).toMatch(/(^|\s)rounded-\[6px\](\s|$)/);
+    // The "+" sits on the pills' centre line, with no margin of its own.
+    expect(screen.getByRole("button", { name: "New terminal" }).className).not.toMatch(
+      /(^|\s)-?m[ytb]-/,
+    );
+  });
+
+  it("keeps a dark theme's quieter ring on the strip's selected tab", () => {
+    document.documentElement.classList.add("dark");
+    renderChrome({ isFocused: false });
+    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent)",
+    );
   });
 
   it("tints the focused tile's selected tab through the tab bar's focus marker", () => {

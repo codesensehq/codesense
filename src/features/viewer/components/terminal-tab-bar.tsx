@@ -600,7 +600,7 @@ export function TerminalTabBar({
               : undefined
           }
           aria-label="New terminal"
-          className={`text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors ${newBtnSize} mb-0.5 rounded flex items-center justify-center flex-shrink-0 cursor-pointer`}
+          className={`text-muted-foreground hover:text-foreground hover:bg-foreground/5 transition-colors ${newBtnSize} rounded flex items-center justify-center flex-shrink-0 cursor-pointer`}
         >
           <span className="text-base leading-none">+</span>
         </button>
