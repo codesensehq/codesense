@@ -7,11 +7,17 @@
 //! 0. a ref from another context repo that the window hasn't pinned is refused `pinFirst`;
 //! 1. a ref already in the tree, as a tile or a tab, is `existing` and nothing is written;
 //! 2. a ref the window has pinned is placed (`pinned`);
-//! 3. beside the calling agent's tile, as a split after it (`besideAgent`);
-//! 4. else at the end of the arrangement, in the background (`backgroundTab`).
+//! 3. beside the calling agent's own tile, as a split after it (`besideAgent`);
+//! 4. with the agent's workspace in the tree, the tile holding the agent's tab: a tab in it
+//!    (`agentTile`, nothing written: the window adds the tab), or, when it is the only tile, a
+//!    split after it (`besideAgent`);
+//! 5. with the current workspace in the tree, a tab in the window's focused tile (`focusedTile`,
+//!    nothing written);
+//! 6. else at the end of the arrangement, in the background (`backgroundTab`).
 //!
-//! [`landing_window`] picks the window: the one whose shown file holds the calling agent's tile,
-//! else `main`. It never focuses or raises a window.
+//! [`landing_window`] picks the window: the one whose shown file holds the agent's workspace or
+//! its tile, else `main`. It never focuses or raises a window. [`workspace_leaf`] finds the
+//! agent's workspace from its session's chat room, by the rule a click on the agent follows.
 //!
 //! An agent's opens are remembered per file in memory ([`placed_by`]), so a read can say which
 //! tiles an agent placed; the group file itself doesn't hold it.
@@ -39,7 +45,27 @@ pub enum Landing {
     Existing,
     Pinned,
     BesideAgent,
+    /// A tab in the tile of the agent's workspace; the window adds it, the file is unchanged.
+    AgentTile,
+    /// A tab in the window's focused tile; the window adds it, the file is unchanged.
+    FocusedTile,
     BackgroundTab,
+}
+
+impl Landing {
+    /// Whether the window adds the tab itself, with nothing written to the file.
+    pub fn joins(self) -> bool {
+        matches!(self, Landing::AgentTile | Landing::FocusedTile)
+    }
+}
+
+/// Who opens: the calling agent's tile key, the leaf of its own workspace, and the leaf of the
+/// current workspace, each `None` when unknown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Caller<'a> {
+    pub tile: Option<&'a str>,
+    pub workspace: Option<&'a str>,
+    pub current: Option<&'a str>,
 }
 
 /// Why a `tile_open` can't land: the one refusal the rule itself makes.
@@ -74,13 +100,20 @@ pub fn leaf_holding<'a>(node: &'a SavedNode, tile: &str) -> Option<&'a str> {
     }
 }
 
-/// The landing rule: where `tile` lands in `tree`, a file of the context repo `file_org`, for the
-/// agent whose tile key is `caller`, in a window that has pinned `pins`.
+fn leaf_count(node: &SavedNode) -> usize {
+    match node {
+        SavedNode::Leaf { .. } => 1,
+        SavedNode::Split { children, .. } => children.iter().map(leaf_count).sum(),
+    }
+}
+
+/// The landing rule: where `tile` lands in `tree`, a file of the context repo `file_org`, for
+/// `caller`, in a window that has pinned `pins`.
 pub fn land(
     tree: Option<&SavedNode>,
     tile: &str,
     file_org: &str,
-    caller: Option<&str>,
+    caller: Caller<'_>,
     pins: &[String],
 ) -> Result<(Landing, Vec<KitOp>), PinFirst> {
     let pinned = pins.iter().any(|pin| pin == tile);
@@ -97,16 +130,25 @@ pub fn land(
     if pinned {
         return Ok((Landing::Pinned, vec![place()]));
     }
-    if let Some(beside) = caller.and_then(holding) {
-        return Ok((
-            Landing::BesideAgent,
-            vec![KitOp::SplitAt {
-                target_leaf_id: beside.to_owned(),
-                axis: Axis::Row,
-                side: Side::After,
-                leaf_id: tile.to_owned(),
-            }],
-        ));
+    let split_after = |target: &str| {
+        vec![KitOp::SplitAt {
+            target_leaf_id: target.to_owned(),
+            axis: Axis::Row,
+            side: Side::After,
+            leaf_id: tile.to_owned(),
+        }]
+    };
+    if let Some(beside) = caller.tile.and_then(holding) {
+        return Ok((Landing::BesideAgent, split_after(beside)));
+    }
+    if let Some(home) = caller.workspace.and_then(holding) {
+        if tree.is_some_and(|root| leaf_count(root) == 1) {
+            return Ok((Landing::BesideAgent, split_after(home)));
+        }
+        return Ok((Landing::AgentTile, vec![]));
+    }
+    if caller.current.and_then(holding).is_some() {
+        return Ok((Landing::FocusedTile, vec![]));
     }
     Ok((Landing::BackgroundTab, vec![place()]))
 }
@@ -148,12 +190,13 @@ pub fn shown_in_window(registry: &WindowRegistry, label: &str) -> Option<Shown> 
     shown(&WindowRegistry::locked(registry), label)
 }
 
-/// The window an open lands in: the ready window whose shown file holds `caller`'s tile, else
-/// `main`, with the file it shows; `None` when that window shows none. `tree` reads a file's
-/// tree. The registry's lock is released before any file is read.
+/// The window an open lands in: the ready window whose shown file holds the first of `keys` one
+/// does (the calling agent's tile, then its workspace's leaf), else `main`, with the file it
+/// shows; `None` when that window shows none. `tree` reads a file's tree. The registry's lock is
+/// released before any file is read.
 pub fn landing_window(
     registry: &WindowRegistry,
-    caller: Option<&str>,
+    keys: &[&str],
     tree: impl Fn(&Shown) -> Option<SavedNode>,
 ) -> Option<Shown> {
     let windows: Vec<Shown> = {
@@ -164,15 +207,95 @@ pub fn landing_window(
             .filter_map(|label| shown(&locked, label))
             .collect()
     };
-    if let Some(caller) = caller {
-        let holder = windows
-            .iter()
-            .find(|shown| tree(shown).is_some_and(|root| leaf_holding(&root, caller).is_some()));
-        if let Some(holder) = holder {
-            return Some(holder.clone());
+    if !<[&str]>::is_empty(keys) {
+        let trees: Vec<Option<SavedNode>> = Iterator::collect(windows.iter().map(&tree));
+        for key in keys {
+            let holder = Iterator::find(&mut windows.iter().zip(&trees), |(_, root)| {
+                Option::as_ref(root).is_some_and(|root| leaf_holding(root, key).is_some())
+            });
+            if let Some((holder, _)) = holder {
+                return Some(holder.clone());
+            }
         }
     }
     windows.into_iter().find(|shown| shown.window == MAIN_LABEL)
+}
+
+/// An open workspace as a leaf of its team's foreground: the team key (`<org>:<team>`) and the
+/// leaf id (the workspace's id).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceLeaf {
+    pub team_key: String,
+    pub leaf: String,
+}
+
+impl WorkspaceLeaf {
+    /// The flat foreground file of the workspace's team, in `main`: where an open lands when no
+    /// window says which file it shows.
+    pub fn main_foreground(&self) -> Option<Shown> {
+        let (org, _) = self.team_key.split_once(':')?;
+        Some(Shown {
+            window: MAIN_LABEL.to_owned(),
+            org: org.to_owned(),
+            id: super::file_id::foreground_file_id(&self.team_key, None),
+        })
+    }
+}
+
+/// The team keys of the viewer mirror's `workspaces`, `active` first.
+fn teams_of<'a>(viewer: &'a Value, active: Option<&'a str>) -> Vec<&'a str> {
+    let mut teams: Vec<&str> = viewer
+        .get("workspaces")
+        .and_then(Value::as_object)
+        .map(|by_team| Iterator::collect(serde_json::Map::keys(by_team).map(String::as_str)))
+        .unwrap_or_default();
+    if let Some(active) = active {
+        if let Some(at) = Iterator::position(&mut teams.iter(), |team| *team == active) {
+            let team = teams.remove(at);
+            teams.insert(0, team);
+        }
+    }
+    teams
+}
+
+/// The open workspace a session's chat room `room` names, from the viewer mirror `viewer`: the
+/// named (`ws:<slug>`) or folder (`generic:<dir>`) workspace of that id, or the story workspace
+/// of the story `story:<id>` names. The room is the session's own workspace, by the rule a click
+/// on the agent follows (`workspace_for_session`). The active team's workspace comes first.
+pub fn workspace_leaf(viewer: &Value, room: &str, active: Option<&str>) -> Option<WorkspaceLeaf> {
+    let story = room.strip_prefix("story:");
+    if story.is_none() && !room.starts_with("ws:") && !room.starts_with("generic:") {
+        return None;
+    }
+    Iterator::find_map(&mut teams_of(viewer, active).into_iter(), |team| {
+        let list = Value::as_array(&viewer["workspaces"][team])?;
+        Iterator::find_map(&mut list.iter(), |ws| {
+            let id = ws.get("id").and_then(Value::as_str)?;
+            let hit = match story {
+                Some(story) => {
+                    ws.get("kind").and_then(Value::as_str) == Some("story")
+                        && ws.get("storyId").and_then(Value::as_str).unwrap_or(id) == story
+                }
+                None => id == room,
+            };
+            hit.then(|| WorkspaceLeaf {
+                team_key: team.to_owned(),
+                leaf: id.to_owned(),
+            })
+        })
+    })
+}
+
+/// The active team's current workspace, from the viewer mirror's `activeWorkspace`.
+pub fn current_workspace_leaf(viewer: &Value, active: Option<&str>) -> Option<WorkspaceLeaf> {
+    let team = active?;
+    let leaf = Option::filter(Value::as_str(&viewer["activeWorkspace"][team]), |id| {
+        !str::is_empty(id)
+    })?;
+    Some(WorkspaceLeaf {
+        team_key: team.to_owned(),
+        leaf: leaf.to_owned(),
+    })
 }
 
 type PlacedBy = BTreeMap<String, BTreeMap<String, String>>;
@@ -245,14 +368,16 @@ pub fn arrangement(org: &str, id: &str, file: &GroupFile) -> Value {
     })
 }
 
-/// A `tile_open` that landed: the window and file, the tile, where it landed and the file's
-/// `rev` after it.
+/// A `tile_open` that landed: the window and file, the tile, where it landed, the file's `rev`
+/// after it, and for a landing the window joins ([`Landing::joins`]) the tile to add the tab to
+/// (`None`: the window's focused tile).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Opened {
     pub shown: Shown,
     pub tile: String,
     pub landing: Landing,
     pub rev: u64,
+    pub cell: Option<String>,
 }
 
 /// What a `tile_open` did: its reply, what landed (none for `existing` or a refusal), and the
@@ -274,16 +399,19 @@ impl OpenOutcome {
     }
 }
 
-/// `tile_open` of `tile` for the MCP session `session`, whose agent tile key is `caller`. With
-/// no `window` it lands by [`landing_window`] and [`land`]; a named window lands in the file it
+/// `tile_open` of `tile` for the MCP session `session`, opened by `caller`. With no `window` it
+/// lands by [`landing_window`] and [`land`], in `home` (the agent's workspace's file, else the
+/// current one's) when no window says which file it shows; a named window lands in the file it
 /// shows. `store_for` opens an org's group store. It writes as `Writer::Agent` and never
 /// focuses or raises a window. `tiles` is the session's tiles flag.
+#[allow(clippy::too_many_arguments)]
 pub fn open_tile(
     registry: &WindowRegistry,
     store_for: impl Fn(&str) -> Result<GroupStore, String>,
     tiles: bool,
     session: &str,
-    caller: Option<&str>,
+    caller: Caller<'_>,
+    home: Option<Shown>,
     tile: &str,
     window: Option<WindowChoice>,
 ) -> Result<OpenOutcome, String> {
@@ -301,9 +429,16 @@ pub fn open_tile(
             Ok(label) => shown_in_window(registry, &label),
             Err(reply) => return Ok(OpenOutcome::reply(reply)),
         },
-        None => landing_window(registry, caller, |shown| {
-            store_for(&shown.org).ok()?.group_head(&shown.id).ok()??.1
-        }),
+        None => {
+            let keys: Vec<&str> = Iterator::collect(Iterator::flatten(
+                [caller.tile, caller.workspace].into_iter(),
+            ));
+            landing_window(registry, &keys, |shown| {
+                let store = Result::ok(store_for(&shown.org))?;
+                Result::ok(GroupStore::group_head(&store, &shown.id))??.1
+            })
+            .or(home)
+        }
     };
     let Some(shown) = shown else {
         return Ok(OpenOutcome::reply(Reply::validation(
@@ -346,6 +481,10 @@ pub fn open_tile(
             "landing": landed,
         })
     };
+    let cell = match landed {
+        Landing::AgentTile => caller.workspace.map(str::to_owned),
+        _ => None,
+    };
     Ok(match written {
         Ok(placed) => OpenOutcome {
             reply: Reply::Ok {
@@ -356,6 +495,7 @@ pub fn open_tile(
                 tile: tile.to_owned(),
                 landing: landed,
                 rev: placed.rev,
+                cell,
             }),
             pin_first: None,
         },
@@ -365,9 +505,20 @@ pub fn open_tile(
                 .ok()
                 .flatten()
                 .map_or(0, |(rev, _, _)| rev);
-            OpenOutcome::reply(Reply::Ok {
-                result: result(rev),
-            })
+            OpenOutcome {
+                reply: Reply::Ok {
+                    result: result(rev),
+                },
+                // A joined tab is the window's to add: it is told, as for a written open.
+                opened: landed.joins().then(|| Opened {
+                    shown: shown.clone(),
+                    tile: tile.to_owned(),
+                    landing: landed,
+                    rev,
+                    cell,
+                }),
+                pin_first: None,
+            }
         }
         Err(
             reply @ Reply::Refused {
