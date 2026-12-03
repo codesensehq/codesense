@@ -219,9 +219,7 @@ describe("recording a ⌃ chord", () => {
   it("records ⌃⌥⌘K on macOS and shows it with its ⌃", async () => {
     setPlatform("MacIntel");
     await record({ key: "k", metaKey: true, ctrlKey: true, altKey: true });
-    expect(useShortcutsStore.getState().shortcuts["settings.open"]).toBe(
-      "Ctrl+CmdOrCtrl+Alt+K",
-    );
+    expect(useShortcutsStore.getState().shortcuts["settings.open"]).toBe("Ctrl+CmdOrCtrl+Alt+K");
     expect(screen.getByTestId("shortcut-row-settings.open-current")).toHaveTextContent("⌃⌘⌥K");
   });
 
