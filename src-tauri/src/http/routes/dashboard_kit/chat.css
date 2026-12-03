@@ -255,6 +255,7 @@
 .cs-emoji .ep-tabs::-webkit-scrollbar,.cs-emoji .ep-tones::-webkit-scrollbar{display:none}
 .cs-emoji .ep-tabs{padding:0 4px}
 .cs-emoji .ep-tabs button{position:relative;flex:1 0 28px;display:grid;place-items:center;height:33px;border-radius:var(--cs-radius-sm) var(--cs-radius-sm) 0 0;color:var(--cs-muted-fg)}
+.cs-emoji .ep-tabs button[hidden]{display:none}
 .cs-emoji .ep-tabs button:hover{background:var(--cs-hover);color:var(--cs-fg)}
 .cs-emoji .ep-tabs button[aria-selected="true"]{color:var(--cs-fg)}
 .cs-emoji .ep-tabs button[aria-selected="true"]::after{content:"";position:absolute;left:7px;right:7px;bottom:-1px;height:2px;border-radius:2px;background:var(--cs-accent)}
