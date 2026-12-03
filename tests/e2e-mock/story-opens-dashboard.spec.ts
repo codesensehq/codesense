@@ -4,12 +4,21 @@ import { expect, test, type Page } from "@playwright/test";
 /**
  * A story file (an `.md` whose front matter says `type: story`) opens its team's story page in the
  * tab of that file, from the ways of opening a file the left nav offers, in a real browser
- * (`?nav=demo`, whose team sets `story_page`). Opening it again focuses that tab; a plain
- * markdown file stays markdown.
+ * (`?nav=demo`, switched to the docs team, which sets `story_page`). Opening it again focuses that
+ * tab; a plain markdown file stays markdown.
  */
 async function openDemo(page: Page) {
   await page.setViewportSize({ width: 1400, height: 860 });
   await page.goto("/?nav=demo");
+  // The demo boots in its own team, which has no story page; the docs team has one.
+  await page.waitForFunction(() =>
+    window.__stores?.useOrgStore.getState().orgs.some((o) => o.slug === "codesense/docs"),
+  );
+  await page.evaluate(() => {
+    const org = window.__stores!.useOrgStore.getState();
+    org.setActiveOrg("codesense/docs");
+    org.setActiveTeam("getting-started");
+  });
   await page.getByRole("button", { name: /^26-agent-inbox/ }).click();
 }
 
@@ -166,8 +175,6 @@ async function openAgentChat(page: Page) {
   });
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?nav=demo");
-  await page.getByRole("button", { name: "CodeSense Docs / getting-started" }).click();
-  await page.getByText("Acme Widgets", { exact: true }).click();
   await page.getByText("AID-4", { exact: true }).last().click();
   await page.getByTestId("chat-cli-switch-nav-aid4-a-chat").click();
   const chat = page.locator('[data-testid="chat-overlay"]').first();
