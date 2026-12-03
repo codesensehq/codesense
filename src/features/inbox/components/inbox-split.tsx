@@ -54,6 +54,8 @@ export function InboxSplit({
   const runningAgent = useRunningAgent(tab.sessionId);
   const extras = useContext(ChatOverlayExtrasContext);
   const target = useAgentInboxRailStore((s) => s.bySession[tab.sessionId]);
+  // A chat shown after its agent ended (its history) stands as a running agent's does.
+  const live = runningAgent || target?.ended === true;
   const shown = shownView ?? target?.shown === true;
   const hasChat = !!target || shownView !== undefined;
   const ref = useRef<HTMLDivElement>(null);
@@ -77,7 +79,7 @@ export function InboxSplit({
   const size = split.width > 0 ? split : UNMEASURED;
   const style: React.CSSProperties = { position: "absolute", inset: 0 };
 
-  const covered = shown && runningAgent && visible;
+  const covered = shown && live && visible;
 
   return (
     // `flex-1 min-h-0`: under the caption it takes exactly the height left, never `h-full`
@@ -95,11 +97,11 @@ export function InboxSplit({
       {/* Hidden behind the CLI, the chat keeps its layout box (`visibility`, not `display`, so
           its scroll position holds) and takes no keys, clicks or focus. A hidden chat whose CLI
           exited is unmounted: the tab is a plain shell, and only the person's choice is kept. */}
-      {hasChat && visible && (runningAgent || shown) && (
+      {hasChat && visible && (live || shown) && (
         <div
           data-surface="canvas"
-          hidden={!runningAgent}
-          className={runningAgent ? "contents" : "hidden"}
+          hidden={!live}
+          className={live ? "contents" : "hidden"}
           style={shown ? undefined : { visibility: "hidden" }}
           inert={!shown}
         >
@@ -110,7 +112,7 @@ export function InboxSplit({
               teamKey={teamKey}
               composeRequest={target?.composeRequest ?? 0}
               size={size}
-              visible={runningAgent && shown}
+              visible={live && shown}
               style={style}
               slot={chatSlot}
               // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.

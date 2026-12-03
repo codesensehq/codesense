@@ -11,8 +11,9 @@ import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 /**
  * A terminal tab's Chat | CLI switch over its session: unread mail on Chat, the lines its CLI
  * held and what the CLI needs on CLI, and ⌘I as the key. Nothing renders while no agent CLI runs
- * in the session. A strip tab's caption labels it by its width; a tile's tab bar shows icons only
- * and takes the CLI's asks from the needs-you set (`inputNeeded`).
+ * in the session, unless the tab is an agent's (`agent`). A strip tab's caption labels it by its
+ * width; a tile's tab bar shows icons only and takes the CLI's asks from the needs-you set
+ * (`inputNeeded`).
  */
 export function SessionChatCliSwitch({
   tabId,
@@ -23,6 +24,7 @@ export function SessionChatCliSwitch({
   iconOnly = false,
   disabledReason = null,
   inputNeeded,
+  agent = false,
 }: {
   tabId: string;
   sessionId: string;
@@ -33,6 +35,8 @@ export function SessionChatCliSwitch({
   disabledReason?: string | null;
   /** A tile's: whether the needs-you set holds an ask its CLI answers. */
   inputNeeded?: boolean;
+  /** The tab is an agent's: the switch stays once its CLI has ended, for the chat's history. */
+  agent?: boolean;
 }) {
   const viewerNeeds = useCliNeedsYou(sessionId);
   // The set leaves a startup screen out on purpose: that one is still the host's session row's,
@@ -49,7 +53,7 @@ export function SessionChatCliSwitch({
   const counts = useTabInboxCounts(sessionId);
   const heldLines = useHeldLines(sessionId);
   const shortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-agent-inbox"));
-  if (!running) return null;
+  if (!running && !agent) return null;
   return (
     <ChatCliSwitch
       tabId={tabId}
