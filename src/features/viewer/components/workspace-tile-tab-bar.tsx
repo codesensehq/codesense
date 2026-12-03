@@ -134,7 +134,6 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
       sessionId={tab.sessionId}
       mode={chatShown ? "chat" : "cli"}
       iconOnly
-      party
       inputNeeded={inputNeeded}
       // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
       onChange={(next, how) => {
