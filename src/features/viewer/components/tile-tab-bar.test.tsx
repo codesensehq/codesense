@@ -226,6 +226,21 @@ describe("TileTabBar on a file tab", () => {
     expect(document.querySelector("[data-tile-tab-dot]")).toBeNull();
   });
 
+  it("dims an unloaded tab's icon and says it was unloaded in its name", () => {
+    const { rerender } = bar({ tabs: [{ ...DOC, unloaded: true }] });
+    expect(
+      screen.getByRole("tab", { name: "team-handbook.md · unloaded to save memory" }),
+    ).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-unloaded]")?.className).toContain("opacity-50");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar tabs={[DOC]} activeKey={DOC.key} onSelect={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole("tab", { name: "team-handbook.md" })).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-unloaded]")).toBeNull();
+  });
+
   it("names a preview tab in italics, and a pinned one upright", () => {
     const { rerender } = bar({ tabs: [{ ...DOC, preview: true }] });
     const name = () => document.querySelector("[data-tile-tab-name]")!;

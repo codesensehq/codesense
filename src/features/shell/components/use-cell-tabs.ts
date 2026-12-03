@@ -39,6 +39,7 @@ import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useEvictedKeys } from "@/shared/tiling/tile-keep-alive";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import {
   activateTab,
@@ -82,6 +83,8 @@ export function useCellTabs(teamKey: string | null): {
   );
   const [badges, setBadges] = useState(NO_BADGES);
   const dirtyFiles = useDirtyTileFiles();
+  // Tabs the keep-alive unloaded while hidden: each reloads when it shows.
+  const evicted = useEvictedKeys();
   const privateShown = usePrivateShownTiles();
   const previews = useTilePreviews();
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
@@ -126,7 +129,11 @@ export function useCellTabs(teamKey: string | null): {
           badge: badges.get(key) ?? null,
         });
         const label = labels[key];
-        const file = { dirty: dirtyFiles.has(key), preview: isPreviewIn(cells, previews, key) };
+        const file = {
+          dirty: dirtyFiles.has(key),
+          preview: isPreviewIn(cells, previews, key),
+          unloaded: evicted.has(key),
+        };
         if (privateShown.has(key)) return { ...withPrivateOverride(face), ...file };
         if (!label || label === face.name) return { ...face, ...file };
         // A renamed agent keeps its own name in the tooltip.
@@ -178,6 +185,7 @@ export function useCellTabs(teamKey: string | null): {
       setCells,
       badges,
       dirtyFiles,
+      evicted,
       privateShown,
       previews,
       labels,
