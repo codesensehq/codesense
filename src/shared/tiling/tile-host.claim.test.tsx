@@ -258,6 +258,30 @@ describe("a tile shown here whose body another window holds", () => {
     expect(claims.asked).toEqual(["b", "b"]);
   });
 
+  it("withdraws again a claim whose withdraw reached the host before it booked", async () => {
+    const claims = claimGate(["b"]);
+    mountWith(claims.gate, ["a", "b"]);
+    await flush();
+    slice(false);
+    await flush();
+    // The first withdraw found nothing booked; the claim then books pending.
+    expect(claims.withdrawn).toEqual(["b"]);
+    await claims.answer("b", { status: "pending", reason: "visible" });
+    expect(claims.withdrawn).toEqual(["b", "b"]);
+  });
+
+  it("leaves a claim ended pending alone when a newer claim followed its withdraw", async () => {
+    const claims = claimGate(["b"]);
+    mountWith(claims.gate, ["a", "b"]);
+    await flush();
+    slice(false);
+    await flush();
+    slice(true);
+    await flush();
+    await claims.answer("b", { status: "pending", reason: "visible" });
+    expect(claims.withdrawn).toEqual(["b"]);
+  });
+
   it("a background tab raises no claim until it is the active one", async () => {
     const claims = claimGate(["a2"]);
     const host = (active: string) => (
