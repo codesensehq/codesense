@@ -3,6 +3,7 @@
 //! Provider media (GIPHY, KLIPY) is held in memory only, never on disk, as their terms
 //! require; everything else keeps the content-addressed disk cache.
 pub(crate) mod index;
+pub(crate) mod ingest;
 pub(crate) mod memory;
 pub(crate) mod preview;
 pub(crate) mod purge;
