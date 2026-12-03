@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * Which view the left nav shows: Agents, Context or Workspaces. The choice is kept per local
+ * Which view the left nav shows: Context, Agents or Workspaces, in that order. The choice is kept per local
  * profile, so each person on this Mac comes back to the view they left. With tiles off the nav
  * is today's nav, Context only.
  */
@@ -12,9 +12,10 @@ import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 
 export type LeftNavView = "agents" | "context" | "workspaces";
 
+/** The nav's views in the order they show: Context first, then Agents, then Workspaces. */
 export const LEFT_NAV_VIEWS: readonly { id: LeftNavView; label: string }[] = [
-  { id: "agents", label: "Agents" },
   { id: "context", label: "Context" },
+  { id: "agents", label: "Agents" },
   { id: "workspaces", label: "Workspaces" },
 ];
 

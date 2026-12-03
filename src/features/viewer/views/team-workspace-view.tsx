@@ -266,7 +266,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   const navRefreshKey = useFileRefreshStore((s) => s.fileRefreshKeys[navRefreshPath]) ?? 0;
 
   const isActiveView = useActiveTeamKey() === teamKey;
-  // With tiles on, the nav switches between Agents, Context and Workspaces.
+  // With tiles on, the nav switches between Context, Agents and Workspaces.
   const navViewsOn = useNavViewsOn();
   const [navView, setNavView] = useLeftNavView();
   // F.4: single full-tree scan (scope="") shared by the nav, the viewer tabs

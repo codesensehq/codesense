@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { readNavViews, useLeftNavViewStore } from "./left-nav-view";
+import { LEFT_NAV_VIEWS, readNavViews, useLeftNavViewStore } from "./left-nav-view";
+
+describe("LEFT_NAV_VIEWS", () => {
+  it("shows Context first, then Agents, then Workspaces", () => {
+    expect(LEFT_NAV_VIEWS.map((v) => v.id)).toEqual(["context", "agents", "workspaces"]);
+    expect(LEFT_NAV_VIEWS.map((v) => v.label)).toEqual(["Context", "Agents", "Workspaces"]);
+  });
+});
 
 describe("readNavViews", () => {
   it("keeps each profile's valid choice and drops the rest", () => {
