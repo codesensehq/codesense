@@ -1858,3 +1858,96 @@ fn a_closed_entry_with_a_refused_ref_is_refused_or_dropped() {
         vec![entry(&closed_tile("ws-2", 0))]
     );
 }
+
+fn tabs_op(leaf_id: &str, tabs: &[&str], active: &str) -> KitOp {
+    op(serde_json::json!({"op": "tabs", "leafId": leaf_id, "tabs": tabs, "active": active}))
+}
+
+/// A window's tabs op reaches the file and comes back after a restart. A tile placed by a ref
+/// another tile lists as a tab takes it from that tile, and a tab set without the tile's own ref
+/// is refused.
+#[test]
+fn a_tiles_tabs_written_by_op_survive_a_restart() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    s.write(
+        "main",
+        by(window("main"), 0, vec![place("ws-a"), place("ws-b")]),
+    )
+    .unwrap();
+    let tabs = ["ws-a", "story-page:DEMO-63", "notes:scratch"];
+    s.write(
+        "main",
+        by(
+            window("main"),
+            1,
+            vec![tabs_op("ws-a", &tabs, "notes:scratch")],
+        ),
+    )
+    .unwrap();
+    drop(s);
+
+    let s = store(tmp.path(), true);
+    let root = s.load("main").unwrap().file.root.unwrap();
+    assert_eq!(
+        crate::groups::ops::leaf_node(&root, "ws-a"),
+        Some(tabbed("ws-a", &tabs, "notes:scratch"))
+    );
+    assert_eq!(
+        crate::groups::ops::leaf_node(&root, "ws-b"),
+        Some(leaf("ws-b"))
+    );
+
+    s.write("main", by(agent("s1"), 2, vec![place("notes:scratch")]))
+        .unwrap();
+    let root = s.load("main").unwrap().file.root.unwrap();
+    assert_eq!(
+        crate::groups::ops::leaf_node(&root, "ws-a"),
+        Some(tabbed("ws-a", &["ws-a", "story-page:DEMO-63"], "ws-a"))
+    );
+    assert_eq!(leaves_of(&s, "main"), ["ws-a", "ws-b", "notes:scratch"]);
+
+    match s.write(
+        "main",
+        by(
+            window("main"),
+            3,
+            vec![tabs_op(
+                "ws-b",
+                &["story-page:DEMO-64"],
+                "story-page:DEMO-64",
+            )],
+        ),
+    ) {
+        Err(StoreError::InvalidTree(why)) => assert!(why.contains("own ref"), "{why}"),
+        other => panic!("a tab set without its own ref: {other:?}"),
+    }
+    assert_eq!(s.load("main").unwrap().file.rev, 3, "nothing was written");
+}
+
+/// A window's tree op batched with tabs for a tile an agent closed since its base: the rebase
+/// runs the tabs as nothing, so the person's swap still lands and nothing collides.
+#[test]
+fn tabs_for_a_tile_closed_meanwhile_never_fail_the_ops_beside_them() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    s.write(
+        "main",
+        by(
+            window("main"),
+            0,
+            vec![place("ws-a"), place("ws-b"), place("ws-c")],
+        ),
+    )
+    .unwrap();
+    let close = op(serde_json::json!({"op": "close", "leafId": "ws-c"}));
+    s.write("main", by(agent("s1"), 1, vec![close])).unwrap();
+
+    let swap = op(serde_json::json!({"op": "swap", "a": "ws-a", "b": "ws-b"}));
+    let tabs = tabs_op("ws-c", &["ws-c", "notes:scratch"], "notes:scratch");
+    let placed = s
+        .write("main", by(window("main"), 1, vec![swap, tabs]))
+        .unwrap();
+    assert_eq!(placed.rev, 3);
+    assert_eq!(leaves_of(&s, "main"), ["ws-b", "ws-a"]);
+}

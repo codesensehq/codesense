@@ -8,30 +8,28 @@
  * The record holds only the joined keys: never the workspace's own id, nor a terminal's tab,
  * which the workspace's agents bring back themselves. A recorded key another tile shows when the
  * workspace restores (a copy's tabs, the original still showing them) is shared, not owned: the
- * record keeps it while the workspace's cell changes, until the cell shows it itself.
+ * record keeps it while the workspace's cell changes, until the cell shows it itself. So is every
+ * recorded key when an open put none of them back (after a restart, an MCP ensure): the cell's
+ * first change keeps them rather than saving the cell alone over the record.
  */
 import {
   namedWorkspaceRows,
   setNamedWorkspaceTabs,
   type NamedWorkspaceTabs,
 } from "@/shared/stores/named-workspaces";
-import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import {
+  cellsOfTeam,
+  keepsTab,
+  restoreCellTabs,
+  useTileCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
-import { tileKindOf } from "@/shared/tiling/tile-kinds";
-import {
-  activateTab,
-  openTab,
-  tabsOf,
-  withCell,
-  type CellTabsMap,
-} from "@/shared/tiling/tile-tabs";
+import { tabsOf, withCell, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 /** Whether `key` is a tab a workspace's record keeps: one a tile kind names, not a terminal. */
 function keepsKey(id: string, key: string): boolean {
-  if (key === id) return false;
-  const kind = tileKindOf(key);
-  return kind !== null && kind !== "agent" && kind !== "shell";
+  return key !== id && keepsTab(key);
 }
 
 /** Per workspace, the recorded keys another tile showed when it restored. */
@@ -58,23 +56,12 @@ export function restoreJoinedTabs(
   const leaves = new Set(
     leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
   );
-  const shared: string[] = [];
+  const keys = saved.keys.filter((key) => keepsKey(id, key));
+  let shared: string[] = [];
   useTileCellTabs.getState().update(teamKey, (cells) => {
-    shared.length = 0;
-    let next = cells;
-    for (const key of saved.keys) {
-      if (!keepsKey(id, key)) continue;
-      const holder = leaves.has(key) ? key : cellHoldingTab(next, key);
-      if (holder !== null) {
-        if (holder !== id) shared.push(key);
-        continue;
-      }
-      next = openTab(next, id, key, { index: tabsOf(next, id).keys.length, activate: false });
-    }
-    if (saved.active && tabsOf(next, id).keys.includes(saved.active)) {
-      next = activateTab(next, id, saved.active);
-    }
-    return next;
+    const restored = restoreCellTabs(cells, id, { ...saved, keys }, leaves);
+    shared = restored.shared;
+    return restored.cells;
   });
   if (shared.length > 0) sharedKeys.set(id, shared);
   else sharedKeys.delete(id);
@@ -87,6 +74,17 @@ function recordOf(cells: CellTabsMap, id: string): NamedWorkspaceTabs | undefine
   const shared = (sharedKeys.get(id) ?? []).filter((key) => !joined?.keys.includes(key));
   if (shared.length === 0) return joined;
   return { ...joined, keys: [...(joined?.keys ?? []), ...shared] };
+}
+
+/** Forgets each of workspace `id`'s shared keys its cell showed in `before` and no longer does:
+ *  the person closed it there, or moved it out. */
+function dropClosedShared(id: string, before: CellTabsMap, cells: CellTabsMap): void {
+  const shared = sharedKeys.get(id);
+  if (!shared || !before.has(id)) return;
+  const was = tabsOf(before, id).keys;
+  const now = tabsOf(cells, id).keys;
+  const kept = shared.filter((key) => !was.includes(key) || now.includes(key));
+  if (kept.length !== shared.length) sharedKeys.set(id, kept);
 }
 
 /** Forgets every workspace's shared keys, so a test starts with none. */
@@ -118,6 +116,14 @@ export function followJoinedTabs(): () => void {
       for (const id of sharedKeys.keys()) if (!rows.some((r) => r.id === id)) sharedKeys.delete(id);
       for (const row of rows) {
         if (!row.open || cells.get(row.id) === before.get(row.id)) continue;
+        if (!before.has(row.id) && row.tabs && !sharedKeys.has(row.id)) {
+          const shown = tabsOf(cells, row.id).keys;
+          sharedKeys.set(
+            row.id,
+            row.tabs.keys.filter((key) => !shown.includes(key)),
+          );
+        }
+        dropClosedShared(row.id, before, cells);
         setNamedWorkspaceTabs(row.id, recordOf(cells, row.id));
       }
     }

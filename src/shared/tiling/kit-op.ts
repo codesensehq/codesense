@@ -7,6 +7,8 @@
  *
  * `remember`, `forget` and `reopen` keep the file's closed list beside the tree. The window
  * decides each from its tiles and their tabs; the store keeps the list and runs the tree half.
+ * `tabs` keeps a tile's tabs on its leaf in the file; the window's tree holds none, so it runs
+ * there as nothing.
  */
 import type { ClosedEntry } from "./tile-keys";
 
@@ -103,6 +105,15 @@ interface ReopenOp {
   leafId: string;
 }
 
+/** Set a tile's tabs, in order, and the one it shows; no tabs (and an empty `active`) is the one
+ *  tab, its own ref. */
+interface TabsOp {
+  op: "tabs";
+  leafId: string;
+  tabs: string[];
+  active: string;
+}
+
 export type KitOp =
   | PlaceOp
   | SplitAtOp
@@ -117,4 +128,5 @@ export type KitOp =
   | UnpinOp
   | RememberOp
   | ForgetOp
-  | ReopenOp;
+  | ReopenOp
+  | TabsOp;
