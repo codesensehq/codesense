@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { findLeafPath } from "@/shared/tiling/mosaic-tree";
 import { useTileExpand } from "@/shared/stores/tile-expand";
 import { TileHost } from "@/shared/tiling/tile-host";
@@ -72,7 +73,9 @@ describe("expand", () => {
   it("the chip reads the hidden count, announces politely and restores on click", () => {
     useTileExpand.getState().toggle(TEAM, "a");
     render(<TileExpandChip teamKey={TEAM} name="Build" hidden={2} />);
-    const chip = screen.getByRole("button", { name: "Expanded · 2 hidden · ⇧⌘M" });
+    const chip = screen.getByRole("button", {
+      name: `Expanded · 2 hidden · ${formatKeystrokeDisplay("CmdOrCtrl+Shift+M")}`,
+    });
     expect(screen.getByRole("status")).toHaveTextContent("Expanded Build, 2 tiles hidden");
     expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
     fireEvent.click(chip);

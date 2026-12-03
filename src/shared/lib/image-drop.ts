@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { basename } from "@/shared/lib/path";
 
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
 /** True when the path's extension is a picture an agent can read (PNG, JPEG, GIF, WebP). */
 export function isImagePath(path: string): boolean {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  const name = basename(path);
   const dot = name.lastIndexOf(".");
   return dot > 0 && IMAGE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
 }
