@@ -8,10 +8,15 @@
  * agent the tile shows crashed as well as one that has ended. An agent on an offline machine keeps
  * Stop… dimmed with the reason. The Foreman's tile has no Stop…: it is stopped from its page.
  */
+import { Check } from "lucide-react";
 import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { isForemanAgent } from "@/features/foreman/open-foreman";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { openAgentFullView, teamAgentPage } from "@/features/inbox/lib/agent-full-view";
@@ -35,6 +40,7 @@ import type { AgentSessionRow } from "@/tauri/commands";
 import { useAgentWaiting } from "../lib/agent-waiting";
 import { useEditorChoice } from "../lib/cli-workspace/store/terminal-selectors";
 import { editorLaunchLabel } from "../lib/editor-launch-label";
+import { jumpToSessionDivider, sessionSub, useRoleChatSessions } from "../lib/role-chat-sessions";
 import { sessionOfAgentKey } from "../lib/session-of-agent-key";
 import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
@@ -149,6 +155,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
     storyId: r?.provenance?.storyId || null,
   }));
   const { sessionId } = found;
+  const roleSessions = useRoleChatSessions(found.handle);
   const { ws, offline } = useAgentHome(sessionId);
   const { problem } = useAgentTileProblem(tileKey);
   const interrupt = useAgentTileInterrupt(tileKey, useAgentWaiting(sessionId) !== null);
@@ -212,6 +219,29 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         >
           Agent page
         </DropdownMenuItem>
+      )}
+      {roleSessions.length > 0 && (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>Sessions</DropdownMenuLabel>
+          {roleSessions.map((s, i) => (
+            <DropdownMenuItem
+              key={s.sessionId}
+              data-testid="role-session-item"
+              onSelect={() => s.endedAtMs !== null && jumpToSessionDivider(s.sessionId)}
+            >
+              <span className="flex w-full items-center gap-2">
+                {s.endedAtMs === null ? (
+                  <Check className="size-3.5" />
+                ) : (
+                  <span className="size-3.5" />
+                )}
+                <span>Session {roleSessions.length - i}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{sessionSub(s)}</span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </>
       )}
       {ends && <DropdownMenuSeparator />}
       {!stopRule.shown ? (
