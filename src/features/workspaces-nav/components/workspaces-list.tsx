@@ -32,6 +32,7 @@ import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
+import { basename } from "@/shared/lib/path";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import {
@@ -87,7 +88,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     () =>
       workspaces.map((ws) => ({
         id: ws.id,
-        name: ws.storyId ?? ws.storyTitle ?? ws.cwd.split("/").filter(Boolean).pop() ?? ws.id,
+        name: ws.storyId ?? ws.storyTitle ?? (basename(ws.cwd) || undefined) ?? ws.id,
         storyId: ws.storyId,
         storyTitle: ws.storyTitle,
         storyFilePath: ws.kind === "story" ? ws.storyFilePath : undefined,
@@ -397,7 +398,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           data-dot={row.open ? "open" : "closed"}
           className={cn(
             "size-2 shrink-0 rounded-full",
-            row.open ? "bg-emerald-500" : "border border-muted-foreground",
+            row.open ? "bg-primary" : "border border-muted-foreground",
           )}
         />
         {renaming ? (
@@ -427,12 +428,10 @@ const WorkspaceRow = memo(function WorkspaceRow({
           {needs && <StatusMark mark="question" size="sm" />}
           {unsaved && (
             <>
-              <span className="text-amber-600 group-hover/ws:hidden dark:text-amber-400">
-                Unsaved
-              </span>
+              <span className="text-warning-ink group-hover/ws:hidden">Unsaved</span>
               <button
                 type="button"
-                className="hidden rounded px-1 text-amber-600 hover:bg-accent/40 group-hover/ws:inline dark:text-amber-400"
+                className="hidden rounded px-1 text-warning-ink hover:bg-accent/40 group-hover/ws:inline"
                 onClick={() => save(row.id)}
               >
                 Save…
