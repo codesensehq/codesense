@@ -38,7 +38,7 @@ export function isDocPath(path: string): boolean {
 
 /** A generic workspace's directory: absolute (`/…` or a drive letter), local (no leading `//`,
  *  `/\`, `\\` or `\/`), at most 4096 characters, no control character, no `.` or `..` segment. */
-export function isGenericDir(dir: string): boolean {
+function isGenericDir(dir: string): boolean {
   if (!(dir.startsWith("/") || /^[A-Za-z]:[/\\]/.test(dir))) return false;
   if (["//", "/\\", "\\\\", "\\/"].some((unc) => dir.startsWith(unc))) return false;
   // eslint-disable-next-line no-control-regex
