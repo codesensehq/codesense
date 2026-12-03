@@ -77,7 +77,7 @@ export function CellRailName({ cell }: { cell: string }) {
 }
 
 /** The cell whose tabs hold `key`: the cell listing it, else the key's own one-tab cell. */
-function cellOf(cells: CellTabsMap, key: string): string {
+export function cellOf(cells: CellTabsMap, key: string): string {
   for (const [cell, tabs] of cells) if (tabs.keys.includes(key)) return cell;
   return key;
 }
@@ -116,17 +116,20 @@ export function TileFocusFrame({
 export function TileTabFrame({
   tileKey,
   overlay = false,
+  bar,
   children,
 }: {
   tileKey: string;
   /** Shown as a pin's overlay: no tab bar, whose close, drag and menu act on the tree. */
   overlay?: boolean;
+  /** The bar drawn instead of the cell's own: a workspace tile's, for a tab joined to it. */
+  bar?: ReactNode;
   children: ReactNode;
 }) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
   return (
-    <CellFrame view={view} tileKey={tileKey} overlay={overlay}>
+    <CellFrame view={view} tileKey={tileKey} overlay={overlay} bar={bar}>
       {children}
     </CellFrame>
   );
@@ -136,11 +139,13 @@ function CellFrame({
   view,
   tileKey,
   overlay,
+  bar,
   children,
 }: {
   view: TileTabsView;
   tileKey: string;
   overlay: boolean;
+  bar?: ReactNode;
   children: ReactNode;
 }) {
   const cell = cellOf(view.cells, tileKey);
@@ -168,7 +173,9 @@ function CellFrame({
       className="cs-tile-frame flex h-full w-full flex-col"
     >
       {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
-      {shownAs ? null : (
+      {shownAs ? null : bar ? (
+        bar
+      ) : (
         <TileTabBar
           tabs={tabs.keys.map((key) => waitingMark(problemMark(view.describe(key))))}
           activeKey={tabs.active}

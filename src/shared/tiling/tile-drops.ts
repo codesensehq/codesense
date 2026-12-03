@@ -12,7 +12,7 @@
  */
 import { findLeafPath, leafWorkspaceIds, moveLeaf, splitAt, swapLeaves } from "./mosaic-tree";
 import { joinTaken, splitTaken, takeTab, type TileLayout, type TileRename } from "./tile-keys";
-import { openTab, tabsOf } from "./tile-tabs";
+import { openTab, tabsOf, withCell } from "./tile-tabs";
 import { narrowsUnderFloor } from "./width-solver";
 import {
   EDGE_SPLIT,
@@ -87,6 +87,52 @@ export function dropAt(
   if (side === "center") return joinTaken(taken, source.key, tileId);
   const { axis, side: at } = EDGE_SPLIT[side];
   return splitTaken(taken, source.key, own ? taken.source : tileId, axis, at);
+}
+
+/**
+ * Drops `source` on another tile's tab bar, as tabs of `cell` from its tab `index` on (clamped to
+ * its tabs), the dropped tab shown there. A tab joins as it does on a centre; a tile brings every
+ * tab it holds, in order, showing the one it showed, and closes. Null when the drop is refused or
+ * moves nothing: a drop on its own tile's bar (that is a reorder), a tile or a cell not in the
+ * tree, a tab whose key is another tile's id, a terminal, or a cell with no room.
+ */
+export function dropOnBar(
+  layout: TileLayout,
+  source: TileDragSource,
+  cell: string,
+  index: number,
+): TileDrop | null {
+  const { tree } = layout;
+  if (source.kind === "terminal" || source.cell === cell) return null;
+  if (!tree || !findLeafPath(tree, source.cell) || !findLeafPath(tree, cell)) return null;
+  const held = tabsOf(layout.cells, source.cell);
+  const keys = source.kind === "tab" ? [source.key] : held.keys;
+  const shown = source.kind === "tab" ? source.key : held.active;
+  // The namesake tab goes last, so its tile closes rather than takes another tab's name.
+  const order = [
+    ...keys.filter((k) => k !== source.cell),
+    ...keys.filter((k) => k === source.cell),
+  ];
+  let rest = layout;
+  let left = source.cell;
+  let closed: string | null = null;
+  let renamed: TileRename | null = null;
+  for (const key of order) {
+    const taken = takeTab(rest, left, key);
+    if (!taken || !findLeafPath(taken.rest.tree, cell)) return null;
+    ({ rest, source: left } = taken);
+    closed = taken.closed ?? closed;
+    renamed = taken.renamed ?? renamed;
+  }
+  let cells = rest.cells;
+  keys.forEach((key, i) => {
+    const at = Math.min(index, tabsOf(cells, cell).keys.length) + i;
+    cells = openTab(cells, cell, key, { index: at, activate: false });
+  });
+  const tabs = tabsOf(cells, cell);
+  if (keys.some((key) => !tabs.keys.includes(key))) return null;
+  cells = withCell(cells, cell, { keys: tabs.keys, active: shown });
+  return { layout: { tree: rest.tree, cells }, cell, closed, renamed };
 }
 
 /** A terminal out of workspace `from`'s panes, dropped as a new tab. */

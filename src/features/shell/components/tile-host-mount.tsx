@@ -78,6 +78,7 @@ import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
   CellRailFace,
   CellRailName,
+  cellOf,
   TileFocusFrame,
   TileTabFrame,
   TileTabsContext,
@@ -351,8 +352,13 @@ function TabFrame({
   overlay: boolean;
   children: ReactNode;
 }) {
-  const kind = bodyKindOf(tileKey, useContext(LeavesContext));
+  const leaves = useContext(LeavesContext);
+  const view = useContext(TileTabsContext);
+  const kind = bodyKindOf(tileKey, leaves);
   if (!kind) return <>{children}</>;
+  // A tab joined to a workspace tile shows that tile's bar, its tab among the terminals'.
+  const cell = view ? cellOf(view.cells, tileKey) : tileKey;
+  const joined = cell !== tileKey && leaves.workspaceIds.has(cell);
   // A workspace tile's frame draws the focus edge and its terminals' tab bar.
   if (kind === WORKSPACE_KIND)
     return (
@@ -365,7 +371,11 @@ function TabFrame({
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
-        <TileTabFrame tileKey={tileKey} overlay={overlay}>
+        <TileTabFrame
+          tileKey={tileKey}
+          overlay={overlay}
+          bar={joined ? <WorkspaceLeafTabBar workspaceId={cell} /> : undefined}
+        >
           {children}
         </TileTabFrame>
       </DiffWorktreesProvider>

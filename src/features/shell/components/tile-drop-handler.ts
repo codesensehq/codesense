@@ -4,7 +4,8 @@
  * tab's own bar or on a terminal's caption in a workspace tile's panes, to its drop. With the tiles flag off nothing starts. The kit's controller
  * (`tile-drag.ts`) follows the pointer; the zones come from the kit's rule over the tiles as
  * drawn (`dragZoneTiles`, `resolveZoneAt`), and the drop runs the kit's op (`dropAt`, `moveTab`)
- * on the layout as it is at the drop.
+ * on the layout as it is at the drop. A tab or a tile dragged over a workspace tile's bar joins
+ * that tile at the bar's gap (`dropOnBar`), the bar marking the gap while it hovers.
  *
  * While the drag is live it holds the status line and posts the zone under the pointer as the
  * hint ("Join as tab: board.html"). Nothing is written until the drop. Esc, a lost pointer, the
@@ -66,6 +67,7 @@ import {
 import {
   dragZoneTiles,
   dropAt,
+  dropOnBar,
   type TileDragSource,
   type TileDropZone,
 } from "@/shared/tiling/tile-drops";
@@ -165,6 +167,38 @@ function barTabs(bar: HTMLElement): { rect: DOMRect; tabs: BarTab[] } {
   return { rect: bar.getBoundingClientRect(), tabs };
 }
 
+/** Another tile's bar a tab or a tile can join, by its cell: a workspace tile's, whose centre
+ *  refuses a join. */
+interface JoinBar {
+  cell: string;
+  rect: DOMRect;
+  tabs: BarTab[];
+}
+
+/** The workspace tiles' bars `source` can join as drawn: none for a terminal or a workspace. */
+function joinBars(teamKey: string, layout: TileLayout, source: TileDragSource): JoinBar[] {
+  const workspaces = workspaceLeavesOf(teamKey);
+  if (source.kind === "terminal" || workspaces.has(source.cell)) return [];
+  const bars: JoinBar[] = [];
+  for (const cell of leafWorkspaceIds(layout.tree)) {
+    if (cell === source.cell || !workspaces.has(cell)) continue;
+    const frame = queryShown(
+      `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`,
+    );
+    const bar = frame?.querySelector<HTMLElement>(":scope > [data-testid='tile-tab-bar']");
+    if (bar) bars.push({ cell, ...barTabs(bar) });
+  }
+  return bars;
+}
+
+/** The place among `cell`'s tabs of a gap in its bar: before the first of its tabs the bar draws
+ *  past the gap (a workspace's own terminals' tabs are not its tabs), else after the last. */
+function barIndex(layout: TileLayout, bar: JoinBar, gap: number): number {
+  const { keys } = tabsOf(layout.cells, bar.cell);
+  const next = bar.tabs.slice(gap).find((t) => t.key !== bar.cell && keys.includes(t.key));
+  return next ? keys.indexOf(next.key) : keys.length;
+}
+
 const inside = (r: DOMRect, p: DragPoint) =>
   p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
 
@@ -186,6 +220,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   let unsubscribe = () => {};
   // The tiles as drawn when the drag starts: any layout change under it cancels it.
   let tiles: ZoneTile[] = [];
+  let bars: JoinBar[] = [];
 
   const showHint = (text: string) => {
     if (text === hint) return;
@@ -193,24 +228,27 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     postStatusLine({ key: STATUS_LINE_HINT_KEY, kind: "info", text });
   };
 
-  /** Where `point` drops: a gap in the source's own bar, else a zone. */
+  /** Where `point` drops: a gap in the source's own bar or in a bar it joins, else a zone. */
   const targetAt = (point: DragPoint) => {
     if (bar && source.kind === "tab" && inside(bar.rect, point))
-      return { gap: reorderGap(point.x, bar.tabs), zone: null, tiles: [] };
-    return { gap: null, zone: resolveZoneAt(point, tiles, { drag }), tiles };
+      return { gap: reorderGap(point.x, bar.tabs), join: null, zone: null, tiles: [] };
+    const join = bars.find((b) => inside(b.rect, point)) ?? null;
+    if (join) return { gap: reorderGap(point.x, join.tabs), join, zone: null, tiles: [] };
+    return { gap: null, join: null, zone: resolveZoneAt(point, tiles, { drag }), tiles };
   };
 
   const show = (point: DragPoint) => {
-    const { gap, zone, tiles } = targetAt(point);
+    const { gap, join, zone, tiles } = targetAt(point);
     setTileDragView({
       source,
       name,
       point,
       tiles,
       zone,
-      gap: gap === null ? null : { cell: source.cell, index: gap },
+      gap: gap === null ? null : { cell: join?.cell ?? source.cell, index: gap },
     });
-    if (gap !== null) showHint(`Move ${name} here`);
+    if (join) showHint(`Join as tab: ${tileNameOf(teamKey, join.cell)}`);
+    else if (gap !== null) showHint(`Move ${name} here`);
     else if (zone) showHint(`${zoneLabel(zone)}: ${tileNameOf(teamKey, zone.tileId)}`);
     else showHint(`Moving ${name}: Esc cancels`);
   };
@@ -229,6 +267,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       onStart: (point) => {
         holdStatusLine();
         tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
+        bars = joinBars(teamKey, start, source);
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
         // save that rebuilds the same tree is no change. So does a dragged terminal ending,
         // exiting or hidden.
@@ -248,9 +287,11 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       },
       onMove: show,
       onDrop: (point) => {
-        const { gap, zone } = targetAt(point);
+        const { gap, join, zone } = targetAt(point);
         end();
-        if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
+        if (join && gap !== null)
+          joinBar(teamKey, source, join.cell, barIndex(start, join, gap), name);
+        else if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
         else if (zone && source.kind === "terminal") dropTerminal(teamKey, source, zone, name);
         else if (zone) drop(teamKey, source, zone, name);
       },
@@ -279,8 +320,9 @@ function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, na
   const { keys } = tabsOf(layout.cells, source.cell);
   // The gap is among the tabs the bar draws; a bar folding tabs into +N draws fewer, so the gap
   // after the last drawn tab is right after it, before the folded ones.
-  const before = shown[gap]?.key;
-  const last = shown.at(-1)?.key;
+  // A workspace's bar also draws its terminals' tabs, which are not the cell's.
+  const before = shown.slice(gap).find((t) => keys.includes(t.key))?.key;
+  const last = shown.filter((t) => keys.includes(t.key)).at(-1)?.key;
   const at = before ? keys.indexOf(before) : last ? keys.indexOf(last) + 1 : keys.length;
   const to = reorderIndex(keys.indexOf(source.key), at);
   if (to === null) return;
@@ -292,6 +334,22 @@ function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, na
     teamKey,
     next ? `Moved ${name} before ${tileNameOf(teamKey, next)}` : `Moved ${name} to the end`,
   );
+}
+
+/** A tab or a tile dropped in a gap of another tile's bar, joining it there; run on the layout as
+ *  it is now. */
+function joinBar(
+  teamKey: string,
+  source: TileDragSource,
+  cell: string,
+  index: number,
+  name: string,
+) {
+  const dropped = dropOnBar(layoutOf(teamKey), source, cell, index);
+  if (!dropped) return;
+  if (!commitTileLayout(teamKey, dropped.layout, { gesture: "tile.dragJoin" })) return;
+  focusTileCell(teamKey, dropped.cell);
+  announce(teamKey, movedText(name, tileNameOf(teamKey, cell), "center"));
 }
 
 /** A drag dropped on a zone, run on the layout as it is now. */
