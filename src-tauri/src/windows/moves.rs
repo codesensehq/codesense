@@ -33,8 +33,7 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
 use super::item_key::{
-    agent_handle, tile_session, ItemKey, TerminalTabRow, LAYOUT_ITEM_KIND, TAB_ITEM_KIND,
-    TILE_ITEM_KIND,
+    tile_session, ItemKey, TerminalTabRow, LAYOUT_ITEM_KIND, TAB_ITEM_KIND, TILE_ITEM_KIND,
 };
 use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
@@ -166,25 +165,13 @@ fn rehydrate_check(_: &Locked<'_>, key: &ItemKey, _: &KindAsk<'_>) -> Option<Kin
 }
 
 /// A `tile`'s check. A terminal tile is refused by `terminal_refusal::check` (it runs on
-/// another Machine, or its local server can't forget a viewer), and any terminal tile, a
-/// shell or an agent, is refused into a satellite while `terminal_refusal::satellite_refused`
-/// holds. A tile is a terminal tile by its leaf id's shape, with or without a mirror row: a
-/// shell's id has no `kind:` prefix. Any other tile moves.
-fn can_move_body_rust(_: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
-    let terminal = ask.facts.terminal.as_ref();
-    let shell = !str::contains(&key.id, ':');
-    if terminal.is_none() && !shell && agent_handle(&key.id).is_none() {
-        return None;
-    }
-    if let Some(Err(refusal)) = terminal.map(terminal_refusal::check) {
-        return Some(KindRefusal {
-            reason: refusal.reason,
-            text: Some(refusal.text),
-        });
-    }
-    (ask.to != MAIN_LABEL && terminal_refusal::satellite_refused()).then(|| KindRefusal {
-        reason: terminal_refusal::reason::SATELLITE,
-        text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
+/// another Machine, or its local server can't forget a viewer). Any other tile moves, and a
+/// terminal tile moves into any window: `main` counts a satellite's terminal tiles as held.
+fn can_move_body_rust(_: &Locked<'_>, _: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
+    let refusal = terminal_refusal::check(ask.facts.terminal.as_ref()?).err()?;
+    Some(KindRefusal {
+        reason: refusal.reason,
+        text: Some(refusal.text),
     })
 }
 
@@ -2653,7 +2640,7 @@ mod tile {
     }
 
     #[test]
-    fn a_terminal_tile_is_refused_into_a_satellite_until_the_refusal_is_lifted() {
+    fn a_terminal_tile_moves_into_a_satellite_or_a_new_window() {
         for (key, facts) in [
             (tile("shell-1"), terminal(None, true)),
             // A shell tile with no mirror row is a terminal tile by its id.
@@ -2663,20 +2650,28 @@ mod tile {
             let reg = WindowRegistry::new();
             let rec = Rec::new(&reg);
             satellite(&rec, "sat-1", &[]);
-            let out = push(&rec, &key, &facts, MAIN_LABEL, "sat-1");
-            assert_eq!(
-                out,
-                MoveStart::Refused {
-                    reason: terminal_refusal::reason::SATELLITE.to_owned(),
-                    text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
-                },
-                "{key:?}"
-            );
-            let out = push(&rec, &key, &facts, MAIN_LABEL, NEW_WINDOW);
-            assert_eq!(reason_of(out), terminal_refusal::reason::SATELLITE);
-            terminal_refusal::without_satellite_refusal(|| {
-                started(push(&rec, &key, &facts, MAIN_LABEL, "sat-1"));
-            });
+            started(push(&rec, &key, &facts, MAIN_LABEL, "sat-1"));
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            started(push(&rec, &key, &facts, MAIN_LABEL, NEW_WINDOW));
+        }
+    }
+
+    #[test]
+    fn a_terminal_tile_into_a_satellite_keeps_the_machine_and_server_refusals() {
+        for (facts, reason) in [
+            (
+                terminal(Some("Studio"), true),
+                terminal_refusal::reason::OTHER_MACHINE,
+            ),
+            (terminal(None, false), terminal_refusal::reason::OLD_SERVER),
+        ] {
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            satellite(&rec, "sat-1", &[]);
+            let out = push(&rec, &tile("shell-1"), &facts, MAIN_LABEL, "sat-1");
+            assert_eq!(reason_of(out), reason);
+            assert!(hand_offs(&rec).is_empty());
         }
     }
 

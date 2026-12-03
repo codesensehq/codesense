@@ -293,7 +293,7 @@ describe("moveTerminalTabToTile", () => {
     expect(cellOf(CELL).keys).toEqual([CELL]);
   });
 
-  it("is refused outside the main window until terminals move across windows", () => {
+  it("is refused outside the main window, which has no strip to move from", () => {
     seed({ w1: ["a", "b"] });
     win.main = false;
     expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(false);

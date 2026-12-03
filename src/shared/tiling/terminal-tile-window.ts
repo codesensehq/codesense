@@ -20,7 +20,7 @@ export const TERMINAL_TILE_COVERED_REASON =
 
 /** Why a terminal does not move into a tile in a satellite window. */
 export const TERMINAL_TILE_SATELLITE_REASON =
-  "A terminal moves into a tile only in the main window, until terminals move across windows. Move it from the main window.";
+  "A terminal moves into a tile only in the main window. Move it there, then move its tile to this window.";
 
 let hostDrawsWorkspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES;
 
