@@ -85,6 +85,8 @@ async function boot(page: Page) {
         set: (v: Internals) => {
           const orig = v.invoke.bind(v);
           v.invoke = (cmd, args) => {
+            // No role read: the chat falls back to the thread read answered here.
+            if (cmd === "list_role_chat") return Promise.resolve(undefined);
             if (cmd === "list_session_inbox" || cmd === "list_thread_inbox")
               return Promise.resolve(conversation(String(args?.handle ?? args?.session ?? "x")));
             if (cmd === "agent_pins") {

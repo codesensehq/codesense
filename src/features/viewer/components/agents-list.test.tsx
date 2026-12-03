@@ -2947,6 +2947,8 @@ describe("AgentsList", () => {
             true,
             // The chat names the send, so its row and the stored message are one row.
             expect.any(String),
+            // No staged image.
+            null,
           ),
         );
         await waitFor(() => expect(box).toHaveValue(""));

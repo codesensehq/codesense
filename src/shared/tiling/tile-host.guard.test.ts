@@ -45,7 +45,12 @@ describe("tile host guards", () => {
   });
 
   it.each(HOST_FILES)("%s never writes the viewer's tabs", (file) => {
-    const text = code(file);
+    // A file tile reads and consumes the anchor an open asked it to scroll to: a scroll
+    // request, not the tabs, so it is the one store access allowed here.
+    const text = code(file).replace(
+      /useViewerStore\.getState\(\)\.(fileHashRequests|consumeFileHash)\b/g,
+      " ",
+    );
     expect(text).not.toMatch(/\bopenTabs\b|\bactiveTab\b/);
     // Reads go through the guarded store (`guardSatelliteItems`); nothing here writes it.
     expect(text).not.toMatch(/useViewerStore\.(setState|getState)\b/);

@@ -50,6 +50,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
         },
       }),
     {
+      subscribe: () => () => {},
       getState: () => ({
         closeTab: mockCloseTab,
         setOpenFileLifecycle: mockSetLifecycle,
