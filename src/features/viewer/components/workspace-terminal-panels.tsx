@@ -1478,6 +1478,8 @@ function TabGridView({
     <MosaicView
       node={root}
       renderLeaf={renderCell}
+      // A preset reshapes the whole tree: every cell moves, and its terminal stays put in it.
+      keepLeavesMounted
       minSizePx={fits ? CELL_MIN_PX : undefined}
       onSizesCommit={(path, sizes) => {
         if (root) {

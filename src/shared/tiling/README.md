@@ -116,6 +116,12 @@ wraps each tile frame's whole tree in a `Profiler` and records every commit unde
 it as `tile:<id>`. A row that changes one tile then asserts that no other tile
 committed.
 
+**`keepLeavesMounted` keeps a moved leaf.** A leaf that moves to another split is
+otherwise mounted again in its new place. With the prop, each leaf's content mounts once
+in an element of its own, and its cell takes that element in, so a preset that reshapes
+the whole tree moves every leaf without remounting one. The tab grid uses it, so its
+terminals stay attached through a preset change.
+
 ## Tile keys
 
 `tile-keys.ts` holds the keyboard's ops over a `TileLayout` (the tree and each
