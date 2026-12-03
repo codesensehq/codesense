@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="content" />
+    <meta name="codesense:icon" content="squares-2x2" />
+    <title>CodeSense — Tiles and workspaces</title>
+    <link rel="stylesheet" href="../_shared/cs-docs.css" />
+    <script src="../_shared/nav.js" defer></script>
+  </head>
+  <body class="cs-page cs-docs" data-page="arc-c-workspaces-and-worktrees/tiles-and-workspaces">
+    <nav class="cs-topnav" aria-label="CodeSense docs navigation"></nav>
+    <main class="cs-main">
+      <section data-hero data-search="Tiles and workspaces: group_list, group_get, tile_open, pane_open" id="hero">
+        <p>
+          <span class="cs-docs-chip" data-arc="C">Arc C · Tiles and workspaces</span>
+        </p>
+        <h1>Tiles and workspaces</h1>
+        <p>
+          With tiles on, each window shows one saved arrangement: a workspace, a group or a
+          starter, kept as one group file. An agent reads the arrangement and opens a view for
+          the person beside itself, without taking their focus. The window then posts one line
+          in the <a href="../arc-a-first-touch/status-line.html">status line</a>.
+        </p>
+      </section>
+
+      <h2 id="group-list"><code>group_list</code></h2>
+      <p>
+        Lists the context repo's group files: <code>{org, groups:[{id, owner, rev, cells}]}</code>.
+        Optional <code>org</code> (the active context repo when omitted) and <code>owner</code>
+        (<code>workspace</code>, <code>group</code> or <code>starter</code>). Not gated.
+      </p>
+
+      <h2 id="group-get"><code>group_get</code></h2>
+      <p>
+        Reads one arrangement: its cells in reading order, each cell's tiles (its tabs) in order,
+        the <code>front</code> tile, and <code>placedBy</code> for each tile (the agent that
+        opened it while the app has been running, else <code>null</code>). Pass <code>id</code>
+        (and <code>org</code>), or <code>window</code> for the file a window shows; with neither,
+        the focused window's. Not gated. <code>get_viewer_state</code> carries the same read as
+        <code>group</code>.
+      </p>
+
+      <h2 id="tile-open"><code>tile_open</code></h2>
+      <p>
+        Opens a tile ref (<code>ref</code>) for the person. It never moves keyboard focus and
+        never raises a window. Gated by the Interactive tier. Replies
+        <code>{tileKey, org, groupId, rev, landing}</code>.
+      </p>
+      <p>Tile refs:</p>
+      <ul>
+        <li><code>doc:&lt;org&gt;:&lt;team&gt;/&lt;path&gt;</code>: a file</li>
+        <li>
+          <code>dashboard:team:&lt;org&gt;:&lt;team&gt;/&lt;pane id&gt;</code> or
+          <code>dashboard:private:&lt;org&gt;/&lt;pane id&gt;</code>: a dashboard
+        </li>
+        <li><code>agent:&lt;org&gt;:&lt;team&gt;/&lt;name&gt;</code>: an agent</li>
+        <li>
+          <code>story-page:&lt;story id&gt;</code>, <code>inbox:&lt;org&gt;</code>,
+          <code>notes:&lt;note id&gt;</code>, <code>diff:&lt;context|source&gt;:&lt;worktree id&gt;</code>
+        </li>
+      </ul>
+
+      <h2 id="landing-rule">The landing rule</h2>
+      <p>
+        With no <code>target</code>, the open lands in the window whose arrangement shows your own
+        tile, else the main window. In that arrangement, in order:
+      </p>
+      <ol>
+        <li>
+          A ref from another context repo that the window hasn't pinned is refused with
+          <code>reason: "pinFirst"</code>. Nothing is written; the person is asked "Pin ‹view›
+          from ‹repo›?", and once they pin it, open it again.
+        </li>
+        <li>A ref already open, as a tile or a tab, is left as it is: <code>existing</code>.</li>
+        <li>A ref the window has pinned is placed: <code>pinned</code>.</li>
+        <li>Else it opens as a split beside your tile: <code>besideAgent</code>.</li>
+        <li>
+          With your tile not shown, it opens at the end of the arrangement in the background:
+          <code>backgroundTab</code>, with an accent dot on its tab.
+        </li>
+      </ol>
+      <p>
+        The new tab pulses once and reads "added by ‹agent›" until the person touches it, and the
+        status line reads "‹agent› opened ‹title› · Show · Undo ⌥⌘Z".
+        <code>target:{window}</code> names a window by number instead; the same rule runs in the
+        arrangement it shows.
+      </p>
+
+      <h2 id="pane-open"><code>pane_open</code> (alias)</h2>
+      <p>
+        With tiles on, <code>pane_open</code> opens the pane as a dashboard tile through
+        <code>tile_open</code>, whatever team is active, and replies with
+        <code>data:{panelId, path, placed, tileKey, landing}</code>, <code>alias: true</code> and
+        <code>tool: "tile_open"</code>. With tiles off it places the pane in the right pane as
+        before. Either way it is gated by the Interactive tier, as is
+        <code>reorder_workspace</code>.
+      </p>
+
+      <h2 id="close">Closing a tile is not ending a session</h2>
+      <p>
+        A tile is a view. Closing an agent's tile hides it; the agent keeps running. End a session
+        with <code>close_terminal_tab</code>.
+      </p>
+    </main>
+  </body>
+</html>

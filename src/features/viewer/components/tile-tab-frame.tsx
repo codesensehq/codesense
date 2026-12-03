@@ -21,6 +21,9 @@ import {
 import { useTileDragKey, useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { clearAgentOpen } from "@/features/groups/agent-opens-store";
+
+import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
 import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -153,6 +156,8 @@ function CellFrame({
   // bar's tabs alone.
   const waitingMark = useWaitingTabMark(tabs.keys);
   const problemMark = useProblemTabMark(tabs.keys);
+  // A tab an agent just added says so until the person touches it.
+  const openedMark = useAgentOpenTabMark(tabs.keys);
   // Each tab's body has a frame of its own; only the shown one's bar edits a name or opens + New
   // tab, so a rename or + New tab request opens once. A pin's overlay draws no bar.
   const shown = !overlay && tabs.active === tileKey;
@@ -166,13 +171,18 @@ function CellFrame({
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
       className="cs-tile-frame flex h-full w-full flex-col"
+      onFocusCapture={() => clearAgentOpen(tileKey)}
+      onPointerDownCapture={() => clearAgentOpen(tileKey)}
     >
       {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
       {shownAs ? null : (
         <TileTabBar
-          tabs={tabs.keys.map((key) => waitingMark(problemMark(view.describe(key))))}
+          tabs={tabs.keys.map((key) => openedMark(waitingMark(problemMark(view.describe(key)))))}
           activeKey={tabs.active}
-          onSelect={(key) => view.onSelect(cell, key)}
+          onSelect={(key) => {
+            clearAgentOpen(key);
+            view.onSelect(cell, key);
+          }}
           onClose={(key) => view.onClose(cell, key)}
           onNewTab={onNewTab && (() => onNewTab(cell))}
           newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}

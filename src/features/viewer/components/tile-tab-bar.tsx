@@ -105,6 +105,9 @@ export interface TileTab {
   dirty?: boolean;
   /** A preview tab, replaced by the next preview open: its name is in italics. */
   preview?: boolean;
+  /** An agent added this tab and the person has not touched it yet: the tab pulses once and says
+   *  so in its accessible name. `background` adds an accent dot, for a tab opened out of view. */
+  addedBy?: { agent: string; background: boolean };
 }
 
 /** The unsaved dot, in ✕'s place. */
@@ -383,7 +386,8 @@ export function TileTabBar({
         {tabs.map((tab, idx) => {
           const isActive = tab.key === activeKey;
           const own = tab.fullName ?? tab.name;
-          const full = details[idx] ? `${own} · ${details[idx]}` : own;
+          const detailed = details[idx] ? `${own} · ${details[idx]}` : own;
+          const full = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
           const Icon = KIND_ICONS[tab.kind];
           const ids = idsOf?.(tab.key);
           const lifted = idx === dragFrom;
@@ -424,6 +428,7 @@ export function TileTabBar({
                 title={full}
                 tabIndex={tab.key === stopKey ? 0 : -1}
                 data-active={isActive ? "true" : "false"}
+                data-tile-tab-added={tab.addedBy ? "" : undefined}
                 className={`flex min-w-0 items-center gap-1.5 pl-2.5 pr-7 text-xs transition-colors ${
                   isActive
                     ? "relative z-10 -mb-px h-7 rounded-t-md border-x border-t border-border bg-background font-medium text-foreground"
@@ -477,6 +482,13 @@ export function TileTabBar({
                   />
                 )}
                 {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
+                {tab.addedBy?.background && (
+                  <span
+                    data-tile-tab-added-dot=""
+                    aria-hidden
+                    className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-accent"
+                  />
+                )}
                 {tab.chip && (
                   <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
                     {tab.chip}

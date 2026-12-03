@@ -30,6 +30,26 @@
     "what": "runs an agent's tile or group verb on a group file"
   },
   {
+    "file": "src-tauri/src/groups/landing.rs",
+    "fn": "open_tile",
+    "what": "lands an agent's tile_open in a window's group file"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "group_list",
+    "what": "lists the context repo's group files for group_list"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "group_get",
+    "what": "reads one group file's arrangement for group_get"
+  },
+  {
+    "file": "src-tauri/src/mcp/tile_tools.rs",
+    "fn": "viewer_group",
+    "what": "reads the focused window's arrangement for get_viewer_state"
+  },
+  {
     "file": "src-tauri/src/mcp/permission_answer.rs",
     "fn": "read_ask",
     "what": "reads another agent's held permission ask for permission_ask_read"
@@ -69,6 +89,14 @@
   {
     "file": "src/shared/stores/window-pins.ts",
     "what": "reads and writes a window's pins through window_pins_read and window_pins_write"
+  },
+  {
+    "file": "src/features/groups/use-agent-open-events.ts",
+    "what": "listens for an agent's tile_open events and marks the tab, posts the status line with Show and Undo, and asks to pin a ref from another repo"
+  },
+  {
+    "file": "src/features/groups/pin-first-dialog.tsx",
+    "what": "asks the person to pin a ref an agent tried to open from another repo, and adds it to the window's pins"
   },
   {
     "file": "src/features/viewer/lib/group-menu.ts",
