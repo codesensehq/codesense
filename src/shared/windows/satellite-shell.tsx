@@ -18,6 +18,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
 import { TitleBar } from "@/features/shell/components/title-bar";
+import { useCliRepoPath } from "@/features/viewer/hooks/use-cli-repo-path";
+import {
+  useWorkspaceCycleIntercept,
+  type WorkspaceCycleInterceptDeps,
+} from "@/features/viewer/hooks/use-workspace-cycle-intercept";
 import { OpenWorkStrip } from "@/features/viewer/components/open-work-strip";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
@@ -32,6 +37,8 @@ import {
 import { windowFocus, windowShowMain } from "@/tauri/commands";
 
 import { useSatelliteTitle } from "./satellite-tab-item";
+import { satelliteGate } from "./satellite-shortcuts";
+import { setShellShown } from "./shell-shown";
 import { askHome, resolveLayoutRef, type Shown } from "./shell-layout";
 import type { SliceView } from "./slice";
 import { windowNumberOf } from "./window-list";
@@ -139,6 +146,12 @@ function NothingHere(): ReactNode {
   );
 }
 
+/** The shell's cycle intercept: this window's gate, and each chord's own action. */
+const SHELL_INTERCEPT_DEPS: WorkspaceCycleInterceptDeps = {
+  gate: satelliteGate,
+  run: (action) => action.run(),
+};
+
 export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
   const teamKey = useActiveTeamKey();
   const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
@@ -166,6 +179,17 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
     };
   }, [label, layoutRef, teamKey, groups]);
 
+  const shownKind =
+    state.kind === "showing" ? (state.shown.target.railKey === null ? "home" : "group") : null;
+  useEffect(() => {
+    setShellShown(shownKind);
+    return () => setShellShown(null);
+  }, [shownKind]);
+  // Cycle chords stop before the PTY, under this window's gate, for the terminals under the
+  // host below (its repo path is the shown workspace's, or the window's repo's for a group).
+  const repoPath = useCliRepoPath(teamKey);
+  useWorkspaceCycleIntercept(teamKey ? repoPath : null, SHELL_INTERCEPT_DEPS);
+
   useSatelliteTitle(shellTitle(state, repo));
   const chip = useMemo(() => <WindowChip number={slice.number} />, [slice.number]);
 
@@ -178,7 +202,9 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
     <div data-window-role={windowRole()} className="flex h-full w-full flex-col">
       <TitleBar />
       <OpenWorkStrip teamKey={teamKey} satellite leading={chip} />
-      <div className="relative min-h-0 flex-1">{body}</div>
+      <div data-xterm-host data-repo-path={repoPath} className="relative min-h-0 flex-1">
+        {body}
+      </div>
     </div>
   );
 }

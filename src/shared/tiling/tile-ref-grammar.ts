@@ -46,6 +46,10 @@ function isGenericDir(dir: string): boolean {
   return !dir.split(/[/\\]/).some((segment) => segment === "." || segment === "..");
 }
 
+/** A file outside its team's content: absolute and local, held to the generic directory's
+ *  rules. */
+export const isAbsoluteFilePath = (path: string): boolean => isGenericDir(path);
+
 /** A named workspace's slug. */
 const ROOM_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 

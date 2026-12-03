@@ -11,6 +11,9 @@
 //!
 //!   An agent or doc ref names its org, `<owner>/<name>` or `<name>`, because two orgs can each
 //!   hold a team of one name and their agents and files are not one tile.
+//! - `docpath:<org>:<team>/<absolute path>`: a file outside its team's content (a source repo's
+//!   or a worktree's), opened from that team. The path is held to the generic directory's rules
+//!   below. Machine-local, valid only in the private layer.
 //! - `generic:<absolute directory>`: the id of a generic workspace, machine-local and valid
 //!   only in the private layer. The directory is absolute (`/…` or a drive letter), local (no
 //!   leading `//`, `/\`, `\\` or `\/`, which Windows reads as a network share) and holds no
@@ -52,6 +55,7 @@ pub enum Layer {
 
 const AGENT_PREFIX: &str = "agent:";
 const DOC_PREFIX: &str = "doc:";
+const DOCPATH_PREFIX: &str = "docpath:";
 const GENERIC_PREFIX: &str = "generic:";
 const ROOT_PREFIX: &str = "root:";
 const STORY_PREFIX: &str = "story:";
@@ -86,6 +90,20 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
         };
         return org_team_problem(leaf, org, team).or_else(|| doc_path_problem(leaf, path));
     }
+    if let Some(rest) = leaf.strip_prefix(DOCPATH_PREFIX) {
+        let Some((org, team, path)) = org_team_rest(rest) else {
+            return Some(format!(
+                "{leaf:?}: a docpath ref is docpath:<org>:<team>/<absolute path>"
+            ));
+        };
+        if let Some(why) = org_team_problem(leaf, org, team) {
+            return Some(why);
+        }
+        if let Some(why) = generic_dir_problem(path) {
+            return Some(format!("{leaf:?}: {why}"));
+        }
+        return machine_local(leaf, layer);
+    }
     if let Some(problem) = content_tab_problem(leaf) {
         return match problem {
             Err(why) => Some(format!("{leaf:?}: {why}")),
@@ -109,7 +127,7 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
         return machine_local(leaf, layer);
     }
     Some(format!(
-        "{leaf:?}: not a tile ref (agent:, doc:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
+        "{leaf:?}: not a tile ref (agent:, doc:, docpath:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
          generic:, root:, story:, integration:, a workspace or a terminal tab id)"
     ))
 }
@@ -236,7 +254,7 @@ fn machine_local(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a workspace or terminal tab id is machine-local and stays in the private layer"
+            "{leaf:?}: a workspace id, terminal tab id or docpath ref is machine-local and stays in the private layer"
         )),
     }
 }
