@@ -148,7 +148,7 @@ describe("the agent cell of a story with no story lead", () => {
     const start = screen.getByRole("button", { name: "Start an agent" });
     expect(start).toBeEnabled();
     fireEvent.click(start);
-    await waitFor(() => expect(startAgentInTeam).toHaveBeenCalledWith(TEAM, "/c/delivery"));
+    await waitFor(() => expect(startAgentInTeam).toHaveBeenCalledWith(TEAM));
     expect(screen.queryByText(/Ask .* to start one/)).toBeNull();
   });
 });

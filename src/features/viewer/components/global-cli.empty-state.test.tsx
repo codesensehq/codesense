@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installMockBackend } from "@/app/mock/install";
+import { useLaunchSheetStore } from "@/features/agents/lib/launch-sheet";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { workspaceGroupKey } from "@/shared/lib/workspace-key";
@@ -60,6 +61,7 @@ beforeEach(() => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   installMockBackend();
   content.kind = "loading";
+  useLaunchSheetStore.getState().close();
   vi.mocked(readEpicRepos).mockReset().mockResolvedValue([]);
   vi.mocked(setEpicRepos).mockClear();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "alpha" });
@@ -94,34 +96,24 @@ it.each([
   if (kind === "no-teams") expect(status).not.toHaveTextContent("unavailable");
 });
 
-it("starts an agent through the real GlobalCli in the team's folder", async () => {
+it("starts an agent through the real GlobalCli by the dock's launch path, not a plain shell", async () => {
   content.kind = "ready";
-  const open = vi.spyOn(useViewerStore.getState(), "openWorkspace");
   const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
-  expect(open).toHaveBeenCalledWith(
-    expect.objectContaining({ teamKey: TEAM, cwd: "/team", focus: true, spawn: false }),
-  );
-  expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
+  expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
+  expect(add).not.toHaveBeenCalled();
 });
 
-it("restores the focused minimized workspace before adding the agent, even without loaded team content", async () => {
+it("offers Start with a focused minimized workspace, even without loaded team content", async () => {
   useViewerStore.setState({
     activeWorkspace: { [TEAM]: workspace.id },
     softClosedWorkspaces: { [TEAM]: { [workspace.id]: { workspace } } },
   });
-  const restore = vi.spyOn(useViewerStore.getState(), "reopenSoftClosedWorkspace");
-  const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
-  const open = vi.spyOn(useViewerStore.getState(), "openWorkspace");
   await mount();
   expect(screen.getByRole("button", { name: "Start an agent" })).toBeEnabled();
   act(() => fireEvent.click(screen.getByRole("button", { name: "Start an agent" })));
-  expect(restore).toHaveBeenCalledWith(TEAM, workspace.id);
-  expect(useViewerStore.getState().workspaces[TEAM]).toContainEqual(workspace);
-  expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
-  expect(open).not.toHaveBeenCalled();
-  expect(restore.mock.invocationCallOrder[0]).toBeLessThan(add.mock.invocationCallOrder[0]);
+  expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
 });
 
 it("keeps the CLI host while isolating repo-card state across teams with colliding workspace ids", async () => {
@@ -160,29 +152,6 @@ it("keeps the CLI host while isolating repo-card state across teams with collidi
   await act(async () => finishRead([]));
   expect(screen.queryByText("alpha/repo")).not.toBeInTheDocument();
   expect(setEpicRepos).not.toHaveBeenCalled();
-});
-
-it("reveals the chosen workspace's rail when Start is clicked from an empty epic", async () => {
-  const epic = {
-    ...workspace,
-    kind: "epic" as const,
-    epicDirPath: "alpha",
-    epicDocPath: "/alpha/epic.md",
-  };
-  useViewerStore.setState({
-    workspaces: { [TEAM]: [epic] },
-    activeWorkspace: { [TEAM]: workspace.id },
-    trayMode: { [TEAM]: "grouped" },
-    selectedEpicDirName: { [TEAM]: "empty-beta" },
-    railKeyByWorkspaceId: { [TEAM]: { [workspace.id]: "alpha" } },
-    epicReposOpen: {},
-  });
-  const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
-  await mount();
-  fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
-  expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe("alpha");
-  expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(workspace.id);
-  expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
 });
 
 it("passes collapsed CLI visibility to the retained run review host", async () => {

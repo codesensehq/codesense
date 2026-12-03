@@ -278,12 +278,7 @@ function GlobalCliBody({
       ) : isEmptyTerminal ? (
         <TerminalEmptyState
           onOpenWorkspace={() => setWorkspacePaletteOpen(true)}
-          onStartAgent={() =>
-            startAgentInTeam(
-              teamKey,
-              teamContent.kind === "ready" ? teamContent.source.teamContentPath : "",
-            )
-          }
+          onStartAgent={() => startAgentInTeam(teamKey)}
           startAgentUnavailable={canStartAgent ? undefined : startAgentUnavailable}
           backgroundCount={backgroundCount}
         />
