@@ -31,7 +31,11 @@
  * the file's, in the same commit, so a tab moved into a tile of its own never sits in two; a tab
  * change alone is saved after 300 ms, or at once by `flushGroupCommits`. A terminal's tab is not
  * kept: its session brings it back. At launch the window puts the tabs back as a saved
- * workspace's joined tabs come back (`restoreCellTabs`).
+ * workspace's joined tabs come back (`restoreCellTabs`), as it does for a file it first reads
+ * later. Only a window that hydrated its layouts puts tabs back, and only its tiles' tabs are
+ * the file's to save: a window that never did (a satellite) keeps the tabs a file holds through
+ * its own saves, and a tab change alone saves only the foreground on screen, never a rail that
+ * isn't.
  *
  * With the flag on, `app-state.json` keeps the roots it held at launch as a read-only fallback:
  * `savedRoot` hands them back to the store's persist, so its bytes for them never change. With
@@ -196,6 +200,8 @@ interface LayoutFile {
   unsent: KitOp[];
   /** Each tile's tabs as the head holds them, by leaf id; a tile with one tab has none. */
   tabs: ReadonlyMap<string, SavedTabs>;
+  /** Whether the window put the file's tabs back in its cells, so the cells are what to save. */
+  restored: boolean;
 }
 
 /** A tile's tabs as its leaf keeps them: in order, with the one it shows. */
@@ -259,7 +265,8 @@ const sameTabs = (a: SavedTabs, b: SavedTabs) =>
   a.tabs.every((t, i) => t === b.tabs[i]);
 
 /** The `tabs` ops that make `held`, the tabs a foreground's file holds for the tree `root`, the
- *  team's cells. None for a tab grid. */
+ *  team's cells. Cells the file's tabs were never put back in save nothing: each tile keeps the
+ *  tabs the file held, so a rebuild's closes drop none. None for a tab grid. */
 function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<string, SavedTabs>) {
   if (f.target.kind !== "foreground" || !root) return [];
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, f.target.teamKey);
@@ -267,7 +274,9 @@ function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<strin
   const claimed = new Set(leaves);
   const ops: KitOp[] = [];
   for (const leaf of leaves) {
-    const want = savedTabsOf(cells, leaf, claimed);
+    const want = f.restored
+      ? savedTabsOf(cells, leaf, claimed)
+      : (held.get(leaf) ?? f.tabs.get(leaf) ?? ONE_TAB);
     for (const tab of want.tabs) claimed.add(tab);
     if (sameTabs(want, held.get(leaf) ?? ONE_TAB)) continue;
     ops.push({ op: "tabs", leafId: leaf, tabs: [...want.tabs], active: want.active });
@@ -275,15 +284,25 @@ function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<strin
   return ops;
 }
 
-/** Saves the tabs `f`'s tiles show that its file doesn't hold. */
+/** Whether `f` is the foreground this window shows for its team: the flat one, or the rail on
+ *  screen. */
+function onScreen(f: LayoutFile): boolean {
+  return f.target.kind === "foreground" && f.target.railKey === shownRail(f.target.teamKey);
+}
+
+/** Saves the tabs `f`'s tiles show that its file doesn't hold, when the window shows `f`. */
 async function sendTabs(f: LayoutFile): Promise<void> {
+  if (!f.restored || !onScreen(f)) return;
   const ops = tabsOps(f, f.tree, f.tabs);
   if (ops.length > 0) await commit(f, ops);
 }
 
-/** Puts back the tabs `f`'s file holds in the cells of its team. */
+/** Puts back the tabs `f`'s file holds in the cells of its team, in a window that hydrated its
+ *  layouts; from then on its cells are what the file saves. */
 function restoreTabs(f: LayoutFile): void {
-  if (f.target.kind !== "foreground" || !f.tree || f.tabs.size === 0) return;
+  if (seed === null || f.target.kind !== "foreground") return;
+  f.restored = true;
+  if (!f.tree || f.tabs.size === 0) return;
   const shown = new Set(leafIds(f.tree));
   useTileCellTabs.getState().update(f.target.teamKey, (cells) => {
     let next = cells;
@@ -311,6 +330,8 @@ const foldClosed = (closed: readonly ClosedEntry[], ops: readonly KitOp[]) =>
 let files = new Map<string, LayoutFile>();
 let lane: Promise<void> = Promise.resolve();
 let seed: Seed | null = null;
+/** The rail on screen for a team, `null` for its flat foreground; read from the store at launch. */
+let shownRail: (teamKey: string) => string | null = () => null;
 /** The roots `app-state.json` held at launch, by `slotKey`; set once the flag reads on. */
 let launchRoots: Map<string, unknown> | null = null;
 /** Stops the context index listener, once it is made. */
@@ -434,8 +455,10 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     closed: [],
     unsent: [],
     tabs: new Map(),
+    restored: false,
   };
   await readHead(f);
+  restoreTabs(f);
   files.set(key, f);
   await watchFile(f);
   return f;
@@ -877,14 +900,18 @@ function oneTile(state: LayoutSlices, target: LayoutTarget): MosaicNode | null {
  * terminals as tabs. `launch` is the viewer section `app-state.json` held, whose roots and unshown
  * tab grids (`heldTabGrids`) the store then saves unchanged, so a flag-off launch reads the
  * section it left.
+ * `railOf` names the rail on screen for a team (`null` for the flat foreground), so a tab
+ * change alone saves the foreground the window shows.
  */
 export function hydrateLayouts(
   state: LayoutSlices,
   set: Seed,
   launch: Record<string, unknown> = {},
+  railOf: (teamKey: string) => string | null = () => null,
 ): Promise<void> {
   return inLane(async () => {
     if (!(await tilesEnabled())) return;
+    shownRail = railOf;
     launchRoots = rootsOf(launch);
     const grids = launch.terminalTabGridSizes;
     launchTabGrids = grids && typeof grids === "object" ? { ...grids } : {};
@@ -894,10 +921,11 @@ export function hydrateLayouts(
     const filedGrids = new Set<string>();
     for (const target of targetsOf(state)) {
       const f = await fileFor(target);
+      // A file read before the launch (a save that ran first) has its tabs put back now.
+      if (!f.restored) restoreTabs(f);
       if (!f.tree) fresh.push(target);
       else {
         show(f);
-        restoreTabs(f);
         if (target.kind === "tabGrid") filedGrids.add(target.workspaceKey);
       }
     }
@@ -950,6 +978,7 @@ export function resetLayoutClientForTests(): void {
   files = new Map();
   lane = Promise.resolve();
   seed = null;
+  shownRail = () => null;
   launchRoots = null;
   launchTabGrids = {};
   resetNotFoundForTests();

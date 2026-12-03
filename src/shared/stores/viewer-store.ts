@@ -13628,7 +13628,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         // Tab-grid sizes only for workspaces that came back, open or minimized.
         set((st) => ({ tabGridLayout: tabGridsOfLiveWorkspaces(st) }));
         // With the tiles flag on, each layout's group file wins over what was restored.
-        void hydrateLayouts(get(), set, data.viewer);
+        void hydrateLayouts(get(), set, data.viewer, (teamKey) => activeRailKey(get(), teamKey));
 
         // SW-WL-3 T1.3 / F-7: rebuild the (runtime-only) open-set from the
         // restored surfaces. Story workspaces were explicit user surfaces, so
