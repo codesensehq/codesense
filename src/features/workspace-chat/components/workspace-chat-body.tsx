@@ -9,6 +9,8 @@ import { colourForHandle, initialForHandle } from "../lib/role-colour";
 
 import { WorkspaceChatMessageRow } from "./workspace-chat-message-row";
 import { WorkspaceChatSystemRow } from "./workspace-chat-system-row";
+import { WorkspaceChatSystemFold } from "./workspace-chat-system-fold";
+import { foldSystemRuns } from "../lib/fold-system-rows";
 
 export interface ChatIdentity {
   name: string;
@@ -234,7 +236,18 @@ export function WorkspaceChatBody({
         following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
       }}
     >
-      {shown.map((msg, i) => {
+      {foldSystemRuns(shown).map((item) => {
+        if (item.kind === "fold") {
+          return (
+            <WorkspaceChatSystemFold
+              key={`fold-${item.rows[0].messageId}`}
+              rows={item.rows}
+              summary={item.summary}
+              density={density}
+            />
+          );
+        }
+        const { message: msg, index: i } = item;
         if (msg.kind === "system") {
           return (
             <WorkspaceChatSystemRow

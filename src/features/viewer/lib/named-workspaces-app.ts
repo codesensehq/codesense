@@ -51,6 +51,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 
+import { useAgentListProjectionStore } from "./agent-list-projection";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
 
 /** The `agentKey` a plain terminal tab records. */
@@ -65,8 +66,15 @@ function teamFolder(teamKey: string): string {
   return content.kind === "ready" ? content.source.teamContentPath : "";
 }
 
-/** Shows named workspace `id` in the viewer, restoring its running tabs if it was closed. */
-function showInViewer(teamKey: string, id: string, cwd: string, focus: boolean): void {
+/** Shows named workspace `id` in the viewer, restoring its running tabs if it was closed.
+ *  With `spawn: false` a workspace with no tab gets no shell of its own. */
+function showInViewer(
+  teamKey: string,
+  id: string,
+  cwd: string,
+  focus: boolean,
+  spawn?: boolean,
+): void {
   viewer().openWorkspace({
     teamKey,
     workspaceId: id,
@@ -74,6 +82,7 @@ function showInViewer(teamKey: string, id: string, cwd: string, focus: boolean):
     cwd,
     restoreSoftClosed: true,
     focus,
+    ...(spawn === false ? { spawn } : {}),
   });
 }
 
@@ -108,25 +117,33 @@ export function activeNamedWorkspace(teamKey: string): string | undefined {
   return isNamedWorkspaceId(id) && namedWorkspaceById(id) ? id : undefined;
 }
 
-/** Whether a tab still runs for `sessionId` anywhere in the window. */
+/** Whether `sessionId` still runs: a tab runs it anywhere in the window, or the roster lists it
+ *  running with no tab here (out of sight, waiting to be shown). */
 function sessionRuns(sessionId: string | undefined): boolean {
   if (!sessionId) return false;
   const index = selectRunningTerminalTabIndex(viewer());
-  return Object.values(index).some((byWs) =>
+  const tabbed = Object.values(index).some((byWs) =>
     Object.values(byWs).some((tabs) => tabs.some((t) => t.sessionId === sessionId)),
   );
+  if (tabbed) return true;
+  const roster = useAgentListProjectionStore.getState().sessions ?? [];
+  return roster.some((r) => r.sessionId === sessionId && r.alive);
 }
 
 /**
  * Opens saved workspace `id` and focuses it. Its running tabs come back as they were; after a
  * restart its agents relaunch into it, Claude resuming its conversation.
  */
-export async function openSavedNamedWorkspace(teamKey: string, id: string): Promise<void> {
+export async function openSavedNamedWorkspace(
+  teamKey: string,
+  id: string,
+  opts: { spawn?: boolean } = {},
+): Promise<void> {
   if (!(await tilesEnabled())) return;
   const row = namedWorkspaceById(id);
   if (!row) return;
   const agents = openNamedWorkspace(id);
-  showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true);
+  showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true, opts.spawn);
   restoreJoinedTabs(teamKey, id, row.tabs);
   await Promise.all(
     agents.map((agent, i) =>
@@ -135,6 +152,20 @@ export async function openSavedNamedWorkspace(teamKey: string, id: string): Prom
         : relaunch(teamKey, id, agent, i),
     ),
   );
+}
+
+/**
+ * Shows named workspace `id` and focuses it, to bring an agent's tab into it: a closed one
+ * opens as Open does, an open one comes to the front. Neither gets a shell of its own, as the
+ * agent's tab is on its way. False with tiles off or when there is no such workspace.
+ */
+export async function showNamedWorkspace(teamKey: string, id: string): Promise<boolean> {
+  if (!(await tilesEnabled())) return false;
+  const row = namedWorkspaceById(id);
+  if (!row) return false;
+  if (!row.open) await openSavedNamedWorkspace(teamKey, id, { spawn: false });
+  else showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true, false);
+  return true;
 }
 
 async function relaunch(

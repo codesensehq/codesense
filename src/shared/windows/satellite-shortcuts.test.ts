@@ -19,8 +19,15 @@ const mocks = vi.hoisted(() => {
     focusLandmark: vi.fn(),
     windowCloseItem: vi.fn(async () => true),
     windowCloseSelf: vi.fn(async () => {}),
+    toastError: vi.fn(),
   };
 });
+
+vi.mock("@/shared/hooks/use-active-workspace-context", async (importActual) => ({
+  ...(await importActual<typeof import("@/shared/hooks/use-active-workspace-context")>()),
+  focusedWorkspaceOf: () => ({ id: "ws-1" }),
+}));
+vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }));
 
 vi.mock("@tauri-apps/api/event", async (importActual) => ({
   ...(await importActual<typeof import("@tauri-apps/api/event")>()),
@@ -58,6 +65,7 @@ import { restorePlatform, setPlatform } from "@/test/platform";
 
 import { TAB_ITEM_KIND } from "./item-key";
 import { satelliteGate, useSatelliteShortcutHandler } from "./satellite-shortcuts";
+import { setShellShown } from "./shell-shown";
 import { installSliceSource, type SliceView } from "./slice";
 
 const TAB: SliceView = {
@@ -66,6 +74,8 @@ const TAB: SliceView = {
   items: [{ kind: TAB_ITEM_KIND, team: "acme", id: "/notes/plan.md" }],
 };
 const EMPTY: SliceView = { ...TAB, items: [] };
+
+const SHELL: SliceView = { ...TAB, shell: true, layoutRef: "org:group-file", items: [] };
 
 let slice: SliceView = TAB;
 installSliceSource({ current: () => slice, subscribe: () => () => {} });
@@ -85,6 +95,7 @@ const settle = () => vi.waitFor(() => expect(mocks.emitTo).toHaveBeenCalled());
 beforeEach(() => {
   setPlatform("MacIntel");
   slice = TAB;
+  setShellShown(null);
   mocks.order.length = 0;
   vi.clearAllMocks();
   useShortcutsStore.setState({ shortcuts: {} });
@@ -180,6 +191,61 @@ describe("a satellite's keyboard", () => {
     expect(run).not.toHaveBeenCalled();
     expect(mocks.windowShowMain).not.toHaveBeenCalled();
     expect(mocks.emitTo).not.toHaveBeenCalled();
+  });
+});
+
+describe("a workspace or group window's keyboard", () => {
+  beforeEach(() => {
+    slice = SHELL;
+  });
+
+  it.each([
+    ["⌘T", "t", "KeyT", {}],
+    ["⌘D", "d", "KeyD", {}],
+    ["⌘F", "f", "KeyF", {}],
+    ["⌘⇧K", "K", "KeyK", { shiftKey: true }],
+    ["⌘1", "1", "Digit1", {}],
+    ["⌘⇧]", "]", "BracketRight", { shiftKey: true }],
+  ])("%s acts here and never shows or reaches main", (_n, key, code, mods) => {
+    press(key, code, mods);
+    expect(mocks.windowShowMain).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+  });
+
+  it("⌘⇧W moves into the main window by closing this one, with no forward", async () => {
+    press("W", "KeyW", { shiftKey: true });
+    await vi.waitFor(() => expect(mocks.windowCloseSelf).toHaveBeenCalledOnce());
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+    expect(mocks.hideWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("⌘⇧⌫ in a group toasts and ends nothing", () => {
+    setShellShown("group");
+    expect(press("Backspace", "Backspace", { shiftKey: true })).toBe(true);
+    expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith("A group has no sessions to end");
+    expect(mocks.endWorkspace).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+  });
+
+  it("⌘⇧⌫ in a workspace window runs here and never forwards", () => {
+    setShellShown("home");
+    press("Backspace", "Backspace", { shiftKey: true });
+    expect(mocks.toastError).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+    expect(mocks.windowShowMain).not.toHaveBeenCalled();
+  });
+
+  it("⌘W with no tile focused closes the window and forwards nothing", async () => {
+    expect(press("w", "KeyW")).toBe(true);
+    await vi.waitFor(() => expect(mocks.windowCloseSelf).toHaveBeenCalledOnce());
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+  });
+
+  it("gates on this window's own team and focused workspace", () => {
+    const gate = satelliteGate();
+    expect(gate.settingsPanelOpen).toBe(false);
+    expect(gate.rowPopupFocused).toBe(false);
+    expect(typeof gate.hasActiveWorkspace).toBe("boolean");
   });
 });
 

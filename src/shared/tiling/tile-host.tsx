@@ -40,7 +40,13 @@ import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
 import type { SizesCommitCause, TileDividerOptions } from "./tile-group";
 import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
-import { evictHidden } from "./tile-keep-alive";
+import {
+  evictHidden,
+  forgetClosedEvicted,
+  markEvicted,
+  reportEvictedReload,
+  takeEvicted,
+} from "./tile-keep-alive";
 
 /** Where a body sits, relative to the host's root. A folded body (its cell measures no area)
  *  keeps its last position and size. */
@@ -502,6 +508,18 @@ export function TileHost({
     for (const key of view.displayed) shownAt.current.set(key, ++clock.current);
   }, [view]);
 
+  // The keys the keep-alive evicted: one that mounts again starts over, and says so. Checked
+  // before this commit's eviction, which marks keys still in `mounted`.
+  useLayoutEffect(() => {
+    for (const key of mounted) if (takeEvicted(key)) reportEvictedReload(key);
+  }, [mounted]);
+  // A key no cell or pin holds is closed: evicted, it opens fresh, never as a reload.
+  const isOpen = useMemo(() => {
+    const open = new Set(view.cells.flatMap(view.keysOf));
+    return (key: string) => open.has(key) || pins.has(key);
+  }, [view, pins]);
+  useLayoutEffect(() => forgetClosedEvicted(isOpen), [isOpen]);
+
   useLayoutEffect(() => {
     const hidden = mounted
       .filter((key) => !view.displayed.has(key))
@@ -514,12 +532,13 @@ export function TileHost({
     });
     if (evicted.length === 0) return;
     const gone = new Set(evicted);
+    markEvicted([...gone].filter(isOpen));
     for (const key of gone) {
       shownAt.current.delete(key);
       store.forget(key);
     }
     setMounted((prev) => prev.filter((key) => !gone.has(key)));
-  }, [mounted, view, pins, keepAliveCap, store]);
+  }, [mounted, view, pins, keepAliveCap, store, isOpen]);
 
   const rootRef = useCallback((root: HTMLDivElement | null) => store.attachRoot(root), [store]);
 

@@ -894,6 +894,33 @@ describe("content opened with the tiles on", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("hands the keyboard to the tab it joins into the current workspace, not the terminal", async () => {
+    seed(TREE, PLAN);
+    const full = (cell: string) => ({
+      keys: [cell, ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `${cell}-${i}`)],
+      active: cell,
+    });
+    useTileCellTabs.getState().update(
+      TEAM,
+      () =>
+        new Map([
+          [BOARD, full(BOARD)],
+          [PLAN, full(PLAN)],
+        ]),
+    );
+    const body = document.createElement("div");
+    body.setAttribute("data-tile-body", "w1");
+    body.setAttribute("data-tile-shown", "true");
+    body.innerHTML =
+      '<div data-tile-frame="w1"><button role="tab" aria-selected="true">spec</button>' +
+      '<div class="xterm"><textarea></textarea></div></div>';
+    document.body.appendChild(body);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r));
+    expect(document.activeElement).toBe(body.querySelector('[role="tab"]'));
+    body.remove();
+  });
+
   it("says so, and changes nothing, when every tile is full", () => {
     seed();
     const full = (cell: string) => ({
@@ -1045,10 +1072,23 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).keys).toContain("doc:acme:default/specs/brief.pdf");
   });
 
-  it("leaves a file outside the team's content to today's open", () => {
+  it("opens a file outside the team's content as a tab keyed by its absolute path", () => {
     seed(TREE, PLAN);
-    expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
+    expect(fileTileKeyOf(TEAM, "/repos/app/src/main.ts")).toBe(
+      "docpath:acme:default//repos/app/src/main.ts",
+    );
+    expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe("docpath:acme:default//elsewhere/notes.md");
+    expect(openFileInTiles(TEAM, "/repos/app/src/main.ts")).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain("docpath:acme:default//repos/app/src/main.ts");
+  });
+
+  it("leaves a relative path or one with a .. segment to today's open", () => {
+    seed(TREE, PLAN);
     expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
+    expect(openFileInTiles(TEAM, "/repos/app/../secret.md")).toBe(false);
+    expect(openFileInTiles(TEAM, "repos/app/main.ts")).toBe(false);
+    expect(fileTileKeyOf(TEAM, `${content}/./a.md`)).toBeNull();
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
   });
 
@@ -1062,10 +1102,12 @@ describe("a file opened with the tiles on", () => {
     expect(readChange("doc:acme:default/docs/spec.md")).toBe("/orgs/acme/default");
   });
 
-  it("leaves a changed file outside the team's content to today's open", () => {
+  it("opens a changed file outside the team's content as a tab showing its Changes", () => {
     seed(TREE, PLAN);
-    expect(openChangeInTiles(TEAM, "/repo", "/repo/src/a.ts")).toBe(false);
-    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(openChangeInTiles(TEAM, "/repo", "/repo/src/a.ts")).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe("docpath:acme:default//repo/src/a.ts");
+    expect(readChange("docpath:acme:default//repo/src/a.ts")).toBe("/repo");
+    expect(openChangeInTiles(TEAM, "/repo", "/repo/../a.ts")).toBe(false);
   });
   it("focuses the window that holds a file instead of opening it here", () => {
     seed(TREE, PLAN);

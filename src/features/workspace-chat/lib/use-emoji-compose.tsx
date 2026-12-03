@@ -2,10 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { insertUndoable } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/dom.js";
 import {
+  emojiColumns,
   mountEmojiPicker,
-  type EmojiPick,
   type EmojiPicker,
-  type EmojiRecent,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js";
 import {
   mountEmojiShortcodes,
@@ -14,6 +13,7 @@ import {
 import emojiUrl from "../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json?url";
 // The kit's picker styles, mounted with styles:false; each composer maps their tokens.
 import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
+import { useEmojiPrefs } from "./emoji-prefs";
 import { stopEscape, type ChatSheet } from "./use-gif-compose";
 
 /** The kit's emoji data, read once for every composer; a failed read is tried again. */
@@ -31,22 +31,8 @@ function loadEmojiData(): Promise<unknown> {
   return emojiData;
 }
 
-/** What Recent shows (newest first) and the skin tone, shared by every composer this session. */
-const RECENT_MAX = 16;
-let recents: EmojiRecent[] = [];
-let tone = 0;
-function remember(item: EmojiPick) {
-  recents = [item, ...recents.filter((r) => r.e !== item.e)].slice(0, RECENT_MAX);
-}
-
-/** The kit's cell and the picker's padding and scrollbar (chat.css `.cs-emoji.ep`), and the
- *  columns a popover is drawn with at most. */
-const CELL_PX = 36;
-const CHROME_PX = 40;
-const MAX_COLS = 8;
-/** The columns that fit `width`: a narrow chat gets fewer, never a clipped one. */
-const emojiColumns = (width: number, chrome = CHROME_PX) =>
-  Math.max(1, Math.min(MAX_COLS, Math.floor((width - chrome) / CELL_PX)));
+/** The columns a popover is drawn with at most; a sheet takes as many as the kit allows. */
+const POPOVER_COLS = 8;
 /** The width an open sheet's grid gives its cells: inside its padding and scrollbar. */
 function sheetCells(root: HTMLElement): number | null {
   const grid = root.querySelector<HTMLElement>(".ep-grid");
@@ -79,6 +65,8 @@ export function useEmojiCompose({
   /** The chat's sheet, from `useGifCompose`. */
   sheet?: ChatSheet;
 }) {
+  // Recent and tone, shared with every composer and the Inbox pane, kept in its prefs.
+  const prefs = useEmojiPrefs();
   const hostRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPicker | null>(null);
@@ -103,7 +91,11 @@ export function useEmojiCompose({
     const host = hostRef.current;
     if (!picker || !host) return;
     const cells = sheetOn.current && picker.isOpen() ? sheetCells(picker.root) : null;
-    picker.setColumns(cells === null ? emojiColumns(host.clientWidth) : emojiColumns(cells, 0));
+    picker.setColumns(
+      cells === null
+        ? emojiColumns(host.clientWidth, { max: POPOVER_COLS })
+        : emojiColumns(cells, { chrome: 0 }),
+    );
   }, []);
 
   useEffect(() => {
@@ -115,13 +107,11 @@ export function useEmojiCompose({
       load: loadEmojiData,
       anchor,
       styles: false,
-      recents: () => recents,
-      tone: () => tone,
-      onTone: (next) => {
-        tone = next;
-      },
+      recents: prefs.recents,
+      tone: prefs.tone,
+      onTone: prefs.setTone,
       onPick: (glyph, item) => {
-        remember(item);
+        prefs.remember(item);
         const box = textareaRef.current;
         if (!box) return;
         // On the element first (as the browser's own edit, so ⌘Z takes it back), so the caret can
@@ -149,9 +139,9 @@ export function useEmojiCompose({
         load: loadEmojiData,
         host,
         styles: false,
-        tone: () => tone,
+        tone: prefs.tone,
         onInsert: (value, item) => {
-          remember(item);
+          prefs.remember(item);
           onChangeRef.current(value);
         },
       });
@@ -164,7 +154,7 @@ export function useEmojiCompose({
       shortcodes?.destroy();
       if (shortcodesRef.current === shortcodes) shortcodesRef.current = null;
     };
-  }, [textareaRef, releaseSheet, fitColumns]);
+  }, [textareaRef, releaseSheet, fitColumns, prefs]);
 
   useEffect(() => {
     if (visible) return;

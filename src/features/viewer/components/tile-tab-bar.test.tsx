@@ -226,6 +226,21 @@ describe("TileTabBar on a file tab", () => {
     expect(document.querySelector("[data-tile-tab-dot]")).toBeNull();
   });
 
+  it("dims an unloaded tab's icon and says it was unloaded in its name", () => {
+    const { rerender } = bar({ tabs: [{ ...DOC, unloaded: true }] });
+    expect(
+      screen.getByRole("tab", { name: "team-handbook.md · unloaded to save memory" }),
+    ).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-unloaded]")?.className).toContain("opacity-50");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar tabs={[DOC]} activeKey={DOC.key} onSelect={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+    expect(screen.getByRole("tab", { name: "team-handbook.md" })).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-unloaded]")).toBeNull();
+  });
+
   it("names a preview tab in italics, and a pinned one upright", () => {
     const { rerender } = bar({ tabs: [{ ...DOC, preview: true }] });
     const name = () => document.querySelector("[data-tile-tab-name]")!;
@@ -412,7 +427,9 @@ describe("TileTabBar in a narrow tile", () => {
       "qa, waiting for you",
       "ux, waiting for you",
     ]);
-    expect(within(items[0]).getByTestId("mark-dev")).toBeInTheDocument();
+    // Each row wears the one "?" mark, whatever badge its tab carries.
+    expect(items.every((item) => item.querySelector("[data-tile-tab-waiting]"))).toBe(true);
+    expect(items.every((item) => item.querySelector("[data-tile-tab-more-needs-name]"))).toBe(true);
   });
 
   it("+N keeps a folded crashed or offline agent's mark on its row and says so", async () => {

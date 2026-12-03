@@ -21,6 +21,12 @@ import {
   DOCK_FRAME_PANEL_ID,
   FILE_NAV_FRAME_PANEL_ID,
 } from "../../../src/features/shell/slots/slot-registry";
+import {
+  paneEntryPrefsKey,
+  readDashboardPrefs,
+  updateDashboardPrefs,
+} from "../../../src/features/dashboard/lib/dashboard-prefs";
+import { fromTuples, toTuples } from "../../../src/features/workspace-chat/lib/emoji-prefs";
 import { installFakeTauri } from "../../frame-security/fixtures/fake-tauri";
 import type { PaneHostFixtures, PaneTheme } from "../harness";
 
@@ -56,6 +62,9 @@ registerPanel({
 });
 if (fixtures?.ui)
   await liveHub.writeUi(`ui:${fixtures.slotId ?? "right-pane"}`, "all", fixtures.ui);
+
+const prefsKey = () =>
+  paneEntryPrefsKey({ panesDir: `/fixture/${fixtures!.id}`, fileName: fixtures!.file });
 
 function Host() {
   const [visible, show] = useState(true);
@@ -111,6 +120,16 @@ function Host() {
       },
       setTheme,
       sendIntent: (next: Record<string, unknown>) => setIntent({ ...next }),
+      // The pane's own prefs entry, and a pick in a React chat composer written to it the way
+      // the app's composers write theirs (the harness entry has no dashboard ref: a `pane:` key).
+      panePrefs: () => readDashboardPrefs(prefsKey()),
+      composerPick: (e: string, name: string) =>
+        updateDashboardPrefs(prefsKey(), (data) => ({
+          reactionRecents: toTuples([
+            { e, name, toneable: 0 },
+            ...fromTuples(data.reactionRecents).filter((r) => r.e !== e),
+          ]),
+        })),
     };
   }, []);
   if (!fixtures) return null;

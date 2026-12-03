@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * A story workspace's header, above its tiles while tiles are on: who launched the story's lead,
- * the story's id, title and stage, a needs chip while something about the story waits on the
- * person, the Party button once an agent joins the workspace's room, the Diff button, and ⋯
- * (the story's team and its threads). Once the story merged it also reads the merged line and
+ * the story's id, title and stage (a press on the stage opens the stage picker), a needs chip
+ * while something about the story waits on the person, the Party button once an agent joins the
+ * workspace's room, the Diff button, and ⋯ (the story's team and its threads). Once the story merged it also reads the merged line and
  * offers "Close and keep the workspace".
  *
  * It is the `workspace-header` F6 stop, between the nav and the tiles. As it narrows the needs
@@ -26,15 +26,23 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { goToSession } from "@/features/inbox/actions";
+import { goToSession, openStory } from "@/features/inbox/actions";
 import {
   useInboxSessionsStore,
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
+import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
+import { StatusSelectorPopover } from "@/shared/components/status-selector-popover";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import {
+  selectForegroundTileRoot,
+  useViewerStore,
+  type ViewerState,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
 import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useStoryFacts } from "../hooks/use-story-facts";
@@ -62,27 +70,41 @@ import {
 /** The header's row: its height is the one the tiles below are laid out under. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace, when it is a story's or a named one with someone
- *  in its room. With nothing to show there is no row: the tiles take its height. */
+/** The header of `teamKey`'s active workspace: a story's, or any other but the Foreman's (a
+ *  named one, a folder, an epic or a context worktree), which always draws its row with its name
+ *  at least. The row is held while a story workspace is a tile on screen, so the tiles never move
+ *  as a click makes it active and its header fills in. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
     teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
   );
-  if (teamKey && workspace?.kind === "named") {
-    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
+  const storyTile = useViewerStore((s) => !!teamKey && storyTileOnScreen(s, teamKey));
+  if (teamKey && workspace?.kind === "story" && workspace.storyId) {
+    return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
   }
-  if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
-  return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+  if (teamKey && workspace && workspace.kind !== "root" && workspace.kind !== "story") {
+    return <RoomWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
+  }
+  if (!storyTile) return null;
+  return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
 }
 
-/** A named workspace's header: its name and its room's Party button. With no one in the room
- *  there is nothing the strip doesn't already name, so the row is left out. */
-function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+/** Whether one of `teamKey`'s story workspaces is a leaf of the tiles on screen. */
+function storyTileOnScreen(s: ViewerState, teamKey: string): boolean {
+  const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
+  return !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId && leaves.has(w.id));
+}
+
+/** The header of a workspace with no story of its own (a named one, a folder, an epic or a
+ *  context worktree): its name, the story a named one is linked to, and its room's Party button
+ *  once someone is in the room. The row is always there, so the button joining moves no tile. */
+function RoomWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const landmarkRef = useLandmark("workspace-header");
   const name = useWorkspaceLabel(workspace);
-  const party = useInboxSessionsStore((s) => partyMember(workspace.id, s.sessions) !== null);
-  if (!party) return null;
+  const room = chatIdForWorkspace(workspace);
+  const party = useInboxSessionsStore((s) => !!room && partyMember(room, s.sessions) !== null);
+  const storyId = workspace.kind === "named" ? workspace.storyId : undefined;
   return (
     <div
       ref={landmarkRef}
@@ -94,9 +116,55 @@ function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspa
       <span className="min-w-0 truncate font-medium" data-testid="workspace-header-title">
         {name}
       </span>
+      {storyId && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-6 shrink-0 px-1.5 text-xs"
+          data-testid="workspace-header-story"
+          onClick={() => void openStory(storyId)}
+        >
+          {storyId}
+        </Button>
+      )}
       <span className="ml-auto" />
-      <WorkspacePartyButton teamKey={teamKey} storyId={workspace.id} />
+      {party && room && <WorkspacePartyButton teamKey={teamKey} storyId={room} />}
     </div>
+  );
+}
+
+/** The story's stage pill: a press opens the stage picker, as the CLI area's tile does. A
+ *  workspace whose stage the pipeline has not read yet shows the pill alone. */
+function HeaderStage({
+  teamKey,
+  workspace,
+  label,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+  label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const changeStoryStatus = useViewerStore((s) => s.changeStoryStatus);
+  const pill = (
+    <span
+      className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
+      data-testid="workspace-header-stage"
+    >
+      {label}
+    </span>
+  );
+  if (!workspace.storyStatus) return pill;
+  return (
+    <StatusSelectorPopover
+      currentStatus={workspace.storyStatus}
+      onSelect={(status) => changeStoryStatus(teamKey, workspace.id, status)}
+      open={open}
+      onOpenChange={setOpen}
+      triggerAriaLabel={`Stage: ${label}. Change stage`}
+    >
+      {pill}
+    </StatusSelectorPopover>
   );
 }
 
@@ -110,7 +178,8 @@ export function WorkspaceHeader({
   storyId: string;
 }) {
   const landmarkRef = useLandmark("workspace-header");
-  const facts = useStoryFacts(workspace.storyFilePath);
+  // Read again when the stage changes, from the stage picker or anywhere else.
+  const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
   const title = facts.title ?? workspace.storyTitle ?? null;
   const merged = isMergedStage(facts.stage);
   return (
@@ -136,12 +205,11 @@ export function WorkspaceHeader({
         </span>
       )}
       {facts.stage && (
-        <span
-          className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
-          data-testid="workspace-header-stage"
-        >
-          {merged ? "Done" : facts.stage}
-        </span>
+        <HeaderStage
+          teamKey={teamKey}
+          workspace={workspace}
+          label={merged ? "Done" : facts.stage}
+        />
       )}
       <NeedsChip teamKey={teamKey} storyId={storyId} />
       <span className="ml-auto" />

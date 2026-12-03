@@ -84,6 +84,15 @@ export function useOpenItemOf(sessionId: string): {
   );
 }
 
+/** Whether the set holds an item from each of `sessionIds`, for a bar of tabs: the same read as
+ *  {@link useOpenItemOf}, so a tab's flag and its face's mark always agree. */
+export function useOpenItemsOf(sessionIds: readonly string[]): boolean[] {
+  useEffect(retain, []);
+  return openItemsStore(
+    useShallow((s) => sessionIds.map((id) => !!id && s.items.some((item) => item.session === id))),
+  );
+}
+
 /** Tests start from no reader and an empty set. */
 export function resetNeedsYouSetForTests(): void {
   stop?.();

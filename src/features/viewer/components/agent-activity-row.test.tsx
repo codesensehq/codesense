@@ -123,6 +123,25 @@ describe("an agent tile's activity row", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("offers Answer on a waiting row where the question is answered outside the chat", () => {
+    facts.needs = "question";
+    facts.question = "pins per window or per group?";
+    const onAnswer = vi.fn();
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} onAnswer={onAnswer} />);
+    expect(words()).toBe("Waiting for you · pins per window or per group?");
+    fireEvent.click(screen.getByRole("button", { name: "Answer" }));
+    expect(onAnswer).toHaveBeenCalledOnce();
+  });
+
+  it("opens the CLI through the row's own action where one is given", () => {
+    facts.needs = "permission";
+    const onOpenCli = vi.fn();
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} onOpenCli={onOpenCli} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open its CLI" }));
+    expect(onOpenCli).toHaveBeenCalledOnce();
+    expect(actions.openAgentCli).not.toHaveBeenCalled();
+  });
+
   it("reads Input needed on a permission ask, and Open its CLI calls the tile's action", () => {
     facts.mark = "permission";
     facts.label = "Needs approval · 1m";

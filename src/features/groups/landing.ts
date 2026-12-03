@@ -37,6 +37,7 @@ export function orgOfTileKey(key: string): string | null {
     case "dashboard":
       return ref.ref.org;
     case "file":
+    case "path":
     case "inbox":
     case "agent":
       return ref.org;

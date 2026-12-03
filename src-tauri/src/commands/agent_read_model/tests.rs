@@ -4291,3 +4291,22 @@ async fn a_human_only_read_keeps_only_the_humans_mail_and_returns_no_index() {
         assert!(rows > 0 && pages == 0, "human only: {human_only}");
     }
 }
+
+#[test]
+fn an_image_token_resolves_once_and_only_for_the_inbox_pane() {
+    use crate::media::ingest::IngestTokens;
+    let tokens = IngestTokens::default();
+    let image = crate::media::Attachment::empty("cat.png");
+    let now = std::time::Instant::now();
+    // From a frame that isn't the app's own inbox: refused, and the token stays usable.
+    let token = tokens.issue(image.clone(), now);
+    assert!(resolve_image_token(&tokens, &token, false, MediaOwner::Human).is_err());
+    assert!(resolve_image_token(&tokens, &token, true, MediaOwner::InboxPane).is_err());
+    assert_eq!(
+        resolve_image_token(&tokens, &token, false, MediaOwner::InboxPane).unwrap(),
+        image
+    );
+    // Used once.
+    assert!(resolve_image_token(&tokens, &token, false, MediaOwner::InboxPane).is_err());
+    assert!(resolve_image_token(&tokens, "unknown", false, MediaOwner::InboxPane).is_err());
+}

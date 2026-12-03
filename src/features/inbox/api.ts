@@ -111,8 +111,8 @@ export function wireRecipient(to: string): string {
 }
 
 /** Send as the human to a session, a role queue or yourself, optionally replying to a message
- *  and with one GIF. This is the app's own inbox composer, so the agent that reads the GIF
- *  sees it. */
+ *  and with one GIF or one staged image (`imageToken`). This is the app's own inbox
+ *  composer, so the agent that reads the picture sees it. */
 export function sendAsHuman(
   team: InboxTeam,
   to: string,
@@ -120,6 +120,7 @@ export function sendAsHuman(
   inReplyTo: number | null = null,
   media: HumanMedia | null = null,
   clientId: string | null = null,
+  imageToken: string | null = null,
 ): Promise<HumanSendResult> {
   return sendInboxAsHuman(
     team,
@@ -135,5 +136,6 @@ export function sendAsHuman(
     null,
     true,
     clientId,
+    imageToken,
   );
 }

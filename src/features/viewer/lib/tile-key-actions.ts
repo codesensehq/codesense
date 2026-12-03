@@ -426,7 +426,10 @@ export function tryOpenKeyInTiles(
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
-  if (takeFocus) focusCell({ ...scope, layout: placed.layout }, placed.cell);
+  if (takeFocus) {
+    const joined = workspaces.has(placed.cell) && placed.cell !== key;
+    focusCell({ ...scope, layout: placed.layout }, placed.cell, { joined });
+  }
   return "opened";
 }
 
@@ -447,10 +450,13 @@ function currentWorkspaceOf(scope: TileScope, recent: readonly string[]): string
  * preview mark, its panels and its edit mode. A tab that closes forgets it, and a file opened
  * again (Open to the side, ⇧⌘T, any open) starts from the team's file, read-only, pinned and
  * with no panel open. A file with unsaved edits keeps it all: its body is kept alive with them
- * (its leaf left with no close), so it comes back as it was. A key of any other kind has none.
+ * (its leaf left with no close), so it comes back as it was. A file outside the team's content
+ * (`docpath:`) is only ever read, so it keeps only its preview mark. A key of any other kind has
+ * none.
  */
 export function forgetFileTileState(key: string): void {
-  if (tileKindOf(key) !== "file" || isTileFileDirty(key)) return;
+  const kind = tileKindOf(key);
+  if ((kind !== "file" && kind !== "path") || isTileFileDirty(key)) return;
   setTilePrivateOverride(key, null);
   pinTilePreview(key);
   closeTileFilePanels(key);
@@ -482,9 +488,9 @@ function previewPlacement(
 }
 
 /** Opens the changed file at `filePath` in `teamKey`'s tiles, as a tab showing its Changes read
- *  from the repo at `navRepoPath`: a file in the team's content. The nav's Changes
- *  filter opens it. A file already open there turns to its Changes. False with the flag off and
- *  for a file outside the team's content, so today's open runs. */
+ *  from the repo at `navRepoPath`, in the team's content or outside it (`fileTileKeyOf`). The
+ *  nav's Changes filter opens it. A file already open there turns to its Changes. False with the
+ *  flag off and for a path no tile key holds, so today's open runs. */
 export function openChangeInTiles(
   teamKey: string,
   navRepoPath: string,
@@ -500,14 +506,15 @@ export function openChangeInTiles(
 }
 
 /**
- * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is a file of any
- * type in that team's content, showing the team's file (`OtherDocBody` renders the types without
- * a tile body of their own). A private file that
+ * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`): a file of any type in
+ * that team's content, showing the team's file (`OtherDocBody` renders the types without a tile
+ * body of their own), or a file outside it by its absolute path (`fileTileKeyOf`). A private file that
  * replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
  * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. False with the flag
- * off and for a file outside the team's content, a private one included, so today's open runs. The override is
+ * off, for a private file that replaces none of the team's and for a path no tile key holds, so
+ * today's open runs. The override is
  * noted only once the file is in the tiles: when every tile is full nothing is.
  */
 export function openFileInTiles(
@@ -545,14 +552,17 @@ function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: st
   return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
-/** The tile key of a file of any type in `teamKey`'s content; null for a file outside it. */
+/** The tile key of a file of any type: a `doc:` key for one in `teamKey`'s content, a
+ *  `docpath:` key by its absolute path for one outside it (a source repo's or a worktree's).
+ *  Null for a relative path, one with a `.` or `..` segment, and until the team's org is known. */
 export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
   if (!team || !orgRoot) return null;
   const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
-  if (!filePath.startsWith(root)) return null;
-  const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });
+  const parsed = filePath.startsWith(root)
+    ? parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) })
+    : parseTileRef({ kind: "path", org, team, path: filePath });
   return parsed.ok ? tileKeyOf(parsed.ref) : null;
 }
 
@@ -560,12 +570,14 @@ export function fileTileKeyOf(teamKey: string, filePath: string): string | null 
 const FOCUS_FRAMES = 3;
 
 /** Moves keyboard focus to `cell` of `scope`'s team: a workspace through today's switch, a tile
- *  onto its shown tab. */
-function focusCell(scope: TileScope, cell: string): void {
+ *  onto its shown tab. With `joined`, a key just opened among a workspace's tabs: the switch makes
+ *  the workspace current and its tab, not its terminal, takes the keyboard. */
+function focusCell(scope: TileScope, cell: string, { joined = false } = {}): void {
   if (scope.workspaces.has(cell)) {
     useTileFocus.getState().blurTiles(scope.teamKey);
     switchContext({ teamKey: scope.teamKey, workspaceId: cell }, "nav");
-    focusActiveWorkspaceTerminal(scope.teamKey);
+    if (joined) focusShownTab(cell, FOCUS_FRAMES);
+    else focusActiveWorkspaceTerminal(scope.teamKey);
     return;
   }
   useTileFocus.getState().focusTile(scope.teamKey, cell);

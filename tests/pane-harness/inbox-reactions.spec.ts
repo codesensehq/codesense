@@ -746,3 +746,24 @@ test("an old row's reaction shows once the committed change names it, and not be
   await pane.page.evaluate((t) => (window as any).inboxChanged(t, [5]), team);
   await expect(chip).toHaveAttribute("aria-label", "Reacted 👀 by Builder");
 });
+
+test("a reaction keeps a Recent pick a chat composer saved after the pane loaded its prefs", async ({
+  mountPane,
+}) => {
+  const pane = await openBuilder(mountPane);
+  const stored = () =>
+    pane.page.evaluate(async () => {
+      const prefs = await (window as any).control.panePrefs();
+      return ((prefs.reactionRecents ?? []) as string[][]).map((r) => r[0]);
+    });
+  // The composer writes the pane's entry the way the app's composers do; the pane's copy of its
+  // prefs predates it.
+  await pane.page.evaluate(() => (window as any).control.composerPick("🚀", "rocket"));
+  expect(await stored()).toEqual(["🚀"]);
+  const strip = await openStrip(pane, 2);
+  const first = strip.getByRole("button").first();
+  const emoji = (await first.textContent())!.trim();
+  await first.click();
+  await expect.poll(() => reacts(pane)).toHaveLength(1);
+  await expect.poll(stored).toEqual([emoji, "🚀"]);
+});

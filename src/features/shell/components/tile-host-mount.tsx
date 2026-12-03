@@ -39,6 +39,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -167,6 +168,7 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   const file = useTileDocFile(tileKey);
   const report = useContext(DocBadgeContext);
   const onScreen = useContext(LeavesContext).teamKey;
+  const hash = useTileFileHash(file?.filePath);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   useFrameFocusesTile(frame, onScreen);
   const onBadge = useCallback(
@@ -191,6 +193,7 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
         onBadge={onBadge}
         onFrameElement={setFrame}
         onFrameShortcut={onFrameShortcut}
+        {...hash}
       />
     </FileTilePanels>
   );
@@ -204,6 +207,8 @@ const DocFrame = memo(function DocFrame({
   onBadge,
   onFrameElement,
   onFrameShortcut,
+  pendingHash,
+  onPendingHashConsumed,
 }: {
   filePath: string;
   teamContentPath: string;
@@ -211,7 +216,7 @@ const DocFrame = memo(function DocFrame({
   onBadge(badge: DocBadge | null): void;
   onFrameElement(element: HTMLIFrameElement | null): void;
   onFrameShortcut: FrameShortcutHandler;
-}) {
+} & TileFileHash) {
   // A failed or stopped view shows its problem body over the frame; Reload remounts the frame.
   const view = useViewProblem(context.visible);
   return (
@@ -231,11 +236,36 @@ const DocFrame = memo(function DocFrame({
           onDocStale={view.onDocStale}
           onFrameElement={onFrameElement}
           onFrameShortcut={onFrameShortcut}
+          pendingHash={pendingHash}
+          onPendingHashConsumed={onPendingHashConsumed}
         />
       </ViewProblemLayer>
     </ViewerPath>
   );
 });
+
+/** The anchor an open asked `filePath`'s tile to scroll to (`requestFileHash`, kept under the team
+ *  whose tiles are on screen), and how its viewer says it scrolled there. */
+type TileFileHash = { pendingHash: string | null; onPendingHashConsumed: () => void };
+function useTileFileHash(filePath: string | undefined): TileFileHash {
+  const onScreen = useContext(LeavesContext).teamKey;
+  const pendingHash = useViewerStore((s) => {
+    const request = onScreen ? s.fileHashRequests?.[onScreen] : undefined;
+    return request && request.path === filePath ? request.hash : null;
+  });
+  // Read when called, so a team switch that keeps the body re-renders none of its viewer.
+  const at = useRef({ onScreen, filePath });
+  useEffect(() => {
+    at.current = { onScreen, filePath };
+  }, [onScreen, filePath]);
+  const onPendingHashConsumed = useCallback(() => {
+    const { onScreen: teamKey, filePath: path } = at.current;
+    const request = teamKey ? useViewerStore.getState().fileHashRequests?.[teamKey] : undefined;
+    if (teamKey && request && request.path === path)
+      useViewerStore.getState().consumeFileHash(teamKey, request);
+  }, []);
+  return { pendingHash, onPendingHashConsumed };
+}
 
 /** A doc body's file as the viewer element names it (`[data-viewer-path]`), as a viewer tab's
  *  is: a move finds the frames the file's tile hosts by it (`frameOf`), to flush them first. */
@@ -253,6 +283,7 @@ function ViewerPath({ filePath, children }: { filePath: string; children: ReactN
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const file = useTileDocFile(tileKey);
   const editing = useTileFileEditing(tileKey);
+  const hash = useTileFileHash(file?.filePath);
   useEffect(() => () => setTileFileEditing(tileKey, false), [tileKey]);
   if (!file) return null;
   return (
@@ -265,6 +296,7 @@ function MarkdownDocBody({ tileKey }: { tileKey: string }) {
             hostTeamKey={file.teamKey}
             filePath={file.filePath}
             teamContentPath={file.teamContentPath}
+            {...hash}
           />
         )}
       </ViewerPath>
@@ -314,7 +346,9 @@ function ChangeDocBody({
   const file = useTileDocFile(tileKey);
   const org = tileRefOfKey(tileKey);
   const orgRoot = useOrgStore((s) =>
-    org?.kind === "file" ? (s.orgs.find((o) => o.slug === org.org)?.org_root ?? "") : "",
+    org?.kind === "file" || org?.kind === "path"
+      ? (s.orgs.find((o) => o.slug === org.org)?.org_root ?? "")
+      : "",
   );
   if (!file || !orgRoot) return null;
   return (
@@ -343,9 +377,12 @@ function changeAware(Body: BodyKind["Body"]): BodyKind["Body"] {
   };
 }
 
-/** Any other file in its team's content: only a changed file opens as one, in its viewer. */
+/** A file of a type with no tile body of its own, in its team's content, or any file outside it
+ *  (`docpath:`, a source repo's or a worktree's): in the viewer the main viewer's tab draws,
+ *  which reads it as that tab does. */
 function OtherDocBody({ tileKey }: { tileKey: string }) {
   const file = useTileDocFile(tileKey);
+  const hash = useTileFileHash(file?.filePath);
   if (!file) return null;
   return (
     <ViewerPath filePath={file.filePath}>
@@ -355,7 +392,7 @@ function OtherDocBody({ tileKey }: { tileKey: string }) {
           hostTeamKey: file.teamKey,
           teamContentPath: file.teamContentPath,
         },
-        {},
+        hash,
       )}
     </ViewerPath>
   );
@@ -411,7 +448,7 @@ const KINDS: readonly BodyKind[] = [
     skeleton: docSkeleton,
   },
   {
-    matches: (key) => docRef(key) !== null,
+    matches: (key) => docRef(key) !== null || tileKindOf(key) === "path",
     Body: changeAware(OtherDocBody),
     skeleton: docSkeleton,
   },

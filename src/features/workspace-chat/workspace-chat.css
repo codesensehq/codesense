@@ -257,6 +257,26 @@
   color: var(--wc-fg);
   font-weight: 600;
 }
+.wc[data-density="b"] .wc-sys__fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--wc-faint-fg);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.wc[data-density="b"] .wc-sys__fold:hover,
+.wc[data-density="b"] .wc-sys__fold:focus-visible {
+  color: var(--wc-muted-fg);
+}
+.wc[data-density="b"] .wc-sys__more {
+  font-family: var(--wc-mono);
+  font-size: 10.5px;
+}
 .wc[data-density="b"] .wc-sys__pill time {
   color: var(--wc-faint-fg);
   font-family: var(--wc-mono);
@@ -582,6 +602,12 @@
   max-height: none;
   border-radius: 0;
   container: cs-emoji-sheet / size;
+}
+/* Under 88 px above the composer (data-sheet-cover: less than its search and one row), it
+   covers the whole chat as the GIF picker does; closing it brings the draft and Send back. */
+.wc[data-gif-sheet][data-sheet-cover] .wc-emoji-anchor .cs-emoji.ep {
+  inset: 0;
+  height: auto;
 }
 /* The shortcode list stays a list there: just above the composer (--cs-gif-room is the chat's
    height above it), from the field's left edge. */

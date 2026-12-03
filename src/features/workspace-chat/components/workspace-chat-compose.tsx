@@ -4,11 +4,11 @@ import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { HumanMedia, InboxTeam, IngestedImage } from "@/tauri/commands";
 import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
-import { formatBytes } from "@/shared/lib/side-frame";
 import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
 import { stopEscape, toHumanMedia, useGifCompose } from "../lib/use-gif-compose";
 import { useEmojiCompose } from "../lib/use-emoji-compose";
-import { ComposeTip, EmojiButton, GifIcon } from "./compose-buttons";
+import { AttachButton, ComposeTip, EmojiButton, GifIcon } from "./compose-buttons";
+import { StagedImageChip, type StagedFile } from "./staged-image-chip";
 
 export { GIF_POPOVER_ROOM_PX } from "../lib/use-gif-compose";
 
@@ -102,10 +102,14 @@ export function WorkspaceChatCompose({
   // One picture per message: a staged image (dropped or pasted) and a staged GIF replace
   // each other.
   const [image, setImage] = useState<IngestedImage | null>(null);
+  // A dropped, pasted or chosen file that isn't an image: its name, on a red chip that keeps
+  // Send off until it is removed.
+  const [refused, setRefused] = useState<string | null>(null);
   const [stageNote, setStageNote] = useState<string | null>(null);
   useEffect(() => {
     if (media) {
       setImage(null);
+      setRefused(null);
       setStageNote(null);
     }
   }, [media]);
@@ -118,12 +122,24 @@ export function WorkspaceChatCompose({
     enabledRef: dropEnabled,
     onStaged: (next, note) => {
       setMedia(null);
+      setRefused(null);
       setImage(next);
       setStageNote(note);
       textareaRef.current?.focus();
     },
     onError: setStageNote,
+    onRefused: (name) => {
+      setMedia(null);
+      setImage(null);
+      setStageNote(null);
+      setRefused(name);
+    },
   });
+  const chip: StagedFile | null = image
+    ? { kind: "image", image }
+    : refused
+      ? { kind: "refused", name: refused }
+      : null;
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -134,7 +150,7 @@ export function WorkspaceChatCompose({
   }, [text]);
 
   const trimmed = text.trim();
-  const canSend = !sending && (trimmed.length > 0 || staged || image !== null);
+  const canSend = !sending && !refused && (trimmed.length > 0 || staged || image !== null);
 
   const handleSend = useCallback(async () => {
     if (!canSend) return;
@@ -199,33 +215,18 @@ export function WorkspaceChatCompose({
             textareaRef.current?.focus();
           }}
         />
-        {image && (
-          <div className="wc-gif-stage" data-testid="workspace-chat-image">
-            <div className="cs-gif gs">
-              <div className="gs-media">
-                <div className="gs-thumb" role="img" aria-label={`Image: ${image.alt}`}>
-                  <img alt="" src={image.preview} draggable={false} />
-                  <button
-                    type="button"
-                    className="gs-x"
-                    aria-label="Remove image"
-                    onClick={() => {
-                      setImage(null);
-                      setStageNote(null);
-                      textareaRef.current?.focus();
-                    }}
-                  >
-                    <RemoveIcon />
-                  </button>
-                </div>
-              </div>
-              <div className="gs-f">
-                <span className="gs-help">
-                  <span>{image.alt}</span>
-                  <span>{formatBytes(image.bytes)}</span>
-                </span>
-              </div>
-            </div>
+        {chip && (
+          <div className="wc-gif-stage">
+            <StagedImageChip
+              staged={chip}
+              testId="workspace-chat-image"
+              onRemove={() => {
+                setImage(null);
+                setRefused(null);
+                setStageNote(null);
+                textareaRef.current?.focus();
+              }}
+            />
           </div>
         )}
         <textarea
@@ -254,6 +255,11 @@ export function WorkspaceChatCompose({
           </div>
         )}
         <div className="wc-compose__foot">
+          <AttachButton
+            className="wc-gif-btn wc-attach-btn"
+            disabled={sending}
+            onFile={fileDrop.attach}
+          />
           {gifTeam && (
             <ComposeTip label={gifLabel}>
               <button
@@ -300,20 +306,6 @@ export function WorkspaceChatCompose({
         </div>
       </div>
     </form>
-  );
-}
-
-function RemoveIcon(): React.JSX.Element {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      aria-hidden="true"
-    >
-      <path d="m4 4 8 8M12 4l-8 8" strokeLinecap="round" />
-    </svg>
   );
 }
 

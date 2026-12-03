@@ -3,8 +3,11 @@
  * An agent tile's one activity row, above its chat's composer: the agent's mark and state in
  * words with its time in the state and what it is doing now, wrapping to two lines. Waiting on a
  * question it reads "Waiting for you · ‹question›"; an ask only its CLI can answer reads "Input
- * needed" with "Open its CLI", unless a permission card above the chat already shows the ask; a crash reads Crashed with Restart, and the composer gives way to
- * "‹agent› crashed: Restart to continue". Only the focused tile's row is a live region.
+ * needed" with "Open its CLI", and for a while after a timer wakes it "Woken by ‹name›" stands in for
+ * what it is doing, unless a permission card above the chat already shows the ask; a crash reads Crashed with Restart, and the composer gives way to
+ * "‹agent› crashed: Restart to continue". An ended agent's chat (its history) has no composer: "‹agent›
+ * ended." with Start a fresh session stands in its place. Only the focused tile's row is a live
+ * region.
  *
  * Every read is this session's own, so another agent's change redraws nothing here.
  */
@@ -14,11 +17,18 @@ import {
   useScopeMark,
   useSessionProgress,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import { useSessionTab } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { type NeedsYouItemKind, useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { StatusMark } from "@/shared/components/status-mark";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { selectSessionHome, useViewerStore } from "@/shared/stores/viewer-store";
 
+import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { activityLine } from "../lib/agent-list-search";
-import { openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
+import { timerTargetKey } from "../lib/session-timers";
+import { wakeName } from "../lib/wake-marker";
+import { useSessionTimersStore } from "../stores/session-timers-store";
+import { freshAgentSession, openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
 
 type RowState = "working" | "waiting" | "input-needed" | "crashed";
 
@@ -39,7 +49,11 @@ function useAgentActivity(sessionId: string, cardShown: boolean) {
   // Why it waits on the person, from the host's needs-you set every needs-you surface reads,
   // and from nothing else, so the row and the tab's underline always agree.
   const needs = useOpenItemOf(sessionId);
-  const now = activityLine(useSessionProgress(sessionId));
+  // A timer's wake reads in the progress slot, as the strip caption's does.
+  const machineId = useSessionTab(sessionId)?.origin?.machineId;
+  const woken = useSessionTimersStore((s) => s.woken[timerTargetKey({ sessionId, machineId })]);
+  const progress = useSessionProgress(sessionId);
+  const now = woken ? `Woken by ${wakeName(woken.marker)}` : activityLine(progress);
   const needsState = needs.kind === null ? "working" : ROW_STATE_OF[needs.kind];
   // A permission card stands in for "Input needed": the row does not ask a second time.
   const state: RowState =
@@ -77,6 +91,8 @@ export function AgentActivityRow({
   sessionId,
   live,
   cardShown = false,
+  onOpenCli,
+  onAnswer,
 }: {
   tileKey: string;
   sessionId: string;
@@ -84,13 +100,27 @@ export function AgentActivityRow({
   live: boolean;
   /** A permission card shows this agent's ask above the chat. */
   cardShown?: boolean;
+  /** Shows the agent's CLI, where an agent tile's row would flip its tile. */
+  onOpenCli?: () => void;
+  /** Where the question is answered outside the chat: a waiting row offers Answer. */
+  onAnswer?: () => void;
 }) {
   const { mark, state, words } = useAgentActivity(sessionId, cardShown);
   let action: ReactNode = null;
   if (state === "input-needed")
     action = (
-      <button type="button" className="ibx-ov-pins-retry" onClick={() => openAgentCli(tileKey)}>
+      <button
+        type="button"
+        className="ibx-ov-pins-retry"
+        onClick={onOpenCli ?? (() => openAgentCli(tileKey))}
+      >
         Open its CLI
+      </button>
+    );
+  else if (state === "waiting" && onAnswer)
+    action = (
+      <button type="button" className="ibx-ov-pins-retry" onClick={onAnswer}>
+        Answer
       </button>
     );
   else if (state === "crashed")
@@ -125,6 +155,29 @@ export function CrashedComposer({ name }: { name: string }) {
   return (
     <div className="ibx-ov-closed" role="note" data-testid="agent-composer-closed">
       {name} crashed: Restart to continue
+    </div>
+  );
+}
+
+/** What stands in an ended agent's composer while its chat shows its history: that it ended, and
+ *  Start a fresh session, when its tab can start one (`freshAgentSession`). */
+export function EndedComposer({ sessionId }: { sessionId: string }) {
+  const name = useAgentListProjectionStore(
+    (s) => s.sessions?.find((r) => r.sessionId === sessionId)?.displayName,
+  );
+  const launch = useAgentStateStore((s) => s.launchBySession[sessionId]);
+  const busy = useAgentStateStore((s) => s.relaunchBySession[sessionId]?.busy === true);
+  const homed = useViewerStore((s) => selectSessionHome(s, sessionId) !== undefined);
+  // Read again whenever the agent's row, its launch or its tab changes.
+  const fresh = homed ? freshAgentSession(sessionId) : null;
+  return (
+    <div className="ibx-ov-closed" role="note" data-testid="agent-composer-ended">
+      {name || launch?.agent || "The agent"} ended.{" "}
+      {fresh && (
+        <button type="button" className="ibx-ov-pins-retry" disabled={busy} onClick={fresh}>
+          Start a fresh session
+        </button>
+      )}
     </div>
   );
 }

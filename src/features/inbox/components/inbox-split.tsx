@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { EndedComposer } from "@/features/viewer/components/agent-activity-row";
 import { useRunningAgent } from "@/features/viewer/lib/hand-agents";
 import {
   lazy,
@@ -31,7 +32,8 @@ const UNMEASURED = { width: 640, height: 480 };
  *
  * `shown`, when given, is what the tab shows in place of its chat state (an agent tile's view,
  * its override included). `chatSlot` sits in the chat above its conversation; `story` is pinned
- * first in it.
+ * first in it. An ended agent's chat shows its history, with Start a fresh session in its
+ * composer's place.
  */
 export function InboxSplit({
   tab,
@@ -54,6 +56,9 @@ export function InboxSplit({
   const runningAgent = useRunningAgent(tab.sessionId);
   const extras = useContext(ChatOverlayExtrasContext);
   const target = useAgentInboxRailStore((s) => s.bySession[tab.sessionId]);
+  // A chat shown after its agent ended (its history) stands as a running agent's does.
+  const afterEnd = !runningAgent && target?.ended === true;
+  const live = runningAgent || afterEnd;
   const shown = shownView ?? target?.shown === true;
   const hasChat = !!target || shownView !== undefined;
   const ref = useRef<HTMLDivElement>(null);
@@ -77,7 +82,7 @@ export function InboxSplit({
   const size = split.width > 0 ? split : UNMEASURED;
   const style: React.CSSProperties = { position: "absolute", inset: 0 };
 
-  const covered = shown && runningAgent && visible;
+  const covered = shown && live && visible;
 
   return (
     // `flex-1 min-h-0`: under the caption it takes exactly the height left, never `h-full`
@@ -95,11 +100,11 @@ export function InboxSplit({
       {/* Hidden behind the CLI, the chat keeps its layout box (`visibility`, not `display`, so
           its scroll position holds) and takes no keys, clicks or focus. A hidden chat whose CLI
           exited is unmounted: the tab is a plain shell, and only the person's choice is kept. */}
-      {hasChat && visible && (runningAgent || shown) && (
+      {hasChat && visible && (live || shown) && (
         <div
           data-surface="canvas"
-          hidden={!runningAgent}
-          className={runningAgent ? "contents" : "hidden"}
+          hidden={!live}
+          className={live ? "contents" : "hidden"}
           style={shown ? undefined : { visibility: "hidden" }}
           inert={!shown}
         >
@@ -110,13 +115,15 @@ export function InboxSplit({
               teamKey={teamKey}
               composeRequest={target?.composeRequest ?? 0}
               size={size}
-              visible={runningAgent && shown}
+              visible={live && shown}
               style={style}
               slot={chatSlot}
               // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
               rooms={shownView !== undefined}
-              activity={extras?.activity}
-              composerClosed={extras?.composerClosed}
+              activity={extras?.activity ?? extras?.activityOf?.(tab.sessionId)}
+              composerClosed={
+                afterEnd ? <EndedComposer sessionId={tab.sessionId} /> : extras?.composerClosed
+              }
               story={story}
             />
           </Suspense>

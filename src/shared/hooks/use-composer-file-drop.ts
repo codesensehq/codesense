@@ -27,6 +27,8 @@ export interface ComposerFileDrop {
   isDragOver: boolean;
   /** The composer's `onPaste`: an image-only clipboard stages its image; text always wins. */
   onPaste: (event: React.ClipboardEvent) => void;
+  /** A file chosen with the composer's "+": staged like a paste of it. */
+  attach: (file: File) => void;
 }
 
 /**
@@ -47,6 +49,9 @@ export function useComposerFileDrop(options: {
   onStaged: (image: IngestedImage, note: string | null) => void;
   /** Nothing was staged: an inline error to show. */
   onError: (message: string) => void;
+  /** A file that isn't an image was dropped, pasted or chosen: its name, for the composer's
+   *  red chip. Without it that case is an inline error ({@link NOT_AN_IMAGE}). */
+  onRefused?: (name: string) => void;
 }): ComposerFileDrop {
   const { targetRef, enabledRef } = options;
   const [isDragOver, setIsDragOver] = useState(false);
@@ -67,6 +72,12 @@ export function useComposerFileDrop(options: {
     }
   }, []);
 
+  const refuse = useCallback((name: string) => {
+    const { onRefused, onError } = latest.current;
+    if (onRefused) onRefused(name);
+    else onError(NOT_AN_IMAGE);
+  }, []);
+
   useEffect(() => {
     let live = true;
     const hits = (position: { x: number; y: number }) => {
@@ -85,7 +96,7 @@ export function useComposerFileDrop(options: {
         if (!hits(payload.position) || payload.paths.length === 0) return;
         const image = payload.paths.find((p) => IMAGE_EXTENSION.test(fileName(p)));
         if (!image) {
-          latest.current.onError(NOT_AN_IMAGE);
+          refuse(fileName(payload.paths[0]!));
           return;
         }
         const note = payload.paths.length > 1 ? tookFirst(payload.paths.length) : null;
@@ -96,18 +107,13 @@ export function useComposerFileDrop(options: {
       live = false;
       void unlisten.then((fn) => fn());
     };
-  }, [targetRef, enabledRef, stage]);
+  }, [targetRef, enabledRef, stage, refuse]);
 
-  const onPaste = useCallback(
-    (event: React.ClipboardEvent) => {
-      const data = event.clipboardData;
-      // Text wins: a spreadsheet or a web page puts a picture of the copy beside its text.
-      if (data.getData("text/plain") !== "" || data.files.length === 0) return;
-      event.preventDefault();
-      if (!enabledRef.current) return;
-      const file = data.files[0];
+  /** Stage `file`'s bytes, after the checks the host repeats on them. */
+  const stageFile = useCallback(
+    (file: File) => {
       if (!file.type.startsWith("image/")) {
-        latest.current.onError(NOT_AN_IMAGE);
+        refuse(file.name || "Pasted file");
       } else if (!IMAGE_MIME.test(file.type)) {
         latest.current.onError(UNSUPPORTED_IMAGE);
       } else if (file.size > IMAGE_MAX_BYTES) {
@@ -119,8 +125,27 @@ export function useComposerFileDrop(options: {
         );
       }
     },
-    [enabledRef, stage],
+    [refuse, stage],
   );
 
-  return { isDragOver, onPaste };
+  const onPaste = useCallback(
+    (event: React.ClipboardEvent) => {
+      const data = event.clipboardData;
+      // Text wins: a spreadsheet or a web page puts a picture of the copy beside its text.
+      if (data.getData("text/plain") !== "" || data.files.length === 0) return;
+      event.preventDefault();
+      if (!enabledRef.current) return;
+      stageFile(data.files[0]!);
+    },
+    [enabledRef, stageFile],
+  );
+
+  const attach = useCallback(
+    (file: File) => {
+      if (enabledRef.current) stageFile(file);
+    },
+    [enabledRef, stageFile],
+  );
+
+  return { isDragOver, onPaste, attach };
 }

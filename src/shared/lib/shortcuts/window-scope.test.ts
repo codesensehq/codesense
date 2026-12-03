@@ -3,12 +3,16 @@
  *  for the window kinds they name only. */
 import { describe, expect, it, vi } from "vitest";
 
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error: toastError } }));
+
 const landmarks = vi.hoisted(() => ({ focusLandmark: vi.fn() }));
 vi.mock("@/shared/tiling/landmarks", async (importActual) => ({
   ...(await importActual<typeof import("@/shared/tiling/landmarks")>()),
   focusLandmark: landmarks.focusLandmark,
 }));
 
+import { setShellShown } from "@/shared/windows/shell-shown";
 import { satelliteVerdict } from "@/shared/windows/menu-listener";
 import { SHORTCUT_ACTIONS, type ShortcutAction } from "./registry";
 
@@ -49,8 +53,11 @@ describe("window scope", () => {
     for (const id of FOCUSED_WITH_RUNNER) expect(ids, id).toContain(id);
   });
 
-  it("is main on the machine-picker terminal key", () => {
-    expect(action("viewer.new-terminal-on-machine").windowScope).toBe("main");
+  it("is disabled in a shell window on the machine-picker terminal key", () => {
+    const run = vi.fn();
+    const a = action("viewer.new-terminal-on-machine");
+    expect(a.satellite?.({ label: "pane-a", kind: "shell" }, run)).toBe("done");
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("binds no default key to ⌘`, which macOS keeps for window cycling", () => {
@@ -60,18 +67,98 @@ describe("window scope", () => {
   });
 });
 
+/** The keys a shell window runs in itself. */
+const SHELL_LOCAL = [
+  "viewer.new-terminal-tab",
+  "viewer.find-in-terminal",
+  "viewer.clear-terminal",
+  "viewer.cycle-terminal-tab-next",
+  "viewer.cycle-terminal-tab-prev",
+  "viewer.split-terminal",
+  "viewer.reopen-closed-tab",
+  "viewer.rename-terminal-tab",
+  "viewer.toggle-terminal-zoom",
+  "viewer.focus-landmark-next",
+  "viewer.focus-landmark-prev",
+  ...["left", "right", "up", "down"].flatMap((d) => [
+    `viewer.focus-pane-${d}`,
+    `viewer.move-tab-${d}`,
+  ]),
+  ...Array.from({ length: 9 }, (_, i) => `viewer.jump-workspace-${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`),
+];
+
+describe("a shell window's keys", () => {
+  it("runs each local key in the window and never forwards it", () => {
+    for (const id of SHELL_LOCAL) {
+      const a = action(id);
+      expect(a.windowScope, id).toBe("focused");
+      const own = vi.spyOn(a, "run").mockImplementation(() => {});
+      // `satelliteVerdict` hands the runner the action's own `run`.
+      expect(satelliteVerdict(a, { label: "pane-b", kind: "shell" }), id).toBe("done");
+      own.mockRestore();
+    }
+  });
+
+  it("disables the keys that need a window kind that is not wired (no-op, not a forward)", () => {
+    for (const id of ["viewer.toggle-agent-inbox", "viewer.new-terminal-on-machine"]) {
+      const run = vi.fn();
+      expect(action(id).satellite?.({ label: "pane-b", kind: "shell" }, run), id).toBe("done");
+      expect(run, id).not.toHaveBeenCalled();
+    }
+  });
+
+  it("ends the shown workspace with the action's own run, and a group toasts and ends nothing", () => {
+    const run = vi.fn();
+    const end = action("viewer.hard-close-workspace");
+    setShellShown("home");
+    expect(end.satellite?.({ label: "pane-b", kind: "shell" }, run)).toBe("done");
+    expect(run).toHaveBeenCalledOnce();
+    setShellShown("group");
+    expect(end.satellite?.({ label: "pane-b", kind: "shell" }, run)).toBe("done");
+    expect(run).toHaveBeenCalledOnce();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("A group has no sessions to end");
+    setShellShown(null);
+  });
+
+  it("forwards the three keys that act on main", () => {
+    for (const id of ["settings.open", "nav.open-machines", "nav.open-source-repos"]) {
+      expect(satelliteVerdict(action(id), { label: "pane-b", kind: "shell" }), id).toBe("forward");
+    }
+  });
+
+  it("forwards a tile key from a tab or empty satellite, as before", () => {
+    for (const id of SHELL_LOCAL.filter(
+      (i) => !i.startsWith("viewer.focus-landmark") && !action(i).available,
+    )) {
+      for (const kind of ["tab", "empty"]) {
+        expect(satelliteVerdict(action(id), { label: "pane-b", kind }), `${id} ${kind}`).toBe(
+          "forward",
+        );
+      }
+    }
+  });
+});
+
 describe("a satellite runner", () => {
   it("forwards the six keys from a tab and an empty satellite", () => {
     for (const id of FOCUSED_WITH_RUNNER) {
       for (const kind of ["tab", "empty"]) {
-        expect(action(id).satellite?.({ label: "pane-a", kind }), `${id} ${kind}`).toBe("forward");
+        expect(
+          action(id).satellite?.({ label: "pane-a", kind }, () => {}),
+          `${id} ${kind}`,
+        ).toBe("forward");
       }
     }
   });
 
   it("does nothing for a window kind it does not name", () => {
     for (const id of FOCUSED_WITH_RUNNER) {
-      expect(action(id).satellite?.({ label: "pane-a", kind: "seeded-kind" }), id).toBe("done");
+      expect(
+        action(id).satellite?.({ label: "pane-a", kind: "seeded-kind" }, () => {}),
+        id,
+      ).toBe("done");
     }
   });
 
@@ -86,7 +173,10 @@ describe("a satellite runner", () => {
       ["viewer.focus-landmark-prev", -1],
     ] as const) {
       landmarks.focusLandmark.mockClear();
-      expect(action(id).satellite?.({ label: "pane-a", kind: "tab" }), id).toBe("done");
+      expect(
+        action(id).satellite?.({ label: "pane-a", kind: "tab" }, () => {}),
+        id,
+      ).toBe("done");
       expect(landmarks.focusLandmark).toHaveBeenCalledExactlyOnceWith(step);
     }
   });

@@ -4,17 +4,22 @@
  * satellite's gate, dispatching each match by the forward rule (`dispatchSatelliteMenuAction`):
  * a `focused` action's runner acts here, anything else shows `main` and runs there.
  * ⌘W never forwards: it closes this satellite's item, or the window when it is empty
- * (`closeForCmdW`). `satellite-root.tsx` mounts it.
+ * (`closeForCmdW`; a workspace or group window closes its tile's tab first).
+ * `satellite-root.tsx` mounts it.
  */
 import { useEffect } from "react";
 
 import { closeForCmdW } from "@/app/close-for-cmd-w";
+import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
+import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
+import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
 import { handleShortcutKeydown } from "@/shared/hooks/handle-shortcut-keydown";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
-import { isCmdW } from "@/shared/lib/focus-utils";
+import { exitTopmostOverlay, isCmdW } from "@/shared/lib/focus-utils";
 import { logger } from "@/shared/lib/logger";
 import type { DispatchGateState } from "@/shared/lib/shortcuts/is-dispatchable";
 import type { ShortcutAction } from "@/shared/lib/shortcuts/registry";
+import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 
 import { dispatchSatelliteMenuAction, satelliteKind } from "./menu-listener";
@@ -26,10 +31,23 @@ import { sliceSource } from "./slice";
  *  `main` gates them on arrival, as it gates every `main` action. It has no Settings tab and no
  *  Agents row popup. */
 export function satelliteGate(): DispatchGateState {
+  if (satelliteKind(sliceSource().current()) === "shell") return shellGate();
   return {
     settingsPanelOpen: false,
     hasActiveWorkspace: true,
     hasTeam: true,
+    rowPopupFocused: false,
+  };
+}
+
+/** The gate a workspace or group window matches keys under: its own store's team and focused
+ *  workspace, as `main`'s gate reads them. It has no Settings tab and no Agents row popup. */
+function shellGate(): DispatchGateState {
+  const teamKey = getActiveTeamKey();
+  return {
+    settingsPanelOpen: false,
+    hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
+    hasTeam: teamKey !== NO_TEAM_SENTINEL,
     rowPopupFocused: false,
   };
 }
@@ -49,6 +67,8 @@ export function closeSatelliteForCmdW(): void {
     window: "satellite",
     kind: satelliteKind(sliceSource().current()),
     closeItem: closeFocusedItem,
+    exitOverlay: exitTopmostOverlay,
+    closeFocusedTile: closeFocusedTab,
     closeWindow: () => {
       closeCurrentWindow().catch((err: unknown) =>
         logger.warn("windows", `closing this window failed — ${String(err)}`),

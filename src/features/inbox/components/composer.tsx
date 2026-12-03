@@ -34,6 +34,8 @@ import {
   type ReplyRequest,
 } from "./inbox-view-context";
 import type { ConversationMessage } from "../api";
+import type { IngestedImage } from "@/tauri/commands";
+import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
 import { useAgentChatState } from "./agent-chat-state";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { nativeGifAdapter, type GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
@@ -45,10 +47,15 @@ import {
   useGifCompose,
 } from "@/features/workspace-chat/lib/use-gif-compose";
 import {
+  AttachButton,
   ComposeTip,
   EmojiButton,
   GifIcon,
 } from "@/features/workspace-chat/components/compose-buttons";
+import {
+  StagedImageChip,
+  type StagedFile,
+} from "@/features/workspace-chat/components/staged-image-chip";
 import { useEmojiCompose } from "@/features/workspace-chat/lib/use-emoji-compose";
 
 /** A session's line in the mention list: its state, then where it runs when that is known. */
@@ -113,6 +120,12 @@ export function Composer({
   const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
   // The quick composer's staged GIF, kept with the draft.
   const [media, setMedia] = useState<DraftGif | null>(() => drafts.get(draftKey)?.media ?? null);
+  // An image dropped, pasted or chosen with "+", staged for the next send (one picture per
+  // message, so it and a GIF replace each other), or the name of a file refused because it
+  // isn't an image. Not kept with the draft: its token is single-use and expires.
+  const [image, setImage] = useState<IngestedImage | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [stageNote, setStageNote] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   // The draft whose send is on its way, and the draft whose last send failed (and why; cleared
   // by the next edit or send). Each shows only on its own draft: a thread switched to meanwhile
@@ -153,6 +166,9 @@ export function Composer({
     setText(saved?.text ?? "");
     setPicked(pickOf(saved, selection));
     setMedia(saved?.media ?? null);
+    setImage(null);
+    setRefused(null);
+    setStageNote(null);
   }
   const sending = sendingFor !== null && sendingFor.scope === draftKey;
   const failedNow = failure !== null && failure.scope === draftKey ? failure : null;
@@ -266,6 +282,45 @@ export function Composer({
       toast(GIF_OTHER_TEAM);
     }
   }, [media, to, recipientTeam]);
+  // One picture per message: a staged GIF replaces a staged image or refused file.
+  useEffect(() => {
+    if (media) {
+      setImage(null);
+      setRefused(null);
+      setStageNote(null);
+    }
+  }, [media]);
+  useEffect(() => {
+    if (image && to && isRoleKey(to)) {
+      setImage(null);
+      toast("Images can't go to a role queue");
+    }
+  }, [image, to]);
+  const dropEnabled = useRef(false);
+  dropEnabled.current = !!to && !ended && !sending && !(to && isRoleKey(to));
+  const fileDrop = useComposerFileDrop({
+    targetRef: gif.formRef,
+    enabledRef: dropEnabled,
+    onStaged: (next, note) => {
+      setMedia(null);
+      setRefused(null);
+      setImage(next);
+      setStageNote(note);
+      boxRef.current?.focus();
+    },
+    onError: setStageNote,
+    onRefused: (name) => {
+      setMedia(null);
+      setImage(null);
+      setStageNote(null);
+      setRefused(name);
+    },
+  });
+  const chip: StagedFile | null = image
+    ? { kind: "image", image }
+    : refused
+      ? { kind: "refused", name: refused }
+      : null;
 
   /** Send `text` to `to` as a pending row of the chat thread: the box is cleared and free at once.
    *  A failure stays on the row, with its text and a Retry that sends it again under its id. */
@@ -309,18 +364,28 @@ export function Composer({
 
   const send = async () => {
     // Nothing to send: the chat says so instead of doing nothing.
-    if (quick && !text.trim() && !media && to && !ended && !sendingRef.current) {
+    if (refused) return;
+    if (quick && !text.trim() && !media && !image && to && !ended && !sendingRef.current) {
       setEmptyNudge(true);
       return;
     }
     // The chat's text: it shows in the thread at once, pending, and goes behind the box, so
     // the next message can be written while this one lands.
-    if (quick && scope != null && !media && to && !ended && text.trim() && !isRoleKey(to)) {
+    if (
+      quick &&
+      scope != null &&
+      !media &&
+      !image &&
+      to &&
+      !ended &&
+      text.trim() &&
+      !isRoleKey(to)
+    ) {
       sendPending(to, scope);
       return;
     }
     // A ref, not the `sending` state: two ⌘↵ before a re-render must not both send.
-    if (!to || ended || (!text.trim() && !media) || sendingRef.current) return;
+    if (!to || ended || (!text.trim() && !media && !image) || sendingRef.current) return;
     sendingRef.current = true;
     const sentScope = draftKey;
     setSendingFor({ scope: sentScope });
@@ -333,6 +398,7 @@ export function Composer({
     const sentPick = current;
     const sentMedia = media;
     const sentGif = media ? toHumanMedia(media) : null;
+    const sentImage = image;
     // Out of the kept drafts while it is on its way: a surface closed and reopened meanwhile
     // must not offer it again. The box keeps it until the send lands.
     drafts.inFlight.set(sentScope, sent);
@@ -349,6 +415,7 @@ export function Composer({
         roles,
         inReplyTo: current?.inReplyTo ?? null,
         media: sentGif,
+        imageToken: sentImage?.token ?? null,
         // The chat shows the message land at its foot. A role queue's note, or a session whose
         // machine is offline (the message waits), still says where it went.
         quiet: quick && !isRoleKey(to) && check.kind === "ok",
@@ -393,6 +460,8 @@ export function Composer({
     if (shownScope.current === sentScope) {
       setText((t) => (t === sent ? "" : t));
       setMedia((m) => (sameGif(m, sentMedia) ? null : m));
+      setImage((now) => (now === sentImage ? null : now));
+      setStageNote(null);
     }
     // A reply answers once; the next message in the thread is not another reply to it. Only
     // the pick this send used: a Reply made elsewhere while it was in flight keeps its target.
@@ -531,7 +600,28 @@ export function Composer({
           }}
         />
       )}
-      <div className="ibx-box">
+      {chip && (
+        <div className="ibx-gif-stage" data-testid="ibx-image-stage">
+          <StagedImageChip
+            staged={chip}
+            testId="ibx-image"
+            onRemove={() => {
+              setImage(null);
+              setRefused(null);
+              setStageNote(null);
+              boxRef.current?.focus();
+            }}
+          />
+        </div>
+      )}
+      <div className="ibx-box" data-drop-over={fileDrop.isDragOver || undefined}>
+        {to && !isRoleKey(to) && !ended && (
+          <AttachButton
+            className="ibx-gif-btn ibx-attach-btn"
+            disabled={sending}
+            onFile={fileDrop.attach}
+          />
+        )}
         <textarea
           ref={boxRef}
           rows={1}
@@ -552,6 +642,7 @@ export function Composer({
             setEmptyNudge(false);
             grow(e.currentTarget);
           }}
+          onPaste={fileDrop.onPaste}
           onKeyDown={(e) => {
             if (isComposing(e)) return;
             if (quick && e.key === "Enter" && e.altKey && !hasMod(e)) {
@@ -626,7 +717,7 @@ export function Composer({
             aria-label={sending ? "Sending" : "Send"}
             aria-busy={sending || undefined}
             // Kept enabled on an empty box: a click says to write a message first.
-            disabled={!to || !!ended || sending}
+            disabled={!to || !!ended || sending || !!refused}
             title={ended?.reason ?? `Send (${formatKeystrokeDisplay("Enter")})`}
             onClick={() => void send()}
           >
@@ -636,7 +727,7 @@ export function Composer({
           <button
             type="button"
             className="ibx-send"
-            disabled={!to || !!ended || sending}
+            disabled={!to || !!ended || sending || !!refused}
             title={ended?.reason}
             onClick={() => void send()}
           >
@@ -645,6 +736,13 @@ export function Composer({
           </button>
         )}
       </div>
+      {stageNote && (
+        <div className="ibx-comp-foot">
+          <span className="ibx-comp-err" role="status" data-testid="ibx-image-note">
+            {stageNote}
+          </span>
+        </div>
+      )}
       {quick && (
         <div className="ibx-comp-foot" id={hintId}>
           {failed !== null && (

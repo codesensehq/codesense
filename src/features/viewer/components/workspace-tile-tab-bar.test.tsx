@@ -18,7 +18,27 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   sessionCwd: vi.fn().mockResolvedValue(null),
 }));
 
+// The switch itself (its agent CLI detection, its counts) is its own file's; here only where it is drawn.
+vi.mock("./session-chat-cli-switch", () => ({
+  SessionChatCliSwitch: ({
+    tabId,
+    iconOnly,
+    agent,
+  }: {
+    tabId: string;
+    iconOnly?: boolean;
+    agent?: boolean;
+  }) => (
+    <span
+      data-testid={`switch-${tabId}`}
+      data-icon-only={String(!!iconOnly)}
+      data-agent={String(!!agent)}
+    />
+  ),
+}));
+
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { sessionsRunningProcesses, type RuntimeSessionReference } from "@/tauri/commands";
 import {
   selectActiveTerminalTab,
@@ -26,6 +46,8 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
+import { useSessionTimersStore } from "@/features/viewer/stores/session-timers-store";
+import { timerTargetKey } from "@/features/viewer/lib/session-timers";
 
 import { WorkspaceTileTabBar } from "./workspace-tile-tab-bar";
 
@@ -93,6 +115,27 @@ describe("WorkspaceTileTabBar", () => {
     );
   });
 
+  it("draws the shown terminal's Chat | CLI switch, icon only, among the tile's controls", async () => {
+    renderBar();
+    expect(screen.getByTestId("switch-sid-b")).toHaveAttribute("data-icon-only", "true");
+    expect(screen.queryByTestId("switch-sid-a")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
+    await waitFor(() => expect(screen.getByTestId("switch-sid-c")).toBeInTheDocument());
+    expect(screen.queryByTestId("switch-sid-b")).toBeNull();
+  });
+
+  it("keeps the switch on an agent's tab once the agent ended, and on no shell's", async () => {
+    const ended = { sessionId: "sid-b", alive: false, kind: "registered", agentRevision: "a@1" };
+    useAgentListProjectionStore.setState({ sessions: [ended] } as never);
+    renderBar();
+    expect(screen.getByTestId("switch-sid-b")).toHaveAttribute("data-agent", "true");
+    fireEvent.click(screen.getByRole("tab", { name: "Gamma" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("switch-sid-c")).toHaveAttribute("data-agent", "false"),
+    );
+    useAgentListProjectionStore.setState({ sessions: null } as never);
+  });
+
   it("opens a new terminal in the workspace with + New tab", async () => {
     renderBar();
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
@@ -125,5 +168,44 @@ describe("WorkspaceTileTabBar", () => {
     await waitFor(() =>
       expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Build", "Gamma"]),
     );
+  });
+
+  it("opens the Timers popover from a tab's alarm glyph, without selecting the tab", async () => {
+    const key = timerTargetKey({ sessionId: "sid-a" });
+    useSessionTimersStore.setState((st) => ({
+      bySession: {
+        ...st.bySession,
+        [key]: {
+          rows: [
+            {
+              timerId: "t1",
+              name: "check CI",
+              prompt: "check CI",
+              nextAt: new Date(Date.now() + 600_000).toISOString(),
+              every: null,
+              until: null,
+              count: null,
+              remaining: null,
+              fires: 0,
+              createdBy: "agent",
+              machineId: "",
+              sessionId: "sid-a",
+            },
+          ],
+          error: null,
+          loading: false,
+          oldServer: false,
+        },
+      },
+    }));
+    renderBar();
+    const glyph = screen
+      .getByRole("tab", { name: "Alpha" })
+      .querySelector("[data-tile-tab-timers]");
+    expect(glyph).not.toBeNull();
+    fireEvent.pointerDown(glyph!, { button: 0 });
+    fireEvent.click(glyph!);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    expect(activeTab()).toBe("sid-b");
   });
 });

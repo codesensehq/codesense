@@ -86,15 +86,22 @@ describe("⌃⌘N", () => {
 });
 
 describe("the group switch keys", () => {
-  it("are nine actions on ⌃⌘1…9, main window only", () => {
+  it("are nine actions on ⌃⌘1…9, run in a workspace or group window and forwarded from no other", () => {
     const bindings = resolveBindings({});
     expect(ids.map((id) => bindings.get(id)?.keystroke)).toEqual(
       Array.from({ length: 9 }, (_, i) => `Ctrl+CmdOrCtrl+${i + 1}`),
     );
     for (const id of ids) {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === id)!;
-      expect(action.windowScope, id).toBe("main");
-      expect(action.satellite, id).toBeUndefined();
+      expect(action.windowScope, id).toBe("focused");
+      expect(
+        action.satellite?.({ label: "pane-a", kind: "tab" }, () => {}),
+        id,
+      ).toBe("forward");
+      expect(
+        action.satellite?.({ label: "pane-a", kind: "shell" }, () => {}),
+        id,
+      ).toBe("done");
     }
   });
 

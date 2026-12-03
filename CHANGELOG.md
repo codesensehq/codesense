@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Send an image from the Inbox chat.** Drop an image on the Inbox composer (an agent's chat or the full composer), paste it, or choose it with the new + button in the box; it stages as a thumbnail, with its name and size, above the box and goes to the agent with your message, or alone. The + is now in the workspace chat's composer too. A file that isn't an image shows a red "only images can be sent here" line and keeps Send off until you remove it.
+
+### Changed
+
+- **Images you send from chat no longer carry the camera's location.** When you drop or paste a JPEG, PNG or WebP, CodeSense removes its EXIF and XMP data (GPS position, device and time) before the image is stored or sent, without re-encoding the picture. A JPEG that needs turning keeps just its orientation.
+
 ## [0.1.1] - 2026-11-23
 
 CodeSense 0.1.1 is the first update since launch. It adds pinned live views and GIF search in agent chat, the Foreman setup agent, rendered diffs for images and documents, and a refreshed chat overlay. It also lowers idle CPU, keeps machine saves from overwriting newer edits and fixes many small rough edges.

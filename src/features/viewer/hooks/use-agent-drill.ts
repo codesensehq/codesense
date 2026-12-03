@@ -6,7 +6,6 @@ import { useCallback } from "react";
 import { focusActiveWorkspaceTerminal } from "@/features/viewer/lib/focus-cascade";
 import type { SessionStory } from "@/features/viewer/lib/session-story";
 import { showAgent } from "@/features/viewer/lib/show-agent";
-import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
@@ -56,11 +55,10 @@ export function useAgentDrill(
   const onBringToForeground = onLocate;
 
   // SW-AM-2: open the story doc a session is attached to. Pure in-memory store
-  // action — no Tauri/PTY call, so it can't block the UI thread or spin the CLI. With tiles
-  // on, it opens in the tiles.
+  // action — no Tauri/PTY call, so it can't block the UI thread or spin the CLI. It opens in
+  // the main view, tiles on or off.
   const onOpenStory = useCallback(
     (story: SessionStory) => {
-      if (openFileInTiles(story.teamKey, story.storyFilePath)) return;
       openStoryDocForTeam(story.teamKey, story.storyFilePath);
     },
     [openStoryDocForTeam],

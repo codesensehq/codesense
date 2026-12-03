@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { Smile } from "lucide-react";
+import { useRef } from "react";
+import { Plus, Smile } from "lucide-react";
 import { InfoTip } from "@/components/ui/tooltip";
 
 /** A composer's tool button with its name as a tooltip, on hover and on keyboard focus. */
@@ -55,5 +56,50 @@ export function EmojiButton({
         <Smile aria-hidden />
       </button>
     </ComposeTip>
+  );
+}
+
+/** The "+" in a composer's box: opens a file picker filtered to images and hands the chosen
+ *  file on, to be staged like a drop. A file that isn't an image can still be chosen (the
+ *  picker's filter is only a hint); the composer says so on its chip. */
+export function AttachButton({
+  className,
+  disabled = false,
+  onFile,
+}: {
+  className: string;
+  disabled?: boolean;
+  onFile: (file: File) => void;
+}): React.JSX.Element {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <ComposeTip label="Attach an image">
+        <button
+          type="button"
+          className={className}
+          aria-label="Attach an image"
+          disabled={disabled}
+          data-testid="compose-attach"
+          onClick={() => input.current?.click()}
+        >
+          <Plus aria-hidden />
+        </button>
+      </ComposeTip>
+      <input
+        ref={input}
+        type="file"
+        hidden
+        tabIndex={-1}
+        accept="image/png,image/jpeg,image/gif,image/webp"
+        data-testid="compose-attach-input"
+        onChange={(e) => {
+          const file = e.currentTarget.files?.[0];
+          // The same file chosen again must still fire a change.
+          e.currentTarget.value = "";
+          if (file) onFile(file);
+        }}
+      />
+    </>
   );
 }

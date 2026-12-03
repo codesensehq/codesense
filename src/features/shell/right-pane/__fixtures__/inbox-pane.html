@@ -2591,6 +2591,14 @@
           presenceChoice = "online";
         let prefsReady = false,
           savedRevision = 0;
+        // Recent and the skin tone are shared with the app's chat composers, which write the same
+        // two keys, so they never ride on a draft save: a pick or a tone change waits here and
+        // saveEmoji merges it with a fresh read. EMOJI_RESERVE is the room a draft save leaves
+        // for them (the worst case of 16 Recent entries and the tone).
+        let pendingRecents = null,
+          pendingTone = null,
+          emojiSaves = Promise.resolve();
+        const EMOJI_RESERVE = 2304;
 
         function h(tag, cls, text) {
           const node = document.createElement(tag);
@@ -3887,12 +3895,50 @@
             .filter(([emoji]) => !seen.has(emoji) && seen.add(emoji))
             .slice(0, count);
         }
+        const validRecents = (raw) =>
+          (Array.isArray(raw) ? raw : [])
+            .filter((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "string")
+            .slice(0, 16);
+        const validTone = (tone) =>
+          Number.isInteger(tone) && tone >= 0 && tone <= 5 ? tone : 0;
+        // `mine` (newest first) ahead of what is stored, deduped, sixteen at most.
+        const mergeRecents = (mine, stored) =>
+          [...mine, ...stored.filter((r) => !mine.some((m) => m[0] === r[0]))].slice(0, 16);
         function rememberReaction(entry) {
-          reactionRecents = [entry, ...reactionRecents.filter((r) => r[0] !== entry[0])].slice(
-            0,
-            16,
-          );
-          void savePrefs();
+          reactionRecents = mergeRecents([entry], reactionRecents);
+          pendingRecents = mergeRecents([entry], pendingRecents || []);
+          void saveEmoji();
+        }
+        function setSkinTone(tone) {
+          skinTone = pendingTone = tone;
+          void saveEmoji();
+          drawLog();
+        }
+        // Take what is stored, keeping what waits to be saved on top.
+        function takeEmoji(prefs) {
+          reactionRecents = mergeRecents(pendingRecents || [], validRecents(prefs.reactionRecents));
+          skinTone = pendingTone ?? validTone(prefs.skinTone);
+        }
+        // One save at a time: read the stored keys fresh, merge, write only these two. A failure
+        // keeps the pending values for the next save and shows nothing (no draft was lost).
+        function saveEmoji() {
+          emojiSaves = emojiSaves.then(async () => {
+            if (!prefsReady || (!pendingRecents && pendingTone === null)) return;
+            const recents = pendingRecents,
+              tone = pendingTone;
+            try {
+              const fresh = await cs.prefs();
+              const patch = {};
+              if (recents)
+                patch.reactionRecents = mergeRecents(recents, validRecents(fresh.reactionRecents));
+              if (tone !== null) patch.skinTone = tone;
+              await cs.setPrefs(patch);
+              if (pendingRecents === recents) pendingRecents = null;
+              if (pendingTone === tone) pendingTone = null;
+              takeEmoji({ ...fresh, ...patch });
+            } catch {}
+          });
+          return emojiSaves;
         }
         const messageByKey = (key) => messages.find((m) => String(messageKey(m)) === key);
         const whose = (m) => (m.from === human ? "your message" : label(m.from) + "'s message");
@@ -4331,6 +4377,11 @@
         // open strip never reorders or loses focus.
         function syncStrip(bar, m = messageByKey(bar.dataset.key)) {
           const mine = myReactions(m);
+          // The open picker's pressed cells read this set, so a react redraws them once.
+          if (picker?.bar === bar) {
+            pickerReacted = mine;
+            emojiPicker.refresh();
+          }
           for (const b of bar.querySelectorAll("button[data-e]")) {
             const emoji = withTone(b.dataset.e, tonesOf(b.dataset.tone));
             if (b.textContent !== emoji) b.textContent = emoji;
@@ -4411,8 +4462,10 @@
         // All emoji: kit.chat.emojiPicker, one anchored popover over the thread for the strip it
         // opened from. The data is a local file the kit serves, read on the first open and kept for
         // the pane's life. `picker` is the open picker's strip; a pick lands on `pickedBar`.
+        // `pickerReacted` is my reactions on that message, built by syncStrip for the cells' hint.
         let picker = null,
-          pickedBar = null;
+          pickedBar = null,
+          pickerReacted = new Set();
         let emojiData = null;
         const loadEmojiData = () =>
           (emojiData ??= fetch("/kit/v1/emoji.json")
@@ -4430,14 +4483,10 @@
               recents: () =>
                 quickReactions(16).map(([e, name, toneable]) => ({ e, name, toneable })),
               tone: () => skinTone,
-              onTone: (tone) => {
-                skinTone = tone;
-                void savePrefs();
-                drawLog();
-              },
+              onTone: setSkinTone,
               hint: (glyph) => {
                 if (glyph === null || !picker) return { key: "reacts" };
-                return myReactions(messageByKey(picker.bar.dataset.key)).has(glyph)
+                return pickerReacted.has(glyph)
                   ? { key: "removes", note: "You reacted with this", pressed: true }
                   : { key: "reacts", pressed: false };
               },
@@ -4522,11 +4571,11 @@
           const width = el.offsetWidth;
           el.style.left = outerLeft(msg, bubble, width, log) + "px";
         }
-        // Eight 36px columns where the thread has room, down to one in a narrow pane. The picker's
-        // padding, scrollbar gutter and ring take 40px, and it stays 8px inside the thread.
+        // Eight columns where the thread has room, down to one in a narrow pane (kit.chat.emojiColumns
+        // counts the picker's padding and gutter); it stays 8px inside the thread.
         function pickerColumns() {
           const width = $("log").getBoundingClientRect().width;
-          return Math.max(1, Math.min(8, Math.floor((width - 16 - 40) / 36)));
+          return cs.kit?.chat?.emojiColumns(width - 16, { max: 8 });
         }
         // A chip that arrives on a change pops in; a poll that redraws the same chips doesn't.
         const drawnChips = new Map();
@@ -5446,10 +5495,9 @@
             sentArchivedThrough: { ...sentArchivedThrough },
             ...(crossTeam ? { filterTeam: savedFilterTeam } : {}),
             listHidden,
-            reactionRecents,
-            skinTone,
           };
-          const size = () => new TextEncoder().encode(JSON.stringify(data)).length;
+          const size = () =>
+            new TextEncoder().encode(JSON.stringify(data)).length + EMOJI_RESERVE;
           const oldest = Object.keys(data.drafts).sort(
             (a, b) => data.drafts[a].at - data.drafts[b].at,
           );
@@ -6380,11 +6428,7 @@
               recents: () =>
                 quickReactions(16).map(([e, name, toneable]) => ({ e, name, toneable })),
               tone: () => skinTone,
-              onTone: (tone) => {
-                skinTone = tone;
-                void savePrefs();
-                drawLog();
-              },
+              onTone: setSkinTone,
               anchor: $("emoji"),
               // A quiet close (a thread switch) leaves focus alone too.
               onClose: (reason) =>
@@ -6424,13 +6468,13 @@
             })
           : null;
         $("emoji").hidden = !draftEmoji;
-        // As many 36px columns as the composer takes, inside its side margins and the picker's
-        // 40px of padding and gutter: eight at most, one in the narrowest pane.
+        // As many columns as the composer takes inside its side margins (kit.chat.emojiColumns counts
+        // the picker's padding and gutter): eight at most, one in the narrowest pane.
         function draftEmojiColumns() {
           const composer = $("composer");
           const margin =
             parseFloat(getComputedStyle(composer).getPropertyValue("--cs-space-3")) || 12;
-          return Math.max(1, Math.min(8, Math.floor((composer.clientWidth - 2 * margin - 40) / 36)));
+          return cs.kit?.chat?.emojiColumns(composer.clientWidth - 2 * margin, { max: 8 });
         }
         window.addEventListener("resize", () => draftEmoji?.setColumns(draftEmojiColumns()));
         $("emoji").onclick = () => {
@@ -6845,19 +6889,12 @@
             sentArchivedThrough = prefs.sentArchivedThrough || {};
             filterTeam = savedFilterTeam = prefs.filterTeam || null;
             listHidden = prefs.listHidden === true;
-            reactionRecents = (Array.isArray(prefs.reactionRecents) ? prefs.reactionRecents : [])
-              .filter(
-                (r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "string",
-              )
-              .slice(0, 16);
-            skinTone =
-              Number.isInteger(prefs.skinTone) && prefs.skinTone >= 0 && prefs.skinTone <= 5
-                ? prefs.skinTone
-                : 0;
+            takeEmoji(prefs);
           })
           .catch((e) => composerError("Could not load drafts: " + e.message))
           .finally(() => {
             prefsReady = true;
+            void saveEmoji();
             $("new-message").disabled = false;
             scheduleRefresh();
           });
@@ -6909,6 +6946,14 @@
             scheduleRefresh();
             return;
           }
+          // A chat composer in the app may have changed Recent or the tone while this was hidden.
+          if (prefsReady)
+            cs.prefs()
+              .then((prefs) => {
+                takeEmoji(prefs);
+                drawLog();
+              })
+              .catch(() => {});
           if (!offSessions) {
             // Architecture: a sessions change redraws only what reads `sessions` (names,
             // running state), and only when those facts changed. Mail comes from inbox nudges
