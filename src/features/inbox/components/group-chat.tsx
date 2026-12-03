@@ -382,14 +382,14 @@ export function GroupChatPane({
                   <strong>A room nobody has posted in yet</strong>
                 </div>
               ) : (
-              <div className="wc-newchat">
-                <strong>New chat</strong>
-                <span>
-                  {agents
-                    ? `Everything posted here goes to everyone working in ${label.short}: you and ${agents} agent${agents === 1 ? "" : "s"} now, plus any agent that joins later.`
-                    : `Everything posted here goes to every agent that works in ${label.short}, including ones that join later.`}
-                </span>
-              </div>
+                <div className="wc-newchat">
+                  <strong>New chat</strong>
+                  <span>
+                    {agents
+                      ? `Everything posted here goes to everyone working in ${label.short}: you and ${agents} agent${agents === 1 ? "" : "s"} now, plus any agent that joins later.`
+                      : `Everything posted here goes to every agent that works in ${label.short}, including ones that join later.`}
+                  </span>
+                </div>
               )
             }
             unreadAfter={human ? humanAfter : reader?.readId}

@@ -27,6 +27,7 @@ const REFS: Record<string, TileRef> = {
   inbox: { kind: "inbox", org: "acme" },
   agent: { kind: "agent", org: "acme", team: "team-2", name: "review.bot_1" },
   shell: { kind: "shell", tabId: "tab_7F3e" },
+  party: { kind: "party", room: "story:DEMO-63" },
 };
 
 // Host tiles by what they already hold: agents only, content only, both, one shell.
@@ -171,6 +172,24 @@ describe("tileKeyOf and tileKindOf", () => {
   });
 });
 
+describe("party", () => {
+  it.each(["story:DEMO-63", "remote:ws-1a2b3c", "ws:bug-hunt", "generic:/home/me/a:b"])(
+    "keys room %s as party:<room>, the rest after the first colon verbatim",
+    (room) => {
+      const key = tileKeyOf({ kind: "party", room });
+      expect(key).toBe(`party:${room}`);
+      expect(tileRefOfKey(key)).toEqual({ kind: "party", room });
+    },
+  );
+
+  it.each(["", "DEMO-63", "story:a/b", "ws:Bug", "root:acme/app", "generic:rel/dir"])(
+    "refuses room %j",
+    (room) => {
+      expect(parseTileRef({ kind: "party", room }).ok).toBe(false);
+    },
+  );
+});
+
 describe("tileRefOfKey", () => {
   it.each(Object.values(REFS))("reads back $kind from its key", (ref) => {
     const key = tileKeyOf(ref);
@@ -211,8 +230,8 @@ describe("tile keys and the leaf-id grammar", () => {
     },
   );
 
-  it("keeps a worktree's diff and a scratch note out of a shared layer", () => {
-    for (const ref of [REFS.diff, REFS.notes])
+  it("keeps a worktree's diff, a scratch note and a chat room out of a shared layer", () => {
+    for (const ref of [REFS.diff, REFS.notes, REFS.party])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(false);
     for (const ref of [REFS["story page"], REFS.inbox, REFS.dashboard])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(true);

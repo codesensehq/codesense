@@ -4,24 +4,24 @@
  * violet square on the icon's corner. It shows once an agent joins the room: a live member of the
  * story holding a room, the story lead first.
  *
- * A click shows that member's tile and opens the room in its chat, which marks the room read
- * everywhere. It is pressed while that open stands; a click then puts the chat back where it was:
- * on the agent's own thread when the chat was showing before, else closed to the CLI.
+ * A click opens the room as a Party tab in the focused tile, or focuses the one already open: never
+ * a second. Shown, the tab marks the room read everywhere. The button is pressed while the tab is
+ * open, and the tab's × closes it.
  */
 import { Users } from "lucide-react";
-import { memo, useState } from "react";
+import { memo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { countLabel } from "@/features/inbox/lib/count-label";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import type { SessionListRow } from "@/tauri/commands";
 import "@/features/inbox/inbox.css";
 
-import { agentKeyOfHandle } from "../lib/session-of-agent-key";
 import { ENDED, storyLead } from "../lib/story-workspace";
-import { openKeyInTiles } from "../lib/tile-key-actions";
-import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import { isKeyInTiles, openKeyInTiles } from "../lib/tile-key-actions";
 
 export interface PartyMember {
   handle: string;
@@ -42,14 +42,6 @@ export function partyMember(
   return row ? { handle: row.handle, sessionId: row.sessionId!, room: row.chatWorkspaceId! } : null;
 }
 
-/** The open this button made: whose chat, the rail request it was, and whether the chat was
- *  already showing then. */
-interface PartyOpen {
-  sessionId: string;
-  request: number;
-  wasShown: boolean;
-}
-
 export const WorkspacePartyButton = memo(function WorkspacePartyButton({
   teamKey,
   storyId,
@@ -59,34 +51,10 @@ export const WorkspacePartyButton = memo(function WorkspacePartyButton({
 }) {
   const member = useInboxSessionsStore(useShallow((s) => partyMember(storyId, s.sessions)));
   const unread = useRoomUnreadForYou(member?.room ?? null);
-  const [opened, setOpened] = useState<PartyOpen | null>(null);
-  // Pressed while the chat shows the room this button asked for; any later ask ends it.
-  const pressed = useAgentInboxRailStore((s) => {
-    const target = opened && s.bySession[opened.sessionId];
-    return (
-      !!target &&
-      target.shown &&
-      target.groupOpens === true &&
-      target.groupRequest === opened.request
-    );
-  });
-  if (!member) return null;
-  const toggle = () => {
-    const rail = useAgentInboxRailStore.getState();
-    if (pressed && opened) {
-      // Asked again while the chat covers the tab, the rail flips back to the agent's thread.
-      if (opened.wasShown) rail.openGroup(opened.sessionId);
-      else rail.close(opened.sessionId);
-      setOpened(null);
-      return;
-    }
-    const key = agentKeyOfHandle(member.handle);
-    if (key) openKeyInTiles(teamKey, key);
-    const wasShown = rail.bySession[member.sessionId]?.shown === true;
-    rail.openGroup(member.sessionId, { show: true });
-    const request = useAgentInboxRailStore.getState().bySession[member.sessionId]?.groupRequest;
-    setOpened(request === undefined ? null : { sessionId: member.sessionId, request, wasShown });
-  };
+  const key = member ? tileKeyOf({ kind: "party", room: member.room }) : null;
+  // Pressed while the room's tab is open in a tile; the tab's × closes it.
+  const pressed = useTileCellTabs(() => !!key && isKeyInTiles(teamKey, key));
+  if (!member || !key) return null;
   return (
     <button
       type="button"
@@ -95,7 +63,7 @@ export const WorkspacePartyButton = memo(function WorkspacePartyButton({
       aria-label={unread > 0 ? `Party chat, ${unread} unread` : "Party chat"}
       title="Party chat"
       className="flex shrink-0 items-center gap-1 rounded px-1.5 hover:bg-muted aria-pressed:bg-muted"
-      onClick={toggle}
+      onClick={() => openKeyInTiles(teamKey, key)}
     >
       <span className="relative flex">
         <Users className="size-3.5" style={{ color: "var(--theme-chat-party-bg)" }} aria-hidden />

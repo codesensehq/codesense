@@ -43,7 +43,6 @@ export function isGenericDir(dir: string): boolean {
   if (["//", "/\\", "\\\\", "\\/"].some((unc) => dir.startsWith(unc))) return false;
   // eslint-disable-next-line no-control-regex
   if (dir.length > 4096 || /[\u0000-\u001f\u007f-\u009f]/.test(dir)) return false;
-  // eslint-disable-next-line no-restricted-syntax
   return !dir.split(/[/\\]/).some((segment) => segment === "." || segment === "..");
 }
 

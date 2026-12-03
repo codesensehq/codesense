@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListRow } from "@/tauri/commands";
 
 const unread = vi.hoisted(() => ({ n: 0, rooms: [] as (string | null)[] }));
-const acts = vi.hoisted(() => ({ open: vi.fn(() => true) }));
+const acts = vi.hoisted(() => ({ open: vi.fn(() => true), held: new Set<string>() }));
 
 vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
   useRoomUnreadForYou: (room: string | null) => {
@@ -13,13 +13,13 @@ vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
     return room ? unread.n : 0;
   },
 }));
-vi.mock("../lib/tile-key-actions", () => ({ openKeyInTiles: acts.open }));
+vi.mock("../lib/tile-key-actions", () => ({
+  openKeyInTiles: acts.open,
+  isKeyInTiles: (_team: string, key: string) => acts.held.has(key),
+}));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import {
-  useAgentInboxRailStore,
-  type AgentInboxRailTarget,
-} from "../stores/agent-inbox-rail-store";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
 import { partyMember, WorkspacePartyButton } from "./workspace-party-button";
 
@@ -41,31 +41,6 @@ function row(over: Partial<SessionListRow>): SessionListRow {
   } as SessionListRow;
 }
 
-// The rail's own openGroup and close, without its running-agent check.
-const rail = {
-  openGroup: vi.fn((sessionId: string, opts?: { show?: boolean }) =>
-    useAgentInboxRailStore.setState((s) => {
-      const cur = s.bySession[sessionId];
-      const next: AgentInboxRailTarget = {
-        composeRequest: 0,
-        ...cur,
-        shown: true,
-        groupRequest: (cur?.groupRequest ?? 0) + 1,
-        groupOpens: opts?.show === true || cur?.shown !== true,
-      };
-      return { bySession: { ...s.bySession, [sessionId]: next } };
-    }),
-  ),
-  close: vi.fn((sessionId: string) =>
-    useAgentInboxRailStore.setState((s) => {
-      const cur = s.bySession[sessionId];
-      return {
-        bySession: { ...s.bySession, [sessionId]: { composeRequest: 0, ...cur, shown: false } },
-      };
-    }),
-  ),
-};
-
 const button = () => screen.getByRole("button", { name: /^Party chat/ });
 
 async function renderButton() {
@@ -77,8 +52,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   unread.n = 0;
   unread.rooms = [];
+  acts.held.clear();
   useInboxSessionsStore.setState({ sessions: [row({})] });
-  useAgentInboxRailStore.setState({ bySession: {}, ...rail });
 });
 
 describe("partyMember", () => {
@@ -137,35 +112,23 @@ describe("WorkspacePartyButton", () => {
     expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("99+");
   });
 
-  it("opens the room in the member's chat, pressed while open, and closes to the CLI", async () => {
+  it("opens the room as a Party tab, pressed while that tab is open", async () => {
     await renderButton();
     expect(button().getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(button());
-    expect(acts.open).toHaveBeenCalledWith(TEAM, "agent:acme:delivery/story-431");
-    expect(rail.openGroup).toHaveBeenCalledWith("tab-lead", { show: true });
-    expect(button().getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(button());
-    expect(rail.close).toHaveBeenCalledWith("tab-lead");
-    expect(button().getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("puts a chat that was already showing back on its own thread", async () => {
-    useAgentInboxRailStore.setState({
-      bySession: { "tab-lead": { shown: true, composeRequest: 0 } },
+    expect(acts.open).toHaveBeenCalledWith(TEAM, `party:${ROOM}`);
+    act(() => {
+      acts.held.add(`party:${ROOM}`);
+      useTileCellTabs.setState({ byTeam: { ...useTileCellTabs.getState().byTeam } });
     });
-    await renderButton();
-    fireEvent.click(button());
     expect(button().getAttribute("aria-pressed")).toBe("true");
+    // A second click focuses the open tab: the same open, never a second tab.
     fireEvent.click(button());
-    expect(rail.close).not.toHaveBeenCalled();
-    expect(rail.openGroup).toHaveBeenLastCalledWith("tab-lead");
-    expect(button().getAttribute("aria-pressed")).toBe("false");
-  });
-
-  it("is not pressed once something else asks the chat for its room", async () => {
-    await renderButton();
-    fireEvent.click(button());
-    act(() => useAgentInboxRailStore.getState().openGroup("tab-lead"));
+    expect(acts.open).toHaveBeenLastCalledWith(TEAM, `party:${ROOM}`);
+    act(() => {
+      acts.held.clear();
+      useTileCellTabs.setState({ byTeam: { ...useTileCellTabs.getState().byTeam } });
+    });
     expect(button().getAttribute("aria-pressed")).toBe("false");
   });
 });

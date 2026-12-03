@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The bodies of the tab kinds a tile renders by key: a dashboard, a story page, a diff, Notes, the
- * Inbox, an agent and a workspace's Party room. A file's body and a shell's are not here: an HTML file is the host's own doc
- * body, other files come later, and a shell is the host's own terminal body.
+ * Inbox, an agent and a workspace's Party room. A file's body and a shell's are not here: an HTML
+ * file is the host's own doc body, other files come later, and a shell is the host's own terminal
+ * body.
  */
 import type { ReactNode } from "react";
 
