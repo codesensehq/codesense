@@ -1174,13 +1174,11 @@ fn a_cursor_saved_without_a_session_id_survives_its_first_read() {
             .append(user_post("story:a", &format!("m{n}")), n)
             .unwrap();
     }
-    // Writing a cursor creates the sidecar; then replace it with one that has no session id.
-    store.position("story:a", "tmp", "tmp").unwrap();
-    let path = std::fs::read_dir(tmp.path().join("chats"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .find(|p| p.to_string_lossy().ends_with(".positions.json"))
-        .unwrap();
+    // Replace the sidecar with one whose cursor has no session id.
+    let path = super::index::chats_dir(tmp.path()).join(format!(
+        "{}.positions.json",
+        super::index::workspace_slug("story:a")
+    ));
     std::fs::write(&path, r#"{"sessions":{"h":{"read":3,"told":3}},"human":0}"#).unwrap();
     let restored = WorkspaceChatStore::default();
     restored.install(tmp.path());

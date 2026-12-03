@@ -4824,12 +4824,13 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
             .count,
         1
     );
-    // Clearing and relaunching the same story handle is a new agent, even
-    // without an intervening roster-pruning pass or another post.
+    // Clearing and relaunching the same story handle keeps the read position, even
+    // without an intervening roster-pruning pass: the new session is told only of what
+    // follows it, never of the chat it already read.
     fake.launch.release_for_session("S2").unwrap();
     bind("H2", "S3", "SV-X");
-    let notice = hook_notice(&*host, "S3").await.unwrap();
-    assert!(notice.contains("1 new group-chat message"));
+    let relaunched = hook_notice(&*host, "S3").await.unwrap_or_default();
+    assert!(!relaunched.contains("group-chat"), "{relaunched}");
     bind("late", "late-session", "SV-X");
     let notice = hook_notice(&*host, "late-session").await.unwrap();
     assert!(notice.contains("1 new group-chat message"));
