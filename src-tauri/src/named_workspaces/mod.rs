@@ -6,7 +6,7 @@
 //! (temp file plus rename) under one lock so two puts never lose each other's entry.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -92,7 +92,7 @@ pub fn put_in(dir: &Path, record: SavedWorkspace) -> Result<(), String> {
     if !str::starts_with(&record.id, "ws:") {
         return Err(format!("not a named workspace id: {}", record.id));
     }
-    let _guard = lock();
+    let _guard = Mutex::lock(&FILE_LOCK).unwrap_or_else(PoisonError::into_inner);
     let mut workspaces = list_in(dir)?;
     let slot = Iterator::position(&mut workspaces.iter(), |w| w.id == record.id);
     match slot {
@@ -104,7 +104,7 @@ pub fn put_in(dir: &Path, record: SavedWorkspace) -> Result<(), String> {
 
 /// Deletes the entry with `id` from `dir`'s file; a missing one is no change.
 pub fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
-    let _guard = lock();
+    let _guard = Mutex::lock(&FILE_LOCK).unwrap_or_else(PoisonError::into_inner);
     let mut workspaces = list_in(dir)?;
     let before = Vec::len(&workspaces);
     Vec::retain(&mut workspaces, |w| w.id != id);
@@ -112,10 +112,6 @@ pub fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
         return Ok(());
     }
     write(dir, workspaces)
-}
-
-fn lock() -> std::sync::MutexGuard<'static, ()> {
-    Mutex::lock(&FILE_LOCK).unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn write(dir: &Path, workspaces: Vec<SavedWorkspace>) -> Result<(), String> {
