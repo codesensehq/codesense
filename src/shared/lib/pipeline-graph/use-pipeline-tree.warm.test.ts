@@ -14,6 +14,7 @@ import { seedFileRefresh } from "@/shared/stores/__test-utils__/seed-file-refres
 import { warmScopes } from "@/shared/lib/warm-scopes";
 import { expectFlatAcross } from "@/shared/lib/warm-scopes/__test-utils__/expect-flat-across";
 import { buildStoryRef, buildTree } from "./test-fixtures/derived-tree";
+import type { DerivedPipelineTree } from "./types";
 
 const flush = async () => {
   for (let i = 0; i < 25; i++) await Promise.resolve();
@@ -175,5 +176,74 @@ describe("usePipelineTree warm cache", () => {
       { warmup: 1 },
     );
     for (const team of teams) warmScopes.forget(team);
+  });
+
+  it("warm-caches a stopped tree without its unread rows, and never a partial", async () => {
+    // Its own root: an earlier test's read never settles and keeps "/content/a" busy.
+    useConfigStore.setState({ repos: [repo("/s", "/content/stopped")] });
+    const progress = { filesSeen: 2, filesPending: 1, dirsPending: 0, stopped: false };
+    const unread = { fileName: "b.md", filePath: "/content/a/b.md", pending: true };
+    const partial: DerivedPipelineTree = {
+      ...buildTree("", { stories: [buildStoryRef("a.md")] }),
+      docs: [unread],
+      progress,
+    };
+    let emit!: (tree: DerivedPipelineTree) => void;
+    let finish!: (tree: DerivedPipelineTree) => void;
+    scan.mockImplementation(
+      (...args: unknown[]) =>
+        new Promise((resolve) => {
+          emit = args[7] as typeof emit;
+          finish = resolve;
+        }),
+    );
+    const first = renderHook(() => usePipelineTree("/s", "", undefined, true, A));
+    await settle();
+    await act(async () => {
+      emit(partial);
+      await flush();
+    });
+    first.unmount();
+    // A partial is never cached: a remount starts from a loading frame.
+    const second = renderHook(() => usePipelineTree("/s", "", undefined, true, A));
+    expect(second.result.current).toMatchObject({ tree: null, loading: true });
+    await settle();
+    await act(async () => {
+      finish({ ...partial, progress: { ...progress, stopped: true } });
+      await flush();
+    });
+    expect(second.result.current.stopped).toBe(true);
+    second.unmount();
+
+    const third = renderHook(() => usePipelineTree("/s", "", undefined, true, A));
+    expect(third.result.current.loading).toBe(false);
+    expect(third.result.current.stopped).toBe(true);
+    expect(third.result.current.tree?.docs).toEqual([]);
+  });
+
+  it("ignores partials behind a warm seed", async () => {
+    useConfigStore.setState({ repos: [repo("/w", "/content/warm")] });
+    const tree = buildTree("", { stories: [buildStoryRef("a.md")] });
+    scan.mockResolvedValueOnce(tree);
+    const first = renderHook(() => usePipelineTree("/w", "", undefined, true, A));
+    await settle();
+    first.unmount();
+    let emit!: (tree: DerivedPipelineTree) => void;
+    scan.mockImplementation(
+      (...args: unknown[]) =>
+        new Promise(() => {
+          emit = args[7] as typeof emit;
+        }),
+    );
+    const { result } = renderHook(() => usePipelineTree("/w", "", undefined, true, A));
+    await settle();
+    await act(async () => {
+      emit({
+        ...buildTree(""),
+        progress: { filesSeen: 0, filesPending: 1, dirsPending: 1, stopped: false },
+      });
+      await flush();
+    });
+    expect(result.current).toMatchObject({ tree, loading: false, partialTree: null });
   });
 });

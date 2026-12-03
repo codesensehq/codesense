@@ -73,6 +73,11 @@ describe("relatableTargetPath", () => {
     expect(relatableTargetPath(docItem("/ctx/content/src.md", true))).toBeNull();
     expect(relatableTargetPath(mainDocItem("/ctx/content/README.md", true))).toBeNull();
   });
+  it("returns null for a file a read hasn't parsed yet (no frontmatter known)", () => {
+    expect(
+      relatableTargetPath({ ...docItem("/ctx/content/b.md"), pending: true } as FlatNavItem),
+    ).toBeNull();
+  });
   it("returns null for a generic file and folders (no own frontmatter)", () => {
     expect(relatableTargetPath(genericFileItem("/ctx/content/pic.png"))).toBeNull();
     expect(relatableTargetPath(folderItem())).toBeNull();
