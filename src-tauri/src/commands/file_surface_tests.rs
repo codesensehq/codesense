@@ -1234,3 +1234,435 @@ fn a_folder_swapped_inside_the_root_mid_listing_is_listed_again_per_row() {
     assert_eq!(rows[0]["path"], json!(own.join("b/two.md")));
     assert_eq!(rows, access.lite_rows(Some("a")).unwrap());
 }
+
+// ----- a team's listing through a view -------------------------------------
+
+/// The org of [`crate::context_repo::inheritance::test_fixture`], canonical, with one of each
+/// entry a view listing meets. The child team's `dir` holds a story, a plain md, a non-doc file,
+/// a folder, a file named `content`, hidden names, a name holding `\`, a link inside the team, a
+/// link to another team's file, a link out of the org, a dangling link and a folder link;
+/// `link-dir` is a link to `dir`. The parent team shares `dir/shared-in-dir.md` and
+/// `shared-dir/shared.md` and keeps `dir/secret-in-dir.md` and `hidden-dir/hidden.md`; the
+/// sibling team holds `dir/sibling.md`.
+#[cfg(unix)]
+fn view_tree() -> (tempfile::TempDir, tempfile::TempDir, PathBuf) {
+    let (tmp, root) = crate::context_repo::inheritance::test_fixture();
+    let root = root.canonicalize().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.md"), STORY).unwrap();
+    for (relative, text) in [
+        ("child/content/dir/story.md", STORY),
+        ("child/content/dir/notes.md", NOTES),
+        ("child/content/dir/data.txt", "plain text\n"),
+        ("child/content/dir/content", "a file named content\n"),
+        ("child/content/dir/sub/inner.md", STORY),
+        ("child/content/dir/.env", "TOKEN=1\n"),
+        ("child/content/dir/.git/HEAD", "ref: refs/heads/main\n"),
+        ("child/content/dir/a\\b.md", NOTES),
+        ("parent/content/dir/shared-in-dir.md", STORY),
+        ("parent/content/dir/secret-in-dir.md", STORY),
+        ("parent/content/shared-dir/shared.md", STORY),
+        ("parent/content/hidden-dir/hidden.md", STORY),
+        ("sibling/content/dir/sibling.md", STORY),
+    ] {
+        let path = root.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    std::fs::write(
+        root.join("parent/config/sharing.yml"),
+        "share:\n  - content/shared.md\n  - content/dir/shared-in-dir.md\n  \
+         - content/shared-dir/shared.md\n  - panes/parent.html\n",
+    )
+    .unwrap();
+    let dir = root.join("child/content/dir");
+    let link = |target: &Path, name: &str| std::os::unix::fs::symlink(target, dir.join(name));
+    link(&dir.join("story.md"), "linked.md").unwrap();
+    link(&root.join("sibling/content/secret.md"), "escape.md").unwrap();
+    link(&outside.path().join("secret.md"), "outside.md").unwrap();
+    link(&dir.join("gone.md"), "dangling.md").unwrap();
+    link(&dir.join("sub"), "sub-link").unwrap();
+    std::os::unix::fs::symlink(&dir, root.join("child/content/link-dir")).unwrap();
+    (tmp, outside, root)
+}
+
+/// The access the app builds when `caller` lists `team`'s folder: `caller`'s selected view of
+/// that team, as `access_for` takes it. `None` is a person.
+fn app_access(root: &Path, caller: Option<&str>, team: &str) -> ContentAccess {
+    use crate::context_repo::caller_scope::CallerScope;
+    use crate::context_repo::inheritance::team_view;
+    let caller = caller.map_or(CallerScope::Human, |caller| {
+        CallerScope::Team(team_view(root, "acme/ctx", caller))
+    });
+    let listed = team_view(root, "acme/ctx", team);
+    let own = listed.own_content().own_path().unwrap().to_path_buf();
+    let view = caller.selected_view(listed, team).unwrap();
+    ContentAccess::new(own, Some(view), caller)
+}
+
+/// A view on `view`'s team, listing `team`'s folder, with `caller` the caller: a pair the app
+/// never builds, for the tests that need the caller and the view to differ.
+#[cfg(unix)]
+fn view_access(root: &Path, team: &str, view: &str, caller: &str) -> ContentAccess {
+    use crate::context_repo::caller_scope::CallerScope;
+    use crate::context_repo::inheritance::team_view;
+    let own = team_view(root, "acme/ctx", team)
+        .own_content()
+        .own_path()
+        .unwrap()
+        .to_path_buf();
+    ContentAccess::new(
+        own,
+        Some(team_view(root, "acme/ctx", view)),
+        CallerScope::Team(team_view(root, "acme/ctx", caller)),
+    )
+}
+
+/// Every caller and view pair a team's folder is listed through: the team listing its own
+/// folder, the two other teams the app lets list it (the parent team, and a team it shares
+/// nothing with), a person, the parent listing its own folder for its child (a pair only tests
+/// build), and the child listing its parent's folder through its own view.
+#[cfg(unix)]
+fn view_pairs(root: &Path) -> Vec<(&'static str, ContentAccess)> {
+    vec![
+        (
+            "child lists child",
+            app_access(root, Some("child"), "child"),
+        ),
+        (
+            "parent lists child",
+            app_access(root, Some("parent"), "child"),
+        ),
+        (
+            "sibling lists child",
+            app_access(root, Some("sibling"), "child"),
+        ),
+        ("a person lists child", app_access(root, None, "child")),
+        (
+            "child lists parent through the parent's view",
+            view_access(root, "parent", "parent", "child"),
+        ),
+        (
+            "child lists parent through its own view",
+            app_access(root, Some("child"), "parent"),
+        ),
+    ]
+}
+
+/// `dir`'s listing through `access`: the whole map equals today's per-row loop's, keys and
+/// JSON; each file row equals the row for its path in the nearest layer holding it; and each
+/// plain file in the own layer's copy of `dir` is listed exactly when its own row admits it,
+/// when that copy is a real folder (a folder reached through a link lists no file) and the
+/// file's name is UTF-8 (one that isn't is never listed).
+#[cfg(unix)]
+fn assert_view_listing_is_todays(
+    access: &ContentAccess,
+    dir: &str,
+    label: &str,
+) -> std::collections::BTreeMap<String, Value> {
+    let relative = access.logical_path(Path::new(dir)).unwrap();
+    let listed = access.entries(&relative).unwrap();
+    let old = access.per_row_view_entries(&relative).unwrap();
+    assert_eq!(listed, old, "{label}: {dir:?}");
+    for (name, row) in &listed {
+        if row["kind"] == "dir" {
+            continue;
+        }
+        let path = Path::new(row["relativePath"].as_str().unwrap());
+        assert_eq!(
+            Ok(row),
+            access.row_for_logical_path(path).as_ref(),
+            "{label}: {dir:?}/{name}"
+        );
+    }
+    let own_layer = access
+        .view
+        .as_ref()
+        .unwrap()
+        .own_content()
+        .own_path()
+        .is_some_and(|own| own == access.own);
+    let folder = access.own.join(&relative);
+    if own_layer && folder.canonicalize().is_ok_and(|real| real == folder) {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !entry.file_type().unwrap().is_file()
+                || codesense_fs_core::filters::is_hidden_from_listing(&name)
+                || name.contains('\\')
+            {
+                continue;
+            }
+            assert_eq!(
+                listed.get(&name).is_some(),
+                access.row_for_path(&entry.path()).is_ok(),
+                "{label}: {dir:?}/{name}"
+            );
+        }
+    }
+    listed
+}
+
+#[cfg(unix)]
+#[test]
+fn a_view_listing_equals_todays_loop_for_every_caller_pair() {
+    let (_tmp, _outside, root) = view_tree();
+    for (label, access) in view_pairs(&root) {
+        for pass in ["cold", "warm"] {
+            for dir in ["", "dir", "dir/sub", "shared-dir", "hidden-dir", "link-dir"] {
+                assert_view_listing_is_todays(&access, dir, &format!("{label} ({pass})"));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_apps_cross_team_pairs_list_through_the_listed_teams_view() {
+    let (_tmp, root) = crate::context_repo::inheritance::test_fixture();
+    for caller in ["child", "parent", "sibling"] {
+        let access = app_access(&root, Some(caller), "child");
+        assert_eq!(access.view.as_ref().unwrap().reader_team(), "child");
+        assert!(matches!(&access.caller,
+            crate::context_repo::caller_scope::CallerScope::Team(view) if view.reader_team() == caller));
+        assert_eq!(access.layers().len(), 3, "{caller}: own, parent and grand");
+    }
+    // A child selecting its parent keeps its own view, over the parent's folder.
+    let access = app_access(&root, Some("child"), "parent");
+    assert_eq!(access.view.as_ref().unwrap().reader_team(), "child");
+    assert_eq!(access.own, root.join("parent/content"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_view_listing_holds_the_teams_rows_and_what_its_parent_shares() {
+    let (_tmp, _outside, root) = view_tree();
+    for (label, access) in &view_pairs(&root)[..4] {
+        let listed = assert_view_listing_is_todays(access, "dir", label);
+        let names: Vec<&str> = listed.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            [
+                "content",
+                "data.txt",
+                "notes.md",
+                "shared-in-dir.md",
+                "story.md",
+                "sub"
+            ],
+            "{label}"
+        );
+        assert_eq!(listed["shared-in-dir.md"]["inheritedFrom"], "parent");
+        assert_eq!(listed["sub"]["kind"], "dir");
+        assert_eq!(listed["content"]["kind"], "file", "{label}");
+        assert_eq!(
+            listed["content"],
+            {
+                let mut row = access
+                    .row_for_path(&root.join("child/content/dir/content"))
+                    .unwrap();
+                row["relativePath"] = json!("dir/content");
+                row
+            },
+            "{label}: a file named content keeps its own row"
+        );
+        let root_names: Vec<String> = assert_view_listing_is_todays(access, "", label)
+            .into_keys()
+            .collect();
+        assert!(root_names.contains(&"shared-dir".to_owned()), "{label}");
+        assert!(!root_names.contains(&"hidden-dir".to_owned()), "{label}");
+        assert!(!root_names.contains(&"link-dir".to_owned()), "{label}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_view_listing_refuses_another_teams_private_path() {
+    let (_tmp, _outside, root) = view_tree();
+    for (label, access) in view_pairs(&root) {
+        for dir in ["", "dir"] {
+            for row in assert_view_listing_is_todays(&access, dir, label).values() {
+                let path = Path::new(row["path"].as_str().unwrap());
+                assert!(!path.starts_with(root.join("sibling")), "{label}: {row}");
+            }
+        }
+        assert_eq!(
+            access
+                .admits_path(&root.join("sibling/content/secret.md"))
+                .unwrap_err(),
+            NOT_FOUND,
+            "{label}"
+        );
+        let sibling = root.join("sibling/content/dir");
+        assert_eq!(
+            access
+                .lite_rows(Some(sibling.to_str().unwrap()))
+                .unwrap_err(),
+            NOT_FOUND,
+            "{label}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_view_listing_refuses_an_inherited_file_sharing_does_not_match() {
+    let (_tmp, _outside, root) = view_tree();
+    for (label, access) in view_pairs(&root) {
+        let listed = assert_view_listing_is_todays(&access, "dir", label);
+        assert!(!listed.contains_key("secret-in-dir.md"), "{label}");
+        if access.own == root.join("child/content") {
+            assert_eq!(
+                access
+                    .admits_path(&root.join("parent/content/dir/secret-in-dir.md"))
+                    .unwrap_err(),
+                NOT_FOUND,
+                "{label}"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_denied_folder_lists_only_through_a_shared_descendant() {
+    let (_tmp, _outside, root) = view_tree();
+    let access = view_access(&root, "parent", "parent", "child");
+    let listed = assert_view_listing_is_todays(&access, "", "parent view");
+    assert_eq!(listed["shared-dir"]["kind"], "dir");
+    assert!(!listed.contains_key("hidden-dir"));
+    let shared: Vec<String> = assert_view_listing_is_todays(&access, "shared-dir", "parent view")
+        .into_keys()
+        .collect();
+    assert_eq!(shared, ["shared.md"]);
+    assert!(assert_view_listing_is_todays(&access, "hidden-dir", "parent view").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_view_listing_drops_hidden_names_odd_names_and_every_link() {
+    let (_tmp, _outside, root) = view_tree();
+    for (label, access) in &view_pairs(&root)[..4] {
+        let listed = assert_view_listing_is_todays(access, "dir", label);
+        for refused in [
+            ".env",
+            ".git",
+            "a\\b.md",
+            "linked.md",
+            "escape.md",
+            "outside.md",
+            "dangling.md",
+            "sub-link",
+        ] {
+            assert!(!listed.contains_key(refused), "{label}: {refused}");
+        }
+        for row in listed.values() {
+            let path = Path::new(row["path"].as_str().unwrap());
+            assert!(
+                path.starts_with(root.join("child/content"))
+                    || path.starts_with(root.join("parent/content")),
+                "{label}: {row}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_view_listing_drops_a_name_that_is_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let (_tmp, _outside, root) = view_tree();
+    let name = std::ffi::OsStr::from_bytes(b"bad\xff.md");
+    std::fs::write(root.join("child/content/dir").join(name), NOTES).unwrap();
+    for (label, access) in view_pairs(&root) {
+        let listed = assert_view_listing_is_todays(&access, "dir", label);
+        assert!(listed.keys().all(|key| !key.starts_with("bad")), "{label}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_reached_through_a_link_lists_no_file() {
+    let (_tmp, _outside, root) = view_tree();
+    for (label, access) in &view_pairs(&root)[..4] {
+        let listed = assert_view_listing_is_todays(access, "link-dir", label);
+        assert!(
+            listed.values().all(|row| row["kind"] == "dir"),
+            "{label}: {listed:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_view_listing_refuses_dot_dot_and_an_absolute_folder() {
+    let (_tmp, outside, root) = view_tree();
+    for (label, access) in view_pairs(&root) {
+        for dir in [
+            "..",
+            "dir/../..",
+            "../../sibling/content",
+            outside.path().to_str().unwrap(),
+        ] {
+            assert_eq!(
+                access.lite_rows(Some(dir)).unwrap_err(),
+                NOT_FOUND,
+                "{label}: {dir}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unknown_caller_never_holds_a_view() {
+    use crate::context_repo::caller_scope::CallerScope;
+    let (_tmp, root) = crate::context_repo::inheritance::test_fixture();
+    let view = crate::context_repo::inheritance::team_view(&root, "acme/ctx", "child");
+    assert_eq!(
+        CallerScope::Unknown
+            .selected_view(view, "child")
+            .err()
+            .as_deref(),
+        Some(crate::context_repo::caller_scope::MISSING)
+    );
+}
+
+/// The parent's view calls each of its own files its own, while its child, the caller, is
+/// refused the ones the parent doesn't share: the listing asks both and drops those.
+#[cfg(unix)]
+#[test]
+fn a_parent_view_drops_what_its_child_caller_is_refused() {
+    use crate::context_repo::inheritance::Admit;
+    let (_tmp, _outside, root) = view_tree();
+    let access = view_access(&root, "parent", "parent", "child");
+    let secret = root.join("parent/content/secret.md");
+    let view = access.view.as_ref().unwrap();
+    assert_eq!(view.admits_path(&secret), Admit::Own);
+    assert!(!access.caller.allows(&secret));
+    let listed = assert_view_listing_is_todays(&access, "", "parent view");
+    assert!(!listed.contains_key("secret.md"));
+    assert!(listed.contains_key("shared.md"));
+    let in_dir = assert_view_listing_is_todays(&access, "dir", "parent view");
+    assert!(!in_dir.contains_key("secret-in-dir.md"));
+    assert!(in_dir.contains_key("shared-in-dir.md"));
+}
+
+/// Today's view loop admits each row on its own: about eleven canonicalizes a row.
+#[test]
+fn todays_view_loop_canonicalizes_about_eleven_times_a_row() {
+    use crate::context_repo::inheritance::CANONICALIZE_CALLS;
+    let (_tmp, root) = crate::context_repo::inheritance::test_fixture();
+    let root = root.canonicalize().unwrap();
+    std::fs::create_dir(root.join("child/content/big")).unwrap();
+    for n in 0..100 {
+        std::fs::write(root.join(format!("child/content/big/{n}.md")), NOTES).unwrap();
+    }
+    let access = app_access(&root, Some("child"), "child");
+    CANONICALIZES.take();
+    CANONICALIZE_CALLS.with(|calls| calls.set(0));
+    let rows = access.per_row_view_entries(Path::new("big")).unwrap();
+    assert_eq!(rows.len(), 100);
+    let per_row = (CANONICALIZES.take() + CANONICALIZE_CALLS.with(|calls| calls.replace(0))) / 100;
+    assert!((9..=13).contains(&per_row), "{per_row} a row");
+}
