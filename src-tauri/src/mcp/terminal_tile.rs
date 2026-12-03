@@ -78,7 +78,7 @@ pub async fn place_in_tile(
     let Some(placements) = app.try_state::<TerminalTilePlacements>() else {
         return Some(not_placed("tile placement is not ready"));
     };
-    let (request_id, rx) = placements.register();
+    let (request_id, rx) = TerminalTilePlacements::register(&placements);
     let payload = serde_json::json!({
         "requestId": request_id,
         "teamKey": team_key,
