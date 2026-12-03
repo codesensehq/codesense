@@ -566,7 +566,7 @@ function relayRows(): AgentSessionRow[] {
       agentRevision: i === 2 ? "acme/backend/sprint-lead@3" : "acme/backend/sprint-lead@2",
       launchedBy: i === 0 ? null : relayHandle(i - 1),
       alive: r.alive,
-      status: r.alive ? "running" : "exited",
+      status: r.alive ? "running" : "done",
     }),
   );
 }
