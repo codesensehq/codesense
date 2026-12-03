@@ -1756,7 +1756,7 @@ pub(crate) async fn role_chat(
     role: Vec<crate::session_usage::agent_record::RoleSession>,
 ) -> Result<RoleChatDto, String> {
     let roster = InboxHost::sessions(host).await?;
-    let ids: Vec<&str> = role.iter().map(|s| s.session_id.as_str()).collect();
+    let ids: Vec<&str> = role.iter().map(|s| String::as_str(&s.session_id)).collect();
     let ours = |handle: &str| {
         KnownSessions::find(&roster, handle)
             .and_then(|now| now.session.as_deref())
@@ -1775,7 +1775,7 @@ pub(crate) async fn role_chat(
             add(handle);
         }
     }
-    if role.is_empty() {
+    if Vec::is_empty(&role) {
         add(asked);
     }
     let newest = role
@@ -1783,11 +1783,11 @@ pub(crate) async fn role_chat(
         .rev()
         .find_map(|s| s.handle.clone())
         .unwrap_or_else(|| asked.trim().to_owned());
-    let also = match newest.as_str() {
+    let also = match String::as_str(&newest) {
         "" => None,
         handle => crate::commands::agent_inbox::handle_team(host, handle).await,
     };
-    let messages = if addresses.is_empty() {
+    let messages = if Vec::is_empty(&addresses) {
         Vec::new()
     } else {
         conversation_of(host, &roster, addresses, also).await?.1
