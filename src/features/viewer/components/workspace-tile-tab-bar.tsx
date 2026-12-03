@@ -5,8 +5,9 @@
  * terminal glyph), each with its status mark and, while its agent has timers, the alarm glyph after
  * its name, which opens the Timers popover. A press on a tab shows that terminal, ✕ and
  * middle-click close it with the CLI area's close verb (Hide when running, End when idle), + New
- * tab opens a new terminal in the workspace, and a double-click or F2 renames it. Every action is
- * the CLI area's own, for this tile's workspace (`useTileTabActions`).
+ * tab opens a new terminal in the workspace, and a double-click or F2 renames it. ⋯ and a
+ * right-click on a terminal's tab show its menu (`WorkspaceTabMenu`); a joined tab's is its own.
+ * Every action is the CLI area's own, for this tile's workspace (`useTileTabActions`).
  *
  * A tab or a tile dragged onto the bar joins the workspace tile as a tab of its cell, drawn after
  * the terminals' tabs; the bar shows where it would go while it hovers. A joined tab shows its own
@@ -19,7 +20,7 @@ import { TerminalSquare } from "lucide-react";
 import { useContext, useMemo, useState, type SyntheticEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { useTabTimers } from "@/features/viewer/hooks/use-session-timers";
+import { tabTimerTarget, useTabTimers } from "@/features/viewer/hooks/use-session-timers";
 import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
 import { useSessionHomeWorkspace } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
@@ -47,7 +48,9 @@ import { SessionTimersPopover } from "./session-timers-popover";
 import { TabTimersGlyph, useTabFace } from "./terminal-tab-bar";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabsContext } from "./tile-tab-frame";
+import { RemindPopover } from "./remind-popover";
 import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
+import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
 
 /** A terminal tab's icon: its agent's face with the status mark on its corner, else the
  *  terminal glyph with the mark. */
@@ -61,14 +64,33 @@ function TerminalTabIcon({ tab, active }: { tab: TerminalTab; active: boolean })
       className={face ? undefined : "absolute -top-0.5 -right-0.5"}
     />
   );
-  return face ? (
-    <TabFace face={face.face} tag={face.tag} active={active} status={status} />
-  ) : (
-    <span className="relative flex-shrink-0">
-      <TerminalSquare size={12} className="opacity-70" />
-      {status}
+  return (
+    // Marks the tab, for a popover its menu opens to hang from.
+    <span data-workspace-tab={tab.id} className="contents">
+      {face ? (
+        <TabFace face={face.face} tag={face.tag} active={active} status={status} />
+      ) : (
+        <span className="relative flex-shrink-0">
+          <TerminalSquare size={12} className="opacity-70" />
+          {status}
+        </span>
+      )}
     </span>
   );
+}
+
+/** Where a popover opened from `tabId`'s menu hangs: its tab, or its bar while the tab is folded
+ *  into +N. */
+function tabAnchor(tabId: string, tabs: readonly TerminalTab[]): HTMLElement | null {
+  const mark = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-workspace-tab="${CSS.escape(id)}"]`);
+  const own = mark(tabId)?.closest<HTMLElement>('[role="tab"]');
+  if (own) return own;
+  for (const tab of tabs) {
+    const bar = mark(tab.id)?.closest<HTMLElement>("[data-tile-bar]");
+    if (bar) return bar;
+  }
+  return null;
 }
 
 /** The shown terminal's Chat | CLI switch, icon only, as an agent tile's and the strip caption's:
@@ -195,30 +217,73 @@ export function WorkspaceTileTabBar({
   );
   const isJoined = (key: string) => joined.includes(key);
   const shownTerminal = shownJoined ? null : tabs.find((tab) => tab.id === activeKey);
+  // Remind this agent…: its popover outlives the menu it was picked from.
+  const [remindTabId, setRemindTabId] = useState<string | null>(null);
+  const remindTab = remindTabId ? tabs.find((t) => t.id === remindTabId) : undefined;
+  const menuOf = (key: string) => {
+    if (isJoined(key)) return view?.menuOf?.(key, workspaceId);
+    const tab = tabs.find((t) => t.id === key);
+    return tab ? <WorkspaceTabMenu tab={tab} actions={actions} onRemind={setRemindTabId} /> : null;
+  };
   return (
-    <TileTabBar
-      tabs={tileTabs}
-      activeKey={activeKey}
-      onSelect={(key) => {
-        if (isJoined(key)) return view?.onSelect(workspaceId, key);
-        // A terminal's tab shows the workspace again over a joined tab.
-        if (shownJoined) view?.onSelect(workspaceId, workspaceId);
-        actions.onSelectTab(key);
-      }}
-      onClose={(key) =>
-        isJoined(key) ? view?.onClose(workspaceId, key) : void actions.onCloseTab(key)
-      }
-      onNewTab={actions.onNewShell}
-      onRename={actions.onRenameTab}
-      canRename={(key) => !isJoined(key)}
-      onDragPress={(e, key) => {
-        if (key && isJoined(key)) return view?.onDragPress?.(workspaceId, key, e);
-        // Only this Mac's terminals move into its tiles.
-        const tab = tabs.find((t) => t.id === key);
-        if (tab && !tab.origin) dragTerminalIntoTile(teamKey, workspaceId, tab, e);
-      }}
-      dropGap={dropGap}
-      controls={shownTerminal ? <TerminalTabSwitch tab={shownTerminal} /> : undefined}
+    <>
+      <TileTabBar
+        tabs={tileTabs}
+        activeKey={activeKey}
+        onSelect={(key) => {
+          if (isJoined(key)) return view?.onSelect(workspaceId, key);
+          // A terminal's tab shows the workspace again over a joined tab.
+          if (shownJoined) view?.onSelect(workspaceId, workspaceId);
+          actions.onSelectTab(key);
+        }}
+        onClose={(key) =>
+          isJoined(key) ? view?.onClose(workspaceId, key) : void actions.onCloseTab(key)
+        }
+        onNewTab={actions.onNewShell}
+        onRename={actions.onRenameTab}
+        canRename={(key) => !isJoined(key)}
+        onDragPress={(e, key) => {
+          if (key && isJoined(key)) return view?.onDragPress?.(workspaceId, key, e);
+          // Only this Mac's terminals move into its tiles.
+          const tab = tabs.find((t) => t.id === key);
+          if (tab && !tab.origin) dragTerminalIntoTile(teamKey, workspaceId, tab, e);
+        }}
+        dropGap={dropGap}
+        controls={shownTerminal ? <TerminalTabSwitch tab={shownTerminal} /> : undefined}
+        menuOf={menuOf}
+      />
+      {remindTab && (
+        <TabRemind
+          tab={remindTab}
+          anchor={tabAnchor(remindTab.id, tabs)}
+          onClose={() => setRemindTabId(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Remind this agent…, picked from a tab's menu: the strip tab's Remind popover. */
+function TabRemind({
+  tab,
+  anchor,
+  onClose,
+}: {
+  tab: TerminalTab;
+  anchor: HTMLElement | null;
+  onClose: () => void;
+}) {
+  const agent = useTabTimerAgent(tab.sessionId);
+  const cwd = useSessionHomeWorkspace(tab.sessionId)?.cwd;
+  return (
+    <RemindPopover
+      open
+      onOpenChange={(open) => !open && onClose()}
+      target={tabTimerTarget(tab)}
+      agentName={agent?.saved ? agent.name : null}
+      offline={tab.origin?.offlineSince !== undefined}
+      workspaceCwd={cwd}
+      anchor={anchor}
     />
   );
 }
