@@ -207,10 +207,10 @@ pub fn landing_window(
             .filter_map(|label| shown(&locked, label))
             .collect()
     };
-    if !keys.is_empty() {
-        let trees: Vec<Option<SavedNode>> = windows.iter().map(&tree).collect();
+    if !<[&str]>::is_empty(keys) {
+        let trees: Vec<Option<SavedNode>> = Iterator::collect(windows.iter().map(&tree));
         for key in keys {
-            let holder = windows.iter().zip(&trees).find(|(_, root)| {
+            let holder = Iterator::find(&mut windows.iter().zip(&trees), |(_, root)| {
                 Option::as_ref(root).is_some_and(|root| leaf_holding(root, key).is_some())
             });
             if let Some((holder, _)) = holder {
@@ -247,10 +247,10 @@ fn teams_of<'a>(viewer: &'a Value, active: Option<&'a str>) -> Vec<&'a str> {
     let mut teams: Vec<&str> = viewer
         .get("workspaces")
         .and_then(Value::as_object)
-        .map(|by_team| by_team.keys().map(String::as_str).collect())
+        .map(|by_team| Iterator::collect(serde_json::Map::keys(by_team).map(String::as_str)))
         .unwrap_or_default();
     if let Some(active) = active {
-        if let Some(at) = teams.iter().position(|team| *team == active) {
+        if let Some(at) = Iterator::position(&mut teams.iter(), |team| *team == active) {
             let team = teams.remove(at);
             teams.insert(0, team);
         }
@@ -267,9 +267,9 @@ pub fn workspace_leaf(viewer: &Value, room: &str, active: Option<&str>) -> Optio
     if story.is_none() && !room.starts_with("ws:") && !room.starts_with("generic:") {
         return None;
     }
-    teams_of(viewer, active).into_iter().find_map(|team| {
-        let list = viewer["workspaces"][team].as_array()?;
-        list.iter().find_map(|ws| {
+    Iterator::find_map(&mut teams_of(viewer, active).into_iter(), |team| {
+        let list = Value::as_array(&viewer["workspaces"][team])?;
+        Iterator::find_map(&mut list.iter(), |ws| {
             let id = ws.get("id").and_then(Value::as_str)?;
             let hit = match story {
                 Some(story) => {
@@ -289,9 +289,9 @@ pub fn workspace_leaf(viewer: &Value, room: &str, active: Option<&str>) -> Optio
 /// The active team's current workspace, from the viewer mirror's `activeWorkspace`.
 pub fn current_workspace_leaf(viewer: &Value, active: Option<&str>) -> Option<WorkspaceLeaf> {
     let team = active?;
-    let leaf = viewer["activeWorkspace"][team]
-        .as_str()
-        .filter(|id| !id.is_empty())?;
+    let leaf = Option::filter(Value::as_str(&viewer["activeWorkspace"][team]), |id| {
+        !str::is_empty(id)
+    })?;
     Some(WorkspaceLeaf {
         team_key: team.to_owned(),
         leaf: leaf.to_owned(),
@@ -430,12 +430,12 @@ pub fn open_tile(
             Err(reply) => return Ok(OpenOutcome::reply(reply)),
         },
         None => {
-            let keys: Vec<&str> = [caller.tile, caller.workspace]
-                .into_iter()
-                .flatten()
-                .collect();
+            let keys: Vec<&str> = Iterator::collect(Iterator::flatten(
+                [caller.tile, caller.workspace].into_iter(),
+            ));
             landing_window(registry, &keys, |shown| {
-                store_for(&shown.org).ok()?.group_head(&shown.id).ok()??.1
+                let store = Result::ok(store_for(&shown.org))?;
+                Result::ok(GroupStore::group_head(&store, &shown.id))??.1
             })
             .or(home)
         }

@@ -3411,22 +3411,22 @@ impl CodesenseHandler {
         let session = self.connection_session().unwrap_or_default();
         let tiles = self.tiles_on();
         let app = self.app_handle.clone();
-        let ctx = derive_active_context(&self.app_handle).await.ok();
+        let ctx = Result::ok(derive_active_context(&self.app_handle).await);
         let written = PathBuf::from(&path_str);
         let tile = match ctx {
-            Some(ctx) => commands::await_blocking("mcp.apply_canvas.ref", move || {
+            Some(ctx) => Option::flatten(Result::ok(
+                commands::await_blocking("mcp.apply_canvas.ref", move || {
                 Ok::<_, String>(super::tile_tools::canvas_ref(
                     &app,
                     tiles,
                     &session,
                     &ctx.codesense_home,
-                    &ctx.principal(),
+                    &ActiveContext::principal(&ctx),
                     &written,
                 ))
-            })
-            .await
-            .ok()
-            .flatten(),
+                })
+                .await,
+            )),
             None => None,
         };
         if let Some(tile) = tile {

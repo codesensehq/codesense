@@ -291,8 +291,8 @@ pub fn tile_open<R: tauri::Runtime>(
     let (own, current) = workspaces_of(app, session);
     let caller = Caller {
         tile: agent_tile.as_deref(),
-        workspace: own.as_ref().map(|ws| ws.leaf.as_str()),
-        current: current.as_ref().map(|ws| ws.leaf.as_str()),
+        workspace: own.as_ref().map(|ws| String::as_str(&ws.leaf)),
+        current: current.as_ref().map(|ws| String::as_str(&ws.leaf)),
     };
     let home_of = own.as_ref().or(current.as_ref());
     let outcome = open_tile(
@@ -328,7 +328,7 @@ pub fn tile_open<R: tauri::Runtime>(
                 Landing::FocusedTile => current.as_ref(),
                 _ => None,
             }
-            .map(|ws| ws.team_key.as_str()),
+            .map(|ws| String::as_str(&ws.team_key)),
         };
         let target = EventTarget::labeled(opened.shown.window.as_str());
         if let Err(e) = app.emit_to(target, AGENT_OPENED_EVENT, told) {
@@ -360,14 +360,12 @@ pub fn doc_ref_of_path(
 ) -> Option<String> {
     let (org, team) = team_key.split_once(':')?;
     let content = crate::context_repo::path_to_team_content_dir(org_root, team);
-    let rel = path.strip_prefix(&content).ok()?;
-    let parts: Vec<&str> = rel
-        .components()
-        .map(|part| match part {
-            std::path::Component::Normal(name) => name.to_str(),
-            _ => None,
-        })
-        .collect::<Option<_>>()?;
+    let rel = Result::ok(path.strip_prefix(&content))?;
+    let parts: Option<Vec<&str>> = Iterator::collect(rel.components().map(|part| match part {
+        std::path::Component::Normal(name) => name.to_str(),
+        _ => None,
+    }));
+    let parts = parts?;
     let tile = format!("doc:{org}:{team}/{}", parts.join("/"));
     crate::groups::leaf_id::leaf_ref_problem(&tile, crate::groups::leaf_id::Layer::Shared)
         .is_none()
@@ -398,9 +396,13 @@ pub fn canvas_ref<R: tauri::Runtime>(
         current.map(|ws| ws.team_key),
         active,
     ];
-    teams.into_iter().flatten().find_map(|team_key| {
+    Iterator::find_map(&mut Iterator::flatten(teams.into_iter()), |team_key| {
         let (org, _) = team_key.split_once(':')?;
-        let root = crate::context_repo::path_to_org_root(codesense_home, principal, org).ok()?;
+        let root = Result::ok(crate::context_repo::path_to_org_root(
+            codesense_home,
+            principal,
+            org,
+        ))?;
         doc_ref_of_path(&root, &team_key, path)
     })
 }

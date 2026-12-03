@@ -452,19 +452,20 @@ fn the_agents_own_tile_and_the_pin_rules_still_come_first() {
 
 #[test]
 fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
-    let home = tempdir().unwrap();
+    let dir = tempdir().unwrap();
+    let home = tempfile::TempDir::path(&dir);
     let host = Recorder::default();
     let registry = windows(&host);
-    put(&store(home.path()), "focus", leaf("ws:beta"));
+    put(&store(home), "focus", leaf("ws:beta"));
     put(
-        &store(home.path()),
+        &store(home),
         "story",
         row(vec![leaf("ws:alpha"), leaf("doc:acme:core/a.md")]),
     );
-    let before = store(home.path()).group_head("story").unwrap();
+    let before = store(home).group_head("story").unwrap();
     let outcome = open_as(
         &registry,
-        home.path(),
+        home,
         in_workspace("ws:alpha", Some("ws:beta")),
         None,
         DOC,
@@ -473,7 +474,7 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
     assert_eq!(opened.shown.window, "sat-1");
     assert_eq!(opened.landing, Landing::AgentTile);
     assert_eq!(opened.cell.as_deref(), Some("ws:alpha"));
-    assert_eq!(store(home.path()).group_head("story").unwrap(), before);
+    assert_eq!(store(home).group_head("story").unwrap(), before);
     let Reply::Ok { result } = outcome.reply else {
         panic!("not ok")
     };
@@ -482,7 +483,8 @@ fn the_window_holding_the_agents_workspace_is_the_one_it_lands_in() {
 
 #[test]
 fn with_no_window_showing_a_file_it_lands_in_the_workspaces_foreground_in_main() {
-    let home = tempdir().unwrap();
+    let dir = tempdir().unwrap();
+    let home = tempfile::TempDir::path(&dir);
     let registry = WindowRegistry::new();
     let ws = WorkspaceLeaf {
         team_key: format!("{ORG}:core"),
@@ -492,10 +494,10 @@ fn with_no_window_showing_a_file_it_lands_in_the_workspaces_foreground_in_main()
     assert_eq!(fallback.window, MAIN_LABEL);
     assert_eq!(fallback.org, ORG);
     assert!(fallback.id.starts_with("fg-"));
-    put(&store(home.path()), &fallback.id, leaf("ws:alpha"));
+    put(&store(home), &fallback.id, leaf("ws:alpha"));
     let outcome = open_as(
         &registry,
-        home.path(),
+        home,
         in_workspace("ws:alpha", None),
         Some(fallback.clone()),
         DOC,
@@ -503,10 +505,7 @@ fn with_no_window_showing_a_file_it_lands_in_the_workspaces_foreground_in_main()
     let opened = outcome.opened.unwrap();
     assert_eq!(opened.shown, fallback);
     assert_eq!(opened.landing, Landing::BesideAgent);
-    let (_, tree, _) = store(home.path())
-        .group_head(&fallback.id)
-        .unwrap()
-        .unwrap();
+    let (_, tree, _) = store(home).group_head(&fallback.id).unwrap().unwrap();
     assert_eq!(leaf_holding(&tree.unwrap(), DOC), Some(DOC));
 }
 
