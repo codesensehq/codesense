@@ -47,6 +47,7 @@ import {
   useViewerStore,
   expandedGridWorkspaceId,
   tabGridTargetId,
+  tilesArrangeLayout,
   selectActiveTerminalTab,
   workspacePanedTabIds,
 } from "@/shared/stores/viewer-store";
@@ -681,9 +682,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     // leaves the mosaic with one filling tile and nothing to cycle, so retargeting
     // is unambiguous and keeps the muscle memory.
     //
-    // With tiles on it steps the workspace's tiles through Arrange ▾'s layouts instead
-    // (`cycleTileArrangement`), each press one undo step; the tab grid keeps the chord
-    // while it shows, as the on-screen control does.
+    // With tiles on and two tiles or more it steps them through Arrange ▾'s layouts instead
+    // (`cycleTileArrangement`), each press one undo step; a tab grid on screen keeps the
+    // chord. `tilesArrangeLayout` is the rule, shared with the on-screen control.
     id: "viewer.cycle-foreground-layout",
     get label() {
       return cycleLayoutLabel();
@@ -699,10 +700,10 @@ const shortcutActions: readonly ShortcutAction[] = [
       if (teamKey === NO_TEAM_SENTINEL) return;
       const store = useViewerStore.getState();
       const gridWs = tabGridTargetId(store, teamKey);
-      if (gridWs) {
-        store.cycleTabGridPreset(teamKey, gridWs);
-      } else if (tileKeysOn()) {
+      if (tilesArrangeLayout(store, teamKey)) {
         cycleTileArrangement(teamKey);
+      } else if (gridWs) {
+        store.cycleTabGridPreset(teamKey, gridWs);
       } else {
         store.cycleForegroundPreset(teamKey);
       }

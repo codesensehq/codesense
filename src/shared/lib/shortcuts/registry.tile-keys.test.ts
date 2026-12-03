@@ -71,6 +71,7 @@ const landmarks = vi.hoisted(() => ({ focusLandmark: vi.fn() }));
 vi.mock("@/shared/tiling/landmarks", () => landmarks);
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 
 import { SHORTCUT_ACTIONS } from "./registry";
 
@@ -163,15 +164,34 @@ describe("⌘\\", () => {
 });
 
 describe("⌘⇧L", () => {
+  installTerminalLayoutHarness();
+  const TEAM = "acme:default";
   const cycleForegroundPreset = vi.fn();
-  beforeEach(() => useViewerStore.setState({ cycleForegroundPreset } as never));
+  const cycleTabGridPreset = vi.fn();
+  const leaf = (id: string) => ({ kind: "leaf" as const, id });
 
-  it("steps the workspace's tiles through Arrange's layouts with tiles on, not the old layout", () => {
-    tile.handles = true;
-    run("viewer.cycle-foreground-layout");
-    expect(tile.cycleTileArrangement).toHaveBeenCalledWith("acme:default");
-    expect(cycleForegroundPreset).not.toHaveBeenCalled();
-  });
+  /** Two tiles on screen, side by side and dragged, with tiles `on` or off. */
+  function seed(on: boolean) {
+    useViewerStore.getState().applyLayout({ kind: "tiles", on });
+    useViewerStore.setState({
+      workspaces: {
+        [TEAM]: [
+          { id: "w1", kind: "generic", cwd: "/w1", status: "ready" },
+          { id: "w2", kind: "generic", cwd: "/w2", status: "ready" },
+        ],
+      },
+      activeWorkspace: { [TEAM]: "w1" },
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: { kind: "split", axis: "row", sizes: [70, 30], children: [leaf("w1"), leaf("w2")] },
+        },
+      } as never,
+      foregroundLayoutByRail: {},
+      cycleForegroundPreset,
+      cycleTabGridPreset,
+    } as never);
+  }
 
   it("is named for what it cycles", () => {
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.cycle-foreground-layout");
@@ -187,10 +207,27 @@ describe("⌘⇧L", () => {
     ]);
   });
 
-  it("cycles the old layout with tiles off", () => {
-    tile.handles = false;
+  it("steps the tiles through Arrange's layouts with tiles on, not the old layout", () => {
+    seed(true);
+    seedTerminalTabs(TEAM, "w1", ["t1", "t2"]);
     run("viewer.cycle-foreground-layout");
-    expect(cycleForegroundPreset).toHaveBeenCalledWith("acme:default");
+    expect(tile.cycleTileArrangement).toHaveBeenCalledWith(TEAM);
+    expect(cycleForegroundPreset).not.toHaveBeenCalled();
+    expect(cycleTabGridPreset).not.toHaveBeenCalled();
+  });
+
+  it("cycles the tab grid while the active workspace's terminals show as one", () => {
+    seed(true);
+    seedTerminalTabs(TEAM, "w1", ["t1", "t2"], { paned: ["t1", "t2"] });
+    run("viewer.cycle-foreground-layout");
+    expect(cycleTabGridPreset).toHaveBeenCalledWith(TEAM, "w1");
+    expect(tile.cycleTileArrangement).not.toHaveBeenCalled();
+  });
+
+  it("cycles the old layout with tiles off", () => {
+    seed(false);
+    run("viewer.cycle-foreground-layout");
+    expect(cycleForegroundPreset).toHaveBeenCalledWith(TEAM);
     expect(tile.cycleTileArrangement).not.toHaveBeenCalled();
   });
 });
