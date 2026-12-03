@@ -19,10 +19,12 @@ import {
 import { isLiveInboxMessage } from "@/features/weft/lib/live-inbox-message";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import type { InboxLens } from "@/features/viewer/stores/agent-inbox-rail-store";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { join } from "@/shared/lib/path";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { bridgeResolveOpenTarget, loadInboxMedia, readInboxMedia } from "@/tauri/commands";
 
@@ -393,8 +395,9 @@ export function inboxMediaLoader(m: ConversationMessage): MediaLoader {
 }
 
 /** The file a message names (its primary file, else its open-file click) as a chip that opens
- *  it in a viewer tab. The path is resolved inside the message's team, as the Inbox pane's
- *  chip resolves it, and opened as the person's own open (it may switch team). */
+ *  it in a viewer tab, or in the tiles with tiles on. The path is resolved inside the message's
+ *  team, as the Inbox pane's chip resolves it, and opened as the person's own open (it may switch
+ *  team). */
 export function OpenFileChip({ m }: { m: ConversationMessage }) {
   const [error, setError] = useState<string | null>(null);
   const file = m.primaryFile || (m.onClick?.type === "open-file" ? m.onClick.path : null);
@@ -411,7 +414,13 @@ export function OpenFileChip({ m }: { m: ConversationMessage }) {
     }
     const page = join(pathToTeamContentDirSync(known.org_root, team), "inbox.html");
     resolveOpenPath(file, (path) => bridgeResolveOpenTarget(page, path, team))
-      .then(({ target, hash }) => openFileInTeam(target, hash ? { hash } : {}))
+      .then(({ target, hash }) => {
+        // With tiles on, a file in the team on screen opens in its tiles.
+        const teamKey = buildTeamKey(target.org, target.team);
+        if (!hash && getActiveTeamKey() === teamKey && openFileInTiles(teamKey, target.path))
+          return;
+        openFileInTeam(target, hash ? { hash } : {});
+      })
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };
   return (

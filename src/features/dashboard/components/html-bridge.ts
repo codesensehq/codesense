@@ -12,7 +12,7 @@ import {
   fileSurfaceCall,
   fileSurfacePrepareView,
 } from "@/tauri/commands";
-import { buildTeamKey } from "@/shared/lib/team-key";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { openInMain } from "@/shared/windows/move-commands";
 import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
@@ -118,6 +118,7 @@ import {
   type AgentPinPreview,
 } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { resolveOpenPath } from "@/shared/lib/resolve-open-path";
 import { basename, dirname, join } from "@/shared/lib/path";
@@ -2461,8 +2462,18 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       });
       return { path: target.path, org: target.org, team: target.team };
     }
+    const newTab = a.preview === false || a.newTab === true;
+    // With tiles on, a file in the team on screen opens in its tiles, keyboard focus staying on
+    // the page. An anchor or another team's file opens as below.
+    const teamKey = buildTeamKey(target.org, target.team);
+    if (
+      !hash &&
+      getActiveTeamKey() === teamKey &&
+      openFileInTiles(teamKey, target.path, undefined, { preview: !newTab, focus: false })
+    )
+      return { path: target.path, org: target.org, team: target.team };
     openFileInTeam(target, {
-      newTab: a.preview === false || a.newTab === true,
+      newTab,
       navigate: ctx?.navigate,
       switchTeam: (teamKey) => switchContext({ teamKey }, "nav"),
       keepLayout: true,
