@@ -1015,7 +1015,7 @@ pub fn run() {
             app.manage(std::sync::Arc::new(
                 commands::workspace_open::MachineOpenRegistry::default(),
             ));
-            app.manage(mcp::named_workspace_tools::NamedWorkspaceRegistry::default());
+            app.manage(mcp::named_workspace_tools::NamedWorkspaceRegistry::new());
             app.manage(mcp::state::RenderedDocumentRegistry::new());
             // SLW-RI-3: published as `RwLock<Arc<_>>` (a snapshot pointer) so
             // readers clone the inner `Arc` and run heavy work off-lock; writers

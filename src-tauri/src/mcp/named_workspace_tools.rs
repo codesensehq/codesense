@@ -40,6 +40,10 @@ pub struct NamedWorkspaceRegistry {
 }
 
 impl NamedWorkspaceRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     pub fn register(&self) -> (String, oneshot::Receiver<NamedWorkspaceReply>) {
         let id = format!("named-ws-{}", self.seq.fetch_add(1, Ordering::Relaxed));
         let (tx, rx) = oneshot::channel();
@@ -240,7 +244,7 @@ mod tests {
 
     #[test]
     fn a_reply_reaches_its_request_once() {
-        let registry = NamedWorkspaceRegistry::default();
+        let registry = NamedWorkspaceRegistry::new();
         let (id, mut rx) = registry.register();
         registry
             .take(&id)

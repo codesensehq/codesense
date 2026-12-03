@@ -40,7 +40,10 @@ describe("handleNamedWorkspaceRequest", () => {
 
   it("ensure with no session is the person's", async () => {
     await handleNamedWorkspaceRequest("ensure", { name: "Mine", cwd: "/ctx/content" });
-    expect(namedWorkspaceById("ws:mine")).toMatchObject({ createdBy: "person", cwd: "/ctx/content" });
+    expect(namedWorkspaceById("ws:mine")).toMatchObject({
+      createdBy: "person",
+      cwd: "/ctx/content",
+    });
   });
 
   it("addAgent records a launched agent so a discard stops it", async () => {
@@ -102,7 +105,9 @@ describe("handleNamedWorkspaceRequest", () => {
     });
     expect(namedWorkspaceById(id)?.open).toBe(true);
     choose("save");
-    await vi.waitFor(() => expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false }));
+    await vi.waitFor(() =>
+      expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false }),
+    );
   });
 
   it("an unknown workspace or op is an error the tool reports", async () => {
