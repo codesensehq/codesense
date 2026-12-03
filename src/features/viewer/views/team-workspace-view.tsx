@@ -147,9 +147,7 @@ import { PaneCollapseDivider, type PaneSize } from "../components/pane-collapse-
 import type { DragResizeOptions } from "./use-drag-resize";
 import { hasCmd, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { basename } from "@/shared/lib/path";
-import { LeftNavToggle } from "@/features/workspaces-nav/components/left-nav-toggle";
-import { NavAgentsView } from "@/features/workspaces-nav/components/nav-agents-view";
-import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
+import { LeftNavViews } from "@/features/workspaces-nav/components/left-nav-views";
 import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
 
 const EMPTY_PATHS: string[] = [];
@@ -1509,13 +1507,11 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           color: "var(--cs-sidebar-text, var(--foreground))",
         }}
       >
-        {navViewsOn && <LeftNavToggle view={navView} onChange={setNavView} />}
-        {navViewsOn && navView === "agents" && <NavAgentsView teamKey={teamKey} />}
-        {navViewsOn && navView === "workspaces" && <WorkspacesList teamKey={teamKey} />}
-        {/* Context stays mounted while another view shows, so its tree keeps its state. */}
-        <div
-          className="flex min-h-0 flex-1 flex-col"
-          hidden={navViewsOn === true && navView !== "context"}
+        <LeftNavViews
+          on={navViewsOn === true}
+          teamKey={teamKey}
+          view={navView}
+          onChange={setNavView}
         >
           {/* The scope row (context pivot + the context repo's status button). The
                     org/team identity lives only in the title bar. Mounted for the active
@@ -1569,7 +1565,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                 Loading team context…
               </div>
             )}
-          <FileNavSlotMount teamKey={teamKey} selected={activeTabPath}>
+          <FileNavSlotMount teamKey={teamKey} selected={activeTabPath} native={navViewsOn === true}>
             {
               displayedNavTree ? (
                 <PipelineStatusNav
@@ -1631,7 +1627,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                  placeholder would be misleading. */
             }
           </FileNavSlotMount>
-        </div>
+        </LeftNavViews>
       </div>
 
       {/* SW-FX-8: nav resize + collapse affordance — the border IS the
