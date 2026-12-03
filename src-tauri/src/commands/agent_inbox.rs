@@ -2576,23 +2576,31 @@ pub(crate) async fn read_messages_in_team<'a>(
 /// `text` as `read_messages` hands it to an agent: one suffix per picture, in order,
 /// `[GIF: <alt>]` for provider media or an `image/gif`, else `[Image: <alt>]`, so an agent
 /// that reads only `text` still knows what was sent. The alt is cleaned like a GIF title,
-/// its square brackets turned to parentheses so it can't close the suffix. The stored text
-/// is unchanged.
+/// its square brackets turned to parentheses so it can't close the suffix. Images that are
+/// not GIFs end with one more line, `(N image)`, the marker the CLI view shows for them.
+/// The stored text is unchanged.
 pub(crate) fn text_with_media(text: String, attachments: &[crate::media::Attachment]) -> String {
     use crate::media::MediaProvider;
     let named = |p: Option<MediaProvider>| p.is_some_and(|p| p != MediaProvider::None);
-    let suffixes: Vec<String> = attachments
+    let mut images = 0;
+    let mut suffixes: Vec<String> = attachments
         .iter()
         .map(|a| {
             let gif = named(a.provider)
                 || named(a.media_provider)
                 || a.mime.as_deref() == Some("image/gif");
+            if !gif {
+                images += 1;
+            }
             let alt = crate::gif::clean_title(&a.alt)
                 .replace('[', "(")
                 .replace(']', ")");
             format!("[{}: {alt}]", if gif { "GIF" } else { "Image" })
         })
         .collect();
+    if images > 0 {
+        suffixes.push(format!("({images} {})", if images == 1 { "image" } else { "images" }));
+    }
     if suffixes.is_empty() {
         text
     } else if text.trim().is_empty() {
