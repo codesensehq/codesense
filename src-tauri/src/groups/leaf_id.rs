@@ -128,7 +128,7 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
     }
     Some(format!(
         "{leaf:?}: not a tile ref (agent:, doc:, docpath:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
-         generic:, root:, story:, integration:, a workspace or a terminal tab id)"
+         generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
     ))
 }
 
@@ -286,7 +286,7 @@ fn generic_dir_problem(dir: &str) -> Option<&'static str> {
         .then_some("the generic workspace directory holds a . or .. segment")
 }
 
-/// For a viewer workspace id with a `root:`, `story:` or `integration:` prefix, why its rest is
+/// For a viewer workspace id with a `root:`, `story:`, `ws:` or `integration:` prefix, why its rest is
 /// refused (`Some(None)` when it is valid); `None` for any other ref.
 fn prefixed_workspace_problem(leaf: &str) -> Option<Option<&'static str>> {
     if let Some(rest) = leaf.strip_prefix(ROOT_PREFIX) {
@@ -297,6 +297,12 @@ fn prefixed_workspace_problem(leaf: &str) -> Option<Option<&'static str>> {
     }
     if let Some(rest) = leaf.strip_prefix(STORY_PREFIX) {
         return Some((!is_local_id(rest)).then_some("a story workspace ref is story:<local id>"));
+    }
+    if let Some(slug) = leaf.strip_prefix(NAMED_PREFIX) {
+        return Some(
+            (!is_room_slug(slug))
+                .then_some("a named workspace ref is ws:<slug>, the slug [a-z0-9][a-z0-9-]{0,63}"),
+        );
     }
     if let Some(rest) = leaf.strip_prefix(INTEGRATION_PREFIX) {
         // The viewer keys an epic's workspace on its doc path, absolute on this machine, and a

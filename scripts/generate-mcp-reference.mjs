@@ -112,6 +112,9 @@ export const META = {
   run_in_terminal_tab: { arc: "C", write: true },
   send_to_session: { arc: "C", write: true },
   write_worktree_config: { arc: "C", write: true },
+  workspace_close: { arc: "C", write: true },
+  workspace_list: { arc: "C", write: false },
+  workspace_save: { arc: "C", write: true },
   wv_open_t2_window: { arc: "C", write: false },
 
   // ---- Arc D: Terminals & Machines ----
