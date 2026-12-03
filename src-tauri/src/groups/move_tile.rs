@@ -461,10 +461,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_source_write_leaves_the_tile_in_the_target_and_the_source() {
+    fn an_unreadable_source_is_refused_before_anything_is_written() {
         let home = tempdir().unwrap();
         let s = two(home.path());
-        // The source file can't be replaced: a directory sits where its temp file goes.
+        // The source can't be read: a directory sits where its file is. Both files are planned
+        // before either is written, so the target is left as it was.
         let dir = crate::groups::store::groups_dir(
             &crate::context_repo::scratch_space::org_space_at(
                 home.path(),
@@ -483,8 +484,7 @@ mod tests {
         std::fs::remove_dir(&source).unwrap();
         std::fs::write(&source, held).unwrap();
         assert_eq!(ids(&s, "a"), ["t1", "t2"]);
-        // The target went first: the tile is in both files, never in none.
-        assert_eq!(ids(&s, "b"), ["t3", "t1"]);
+        assert_eq!(ids(&s, "b"), ["t3"]);
     }
 
     #[test]
