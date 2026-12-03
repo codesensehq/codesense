@@ -57,7 +57,11 @@ import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 import { terminalLayoutSourceMock as host } from "@/test/terminal-layout-source-mock";
-import { TerminalTabBody, WorkspaceTerminalPanels } from "./workspace-terminal-panels";
+import {
+  TerminalTabBody,
+  WorkspaceLeafBody,
+  WorkspaceTerminalPanels,
+} from "./workspace-terminal-panels";
 
 installTerminalLayoutHarness();
 
@@ -212,6 +216,35 @@ describe("TerminalTabBody: an agent tile's chat", () => {
     expect(container.querySelector('[data-testid="mock-chat-sid-a"]')).toBeNull();
     rerender(<TerminalTabBody teamKey={TEAM} tabId="sid-a" context={shown} chatShown />);
     expect(await findByTestId("mock-chat-sid-a")).toBeInTheDocument();
+  });
+});
+
+describe("WorkspaceLeafBody", () => {
+  const captions = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>('[data-testid^="terminal-grid-caption-status-"]')]
+      .filter((el) => el.closest('[style*="display: none"]') === null)
+      .map((el) => el.dataset.testid!.replace("terminal-grid-caption-status-", ""));
+
+  it("shows its active terminal under the tile's tab bar, with no caption naming it again", () => {
+    const { container } = render(
+      <DndContext>
+        <WorkspaceLeafBody teamKey={TEAM} workspaceId={W} context={shown} />
+      </DndContext>,
+    );
+    const active = selectActiveTerminalTab(s(), TEAM, W);
+    expect(container.querySelector(`[data-slot="${active}"]`)).not.toBeNull();
+    expect(container.querySelector('[data-testid^="terminal-grid-caption"]')).toBeNull();
+  });
+
+  it("keeps a caption on each cell of its grid", async () => {
+    s().setTabGridPreset(TEAM, W, "rows");
+    await settle();
+    const { container } = render(
+      <DndContext>
+        <WorkspaceLeafBody teamKey={TEAM} workspaceId={W} context={shown} />
+      </DndContext>,
+    );
+    expect(captions(container).sort()).toEqual(["sid-a", "sid-b"]);
   });
 });
 

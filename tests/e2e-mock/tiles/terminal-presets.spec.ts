@@ -46,7 +46,7 @@ test("the picker shows for a workspace's terminals, and each preset draws them a
   const { active, tabs } = await activeGrid(page);
   expect(tabs.length).toBeGreaterThan(1);
   const tile = page.locator(`[data-tile-frame="${active}"]`);
-  const shown = tile.locator('[data-testid^="terminal-grid-caption-status-"]');
+  const shown = tile.locator("[data-focus-pane]:visible");
   await expect(shown).toHaveCount(1);
 
   const picker = page.getByTestId("cli-chrome-layout");
