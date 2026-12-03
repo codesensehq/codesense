@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 
 import { focusTileCell } from "@/features/viewer/lib/tile-key-actions";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useTileExpand } from "@/shared/stores/tile-expand";
 
 export function TileExpandChip({
@@ -45,7 +46,7 @@ export function TileExpandChip({
             if (cell) focusTileCell(teamKey, cell);
           }}
         >
-          {`Expanded · ${hidden} hidden · ⇧⌘M`}
+          {`Expanded · ${hidden} hidden · ${formatKeystrokeDisplay("CmdOrCtrl+Shift+M")}`}
         </button>
       )}
     </>

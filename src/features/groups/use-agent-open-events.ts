@@ -17,6 +17,7 @@ import { tileNameOf, openKeyInTiles, undoTileLayout } from "@/features/viewer/li
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import {
@@ -29,7 +30,7 @@ import {
 import { useAgentOpensStore } from "./agent-opens-store";
 
 /** The undo key the status line's Undo shows. */
-const UNDO_KEY_HINT = "⌥⌘Z";
+const UNDO_KEY_HINT = formatKeystrokeDisplay("CmdOrCtrl+Alt+Z");
 
 function onAgentOpened({ tileKey, landing, agent }: TilesAgentOpenedPayload): void {
   useAgentOpensStore.getState().mark(tileKey, { agent, landing });

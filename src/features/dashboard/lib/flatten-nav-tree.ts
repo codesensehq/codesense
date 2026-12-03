@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { ReactNode } from "react";
 import type { FileEntry } from "@/tauri/commands";
-import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
+import type { DerivedPipelineTree, DocRef, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import type { PipelineGraph } from "@/shared/lib/pipeline-graph/pipeline-graph";
 import type { BlockedDep } from "@/shared/lib/pipeline-graph/resolve-nav-readiness";
 import { isInstalledNavPath } from "@/shared/lib/pipeline-graph/composite-to-repo-scan";
@@ -11,9 +11,12 @@ import { storyMetadataTitle } from "@/shared/lib/pipeline-graph/story-display-ti
 import { compareNavNames, navTextMatches, orderSubEpics, type NodeCounts } from "./nav-ordering";
 import { normalizePinPath, type NavPinMeta, type PinnedNavItem } from "./nav-pins";
 import { STAGE_GROUPS } from "@/shared/lib/nav-lens";
+import { DETAILS_PENDING, NOT_LISTED_YET } from "@/shared/lib/pipeline-graph/read-state-copy";
 
 /** A stage group's key: Needs you, a taxonomy role, or no stage (off-taxonomy). */
 export type StageGroupKey = (typeof STAGE_GROUPS)[number]["key"];
+/** A stage group row's key: a stage, or the files a read hasn't parsed yet (always last). */
+export type StageGroupRowKey = StageGroupKey | "pending";
 
 // ---------------------------------------------------------------------------
 // FlatNavItem — the discriminated union the virtualized renderer switches on.
@@ -50,6 +53,8 @@ export type FlatNavItem =
       // SLW-MD-1: `false` ⇒ render the amber invalid-metadata badge (AC-11/16).
       metadataValid?: boolean;
       metadataInvalidReason?: string | null;
+      // A file the read found but hasn't parsed yet: it may turn out a story or a doc.
+      pending?: boolean;
     }
   | { type: "generic-dir"; entry: FileEntry; depth: number; expanded: boolean }
   | { type: "generic-file"; entry: FileEntry; depth: number }
@@ -70,7 +75,7 @@ export type FlatNavItem =
   | {
       type: "stage-group";
       depth: number;
-      key: StageGroupKey;
+      key: StageGroupRowKey;
       label: string;
       count: number;
       collapsed: boolean;
@@ -173,6 +178,8 @@ export interface FlattenNavTreeArgs {
   /** SW-LNS-1: when set, the left-nav search filter overlays the normal walk
    *  (non-matching rows hidden, matched subtrees auto-expanded). */
   search?: NavSearchFilter;
+  /** A scan is reading: an open folder it hasn't listed yet shows a loading row, else `Not listed yet`. */
+  reading?: boolean;
 }
 
 /**
@@ -236,7 +243,8 @@ export function buildNavSearchFilter(args: {
       }
     }
     for (const d of node.docs ?? []) {
-      if (fileMatches(d.fileName)) {
+      // A pending file may turn out a story, so it stays while only stories are listed.
+      if (d.pending ? !storyFilter && matches(d.fileName) : fileMatches(d.fileName)) {
         matchedFilePaths.add(d.filePath);
         markAncestors(parents);
       }
@@ -315,7 +323,22 @@ function walkSubEpic(
     };
     const subInstalled = installed || isInstalledNavPath(sub.absoluteDirPath);
     items.push({ type: "folder-header", node: sub, depth, expanded, total, done });
-    if (expanded) items.push(...walkSubEpic(sub, depth + 1, args, subInstalled));
+    if (expanded && sub.pending) {
+      // Found but not listed: nothing inside it is known yet.
+      if (search) continue;
+      const parentPath = sub.absoluteDirPath;
+      items.push(
+        args.reading
+          ? { type: "generic-loading", depth: depth + 1, parentPath }
+          : {
+              type: "section-note",
+              depth: depth + 1,
+              key: `not-listed:${parentPath}`,
+              tone: "note",
+              text: NOT_LISTED_YET,
+            },
+      );
+    } else if (expanded) items.push(...walkSubEpic(sub, depth + 1, args, subInstalled));
   }
 
   if (depth === 0 && !args.isDrilledIn) {
@@ -332,9 +355,18 @@ function walkSubEpic(
     }
   }
 
-  const sortedStories = [...node.stories].sort((a, b) => compareNavNames(a.fileName, b.fileName));
-  for (const s of sortedStories) {
-    if (search && !search.matchedFilePaths.has(s.filePath)) continue;
+  // Files the read hasn't parsed yet sit in the story run by name, so a parsed story stays put.
+  const storyRun: Array<{ name: string; story?: StoryRef; pending?: DocRef }> = [
+    ...node.stories.map((story) => ({ name: story.fileName, story })),
+    ...(node.docs ?? []).filter((d) => d.pending).map((d) => ({ name: d.fileName, pending: d })),
+  ].sort((a, b) => compareNavNames(a.name, b.name));
+  for (const { story: s, pending } of storyRun) {
+    if (pending) {
+      if (search && !search.matchedFilePaths.has(pending.filePath)) continue;
+      items.push(docItem(pending, depth, installed));
+      continue;
+    }
+    if (!s || (search && !search.matchedFilePaths.has(s.filePath))) continue;
     const { ready, blockedBy } = args.graph.readiness(s, node.dirPath);
     items.push({
       type: "story",
@@ -351,31 +383,12 @@ function walkSubEpic(
   // whichever array the scanner placed each file in. Retired the legacy
   // `useOrphanFilesByPath` hook (was redundant once scanner ownership of
   // md/html became total).
-  const sortedDocs = [...(node.docs ?? [])].sort((a, b) => compareNavNames(a.fileName, b.fileName));
+  const sortedDocs = (node.docs ?? [])
+    .filter((d) => !d.pending)
+    .sort((a, b) => compareNavNames(a.fileName, b.fileName));
   for (const d of sortedDocs) {
     if (search && !search.matchedFilePaths.has(d.filePath)) continue;
-    // SLW-NC-1 Phase 3: after the flat merge, a source-repo doc can sit inside a
-    // context dir, so browse-only + provenance ride the per-`DocRef` marker, not
-    // ancestor propagation. `installed` stays true inside a source-only subtree
-    // too (belt-and-suspenders).
-    const source = d.installedSourceRepo;
-    items.push({
-      type: "doc",
-      filePath: d.filePath,
-      // stripViewerExtension covers md/html/htm (identical to the pipeline
-      // strip) plus `.excalidraw` supporting docs.
-      label: stripViewerExtension(d.fileName),
-      depth,
-      installed: installed || source != null,
-      sourceRepo: source,
-      shadows: d.shadowsTeamFile,
-      // SW-XS-19: the owning team, for the inherited marker.
-      sourceTeam: d.sourceTeam,
-      overrides: d.overridesTeam,
-      // SLW-MD-1: plain-doc invalid-metadata badge (AC-16).
-      metadataValid: d.metadataValid,
-      metadataInvalidReason: d.metadataInvalidReason,
-    });
+    items.push(docItem(d, depth, installed));
   }
 
   if (node.mainDoc) {
@@ -401,6 +414,32 @@ function walkSubEpic(
   return items;
 }
 
+function docItem(d: DocRef, depth: number, installed: boolean): FlatNavItem {
+  // SLW-NC-1 Phase 3: after the flat merge, a source-repo doc can sit inside a
+  // context dir, so browse-only + provenance ride the per-`DocRef` marker, not
+  // ancestor propagation. `installed` stays true inside a source-only subtree
+  // too (belt-and-suspenders).
+  const source = d.installedSourceRepo;
+  return {
+    type: "doc",
+    filePath: d.filePath,
+    // stripViewerExtension covers md/html/htm (identical to the pipeline
+    // strip) plus `.excalidraw` supporting docs.
+    label: stripViewerExtension(d.fileName),
+    depth,
+    installed: installed || source != null,
+    sourceRepo: source,
+    shadows: d.shadowsTeamFile,
+    // SW-XS-19: the owning team, for the inherited marker.
+    sourceTeam: d.sourceTeam,
+    overrides: d.overridesTeam,
+    // SLW-MD-1: plain-doc invalid-metadata badge (AC-16).
+    metadataValid: d.metadataValid,
+    metadataInvalidReason: d.metadataInvalidReason,
+    ...(d.pending ? { pending: true } : {}),
+  };
+}
+
 /** The file paths of every story in `tree` that is ready to start, read through `graph`. */
 export function collectReadyPaths(tree: DerivedPipelineTree, graph: PipelineGraph): Set<string> {
   const ready = new Set<string>();
@@ -416,16 +455,20 @@ export function collectReadyPaths(tree: DerivedPipelineTree, graph: PipelineGrap
 /**
  * Arranged by stage: every story `keep` admits, flat and grouped — Needs you first, then each
  * stage, Done last. Each group is a header followed by its stories (by name, with the ones
- * ready to start first); Done stays collapsed until `doneOpen`. Empty groups are left out. Pure.
+ * ready to start first); Done stays collapsed until `doneOpen`. Empty groups are left out. The
+ * files a read hasn't parsed yet close the list as `Details pending`. Pure.
  */
 export function flattenByStage(args: {
   tree: DerivedPipelineTree;
   graph: PipelineGraph;
   keep: (story: StoryRef) => boolean;
+  /** Which unparsed files show (`keep` reads stories only). Default: all of them. */
+  keepPending?: (filePath: string) => boolean;
   groupOf: (story: StoryRef) => StageGroupKey;
   doneOpen: boolean;
 }): FlatNavItem[] {
   const byGroup = new Map<StageGroupKey, Array<{ story: StoryRef; dirPath: string }>>();
+  const pending: DocRef[] = [];
   const walk = (node: DerivedPipelineTree) => {
     for (const story of node.stories) {
       if (!args.keep(story)) continue;
@@ -433,6 +476,9 @@ export function flattenByStage(args: {
       const list = byGroup.get(key) ?? [];
       list.push({ story, dirPath: node.dirPath });
       byGroup.set(key, list);
+    }
+    for (const doc of node.docs ?? []) {
+      if (doc.pending && (args.keepPending?.(doc.filePath) ?? true)) pending.push(doc);
     }
     for (const sub of node.subEpics) walk(sub);
   };
@@ -455,6 +501,19 @@ export function flattenByStage(args: {
     for (const { story, ready, blockedBy } of rows) {
       items.push({ type: "story", story, depth: 0, isReady: ready, blockedBy });
     }
+  }
+  if (pending.length > 0) {
+    const key = "pending";
+    items.push({
+      type: "stage-group",
+      depth: 0,
+      key,
+      label: DETAILS_PENDING,
+      count: pending.length,
+      collapsed: false,
+    });
+    pending.sort((a, b) => compareNavNames(a.fileName, b.fileName));
+    for (const doc of pending) items.push(docItem(doc, 0, false));
   }
   return items;
 }

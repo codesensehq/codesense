@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import {
   flattenNavTree,
+  flattenByStage,
   buildNavSearchFilter,
   collectPinTargets,
   collectTreePinTargets,
@@ -799,5 +800,129 @@ describe("nav filter by story id", () => {
     expect(items.find((i) => i.type === "story")).toMatchObject({
       story: { fileName: "alpha.md" },
     });
+  });
+});
+
+describe("pending rows", () => {
+  const ROOT = "/ctx/pipe";
+  const pendingDoc = (name: string) => ({
+    fileName: name,
+    filePath: `${ROOT}/${name}`,
+    pending: true,
+  });
+  const progress = { filesSeen: 4, filesPending: 1, dirsPending: 1, stopped: false };
+  const partial = buildTree("", {
+    stories: [buildStoryRef("a.md"), buildStoryRef("c.md")],
+    docs: [pendingDoc("b.md"), { fileName: "z.md", filePath: `${ROOT}/z.md` }],
+  });
+  const labels = (items: FlatNavItem[]) =>
+    items.map((i) =>
+      i.type === "story" ? `story ${i.story.fileName}` : `${i.type} ${"label" in i ? i.label : ""}`,
+    );
+
+  it("puts an unparsed file in the story run by name, where its story will sit", () => {
+    const before = flattenNavTree(defaultArgs({ tree: { ...partial, progress } }));
+    expect(labels(before)).toEqual(["story a.md", "doc b", "story c.md", "doc z"]);
+    expect(before[1]).toMatchObject({ type: "doc", pending: true });
+    const final = buildTree("", {
+      stories: [buildStoryRef("a.md"), buildStoryRef("b.md"), buildStoryRef("c.md")],
+      docs: [{ fileName: "z.md", filePath: `${ROOT}/z.md` }],
+    });
+    const after = flattenNavTree(defaultArgs({ tree: final }));
+    expect(labels(after)).toEqual(["story a.md", "story b.md", "story c.md", "doc z"]);
+  });
+
+  it("an open folder not listed yet loads while reading, and says Not listed yet once the read ends", () => {
+    const later = { ...buildTree("later", { dirPath: "later" }), pending: true };
+    const tree = { ...buildTree("", { subEpics: [later] }), progress };
+    const open = new Set([later.absoluteDirPath]);
+    const reading = flattenNavTree(defaultArgs({ tree, expandedPaths: open, reading: true }));
+    expect(reading[1]).toEqual({
+      type: "generic-loading",
+      depth: 1,
+      parentPath: later.absoluteDirPath,
+    });
+    const stopped = flattenNavTree(defaultArgs({ tree, expandedPaths: open }));
+    expect(stopped[1]).toMatchObject({
+      type: "section-note",
+      tone: "note",
+      text: "Not listed yet",
+    });
+    expect(stopped).toHaveLength(2);
+    // A filter shows the folder's name match, never a placeholder under it.
+    const search = buildNavSearchFilter({
+      query: "later",
+      tree,
+      viewerRootEntries: [],
+      genericChildrenByPath: new Map(),
+      isDrilledIn: false,
+    })!;
+    expect(flattenNavTree(defaultArgs({ tree, search, reading: true }))).toHaveLength(1);
+  });
+
+  it("keeps an unparsed file while only stories are listed: it may be one", () => {
+    const tree = { ...partial, progress };
+    const search = buildNavSearchFilter({
+      query: "",
+      tree,
+      viewerRootEntries: [],
+      genericChildrenByPath: new Map(),
+      isDrilledIn: false,
+      storiesOnly: true,
+    })!;
+    expect(labels(flattenNavTree(defaultArgs({ tree, search })))).toEqual([
+      "story a.md",
+      "doc b",
+      "story c.md",
+    ]);
+  });
+
+  it("closes the stage list with Details pending, open, and its files by name", () => {
+    const tree = {
+      ...buildTree("", {
+        stories: [buildStoryRef("a.md", { status: "done" })],
+        docs: [pendingDoc("d.md"), pendingDoc("b.md")],
+      }),
+      progress,
+    };
+    const args = {
+      tree,
+      graph: buildPipelineGraph(tree),
+      keep: () => true,
+      groupOf: () => "off" as const,
+      doneOpen: false,
+    };
+    const items = flattenByStage(args);
+    expect(items.slice(-3)).toEqual([
+      expect.objectContaining({
+        type: "stage-group",
+        key: "pending",
+        label: "Details pending",
+        count: 2,
+        collapsed: false,
+      }),
+      expect.objectContaining({ type: "doc", label: "b", pending: true, depth: 0 }),
+      expect.objectContaining({ type: "doc", label: "d", pending: true, depth: 0 }),
+    ]);
+    const filtered = flattenByStage({ ...args, keepPending: (path) => path.endsWith("/d.md") });
+    expect(labels(filtered.slice(-2))).toEqual(["stage-group Details pending", "doc d"]);
+    expect(flattenByStage({ ...args, tree: buildTree("") })).toEqual([]);
+  });
+
+  it("counts never see an unparsed file", () => {
+    const later = {
+      ...buildTree("later", { dirPath: "later", docs: [pendingDoc("later/x.md")] }),
+      pending: true,
+    };
+    const tree = {
+      ...buildTree("", {
+        stories: [buildStoryRef("a.md", { status: "todo" })],
+        docs: [pendingDoc("b.md")],
+        subEpics: [later],
+      }),
+      progress,
+    };
+    expect(computeCountsByAbsPath(tree).get(ROOT)).toMatchObject({ total: 1 });
+    expect(computeCountsByAbsPath(tree).get(later.absoluteDirPath)?.total ?? 0).toBe(0);
   });
 });

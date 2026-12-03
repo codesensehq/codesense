@@ -236,7 +236,8 @@ pub(super) async fn run_parity() {
               session: &str|
               -> Result<(), String> {
             let root = match &open.target {
-                crate::commands::workspace_open::LaunchTarget::Dir { cwd, .. } => cwd,
+                crate::commands::workspace_open::LaunchTarget::Dir { cwd, .. }
+                | crate::commands::workspace_open::LaunchTarget::Named { cwd, .. } => cwd,
                 crate::commands::workspace_open::LaunchTarget::Story { story_id, .. } => {
                     assert_eq!(story_id, "SW-9");
                     &story_root

@@ -21,6 +21,7 @@ it.each([
   "?perf=tiles12",
   "?perf=nav5k",
   "?perf=nav100k",
+  "?perf=nav100kStream",
 ])(
   "the %s world starts in its own team, without the Foreman landing that opens the docs team over it",
   async (search) => {
