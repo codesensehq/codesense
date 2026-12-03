@@ -262,10 +262,7 @@ fn a_team_listing_splits_into_four_shares_within_its_total() {
     }
     let sum = split.enumerate + split.admit + split.stat + split.build;
     assert!(sum <= split.total, "the shares overlap: {split:?}");
-    assert!(
-        split.canonicalizes >= rows.len(),
-        "every row is admitted: {split:?}"
-    );
+    assert!(split.canonicalizes > 0, "the folder is admitted: {split:?}");
     assert!(file_surface::RowTimes::is_idle(), "a profile disarms");
 
     let report = measure_html(tree.root(), &[folder.to_owned()], 1, None, Listing::Team).unwrap();

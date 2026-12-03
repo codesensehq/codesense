@@ -1666,3 +1666,118 @@ fn todays_view_loop_canonicalizes_about_eleven_times_a_row() {
     let per_row = (CANONICALIZES.take() + CANONICALIZE_CALLS.with(|calls| calls.replace(0))) / 100;
     assert!((9..=13).contains(&per_row), "{per_row} a row");
 }
+
+/// Swap the child team's `dir` for a link to `target` between the listing's rows and its folder
+/// re-check.
+#[cfg(unix)]
+fn swap_team_folder_before_recheck(root: &Path, target: &Path) {
+    let (dir, target) = (root.join("child/content/dir"), target.to_path_buf());
+    BEFORE_FOLDER_RECHECK.set(Some(Box::new(move || {
+        std::fs::rename(&dir, dir.with_file_name("dir-moved")).unwrap();
+        std::os::unix::fs::symlink(&target, &dir).unwrap();
+    })));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_team_folder_swapped_for_a_link_to_another_team_mid_listing_lists_none_of_its_files() {
+    let (_tmp, _outside, root) = view_tree();
+    let access = app_access(&root, Some("child"), "child");
+    swap_team_folder_before_recheck(&root, &root.join("sibling/content/dir"));
+    let rows = access.lite_rows(Some("dir")).unwrap();
+    assert!(BEFORE_FOLDER_RECHECK.take().is_none(), "the hook ran");
+    // Listed per row again, through the link: no file of the other team's, and none of the
+    // folder's own rows from before the swap; the parent's shared file is still listed.
+    let names: Vec<&str> = rows
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["shared-in-dir.md"]);
+    for row in &rows {
+        let path = Path::new(row["path"].as_str().unwrap());
+        assert!(!path.starts_with(root.join("sibling")), "{row}");
+    }
+    assert_eq!(rows, access.lite_rows(Some("dir")).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_team_folder_swapped_inside_the_team_mid_listing_is_listed_again_per_row() {
+    let (_tmp, _outside, root) = view_tree();
+    let access = app_access(&root, Some("child"), "child");
+    std::fs::create_dir(root.join("child/content/other")).unwrap();
+    std::fs::write(root.join("child/content/other/other.md"), STORY).unwrap();
+    swap_team_folder_before_recheck(&root, &root.join("child/content/other"));
+    let rows = access.lite_rows(Some("dir")).unwrap();
+    assert!(BEFORE_FOLDER_RECHECK.take().is_none(), "the hook ran");
+    assert!(rows.iter().all(|row| row["name"] != "story.md"));
+    assert_eq!(rows, access.lite_rows(Some("dir")).unwrap());
+    let relative = Path::new("dir");
+    assert_eq!(
+        access.entries(relative).unwrap(),
+        access.per_row_view_entries(relative).unwrap()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_swapped_for_a_link_before_its_head_read_lists_without_a_head() {
+    let (_tmp, _outside, root) = view_tree();
+    let access = app_access(&root, Some("child"), "child");
+    clear_row_meta(&root);
+    let swapped = std::rc::Rc::new(std::cell::RefCell::new(None::<PathBuf>));
+    let (seen, target) = (
+        std::rc::Rc::clone(&swapped),
+        root.join("sibling/content/dir/sibling.md"),
+    );
+    BEFORE_HEAD_READ.set(Some(Box::new(move |path: &Path| {
+        std::fs::remove_file(path).unwrap();
+        std::os::unix::fs::symlink(&target, path).unwrap();
+        *seen.borrow_mut() = Some(path.to_path_buf());
+    })));
+    let rows = access.lite_rows(Some("dir")).unwrap();
+    let swapped = swapped.borrow_mut().take().expect("a head was read");
+    let name = swapped.file_name().unwrap().to_str().unwrap();
+    let row = rows.iter().find(|row| row["name"] == name).unwrap();
+    assert_eq!(row["kind"], "file", "{row}");
+    for field in ["storyId", "title", "status"] {
+        assert!(row.get(field).is_none(), "{field}: {row}");
+    }
+    // The next listing sees the link, and drops it.
+    let rows = access.lite_rows(Some("dir")).unwrap();
+    assert!(rows.iter().all(|row| row["name"] != name));
+}
+
+/// The canonicalizes a team's listing of its own folder makes, whatever the folder's size: the
+/// caller's admission of the folder (the folder and the org root), the folder, the listing's
+/// one org root, and the folder again after its rows; one to spare.
+const VIEW_LISTING_CANONICALIZES: usize = 6;
+
+#[cfg(unix)]
+#[test]
+fn a_teams_listing_canonicalizes_a_constant_number_of_times() {
+    use crate::context_repo::inheritance::CANONICALIZE_CALLS;
+    let (_tmp, root) = crate::context_repo::inheritance::test_fixture();
+    let root = root.canonicalize().unwrap();
+    let access = app_access(&root, Some("child"), "child");
+    for files in [100, 200] {
+        let dir = format!("big-{files}");
+        std::fs::create_dir(root.join("child/content").join(&dir)).unwrap();
+        for n in 0..files {
+            std::fs::write(root.join(format!("child/content/{dir}/{n}.md")), NOTES).unwrap();
+        }
+        let canonicalizes = || {
+            CANONICALIZES.take();
+            CANONICALIZE_CALLS.with(|calls| calls.set(0));
+            assert_eq!(access.lite_rows(Some(dir.as_str())).unwrap().len(), files);
+            CANONICALIZES.take() + CANONICALIZE_CALLS.with(|calls| calls.replace(0))
+        };
+        for pass in ["cold", "warm"] {
+            let made = canonicalizes();
+            assert!(
+                made <= VIEW_LISTING_CANONICALIZES,
+                "{files} files, {pass}: {made}"
+            );
+        }
+    }
+}

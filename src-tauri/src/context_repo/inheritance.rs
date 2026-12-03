@@ -131,8 +131,9 @@ impl ScopeMemo {
     pub(crate) fn for_index_rows() -> Self {
         Self::with_rows_are_files(true)
     }
-    /// For one arbitrary path: the ancestor search starts at the path itself.
-    fn for_path() -> Self {
+    /// For one arbitrary path, or a listing's files and folders: the ancestor search starts at
+    /// the path itself.
+    pub(crate) fn for_path() -> Self {
         Self::with_rows_are_files(false)
     }
     /// `real_path(dir)`, computed once per distinct `dir`.
