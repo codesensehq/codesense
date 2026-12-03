@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { LEFT_NAV_VIEWS, type LeftNavView } from "../lib/left-nav-view";
 
 /**
- * The left nav's switch: Agents, Context or Workspaces, one radio group (arrow keys move and
+ * The left nav's switch: Context, Agents or Workspaces, one radio group (arrow keys move and
  * choose). Agents carries the Inbox's needs-you count, so it shows from any view.
  */
 export function LeftNavToggle({
@@ -33,7 +33,7 @@ export function LeftNavToggle({
     <div className="shrink-0 px-2 pt-1.5 pb-1">
       <div
         role="radiogroup"
-        aria-label="Nav: Agents, Context or Workspaces"
+        aria-label="Nav: Context, Agents or Workspaces"
         data-testid="left-nav-toggle"
         className="grid w-full grid-cols-3 gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]"
         onKeyDown={onKeyDown}
