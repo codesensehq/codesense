@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
@@ -10,8 +10,10 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * arrangement, their sizes set by dragging dividers, a second terminal opened in the workspace and
  * its first tab shown, and the workspace focused. The tree, the sizes, each tile's shown tab and
  * the focused tile are the same (a) after the workspace is closed and reopened, (b) after another
- * workspace is switched to and back, (c) after the app reloads, and (d) after an Arrange preset is
- * picked and a divider dragged: the layout reads Custom, not the preset, and stays so.
+ * workspace is switched to and back, (c) after the app reloads and it is reopened from the
+ * Workspaces list, (c2) or reopened in full screen, its terminal taking the keyboard either way,
+ * and (d) after an Arrange preset is picked and a divider dragged: the layout reads Custom, not the
+ * preset, and stays so.
  *
  * What persists through the reload: the real app's own path. The team's layout group file
  * (`layout-store-client.ts`: tree, sizes, each tile's tabs, read back by `hydrateLayouts`),
@@ -333,6 +335,28 @@ test("(c) after the app reloads, the workspace reopened comes back as it was @p0
   // Back to full screen, the boxes' frame, whose button takes focus; back in the tile, as in (d).
   await page.getByRole("button", { name: "Full screen" }).click();
   await barOf(page, ws).getByRole("tab").first().click();
+  await expect(frameOf(page, ws)).toHaveAttribute("data-tile-focused");
+  await flush(page);
+  await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
+  expectSame(await shapeOf(page, ws), shape);
+});
+
+test("(c2) after the app reloads, the workspace reopened in full screen comes back as it was @p0", async ({
+  page,
+}) => {
+  const { ws, shape } = await build(page);
+  await page.evaluate(() => window.__stores!.useViewerStore.getState().flushPersist());
+  await page.reload();
+  await expect.poll(() => loaded(page), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => drawn(page), { timeout: 30_000 }).toContain(NOTES);
+  await expect(frameOf(page, ws)).toHaveCount(0);
+  // Reopened in full screen, its tile mounting with its tabs put back after the request.
+  await openWorkspace(page, ws);
+  await expect(frameOf(page, ws)).toHaveCount(1);
+  await expect(barOf(page, ws).getByRole("tab")).toHaveCount(2);
+  // Keyboard focus is in the shown terminal, the first tab's, ready to type.
+  const typing = page.locator(`[data-tile-body="${ws}"] [data-pane-active] .xterm textarea`);
+  await expect(typing).toBeFocused();
   await expect(frameOf(page, ws)).toHaveAttribute("data-tile-focused");
   await flush(page);
   await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
