@@ -160,6 +160,7 @@ const GAP_PX = 24;
 export const KIND_ICONS: Record<TileKind, typeof FileText> = {
   dashboard: LayoutDashboard,
   file: FileText,
+  path: FileText,
   story: BookOpen,
   diff: GitCompare,
   notes: StickyNote,

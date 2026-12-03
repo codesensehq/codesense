@@ -15,6 +15,7 @@
  * Pure and kind-agnostic about bodies: a key names a tile, and the window decides what renders it.
  */
 import {
+  isAbsoluteFilePath,
   isDocPath,
   isLocalId,
   isPaneId,
@@ -26,6 +27,7 @@ import {
 export type TileKind =
   | "dashboard"
   | "file"
+  | "path"
   | "story"
   | "diff"
   | "notes"
@@ -45,6 +47,9 @@ interface DashboardTileRef {
 export type TileRef =
   | { kind: "dashboard"; ref: DashboardTileRef }
   | { kind: "file"; org: string; team: string; path: string }
+  /** A file outside its team's content (a source repo's or a worktree's), by its absolute path,
+   *  opened from `team`: machine-local, so it stays in the private layer. */
+  | { kind: "path"; org: string; team: string; path: string }
   | { kind: "story"; storyId: string }
   | { kind: "diff"; worktree: { kind: "context" | "source"; id: string } }
   | { kind: "notes"; id?: string }
@@ -57,6 +62,7 @@ export type TileRef =
 export const TILE_KINDS: readonly TileKind[] = [
   "dashboard",
   "file",
+  "path",
   "story",
   "diff",
   "notes",
@@ -84,6 +90,8 @@ export function tileKeyOf(ref: TileRef): string {
     }
     case "file":
       return `doc:${ref.org}:${ref.team}/${ref.path}`;
+    case "path":
+      return `docpath:${ref.org}:${ref.team}/${ref.path}`;
     case "story":
       return `story-page:${ref.storyId}`;
     case "diff":
@@ -131,6 +139,10 @@ function refOfKey(key: string): TileRef | null {
     case "doc:": {
       const [, org, team, path] = ORG_TEAM_REST.exec(rest) ?? [];
       return path === undefined ? null : { kind: "file", org, team, path };
+    }
+    case "docpath:": {
+      const [, org, team, path] = ORG_TEAM_REST.exec(rest) ?? [];
+      return path === undefined ? null : { kind: "path", org, team, path };
     }
     case "agent:": {
       const [, org, team, name] = ORG_TEAM_REST.exec(rest) ?? [];
@@ -212,6 +224,14 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isDocPath(v.path))
         return refused("A file ref's path is a normalized path in the team's content.");
       return { ok: true, ref: { kind: "file", org: v.org, team: v.team, path: v.path } };
+    case "path":
+      if (!isText(v.org) || !isText(v.team) || !isText(v.path))
+        return refused("A path ref needs an org, a team and a path.");
+      if (!isRepoSlug(v.org) || !isSegment(v.team))
+        return refused("A path ref's org or team is not valid.");
+      if (!isAbsoluteFilePath(v.path))
+        return refused("A path ref's path is an absolute, local path with no . or .. segment.");
+      return { ok: true, ref: { kind: "path", org: v.org, team: v.team, path: v.path } };
     case "story":
       if (!isText(v.storyId) || !isLocalId(v.storyId))
         return refused("A story ref needs a valid storyId.");

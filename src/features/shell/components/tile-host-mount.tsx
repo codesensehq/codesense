@@ -314,7 +314,9 @@ function ChangeDocBody({
   const file = useTileDocFile(tileKey);
   const org = tileRefOfKey(tileKey);
   const orgRoot = useOrgStore((s) =>
-    org?.kind === "file" ? (s.orgs.find((o) => o.slug === org.org)?.org_root ?? "") : "",
+    org?.kind === "file" || org?.kind === "path"
+      ? (s.orgs.find((o) => o.slug === org.org)?.org_root ?? "")
+      : "",
   );
   if (!file || !orgRoot) return null;
   return (
@@ -343,7 +345,9 @@ function changeAware(Body: BodyKind["Body"]): BodyKind["Body"] {
   };
 }
 
-/** Any other file in its team's content: only a changed file opens as one, in its viewer. */
+/** A file of a type with no tile body of its own, in its team's content, or any file outside it
+ *  (`docpath:`, a source repo's or a worktree's): in the viewer the main viewer's tab draws,
+ *  which reads it as that tab does. */
 function OtherDocBody({ tileKey }: { tileKey: string }) {
   const file = useTileDocFile(tileKey);
   if (!file) return null;
@@ -411,7 +415,7 @@ const KINDS: readonly BodyKind[] = [
     skeleton: docSkeleton,
   },
   {
-    matches: (key) => docRef(key) !== null,
+    matches: (key) => docRef(key) !== null || tileKindOf(key) === "path",
     Body: changeAware(OtherDocBody),
     skeleton: docSkeleton,
   },

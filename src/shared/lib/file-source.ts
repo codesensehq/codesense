@@ -19,7 +19,7 @@ function contextWorktreeOf(filePath: string) {
 /** An opened file keeps its source when the nav switches to another one. */
 export function resolveFileSource(
   filePath: string,
-  clone?: ContentSource,
+  clone?: Partial<ContentSource>,
   cloneRoot?: string | null,
 ): { source: NavSource; contentRoot: string; orgRoot: string | null } {
   const worktree = contextWorktreeOf(filePath);

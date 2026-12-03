@@ -21,6 +21,12 @@ const REFS: Record<string, TileRef> = {
   dashboard: { kind: "dashboard", ref: { scope: "team", org: "acme", team: "core", id: "board" } },
   "markdown file": { kind: "file", org: "acme", team: "core", path: "notes/plan.md" },
   "HTML file": { kind: "file", org: "acme", team: "core", path: "dashboards/status.html" },
+  "file outside content": {
+    kind: "path",
+    org: "acme",
+    team: "core",
+    path: "/home/me/code/app/src/main.ts",
+  },
   "story page": { kind: "story", storyId: "DEMO-63" },
   diff: { kind: "diff", worktree: { kind: "source", id: "wt-demo-63" } },
   notes: { kind: "notes" },
@@ -230,8 +236,8 @@ describe("tile keys and the leaf-id grammar", () => {
     },
   );
 
-  it("keeps a worktree's diff, a scratch note and a chat room out of a shared layer", () => {
-    for (const ref of [REFS.diff, REFS.notes, REFS.party])
+  it("keeps a worktree's diff, a scratch note, a chat room and an outside file out of a shared layer", () => {
+    for (const ref of [REFS.diff, REFS.notes, REFS.party, REFS["file outside content"]])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(false);
     for (const ref of [REFS["story page"], REFS.inbox, REFS.dashboard])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(true);
@@ -255,6 +261,24 @@ describe("tile keys and the leaf-id grammar", () => {
     "names no tab kind for $leaf",
     ({ leaf }) => {
       expect(tileRefOfKey(leaf)).toBeNull();
+    },
+  );
+});
+
+describe("a file outside its team's content", () => {
+  const ref = REFS["file outside content"];
+
+  it("is keyed by its absolute path and reads back as itself", () => {
+    const key = tileKeyOf(ref);
+    expect(key).toBe("docpath:acme:core//home/me/code/app/src/main.ts");
+    expect(tileRefOfKey(key)).toEqual(ref);
+    expect(tileKindOf(key)).toBe("path");
+  });
+
+  it.each(["code/app/main.ts", "/home/me/../secret.md", "/home/./me.md", ""])(
+    "refuses the path %j",
+    (path) => {
+      expect(parseTileRef({ ...ref, path }).ok).toBe(false);
     },
   );
 });

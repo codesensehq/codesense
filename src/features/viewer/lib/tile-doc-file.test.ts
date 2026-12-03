@@ -48,6 +48,16 @@ describe("a file tile's file", () => {
     expect(result.current?.private).toBe(false);
   });
 
+  it("is the absolute path of a file outside the team's content, its links from the content", () => {
+    const { result } = renderHook(() => useTileDocFile("docpath:acme:core//repos/app/src/main.ts"));
+    expect(result.current).toEqual({
+      filePath: "/repos/app/src/main.ts",
+      teamContentPath: "/orgs/acme/core/content",
+      teamKey: "acme:core",
+      private: false,
+    });
+  });
+
   it("is none for another kind of key", () => {
     expect(renderHook(() => useTileDocFile("term-1")).result.current).toBeNull();
   });
