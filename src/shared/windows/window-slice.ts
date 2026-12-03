@@ -33,11 +33,23 @@ export interface WindowSlice {
   shown?: boolean;
   /** The tiles whose bodies this window owns and another window claims (sorted). */
   claimed?: string[];
+  /** The window renders a workspace or group (set on a satellite's first Layout, kept). */
+  shell?: boolean;
+  /** The context repo (org slug) the window is on; `null` before one is known. */
+  repo?: string | null;
+  /** For this window's repo: each workspace or group id another window shows → its label. */
+  shownIn?: Record<string, string>;
 }
 
-/** `focused` names the window that already held the Layout and was focused instead. */
+/** Why `window_set_layout` changed nothing without naming a holder. */
+export type LayoutRefusal = "noRepo" | "moving" | "closing" | "frozen";
+
+/** `focused` names the window that already shows the Layout (focused unless the ask was
+ *  `auto`); `pending` a pending window that holds it; `refused` any other refusal. */
 export interface SetLayoutOutcome {
   focused: string | null;
+  pending?: string;
+  refused?: LayoutRefusal;
 }
 
 /** To a move's source: flush the item, let it go and ack (`src-tauri/src/windows/moves.rs`). */

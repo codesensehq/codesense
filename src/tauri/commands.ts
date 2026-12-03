@@ -11022,13 +11022,23 @@ export const windowReturnAll = () => invoke<ReturnedAll>("window_return_all");
 /** Clears the profile switch's freeze on window membership after a failed switch. Main-only. */
 export const windowUnfreezeMembership = () => invoke<void>("window_unfreeze_membership");
 
-/** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
- *  that already holds `layoutRef`. */
-export const windowSetLayout = (label: string, layoutRef: string | null) =>
+/** Sets `label`'s Layout (a window sets its own; `main` any), or names the window that
+ *  already shows `layoutRef`, focused unless `auto` (a show the app makes on its own). */
+export const windowSetLayout = (
+  label: string,
+  layoutRef: string | null,
+  opts: { auto?: boolean } = {},
+) =>
   invoke<import("@/shared/windows/window-slice").SetLayoutOutcome>("window_set_layout", {
     label,
     layoutRef,
+    auto: opts.auto ?? false,
   });
+
+/** Sets the context repo `label` is on. Main-only; refused `repoNotAttached` for a repo that
+ *  is not a registered attachment. */
+export const windowSetRepo = (label: string, repo: string) =>
+  invoke<"repoNotAttached" | null>("window_set_repo", { label, repo });
 
 /** Focuses the satellite that owns `key`; resolves to its label, or `null` when `main`
  *  owns it. */
