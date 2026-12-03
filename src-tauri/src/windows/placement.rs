@@ -1689,10 +1689,24 @@ mod live {
         read: Placement,
         now: Instant,
     ) -> Classified {
+        let maximized = read.maximized;
+        event_as(host, reg, kind, read, maximized, now)
+    }
+
+    /// [`event`] with the window's maximized state apart from `read`, as the hook has it:
+    /// `read` comes from `to_placement`, which never sets `maximized`.
+    fn event_as(
+        host: &FakeMonitorHost<'_>,
+        reg: &WindowRegistry,
+        kind: WindowEventKind,
+        read: Placement,
+        maximized: bool,
+        now: Instant,
+    ) -> Classified {
         let monitors = MonitorHost::monitors(host);
         let seen = persist::Seen {
             state: MonitorHost::window_state(host, "sat-1"),
-            maximized: read.maximized,
+            maximized,
             monitors: &monitors,
             read: Some(read),
         };
@@ -2030,27 +2044,32 @@ mod live {
         host.set_monitors(&[a()]);
         run_monitor_step(&host, &reg, t0);
         assert_eq!(rescued_on(&reg), on(&a()));
-        let mut zoomed = saved(&a(), 0.0, 25.0, 1440.0, 875.0, false);
-        zoomed.maximized = true;
-        let class = event(
+        let read = saved(&a(), 0.0, 25.0, 1440.0, 875.0, false);
+        let zoomed = Placement {
+            maximized: true,
+            ..Placement::clone(&read)
+        };
+        let class = event_as(
             &host,
             &reg,
             WindowEventKind::Resized,
-            Placement::clone(&zoomed),
+            Placement::clone(&read),
+            true,
             t0 + ms(2000),
         );
         assert_eq!(class, Classified::Person { maximized: true });
         assert_eq!(
             home(&reg),
             Some(Placement::clone(&zoomed)),
-            "its home is on the rescue monitor"
+            "its home is on the rescue monitor, maximized"
         );
         assert_eq!(rescued_on(&reg), None);
-        let class = event(
+        let class = event_as(
             &host,
             &reg,
             WindowEventKind::Resized,
-            Placement::clone(&zoomed),
+            read,
+            true,
             t0 + ms(2100),
         );
         assert_eq!(
@@ -2070,6 +2089,38 @@ mod live {
             .count();
         assert_eq!((applies, notices), (1, 1), "{effects:?}");
         assert_eq!(home(&reg), Some(zoomed));
+    }
+
+    #[test]
+    fn a_rescued_window_maximized_at_home_keeps_its_home_and_its_rescue() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a(), b()]);
+        reg.ready(&host, "sat-1").unwrap();
+        let maximized_home = Placement {
+            maximized: true,
+            ..on_b()
+        };
+        assert!(Locked::set_placement(
+            &mut reg.locked(),
+            "sat-1",
+            Placement::clone(&maximized_home)
+        ));
+        let t0 = Instant::now();
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(rescued_on(&reg), on(&a()));
+        let read = saved(&a(), 0.0, 25.0, 1440.0, 875.0, false);
+        let class = event_as(
+            &host,
+            &reg,
+            WindowEventKind::Resized,
+            read,
+            true,
+            t0 + ms(2000),
+        );
+        assert_eq!(class, Classified::Person { maximized: true });
+        assert_eq!(home(&reg), Some(maximized_home), "its home is untouched");
+        assert_eq!(rescued_on(&reg), on(&a()), "still rescued");
     }
 
     #[test]

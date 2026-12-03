@@ -1700,9 +1700,14 @@ pub fn window_moved(
     let Classified::Person { maximized } = class else {
         return (class, false);
     };
-    let arm = match (maximized && Option::is_some(&rescued_on), seen.read) {
+    let home_zoomed = home.as_ref().is_some_and(|h| h.maximized);
+    let arm = match (
+        maximized && Option::is_some(&rescued_on) && !home_zoomed,
+        seen.read,
+    ) {
         // A rescued window's saved normal bounds are on the monitor it left; its bounds on the
-        // rescue monitor are its home now, so the next event doesn't take it for the OS's.
+        // rescue monitor are its home now, so the next event doesn't take it for the OS's. A
+        // home already maximized keeps its bounds and stays rescued.
         (true, Some(mut read)) => {
             read.maximized = true;
             geometry_changed(locked, label, read)
