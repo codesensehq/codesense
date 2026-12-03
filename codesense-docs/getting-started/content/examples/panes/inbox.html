@@ -4527,7 +4527,7 @@
         // counts the picker's padding and gutter); it stays 8px inside the thread.
         function pickerColumns() {
           const width = $("log").getBoundingClientRect().width;
-          return cs.kit.chat.emojiColumns(width - 16, { max: 8 });
+          return cs.kit?.chat?.emojiColumns(width - 16, { max: 8 });
         }
         // A chip that arrives on a change pops in; a poll that redraws the same chips doesn't.
         const drawnChips = new Map();
@@ -6431,7 +6431,7 @@
           const composer = $("composer");
           const margin =
             parseFloat(getComputedStyle(composer).getPropertyValue("--cs-space-3")) || 12;
-          return cs.kit.chat.emojiColumns(composer.clientWidth - 2 * margin, { max: 8 });
+          return cs.kit?.chat?.emojiColumns(composer.clientWidth - 2 * margin, { max: 8 });
         }
         window.addEventListener("resize", () => draftEmoji?.setColumns(draftEmojiColumns()));
         $("emoji").onclick = () => {
