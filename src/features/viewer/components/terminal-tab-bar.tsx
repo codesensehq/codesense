@@ -779,7 +779,15 @@ function TabMailGlyph({ tab, id }: { tab: TerminalTab; id: string }) {
  * glyph — no text, so the pill keeps its width — and says in words, inside the
  * tab's name, how many and when the next is due.
  */
-function TabTimersGlyph({ tab, id, active }: { tab: TerminalTab; id: string; active: boolean }) {
+export function TabTimersGlyph({
+  tab,
+  id,
+  active,
+}: {
+  tab: TerminalTab;
+  id: string;
+  active: boolean;
+}) {
   const key = timerTargetKey({ sessionId: tab.sessionId, machineId: tab.origin?.machineId });
   const allRows = useSessionTimersStore((s) => (tab.exit ? undefined : s.bySession[key]?.rows));
   const cancelling = useSessionTimersStore((s) => s.cancelling[key]);

@@ -3,7 +3,8 @@
  * An agent tile's one activity row, above its chat's composer: the agent's mark and state in
  * words with its time in the state and what it is doing now, wrapping to two lines. Waiting on a
  * question it reads "Waiting for you · ‹question›"; an ask only its CLI can answer reads "Input
- * needed" with "Open its CLI", unless a permission card above the chat already shows the ask; a crash reads Crashed with Restart, and the composer gives way to
+ * needed" with "Open its CLI", and for a while after a timer wakes it "Woken by ‹name›" stands in for
+ * what it is doing, unless a permission card above the chat already shows the ask; a crash reads Crashed with Restart, and the composer gives way to
  * "‹agent› crashed: Restart to continue". Only the focused tile's row is a live region.
  *
  * Every read is this session's own, so another agent's change redraws nothing here.
@@ -14,10 +15,14 @@ import {
   useScopeMark,
   useSessionProgress,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import { useSessionTab } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { type NeedsYouItemKind, useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { StatusMark } from "@/shared/components/status-mark";
 
 import { activityLine } from "../lib/agent-list-search";
+import { timerTargetKey } from "../lib/session-timers";
+import { wakeName } from "../lib/wake-marker";
+import { useSessionTimersStore } from "../stores/session-timers-store";
 import { openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
 
 type RowState = "working" | "waiting" | "input-needed" | "crashed";
@@ -39,7 +44,11 @@ function useAgentActivity(sessionId: string, cardShown: boolean) {
   // Why it waits on the person, from the host's needs-you set every needs-you surface reads,
   // and from nothing else, so the row and the tab's underline always agree.
   const needs = useOpenItemOf(sessionId);
-  const now = activityLine(useSessionProgress(sessionId));
+  // A timer's wake reads in the progress slot, as the strip caption's does.
+  const machineId = useSessionTab(sessionId)?.origin?.machineId;
+  const woken = useSessionTimersStore((s) => s.woken[timerTargetKey({ sessionId, machineId })]);
+  const progress = useSessionProgress(sessionId);
+  const now = woken ? `Woken by ${wakeName(woken.marker)}` : activityLine(progress);
   const needsState = needs.kind === null ? "working" : ROW_STATE_OF[needs.kind];
   // A permission card stands in for "Input needed": the row does not ask a second time.
   const state: RowState =
