@@ -69,6 +69,11 @@ pub struct WindowEntry {
     kind: WindowKind,
     number: u32,
     layout_ref: Option<String>,
+    /// The window renders a workspace or group: set on a satellite's first non-null
+    /// `layout_ref`, never cleared.
+    shell: bool,
+    /// The context repo the window is on (the org store's slug); `None` before one is known.
+    repo: Option<String>,
     items: BTreeSet<ItemKey>,
     pending: bool,
     incoming: Option<Incoming>,
@@ -100,6 +105,8 @@ impl WindowEntry {
             kind,
             number,
             layout_ref: None,
+            shell: false,
+            repo: None,
             items: BTreeSet::new(),
             pending,
             incoming: None,
@@ -136,6 +143,13 @@ pub struct WindowSlice {
     pub number: u32,
     pub version: u64,
     pub layout_ref: Option<String>,
+    /// The window renders a workspace or group (the tile shell) rather than one item.
+    pub shell: bool,
+    /// The context repo the window is on.
+    pub repo: Option<String>,
+    /// For the window's own repo: each workspace or group id another window shows, with that
+    /// window's label. Derived from the registry, never persisted.
+    pub shown_in: BTreeMap<String, String>,
     pub items: Vec<ItemKey>,
     pub pending: bool,
     /// A pending move's target only: the item it is waiting for.
@@ -158,11 +172,52 @@ pub struct WindowRef {
     pub number: u32,
 }
 
-/// The result of `window_set_layout`: `focused` names the window that already held the
-/// Layout (and was focused instead); `None` means the Layout was set or already held.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The result of `window_set_layout`: `focused` names the window that already shows the
+/// Layout (focused unless the ask was `auto`), `pending` a pending window that holds it (never
+/// focused), `refused` why nothing was asked of the registry. All `None`: the Layout was set or
+/// already held.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SetLayoutOutcome {
     pub focused: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<LayoutRefusal>,
+}
+
+/// Why `window_set_layout` changed nothing without naming a holder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LayoutRefusal {
+    /// The window has no context repo yet.
+    NoRepo,
+    /// The window is a move's source or target.
+    Moving,
+    /// The window is in a close round.
+    Closing,
+    /// Membership is frozen for a profile switch or a quit.
+    Frozen,
+}
+
+/// How `window_set_layout` is asked: `auto` for a show the app makes on its own (a boot
+/// announce, a fallback to Home), which focuses nothing; `closing` when the target window is
+/// in a close round, which the lifecycle book knows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LayoutAsk {
+    pub auto: bool,
+    pub closing: bool,
+    /// Refuse `noRepo` for a window with no repo: `window_set_layout` asks it. The groups
+    /// store's show path names its repo in the Layout id, so it does not.
+    pub needs_repo: bool,
+}
+
+/// Why `window_set_repo` changed nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RepoRefusal {
+    /// The repo is not a registered context-repo attachment.
+    RepoNotAttached,
 }
 
 /// The result of `window_remap_item`, as `{status, ...}`.
@@ -267,6 +322,8 @@ pub enum Frozen {
 pub struct SatelliteRecord {
     pub label: String,
     pub layout_ref: Option<String>,
+    pub shell: bool,
+    pub repo: Option<String>,
     pub items: Vec<ItemKey>,
 }
 
@@ -275,6 +332,9 @@ pub struct SatelliteRecord {
 pub struct Seed {
     pub items: Vec<ItemKey>,
     pub layout_ref: Option<String>,
+    pub shell: bool,
+    /// The saved repo; `None` takes `main`'s.
+    pub repo: Option<String>,
     pub placement: Option<Placement>,
 }
 
@@ -312,6 +372,8 @@ struct State {
     restore: Restore,
     /// A window was added, removed or turned ready since every window was last told.
     list_stale: bool,
+    /// The repos whose windows' `shownIn` changed with a removal no slice has carried yet.
+    shown_stale: BTreeSet<Option<String>>,
     /// Fails the next `reassign_item`, for the move commit's restore row.
     #[cfg(test)]
     fail_next_reassign: bool,
@@ -369,6 +431,9 @@ impl State {
             number: e.number,
             version: e.version,
             layout_ref: e.layout_ref.clone(),
+            shell: e.shell,
+            repo: e.repo.clone(),
+            shown_in: self.shown_in(e),
             items: e.items.iter().cloned().collect(),
             pending: e.pending,
             incoming: e.incoming.clone(),
@@ -376,6 +441,37 @@ impl State {
             shown: e.shown,
             claimed: e.claimed.clone(),
         })
+    }
+
+    /// For `here`'s repo: each Layout id another window shows there, with that window's label.
+    /// A Layout id is `<repo>:<id>` (`groups::shown_in::layout_ref`), so the id is its rest.
+    fn shown_in(&self, here: &WindowEntry) -> BTreeMap<String, String> {
+        let Some(repo) = here.repo.as_deref() else {
+            return BTreeMap::new();
+        };
+        let prefix = format!("{repo}:");
+        self.entries
+            .values()
+            .filter(|e| e.label != here.label && e.repo.as_deref() == Some(repo))
+            .filter_map(|e| {
+                let id = e.layout_ref.as_deref()?.strip_prefix(&*prefix)?;
+                Some((id.to_owned(), e.label.clone()))
+            })
+            .collect()
+    }
+
+    /// Bumps the windows other than `label` whose `shownIn` reads `repos`: `label`'s Layout or
+    /// repo changed.
+    fn bump_shown_in(&mut self, host: &impl WindowHost, label: &str, repos: &[Option<String>]) {
+        let others: Vec<String> = Iterator::collect(
+            self.entries
+                .values()
+                .filter(|e| e.label != label && e.repo.is_some() && repos.contains(&e.repo))
+                .map(|e| e.label.clone()),
+        );
+        for other in others {
+            self.bump_slice(host, &other);
+        }
     }
 
     /// Bumps `label`'s version and sends it its new slice, while the lock is held so
@@ -433,6 +529,11 @@ impl State {
 
     /// Tells every window that the window list changed, if it did since they were last told.
     fn tell_list(&mut self, host: &impl WindowHost) {
+        // A removed window that showed a Layout: its repo's windows read a new `shownIn`.
+        let stale: Vec<Option<String>> = Iterator::collect(std::mem::take(&mut self.shown_stale).into_iter());
+        if !Vec::is_empty(&stale) {
+            self.bump_shown_in(host, "", &stale);
+        }
         if std::mem::take(&mut self.list_stale) {
             WindowHost::list_changed(host, self.entries.keys().cloned().collect());
         }
@@ -460,7 +561,13 @@ impl State {
         }
         let mut entry = WindowEntry::new(label, WindowKind::Satellite, self.free_number(), true);
         entry.incoming = incoming;
+        // A window opened with no repo of its own takes `main`'s.
+        entry.repo = self.entries.get(MAIN_LABEL).and_then(|m| m.repo.clone());
         if let Some(seed) = seed {
+            entry.shell = seed.shell;
+            if seed.repo.is_some() {
+                entry.repo = seed.repo;
+            }
             for key in seed.items {
                 if State::owner(self, &key) == MAIN_LABEL {
                     BTreeSet::insert(&mut entry.items, key);
@@ -470,8 +577,12 @@ impl State {
             entry.placement = seed.placement;
         }
         let holds = !BTreeSet::is_empty(&entry.items);
+        let shows = entry.layout_ref.as_ref().map(|_| entry.repo.clone());
         self.entries.insert(label.to_owned(), entry);
         self.list_stale = true;
+        if let (Some(repo), false) = (shows, holds) {
+            self.bump_shown_in(host, label, &[repo]);
+        }
         if holds {
             let others: Vec<String> = Iterator::collect(Iterator::cloned(Iterator::filter(
                 self.entries.keys(),
@@ -595,7 +706,11 @@ impl State {
         if entry.kind != WindowKind::Satellite || !BTreeSet::is_empty(&entry.items) {
             return Err(format!("window {label:?} is not an empty satellite"));
         }
-        self.entries.remove(label);
+        if let Some(e) = self.entries.remove(label) {
+            if e.layout_ref.is_some() && e.repo.is_some() {
+                BTreeSet::insert(&mut self.shown_stale, e.repo);
+            }
+        }
         self.list_stale = true;
         // A seeded satellite removed before it was built is not built, nor waited on.
         BTreeSet::remove(&mut self.restore.restoring, label);
@@ -1204,6 +1319,8 @@ impl Locked<'_> {
             .map(|e| SatelliteRecord {
                 label: e.label.clone(),
                 layout_ref: e.layout_ref.clone(),
+                shell: e.shell,
+                repo: e.repo.clone(),
                 items: Iterator::collect(e.items.iter().cloned()),
             })
             .collect()
@@ -1244,6 +1361,7 @@ impl WindowRegistry {
                 geometry: None,
                 restore: <Restore as Default>::default(),
                 list_stale: false,
+                shown_stale: BTreeSet::new(),
                 #[cfg(test)]
                 fail_next_reassign: false,
             }),
@@ -1293,9 +1411,7 @@ impl WindowRegistry {
         State::set_shown(&mut self.lock(), host, label, shown)
     }
 
-    /// Sets `label`'s Layout. A window sets only its own; `main` may set any. When
-    /// another window already holds the non-null `layout_ref`, nothing changes: that
-    /// window is focused and named in the outcome.
+    /// [`Self::set_layout_with`] asked by a person: a holder is focused.
     pub fn set_layout(
         &self,
         host: &impl WindowHost,
@@ -1303,30 +1419,147 @@ impl WindowRegistry {
         label: &str,
         layout_ref: Option<String>,
     ) -> Result<SetLayoutOutcome, String> {
+        self.set_layout_with(host, caller, label, layout_ref, LayoutAsk::default())
+    }
+
+    /// Sets `label`'s Layout. A window sets only its own; `main` may set any. A Layout id is
+    /// `<repo>:<id>`, so comparing ids compares (repo, id) pairs. Refused, changing nothing,
+    /// when the window has no repo (`noRepo`), is in a move (`moving`) or a close round
+    /// (`closing`), or membership is frozen (`frozen`); when a pending window holds the Layout
+    /// (`pending`, nothing focused); and when another window shows it (`focused`: that window
+    /// is focused unless the ask is `auto`). A satellite's first non-null Layout makes it a
+    /// shell window for good. A satellite's change is written to `windows.json` at once; a
+    /// failed write keeps the change in memory for the next writer.
+    pub fn set_layout_with(
+        &self,
+        host: &impl WindowHost,
+        caller: &str,
+        label: &str,
+        layout_ref: Option<String>,
+        ask: LayoutAsk,
+    ) -> Result<SetLayoutOutcome, String> {
         if caller != label && caller != MAIN_LABEL {
             return Err(format!("{caller} cannot set the Layout of {label}"));
         }
-        let mut state = self.lock();
-        state.entry(label)?;
+        let mut locked = self.locked();
+        let state = &mut locked.state;
+        let entry = state.entry(label)?;
+        let refused = |reason| {
+            Ok(SetLayoutOutcome {
+                refused: Some(reason),
+                ..SetLayoutOutcome::default()
+            })
+        };
+        if ask.needs_repo && entry.repo.is_none() && layout_ref.is_some() {
+            return refused(LayoutRefusal::NoRepo);
+        }
+        if state.frozen.is_some() {
+            return refused(LayoutRefusal::Frozen);
+        }
+        if ask.closing {
+            return refused(LayoutRefusal::Closing);
+        }
+        if MoveBook::involves(&state.moves, label) {
+            return refused(LayoutRefusal::Moving);
+        }
         if let Some(wanted) = layout_ref.as_deref() {
             let holder = Iterator::find(&mut state.entries.values(), |e| {
                 e.label != label && e.layout_ref.as_deref() == Some(wanted)
             })
-            .map(|e| e.label.clone());
-            if let Some(holder) = holder {
-                drop(state);
-                host.focus(&holder);
-                return Ok(SetLayoutOutcome {
-                    focused: Some(holder),
-                });
+            .map(|e| (e.label.clone(), e.pending));
+            match holder {
+                Some((holder, true)) => {
+                    return Ok(SetLayoutOutcome {
+                        pending: Some(holder),
+                        ..SetLayoutOutcome::default()
+                    });
+                }
+                Some((holder, false)) => {
+                    drop(locked);
+                    if !ask.auto {
+                        host.focus(&holder);
+                    }
+                    return Ok(SetLayoutOutcome {
+                        focused: Some(holder),
+                        ..SetLayoutOutcome::default()
+                    });
+                }
+                None => {}
             }
         }
         let entry = state.entries.get_mut(label).expect("checked above");
-        if entry.layout_ref != layout_ref {
-            entry.layout_ref = layout_ref;
-            state.bump_slice(host, label);
+        if entry.layout_ref == layout_ref {
+            return Ok(SetLayoutOutcome::default());
         }
-        Ok(SetLayoutOutcome { focused: None })
+        entry.layout_ref = layout_ref;
+        if entry.kind == WindowKind::Satellite && entry.layout_ref.is_some() {
+            entry.shell = true;
+        }
+        let repo = entry.repo.clone();
+        let satellite = entry.kind == WindowKind::Satellite;
+        state.bump_slice(host, label);
+        state.bump_shown_in(host, label, &[repo]);
+        if satellite {
+            if let Err(e) = super::persist::layout_write(&mut locked, label) {
+                log::warn!(target: "windows", "{label}'s Layout not saved: {e}");
+            }
+        }
+        Ok(SetLayoutOutcome::default())
+    }
+
+    /// The window that shows `repo`'s workspace or group `id`, if one does: the groups store's
+    /// show path reads it.
+    pub fn showing(&self, repo: &str, id: &str) -> Option<String> {
+        let wanted = format!("{repo}:{id}");
+        Iterator::find(&mut self.lock().entries.values(), |e| {
+            e.layout_ref.as_deref() == Some(&*wanted)
+        })
+        .map(|e| e.label.clone())
+    }
+
+    /// Sets the context repo `label` is on. `main`'s follows its org store
+    /// (`useMainRepoSync`); a satellite's is chosen when it opens. `attached` is the registered
+    /// context-repo attachments: a repo outside them is refused. A change bumps the window and
+    /// the windows whose `shownIn` reads either repo.
+    pub fn set_repo(
+        &self,
+        host: &impl WindowHost,
+        label: &str,
+        repo: String,
+        attached: &BTreeSet<String>,
+    ) -> Result<Option<RepoRefusal>, String> {
+        if !attached.contains(&repo) {
+            return Ok(Some(RepoRefusal::RepoNotAttached));
+        }
+        let mut state = self.lock();
+        let entry = state
+            .entries
+            .get_mut(label)
+            .ok_or_else(|| format!("no window {label:?}"))?;
+        if entry.repo.as_deref() == Some(&*repo) {
+            return Ok(None);
+        }
+        let old = std::mem::replace(&mut entry.repo, Some(repo.clone()));
+        state.bump_slice(host, label);
+        state.bump_shown_in(host, label, &[old, Some(repo.clone())]);
+        // A satellite with no repo yet (restored from a file that predates it, or opened before
+        // `main` knew its own) takes `main`'s first one.
+        if label == MAIN_LABEL {
+            let unset: Vec<String> = Iterator::collect(
+                state
+                    .entries
+                    .values()
+                    .filter(|e| e.kind == WindowKind::Satellite && e.repo.is_none())
+                    .map(|e| e.label.clone()),
+            );
+            for each in unset {
+                if let Some(e) = state.entries.get_mut(&each) {
+                    e.repo = Some(repo.clone());
+                }
+                state.bump_slice(host, &each);
+            }
+        }
+        Ok(None)
     }
 
     /// Creates a satellite entry with no items, no Layout and `pending` set, and sends it
@@ -3092,3 +3325,15 @@ mod team_removed {
         assert!(mcp.contains("commands::context_attachments::detach_context_repository("));
     }
 }
+
+#[cfg(test)]
+#[path = "registry_shell_tests.rs"]
+mod shell;
+
+#[cfg(test)]
+#[path = "registry_window_state_tests.rs"]
+mod window_state;
+
+#[cfg(test)]
+#[path = "registry_repo_tests.rs"]
+mod repo;

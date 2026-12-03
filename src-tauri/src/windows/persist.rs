@@ -93,6 +93,11 @@ pub trait PersistSink: Send + Sync {
     fn known_principals(&self) -> Option<Vec<Principal>> {
         None
     }
+    /// The org slugs of the active profile's registered context repos (any availability), or
+    /// `None` when they could not be read: boot then drops no entry for its repo.
+    fn attached_repos(&self) -> Option<BTreeSet<String>> {
+        None
+    }
 }
 
 /// A sink with no data dir: nothing is read or written.
@@ -155,6 +160,93 @@ impl PersistSink for AppSink {
         let state = app.try_state::<crate::commands::local_profile::LocalProfileState>()?;
         crate::commands::local_profile::LocalProfileState::known_principals(&state)
     }
+
+    fn attached_repos(&self) -> Option<BTreeSet<String>> {
+        let home = crate::commands::paths::codesense_home_dir()?;
+        let principal = PersistSink::principal(self)?;
+        let summaries = crate::commands::org::discover_local_orgs_impl(&home, &principal);
+        Result::ok(summaries).map(|rows| Iterator::collect(rows.into_iter().map(|r| r.slug)))
+    }
+}
+
+// ── Shell windows ────────────────────────────────────────────────────────────────────────
+
+/// The `extras` key of a window that renders a workspace or group, and of its context repo.
+/// They ride in `extras` so an older build keeps them as written.
+const SHELL_KEY: &str = "shell";
+const REPO_KEY: &str = "repo";
+
+/// Whether a saved window renders a workspace or group: `false` when the file predates it.
+pub fn saved_shell(window: &PersistedWindow) -> bool {
+    Option::and_then(window.extras.get(SHELL_KEY), Value::as_bool).unwrap_or(false)
+}
+
+/// A saved window's context repo: `None` when the file predates it.
+pub fn saved_repo(window: &PersistedWindow) -> Option<String> {
+    Option::and_then(window.extras.get(REPO_KEY), Value::as_str).map(str::to_owned)
+}
+
+/// Merges `shell` and `repo` into `extras`, every other key kept. A one-item window writes
+/// neither, as before this build.
+fn stamp_shell(extras: &mut Map<String, Value>, shell: bool, repo: Option<&str>) {
+    if shell {
+        Map::insert(extras, SHELL_KEY.to_owned(), Value::Bool(true));
+    } else {
+        Map::remove(extras, SHELL_KEY);
+    }
+    match repo {
+        Some(repo) => {
+            Map::insert(extras, REPO_KEY.to_owned(), Value::String(repo.to_owned()));
+        }
+        None => {
+            Map::remove(extras, REPO_KEY);
+        }
+    }
+}
+
+/// `set_layout`'s write, at once, under the held lock: `label`'s entry takes its Layout,
+/// `shell` and `repo` (made, with no items, when there is none). With no active profile nothing
+/// is written. A failed write leaves the registry as it is; the next writer saves it.
+pub fn layout_write(locked: &mut Locked<'_>, label: &str) -> io::Result<bool> {
+    let Some(principal) = active_principal(locked) else {
+        return Ok(false);
+    };
+    let Some(record) =
+        Iterator::find(&mut Locked::satellite_records(locked).into_iter(), |s| s.label == label)
+    else {
+        return Ok(false);
+    };
+    write_section(locked, &principal, |section| {
+        let at = section.windows.iter_mut().find_map(|w| match w {
+            Slot::Read(w) if w.label == label => Some(w),
+            _ => None,
+        });
+        let window = match at {
+            Some(window) => window,
+            None => {
+                Vec::push(
+                    &mut section.windows,
+                    Slot::Read(PersistedWindow {
+                        label: label.to_owned(),
+                        kind: SATELLITE_KIND.to_owned(),
+                        layout_ref: None,
+                        items: Vec::new(),
+                        bounds: Value::Null,
+                        placement: None,
+                        extras: Map::new(),
+                    }),
+                );
+                let Some(Slot::Read(window)) = section.windows.last_mut() else {
+                    return false;
+                };
+                window
+            }
+        };
+        let before = window.clone();
+        window.layout_ref = record.layout_ref.clone();
+        stamp_shell(&mut window.extras, record.shell, record.repo.as_deref());
+        *window != before
+    })
 }
 
 // ── The file ─────────────────────────────────────────────────────────────────────────────
@@ -460,7 +552,7 @@ fn dedupe_layout_refs(section: &mut ProfileSection) {
     let mut seen = BTreeSet::new();
     for window in order {
         if let Some(layout) = &window.layout_ref {
-            if !BTreeSet::insert(&mut seen, layout.clone()) {
+            if !BTreeSet::insert(&mut seen, (saved_repo(window), layout.clone())) {
                 log::warn!(target: "windows", "{} shares a Layout; cleared", window.label);
                 window.layout_ref = None;
             }
@@ -1159,6 +1251,15 @@ fn seed_section(
 ) -> (Vec<String>, bool) {
     let mut seeded = Vec::new();
     let mut seeded_at = <BTreeSet<usize> as Default>::default();
+    // An entry on a repo that is no longer attached: its items return and it goes. A list that
+    // could not be read drops nothing.
+    let attached = PersistSink::attached_repos(&*Locked::sink(locked));
+    let unattached = |w: &PersistedWindow| {
+        Option::is_some_and(saved_repo(w), |repo| {
+            Option::is_some_and(attached.as_ref(), |a| !BTreeSet::contains(a, &repo))
+        })
+    };
+    let mut dropped_at = <BTreeSet<usize> as Default>::default();
     for (index, window) in Iterator::enumerate(<[_]>::iter(&section.windows)) {
         let Slot::Read(window) = window else {
             continue;
@@ -1166,12 +1267,19 @@ fn seed_section(
         if window_kind(window) != PersistedKind::Satellite {
             continue;
         }
+        if unattached(window) {
+            log::warn!(target: "windows", "a saved window's repo is no longer attached: its items return to main");
+            BTreeSet::insert(&mut dropped_at, index);
+            continue;
+        }
         let items: Vec<ItemKey> =
             Iterator::collect(<[_]>::iter(&window.items).filter_map(|k| match k {
                 Slot::Read(k) => Some(k.clone()),
                 Slot::Raw(_) => None,
             }));
-        if Vec::is_empty(&items) {
+        // A shell window comes back with no items: it shows its Layout.
+        let shell = saved_shell(window);
+        if Vec::is_empty(&items) && !shell {
             continue;
         }
         let label = &window.label;
@@ -1182,6 +1290,8 @@ fn seed_section(
         let seed = Seed {
             items,
             layout_ref: Option::clone(&window.layout_ref),
+            shell,
+            repo: saved_repo(window),
             placement: placement_of(&window.placement),
         };
         match Locked::add_seeded_satellite(locked, host, label, seed) {
@@ -1200,7 +1310,8 @@ fn seed_section(
             Slot::Read(w) => {
                 BTreeSet::contains(&seeded_at, &index)
                     || window_kind(w) == PersistedKind::Unknown
-                    || !Vec::is_empty(&w.items)
+                    || (!BTreeSet::contains(&dropped_at, &index)
+                        && (!Vec::is_empty(&w.items) || saved_shell(w)))
             }
             Slot::Raw(_) => true,
         };
@@ -1444,7 +1555,10 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
                 let live = Iterator::any(&mut satellites.iter(), |s| s.label == w.label);
                 if live {
                     BTreeMap::insert(&mut old, w.label.clone(), w);
-                } else if window_kind(&w) == PersistedKind::Unknown || !Vec::is_empty(&w.items) {
+                } else if window_kind(&w) == PersistedKind::Unknown
+                    || !Vec::is_empty(&w.items)
+                    || saved_shell(&w)
+                {
                     Vec::push(&mut kept, Slot::Read(w));
                 }
             }
@@ -1467,6 +1581,8 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
         let mut items: Vec<Slot<ItemKey>> =
             Iterator::collect(s.items.iter().cloned().map(Slot::Read));
         Vec::extend(&mut items, raw_items);
+        let mut extras = extras;
+        stamp_shell(&mut extras, s.shell, s.repo.as_deref());
         Vec::push(
             &mut section.windows,
             Slot::Read(PersistedWindow {
@@ -1706,6 +1822,8 @@ pub(crate) mod bench {
         pub writes: Mutex<Vec<PathBuf>>,
         /// Each `windows.json` written, parsed, in write order.
         pub written: Mutex<Vec<Value>>,
+        /// The attached repos `attached_repos` reads; `None` reads as a failed read.
+        pub attached: Mutex<Option<BTreeSet<String>>>,
     }
 
     impl Fake {
@@ -1726,6 +1844,7 @@ pub(crate) mod bench {
                 dead: Mutex::new(false),
                 writes: Mutex::new(Vec::new()),
                 written: Mutex::new(Vec::new()),
+                attached: Mutex::new(None),
             })
         }
 
@@ -1813,6 +1932,10 @@ pub(crate) mod bench {
             if *self.kill_at.lock().unwrap() == Some(point) {
                 *self.dead.lock().unwrap() = true;
             }
+        }
+
+        fn attached_repos(&self) -> Option<BTreeSet<String>> {
+            self.attached.lock().unwrap().clone()
         }
 
         fn known_principals(&self) -> Option<Vec<Principal>> {
@@ -5586,3 +5709,7 @@ mod restore {
         assert!(file.get("mainPlacement").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "persist_window_state_tests.rs"]
+mod window_state;

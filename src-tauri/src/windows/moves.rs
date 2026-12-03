@@ -244,6 +244,11 @@ impl MoveBook {
         self.moves.values().any(|m| m.target == label)
     }
 
+    /// Whether `label` is the source or the target of a move in flight.
+    pub(super) fn involves(&self, label: &str) -> bool {
+        self.moves.values().any(|m| m.target == label || m.source == label)
+    }
+
     pub(super) fn find_key(&self, key: &ItemKey) -> Option<&Move> {
         Iterator::find(&mut self.moves.values(), |m| m.key == *key)
     }
