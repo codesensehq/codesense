@@ -20,7 +20,7 @@ import { resolveNamedWorkspaceRequest } from "@/tauri/commands";
 import { NAMED_WORKSPACE_REQUEST_EVENT, type NamedWorkspaceRequestPayload } from "@/tauri/events";
 
 /** A store row as the MCP tools see it: the creator flattened to the session that made it. */
-export type NamedWorkspaceWireRow = NamedWorkspaceRow & { createdBySession?: string };
+type NamedWorkspaceWireRow = NamedWorkspaceRow & { createdBySession?: string };
 
 function toWire(row: NamedWorkspaceRow): NamedWorkspaceWireRow {
   return typeof row.createdBy === "string"
@@ -79,7 +79,15 @@ export async function handleNamedWorkspaceRequest(
         ...(handle ? { handle } : {}),
         launchedHere: true,
       };
-      setNamedWorkspaceAgents(row.id, [...row.agents, agent]);
+      // The tab may already be recorded from the workspace's running tabs: it gains the
+      // launch's names in place.
+      const known = sessionId ? row.agents.findIndex((a) => a.sessionId === sessionId) : -1;
+      setNamedWorkspaceAgents(
+        row.id,
+        known < 0
+          ? [...row.agents, agent]
+          : row.agents.map((a, i) => (i === known ? { ...a, ...agent } : a)),
+      );
       return { id: row.id, agents: rowOf(row.id).agents.length };
     }
     case "save": {

@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Lock,
   PenTool,
+  Users,
 } from "lucide-react";
 
 import {
@@ -27,6 +28,7 @@ import type { DocBadge, DocBadgeSeverity } from "@/features/dashboard/components
 import { dashboardRefOfKey } from "@/features/dashboard/lib/dashboard-ref";
 import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
 import { worktreeActions } from "@/features/git-sync/lib/use-story-worktrees";
+import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
 import { StageRail } from "@/shared/components/stage-rail";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
@@ -111,6 +113,35 @@ export function diffTabFace({ key, row }: { key: string; row?: DiffWorktreeRow }
   };
 }
 
+/** A workspace's Party room: the users glyph in the room's violet, and the person's unread count
+ *  in the room, which every surface showing the room shares. */
+function partyTabFace({ key, room }: { key: string; room: string }): TileTab {
+  return {
+    key,
+    kind: "party",
+    name: "Party",
+    fullName: "Party chat",
+    icon: <Users size={12} aria-hidden style={{ color: "var(--theme-chat-party-bg)" }} />,
+    badge: <PartyUnreadBadge room={room} />,
+  };
+}
+
+function PartyUnreadBadge({ room }: { room: string }) {
+  const unread = useRoomUnreadForYou(room);
+  if (unread <= 0) return null;
+  return (
+    <span
+      data-tile-tab-badge=""
+      data-party-unread=""
+      aria-label={`${unread} unread`}
+      className="rounded px-1 text-[0.65rem] font-semibold tabular-nums"
+      style={{ background: "var(--theme-chat-party-bg)", color: "var(--theme-chat-party-fg)" }}
+    >
+      {unread > 99 ? "99+" : unread}
+    </span>
+  );
+}
+
 /** A tab's face from its key, for a tab whose data the window has not read: with the team on
  *  screen, an HTML file from another team shows that team's chip, and with its frame's badge,
  *  its unread count. */
@@ -165,6 +196,8 @@ export function tabFaceOfKey(
     }
     case "shell":
       return { key, kind, name: key };
+    case "party":
+      return partyTabFace({ key, room: key.slice("party:".length) });
   }
 }
 

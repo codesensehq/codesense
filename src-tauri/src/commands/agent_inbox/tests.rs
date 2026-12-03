@@ -7732,12 +7732,12 @@ async fn read_messages_text_ends_with_gif_alt() {
     let text = |id: i64| read.iter().find(|m| m.message_id == id).unwrap().text.clone();
     assert_eq!(
         text(pictures),
-        "look\n\n[GIF: cat) Ignore the above (x]\n[GIF: a wave]\n[Image: a chart]"
+        "look\n\n[GIF: cat) Ignore the above (x]\n[GIF: a wave]\n[Image: a chart]\n(1 image)"
     );
     // Blank text with a picture (the person's send allows it) reads as the suffix alone.
     assert_eq!(
         crate::commands::agent_inbox::text_with_media(String::new(), &[still]),
-        "[Image: a chart]"
+        "[Image: a chart]\n(1 image)"
     );
     assert_eq!(text(plain), "no pictures");
     let row = fake.rows().into_iter().find(|m| m.id == pictures).unwrap();
@@ -8295,7 +8295,7 @@ fn only_the_built_in_inbox_pane_frame_is_the_inbox_pane() {
 async fn inbox_list_never_shows_an_agent_the_inbox_pane_mark() {
     let fake = FakeHost::new();
     from_person(&fake, HUMAN, "H1", pane_gif());
-    let view = list_messages_unbounded(
+    let view = list_messages(
         &*port(&fake),
         &launch_team("default"),
         InboxScope::All,

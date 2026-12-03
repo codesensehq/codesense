@@ -278,22 +278,41 @@ pub async fn emit_system_message(
 /// recover, for each refusal of their media; the engine's text otherwise. `with_media`
 /// is whether the send carried media.
 pub(crate) fn human_send_error(refusal: &SendRefusal, with_media: bool) -> String {
+    human_send_error_for(refusal, with_media.then_some(SentMedia::Gif))
+}
+
+/// [`human_send_error`], worded for what the send carried.
+pub(crate) fn human_send_error_for(refusal: &SendRefusal, media: Option<SentMedia>) -> String {
+    let noun = match media {
+        Some(SentMedia::Image) => "image",
+        _ => "GIF",
+    };
     match refusal {
         SendRefusal::Media(MediaRefusal::NoAlt) => {
-            "Add a description for the GIF, then send again.".into()
+            format!("Add a description for the {noun}, then send again.")
         }
         SendRefusal::Media(MediaRefusal::NoTeam) => {
-            "This chat has no team, so it can't send a GIF. Send text instead.".into()
+            format!("This chat has no team, so it can't send a {noun}. Send text instead.")
+        }
+        SendRefusal::Media(MediaRefusal::Invalid(_)) if media == Some(SentMedia::Image) => {
+            "This image can't be sent. Add it again, or send text.".into()
         }
         SendRefusal::Media(MediaRefusal::Invalid(_)) => {
             "This GIF can't be sent. Pick another one, or send text.".into()
         }
-        SendRefusal::Store(ChatStoreError::LineTooLong) if with_media => {
-            "This message is too long to send with a GIF. Shorten it and send again.".into()
+        SendRefusal::Store(ChatStoreError::LineTooLong) if media.is_some() => {
+            format!("This message is too long to send with a {noun}. Shorten it and send again.")
         }
         SendRefusal::Store(e) => e.to_string(),
         SendRefusal::Join(e) => format!("join: {e}"),
     }
+}
+
+/// What a person's send carries besides text, for its refusal's wording.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SentMedia {
+    Gif,
+    Image,
 }
 
 /// Human compose, from the app window's chat (Tauri IPC is main-window only). `media`
@@ -312,9 +331,10 @@ pub async fn workspace_chat_send(
     media: Option<MediaInput>,
     team: Option<InboxTeam>,
     client_id: Option<String>,
+    image_token: Option<String>,
 ) -> Result<ChatSendResult, String> {
     let trimmed: &str = text.trim();
-    if trimmed == "" && media.is_none() {
+    if trimmed == "" && media.is_none() && image_token.is_none() {
         return Err(ChatStoreError::EmptyText.to_string());
     }
     if is_archived(&app, &workspace_id) {
@@ -325,7 +345,20 @@ pub async fn workspace_chat_send(
         return Err("workspace chat engine not installed".to_string());
     }
     let from_name = resolve_human_from(&app).await;
-    let with_media = media.is_some();
+    let sent = match (&media, &image_token) {
+        (_, Some(_)) => Some(SentMedia::Image),
+        (Some(_), None) => Some(SentMedia::Gif),
+        (None, None) => None,
+    };
+    let with_media = sent.is_some();
+    // Resolved once, here: a refused send after this needs the image added again.
+    let local_image = match &image_token {
+        Some(token) => Some(
+            app.state::<crate::media::ingest::IngestTokens>()
+                .take(token, std::time::Instant::now())?,
+        ),
+        None => None,
+    };
     let sender = ChatSender::Human {
         team: team.filter(|_| with_media).map(Into::into),
     };
@@ -340,6 +373,7 @@ pub async fn workspace_chat_send(
         on_click,
         primary_file,
         media,
+        local_image,
     };
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
     // First-use: `Chat started.` is message id=1, written only once the send is checked.
@@ -349,13 +383,74 @@ pub async fn workspace_chat_send(
     };
     let msg = super::send::send(&host, &store, sender, post, started, fanout)
         .await
-        .map_err(|e| human_send_error(&e, with_media))?;
+        .map_err(|e| human_send_error_for(&e, sent))?;
     Ok(ChatSendResult {
         message_id: msg.message_id,
         created_at_ms: msg.created_at_ms,
         head_id: msg.message_id,
         client_id: msg.client_id,
     })
+}
+
+/// The chat composer stages the image the OS dropped at `path` on the main window: the
+/// host reads it only when that window's drag-drop delivered it in the last minute,
+/// keeps it in the media cache and returns a single-use token for the send.
+#[tauri::command]
+pub async fn workspace_chat_ingest_drop(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<crate::media::ingest::IngestedImage, String> {
+    let label = main_label(&window)?;
+    crate::commands::await_blocking("media.ingest_drop", move || {
+        let media = crate::media::app_state(&app).ok_or("media unavailable")?;
+        crate::media::ingest::ingest_drop(
+            &media,
+            &app.state::<crate::media::ingest::DropRegistry>(),
+            &app.state::<crate::media::ingest::IngestTokens>(),
+            &label,
+            std::path::Path::new(&path),
+            std::time::Instant::now(),
+        )
+    })
+    .await
+}
+
+/// The chat composer stages a pasted image, its bytes the raw IPC body, as
+/// [`workspace_chat_ingest_drop`] does a dropped one.
+#[tauri::command]
+pub async fn workspace_chat_ingest_paste(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    request: tauri::ipc::Request<'_>,
+) -> Result<crate::media::ingest::IngestedImage, String> {
+    main_label(&window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the image bytes".into());
+    };
+    if bytes.len() > crate::media::MAX_BYTES {
+        return Err("That image is over 8 MB.".into());
+    }
+    let bytes = bytes.clone();
+    crate::commands::await_blocking("media.ingest_paste", move || {
+        let media = crate::media::app_state(&app).ok_or("media unavailable")?;
+        crate::media::ingest::ingest_paste(
+            &media,
+            &app.state::<crate::media::ingest::IngestTokens>(),
+            bytes,
+            std::time::Instant::now(),
+        )
+    })
+    .await
+}
+
+/// `window`'s label, refused unless it is the main window.
+fn main_label(window: &tauri::WebviewWindow) -> Result<String, String> {
+    let label = window.label();
+    if !crate::windows::is_main(label) {
+        return Err("images can be added only in the main window".into());
+    }
+    Ok(label.to_string())
 }
 
 /// Load the image of message `message_id` in `workspace`'s chat, held for a tap or

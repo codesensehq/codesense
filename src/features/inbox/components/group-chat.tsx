@@ -78,6 +78,10 @@ export function roomsForSessions(rows: readonly SessionListRow[]): GroupRoom[] {
   return [...rooms.values()].sort((a, b) => a.workspaceId.localeCompare(b.workspaceId));
 }
 
+/** "Scout, Quill and you". */
+const andList = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
 export function useRoomLabel(workspaceId: string) {
   const workspaces = useViewerStore((s) => s.workspaces);
   return useMemo(() => {
@@ -192,6 +196,7 @@ export function GroupChatPane({
   threadHidden = false,
   team,
   gifAdapter,
+  party = false,
 }: {
   room: GroupRoom;
   onBack?: () => void;
@@ -206,6 +211,9 @@ export function GroupChatPane({
   /** Something else takes the room's place (a pin opened on a short pane): its head and log
    *  are hidden, still mounted, and its composer stays. */
   threadHidden?: boolean;
+  /** The room as its own Party tab: named for the workspace, its members listed, posts go to
+   *  everyone. */
+  party?: boolean;
 }) {
   const label = useRoomLabel(room.workspaceId);
   const chat = useWorkspaceChat(room.workspaceId);
@@ -265,17 +273,18 @@ export function GroupChatPane({
     }
   }, [draftMedia, gifTeam, setDraftMedia]);
   const allSessions = useInboxSessions();
-  const agents =
-    allSessions?.filter((s) => s.chatWorkspaceId === room.workspaceId && s.state !== "exited")
-      .length ?? room.sessions.length;
+  const members = allSessions
+    ?.filter((s) => s.chatWorkspaceId === room.workspaceId && s.state !== "exited")
+    .map((s) => s.displayName || s.handle);
+  const agents = members?.length ?? room.sessions.length;
   const actions = useWorkspaceChatActions(
     room.workspaceId,
     label.name,
     view.fallbackTeam ? buildTeamKey(view.fallbackTeam.org, view.fallbackTeam.team) : "",
     chat,
   );
-  const sendDraft = async (text: string, media?: HumanMedia) => {
-    if (!media) {
+  const sendDraft = async (text: string, media?: HumanMedia, imageToken?: string) => {
+    if (!media && !imageToken) {
       // Text shows in the log at once, pending, and goes behind the box, so the next message
       // can be written while this one lands. A failure stays on its row with its text.
       setStageError(null);
@@ -299,7 +308,9 @@ export function GroupChatPane({
     drafts.delete(draftKey);
     drafts.announce(draftKey);
     try {
-      await actions.send(text, media, media ? sent.media?.team : undefined);
+      // A staged image goes with the room's team, which ingested it.
+      const team = media ? sent.media?.team : imageToken ? (gifTeam ?? undefined) : undefined;
+      await actions.send(text, media, team, imageToken);
     } catch (error) {
       // A failed send returns to its room, with its GIF, including after the pane closed.
       // Anything written since it was submitted always wins.
@@ -340,9 +351,15 @@ export function GroupChatPane({
         )}
         <GroupAvatar />
         <div style={{ minWidth: 0 }}>
-          <div className="nm">{label.name}</div>
+          <div className="nm">{party ? `${label.name}'s Party chat` : label.name}</div>
           <div className="sub">
-            Group chat · {label.short} · you + {agents} agent{agents === 1 ? "" : "s"}
+            {party ? (
+              `${andList([...(members ?? room.sessions.map((s) => s.name)), "you"])}. Post to everyone; @mention an agent to wake it.`
+            ) : (
+              <>
+                Group chat · {label.short} · you + {agents} agent{agents === 1 ? "" : "s"}
+              </>
+            )}
             {!human &&
               room.sessions.map((s) => (
                 <span key={s.handle}>
@@ -362,14 +379,20 @@ export function GroupChatPane({
             density="b"
             hidden={threadHidden}
             emptyState={
-              <div className="wc-newchat">
-                <strong>New chat</strong>
-                <span>
-                  {agents
-                    ? `Everything posted here goes to everyone working in ${label.short}: you and ${agents} agent${agents === 1 ? "" : "s"} now, plus any agent that joins later.`
-                    : `Everything posted here goes to every agent that works in ${label.short}, including ones that join later.`}
-                </span>
-              </div>
+              party ? (
+                <div className="wc-newchat">
+                  <strong>A room nobody has posted in yet</strong>
+                </div>
+              ) : (
+                <div className="wc-newchat">
+                  <strong>New chat</strong>
+                  <span>
+                    {agents
+                      ? `Everything posted here goes to everyone working in ${label.short}: you and ${agents} agent${agents === 1 ? "" : "s"} now, plus any agent that joins later.`
+                      : `Everything posted here goes to every agent that works in ${label.short}, including ones that join later.`}
+                  </span>
+                </div>
+              )
             }
             unreadAfter={human ? humanAfter : reader?.readId}
             unreadExclude={human ? "human" : reader?.handle}
@@ -414,7 +437,7 @@ export function GroupChatPane({
             gifAdapter={gifAdapter}
             visible={visible}
             onLockChange={setGifLocked}
-            placeholder={`Message everyone in ${label.short}…`}
+            placeholder={party ? "Message everyone…" : `Message everyone in ${label.short}…`}
           />
         )}
         {!human && (

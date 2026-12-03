@@ -356,6 +356,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the one app-level shortcut handler, mounted once by App; reads the active team from the store.",
   },
+  "src/test/insert-text-stub.ts": {
+    count: 1,
+    reason:
+      "a test stub of the browser's insertText; tests install it and remove its one input listener, and the app never loads it.",
+  },
   "src/shared/windows/satellite-shortcuts.ts": {
     count: 1,
     reason:

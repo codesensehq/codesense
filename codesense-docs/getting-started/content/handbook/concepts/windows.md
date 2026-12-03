@@ -28,6 +28,9 @@ Choose **Open in New Window** from the Workspace or Group button's menu, or "Ope
 
 A second window is a full window, not tied to a team. It has its own strip, with Home and its one workspace or group, its own pins, a collapsed nav and the Inbox count in its title bar. Its title is the workspace or group, then the context repo. The CLI workspace at the bottom stays in the main window only.
 
+- A second window shows its own workspace or group, on its own context repo. Switching repo in the main window doesn't move it.
+- A workspace or group of a repo shows in one window at a time. Opening one that another window shows takes you to that window. A window whose workspace or group is gone shows its repo's Home, or, when Home is open elsewhere, says "Home is showing in window ‹n›" with **Go to window**.
+
 ## Something another window holds
 
 When another window holds a workspace or tile, the main window's nav marks its row "in window 2". Clicking the row brings window 2 forward instead of opening a second copy.
@@ -88,6 +91,10 @@ A window whose last item moved out or was closed stays open and says "Nothing in
 Close a second window and what it held goes back to the main window. The same happens if the window crashes. No terminal or agent session ends: they run in the terminal server, not in a window, and they show again in the main window. See [Terminals](terminals.md#closing-the-window-vs-quitting) for what keeps running when you quit.
 
 Terminal output goes to the window that shows the terminal. A terminal that needs you still raises its dot and the badge in the main window, wherever it's showing.
+
+A window with an unsaved edit stays open when you close it: finish the edit (Done) or discard it, then close again.
+
+Detaching a context repo moves its windows' tiles back to the main window, except a window with an unsaved edit, which stays until you close it.
 
 ## When a display comes and goes
 

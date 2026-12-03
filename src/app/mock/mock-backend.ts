@@ -127,6 +127,9 @@ export function createMockBackend(
   // The perf baseline's 5,000- and 100,000-file navs (`?perf=nav5k`, `?perf=nav100k`).
   if (isPerfWorld(search, "nav5k")) Object.assign(handlers, navPerfHandlers(handlers));
   if (isPerfWorld(search, "nav100k")) Object.assign(handlers, navPerfHandlers(handlers, "nav100k"));
+  // The same 100,000 files read in partials (`?perf=nav100kStream`).
+  if (isPerfWorld(search, "nav100kStream"))
+    Object.assign(handlers, navPerfHandlers(handlers, "nav100kStream"));
   if (isChatMediaWorld(search)) Object.assign(handlers, workspaceChatMediaHandlers(events));
   if (isGifComposerWorld(search)) Object.assign(handlers, gifComposerHandlers(events, search));
   Object.assign(handlers, navGitHandlers(search));

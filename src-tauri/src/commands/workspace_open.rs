@@ -1117,7 +1117,7 @@ async fn open_agent_as(
                 launched_by,
                 story,
                 workspace: super::workspace_chat::resolve::named_workspace_id(
-                    req.workspace.as_deref(),
+                    Option::as_deref(&req.workspace),
                 ),
                 team,
                 role: launch_label(req.role.as_deref()),
@@ -1739,6 +1739,27 @@ impl From<UiLaunchArgs> for OpenRequest {
     }
 }
 
+/// The home of a tab in named workspace `workspace_id` (`ws:<slug>`) running in `cwd`: the
+/// workspace's own host workspace, `<teamKey>|ws:<slug>`, the key its tab-grid layout is saved
+/// under. Its descriptor's display name is that id, which keys the workspace's room.
+fn named_home(
+    scope: &ActiveTeam,
+    workspace_id: &str,
+    cwd: &Path,
+    view: super::mcp_workspace::SessionView,
+) -> super::mcp_workspace::LaunchHome {
+    let mut home = super::mcp_workspace::LaunchHome::new(
+        &scope.org,
+        Some(&scope.team),
+        workspace_id,
+        "named",
+        cwd,
+        view,
+    );
+    home.tab_cwd = Some(cwd.to_path_buf());
+    home
+}
+
 /// Launch what the sheet asks for in the UI-active team through `port`.
 pub(crate) async fn launch_from_ui(
     port: &dyn OpenWorkspacePort,
@@ -1758,7 +1779,51 @@ pub async fn agent_launch_open(
     app: tauri::AppHandle,
     args: UiLaunchArgs,
 ) -> Result<OpenResult, String> {
-    launch_from_ui(&AppOpenWorkspacePort { app }, args).await
+    // A team-folder launch from a named workspace lands there (`named_home`) and is recorded
+    // as launched there, as an `open_workspace` into it is.
+    let named = super::workspace_chat::resolve::named_workspace_id(args.workspace.as_deref())
+        .filter(|_| args.target.trim() == "team-workspace");
+    let agent_key = args.agent.clone();
+    let result = launch_from_ui(&AppOpenWorkspacePort { app: app.clone() }, args).await?;
+    if let (Some(id), OpenStatus::Opened, Some(handle)) =
+        (named, &result.status, result.handle.as_deref())
+    {
+        record_launched_agent(&app, &id, agent_key.as_deref(), handle).await;
+    }
+    Ok(result)
+}
+
+/// Records the agent the sheet launched as `handle` in named workspace `id` as launched there
+/// (a discard stops it), with its session and the folder it runs in.
+async fn record_launched_agent(
+    app: &tauri::AppHandle,
+    id: &str,
+    agent_key: Option<&str>,
+    handle: &str,
+) {
+    let launches = app.try_state::<super::dashboard_launch::DashboardLaunchState>();
+    let session = launches
+        .as_ref()
+        .and_then(|state| super::dashboard_launch::DashboardLaunchState::resolve(state, handle));
+    let cwd = launches
+        .as_ref()
+        .zip(session.as_deref())
+        .and_then(|(state, session)| state.worktree_dir_for_session(session));
+    let added = crate::mcp::named_workspace_tools::request(
+        app,
+        "addAgent",
+        serde_json::json!({
+            "id": id,
+            "agentKey": agent_key,
+            "cwd": cwd,
+            "handle": handle,
+            "sessionId": session,
+        }),
+    )
+    .await;
+    if let Err(error) = added {
+        log::warn!("named workspace {id}: agent {handle} not recorded: {error}");
+    }
 }
 
 /// The app-backed [`OpenWorkspacePort`].
@@ -3026,16 +3091,24 @@ impl OpenHost for AppOpenHost {
                             LaunchError::Other("context worktree registration disappeared".into())
                         })?;
                 context::validate(&context).map_err(LaunchError::Other)?;
-                let mut home = super::mcp_workspace::LaunchHome::new(
-                    &scope.org,
-                    Some(&scope.team),
-                    &context.id,
-                    "context",
-                    &cwd,
-                    launch.view,
-                );
-                home.descriptor.display_name = context.name.clone();
-                home.descriptor.branch = Some(context.branch.clone());
+                let home = match launch.record.meta.workspace.as_deref() {
+                    // Launched from a named workspace: its tab lands there, still running in
+                    // the worktree.
+                    Some(workspace_id) => named_home(&scope, workspace_id, &cwd, launch.view),
+                    None => {
+                        let mut home = super::mcp_workspace::LaunchHome::new(
+                            &scope.org,
+                            Some(&scope.team),
+                            &context.id,
+                            "context",
+                            &cwd,
+                            launch.view,
+                        );
+                        home.descriptor.display_name = context.name.clone();
+                        home.descriptor.branch = Some(context.branch.clone());
+                        home
+                    }
+                };
                 launch_managed_dir_session_typed(
                     &self.app,
                     &handle,
@@ -3058,17 +3131,7 @@ impl OpenHost for AppOpenHost {
                 scope,
                 workspace_id,
             } => {
-                // The tab lands in the named workspace's own host workspace,
-                // `<teamKey>|ws:<slug>`, the key its tab-grid layout is saved under. Its
-                // descriptor's display name is that id, which keys the workspace's room.
-                let home = super::mcp_workspace::LaunchHome::new(
-                    &scope.org,
-                    Some(&scope.team),
-                    &workspace_id,
-                    "named",
-                    &cwd,
-                    launch.view,
-                );
+                let home = named_home(&scope, &workspace_id, &cwd, launch.view);
                 launch_managed_dir_session_typed(
                     &self.app,
                     &handle,

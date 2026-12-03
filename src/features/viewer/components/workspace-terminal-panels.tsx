@@ -1699,6 +1699,17 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
 /** A press on a pane's caption in a workspace tile: the terminal's drag into a tile, by the key
  *  its tile would have. */
 function dragIntoTile({ teamKey, workspaceId, tab }: PaneView, e: ReactPointerEvent) {
+  dragTerminalIntoTile(teamKey, workspaceId, tab, e);
+}
+
+/** Starts dragging terminal `tab` of workspace `workspaceId` out to a tile, from its caption or
+ *  its tab in the workspace tile's bar. */
+export function dragTerminalIntoTile(
+  teamKey: string,
+  workspaceId: string,
+  tab: { id: string; name: string },
+  e: ReactPointerEvent,
+) {
   void startTileDrag({
     teamKey,
     source: {

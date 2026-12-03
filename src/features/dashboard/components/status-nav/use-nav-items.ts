@@ -53,6 +53,7 @@ import type { NavChange } from "@/features/git-sync/lib/nav-changes";
 // SLW-NC-7: stable empty-array identity so the store default + team-pins default
 // don't spawn a new [] each render (would thrash memos).
 const EMPTY_PINS: string[] = [];
+const NO_ENTRIES: FileEntry[] = [];
 // Soft cap on TEAM pins — allowed past it, but the write nudges with a toast.
 const TEAM_PIN_SOFT_CAP = 20;
 
@@ -71,6 +72,8 @@ interface UseNavItemsArgs {
   onDrillPathChange?: (absolutePath: string) => void;
   /** SW-LNS-1: live left-nav search query. Empty / whitespace ⇒ unfiltered. */
   searchQuery?: string;
+  /** Only rows whose absolute path passes show (the search's `agent:` token). */
+  pathFilter?: (absPath: string) => boolean;
   /** The team's lens: which stories show, and how they are arranged. */
   view: NavLensState;
   /** The picked agent's context: its lenses count and show only what that agent gets. */
@@ -81,6 +84,10 @@ interface UseNavItemsArgs {
   changesCloneRoot?: string | null;
   /** Folders collapsed in the Changes view. */
   changesCollapsed: ReadonlySet<string>;
+  /** A scan is reading: open folders it hasn't listed yet show a loading row. */
+  reading?: boolean;
+  /** Nothing read yet: disk folders wait for the tree, so they don't flash in and then remount. */
+  cold?: boolean;
 }
 
 export function useNavItems({
@@ -97,11 +104,14 @@ export function useNavItems({
   onFileSelect,
   onDrillPathChange,
   searchQuery,
+  pathFilter,
   view,
   agentContext,
   changes,
   changesCloneRoot,
   changesCollapsed,
+  reading = false,
+  cold = false,
 }: UseNavItemsArgs) {
   // List non-scanner content at the viewer root.
   // R-14: scanner walks all of viewerRoot, so .md and .html files (scanner-
@@ -110,7 +120,8 @@ export function useNavItems({
   // scanner walks. `CLAUDE.md` likewise becomes a DocRow via the scanner.
   // Non-scanner content (images, json, etc.) still lands here as
   // `generic-dir` / `generic-file`.
-  const [viewerRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
+  const [listedRootEntries, setViewerRootEntries] = useState<FileEntry[]>([]);
+  const viewerRootEntries = cold ? NO_ENTRIES : listedRootEntries;
   useEffect(() => {
     if (!viewerRootPath || isDrilledIn) {
       // Synchronous reset on filter change so stale entries don't
@@ -244,9 +255,11 @@ export function useNavItems({
         isDrilledIn: !!isDrilledIn,
         storyFilter: byStage ? undefined : storyFilter,
         storiesOnly: view.storiesOnly,
+        pathFilter,
       }),
     [
       searchQuery,
+      pathFilter,
       tree,
       viewerRootEntries,
       genericChildrenByPath,
@@ -261,8 +274,14 @@ export function useNavItems({
   const query = (searchQuery ?? "").trim().toLowerCase();
   const shownChanges = useMemo(
     () =>
-      query ? changes.filter((c) => basename(c.absPath).toLowerCase().includes(query)) : changes,
-    [changes, query],
+      query || pathFilter
+        ? changes.filter(
+            (c) =>
+              (!query || basename(c.absPath).toLowerCase().includes(query)) &&
+              (!pathFilter || pathFilter(c.absPath)),
+          )
+        : changes,
+    [changes, query, pathFilter],
   );
 
   // Flat list of the real tree (before the SLW-NC-7 Pinned section is prepended).
@@ -284,6 +303,7 @@ export function useNavItems({
               keep: (st) =>
                 (storyFilter?.(st) ?? true) &&
                 (!search || search.matchedFilePaths.has(st.filePath)),
+              keepPending: (path) => !search || search.matchedFilePaths.has(path),
               groupOf: (st) => stageGroupOf(lensStoryOf(st)),
               doneOpen: view.doneOpen,
             })
@@ -297,6 +317,7 @@ export function useNavItems({
               countsByAbsPath,
               isDrilledIn: !!isDrilledIn,
               search: search ?? undefined,
+              reading,
             }),
     [
       changesView,
@@ -316,6 +337,7 @@ export function useNavItems({
       countsByAbsPath,
       isDrilledIn,
       search,
+      reading,
     ],
   );
 

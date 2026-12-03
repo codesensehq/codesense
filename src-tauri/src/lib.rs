@@ -521,6 +521,12 @@ pub fn run() {
             let focus = tauri::Manager::state::<windows::focus::FocusTracker>(window);
             windows::focus::FocusTracker::clear_window_focus(&focus, label);
         }
+        // The paths the OS dropped on this window: the only ones the chat composer may
+        // ask the host to read (`media::ingest`).
+        if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+            let drops = tauri::Manager::state::<media::ingest::DropRegistry>(window);
+            drops.record(window.label(), paths, std::time::Instant::now());
+        }
         if let tauri::WindowEvent::Focused(focused) = event {
             on_window_focus_changed(window.app_handle(), *focused);
             // The window a native menu click goes to (`windows::focus`).
@@ -643,6 +649,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .manage(verbs::commands::VerbState::default())
+        .manage(<media::ingest::DropRegistry as Default>::default())
+        .manage(<media::ingest::IngestTokens as Default>::default())
         .manage(panes::commands::CommandRegistry::default())
         .manage(commands::watch::WatcherState::default())
         .manage(commands::host_connection_manager::HostConnectionManager::default())
@@ -1508,6 +1516,7 @@ pub fn run() {
             commands::agent_read_model::send_inbox_as_human,
             commands::agent_read_model::list_session_inbox,
             commands::agent_read_model::list_thread_inbox,
+            commands::agent_read_model::list_role_chat,
             commands::agent_read_model::list_inbox_rollup,
             commands::data_read_model::routine_read_list,
             commands::data_read_model::routine_read_get,
@@ -1982,6 +1991,8 @@ pub fn run() {
             commands::workspace_registry::list_workspace_archive_states,
             // SW-WC-2: workspace chat engine (dashboard-facing Tauri surface).
             commands::workspace_chat::workspace_chat_send,
+            commands::workspace_chat::workspace_chat_ingest_drop,
+            commands::workspace_chat::workspace_chat_ingest_paste,
             commands::workspace_chat::workspace_chat_read,
             commands::workspace_chat::workspace_chat_mark_viewed,
             commands::workspace_chat::workspace_chat_human_rooms,
@@ -1991,6 +2002,7 @@ pub fn run() {
             windows::commands::window_get_slice,
             windows::commands::window_ready,
             windows::commands::window_set_layout,
+            windows::commands::window_set_repo,
             windows::commands::window_focus_owner,
             windows::commands::window_main_state_applied,
             windows::commands::window_returning,

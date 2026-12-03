@@ -917,6 +917,11 @@ async fn chat_media_read_projection() {
     }
     assert!(json[4].get("media").is_none());
     assert_eq!(json[4]["text"], "hi");
+    assert_eq!(json[0]["text"], "", "provider GIFs get no image line");
+    assert_eq!(
+        json[1]["text"], "(1 image)",
+        "other media ends the text with the image line"
+    );
 }
 
 /// A cached GIPHY-tagged GIF sent from this machine, with `GIF`'s sha.

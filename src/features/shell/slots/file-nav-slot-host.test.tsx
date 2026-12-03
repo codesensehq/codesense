@@ -431,3 +431,32 @@ it("keeps exactly one focusable filter field as the nav moves between a dashboar
     .flatMap((frame) => [...(frame.contentDocument?.querySelectorAll("#filter") ?? [])]);
   expect(focusable).toHaveLength(0);
 });
+
+it("hands a native nav's read state to the owner it mounts", () => {
+  useDashboardProfileStore.setState({ profile: null });
+  const retry = vi.fn();
+  const { getByRole } = render(
+    <FileNavSlotMount teamKey="acme:a">
+      <PipelineStatusNav
+        tree={buildTree("", { absoluteDirPath: "/ctx/a" })}
+        repoPath="/ctx/a"
+        selectedPath={null}
+        onFileSelect={vi.fn()}
+        readState={{
+          kind: "stopped",
+          progress: { filesSeen: 12, filesPending: 4, dirsPending: 0, stopped: true },
+          stalled: false,
+          failure: null,
+          source: "team",
+          retry,
+          reading: false,
+        }}
+      />
+    </FileNavSlotMount>,
+  );
+  expect(document.querySelector('[data-read-state="stopped"]')).toHaveTextContent(
+    "Stopped at 8 of 12 files",
+  );
+  getByRole("button", { name: "Continue reading" }).click();
+  expect(retry).toHaveBeenCalledOnce();
+});

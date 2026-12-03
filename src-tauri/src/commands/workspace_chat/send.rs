@@ -25,6 +25,9 @@ pub(crate) struct ChatPost {
     pub media: Option<MediaInput>,
     /// The sender's own name for the post, stored on the message and echoed.
     pub client_id: Option<String>,
+    /// The person's own image, ingested and resolved from its token by the host. Only
+    /// the person's send sets it, never with `media`.
+    pub local_image: Option<crate::media::Attachment>,
 }
 
 /// Why a send was refused. Nothing was written.
@@ -48,16 +51,26 @@ pub(crate) async fn send(
     started: impl Future<Output = ()>,
     fanout: impl FnOnce(&WorkspaceChatMessage),
 ) -> Result<WorkspaceChatMessage, SendRefusal> {
-    if post.text.trim() == "" && post.media.is_none() {
+    if post.text.trim() == "" && post.media.is_none() && post.local_image.is_none() {
         return Err(SendRefusal::Store(ChatStoreError::EmptyText));
     }
-    let prepared = match &post.media {
-        Some(input) => Some(
+    let prepared = match (&post.media, post.local_image) {
+        (Some(_), Some(_)) => {
+            return Err(SendRefusal::Media(MediaRefusal::Invalid(
+                "one picture per message".into(),
+            )))
+        }
+        (Some(input), None) => Some(
             super::media::prepare(&**host, &sender, input)
                 .await
                 .map_err(SendRefusal::Media)?,
         ),
-        None => None,
+        (None, Some(image)) => Some(
+            super::media::prepare_local(&**host, &sender, image)
+                .await
+                .map_err(SendRefusal::Media)?,
+        ),
+        (None, None) => None,
     };
     let fetch = prepared.as_ref().is_some_and(|p| p.fetch);
     let at = ChatAppend {

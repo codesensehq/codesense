@@ -82,7 +82,7 @@ export interface OpenWorkStripProps {
 /** Closes `ws`'s tiles and keeps its agents: a story's workspace closes and keeps its
  *  arrangement, a named one that was never saved asks Save / Discard / Cancel first, any other
  *  hides with its terminals running. Tiles on only. */
-async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
+export async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
   if (!(await tilesEnabled())) return;
   if (ws.kind === "story" && ws.storyId) await closeAndKeepInApp(teamKey, ws.id, ws.storyId);
   else if (ws.kind === "named") await closeNamedWorkspaceTile(teamKey, ws.id);

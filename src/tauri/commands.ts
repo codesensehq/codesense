@@ -4,7 +4,7 @@ import { rendererPrincipal } from "@/shared/lib/local-profile-session";
 import { isMainWindow } from "@/shared/lib/current-window";
 // All Tauri invoke() wrappers go here. No raw invoke() calls elsewhere.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { WakeHistoryEntry } from "@/shared/lib/wake-events";
 import type { ClosedEntry, OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -1844,6 +1844,28 @@ export type ThreadInboxDto = SessionInboxDto & {
 export const listThreadInbox = (agentId: string, storyId: string | null, session?: string) =>
   invoke<ThreadInboxDto>("list_thread_inbox", { agentId, storyId, session });
 
+/** One session of a role's chat (mirror of Rust `RoleChatSessionDto`). `endedAtMs` is null
+ *  while it runs. */
+export type RoleChatSession = {
+  sessionId: string;
+  handle: string;
+  startedAtMs: number;
+  endedAtMs: number | null;
+};
+
+/** A role's chat across its handoffs (mirror of Rust `RoleChatDto`): every session of the
+ *  role, oldest first, and their mail in time order. */
+export type RoleChatDto = {
+  sessions: RoleChatSession[];
+  messages: ConversationMessage[];
+};
+
+/** The chat of the role `sessionId` (a tab session id or a handle) holds: the sessions its saved
+ *  agent's launch chain links before and after it, plus its agent + story thread. Marks nothing
+ *  read, claims nothing. Refetch on `agent-inbox-changed`. */
+export const listRoleChat = (sessionId: string) =>
+  invoke<RoleChatDto>("list_role_chat", { sessionId });
+
 /** Every synced team's messages and role queues, for the full-screen rollup. */
 export const listInboxRollup = (frameId?: string, page?: string) =>
   frameId || page
@@ -3619,6 +3641,11 @@ export const scanPipelineTree = (
   // flagged). No drift for callers that don't pass them.
   configuredSourceRepos?: readonly string[],
   validTeams?: readonly string[],
+  // Given, the scan streams: each partial tree goes here while it runs, and it
+  // stops at its hard limit with what it has. Omitted, the args are the
+  // no-channel ones and the scan has 10 s. Rust drops the channel after the
+  // final tree, so it needs no cleanup.
+  onPartial?: (tree: DerivedPipelineTree) => void,
 ) =>
   invoke<DerivedPipelineTree>("scan_pipeline_tree", {
     teamContentPath,
@@ -3628,6 +3655,7 @@ export const scanPipelineTree = (
     summaryHeadings: summaryHeadings ?? null,
     configuredSourceRepos: configuredSourceRepos ?? null,
     validTeams: validTeams ?? null,
+    ...(onPartial ? { partial: new Channel<DerivedPipelineTree>(onPartial) } : {}),
   });
 
 /**
@@ -10397,6 +10425,9 @@ export const workspaceChatSend = (
     team?: InboxTeam;
     /** The caller's own name for the message, stored on it and echoed on every read. */
     clientId?: string;
+    /** The token of an image staged with `workspaceChatIngestDrop` or `…Paste`; sent with
+     *  `team` like `media`, never with it. */
+    imageToken?: string;
   },
 ) =>
   invoke<WorkspaceChatSendResult>("workspace_chat_send", {
@@ -10408,7 +10439,29 @@ export const workspaceChatSend = (
     media: options?.media ?? null,
     team: options?.team ?? null,
     clientId: options?.clientId ?? null,
+    imageToken: options?.imageToken ?? null,
   });
+
+/** An image the person staged in a chat composer: the host keeps it in the media cache, and
+ *  the send carries its single-use `token` (10 minutes). `preview` is a `data:` URL. */
+export interface IngestedImage {
+  token: string;
+  alt: string;
+  mime: string;
+  width: number;
+  height: number;
+  bytes: number;
+  preview: string;
+}
+
+/** Stage the image the OS dropped at `path` on the main window. The host reads it only when
+ *  that window's drag-drop delivered the path in the last minute, once. */
+export const workspaceChatIngestDrop = (path: string) =>
+  invoke<IngestedImage>("workspace_chat_ingest_drop", { path });
+
+/** Stage a pasted image from its bytes, sent as the raw IPC body. */
+export const workspaceChatIngestPaste = (bytes: Uint8Array) =>
+  invoke<IngestedImage>("workspace_chat_ingest_paste", bytes);
 
 /** Read a window of chat messages. `since = null` returns the tail (last
  *  `limit` messages). `since = k` returns messages with id > k up to `limit`. */
@@ -11053,13 +11106,23 @@ export const windowReturnAll = () => invoke<ReturnedAll>("window_return_all");
 /** Clears the profile switch's freeze on window membership after a failed switch. Main-only. */
 export const windowUnfreezeMembership = () => invoke<void>("window_unfreeze_membership");
 
-/** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
- *  that already holds `layoutRef`. */
-export const windowSetLayout = (label: string, layoutRef: string | null) =>
+/** Sets `label`'s Layout (a window sets its own; `main` any), or names the window that
+ *  already shows `layoutRef`, focused unless `auto` (a show the app makes on its own). */
+export const windowSetLayout = (
+  label: string,
+  layoutRef: string | null,
+  opts: { auto?: boolean } = {},
+) =>
   invoke<import("@/shared/windows/window-slice").SetLayoutOutcome>("window_set_layout", {
     label,
     layoutRef,
+    auto: opts.auto ?? false,
   });
+
+/** Sets the context repo `label` is on. Main-only; refused `repoNotAttached` for a repo that
+ *  is not a registered attachment. */
+export const windowSetRepo = (label: string, repo: string) =>
+  invoke<"repoNotAttached" | null>("window_set_repo", { label, repo });
 
 /** Focuses the satellite that owns `key`; resolves to its label, or `null` when `main`
  *  owns it. */

@@ -20,7 +20,7 @@ export type InboxLens = "threads" | "spool" | "wire";
  * One session's chat state. Present → the tab has a chat, mounted while its pane shows; `shown`
  * says whether it covers the tab or sits hidden behind the CLI.
  */
-export interface AgentInboxRailTarget {
+interface AgentInboxRailTarget {
   /** The chat covers the tab. False: the person flipped to the CLI, and the chat waits hidden. */
   shown: boolean;
   /** Bumped each time someone asks to write: the rail's composer takes focus. */

@@ -15,6 +15,8 @@ import {
   agentTeamsOrgHandlers,
   agentTeamSessions,
   HEADLESS_HANDLE,
+  RELAY_LIVE_SESSION,
+  roleChatInboxRows,
   SECOND_ORG_SLUG,
   SECOND_TEAM_KEY,
   SECOND_TEAM_STATUSES,
@@ -355,5 +357,43 @@ describe("agent team mock: the headless fixture", () => {
       (r) => r.handle === HEADLESS_HANDLE,
     );
     expect(run).toMatchObject({ kind: "headless", alive: true, status: "running" });
+  });
+});
+
+describe("list_role_chat (?handoff=1)", () => {
+  const search = "?agents=team&handoff=1";
+  const h = () =>
+    handlers({ sessions: agentTeamSessions(search), extraRows: roleChatInboxRows(search) });
+  type Dto = {
+    sessions: {
+      sessionId: string;
+      handle: string;
+      startedAtMs: number;
+      endedAtMs: number | null;
+    }[];
+    messages: { id: number; createdAtMs: number }[];
+  };
+
+  it("answers the whole chain, oldest first, from any of its sessions", () => {
+    for (const asked of ["sess-relay-1", "sess-relay-2", RELAY_LIVE_SESSION]) {
+      const dto = h().list_role_chat!({ sessionId: asked }) as Dto;
+      expect(dto.sessions.map((s) => s.sessionId)).toEqual([
+        "sess-relay-1",
+        "sess-relay-2",
+        "sess-relay-3",
+      ]);
+      // Each ended session ends when the next starts; the running one has no end.
+      expect(dto.sessions[0]!.endedAtMs).toBe(dto.sessions[1]!.startedAtMs);
+      expect(dto.sessions[1]!.endedAtMs).toBe(dto.sessions[2]!.startedAtMs);
+      expect(dto.sessions[2]!.endedAtMs).toBeNull();
+      expect(dto.messages.map((m) => m.id)).toEqual([950, 951, 952, 953, 954, 955]);
+    }
+  });
+
+  it("answers nothing for an unknown session and no relay without the flag", () => {
+    expect(h().list_role_chat!({ sessionId: "nope" })).toEqual({ sessions: [], messages: [] });
+    expect(agentTeamSessions("?agents=team").some((s) => s.sessionId === "sess-relay-1")).toBe(
+      false,
+    );
   });
 });
