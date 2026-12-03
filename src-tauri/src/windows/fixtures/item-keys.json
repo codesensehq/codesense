@@ -84,6 +84,7 @@
     { "name": "inbox", "tile": "inbox:acme", "key": null },
     { "name": "diff", "tile": "diff:context:ctx-demo", "key": null },
     { "name": "notes", "tile": "notes:scratch", "key": null },
+    { "name": "party room", "tile": "party:story:DEMO-63", "key": null },
     { "name": "workspace with no mirror row", "tile": "generic:/home/me/code/app", "key": null },
     { "name": "agent id with no team", "tile": "agent:acme", "key": null }
   ],
