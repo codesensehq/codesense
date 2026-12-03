@@ -91,7 +91,7 @@ import { useRegisterDashboardLaunchController } from "./dashboard-launch-control
 import { type DocTheme } from "./doc-theme";
 import { usePaneFirstPaint } from "./pane-startup-surface";
 import { useNavSelectionPush, type NavSelection } from "./nav-selection";
-import { dashboardPrefsKey } from "../lib/dashboard-prefs";
+import { dashboardPrefsKey, paneEntryPrefsKey } from "../lib/dashboard-prefs";
 import { pageSdk } from "../lib/page-sdk";
 import { FRAME_PRESENTATION_UNAVAILABLE } from "../lib/frame-presentation";
 import { READ_VERBS, resolveFrameCall, type BridgeMessageIdentity } from "./html-bridge";
@@ -1080,17 +1080,13 @@ export function HtmlViewer({
   // doc's path. Never something the doc names.
   const prefsKey = useMemo(
     () =>
-      live
-        ? dashboardPrefsKey({
-            docPath: filePath ?? undefined,
-            dashboardRef: pane?.dashboardRef,
-            pane: pane ? { panesDir: pane.panesDir, fileName: pane.fileName } : undefined,
-            message:
-              messageOrg !== undefined && messageTeam !== undefined && messageId !== undefined
-                ? { org: messageOrg, team: messageTeam, messageId }
-                : undefined,
-          })
-        : null,
+      !live
+        ? null
+        : messageOrg !== undefined && messageTeam !== undefined && messageId !== undefined
+          ? dashboardPrefsKey({ message: { org: messageOrg, team: messageTeam, messageId } })
+          : pane
+            ? paneEntryPrefsKey(pane)
+            : dashboardPrefsKey({ docPath: filePath ?? undefined }),
     [live, filePath, pane, messageOrg, messageTeam, messageId],
   );
   // `openFile` opens a file in the team on screen through the host's own opener.
