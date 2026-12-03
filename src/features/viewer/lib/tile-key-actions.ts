@@ -52,6 +52,7 @@ import {
   evenSizes,
   isPresetTree,
   leafWorkspaceIds,
+  presetOfTree,
   swapLeaves,
   type LayoutPreset,
 } from "@/shared/tiling/mosaic-tree";
@@ -860,6 +861,19 @@ export function arrangeTiles(preset: LayoutPreset, teamKey = getActiveTeamKey())
   }
   return true;
 }
+
+/** ⌘⇧L with tiles on: `teamKey`'s tiles step to the next arrangement, Side by side → Stacked →
+ *  Grid → Side by side, as `arrangeTiles` does (one undo step); a layout from a drag starts at Side
+ *  by side. Two tiles as a grid are side by side, so they step to Stacked next. False with the flag
+ *  off or no tile on screen. */
+export function cycleTileArrangement(teamKey = getActiveTeamKey()): boolean {
+  const tree = scopeOf(teamKey, { workspacesOnly: true })?.layout.tree;
+  if (!tree) return false;
+  const at = ARRANGE_RING.indexOf(presetOfTree(tree) as LayoutPreset);
+  return arrangeTiles(ARRANGE_RING[(at + 1) % ARRANGE_RING.length], teamKey);
+}
+
+const ARRANGE_RING: readonly LayoutPreset[] = ["columns", "rows", "grid"];
 
 /** ⌥⇧⌘+arrow: the focused tile's shown tab joins the tile beside, or splits off into its own. */
 export function moveFocusedTabToward(direction: TileDirection): boolean {

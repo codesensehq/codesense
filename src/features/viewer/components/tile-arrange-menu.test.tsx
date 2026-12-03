@@ -96,6 +96,14 @@ describe("Arrange ▾", () => {
     expect(keys.arrange).not.toHaveBeenCalled();
   });
 
+  it("heads the layouts with ⌘⇧L, and the button announces the key", async () => {
+    seed(buildPresetTree("columns", IDS)!);
+    render(<TileArrangeMenu teamKey={TEAM} side="top" />);
+    expect(trigger().getAttribute("aria-keyshortcuts")).toBe("Meta+Shift+L");
+    await openMenu();
+    expect(screen.getByTestId("tile-arrange-key").textContent).toBe("⌘⇧L");
+  });
+
   it("is not there with one tile", () => {
     seed({ kind: "leaf", id: "w1" });
     render(<TileArrangeMenu teamKey={TEAM} side="top" />);

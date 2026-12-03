@@ -3,12 +3,14 @@
  * The re-pointed keys: with tiles on and a tile focused, ⇧⌘T, ⇧⌘[ ], ⌥⌘1…9 and ⌥⌘+arrows run the
  * tile keys; when a tile key does not handle its key (the flag off, no tile on screen), today's
  * action runs, unchanged. The new keys (the tab moves, F6 and ⇧F6) are tiles on only; ⌘\ keeps
- * today's action whatever the flag.
+ * today's action whatever the flag. ⌘⇧L steps the tiles' arrangement with tiles on, and the old
+ * layout's preset only with them off.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const tile = vi.hoisted(() => ({
   handles: false,
+  cycleTileArrangement: vi.fn(),
   focusTileToward: vi.fn(),
   moveFocusedTabToward: vi.fn(),
   pickFocusedTab: vi.fn(),
@@ -24,6 +26,7 @@ vi.mock("@/features/viewer/lib/tile-key-actions", () => {
       return tile.handles;
     };
   return {
+    cycleTileArrangement: handled(tile.cycleTileArrangement),
     focusTileToward: handled(tile.focusTileToward),
     moveFocusedTabToward: handled(tile.moveFocusedTabToward),
     pickFocusedTab: handled(tile.pickFocusedTab),
@@ -156,5 +159,24 @@ describe("⌘\\", () => {
     expect(action?.available).toBeUndefined();
     run("viewer.toggle-terminal");
     expect(cascade.revealOrToggleTerminal).toHaveBeenCalledWith("acme:default");
+  });
+});
+
+describe("⌘⇧L", () => {
+  const cycleForegroundPreset = vi.fn();
+  beforeEach(() => useViewerStore.setState({ cycleForegroundPreset } as never));
+
+  it("steps the workspace's tiles through Arrange's layouts with tiles on, not the old layout", () => {
+    tile.handles = true;
+    run("viewer.cycle-foreground-layout");
+    expect(tile.cycleTileArrangement).toHaveBeenCalledWith("acme:default");
+    expect(cycleForegroundPreset).not.toHaveBeenCalled();
+  });
+
+  it("cycles the old layout with tiles off", () => {
+    tile.handles = false;
+    run("viewer.cycle-foreground-layout");
+    expect(cycleForegroundPreset).toHaveBeenCalledWith("acme:default");
+    expect(tile.cycleTileArrangement).not.toHaveBeenCalled();
   });
 });

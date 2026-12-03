@@ -62,6 +62,7 @@ import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/di
 import {
   actingTabTileOf,
   closeFocusedTile,
+  cycleTileArrangement,
   evenOutTiles,
   focusTileToward,
   moveFocusedTabToward,
@@ -676,6 +677,10 @@ const shortcutActions: readonly ShortcutAction[] = [
     // PRESET_RING) instead of the workspace mosaic. An expanded+zoomed workspace
     // leaves the mosaic with one filling tile and nothing to cycle, so retargeting
     // is unambiguous and keeps the muscle memory.
+    //
+    // With tiles on it steps the workspace's tiles through Arrange ▾'s layouts instead
+    // (`cycleTileArrangement`), each press one undo step; the tab grid keeps the chord
+    // while it shows, as the on-screen control does.
     id: "viewer.cycle-foreground-layout",
     label: "Cycle Terminal Layout",
     menuPath: ["View", "Cycle Terminal Layout"],
@@ -689,6 +694,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       const gridWs = tabGridTargetId(store, teamKey);
       if (gridWs) {
         store.cycleTabGridPreset(teamKey, gridWs);
+      } else if (tileKeysOn()) {
+        cycleTileArrangement(teamKey);
       } else {
         store.cycleForegroundPreset(teamKey);
       }

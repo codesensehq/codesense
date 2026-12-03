@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
@@ -97,6 +97,7 @@ import {
   closeTabInTiles,
   closeTileIn,
   arrangeTiles,
+  cycleTileArrangement,
   commitTileLayout,
   evenOutTiles,
   fileTileKeyOf,
@@ -572,6 +573,30 @@ describe("Arrange", () => {
     expect(tree()).toEqual(even);
     expect(client.saveLayout).not.toHaveBeenCalled();
     expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("⌘⇧L steps Side by side → Stacked → Grid → Side by side, one undo step a press", () => {
+    seed();
+    const steps = [1, 2, 3, 4].map(() => {
+      expect(cycleTileArrangement(TEAM)).toBe(true);
+      return presetOfTree(tree()!);
+    });
+    expect(steps).toEqual(["columns", "rows", "grid", "columns"]);
+    notesKept();
+    expect(undo.record).toHaveBeenCalledTimes(4);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(presetOfTree(tree()!)).toBe("grid");
+  });
+
+  it("⌘⇧L moves two tiles every press: a grid of two is side by side, so Stacked is next", () => {
+    seed({ kind: "split", axis: "column", sizes: [50, 50], children: [leaf("w1"), leaf(BOARD)] });
+    const before = tree();
+    expect(cycleTileArrangement(TEAM)).toBe(true);
+    expect(tree()).not.toEqual(before);
+    expect(presetOfTree(tree()!)).toBe("columns");
+    expect(cycleTileArrangement(TEAM)).toBe(true);
+    expect(presetOfTree(tree()!)).toBe("rows");
+    expect(undo.record).toHaveBeenCalledTimes(2);
   });
 });
 
