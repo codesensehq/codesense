@@ -3,8 +3,9 @@
 //! window registry's: a window shows a file while its entry's `layoutRef` is the file's
 //! [`layout_ref`]. [`show`] puts a file in a window, and refuses with `shownIn`, naming the
 //! window, while another window shows it; both windows then keep what they show. If another
-//! window takes the file between the check and the set, the registry keeps both layouts and
-//! focuses that window, and the reply is the same refusal.
+//! window takes the file between the check and the set, or an open of it in a new window is in
+//! flight, `set_layout` changes nothing (each window keeps its own layout) and the reply is the
+//! same refusal, naming the window that shows it or is about to.
 //!
 //! Nothing here writes the group store or `groups/index.json`: the registry is the one record of
 //! which window shows what. The registry's lock is taken for each read and released before
@@ -55,9 +56,10 @@ pub fn show(
 }
 
 /// The reply to `set_layout`'s `outcome`. A focused holder means another window took the file
-/// between the check and the set: the registry kept both layouts, so the reply is `shownIn`.
+/// between the check and the set, and a pending one that an open of it is in flight: nothing
+/// changed, so the reply is `shownIn`.
 fn settled(registry: &Locked<'_>, layout: String, outcome: SetLayoutOutcome) -> Reply {
-    match outcome.focused {
+    match Option::or(outcome.focused, outcome.pending) {
         Some(holder) => refused(Locked::number_of(registry, &holder)),
         None => Reply::Ok {
             result: json!({ "layoutRef": layout }),

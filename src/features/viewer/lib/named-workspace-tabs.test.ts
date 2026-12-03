@@ -109,6 +109,53 @@ describe("a named workspace's joined tabs", () => {
     expect(tabsOf(cells(), id)).toEqual({ keys: [id, DOC, DASH, ROOM], active: ROOM });
   });
 
+  it("opened after a restart without its restore, keeps its record when its cell first changes", async () => {
+    const id = createNamedWorkspace({ name: "Ensured", createdBy: "person" });
+    join(id, DOC);
+    join(id, DASH);
+    await saveNamedWorkspace(id);
+
+    // Restart, then an open that marks it open but puts back nothing (an MCP ensure).
+    unfollow();
+    resetNamedWorkspacesForTests();
+    useTileCellTabs.setState({ byTeam: {} });
+    setNamedWorkspacesPersistence(backend);
+    unfollow = followJoinedTabs();
+    await loadNamedWorkspaces();
+    openNamedWorkspace(id);
+    vi.useFakeTimers();
+    join(id, ROOM);
+    await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+    vi.useRealTimers();
+    expect((await backend.list())[0]?.tabs).toEqual({ keys: [ROOM, DOC, DASH], active: ROOM });
+
+    // Its restore then puts the saved tabs back after the new one.
+    restoreJoinedTabs(TEAM, id, namedWorkspaceById(id)?.tabs);
+    expect(tabsOf(cells(), id).keys).toEqual([id, ROOM, DOC, DASH]);
+  });
+
+  it("opened after a restart without its restore, forgets a saved tab the person closes", async () => {
+    const id = createNamedWorkspace({ name: "Pruned", createdBy: "person" });
+    join(id, DOC);
+    join(id, DASH);
+    await saveNamedWorkspace(id);
+
+    unfollow();
+    resetNamedWorkspacesForTests();
+    useTileCellTabs.setState({ byTeam: {} });
+    setNamedWorkspacesPersistence(backend);
+    unfollow = followJoinedTabs();
+    await loadNamedWorkspaces();
+    openNamedWorkspace(id);
+    vi.useFakeTimers();
+    join(id, ROOM);
+    join(id, DOC);
+    useTileCellTabs.getState().update(TEAM, (c) => closeTab(c, id, DOC).cells);
+    await vi.advanceTimersByTimeAsync(TABS_SAVE_DELAY_MS);
+    vi.useRealTimers();
+    expect((await backend.list())[0]?.tabs).toEqual({ keys: [ROOM, DASH], active: ROOM });
+  });
+
   it("restoring keeps the tabs already there and adds no key twice", () => {
     const id = createNamedWorkspace({ name: "Twice", createdBy: "person" });
     join(id, ROOM);

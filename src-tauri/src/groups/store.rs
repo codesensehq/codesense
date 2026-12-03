@@ -18,6 +18,10 @@
 //!   crosses a restart, a whole-file commit or another process's write.
 //! - **Two app processes.** Every write also holds a lock on the folder's `.lock` file across
 //!   reading the head and replacing the file.
+//! - **A tile lives in one file.** A move between two files names itself in `.move.json` before
+//!   its first write and removes it after its second, under the folder lock. A crash or a failed
+//!   second write leaves it, and the next load finishes the move: the target keeps the tile and
+//!   the source's copy is closed ([`PairIntent`]).
 //! - **Tombstones.** A delete leaves a tombstone holding the `rev`, so a recreate continues from
 //!   it and a client holding an old `baseRev` never passes.
 //! - **Atomic, owner-only writes** through `write_json_atomic_private`, under the watcher's
@@ -62,6 +66,9 @@ const FILE_SUFFIX: &str = ".json";
 
 /// The group folder's lock file, which every app process locks around a write.
 const LOCK_FILE: &str = ".lock";
+/// The group folder's record of a two-file move in progress ([`PairIntent`]). Its stem is no
+/// valid id, so it is never listed.
+const INTENT_FILE: &str = ".move.json";
 /// The group folder's file of window pins, and the id its stem would be.
 const INDEX_FILE: &str = "index.json";
 const INDEX_ID: &str = "index";
@@ -222,6 +229,16 @@ pub struct Listed {
     pub file: Result<GroupFile, &'static str>,
 }
 
+/// A move of the tile `leaf_id` between two files, kept in [`INTENT_FILE`] while its writes run:
+/// `first` is written first (the target), then `second` (the source).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PairIntent {
+    pub(super) first: String,
+    pub(super) second: String,
+    pub(super) leaf_id: String,
+}
+
 /// What a group's path holds.
 pub(super) enum Head {
     Absent,
@@ -339,8 +356,9 @@ impl GroupStore {
     }
 
     /// The group `id`, repaired in memory. Reads only: a repair reaches the file with the next
-    /// write.
+    /// write. A move a crash cut short is finished first ([`Self::finish_cut_move`]).
     pub fn load(&self, id: &str) -> Result<Loaded, StoreError> {
+        GroupStore::finish_cut_move(self);
         let path = self.group_file(id)?;
         match read_head(&path) {
             Head::Absent | Head::Deleted(_) => Err(StoreError::NotFound),
@@ -351,8 +369,10 @@ impl GroupStore {
 
     /// The group `id`'s head for a client: `None` when it never existed, its `rev` and no tree
     /// when it was deleted (a new file continues from that `rev`), else its `rev`, tree and
-    /// closed list, repaired in memory. Reads only.
+    /// closed list, repaired in memory. Reads only, once a move a crash cut short is finished
+    /// ([`Self::finish_cut_move`]).
     pub fn group_head(&self, id: &str) -> Result<Option<GroupHeadOf>, StoreError> {
+        GroupStore::finish_cut_move(self);
         let path = self.group_file(id)?;
         match read_head(&path) {
             Head::Absent => Ok(None),
@@ -570,12 +590,14 @@ impl GroupStore {
     /// [`Self::transact`] for two files of this store under one process lock and one folder
     /// lock: `plan` reads both heads (the first file's, then the second's) and plans both
     /// writes, nothing is written when it refuses, and then the first is written and the second.
-    /// The first plan is `None` when only the second writes. A failed second write leaves the
-    /// first in place.
+    /// The first plan is `None` when only the second writes. When both write, `intent` is saved
+    /// before the first write and removed after the second, so a crash between them or a failed
+    /// second write leaves it for [`Self::finish_pair`].
     pub(super) fn transact_pair<E: From<StoreError>>(
         &self,
         first: PathBuf,
         second: PathBuf,
+        intent: &PairIntent,
         plan: impl Fn(&Path, &Head, &Path, &Head) -> Result<(Option<Planned>, Planned), E>,
     ) -> Result<(Option<Planned>, Planned), E> {
         let _write = WRITE
@@ -591,10 +613,66 @@ impl GroupStore {
         let second = self.checked_path(second)?;
         let (one, two) = plan(&first, &read_head(&first), &second, &read_head(&second))?;
         if let Some(one) = &one {
+            GroupStore::write_json(self, &GroupStore::intent_path(self)?, intent)?;
             self.write_planned(&first, one)?;
         }
         self.write_planned(&second, &two)?;
+        // Both files are written: an intent left behind finds nothing to finish.
+        if let Err(e) = GroupStore::drop_intent(self) {
+            log::warn!(target: "group_store", "a finished move's intent not removed: {e}");
+        }
         Ok((one, two))
+    }
+
+    /// Finishes the move a crash or a failed second write cut short, if [`INTENT_FILE`] names
+    /// one: under both locks, `plan` gets the intent, the second file's path and both heads,
+    /// its plan for the second file (if any) is written, and the intent is removed. An intent
+    /// that can't be read or names a bad id is removed with nothing written. `Ok(false)` when
+    /// there was none.
+    pub(super) fn finish_pair(
+        &self,
+        plan: impl Fn(&PairIntent, &Path, &Head, &Head) -> Result<Option<Planned>, StoreError>,
+    ) -> Result<bool, StoreError> {
+        let path = GroupStore::intent_path(self)?;
+        if Result::is_err(&std::fs::symlink_metadata(&path)) {
+            return Ok(false);
+        }
+        let _write = WRITE
+            .lock()
+            .map_err(|_| StoreError::Io("the group store is unavailable".into()))?;
+        let _folder = GroupStore::lock_folder(self)?;
+        let path = GroupStore::intent_path(self)?;
+        let intent: Option<PairIntent> = match std::fs::read(&path) {
+            Ok(bytes) => Result::ok(serde_json::from_slice::<PairIntent>(&bytes)),
+            Err(_) => None,
+        };
+        if let Some(intent) = &intent {
+            let first = GroupStore::group_file(self, &intent.first);
+            let second = GroupStore::group_file(self, &intent.second);
+            if let (Ok(first), Ok(second)) = (first, second) {
+                let to = read_head(&first);
+                let from = read_head(&second);
+                if let Some(planned) = plan(intent, &second, &to, &from)? {
+                    GroupStore::write_planned(self, &second, &planned)?;
+                }
+            }
+        }
+        GroupStore::drop_intent(self)?;
+        Ok(true)
+    }
+
+    /// The path of [`INTENT_FILE`], checked like a group file's.
+    pub(super) fn intent_path(&self) -> Result<PathBuf, StoreError> {
+        GroupStore::checked_path(self, Path::join(&GroupStore::group_dir(self), INTENT_FILE))
+    }
+
+    /// Removes [`INTENT_FILE`]; none there is fine.
+    fn drop_intent(&self) -> Result<(), StoreError> {
+        match std::fs::remove_file(GroupStore::intent_path(self)?) {
+            Ok(()) => Ok(()),
+            Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(StoreError::Io(e.to_string())),
+        }
     }
 
     /// Lays down `planned` at `path` and records it, as [`Self::transact_if`] does.
@@ -915,7 +993,7 @@ pub(super) fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result
     let stale = StoreError::Conflict {
         current_revision: head_rev,
     };
-    let (root, closed, keys) = if write.base_rev == head_rev {
+    let (mut root, closed, keys) = if write.base_rev == head_rev {
         run(root, closed, &ops).map_err(|failed| {
             StoreError::InvalidOp(format!(
                 "an op can't run on the group: {}",
@@ -959,6 +1037,11 @@ pub(super) fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result
             }
         }
     };
+    // A tile placed, or a tab another window listed, takes its ref from a tile that held it as a
+    // tab: the first holder keeps it, as a load keeps it.
+    if let Some(root) = &mut root {
+        drop_repeated_tabs(root, &mut vec![]);
+    }
     if let Some(why) = root.as_ref().and_then(root_problem) {
         return Err(StoreError::InvalidTree(why));
     }
@@ -1115,6 +1198,15 @@ fn op_refs_mut(op: &mut KitOp) -> Vec<&mut String> {
         KitOp::Reopen { entry, leaf_id } => {
             let mut refs = entry_refs_mut(entry);
             Vec::push(&mut refs, leaf_id);
+            refs
+        }
+        KitOp::Tabs {
+            leaf_id,
+            tabs,
+            active,
+        } => {
+            let mut refs = vec![leaf_id, active];
+            Extend::extend(&mut refs, <[String]>::iter_mut(tabs));
             refs
         }
         KitOp::Resize { .. } | KitOp::EvenOut { .. } => vec![],

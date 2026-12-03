@@ -7,15 +7,20 @@
 //! nothing. The target is written first (`place`, or the zone's `splitAt`), then the source
 //! (`close`), each as the caller's [`Writer`] and compare-and-set at its `baseRev`. A person's
 //! stale base is rebased, an agent's is a conflict naming the head. A crash or a failed source
-//! write leaves the tile in two files, never in none; the next move of it finds it already in
-//! the target and writes only the source's removal.
+//! write leaves the tile in two files, never in none, and the move's intent on disk: the next
+//! load finishes it ([`GroupStore::finish_cut_move`]), so the target's copy wins and the
+//! source's is closed. The next move of it also finds it already in the target and writes only
+//! the source's removal.
 
 use super::ops::{leaf_node, KitOp, Target};
 use super::shape::{OwnerKind, SavedNode};
 use super::store::{
-    plan_write, root_problem, Body, GroupStore, Head, Placed, Planned, StoreError, StoreWrite,
-    Writer,
+    plan_write, root_problem, Body, GroupStore, Head, PairIntent, Placed, Planned, StoreError,
+    StoreWrite, Writer,
 };
+
+/// The [`Writer::System`] kind of a cut-short move's finishing write.
+const FINISH_KIND: &str = "finish_move";
 
 /// One tile's move between two files of the store.
 #[derive(Debug, Clone, PartialEq)]
@@ -85,8 +90,13 @@ impl GroupStore {
             error,
         })?;
         let from_path = self.path_of(&mv.from)?;
+        let intent = PairIntent {
+            first: String::clone(&mv.to),
+            second: String::clone(&mv.from),
+            leaf_id: String::clone(&mv.leaf_id),
+        };
         let (to, from) =
-            self.transact_pair(to_path, from_path, |to_path, to, from_path, from| {
+            self.transact_pair(to_path, from_path, &intent, |to_path, to, from_path, from| {
                 plan_move(mv, writer, (to_path, to), (from_path, from))
             })?;
         Ok(Moved {
@@ -94,6 +104,56 @@ impl GroupStore {
             to: to.map(placed_of).transpose()?,
         })
     }
+}
+
+impl GroupStore {
+    /// Finishes a move a crash or a failed source write cut short: when the target and the
+    /// source both hold the tile, the target's copy wins and the source's is closed, as the
+    /// app. Run before every load with the tiles flag on; a failure is logged and the load goes
+    /// on.
+    pub(super) fn finish_cut_move(&self) {
+        if !self.tiles {
+            return;
+        }
+        match GroupStore::finish_pair(self, plan_finish) {
+            Ok(true) => log::info!(target: "group_store", "finished a move a restart cut short"),
+            Ok(false) => {}
+            Err(e) => log::warn!(target: "group_store", "a cut-short move not finished: {e}"),
+        }
+    }
+}
+
+/// The source's close of `intent`'s tile, when the target (`to`) and the source (`from`) both
+/// hold it; `None` when only one does, so nothing is written.
+fn plan_finish(
+    intent: &PairIntent,
+    from_path: &std::path::Path,
+    to: &Head,
+    from: &Head,
+) -> Result<Option<Planned>, StoreError> {
+    let holds = |head: &Head| match head {
+        Head::File(loaded) => Option::is_some_and(Option::as_ref(&loaded.file.root), |root| {
+            Option::is_some(&leaf_node(root, &intent.leaf_id))
+        }),
+        _ => false,
+    };
+    let Head::File(loaded) = from else {
+        return Ok(None);
+    };
+    if !holds(to) || !holds(from) {
+        return Ok(None);
+    }
+    let close = StoreWrite {
+        writer: Writer::System {
+            kind: String::from(FINISH_KIND),
+        },
+        base_rev: loaded.file.rev,
+        owner: loaded.file.owner,
+        ops: vec![KitOp::Close {
+            leaf_id: String::clone(&intent.leaf_id),
+        }],
+    };
+    Result::map(plan_write(from_path, from, &close), Some)
 }
 
 fn placed_of(planned: Planned) -> Result<Placed, MoveError> {
@@ -513,5 +573,82 @@ mod tests {
         let err = GroupStore::move_tile(&s, &m, &person()).unwrap_err();
         assert_eq!(err.error, StoreError::TilesOff);
         assert!(!home.path().join("users").exists());
+    }
+
+    /// Lays down the intent a move from `a` to `b` of `leaf` saves before its first write, as a
+    /// crash between its two writes leaves it.
+    fn cut_short(store: &GroupStore, leaf: &str) {
+        let intent = PairIntent {
+            first: "b".into(),
+            second: "a".into(),
+            leaf_id: leaf.into(),
+        };
+        let path = GroupStore::intent_path(store).unwrap();
+        std::fs::write(path, serde_json::to_vec(&intent).unwrap()).unwrap();
+    }
+
+    fn intent_left(store: &GroupStore) -> bool {
+        GroupStore::intent_path(store).unwrap().exists()
+    }
+
+    #[test]
+    fn a_move_leaves_no_intent_behind() {
+        let home = tempdir().unwrap();
+        let s = two(home.path());
+        GroupStore::move_tile(&s, &mv(&s, "t1"), &person()).unwrap();
+        assert!(!intent_left(&s));
+    }
+
+    #[test]
+    fn a_move_cut_between_its_writes_is_finished_on_the_next_load_and_the_target_wins() {
+        let home = tempdir().unwrap();
+        let s = store(home.path(), true);
+        put(&s, "a", &["t1", "t2"]);
+        put(&s, "b", &["t3", "t1"]);
+        let target_rev = rev(&s, "b");
+        cut_short(&s, "t1");
+        assert_eq!(ids(&s, "a"), ["t2"]);
+        assert_eq!(ids(&s, "b"), ["t3", "t1"]);
+        assert_eq!(rev(&s, "b"), target_rev);
+        assert!(!intent_left(&s));
+    }
+
+    #[test]
+    fn a_window_read_finishes_a_cut_short_move_before_it_answers() {
+        let home = tempdir().unwrap();
+        let s = store(home.path(), true);
+        put(&s, "a", &["t1", "t2"]);
+        put(&s, "b", &["t3", "t1"]);
+        cut_short(&s, "t1");
+        let (_, tree, _) = GroupStore::group_head(&s, "a").unwrap().unwrap();
+        let tree = tree.unwrap();
+        assert!(leaf_node(&tree, "t1").is_none());
+        assert!(leaf_node(&tree, "t2").is_some());
+        assert!(!intent_left(&s));
+    }
+
+    #[test]
+    fn a_move_cut_before_its_target_write_keeps_the_source_and_writes_nothing() {
+        let home = tempdir().unwrap();
+        let s = two(home.path());
+        let (from_rev, to_rev) = (rev(&s, "a"), rev(&s, "b"));
+        cut_short(&s, "t1");
+        assert_eq!(ids(&s, "a"), ["t1", "t2"]);
+        assert_eq!(ids(&s, "b"), ["t3"]);
+        assert_eq!((rev(&s, "a"), rev(&s, "b")), (from_rev, to_rev));
+        assert!(!intent_left(&s));
+    }
+
+    #[test]
+    fn an_unreadable_intent_is_dropped_with_nothing_written() {
+        let home = tempdir().unwrap();
+        let s = store(home.path(), true);
+        put(&s, "a", &["t1", "t2"]);
+        put(&s, "b", &["t3", "t1"]);
+        let from_rev = rev(&s, "a");
+        std::fs::write(GroupStore::intent_path(&s).unwrap(), b"not json").unwrap();
+        assert_eq!(ids(&s, "a"), ["t1", "t2"]);
+        assert_eq!(rev(&s, "a"), from_rev);
+        assert!(!intent_left(&s));
     }
 }

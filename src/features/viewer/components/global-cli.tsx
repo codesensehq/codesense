@@ -14,7 +14,11 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
-import { TileHostMount, useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import {
+  TiledTerminalReconcile,
+  TileHostMount,
+  useTilesFlag,
+} from "@/features/shell/components/tile-host-mount";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import {
@@ -63,7 +67,9 @@ function useCliTeams(activeTeam: string | null): string[] {
  * With tiles on, the tile host draws the active team's workspaces as leaves of its tree and owns
  * every terminal body; each team keeps only its empty state and overlays here, over the host.
  * While the section is hidden (`hostTiles` off) no tile host mounts, here or over the content
- * area, and the section draws no terminal body.
+ * area, and the section draws no terminal body. Its orphan reconcile stays mounted either way,
+ * so a tiled terminal no tile holds (a closed satellite's) returns to its tray at once, not when
+ * the section next shows.
  * While the flag is read the section shows a skeleton and mounts neither, so no terminal mounts
  * twice.
  */
@@ -103,6 +109,7 @@ export function GlobalCli({
         <div data-testid="global-cli-skeleton" aria-busy="true" className="flex-1 min-h-0" />
       ) : tiles ? (
         <>
+          <TiledTerminalReconcile teamKey={teamKey} />
           {/* A story workspace's header: an F6 stop after the nav and before the tiles. */}
           {hostTiles && <StoryWorkspaceHeader teamKey={teamKey} />}
           <div className="relative flex flex-col flex-1 min-h-0">

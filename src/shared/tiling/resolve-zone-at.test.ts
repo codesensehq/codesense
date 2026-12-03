@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   CENTRE_BAND,
   EDGE_BANDS,
+  LANDING_BANDS,
   bandRect,
+  landingRect,
   resolveZoneAt,
   zoneLabel,
   type ZoneTile,
@@ -189,5 +191,25 @@ describe("resolveZoneAt for a drag", () => {
     expect(zoneLabel({ side: "bottom", action: "split" })).toBe("Split down");
     expect(zoneLabel({ side: "center", action: "join" })).toBe("Join as tab");
     expect(zoneLabel({ side: "center", action: "swap" })).toBe("Swap");
+  });
+});
+
+describe("landingRect", () => {
+  it("is the half of the tile toward an edge, and the whole tile at the centre", () => {
+    expect(landingRect(A.rect, "left")).toEqual({ left: 0, top: 0, width: 200, height: 200 });
+    expect(landingRect(A.rect, "right")).toEqual({ left: 200, top: 0, width: 200, height: 200 });
+    expect(landingRect(B.rect, "top")).toEqual({ left: 400, top: 0, width: 400, height: 100 });
+    expect(landingRect(B.rect, "bottom")).toEqual({ left: 400, top: 100, width: 400, height: 100 });
+    expect(landingRect(B.rect, "center")).toEqual(B.rect);
+  });
+
+  it("holds every edge band inside the landing it previews", () => {
+    for (const band of EDGE_BANDS) {
+      const landing = LANDING_BANDS[band.side];
+      expect(band.x).toBeGreaterThanOrEqual(landing.x);
+      expect(band.y).toBeGreaterThanOrEqual(landing.y);
+      expect(band.x + band.w).toBeLessThanOrEqual(landing.x + landing.w + 1e-9);
+      expect(band.y + band.h).toBeLessThanOrEqual(landing.y + landing.h + 1e-9);
+    }
   });
 });

@@ -29,9 +29,9 @@ interface WindowsE2eSeed {
  *  what the seed writes; a spec that needs more written adds an optional field on both sides.
  *  The fields here are `main`'s own, never sent to the seed. */
 interface WindowsE2eSeedOptions {
-  /** Make the seeded team `main`'s active team, so its terminal section and tile host show (and
-   *  with them what runs only there, like the tiled terminal reconcile). The seed resolves once
-   *  the tile host mounts. Off by default: `main` then keeps the team it booted with. */
+  /** Make the seeded team `main`'s active team, so its terminal section and tile host show. The
+   *  seed resolves once the tile host mounts. Off by default: `main` then keeps the team it
+   *  booted with. */
   activeTeam?: boolean;
 }
 
