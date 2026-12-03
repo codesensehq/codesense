@@ -264,10 +264,11 @@ describe("with the flag off, or no tile on screen", () => {
     expect(undo.record).not.toHaveBeenCalled();
   });
 
-  it("a tree of workspaces alone keeps today's keys", () => {
+  it("a tree of workspaces alone keeps today's keys, and an open joins the current workspace", () => {
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
     expect(focusTileToward("right")).toBe(false);
-    expect(openKeyInTiles(TEAM, SPEC)).toBe(false);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: SPEC });
   });
 
   it("a workspace's own tabs are not tile tabs", () => {
@@ -874,6 +875,25 @@ describe("content opened with the tiles on", () => {
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
   });
 
+  it("joins the current workspace as a tab when every tile is full", () => {
+    seed(TREE, PLAN);
+    const full = (cell: string) => ({
+      keys: [cell, ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `${cell}-${i}`)],
+      active: cell,
+    });
+    useTileCellTabs.getState().update(
+      TEAM,
+      () =>
+        new Map([
+          [BOARD, full(BOARD)],
+          [PLAN, full(PLAN)],
+        ]),
+    );
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: SPEC });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
   it("says so, and changes nothing, when every tile is full", () => {
     seed();
     const full = (cell: string) => ({
@@ -884,6 +904,7 @@ describe("content opened with the tiles on", () => {
       TEAM,
       () =>
         new Map([
+          ["w1", full("w1")],
           [BOARD, full(BOARD)],
           [PLAN, full(PLAN)],
         ]),
@@ -1261,6 +1282,7 @@ describe("a file tab closed with the tiles on", () => {
       TEAM,
       () =>
         new Map([
+          ["w1", full("w1")],
           [BOARD, full(BOARD)],
           [PLAN, full(PLAN)],
         ]),
