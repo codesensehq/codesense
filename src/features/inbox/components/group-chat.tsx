@@ -34,7 +34,6 @@ import { Ico, navRow } from "./primitives";
 import "@/features/workspace-chat/workspace-chat.css";
 
 export const groupKey = (workspaceId: string) => `group:${workspaceId}`;
-/** Shown when a staged GIF's team is no longer the room's, so it is dropped unsent. */
 export interface GroupRoom {
   workspaceId: string;
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;

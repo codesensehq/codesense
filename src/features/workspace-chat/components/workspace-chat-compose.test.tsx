@@ -792,6 +792,30 @@ describe("tile forms", () => {
     expect(GIF_POPOVER_ROOM_PX).toBe(height + gap);
   });
 
+  it("the emoji sheet takes the kit's columns for its width; the popover keeps eight at most", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    const width = (el: Element, value: number) =>
+      Object.defineProperty(el, "clientWidth", { configurable: true, value });
+    const cols = () => Number(emojiPicker().style.getPropertyValue("--ep-cols"));
+    width(document.querySelector(".wc-emoji-anchor")!, 540);
+    resize(540, 600);
+    expect(document.querySelector(".wc")!.hasAttribute("data-gif-sheet")).toBe(false);
+    fireEvent.click(emojiButton());
+    await settle();
+    expect(cols()).toBe(8);
+    fireEvent.click(emojiButton());
+    resize(540, 300);
+    expect(document.querySelector(".wc")!.hasAttribute("data-gif-sheet")).toBe(true);
+    fireEvent.click(emojiButton());
+    await settle();
+    const grid = emojiPicker().querySelector<HTMLElement>(".ep-grid")!;
+    grid.style.padding = "0 6px";
+    width(grid, 540);
+    resize(540, 300);
+    expect(cols()).toBeGreaterThan(8);
+    expect(cols()).toBe(14);
+  });
+
   /** The picker open as a sheet, with what it covers inert. */
   async function openSheet() {
     resize(540, 300);

@@ -27,7 +27,14 @@ interface Picker {
 const chat = () =>
   (
     window as unknown as {
-      codesense: { kit: { chat: { emojiPicker(el: Element, o: Row): Picker } } };
+      codesense: {
+        kit: {
+          chat: {
+            emojiPicker(el: Element, o: Row): Picker;
+            emojiColumns(width: number, o?: { max?: number; chrome?: number }): number;
+          };
+        };
+      };
     }
   ).codesense.kit.chat;
 
@@ -361,5 +368,96 @@ describe("kit.chat.emojiPicker", () => {
     s.onClose.mockClear();
     s.outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
     expect(s.onClose).not.toHaveBeenCalled();
+  });
+
+  it("with Recent hidden, the tab arrows skip it and wrap between the visible tabs", async () => {
+    const s = setup({ recents: () => [] });
+    s.picker.open();
+    await settle();
+    const visible = [
+      ...s.picker.root.querySelectorAll<HTMLButtonElement>('[role="tab"]:not([hidden])'),
+    ];
+    expect(visible[0]!.dataset.key).not.toBe("recent");
+    visible[0]!.focus();
+    key(visible[0]!, "ArrowLeft");
+    expect(document.activeElement).toBe(visible.at(-1));
+    key(visible.at(-1)!, "ArrowRight");
+    expect(document.activeElement).toBe(visible[0]);
+    const stops = [...s.picker.root.querySelectorAll<HTMLButtonElement>('[role="tab"]')].filter(
+      (tab) => tab.tabIndex === 0,
+    );
+    expect(stops).toEqual([visible[0]]);
+  });
+
+  it("moves round the skin tone radios with the arrows, one Tab stop", async () => {
+    const s = setup();
+    s.picker.open();
+    await settle();
+    s.$(".ep-tone")!.click();
+    const radios = [...s.picker.root.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(document.activeElement).toBe(radios[0]);
+    key(radios[0]!, "ArrowLeft");
+    expect(document.activeElement).toBe(radios.at(-1));
+    key(radios.at(-1)!, "ArrowRight");
+    expect(document.activeElement).toBe(radios[0]);
+    key(radios[0]!, "ArrowRight");
+    expect(document.activeElement).toBe(radios[1]);
+    expect(radios.filter((radio) => radio.tabIndex === 0)).toEqual([radios[1]]);
+    expect(s.onTone).not.toHaveBeenCalled();
+    expect(s.parentKeys).not.toHaveBeenCalled();
+  });
+
+  it("ignores keys while an IME is composing: no pick, no move", async () => {
+    const s = setup();
+    s.picker.open();
+    await settle();
+    const composing = (target: Element, name: string, init: KeyboardEventInit) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }),
+      );
+    s.search().value = "party";
+    composing(s.search(), "Enter", { isComposing: true });
+    expect(s.onPick).not.toHaveBeenCalled();
+    expect(s.picker.isOpen()).toBe(true);
+    s.search().value = "";
+    key(s.search(), "ArrowDown");
+    const [first, second] = s.cells("Recent");
+    composing(first!, "Enter", { keyCode: 229 });
+    composing(first!, "ArrowRight", { isComposing: true });
+    expect(s.onPick).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(first);
+    key(first!, "ArrowRight");
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("refresh() redraws the tone button and pressed states in place, and does nothing closed", async () => {
+    let tone = 0;
+    let mine = new Set<string>();
+    const hint = vi.fn((glyph: string | null) =>
+      glyph === null ? null : { pressed: mine.has(glyph) },
+    );
+    const s = setup({ tone: () => tone, hint });
+    s.picker.refresh();
+    expect(hint).not.toHaveBeenCalled();
+    s.picker.open();
+    await settle();
+    const party = s.cells("Recent")[1]!;
+    expect(party.getAttribute("aria-pressed")).toBe("false");
+    mine = new Set(["🎉"]);
+    tone = 2;
+    s.picker.refresh();
+    expect(s.cells("Recent")[1]).toBe(party);
+    expect(party.getAttribute("aria-pressed")).toBe("true");
+    expect(s.$(".ep-tone")!.getAttribute("aria-label")).toBe("Skin tone: Medium-light");
+  });
+
+  it("emojiColumns fits 36px cells in a width, between 1 and the cap", () => {
+    const { emojiColumns } = chat();
+    expect(emojiColumns(540)).toBe(13);
+    expect(emojiColumns(540, { chrome: 0 })).toBe(15);
+    expect(emojiColumns(540, { max: 8 })).toBe(8);
+    expect(emojiColumns(2000)).toBe(16);
+    expect(emojiColumns(20)).toBe(1);
+    expect(emojiColumns(Number.NaN)).toBe(1);
   });
 });

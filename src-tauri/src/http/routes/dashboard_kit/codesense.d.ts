@@ -822,6 +822,8 @@ declare namespace CodesenseSdk {
     gifStage(element: HTMLElement, options: GifStageOptions): GifStageHandle;
     /** The emoji picker (a dialog, "All emoji"), appended to `element` and closed until `open()`: search, skin tone, categories and Recent over the kit's emoji data. The page says what Recent shows, keeps the skin tone and places it. */
     emojiPicker(element: HTMLElement, options: EmojiPickerOptions): EmojiPickerHandle;
+    /** The columns of 36px emoji cells that fit `width`, for `emojiPicker`'s `setColumns`: at least 1, at most `max` (the picker's 16 by default; an anchored popover passes 8). `chrome` is the picker's padding and gutter (40 by default; 0 for a width measured inside them). */
+    emojiColumns(width: number, options?: { max?: number; chrome?: number }): number;
     /** The `:` shortcode list on a composer's textarea: `:` and two letters, at the start or after a space, list up to six matching emoji in `host` (a listbox the textarea points at with aria-activedescendant). ↑↓ move, Enter or Tab replace the shortcode with the emoji, Esc closes the list for that shortcode; its keys never reach the page while it is open. */
     emojiShortcodes(textarea: HTMLTextAreaElement, options: EmojiShortcodesOptions): EmojiShortcodesHandle;
   }
