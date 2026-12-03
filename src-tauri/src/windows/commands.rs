@@ -79,7 +79,7 @@ pub async fn window_set_repo(
     crate::commands::async_helpers::await_blocking("window_set_repo", move || {
         let registry = tauri::Manager::state::<WindowRegistry>(&app);
         // The sink is taken under the lock and read outside it: the read walks the disk.
-        let sink = registry.locked().sink();
+        let sink = super::registry::Locked::sink(&registry.locked());
         let attached = persist::PersistSink::attached_repos(&*sink).unwrap_or_default();
         registry.set_repo(&app, &label, repo, &attached)
     })
