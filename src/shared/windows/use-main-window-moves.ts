@@ -7,7 +7,7 @@
  * listeners sit on `main`'s own webview.
  */
 import { useEffect } from "react";
-import { leaveShownGroup } from "@/features/viewer/lib/group-menu";
+import { leaveShown } from "@/features/viewer/lib/group-menu";
 import { windowHandOffAck } from "@/tauri/commands";
 import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
@@ -32,7 +32,7 @@ export function useMainWindowMoves() {
       mainTabSide(),
       windowHandOffAck,
       tileHandOffSide(),
-      layoutHandOff(leaveShownGroup),
+      layoutHandOff(leaveShown),
     );
     // A group: a listen that fails to register (no Tauri runtime) is caught when it fails,
     // not at unmount, and one still pending at unmount unlistens when it lands.
