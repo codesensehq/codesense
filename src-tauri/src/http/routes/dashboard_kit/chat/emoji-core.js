@@ -52,17 +52,19 @@ const LEAD='(?:^|\\s):';
 const SHORTCODE=new RegExp(`${LEAD}(\\p{L}\\p{M}*\\p{L}[\\p{L}\\p{M}\\p{N}_-]*)$`,'u');
 const OPENS=new RegExp(`${LEAD}\\p{L}?$`,'u');
 const SHORTCODE_CHAR=/[\p{L}\p{M}\p{N}_-]/u;
+// inValue(value, caret): a string and an integer caret within it.
+const inValue=(value,caret)=>typeof value==='string'&&Number.isInteger(caret)&&caret>=0&&caret<=value.length;
 // shortcodeAt(value, caret): the shortcode being typed at the caret, as {start, end, query} (start is the colon's index, end the caret's), or null. Not
 // after a word character (12:30, http://x, a:bc), not with one letter (:a), and not with the caret inside a word (:par|ty).
 export function shortcodeAt(value,caret){
- if(typeof value!=='string'||!Number.isInteger(caret)||caret<0||caret>value.length)return null;
+ if(!inValue(value,caret))return null;
  if(SHORTCODE_CHAR.test(value.charAt(caret)))return null;
  const m=SHORTCODE.exec(value.slice(0,caret));
  return m?{start:caret-m[1].length-1,end:caret,query:m[1]}:null;
 }
 // shortcodeOpening(value, caret): the colon's index when the text before the caret is a shortcode's colon with at most one letter after it, else -1.
 export function shortcodeOpening(value,caret){
- if(typeof value!=='string'||!Number.isInteger(caret)||caret<0||caret>value.length)return -1;
+ if(!inValue(value,caret))return -1;
  const before=value.slice(0,caret);
  return OPENS.test(before)?before.lastIndexOf(':'):-1;
 }
