@@ -104,6 +104,16 @@ describe("Arrange ▾", () => {
     expect(screen.getByTestId("tile-arrange-key").textContent).toBe("⌘⇧L");
   });
 
+  it("offers Grid from three tiles only", async () => {
+    seed(buildPresetTree("rows", ["w1", NOTES])!);
+    render(<TileArrangeMenu teamKey={TEAM} side="top" />);
+    await openMenu();
+    expect(screen.getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual([
+      "Side by side",
+      "Stacked",
+    ]);
+  });
+
   it("is not there with one tile", () => {
     seed({ kind: "leaf", id: "w1" });
     render(<TileArrangeMenu teamKey={TEAM} side="top" />);

@@ -24,6 +24,8 @@ import {
   pruneLeafToNeighbour,
   restoreLeaf,
   presetOfTree,
+  arrangementsFor,
+  ARRANGEMENTS,
 } from "./mosaic-tree";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id: id });
@@ -539,6 +541,14 @@ describe("presetOfTree", () => {
     expect(presetOfTree({ ...row, sizes: [50, 25, 25] } as typeof row)).toBe("custom");
     const nested = splitAt(buildPresetTree("columns", ["a", "b"])!, "b", "column", "after", "c");
     expect(presetOfTree(nested)).toBe("custom");
+  });
+});
+
+describe("arrangementsFor", () => {
+  it("offers Grid from three tiles, in ARRANGEMENTS' order", () => {
+    expect(arrangementsFor(2)).toEqual(["columns", "rows"]);
+    expect(arrangementsFor(3)).toEqual(ARRANGEMENTS);
+    expect(ARRANGEMENTS).toEqual(["columns", "rows", "grid"]);
   });
 });
 

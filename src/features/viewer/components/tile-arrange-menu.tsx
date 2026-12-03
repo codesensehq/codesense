@@ -4,9 +4,10 @@
  * each keeping its tabs, or evens out their sizes keeping the layout. Each pick is one undo step
  * (`arrangeTiles`, `evenOutTiles`). The button names the layout the tiles show, read from the
  * tree itself (`presetOfTree`), so a drag or a resize since reads Custom, and an undo reads what
- * it put back. ⌘⇧L steps through the three layouts (`cycleTileArrangement`); the menu heads its
- * layouts with that key, and the button announces it. Shown while the workspace holds two tiles or
- * more.
+ * it put back. Grid is offered from three tiles, as two in a grid are side by side
+ * (`arrangementsFor`). ⌘⇧L steps through the layouts offered (`cycleTileArrangement`); the menu
+ * heads them with that key, and the button announces it. Shown while the workspace holds two
+ * tiles or more.
  */
 import { ChevronDown, Columns2, LayoutGrid, LayoutPanelLeft, Rows2 } from "lucide-react";
 
@@ -24,27 +25,30 @@ import { CHROME_ICON } from "@/shared/components/chrome-control";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
-import { leafWorkspaceIds, presetOfTree, type LayoutPreset } from "@/shared/tiling/mosaic-tree";
+import {
+  arrangementsFor,
+  leafWorkspaceIds,
+  presetOfTree,
+  type LayoutPreset,
+} from "@/shared/tiling/mosaic-tree";
 
 import { arrangeTiles } from "../lib/tile-key-actions";
 import { EvenOutItem } from "./tile-move-menu";
 
-const ARRANGEMENTS: ReadonlyArray<{
-  preset: LayoutPreset;
-  label: string;
-  Icon: typeof Columns2;
-}> = [
-  { preset: "columns", label: "Side by side", Icon: Columns2 },
-  { preset: "rows", label: "Stacked", Icon: Rows2 },
-  { preset: "grid", label: "Grid", Icon: LayoutGrid },
-];
+/** Each arrangement's name and icon, by its key in `ARRANGEMENTS`. */
+const SHOWN: Record<LayoutPreset, { label: string; Icon: typeof Columns2 }> = {
+  columns: { label: "Side by side", Icon: Columns2 },
+  rows: { label: "Stacked", Icon: Rows2 },
+  grid: { label: "Grid", Icon: LayoutGrid },
+};
 
 export function TileArrangeMenu({ teamKey, side }: { teamKey: string; side: "top" | "bottom" }) {
   const tree = useViewerStore((s) => selectForegroundTileRoot(s, teamKey));
   const cycleKey = useEffectiveShortcut("viewer.cycle-foreground-layout");
-  if (!tree || leafWorkspaceIds(tree).length < 2) return null;
+  const count = tree ? leafWorkspaceIds(tree).length : 0;
+  if (!tree || count < 2) return null;
   const current = presetOfTree(tree);
-  const shown = ARRANGEMENTS.find((a) => a.preset === current);
+  const shown = current === "custom" ? null : SHOWN[current];
   const label = shown?.label ?? "Custom";
   const Icon = shown?.Icon ?? LayoutPanelLeft;
   return (
@@ -74,12 +78,15 @@ export function TileArrangeMenu({ teamKey, side }: { teamKey: string; side: "top
           value={current}
           onValueChange={(value) => arrangeTiles(value as LayoutPreset, teamKey)}
         >
-          {ARRANGEMENTS.map(({ preset, label: name, Icon: ItemIcon }) => (
-            <DropdownMenuRadioItem key={preset} value={preset}>
-              <ItemIcon {...CHROME_ICON} aria-hidden="true" />
-              {name}
-            </DropdownMenuRadioItem>
-          ))}
+          {arrangementsFor(count).map((preset) => {
+            const { label: name, Icon: ItemIcon } = SHOWN[preset];
+            return (
+              <DropdownMenuRadioItem key={preset} value={preset}>
+                <ItemIcon {...CHROME_ICON} aria-hidden="true" />
+                {name}
+              </DropdownMenuRadioItem>
+            );
+          })}
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator />
         <EvenOutItem teamKey={teamKey} />

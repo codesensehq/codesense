@@ -588,15 +588,18 @@ describe("Arrange", () => {
     expect(presetOfTree(tree()!)).toBe("grid");
   });
 
-  it("⌘⇧L moves two tiles every press: a grid of two is side by side, so Stacked is next", () => {
-    seed({ kind: "split", axis: "column", sizes: [50, 50], children: [leaf("w1"), leaf(BOARD)] });
-    const before = tree();
-    expect(cycleTileArrangement(TEAM)).toBe(true);
-    expect(tree()).not.toEqual(before);
-    expect(presetOfTree(tree()!)).toBe("columns");
-    expect(cycleTileArrangement(TEAM)).toBe(true);
-    expect(presetOfTree(tree()!)).toBe("rows");
-    expect(undo.record).toHaveBeenCalledTimes(2);
+  it("⌘⇧L toggles two tiles between Side by side and Stacked, Grid not offered", () => {
+    seed({ kind: "split", axis: "row", sizes: [70, 30], children: [leaf("w1"), leaf(BOARD)] });
+    const steps = [1, 2, 3].map(() => {
+      expect(cycleTileArrangement(TEAM)).toBe(true);
+      return { preset: presetOfTree(tree()!), axis: (tree() as { axis?: string }).axis };
+    });
+    expect(steps).toEqual([
+      { preset: "columns", axis: "row" },
+      { preset: "rows", axis: "column" },
+      { preset: "columns", axis: "row" },
+    ]);
+    expect(undo.record).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -48,9 +48,10 @@ import {
   type LayoutSnapshot,
 } from "@/shared/tiling/layout-undo";
 import {
+  arrangementsFor,
   buildPresetTree,
   evenSizes,
-  isPresetTree,
+  isArrangedAs,
   leafWorkspaceIds,
   presetOfTree,
   swapLeaves,
@@ -853,27 +854,30 @@ export function evenOutTiles(teamKey = getActiveTeamKey()): boolean {
  *  with the flag off or no tile on screen. */
 export function arrangeTiles(preset: LayoutPreset, teamKey = getActiveTeamKey()): boolean {
   const scope = scopeOf(teamKey, { workspacesOnly: true });
+  return scope ? arrangeIn(scope, preset) : false;
+}
+
+/** ⌘⇧L with tiles on: `teamKey`'s tiles step to the next arrangement Arrange ▾ offers them (Side
+ *  by side → Stacked → Grid, Grid from three tiles), as `arrangeTiles` does (one undo step); a
+ *  layout from a drag starts at Side by side. False with the flag off or no tile on screen. */
+export function cycleTileArrangement(teamKey = getActiveTeamKey()): boolean {
+  const scope = scopeOf(teamKey, { workspacesOnly: true });
   const tree = scope?.layout.tree;
   if (!scope || !tree) return false;
+  const ring = arrangementsFor(leafWorkspaceIds(tree).length);
+  const at = ring.indexOf(presetOfTree(tree) as LayoutPreset);
+  return arrangeIn(scope, ring[(at + 1) % ring.length]);
+}
+
+function arrangeIn(scope: TileScope, preset: LayoutPreset): boolean {
+  const tree = scope.layout.tree;
+  if (!tree) return false;
   const next = buildPresetTree(preset, leafWorkspaceIds(tree));
-  if (next && !isPresetTree(tree, preset)) {
+  if (next && !isArrangedAs(tree, next)) {
     commit(scope, { ...scope.layout, tree: next }, { gesture: "layout.preset" });
   }
   return true;
 }
-
-/** ⌘⇧L with tiles on: `teamKey`'s tiles step to the next arrangement, Side by side → Stacked →
- *  Grid → Side by side, as `arrangeTiles` does (one undo step); a layout from a drag starts at Side
- *  by side. Two tiles as a grid are side by side, so they step to Stacked next. False with the flag
- *  off or no tile on screen. */
-export function cycleTileArrangement(teamKey = getActiveTeamKey()): boolean {
-  const tree = scopeOf(teamKey, { workspacesOnly: true })?.layout.tree;
-  if (!tree) return false;
-  const at = ARRANGE_RING.indexOf(presetOfTree(tree) as LayoutPreset);
-  return arrangeTiles(ARRANGE_RING[(at + 1) % ARRANGE_RING.length], teamKey);
-}
-
-const ARRANGE_RING: readonly LayoutPreset[] = ["columns", "rows", "grid"];
 
 /** ⌥⇧⌘+arrow: the focused tile's shown tab joins the tile beside, or splits off into its own. */
 export function moveFocusedTabToward(direction: TileDirection): boolean {
