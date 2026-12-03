@@ -1518,6 +1518,29 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
             }
         }
     }
+    // Each config override has one launch owner, so no recorded spawn repeats one; a second
+    // owner would otherwise be blessed into the golden on a re-record.
+    for (key, row) in &golden {
+        let argv: Vec<&str> = row["spawn"]["argv"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let mut overrides = std::collections::BTreeSet::new();
+        for (at, arg) in argv.iter().enumerate() {
+            let value = match *arg {
+                "-c" | "--config" => argv.get(at + 1).copied(),
+                _ => arg.strip_prefix("--config="),
+            };
+            if let Some(value) = value {
+                assert!(
+                    overrides.insert(value),
+                    "{key}: the spawn repeats the config override {value}"
+                );
+            }
+        }
+    }
     let text = serde_json::to_string_pretty(&serde_json::Value::Object(golden)).unwrap();
     // The installed bridge lives under the home dir, which tests running alongside this
     // one may point elsewhere.

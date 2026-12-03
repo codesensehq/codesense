@@ -267,14 +267,6 @@
       ],
       "env": [
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CLAUDE_CODE_ENABLE_TELEMETRY",
           "1"
         ],
@@ -317,6 +309,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -902,14 +902,6 @@
       ],
       "env": [
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CLAUDE_CODE_ENABLE_TELEMETRY",
           "1"
         ],
@@ -952,6 +944,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -1334,22 +1334,12 @@
         "-c",
         "analytics.enabled=false",
         "-c",
-        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"}}",
-        "-c",
-        "otel.exporter={otlp-http={endpoint=\"http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>/v1/logs\",protocol=\"json\"}}"
+        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"}}"
       ],
       "env": [
         [
           "CODEX_HOME",
           "<TMP>/account"
-        ],
-        [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
         ],
         [
           "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -1386,6 +1376,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -1542,22 +1540,12 @@
         "-c",
         "analytics.enabled=false",
         "-c",
-        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"}}",
-        "-c",
-        "otel.exporter={otlp-http={endpoint=\"http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>/v1/logs\",protocol=\"json\"}}"
+        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"}}"
       ],
       "env": [
         [
           "CODEX_HOME",
           "<TMP>/account"
-        ],
-        [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
         ],
         [
           "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -1594,6 +1582,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -2616,14 +2612,6 @@
           "<HOME>/xdg-config"
         ],
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CODESENSE_USAGE_ENDPOINT",
           "http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>"
         ],
@@ -2662,6 +2650,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -2838,14 +2834,6 @@
           "<HOME>/xdg-config"
         ],
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CODESENSE_USAGE_ENDPOINT",
           "http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>"
         ],
@@ -2884,6 +2872,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -3271,14 +3267,6 @@
       ],
       "env": [
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CLAUDE_CODE_ENABLE_TELEMETRY",
           "1"
         ],
@@ -3321,6 +3309,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -3914,14 +3910,6 @@
       ],
       "env": [
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CLAUDE_CODE_ENABLE_TELEMETRY",
           "1"
         ],
@@ -3964,6 +3952,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -4371,22 +4367,12 @@
         "-c",
         "analytics.enabled=false",
         "-c",
-        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"slack\"],enabled=true,required=false}}",
-        "-c",
-        "otel.exporter={otlp-http={endpoint=\"http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>/v1/logs\",protocol=\"json\"}}"
+        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"slack\"],enabled=true,required=false}}"
       ],
       "env": [
         [
           "CODEX_HOME",
           "<TMP>/account"
-        ],
-        [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
         ],
         [
           "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -4423,6 +4409,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -4592,22 +4586,12 @@
         "-c",
         "analytics.enabled=false",
         "-c",
-        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"}}",
-        "-c",
-        "otel.exporter={otlp-http={endpoint=\"http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>/v1/logs\",protocol=\"json\"}}"
+        "mcp_servers={codex_apps={enabled=false,url=\"http://127.0.0.1:9\"},\"codesense_scope_<ALIAS>\"={command=\"<CLI_DIR>/codex\",args=[\"--local-scope\",\"<SCOPE_DIR>/local-relay.json\",\"--server-id\",\"codesense\"],enabled=true,required=true,default_tools_approval_mode=\"approve\"}}"
       ],
       "env": [
         [
           "CODEX_HOME",
           "<TMP>/account"
-        ],
-        [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
         ],
         [
           "OTEL_EXPORTER_OTLP_ENDPOINT",
@@ -4644,6 +4628,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -13965,14 +13957,6 @@
           "<HOME>/xdg-config"
         ],
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CODESENSE_USAGE_ENDPOINT",
           "http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>"
         ],
@@ -14011,6 +13995,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
@@ -14197,14 +14189,6 @@
           "<HOME>/xdg-config"
         ],
         [
-          "CODESENSE_TAB_SESSION_ID",
-          "<SESSION_ID>"
-        ],
-        [
-          "CODESENSE_API_PORT",
-          "4321"
-        ],
-        [
           "CODESENSE_USAGE_ENDPOINT",
           "http://127.0.0.1:4321/api/v1/telemetry/<SESSION_ID>"
         ],
@@ -14243,6 +14227,14 @@
         [
           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
           "0"
+        ],
+        [
+          "CODESENSE_TAB_SESSION_ID",
+          "<SESSION_ID>"
+        ],
+        [
+          "CODESENSE_API_PORT",
+          "4321"
         ]
       ],
       "env_remove": [
