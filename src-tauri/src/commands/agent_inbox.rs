@@ -2599,7 +2599,10 @@ pub(crate) fn text_with_media(text: String, attachments: &[crate::media::Attachm
         })
         .collect();
     if images > 0 {
-        suffixes.push(format!("({images} {})", if images == 1 { "image" } else { "images" }));
+        suffixes.push(format!(
+            "({images} {})",
+            if images == 1 { "image" } else { "images" }
+        ));
     }
     if suffixes.is_empty() {
         text
