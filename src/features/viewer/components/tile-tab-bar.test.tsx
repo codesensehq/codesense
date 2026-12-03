@@ -429,6 +429,7 @@ describe("TileTabBar in a narrow tile", () => {
     ]);
     // Each row wears the one "?" mark, whatever badge its tab carries.
     expect(items.every((item) => item.querySelector("[data-tile-tab-waiting]"))).toBe(true);
+    expect(items.every((item) => item.querySelector("[data-tile-tab-more-needs-name]"))).toBe(true);
   });
 
   it("+N keeps a folded crashed or offline agent's mark on its row and says so", async () => {
