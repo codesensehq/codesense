@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: MIT
+/**
+ * Named workspaces in the window: the slice (`named-workspaces`) holds the records, this opens
+ * them as `named` workspaces in the viewer store and keeps their agents current.
+ *
+ * - New workspace opens an "Untitled ‹n›" workspace at the team's folder and focuses it.
+ * - A workspace's agents follow its tabs: a tab opened in it is launched there (Discard stops
+ *   it); one that closes leaves the record. A saved workspace autosaves each change.
+ * - Close keeps every agent running (the tabs stay as a closed-but-running shadow). Discard
+ *   ends only the tabs launched there.
+ * - Reopening a saved workspace after a restart relaunches its agents: Claude resumes its
+ *   conversation, another CLI starts fresh in the same folder.
+ *
+ * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
+ */
+import { connectAgentSession, makeRealLaunchDeps } from "@/shared/lib/agent-session-launcher";
+import { logger } from "@/shared/lib/logger";
+import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import {
+  closeNamedWorkspace,
+  createNamedWorkspace,
+  deleteNamedWorkspace,
+  duplicateNamedWorkspace,
+  loadNamedWorkspaces,
+  namedWorkspaceById,
+  namedWorkspaceRows,
+  namedWorkspaceNameTaken,
+  openNamedWorkspace,
+  renameNamedWorkspace,
+  saveNamedWorkspace,
+  setDiscardedAgentsStopper,
+  setNamedWorkspaceAgents,
+  setNamedWorkspacesPersistence,
+  type NamedWorkspaceAgent,
+  type NamedWorkspaceCreator,
+} from "@/shared/stores/named-workspaces";
+import { useOrgStore } from "@/shared/stores/org-store";
+import {
+  selectRunningTerminalTabIndex,
+  useViewerStore,
+  type TerminalTab,
+} from "@/shared/stores/viewer-store";
+import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
+
+/** The `agentKey` a plain terminal tab records. */
+export const TERMINAL_AGENT = "terminal";
+
+const viewer = () => useViewerStore.getState();
+
+/** The team's folder, the cwd a new workspace starts in; "" before the team is known. */
+function teamFolder(teamKey: string): string {
+  const orgs = useOrgStore.getState();
+  const content = resolveTeamContentContext(teamKey, orgs.orgs, orgs.discoveryComplete);
+  return content.kind === "ready" ? content.source.teamContentPath : "";
+}
+
+/** Shows named workspace `id` in the viewer, restoring its running tabs if it was closed. */
+function showInViewer(teamKey: string, id: string, cwd: string, focus: boolean): void {
+  viewer().openWorkspace({
+    teamKey,
+    workspaceId: id,
+    kind: "named",
+    cwd,
+    restoreSoftClosed: true,
+    focus,
+  });
+}
+
+/**
+ * Opens a new unsaved workspace. A person's takes focus; an agent's appears in the strip and
+ * never takes focus. Returns its id, or null with tiles off.
+ */
+export async function newNamedWorkspace(
+  teamKey: string,
+  opts: { name?: string; cwd?: string; createdBy?: NamedWorkspaceCreator } = {},
+): Promise<string | null> {
+  if (!(await tilesEnabled())) return null;
+  const cwd = opts.cwd ?? teamFolder(teamKey);
+  const createdBy = opts.createdBy ?? "person";
+  const id = createNamedWorkspace({
+    ...(opts.name ? { name: opts.name } : {}),
+    ...(cwd ? { cwd } : {}),
+    createdBy,
+  });
+  showInViewer(teamKey, id, cwd, createdBy === "person");
+  return id;
+}
+
+/** Whether `workspaceId` names a named workspace. */
+export function isNamedWorkspaceId(workspaceId: string | null | undefined): workspaceId is string {
+  return !!workspaceId && workspaceId.startsWith("ws:");
+}
+
+/** The team's active workspace when it is a named one, so a launch from the window joins it. */
+export function activeNamedWorkspace(teamKey: string): string | undefined {
+  const id = viewer().activeWorkspace[teamKey];
+  return isNamedWorkspaceId(id) && namedWorkspaceById(id) ? id : undefined;
+}
+
+/** Whether a tab still runs for `sessionId` anywhere in the window. */
+function sessionRuns(sessionId: string | undefined): boolean {
+  if (!sessionId) return false;
+  const index = selectRunningTerminalTabIndex(viewer());
+  return Object.values(index).some((byWs) =>
+    Object.values(byWs).some((tabs) => tabs.some((t) => t.sessionId === sessionId)),
+  );
+}
+
+/**
+ * Opens saved workspace `id` and focuses it. Its running tabs come back as they were; after a
+ * restart its agents relaunch into it, Claude resuming its conversation.
+ */
+export async function openSavedNamedWorkspace(teamKey: string, id: string): Promise<void> {
+  if (!(await tilesEnabled())) return;
+  const row = namedWorkspaceById(id);
+  if (!row) return;
+  const agents = openNamedWorkspace(id);
+  showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true);
+  await Promise.all(
+    agents.map((agent, i) =>
+      agent.agentKey === TERMINAL_AGENT || sessionRuns(agent.sessionId)
+        ? Promise.resolve()
+        : relaunch(teamKey, id, agent, i),
+    ),
+  );
+}
+
+async function relaunch(
+  teamKey: string,
+  id: string,
+  agent: NamedWorkspaceAgent,
+  i: number,
+): Promise<void> {
+  try {
+    // The CLI on the PATH by the name it was launched as, in the folder it ran in.
+    const session = await connectAgentSession(
+      {
+        teamKey,
+        orgRoot: agent.cwd,
+        agentPath: agent.agentKey,
+        role: `${id}#${i}`,
+        workspaceKey: id,
+        ...(agent.name ? { title: agent.name } : {}),
+        ...(agent.cliSessionId ? { resumeCliSession: agent.cliSessionId } : {}),
+      },
+      makeRealLaunchDeps(async () => {}),
+    );
+    claimSession(id, agent, session.sessionId);
+  } catch (error) {
+    logger.warn("viewer", `reopening ${id}: ${agent.agentKey} did not start: ${String(error)}`);
+  }
+}
+
+/** Points `agent`'s record at the session that now runs it. */
+function claimSession(id: string, agent: NamedWorkspaceAgent, sessionId: string): void {
+  const row = namedWorkspaceById(id);
+  if (!row) return;
+  seen.add(sessionId);
+  setNamedWorkspaceAgents(
+    id,
+    row.agents.map((a) => (a === agent ? { ...a, sessionId } : a)),
+  );
+}
+
+/**
+ * Closes named workspace `id` from the strip or a menu. A saved one closes; an unsaved one
+ * asks Save / Discard / Cancel (or discards at once with `discard`). Its agents keep running
+ * unless it is discarded, which ends only the ones launched there.
+ */
+export async function closeNamedWorkspaceTile(
+  teamKey: string,
+  id: string,
+  opts: { discard?: boolean } = {},
+): Promise<void> {
+  if (!(await tilesEnabled())) return;
+  if (!namedWorkspaceById(id)) {
+    viewer().requestCloseWorkspace(teamKey, id);
+    return;
+  }
+  const outcome = await closeNamedWorkspace(id, { interactive: true, ...opts });
+  if (outcome === "cancelled") return;
+  // Close keeps the tabs running in the viewer's shadow; Discard has ended the ones launched
+  // there, and the rest (adopted agents) keep running.
+  viewer().requestCloseWorkspace(teamKey, id);
+}
+
+/** What is wrong with `name` for workspace `id` (empty, or another's), or null. */
+export function workspaceNameProblem(name: string, id: string): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "Type a name, or press Esc to cancel.";
+  if (namedWorkspaceNameTaken(trimmed, id)) return `A workspace called ${trimmed} already exists`;
+  return null;
+}
+
+/** Renames workspace `id`, and with `save` saves it too; returns the problem, or null. */
+export async function nameNamedWorkspace(
+  id: string,
+  name: string,
+  opts: { save?: boolean } = {},
+): Promise<string | null> {
+  if (!(await tilesEnabled())) return null;
+  const problem = workspaceNameProblem(name, id);
+  if (problem) return problem;
+  try {
+    await renameNamedWorkspace(id, name);
+    if (opts.save) await saveNamedWorkspace(id);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/** Opens an unsaved copy of workspace `id` beside it ("‹name› copy") and focuses it. Its
+ *  agents are listed in the copy and start when it is saved and reopened. */
+export async function duplicateNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
+  if (!(await tilesEnabled())) return;
+  const copy = duplicateNamedWorkspace(id);
+  const row = namedWorkspaceById(copy);
+  showInViewer(teamKey, copy, row?.cwd ?? teamFolder(teamKey), true);
+}
+
+/** Deletes named workspace `id`: an open one closes first, and its agents keep running. */
+export async function deleteNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
+  if (!(await tilesEnabled())) return;
+  if (namedWorkspaceById(id)?.open) viewer().requestCloseWorkspace(teamKey, id);
+  await deleteNamedWorkspace(id);
+}
+
+/** Ends the tabs a Discard stops. */
+function stopDiscarded(agents: NamedWorkspaceAgent[]): void {
+  for (const agent of agents) {
+    if (!agent.sessionId) continue;
+    void viewer()
+      .removeTerminalTabBySession(agent.sessionId, { kill: true })
+      .catch((e: unknown) => logger.warn("viewer", `discard: ${String(e)}`));
+  }
+}
+
+/** Sessions seen in a named workspace this run: one that leaves every tab has closed. */
+const seen = new Set<string>();
+
+/** The record for `tab`, keeping what its earlier record knew (its CLI session, adoption). The
+ *  agent is the one CodeSense launched in the tab, and its CLI session the one its hooks name. */
+function agentFor(tab: TerminalTab, cwd: string, prior?: NamedWorkspaceAgent): NamedWorkspaceAgent {
+  const agents = useAgentStateStore.getState();
+  const launched = agents.launchBySession[tab.sessionId]?.agent;
+  const cliSessionId = agents.askBySession[tab.sessionId]?.cliSession ?? prior?.cliSessionId;
+  return {
+    agentKey: launched ?? prior?.agentKey ?? TERMINAL_AGENT,
+    cwd: tab.cwd ?? prior?.cwd ?? cwd,
+    name: tab.name,
+    sessionId: tab.sessionId,
+    ...(prior?.handle ? { handle: prior.handle } : {}),
+    ...(cliSessionId ? { cliSessionId } : {}),
+    ...(prior?.tileKey ? { tileKey: prior.tileKey } : {}),
+    launchedHere: prior ? prior.launchedHere : true,
+  };
+}
+
+/** Brings each open named workspace's agents in line with its running tabs. */
+function syncAgents(): void {
+  const index = selectRunningTerminalTabIndex(viewer());
+  for (const row of namedWorkspaceRows()) {
+    if (!row.open) continue;
+    const tabs = Object.values(index).flatMap((byWs) => byWs[row.id] ?? []);
+    const bySession = new Map(row.agents.flatMap((a) => (a.sessionId ? [[a.sessionId, a]] : [])));
+    const live = new Set(tabs.map((t) => t.sessionId));
+    for (const sid of live) seen.add(sid);
+    // A record whose session ran here this run and has gone closed with its tab; one still
+    // waiting to relaunch (never seen) stays.
+    const kept = row.agents.filter(
+      (a) => !a.sessionId || live.has(a.sessionId) || !seen.has(a.sessionId),
+    );
+    const next = kept.map((a) => {
+      const tab = a.sessionId ? tabs.find((t) => t.sessionId === a.sessionId) : undefined;
+      return tab ? agentFor(tab, row.cwd ?? "", a) : a;
+    });
+    for (const tab of tabs) {
+      if (!bySession.has(tab.sessionId)) next.push(agentFor(tab, row.cwd ?? ""));
+    }
+    setNamedWorkspaceAgents(row.id, next);
+  }
+}
+
+let booted: Promise<void> | null = null;
+
+/** Installs the file backend and the Discard stopper, reads the saved workspaces and starts
+ *  following tabs. Once per window; nothing with tiles off. */
+export function bootNamedWorkspaces(): Promise<void> {
+  booted ??= (async () => {
+    if (!(await tilesEnabled())) return;
+    setNamedWorkspacesPersistence(tauriNamedWorkspaces);
+    setDiscardedAgentsStopper(stopDiscarded);
+    try {
+      await loadNamedWorkspaces();
+    } catch (error) {
+      logger.warn("viewer", `reading saved workspaces: ${String(error)}`);
+    }
+    useViewerStore.subscribe((s, prev) => {
+      if (selectRunningTerminalTabIndex(s) !== selectRunningTerminalTabIndex(prev)) syncAgents();
+    });
+    // An agent's CLI session is named by its hooks after its tab opens.
+    useAgentStateStore.subscribe((s, prev) => {
+      if (s.askBySession !== prev.askBySession || s.launchBySession !== prev.launchBySession)
+        syncAgents();
+    });
+  })();
+  return booted;
+}

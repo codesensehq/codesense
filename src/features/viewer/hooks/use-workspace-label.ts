@@ -4,6 +4,7 @@ import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { workspaceDisplayLabel, epicCodeFromTitle } from "@/shared/lib/worktree";
 import { useStoryDetails } from "@/shared/lib/pipeline-graph/use-story-details";
 import { useSummaryHeadings } from "@/shared/hooks/use-summary-headings";
+import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 
 /**
  * The display label for a workspace tab / tile / tray chip.
@@ -33,6 +34,9 @@ export function useWorkspaceLabel(
   const isEpic = getKindCapabilities(ws.kind).resolvesDocTitle;
   const headings = useSummaryHeadings();
   const details = useStoryDetails(isEpic ? ws.epicDocPath : undefined, headings);
+  // A named workspace shows its name, kept current through a rename.
+  const named = useNamedWorkspaces();
+  if (ws.kind === "named") return named.find((r) => r.id === ws.id)?.name ?? ws.id;
   const fallback = workspaceDisplayLabel(ws);
   if (!isEpic) return fallback;
   // The metadata title (frontmatter `title:` / HTML `cs:title`) wins over the H1.

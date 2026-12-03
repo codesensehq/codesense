@@ -143,5 +143,9 @@
   {
     "file": "src/features/viewer/components/open-work-strip.tsx",
     "what": "closes an open-work strip chip's tiles, keeping its agents running"
+  },
+  {
+    "file": "src/features/viewer/lib/named-workspaces-app.ts",
+    "what": "reads and writes the saved named workspaces and opens them as workspaces"
   }
 ]

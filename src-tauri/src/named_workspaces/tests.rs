@@ -14,6 +14,7 @@ fn record(id: &str, name: &str) -> SavedWorkspace {
         agents: vec![SavedAgent {
             agent_key: "claude".into(),
             cwd: "/repo".into(),
+            name: Some("Pip".into()),
             session_id: None,
             handle: Some("pip".into()),
             cli_session_id: Some("abc".into()),

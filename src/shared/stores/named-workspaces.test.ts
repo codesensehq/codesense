@@ -68,6 +68,14 @@ describe("createNamedWorkspace", () => {
     expect(createNamedWorkspace({ name: "Bug hunt", createdBy: "person" })).toBe("ws:bug-hunt");
     expect(createNamedWorkspace({ name: "bug  hunt!", createdBy: "person" })).toBe("ws:bug-hunt-2");
   });
+
+  it("keeps a long name's slug, clash suffix included, to 64 characters", () => {
+    const long = "a".repeat(80);
+    expect(createNamedWorkspace({ name: long, createdBy: "person" })).toBe(`ws:${"a".repeat(64)}`);
+    expect(createNamedWorkspace({ name: `${long} 2`, createdBy: "person" })).toBe(
+      `ws:${"a".repeat(62)}-2`,
+    );
+  });
 });
 
 describe("save and close", () => {

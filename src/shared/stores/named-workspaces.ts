@@ -22,6 +22,8 @@ export type NamedWorkspaceCreator = "person" | { agentSession: string };
 export interface NamedWorkspaceAgent {
   agentKey: string;
   cwd: string;
+  /** The tab's name ("Pip", "Terminal 2"), which the Discard prompt names. */
+  name?: string;
   /** The running session's terminal session id, when the window launched it. */
   sessionId?: string;
   /** The running session's CodeSense handle, when an open (the launch sheet or MCP) named it. */
@@ -132,20 +134,29 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-function slugOf(name: string): string {
+/** The longest slug a room id takes (`[a-z0-9][a-z0-9-]{0,63}`), its clash suffix included. */
+const SLUG_MAX = 64;
+
+function slugOf(name: string, room = SLUG_MAX): string {
   const slug = name
     .toLowerCase()
     .normalize("NFKD")
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
+    .replace(/^-+|-+$/g, "")
+    .slice(0, room)
+    .replace(/-+$/, "");
   return slug || "workspace";
 }
 
-/** `ws:<slug>` of the name; a clash takes `-2`, `-3` and so on. */
+/** `ws:<slug>` of the name; a clash takes `-2`, `-3` and so on, still within the slug's
+ *  length. */
 function freshId(name: string): string {
   const base = `ws:${slugOf(name)}`;
   if (!entries.has(base)) return base;
-  for (let n = 2; ; n++) if (!entries.has(`${base}-${n}`)) return `${base}-${n}`;
+  for (let n = 2; ; n++) {
+    const id = `ws:${slugOf(name, SLUG_MAX - `-${n}`.length)}-${n}`;
+    if (!entries.has(id)) return id;
+  }
 }
 
 /** "Untitled ‹n›", with the smallest n no workspace has as its name. */

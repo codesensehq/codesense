@@ -17,6 +17,7 @@ import {
   type RespawnRequest,
   relaunchAgentSession,
   IN_FLIGHT_STALE_MS,
+  resumeArgs,
 } from "@/shared/lib/agent-session-launcher";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
@@ -178,6 +179,34 @@ describe("connectAgentSession orchestration (AC-1/2/3/5/7)", () => {
     expect(deps.openTab).not.toHaveBeenCalled();
     expect(deps.launchAgentLine).not.toHaveBeenCalled();
     expect(deps.provision).not.toHaveBeenCalled();
+  });
+
+  it("resumes a reopened Claude agent's conversation and starts another CLI fresh", async () => {
+    expect(resumeArgs("/bin/claude", "abc")).toEqual(["--resume", "abc"]);
+    expect(resumeArgs("/bin/codex", "abc")).toEqual([]);
+    expect(resumeArgs("/bin/claude", undefined)).toEqual([]);
+    const { deps } = makeDeps();
+    await connectAgentSession({ ...params, role: "resumed", resumeCliSession: "abc" }, deps);
+    expect(vi.mocked(deps.launchAgentLine).mock.calls[0][1]).toContain("'--resume' 'abc'");
+    const prepared = makeDeps();
+    await connectAgentSession(
+      {
+        ...params,
+        role: "resumed-prepared",
+        resumeCliSession: "abc",
+        prepare: async () => ({
+          agentPath: "/bin/claude",
+          args: ["--model", "x"],
+          mcpAllow: [],
+          extraArgs: [],
+          envRemove: [],
+        }),
+      },
+      prepared.deps,
+    );
+    expect(vi.mocked(prepared.deps.launchAgentLine).mock.calls[0][1]).toContain(
+      "'--model' 'x' '--resume' 'abc'",
+    );
   });
 
   it("runs provision → openTab → launch in order", async () => {

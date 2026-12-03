@@ -185,6 +185,15 @@ export interface LaunchParams {
   prepare?: (sessionId: string) => Promise<PreparedShellLaunch>;
   /** A background launch nobody watches: its tab does not open on the agent's chat. */
   headless?: boolean;
+  /** The CLI conversation a reopened workspace's agent picks up again: Claude resumes it,
+   *  any other CLI starts fresh in the same cwd. */
+  resumeCliSession?: string;
+}
+
+/** The args that resume CLI conversation `cliSessionId` at `agentPath`: Claude's
+ *  `--resume <id>`; none for another CLI or no conversation, so it starts fresh. */
+export function resumeArgs(agentPath: string, cliSessionId: string | undefined): string[] {
+  return cliSessionId && agentBasename(agentPath) === "claude" ? ["--resume", cliSessionId] : [];
 }
 
 export interface LaunchResult {
@@ -250,7 +259,8 @@ async function connectAgentSessionInner(
   params: LaunchParams,
   deps: LaunchDeps,
 ): Promise<LaunchResult> {
-  const { teamKey, orgRoot, agentPath, role, workspaceKey, title, headless } = params;
+  const { teamKey, orgRoot, agentPath, role, workspaceKey, title, headless, resumeCliSession } =
+    params;
 
   if (!params.prepare) await deps.provision(orgRoot);
   const workspaceId = workspaceKey;
@@ -296,10 +306,11 @@ async function connectAgentSessionInner(
       environmentBinding = scope.environmentBinding ?? undefined;
       execution = scope.execution;
     }
+    const resume = resumeArgs(prepared?.agentPath ?? agentPath, resumeCliSession);
     const spec: AgentLaunchSpec = prepared
       ? {
           agentPath: prepared.agentPath,
-          args: prepared.args,
+          args: [...prepared.args, ...resume],
           shell: {
             ...shell,
             account: accountIntent,
@@ -309,7 +320,9 @@ async function connectAgentSessionInner(
             ...(prepared.env ? { env: prepared.env } : {}),
           },
         }
-      : { agentPath, shell };
+      : resume.length > 0
+        ? { agentPath, args: [PERMISSIVE_LAUNCH_FLAG, ...resume], shell }
+        : { agentPath, shell };
 
     // The backend may require the agent as the PTY root. Otherwise retain the
     // existing shell launch, with the same cwd, account and environment binding.

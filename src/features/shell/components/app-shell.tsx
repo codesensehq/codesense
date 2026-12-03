@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AgentLaunchSheetHost } from "@/features/agents/components/agent-launch-sheet-host";
+import { CloseUnsavedWorkspaceDialog } from "@/features/viewer/components/close-unsaved-workspace-dialog";
 import { EndConfirmDialog } from "@/features/viewer/components/end-confirm-dialog";
 
 import { TerminalServerPrompt } from "./terminal-server-prompt";
@@ -37,6 +38,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       <TerminalServerPrompt />
       {/* The in-app confirmation before ending terminals that are still running. */}
       <EndConfirmDialog />
+      {/* Save / Discard / Cancel before closing a workspace that was never saved. */}
+      <CloseUnsavedWorkspaceDialog />
       {/* The launch sheet, opened from the agents list or an agent's page. */}
       <AgentLaunchSheetHost />
       {/* The shared Inbox surface (⇧⌘I or a rail's expand). */}

@@ -57,6 +57,7 @@ import { MachineIcon } from "@/features/machines/components/machine-status-label
 import { workspaceMachineChoices } from "@/features/machines/lib/machine-choices";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
 import { agentLaunchNames, rememberAgentLaunch } from "@/features/viewer/lib/agent-launch-retry";
+import { activeNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { AgentAvatar } from "@/features/viewer/components/agent-identity";
 import {
   useTeamAgentIdentities,
@@ -702,9 +703,12 @@ export function AgentLaunchSheet({
       rememberContextRetry(effective.worktree.id);
     setBusy(true);
     setFailure(null);
+    // A launch from a named workspace joins its chat room.
+    const named = activeNamedWorkspace(request.teamKey);
     agentLaunchOpen({
       ...toLaunchArgs(effective, launchMachine),
       ...(effective.where === "team-workspace" ? { team, org } : {}),
+      ...(named ? { workspace: named } : {}),
     })
       .then((result) => {
         if (result.status !== "opened") {

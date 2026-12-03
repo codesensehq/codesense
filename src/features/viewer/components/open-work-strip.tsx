@@ -18,7 +18,7 @@
  * changing on one item draws that chip again and no other. The strip is the window's `strip` F6
  * stop.
  */
-import { BookOpen, Layers, Terminal, X } from "lucide-react";
+import { BookOpen, Layers, PenLine, Terminal, X } from "lucide-react";
 import { memo, useEffect, useMemo, type KeyboardEvent, type ReactNode } from "react";
 
 import {
@@ -36,6 +36,7 @@ import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
@@ -46,6 +47,7 @@ import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
 import { useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
 import { activateAndFocusTrayWorkspace, revealOrToggleTerminal } from "../lib/focus-cascade";
+import { closeNamedWorkspaceTile } from "../lib/named-workspaces-app";
 import { GROUP_KEY_COUNT, leaveGroupFor, shownGroupIdIn, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { useTeamSurfaceStore, useTreeStoryStatus } from "../lib/team-surface-store";
@@ -78,11 +80,19 @@ export interface OpenWorkStripProps {
 }
 
 /** Closes `ws`'s tiles and keeps its agents: a story's workspace closes and keeps its
- *  arrangement, any other hides with its terminals running. Tiles on only. */
+ *  arrangement, a named one that was never saved asks Save / Discard / Cancel first, any other
+ *  hides with its terminals running. Tiles on only. */
 async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
   if (!(await tilesEnabled())) return;
   if (ws.kind === "story" && ws.storyId) await closeAndKeepInApp(teamKey, ws.id, ws.storyId);
+  else if (ws.kind === "named") await closeNamedWorkspaceTile(teamKey, ws.id);
   else hideWorkspace(teamKey, ws.id);
+}
+
+/** Whether `ws` is a named workspace that was never saved: its chip marks it. */
+function useUnsaved(ws: Workspace): boolean {
+  const rows = useNamedWorkspaces();
+  return ws.kind === "named" && rows.find((r) => r.id === ws.id)?.saved === false;
 }
 
 /** ⌘N's key text for slot `n` (1-based), or "" with no slot. */
@@ -205,6 +215,7 @@ const StripChip = memo(function StripChip({
   busy,
 }: StripChipProps) {
   const label = usePillLabel(workspace);
+  const unsaved = useUnsaved(workspace);
   const key = useSlotKey(slot);
   // The stage the team's tree lists, so a story merging while its chip shows marks it done and
   // other stories' changes don't redraw it. A story the tree doesn't list is read from its file,
@@ -215,7 +226,7 @@ const StripChip = memo(function StripChip({
   const tree = useTeamSurfaceStore((s) => (unlisted ? (s.trees[teamKey] ?? null) : null));
   const facts = useStoryFacts(unlisted, tree);
   const done = isMergedStage(listed !== undefined ? listed : facts.stage);
-  const name = [label, key, needs && "needs you", busy && "busy", done && "done"]
+  const name = [label, unsaved && "unsaved", key, needs && "needs you", busy && "busy", done && "done"]
     .filter(Boolean)
     .join(", ");
   // The selected chip's fill is too dark for muted text, so its hints keep the chip's colour.
@@ -249,7 +260,10 @@ const StripChip = memo(function StripChip({
             {key}
           </span>
         )}
-        <span className="truncate">{label}</span>
+        {unsaved && (
+          <PenLine aria-hidden size={10} className="shrink-0 text-warning-ink" data-strip-unsaved="" />
+        )}
+        <span className={unsaved ? "truncate italic" : "truncate"}>{label}</span>
         {needs && <StatusMark mark="question" size="sm" />}
         {busy && (
           <span aria-hidden className={quiet}>
