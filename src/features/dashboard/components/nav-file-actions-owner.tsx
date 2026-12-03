@@ -620,6 +620,8 @@ export function NavFileActionsOwner({
     changes,
     changesCloneRoot: view.source?.kind === "worktree" ? cloneRoot : null,
     changesCollapsed,
+    reading: !!readState?.reading,
+    cold: readState?.kind === "cold",
   });
 
   useEffect(() => () => externalMenuClose.current?.(), []);
@@ -969,6 +971,20 @@ export function NavFileActionsOwner({
   const highlightDir = dropHighlight && "dir" in dropHighlight ? dropHighlight.dir : null;
   const highlightRoot = !!dropHighlight && "root" in dropHighlight;
 
+  const rowRead = useMemo(
+    () =>
+      readState
+        ? {
+            reading: readState.reading,
+            failedDirPath:
+              readState.kind === "failedPartway"
+                ? (readState.failure?.absoluteDirPath ?? null)
+                : null,
+            onRetry: readState.retry,
+          }
+        : undefined,
+    [readState],
+  );
   const rowCallbacks: RowInteractionModel = useMemo(
     () => ({
       teamKey,
@@ -999,6 +1015,7 @@ export function NavFileActionsOwner({
       isStarterPage,
       moveActionSlot,
       onToggleStageGroup: toggleStageGroup,
+      read: rowRead,
       ...(changesView
         ? {
             onFileSelect: openChangePreview,
@@ -1034,6 +1051,7 @@ export function NavFileActionsOwner({
       isStarterPage,
       moveActionSlot,
       toggleStageGroup,
+      rowRead,
       changesView,
       openChangePreview,
       openChangePinned,

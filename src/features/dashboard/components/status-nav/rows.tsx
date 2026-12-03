@@ -21,6 +21,7 @@ import {
   Link2,
   FolderInput,
   House,
+  Loader2,
 } from "lucide-react";
 import { type FileEntry } from "@/tauri/commands";
 import { basename } from "@/shared/lib/path";
@@ -52,7 +53,12 @@ import {
   waitingTitle,
   type BlockedDep,
 } from "@/shared/lib/pipeline-graph/resolve-nav-readiness";
-import { type FlatNavItem, type StageGroupKey } from "@/features/dashboard/lib/flatten-nav-tree";
+import {
+  type FlatNavItem,
+  type StageGroupKey,
+  type StageGroupRowKey,
+} from "@/features/dashboard/lib/flatten-nav-tree";
+import { FOLDER_READ_FAILED } from "@/shared/lib/pipeline-graph/read-state-copy";
 import { StageRail, StageRailShape } from "@/shared/components/stage-rail";
 import {
   CS_FILEPATH_MIME,
@@ -87,7 +93,8 @@ export function itemStableKey(item: FlatNavItem): string {
     case "story":
       return `story:${item.story.filePath}`;
     case "doc":
-      return `doc:${item.filePath}`;
+      // An unparsed file is keyed as the story it may become, so the parse swaps it in place.
+      return item.pending ? `story:${item.filePath}` : `doc:${item.filePath}`;
     case "main-doc":
       return `main-doc:${item.filePath}`;
     case "generic-dir":
@@ -157,6 +164,17 @@ export interface RowInteractionModel {
   showChangeLines?: boolean;
   /** The Changes view's per-row action (Attach a loose doc to a story or epic). */
   changeAction?: (filePath: string) => React.ReactNode;
+  /** The list's read: folders not listed yet, and the folder a failed read names. */
+  read?: RowReadState;
+}
+
+/** What folder rows show of the list's read. */
+interface RowReadState {
+  /** A scan is reading: a folder not listed yet spins. */
+  reading: boolean;
+  /** The folder a failed read couldn't read. */
+  failedDirPath: string | null;
+  onRetry?: () => void;
 }
 
 export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.ReactElement {
@@ -173,6 +191,7 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
           onContextMenu={cb.onContextMenu}
           provenance={cb.provenance}
           teamKey={cb.teamKey}
+          read={cb.read}
         />
       );
     }
@@ -196,6 +215,21 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
       );
     case "doc":
     case "main-doc":
+      if (item.type === "doc" && item.pending) {
+        // Not parsed yet: its icon and name only, nothing that needs its metadata.
+        return (
+          <DocRow
+            filePath={item.filePath}
+            label={item.label}
+            isSelected={item.filePath === cb.selectedPath}
+            onFileSelect={cb.onFileSelect}
+            onFileDoubleClick={cb.onFileDoubleClick}
+            activeTeam={cb.activeTeam}
+            teamKey={cb.teamKey}
+            pending
+          />
+        );
+      }
       return (
         <DocRow
           filePath={item.filePath}
@@ -616,17 +650,21 @@ function StageGroupHeader({
   collapsed,
   onToggle,
 }: {
-  groupKey: StageGroupKey;
+  groupKey: StageGroupRowKey;
   label: string;
   count: number;
   collapsed: boolean;
   onToggle?: (key: StageGroupKey) => void;
 }) {
+  const pending = groupKey === "pending";
   const body = (
     <>
-      {groupKey !== "needs" && <StageRailShape role={groupKey === "off" ? undefined : groupKey} />}
+      {groupKey !== "needs" && !pending && (
+        <StageRailShape role={groupKey === "off" ? undefined : groupKey} />
+      )}
       <span>{label}</span>
-      <span className="font-normal tabular-nums">
+      {/* The unparsed count grows with every partial: read once, not announced. */}
+      <span className="font-normal tabular-nums" aria-hidden={pending || undefined}>
         {count}
         {groupKey === "done" && (collapsed ? " · collapsed" : "")}
       </span>
@@ -755,6 +793,7 @@ interface FolderHeaderRowProps {
   /** SLW-NC-1 Phase 3: provenance inputs for the source-dir tint. */
   provenance?: NavProvenance;
   teamKey: string;
+  read?: RowReadState;
 }
 
 /** The row chrome every nav row shares: 24px, a 6px gutter, a ring (not a fill) on keyboard focus. */
@@ -783,8 +822,10 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
   onContextMenu,
   provenance,
   teamKey,
+  read,
 }: FolderHeaderRowProps) {
   const isEpic = node.mainDoc !== null;
+  const readFailed = !!read?.failedDirPath && read.failedDirPath === node.absoluteDirPath;
   // SLW-NC-1: installed groups are browse-only. Their synthetic `installed://`
   // absoluteDirPath is not a real cwd, so path-based affordances (cmd+click →
   // terminal `cd`, and the context menu's copy-path / delete / rename) are
@@ -838,7 +879,28 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
         <Disclosure expanded={expanded} />
         <FileKindIcon kind={kind} className="cs-nav-ink" />
         <span className="min-w-0 flex-1 truncate">{node.dirName}</span>
-        {total > 0 && (
+        {readFailed ? (
+          <span
+            className="ml-1 flex flex-none items-center gap-1 pr-11 text-[11.5px] font-normal text-destructive"
+            data-testid="nav-folder-read-failed"
+          >
+            {FOLDER_READ_FAILED}
+            {read?.onRetry && <span aria-hidden>·</span>}
+          </span>
+        ) : node.pending && total === 0 ? (
+          // Found, not listed yet: spins only while the scan reads.
+          <span
+            className="ml-1 flex min-w-[22px] flex-none justify-end text-[11.5px] font-normal text-muted-foreground"
+            data-testid="nav-folder-pending"
+          >
+            {read?.reading ? (
+              <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden />
+            ) : (
+              <span aria-hidden>—</span>
+            )}
+          </span>
+        ) : null}
+        {total > 0 && !readFailed && (
           <span className="ml-1 flex flex-none items-center gap-1.5">
             <EpicAgentMark teamKey={teamKey} stories={stories} epicLabel={node.dirName} />
             <span
@@ -877,6 +939,19 @@ const FolderHeaderRow = memo(function FolderHeaderRow({
           title={`Drill into ${node.dirName}`}
         >
           <ChevronRight size={12} />
+        </button>
+      )}
+      {readFailed && read?.onRetry && (
+        <button
+          type="button"
+          className="absolute right-6 top-1/2 -translate-y-1/2 rounded px-1 text-[11.5px] text-destructive underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            read.onRetry?.();
+          }}
+        >
+          Retry
         </button>
       )}
     </div>
@@ -1245,6 +1320,7 @@ const DocRow = memo(function DocRow({
   showChangeLines,
   changeAction,
   starter,
+  pending,
 }: {
   filePath: string;
   label: string;
@@ -1279,6 +1355,8 @@ const DocRow = memo(function DocRow({
   changeAction?: (filePath: string) => React.ReactNode;
   /** The team's starter page → the house marker. */
   starter?: boolean;
+  /** Not parsed yet: no badges and no move action. */
+  pending?: boolean;
 }) {
   const change = useNavChange(teamKey, filePath);
   // SW-VE-5: project the owning team into a scope badge (source-repo tint /
@@ -1294,7 +1372,7 @@ const DocRow = memo(function DocRow({
   // would make the move backend join `content/<stem>` (a file that isn't on disk).
   const moveControl = moveAction?.(filePath, basename(filePath));
   const rightSlot =
-    shadows || overrides || metadataValid === false || scopeRenders || moveControl ? (
+    !pending && (shadows || overrides || metadataValid === false || scopeRenders || moveControl) ? (
       <span className="ml-auto flex flex-shrink-0 items-center gap-1.5">
         {/* SLW-MD-1: invalid-metadata badge (AC-11/16), before the shadow/scope. */}
         {metadataValid === false && <MetadataInvalidBadge reason={metadataInvalidReason} />}

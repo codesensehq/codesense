@@ -88,4 +88,14 @@ describe("collectAllStories", () => {
     expect(result).toContain(s1);
     expect(result).toContain(s2);
   });
+
+  it("never counts a file a read hasn't parsed yet", () => {
+    const story = buildStoryRef("a.md");
+    const tree = buildTree("", {
+      stories: [story],
+      docs: [{ fileName: "b.md", filePath: "/ctx/pipe/b.md", pending: true }],
+      subEpics: [{ ...buildTree("later", { dirPath: "later" }), pending: true }],
+    });
+    expect(collectAllStories(tree)).toEqual([story]);
+  });
 });

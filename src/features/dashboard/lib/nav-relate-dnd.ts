@@ -44,6 +44,8 @@ export function relatableTargetPath(item: FlatNavItem): string | null {
     case "story":
       return item.story.filePath;
     case "doc":
+      // A file not parsed yet has no frontmatter to write to.
+      return item.installed || item.pending ? null : item.filePath;
     case "main-doc":
       return item.installed ? null : item.filePath;
     default:

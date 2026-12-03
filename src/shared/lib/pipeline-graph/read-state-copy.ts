@@ -5,7 +5,7 @@ import type { ScanProgress } from "./types";
 
 /** Which list is reading: the team's context, or the person's private files. */
 export type ReadSource = "team" | "private";
-export type ReadTone = "neutral" | "warning" | "danger";
+type ReadTone = "neutral" | "warning" | "danger";
 
 export type ReadStatusCopy = {
   tone: ReadTone;
