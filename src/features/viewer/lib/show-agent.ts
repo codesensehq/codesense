@@ -766,8 +766,8 @@ export async function runShowPlan(
       // when it is closed), its story's (reopened as opening the story does) or its folder's.
       // Then the workspace `into` names, else the one in its tab's directory, else its story's
       // by its handle, else the tile for the directory it runs in. A session that names none is
-      // adopted into the current named workspace (a new "Untitled ‹n›" when that is the
-      // Foreman's, a story's or none), else the active one.
+      // adopted into the current workspace when it is a named one or a story's (a new
+      // "Untitled ‹n›" when it is neither), else the active one.
       let target: string | null = opts.into ?? null;
       if (home?.kind === "named") {
         target = (await showNamedWorkspace(plan.teamKey, home.id)) ? home.id : null;
@@ -802,9 +802,10 @@ export async function runShowPlan(
         else dropAdoption(adoptedInto, plan.sessionId);
       }
       // The session itself records the named workspace it was adopted into (now, or by an
-      // earlier click whose record it lacks), and its Party room moves there.
+      // earlier click whose record it lacks), and its Party room moves there. A story's
+      // workspace keeps no record: its tab's room is the story's.
       const adoptedHome =
-        adoptedInto ??
+        (adoptedInto && namedWorkspaceById(adoptedInto) ? adoptedInto : null) ??
         (home?.kind === "named" && target === home.id && adoptedIn(home.id, plan.sessionId)
           ? home.id
           : null);

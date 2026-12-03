@@ -392,7 +392,8 @@ export type TileOpen = "opened" | "held" | "full" | "off";
 /** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
  *  to open the key. A key not yet open starts clean (`forgetFileTileState`). With `empty`, a team
  *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile.
- *  With `focus` false, keyboard focus stays where it is (an open the user did not ask for). */
+ *  With `focus` false, keyboard focus stays where it is (an open the user did not ask for).
+ *  With no workspace open, an open the user asked for opens a new "Untitled ‹n›" for the key. */
 export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
@@ -403,7 +404,12 @@ export function tryOpenKeyInTiles(
   }: { preview?: boolean; empty?: boolean; focus?: boolean } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
-  const scope = scopeOf(teamKey, { empty, workspacesOnly: true });
+  let scope = scopeOf(teamKey, { empty, workspacesOnly: true });
+  // With no workspace open, a person's open opens a new "Untitled ‹n›" and joins it.
+  if (!scope && takeFocus && untitledOpener && openWorkspaceCount(teamKey) === 0) {
+    untitledOpener(teamKey);
+    scope = scopeOf(teamKey, { workspacesOnly: true });
+  }
   if (!scope) return "off";
   // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
   const item = itemKeyOfTileTab(teamKey, key);
@@ -431,6 +437,22 @@ export function tryOpenKeyInTiles(
     focusCell({ ...scope, layout: placed.layout }, placed.cell, { joined });
   }
   return "opened";
+}
+
+/** Opens and shows a new "Untitled ‹n›" in a team, for an open with no workspace to join. */
+type UntitledOpener = (teamKey: string) => void;
+
+let untitledOpener: UntitledOpener | null = null;
+
+/** Installs what opens a new "Untitled ‹n›" (`named-workspaces-app.ts`, once the named
+ *  workspaces boot); null removes it, so an open with no workspace open does what it did. */
+export function setUntitledOpener(opener: UntitledOpener | null): void {
+  untitledOpener = opener;
+}
+
+/** How many workspaces `teamKey` has open. */
+function openWorkspaceCount(teamKey: string): number {
+  return useViewerStore.getState().workspaces[teamKey]?.length ?? 0;
 }
 
 /** The workspace a key joins when no tile takes it: the focused leaf when it is a workspace, else

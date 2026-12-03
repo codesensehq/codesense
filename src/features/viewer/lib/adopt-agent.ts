@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * A click on a running agent whose session names no workspace of its own (a CLI started by hand
- * outside any workspace) adopts it into the current named workspace: it is recorded there as not
- * launched there, so Discard never stops it, and its tab moves in. With no named workspace open,
- * or the current one the Foreman's or a story's, it goes into a new "Untitled ‹n›". The record
- * is what places it from then on, so the next click keeps it there. The agent keeps running in
- * the same session throughout; it is never stopped or relaunched.
+ * outside any workspace) adopts it into the current workspace when that is a named one (the
+ * Foreman's and a story's included) or a story's: in a named one it is recorded as not launched
+ * there, so Discard never stops it, and its tab moves in. With neither current, it goes into a
+ * new "Untitled ‹n›". The record is what places it from then on, so the next click keeps it
+ * there. The agent keeps running in the same session throughout; it is never stopped or
+ * relaunched.
  */
-import { isForemanAgent } from "@/features/foreman/open-foreman";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   namedWorkspaceById,
@@ -15,9 +15,9 @@ import {
   setNamedWorkspaceAgents,
   type NamedWorkspaceAgent,
 } from "@/shared/stores/named-workspaces";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
 
-import { useAgentListProjectionStore } from "./agent-list-projection";
 import {
   activeNamedWorkspace,
   expectAgentTab,
@@ -38,20 +38,6 @@ export function namedWorkspaceOfSession(sessionId: string | null | undefined): s
     r.agents.some((a) => a.sessionId === sessionId && a.launchedHere !== false),
   );
   return (launched ?? rows[0])?.id;
-}
-
-/** Whether named workspace `id` is the Foreman's: the Foreman made it or runs in it. */
-export function isForemanWorkspace(id: string, sessions: readonly AgentSessionRow[]): boolean {
-  const row = namedWorkspaceById(id);
-  if (!row) return false;
-  if (row.agents.some((a) => isForemanAgent(a.agentKey))) return true;
-  const creator = typeof row.createdBy === "string" ? null : row.createdBy.agentSession;
-  return sessions.some(
-    (s) =>
-      isForemanAgent(s.agentRevision) &&
-      ((creator && (s.sessionId === creator || s.handle === creator)) ||
-        (s.sessionId && row.agents.some((a) => a.sessionId === s.sessionId))),
-  );
 }
 
 /** The record an adopted agent gets: never launched there, so Discard leaves it running. */
@@ -95,15 +81,16 @@ export function dropAdoption(id: string, sessionId: string): void {
 }
 
 /**
- * The named workspace a session with no workspace of its own is adopted into: the current named
- * workspace, else a new "Untitled ‹n›" when the current one is the Foreman's, a story's or none.
- * Null with tiles off, or when no workspace could be opened.
+ * The workspace a session with no workspace of its own is adopted into: the current one when it
+ * is a named workspace (the Foreman's and a story's included) or a story's, else a new
+ * "Untitled ‹n›". Null with tiles off, or when no workspace could be opened.
  */
 export async function adoptionWorkspace(teamKey: string): Promise<string | null> {
   if (!(await tilesEnabled())) return null;
-  const sessions = useAgentListProjectionStore.getState().sessions ?? [];
-  const current = activeNamedWorkspace(teamKey);
-  const usable =
-    current && !isForemanWorkspace(current, sessions) && !namedWorkspaceById(current)?.storyId;
-  return usable ? current : await newNamedWorkspace(teamKey);
+  const named = activeNamedWorkspace(teamKey);
+  if (named) return named;
+  const s = useViewerStore.getState();
+  const active = s.activeWorkspace[teamKey];
+  const story = s.workspaces[teamKey]?.find((w) => w.id === active && !!w.storyId);
+  return story ? story.id : await newNamedWorkspace(teamKey);
 }
