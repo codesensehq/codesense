@@ -29,9 +29,9 @@ import type {
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js";
 
 /** Most Recent entries kept, and the longest glyph and name a stored one may have. */
-export const RECENT_MAX = 16;
-export const GLYPH_MAX = 16;
-export const NAME_MAX = 64;
+const RECENT_MAX = 16;
+const GLYPH_MAX = 16;
+const NAME_MAX = 64;
 
 type Tuple = [string, string, EmojiRecent["toneable"]];
 
