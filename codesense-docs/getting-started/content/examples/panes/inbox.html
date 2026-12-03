@@ -4523,11 +4523,11 @@
           const width = el.offsetWidth;
           el.style.left = outerLeft(msg, bubble, width, log) + "px";
         }
-        // Eight 36px columns where the thread has room, down to one in a narrow pane. The picker's
-        // padding, scrollbar gutter and ring take 40px, and it stays 8px inside the thread.
+        // Eight columns where the thread has room, down to one in a narrow pane (kit.chat.emojiColumns
+        // counts the picker's padding and gutter); it stays 8px inside the thread.
         function pickerColumns() {
           const width = $("log").getBoundingClientRect().width;
-          return Math.max(1, Math.min(8, Math.floor((width - 16 - 40) / 36)));
+          return cs.kit.chat.emojiColumns(width - 16, { max: 8 });
         }
         // A chip that arrives on a change pops in; a poll that redraws the same chips doesn't.
         const drawnChips = new Map();
@@ -6425,13 +6425,13 @@
             })
           : null;
         $("emoji").hidden = !draftEmoji;
-        // As many 36px columns as the composer takes, inside its side margins and the picker's
-        // 40px of padding and gutter: eight at most, one in the narrowest pane.
+        // As many columns as the composer takes inside its side margins (kit.chat.emojiColumns counts
+        // the picker's padding and gutter): eight at most, one in the narrowest pane.
         function draftEmojiColumns() {
           const composer = $("composer");
           const margin =
             parseFloat(getComputedStyle(composer).getPropertyValue("--cs-space-3")) || 12;
-          return Math.max(1, Math.min(8, Math.floor((composer.clientWidth - 2 * margin - 40) / 36)));
+          return cs.kit.chat.emojiColumns(composer.clientWidth - 2 * margin, { max: 8 });
         }
         window.addEventListener("resize", () => draftEmoji?.setColumns(draftEmojiColumns()));
         $("emoji").onclick = () => {

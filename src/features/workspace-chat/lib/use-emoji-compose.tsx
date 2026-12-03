@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { insertUndoable } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/dom.js";
 import {
+  emojiColumns,
   mountEmojiPicker,
   type EmojiPick,
   type EmojiPicker,
@@ -39,14 +40,8 @@ function remember(item: EmojiPick) {
   recents = [item, ...recents.filter((r) => r.e !== item.e)].slice(0, RECENT_MAX);
 }
 
-/** The kit's cell and the picker's padding and scrollbar (chat.css `.cs-emoji.ep`), and the
- *  columns a popover is drawn with at most. */
-const CELL_PX = 36;
-const CHROME_PX = 40;
-const MAX_COLS = 8;
-/** The columns that fit `width`: a narrow chat gets fewer, never a clipped one. */
-const emojiColumns = (width: number, chrome = CHROME_PX) =>
-  Math.max(1, Math.min(MAX_COLS, Math.floor((width - chrome) / CELL_PX)));
+/** The columns a popover is drawn with at most; a sheet takes as many as the kit allows. */
+const POPOVER_COLS = 8;
 /** The width an open sheet's grid gives its cells: inside its padding and scrollbar. */
 function sheetCells(root: HTMLElement): number | null {
   const grid = root.querySelector<HTMLElement>(".ep-grid");
@@ -103,7 +98,11 @@ export function useEmojiCompose({
     const host = hostRef.current;
     if (!picker || !host) return;
     const cells = sheetOn.current && picker.isOpen() ? sheetCells(picker.root) : null;
-    picker.setColumns(cells === null ? emojiColumns(host.clientWidth) : emojiColumns(cells, 0));
+    picker.setColumns(
+      cells === null
+        ? emojiColumns(host.clientWidth, { max: POPOVER_COLS })
+        : emojiColumns(cells, { chrome: 0 }),
+    );
   }, []);
 
   useEffect(() => {
