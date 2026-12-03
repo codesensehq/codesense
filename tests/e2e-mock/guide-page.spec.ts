@@ -393,6 +393,41 @@ test("with no agent CLI it shows the empty state and starts nothing; Check again
     .toBeGreaterThan(before);
 });
 
+test("with Claude Code absent the empty state names it, its install page and command", async ({
+  page,
+}) => {
+  await open(page, { agents: { claude: { available: false } } });
+  const step = page.locator('[data-step="claude-missing"]');
+  await expect(step).toContainText("Claude Code is not installed on this Mac");
+  await expect(step.getByRole("link", { name: "Install Claude Code" })).toHaveAttribute(
+    "href",
+    "https://docs.claude.com/en/docs/claude-code/setup",
+  );
+  await expect(step.locator("code").first()).toHaveText("npm install -g @anthropic-ai/claude-code");
+});
+
+test("with another CLI but no Claude, setup runs and the missing Claude is flagged until it is found", async ({
+  page,
+}) => {
+  const { calls } = await open(page, { agents: { codex: { available: true, version: "0.167.0" } } });
+  await expect.poll(async () => (await calls("openWorkspace")).length).toBe(1);
+  const flag = page.locator('[data-notice="claude"]');
+  await expect(flag).toContainText("Claude Code is not installed on this Mac");
+  await expect(flag.getByRole("link", { name: "Install Claude Code" })).toBeVisible();
+  const before = (await calls("getDependencyStatus")).length;
+  await flag.getByRole("button", { name: "Check again" }).click();
+  await expect
+    .poll(async () => (await calls("getDependencyStatus")).length)
+    .toBeGreaterThan(before);
+});
+
+test("with Claude Code present nothing flags it", async ({ page }) => {
+  const { calls } = await open(page);
+  await expect.poll(async () => (await calls("openWorkspace")).length).toBe(1);
+  await expect(page.locator('[data-notice="claude"]')).toHaveCount(0);
+  await expect(page.locator('[data-step="claude-missing"]')).toHaveCount(0);
+});
+
 test("Hermes alone is no way to run setup", async ({ page }) => {
   const { calls } = await open(page, { agents: { hermes: { available: true, version: "1.0.0" } } });
   await expect(page.getByRole("heading", { name: "No agent CLI found" })).toBeVisible();
