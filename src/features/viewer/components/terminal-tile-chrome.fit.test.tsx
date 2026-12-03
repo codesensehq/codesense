@@ -242,8 +242,8 @@ describe("tile chrome at every layout — every control reachable", () => {
     const pills = Array.from(screen.getByRole("tablist").children) as HTMLElement[];
     expect(pills).toHaveLength(1);
     expect(px(pills[0].style.minWidth)).toBeGreaterThanOrEqual(98);
-    // The strip reserves every pill it holds plus the "+", and never clips.
-    expect(px(strip.style.minWidth)).toBe(98 + 24);
+    // The strip reserves every pill it holds and the 2px gap after it, plus the "+", and never clips.
+    expect(px(strip.style.minWidth)).toBe(98 + 2 + 24);
     expect(strip.classList.contains("overflow-hidden")).toBe(false);
   });
 

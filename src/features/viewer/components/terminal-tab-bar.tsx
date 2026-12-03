@@ -26,7 +26,7 @@ import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import { isTypedByHand, TYPED_BY_HAND_TAB } from "@/features/viewer/lib/session-states";
 import { useFaceTag, useTabTeamOf } from "@/features/viewer/hooks/use-face-tags";
 import { useAgentIdentityChoice } from "@/features/viewer/hooks/use-listed-agents";
-import { CHROME_NEW_TAB_W } from "../lib/tile-chrome-fit";
+import { CHROME_NEW_TAB_W, TAB_GAP_W } from "../lib/tile-chrome-fit";
 import { TERMINAL_TAB_ID_ATTR } from "../lib/terminal-tab-keys";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import {
@@ -296,7 +296,7 @@ export function TerminalTabBar({
       className={`flex items-center gap-0.5 flex-1 min-w-0 ${pillMinWidth == null ? "overflow-x-auto overflow-y-hidden" : ""}`}
       style={
         pillMinWidth != null
-          ? { minWidth: tabs.length * pillMinWidth + CHROME_NEW_TAB_W }
+          ? { minWidth: tabs.length * (pillMinWidth + TAB_GAP_W) + CHROME_NEW_TAB_W }
           : undefined
       }
       // SLW-FX-20: the WHOLE tab strip owns its pointer — reorder is tab-location

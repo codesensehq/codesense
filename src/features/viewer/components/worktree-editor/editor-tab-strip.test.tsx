@@ -66,7 +66,7 @@ describe("EditorTabStrip", () => {
     const { active } = renderStrip(false);
     expect(focusCss(active, "--cs-tab-fill")).toBe("var(--background)");
     expect(focusCss(active, "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 50%, transparent)",
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
     );
   });
 });

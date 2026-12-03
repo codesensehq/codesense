@@ -8,7 +8,8 @@
    the focus colour. Never a line along one edge, which a rounded tab would clip. The fill and ring
    are custom properties on the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring.
    Light themes' surfaces sit within a few percent of each other, so there the ring carries the
-   tab: at least 3:1 against its bar. */
+   tab: foreground at 70%, and in the focused tile the focus colour drawn 20% toward the
+   foreground, each at least 3.2:1 against its bar in every shipped light theme. */
 
 .cs-tile-frame {
   position: relative;
@@ -29,7 +30,7 @@
 [data-terminal-tabs] [role="tab"][aria-selected="true"],
 [data-editor-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-fill: var(--background);
-  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 50%, transparent);
+  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent);
   background-color: var(--cs-tab-fill);
   box-shadow: var(--cs-tab-ring);
 }
@@ -37,7 +38,7 @@
 .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
 .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--background));
-  --cs-tab-ring: inset 0 0 0 1px var(--ring);
+  --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground));
 }
 .dark [data-tile-bar] [role="tab"][aria-selected="true"],
 .dark [data-terminal-tabs] [role="tab"][aria-selected="true"],

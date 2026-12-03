@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { projectSessionStatus, resetSessionProjection } from "@/test/session-projection-fixture";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@/test-utils";
 import userEvent from "@testing-library/user-event";
 import { TerminalTileChrome, partitionTabs } from "./terminal-tile-chrome";
@@ -9,6 +9,7 @@ import type { TerminalTab, Workspace } from "@/shared/stores/viewer-store";
 import type { MachineSummary } from "@/tauri/commands";
 import { useMachinesStore } from "@/features/machines/stores/machines-store";
 import { teamPieceHue } from "@/features/viewer/lib/agent-list-view";
+import { declared } from "@/test/declared-css";
 
 const ws: Workspace = {
   id: "epic-x-story-1",
@@ -517,6 +518,44 @@ describe("TerminalTileChrome — focused title highlight (SW-EW-12)", () => {
   it("does not bold the label on an unfocused tile", () => {
     renderChrome({ isFocused: false });
     expect(screen.getByTestId(`tile-label-${ws.id}`).className).not.toContain("font-semibold");
+  });
+});
+
+describe("TerminalTileChrome — the selected tab pill", () => {
+  const focusCss = (el: Element, prop: string) => declared("src/styles/tile-focus.css", el, prop);
+  const selected = () => screen.getByRole("tab", { selected: true });
+  afterEach(() => document.documentElement.classList.remove("dark"));
+
+  it("draws the strip's selected tab as a 24px pill filled and ringed from the shared rule", () => {
+    renderChrome({ isFocused: false });
+    expect(focusCss(selected(), "background-color")).toBe("var(--cs-tab-fill)");
+    expect(focusCss(selected(), "box-shadow")).toBe("var(--cs-tab-ring)");
+    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
+    );
+    expect(selected().className).toMatch(/(^|\s)h-6(\s|$)/);
+    expect(selected().className).toMatch(/(^|\s)rounded-\[6px\](\s|$)/);
+  });
+
+  it("tints the focused tile's selected tab through the tab bar's focus marker", () => {
+    renderChrome({ isFocused: true });
+    expect(focusCss(selected(), "--cs-tab-fill")).toBe(
+      "color-mix(in srgb, var(--ring) 14%, var(--background))",
+    );
+    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground))",
+    );
+  });
+
+  it("tints it in a dark theme too", () => {
+    document.documentElement.classList.add("dark");
+    renderChrome({ isFocused: true });
+    expect(focusCss(selected(), "--cs-tab-fill")).toBe(
+      "color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised))",
+    );
+    expect(focusCss(selected(), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent)",
+    );
   });
 });
 

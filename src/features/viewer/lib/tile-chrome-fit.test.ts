@@ -12,7 +12,9 @@ import {
   MAX_VISIBLE_TABS,
   MAX_VISIBLE_TABS_ZOOMED,
   TAB_NAME_MIN_W,
+  TAB_GAP_W,
   TAB_PILL_MIN_W,
+  TAB_PILL_SLOT_W,
   TEXT_XS_CHAR_W,
   fitTileChrome,
   overflowLabel,
@@ -25,7 +27,7 @@ import { tileWidths } from "./tile-widths.test-util";
 /** The shrink-proof width the fitted chrome occupies (everything but the
  *  identity label, which yields). Mirrors the inline sizes the chrome applies. */
 function occupiedWidth(input: TileChromeFitInput, fit: TileChromeFit): number {
-  let w = CHROME_CLUSTER_PAD_W + CHROME_NEW_TAB_W + fit.visibleTabs * TAB_PILL_MIN_W;
+  let w = CHROME_CLUSTER_PAD_W + CHROME_NEW_TAB_W + fit.visibleTabs * TAB_PILL_SLOT_W;
   if (fit.showRollup) w += CHROME_ROLLUP_W;
   // (The roll-up only renders in the tabsInMenu case, where "+N" doesn't.)
   if (fit.visibleTabs < input.tabCount && !fit.tabsInMenu) w += CHROME_OVERFLOW_W;
@@ -60,6 +62,16 @@ describe("fitTileChrome", () => {
       tabsInMenu: false,
       showRollup: false,
     });
+  });
+
+  it("budgets the 2px gap after each pill, not the pills alone", () => {
+    expect(TAB_PILL_SLOT_W).toBe(TAB_PILL_MIN_W + TAB_GAP_W);
+    // What the strip has once the identity reserve, "+", ⋮ and three controls are placed.
+    const fixed =
+      CHROME_CLUSTER_PAD_W + CHROME_NEW_TAB_W + CHROME_CONTROL_W * 4 + CHROME_IDENTITY_MIN_W;
+    // Room for three bare pills but not their gaps: one goes to "+N".
+    expect(fitTileChrome({ ...base, width: fixed + 3 * TAB_PILL_MIN_W + 1 }).visibleTabs).toBe(2);
+    expect(fitTileChrome({ ...base, width: fixed + 3 * TAB_PILL_SLOT_W }).visibleTabs).toBe(3);
   });
 
   it("the count cap still overflows a wide tile (zoomed raises it)", () => {

@@ -93,6 +93,7 @@ import {
   MAX_VISIBLE_TABS,
   MAX_VISIBLE_TABS_ZOOMED,
   TAB_PILL_MIN_W,
+  TAB_PILL_SLOT_W,
   fitTileChrome,
   overflowLabel,
 } from "../lib/tile-chrome-fit";
@@ -172,8 +173,9 @@ export interface TerminalTileChromeProps {
   glyphColor?: string;
   tabs: TerminalTab[];
   activeTabId: string | undefined;
-  /** The terminal theme's chrome colour — the per-tab caption below this bar.
-   *  The active tab takes it so tab and caption read as one piece. */
+  /** The terminal theme's chrome colour — the per-tab caption below this bar. The selected
+   *  tab is a pill in the tile tabs' fill; this is only the fill a status mark cuts out with
+   *  before that rule applies. */
   chromeBg?: string;
   /** The terminal theme's background; the tab bar is this, darkened by the
    *  `--cs-terminal-tabbar-*` tokens. */
@@ -490,7 +492,7 @@ export function TerminalTileChrome({
         // The row is the TAB BAR: `cs-terminal-tabbar` paints it a step darker
         // than the terminal surface (design tokens in index.css), so it reads
         // apart from the app title bar above it in every app theme. The
-        // active tab takes the caption's colour below it, joining the two.
+        // selected tab is a pill with a fill and an even ring (`tile-focus.css`).
         data-surface="terminal"
         className="cs-terminal-tabbar flex items-stretch h-8 border-b flex-shrink-0"
         style={{ ["--cs-tile-terminal-bg" as string]: terminalBg }}
@@ -587,10 +589,10 @@ export function TerminalTileChrome({
             the strip reserves room for exactly the pills the fit hands it, plus
             the "+". (Unmeasured, it clips rather than paint over the controls.) */}
         <div
-          className={`flex items-end flex-1 min-w-0 ${chromeWidth === null ? "overflow-hidden" : ""}`}
+          className={`flex items-center flex-1 min-w-0 ${chromeWidth === null ? "overflow-hidden" : ""}`}
           style={
             chromeWidth !== null
-              ? { minWidth: visibleTabs.length * TAB_PILL_MIN_W + CHROME_NEW_TAB_W }
+              ? { minWidth: visibleTabs.length * TAB_PILL_SLOT_W + CHROME_NEW_TAB_W }
               : undefined
           }
         >

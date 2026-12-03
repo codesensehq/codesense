@@ -688,9 +688,11 @@ describe("TileTabFrame in the tile host", () => {
       expect(focusCss(tab(key), "box-shadow")).toBe("var(--cs-tab-ring)");
     }
     // Light: the surfaces sit close together, so the ring carries the tab.
-    expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe("inset 0 0 0 1px var(--ring)");
+    expect(focusCss(tab(NOTES), "--cs-tab-ring")).toBe(
+      "inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground))",
+    );
     expect(focusCss(tab(SHELL), "--cs-tab-ring")).toBe(
-      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 50%, transparent)",
+      "inset 0 0 0 1px color-mix(in srgb, var(--foreground) 70%, transparent)",
     );
     expect(focusCss(tab(SHELL), "--cs-tab-fill")).toBe("var(--background)");
     for (const key of [NOTES, SHELL]) {
