@@ -7,7 +7,6 @@
  * is what places it from then on, so the next click keeps it there. The agent keeps running in
  * the same session throughout; it is never stopped or relaunched.
  */
-import { isForemanAgent } from "@/features/foreman/open-foreman";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   namedWorkspaceById,
@@ -21,6 +20,7 @@ import { useAgentListProjectionStore } from "./agent-list-projection";
 import {
   activeNamedWorkspace,
   expectAgentTab,
+  isForemanWorkspace,
   newNamedWorkspace,
   TERMINAL_AGENT,
 } from "./named-workspaces-app";
@@ -38,20 +38,6 @@ export function namedWorkspaceOfSession(sessionId: string | null | undefined): s
     r.agents.some((a) => a.sessionId === sessionId && a.launchedHere !== false),
   );
   return (launched ?? rows[0])?.id;
-}
-
-/** Whether named workspace `id` is the Foreman's: the Foreman made it or runs in it. */
-export function isForemanWorkspace(id: string, sessions: readonly AgentSessionRow[]): boolean {
-  const row = namedWorkspaceById(id);
-  if (!row) return false;
-  if (row.agents.some((a) => isForemanAgent(a.agentKey))) return true;
-  const creator = typeof row.createdBy === "string" ? null : row.createdBy.agentSession;
-  return sessions.some(
-    (s) =>
-      isForemanAgent(s.agentRevision) &&
-      ((creator && (s.sessionId === creator || s.handle === creator)) ||
-        (s.sessionId && row.agents.some((a) => a.sessionId === s.sessionId))),
-  );
 }
 
 /** The record an adopted agent gets: never launched there, so Discard leaves it running. */

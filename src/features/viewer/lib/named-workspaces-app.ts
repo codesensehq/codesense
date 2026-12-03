@@ -16,6 +16,7 @@
  *
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
+import { isForemanAgent } from "@/features/foreman/open-foreman";
 import {
   agentBasename,
   connectAgentSession,
@@ -50,11 +51,12 @@ import {
   useViewerStore,
   type TerminalTab,
 } from "@/shared/stores/viewer-store";
+import type { AgentSessionRow } from "@/tauri/commands";
 import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 
 import { useAgentListProjectionStore } from "./agent-list-projection";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
-import { setUntitledOpener } from "./tile-key-actions";
+import { setForemanWorkspaceCheck, setUntitledOpener } from "./tile-key-actions";
 
 /** The `agentKey` a plain terminal tab records. */
 export const TERMINAL_AGENT = "terminal";
@@ -119,6 +121,20 @@ function openUntitledForOpen(teamKey: string): void {
 /** Whether `workspaceId` names a named workspace. */
 function isNamedWorkspaceId(workspaceId: string | null | undefined): workspaceId is string {
   return !!workspaceId && workspaceId.startsWith("ws:");
+}
+
+/** Whether named workspace `id` is the Foreman's: the Foreman made it or runs in it. */
+export function isForemanWorkspace(id: string, sessions: readonly AgentSessionRow[]): boolean {
+  const row = namedWorkspaceById(id);
+  if (!row) return false;
+  if (row.agents.some((a) => isForemanAgent(a.agentKey))) return true;
+  const creator = typeof row.createdBy === "string" ? null : row.createdBy.agentSession;
+  return sessions.some(
+    (s) =>
+      isForemanAgent(s.agentRevision) &&
+      ((creator && (s.sessionId === creator || s.handle === creator)) ||
+        (s.sessionId && row.agents.some((a) => a.sessionId === s.sessionId))),
+  );
 }
 
 /** The team's active workspace when it is a named one, so a launch from the window joins it. */
@@ -362,6 +378,9 @@ export function bootNamedWorkspaces(): Promise<void> {
     setDiscardedAgentsStopper(stopDiscarded);
     setDiscardedTabsDropper(dropJoinedTabs);
     setUntitledOpener(openUntitledForOpen);
+    setForemanWorkspaceCheck((id) =>
+      isForemanWorkspace(id, useAgentListProjectionStore.getState().sessions ?? []),
+    );
     try {
       await loadNamedWorkspaces();
     } catch (error) {

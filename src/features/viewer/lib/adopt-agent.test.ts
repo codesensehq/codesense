@@ -16,11 +16,11 @@ import {
   adoptedAgent,
   adoptionWorkspace,
   dropAdoption,
-  isForemanWorkspace,
   namedWorkspaceOfSession,
   recordAdoption,
 } from "./adopt-agent";
 import { useAgentListProjectionStore } from "./agent-list-projection";
+import { isForemanWorkspace } from "./named-workspaces-app";
 
 const TEAM = "acme:default";
 
