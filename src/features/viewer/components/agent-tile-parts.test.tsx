@@ -20,6 +20,19 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   wvRosterForSession: vi.fn(async () => null),
 }));
+const roleChat = vi.hoisted(() => ({ sessions: [] as unknown[] }));
+vi.mock("../lib/role-chat-sessions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/role-chat-sessions")>();
+  const { useState, useEffect } = await import("react");
+  return {
+    ...actual,
+    useRoleChatSessions: () => {
+      const [s, set] = useState<never[]>([]);
+      useEffect(() => set([...roleChat.sessions].reverse() as never[]), []);
+      return s;
+    },
+  };
+});
 const home = vi.hoisted(() => ({ offline: false }));
 vi.mock("@/shared/stores/viewer-store", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/shared/stores/viewer-store")>();
@@ -213,6 +226,32 @@ async function openMenu() {
   });
   return screen.findByRole("menu");
 }
+
+describe("an agent tile's Sessions rows", () => {
+  const at = (h: number, m: number) => new Date(2026, 11, 2, h, m).getTime();
+  it("lists newest first, marks the running one, and jumps a past one to its divider", async () => {
+    roleChat.sessions = [
+      { sessionId: "s1", handle: HANDLE, startedAtMs: at(9, 10), endedAtMs: at(12, 40) },
+      { sessionId: "s2", handle: HANDLE, startedAtMs: at(12, 40), endedAtMs: null },
+    ];
+    const divider = document.createElement("div");
+    divider.dataset.sessionDivider = "s1";
+    divider.scrollIntoView = vi.fn();
+    document.body.append(divider);
+    menu();
+    await openMenu();
+    const items = await screen.findAllByTestId("role-session-item");
+    expect(items.map((i) => i.textContent)).toEqual([
+      "Session 2running · since 12:40",
+      "Session 1" + "09:10 – 12:40 · jump to it",
+    ]);
+    expect(screen.queryByText("Start a fresh session")).toBeNull();
+    fireEvent.click(items[1]!);
+    expect(divider.scrollIntoView).toHaveBeenCalled();
+    divider.remove();
+    roleChat.sessions = [];
+  });
+});
 
 describe("an agent tile's switch", () => {
   it("is an icon-only radio group with its state exposed, named Chat or CLI, titled with ⌘I", () => {
