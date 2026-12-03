@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use crate::perf_support::shaped_tree::settle;
 #[test]
 fn inherited_listing_and_reads_use_the_sharing_gate() {
     use crate::context_repo::inheritance::team_view;
@@ -538,8 +539,10 @@ fn listing_a_never_evicts_b() {
     let own = tmp.path().canonicalize().unwrap();
     for folder in ["a", "b"] {
         std::fs::create_dir(own.join(folder)).unwrap();
-        std::fs::write(own.join(folder).join("one.md"), "# One").unwrap();
-        std::fs::write(own.join(folder).join("two.md"), STORY).unwrap();
+        for (name, text) in [("one.md", "# One"), ("two.md", STORY)] {
+            std::fs::write(own.join(folder).join(name), text).unwrap();
+            settle(&own.join(folder).join(name)).unwrap();
+        }
     }
     let access = tests::human(own);
     assert_eq!(counting(|| access.lite_rows(Some("a")).unwrap()).1, 2);
@@ -666,6 +669,9 @@ fn cached_rows_equal_uncached() {
     same_as_a_fresh_read("unchanged");
     std::fs::write(own.join("notes.md"), "# Notes, edited\n").unwrap();
     std::fs::write(own.join("page.html"), "<title>Another page</title>").unwrap();
+    for name in ["notes.md", "page.html"] {
+        settle(&own.join(name)).unwrap();
+    }
     same_as_a_fresh_read("edited");
 }
 
@@ -691,6 +697,7 @@ fn row_meta_overflow_starts_over_and_stays_correct() {
     let names = ["a.md", "b.md", "c.md", "d.md"];
     for name in names {
         std::fs::write(own.join(name), format!("# Title {name}")).unwrap();
+        settle(&own.join(name)).unwrap();
     }
     // Never the process-wide cache: starting it over would make a parallel test read again.
     let cache = RowMetaCache::new(3);
@@ -747,10 +754,93 @@ fn moved_stamp_serves_but_not_stored() {
         "the row is served from the read"
     );
     assert_eq!(RowMetaCache::len(&cache), 0, "but its head isn't kept");
+    // The hook's write left the story racy; settled, the next read is kept.
+    settle(&story).unwrap();
     assert_eq!(counting(|| row_with(&cache, &story).unwrap()).1, 1);
     assert_eq!(
         counting(|| row_with(&cache, &story).unwrap()).1,
         0,
         "a read whose stamp held is kept"
+    );
+}
+
+// ----- The racy-clean guard: a head read too close to its mtime isn't kept -----
+
+/// [`DOC_MTIME_MS`] as a time.
+fn doc_mtime() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(DOC_MTIME_MS)
+}
+
+#[test]
+fn a_same_tick_rewrite_is_seen_by_the_next_listing() {
+    use crate::content_engine::mtime_cache::clock;
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let _clock = clock::set_now(doc_mtime());
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    assert_eq!((reads, &row["status"]), (1, &json!("todo")));
+    assert_eq!(RowMetaCache::len(&cache), 0, "served, not kept");
+
+    // A same-length rewrite in the same tick keeps the stamp.
+    std::fs::write(&story, STORY.replace("todo", "done")).unwrap();
+    set_mtime(&story, DOC_MTIME_MS);
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    assert_eq!(
+        (reads, &row["status"]),
+        (1, &json!("done")),
+        "the next listing reads it again"
+    );
+    assert_eq!(RowMetaCache::len(&cache), 0);
+}
+
+#[test]
+fn a_rewrite_during_the_read_onto_its_tick_is_not_kept() {
+    use crate::commands::pipeline_scanner::scan_cache::seams;
+    use crate::content_engine::mtime_cache::{clock, RACY_WINDOW};
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let _clock = clock::set_now(doc_mtime());
+    // The read starts within the window; before its re-stat the clock passes the window and a
+    // same-length rewrite lands on the same mtime, so the re-stat still matches.
+    let target = story.clone();
+    let mut later = None;
+    seams::set_before_restat(Some(Box::new(move |path: &Path| {
+        if path == target && later.is_none() {
+            later = Some(clock::set_now(doc_mtime() + RACY_WINDOW));
+            std::fs::write(path, STORY.replace("todo", "done")).unwrap();
+            set_mtime(path, DOC_MTIME_MS);
+        }
+    })));
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    seams::set_before_restat(None);
+    assert_eq!(
+        (reads, &row["status"]),
+        (1, &json!("todo")),
+        "served from the read"
+    );
+    assert_eq!(RowMetaCache::len(&cache), 0, "but not kept");
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    assert_eq!(
+        (reads, &row["status"]),
+        (1, &json!("done")),
+        "the next listing reads it again"
+    );
+}
+
+#[test]
+fn an_old_file_is_stored_and_served_warm() {
+    use crate::content_engine::mtime_cache::{clock, RACY_WINDOW};
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let _clock = clock::set_now(doc_mtime() + RACY_WINDOW + std::time::Duration::from_nanos(1));
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    assert_eq!(counting(|| row_with(&cache, &story).unwrap()).1, 1);
+    assert_eq!(RowMetaCache::len(&cache), 1);
+    assert_eq!(
+        counting(|| row_with(&cache, &story).unwrap()).1,
+        0,
+        "the second listing reads nothing"
     );
 }

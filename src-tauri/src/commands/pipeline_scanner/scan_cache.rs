@@ -16,7 +16,9 @@
 //!   scan the deadline cuts short keeps it and the next scan reads only what
 //!   is left.
 //! - **Stat, read, re-stat.** A parse whose stamp moved during the read serves
-//!   its scan but is not stored.
+//!   its scan but is not stored, and so does one whose mtime was within the
+//!   racy-clean window of now when its read began ([`may_store`]): a
+//!   same-length rewrite in the same tick would keep its stamp.
 //! - **Read failures are never stored.** An unchanged stamp is trusted, as the
 //!   frontmatter cache trusts it: a doc made unreadable without a write keeps
 //!   showing its cached row until its mtime or size changes.
@@ -31,6 +33,8 @@
 //!   its first scan of that root and writes it back behind its scans, so a
 //!   relaunch reads only the files that changed. [`scan_cache_for`] itself is
 //!   memory only.
+//!
+//! [`may_store`]: crate::content_engine::mtime_cache::may_store
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -190,17 +194,22 @@ impl ScanSession {
     }
 
     /// Store a parse read after the walk stamped the file `before`, if the
-    /// re-stat `after` the read still matches. A file that changed while it
-    /// was read is parsed again next scan.
+    /// racy-clean guard trusted `before` as the read began (`storable`, from
+    /// [`may_store`]) and the re-stat `after` the read still matches. A file
+    /// that changed while it was read, or too recently, is parsed again next
+    /// scan.
+    ///
+    /// [`may_store`]: crate::content_engine::mtime_cache::may_store
     pub(super) fn store_parse(
         &self,
         path: &Path,
         before: Option<FileStamp>,
+        storable: bool,
         after: Option<FileStamp>,
         parse: ScanParse,
     ) {
         if let (Some(before), Some(after)) = (before, after) {
-            if before == after {
+            if storable && before == after {
                 lock_recover(&self.cache).insert(path.to_path_buf(), before, parse);
             }
         }
