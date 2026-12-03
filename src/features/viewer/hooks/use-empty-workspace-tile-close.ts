@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useRef } from "react";
 
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+
+import { useTerminalLayout } from "../lib/cli-workspace/store/terminal-selectors";
 import {
+  getViewerState,
   selectForegroundTileRoot,
   selectSessionHome,
   selectTiledTerminalTabs,
   selectWorkspaceTabs,
-  useViewerStore,
   type TerminalTab,
   type ViewerState,
-} from "@/shared/stores/viewer-store";
-import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
-
+} from "../lib/cli-workspace/store/viewer-access";
 import { closeWorkspaceTile } from "../lib/tile-key-actions";
 
 /** A tab whose process ended cleanly: code 0, no signal. It has nothing left to show, unlike a
@@ -87,19 +88,16 @@ interface Seen {
  * when it was in the closing tile, goes to the tile beside it.
  */
 export function useEmptyWorkspaceTileClose(teamKey: string | null): void {
-  // What the rule reads: the tab lists (`byKey`) first; `tiles` and `hydrated` gate it, and
-  // `members` tells a host that came back from one whose tabs ended.
-  const byKey = useViewerStore((s) => s.terminalLayout.byKey);
-  const tiles = useViewerStore((s) => s.terminalLayout.tiles);
-  const hydrated = useViewerStore((s) => s.terminalLayout.hydrated);
-  const members = useViewerStore((s) => s.terminalLayout.members);
+  // What the rule reads, through the CLI workspace seam: the tab lists (`byKey`) first; `tiles`
+  // and `hydrated` gate it, and `members` tells a host that came back from one whose tabs ended.
+  const { byKey, tiles, hydrated, members } = useTerminalLayout();
   const seen = useRef<Seen | null>(null);
   useEffect(() => {
     if (!teamKey) {
       seen.current = null;
       return;
     }
-    const s = useViewerStore.getState();
+    const s = getViewerState();
     const hosts = hostLifetimes(s);
     const live = liveSessions(s, teamKey);
     const prev = seen.current;
@@ -112,13 +110,13 @@ export function useEmptyWorkspaceTileClose(teamKey: string | null): void {
           .map(([leaf]) => leaf)
       : [];
     for (const leaf of emptied) {
-      const focus = holdsFocus(useViewerStore.getState(), teamKey, leaf);
+      const focus = holdsFocus(getViewerState(), teamKey, leaf);
       closeWorkspaceTile(teamKey, leaf, { focus });
     }
     seen.current = {
       teamKey,
       hosts,
-      live: emptied.length > 0 ? liveSessions(useViewerStore.getState(), teamKey) : live,
+      live: emptied.length > 0 ? liveSessions(getViewerState(), teamKey) : live,
     };
   }, [teamKey, byKey, tiles, hydrated, members]);
 }
