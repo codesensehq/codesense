@@ -177,7 +177,8 @@ pub(super) async fn totals_with(
     if let Some(reason) = facts.unavailable.get("commits") {
         return Err(reason);
     }
-    // With merged PRs, a commit read only through a branch that never merged did not land.
+    // With merged PRs, a commit read only through a branch that never merged, or a merged
+    // branch's commits after its last merge, did not land.
     let landed = Iterator::filter(<[git::Commit]>::iter(&facts.commits), |c| !(facts.landed_lines && c.unlanded));
     let commits = Iterator::collect::<Vec<_>>(Iterator::cloned(landed));
     let (home, candidates) = (home.to_owned(), facts.repo_paths.clone());
