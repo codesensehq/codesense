@@ -580,10 +580,12 @@ impl State {
                     BTreeSet::insert(&mut entry.items, key);
                 }
             }
-            // A Layout shows in one window: a key another window already holds stays there.
+            // A Layout shows in one window: one another window on the same repo already holds
+            // stays there. The repo is compared too, as an older save's bare id names no repo.
+            let repo = Option::clone(&entry.repo);
             entry.layout_ref = Option::filter(seed.layout_ref, |wanted| {
                 !Iterator::any(&mut self.entries.values(), |e| {
-                    e.layout_ref.as_deref() == Some(wanted.as_str())
+                    e.layout_ref.as_deref() == Some(wanted.as_str()) && e.repo == repo
                 })
             });
             entry.placement = seed.placement;
@@ -2711,6 +2713,13 @@ mod accessors {
         }
     }
 
+    fn shell_seed_on(layout: &str, repo: &str) -> Seed {
+        Seed {
+            repo: Some(repo.into()),
+            ..shell_seed(layout)
+        }
+    }
+
     #[test]
     fn two_restored_windows_saved_with_one_layout_restore_it_in_the_first_only() {
         let host = Recorder::default();
@@ -2725,6 +2734,25 @@ mod accessors {
         assert_eq!(locked.layout_ref_of("sat-1").as_deref(), Some("grp_a"));
         assert_eq!(locked.layout_ref_of("sat-2"), None);
         assert_eq!(locked.layout_holder("grp_a").as_deref(), Some("sat-1"));
+    }
+
+    #[test]
+    fn two_restored_windows_with_one_layout_id_on_two_repos_both_keep_it() {
+        let host = Recorder::default();
+        let reg = WindowRegistry::new();
+        let mut locked = reg.locked();
+        locked
+            .add_seeded_satellite(&host, "sat-1", shell_seed_on("grp_a", "org-a"))
+            .unwrap();
+        locked
+            .add_seeded_satellite(&host, "sat-2", shell_seed_on("grp_a", "org-b"))
+            .unwrap();
+        locked
+            .add_seeded_satellite(&host, "sat-3", shell_seed_on("grp_a", "org-a"))
+            .unwrap();
+        assert_eq!(locked.layout_ref_of("sat-1").as_deref(), Some("grp_a"));
+        assert_eq!(locked.layout_ref_of("sat-2").as_deref(), Some("grp_a"));
+        assert_eq!(locked.layout_ref_of("sat-3"), None);
     }
 
     #[test]
