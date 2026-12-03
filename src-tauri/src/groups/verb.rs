@@ -83,6 +83,14 @@ pub enum WindowChoice {
     New,
 }
 
+/// A window number names that window, so code outside the dispatcher can pass one without
+/// reading `WindowChoice` itself.
+impl From<u32> for WindowChoice {
+    fn from(number: u32) -> Self {
+        Self::Number(number)
+    }
+}
+
 impl<'de> Deserialize<'de> for WindowChoice {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Choice;
