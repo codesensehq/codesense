@@ -2304,6 +2304,103 @@ test("flaky-issues runs only for pushes to main outside forks", () => {
     /if must require/,
   );
 });
+// The closed-pull-request canceller is the one job that writes actions on a pull request event: it
+// triggers on pull_request_target types [closed] only, and uses no action, so nothing is checked out.
+const canceller = `# SPDX-License-Identifier: MIT
+on:
+  pull_request_target:
+    types: [closed]
+permissions: {}
+concurrency:
+  group: cancel-closed
+  cancel-in-progress: true
+jobs:
+  cancel-closed-pr-runs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          HEAD_REF: \${{ github.event.pull_request.head.ref }}
+        run: echo "$HEAD_REF"
+`;
+test("cancel-closed-pr-runs.yml alone may write actions on a closed pull request", () => {
+  const file = "cancel-closed-pr-runs.yml";
+  assert.deepEqual(workflowPolicy(canceller, file), []);
+  // The same grant and trigger in another file, or under another job name, stay refused.
+  for (const other of ["ci.yml", "rust.yml", "cancel-closed-pr-runs.yaml", ""])
+    assert.match(
+      workflowPolicy(canceller, other).join("\n"),
+      /triggers|permissions must grant/,
+      other,
+    );
+  assert.match(
+    workflowPolicy(canceller.replace("  cancel-closed-pr-runs:", "  cancel:"), file).join("\n"),
+    /permissions must grant exactly/,
+  );
+  assert.match(
+    workflowPolicy(good.replace("contents: read", "actions: write"), "ci.yml").join("\n"),
+    /permissions must grant exactly/,
+  );
+  for (const [from, to, error] of [
+    ["types: [closed]", "types: [closed, opened]", /pull_request_target with types: \[closed\]/],
+    [
+      "on:\n  pull_request_target:\n    types: [closed]",
+      "on: [pull_request_target]",
+      /types: \[closed\]/,
+    ],
+    [
+      "types: [closed]",
+      "types: [closed]\n  pull_request:\n    types: [closed]",
+      /triggers|types: \[closed\]/,
+    ],
+    [
+      "      - env:",
+      "      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1\n        with:\n          persist-credentials: false\n      - env:",
+      /may use no action/,
+    ],
+    [
+      'run: echo "$HEAD_REF"',
+      'run: echo "${{ github.event.pull_request.head.ref }}"',
+      /expands an expression/,
+    ],
+    [
+      "      actions: write",
+      "      actions: write\n      contents: read",
+      /permissions must grant exactly/,
+    ],
+    ["permissions: {}", "permissions:\n  actions: write", /top-level permissions/],
+  ])
+    assert.match(
+      workflowPolicy(canceller.replace(from, to), file).join("\n"),
+      error,
+      `${from} -> ${to}`,
+    );
+  // A second job in the file is refused too.
+  assert.match(
+    workflowPolicy(
+      canceller + canceller.split("jobs:\n")[1].replace("cancel-closed-pr-runs", "other"),
+      file,
+    ).join("\n"),
+    /the only job must be/,
+  );
+  // pull_request_target stays forbidden everywhere else.
+  assert.match(
+    workflowPolicy(good.replace("pull_request,", "pull_request_target,"), "ci.yml").join("\n"),
+    /triggers/,
+  );
+});
+test("the real cancel-closed-pr-runs.yml grants only actions: write and uses no action", () => {
+  const workflow = parse(
+    fs.readFileSync(path.join(directory, "cancel-closed-pr-runs.yml"), "utf8"),
+  );
+  assert.deepEqual(workflow.on, { pull_request_target: { types: ["closed"] } });
+  assert.deepEqual(workflow.permissions, {});
+  const job = workflow.jobs["cancel-closed-pr-runs"];
+  assert.deepEqual(job.permissions, { actions: "write" });
+  assert.ok(job.steps.every((step) => !("uses" in step)));
+});
 // nightly.yml runs on a schedule or by hand only, so none of its jobs can be a required check or
 // run pull request code; its issue job alone writes, on the scheduled run on main.
 const nightly = good

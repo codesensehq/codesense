@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+name: Cancel closed pull request runs
+
+# CI runs only a couple of jobs at once, so the queued and running pull_request runs of a pull
+# request that merged or closed would starve every other one. This cancels them. It runs from the
+# base branch, reads only the event payload and checks out nothing, so no pull request code can
+# run here with the actions: write token. Only pull_request runs of this pull request are touched.
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel-closed-pr-runs:
+    name: Cancel the closed pull request's runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel queued and in-progress pull_request runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # Same head repository (a fork's branch may share the name) and this pull request's head
+          # commit or number; pull_requests is empty for a fork's run, so the commit covers it.
+          filter='.workflow_runs[]
+            | select(.event == "pull_request"
+                and .head_repository.full_name == env.HEAD_REPO
+                and (.head_sha == env.HEAD_SHA
+                  or any(.pull_requests[]?; .number == (env.PR_NUMBER | tonumber))))
+            | .id'
+          : > "$RUNNER_TEMP/runs.txt"
+          for status in queued in_progress; do
+            gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
+              -f branch="$HEAD_REF" -f event=pull_request -f status="$status" -f per_page=100 \
+              --jq "$filter" >> "$RUNNER_TEMP/runs.txt"
+          done
+          sort -un "$RUNNER_TEMP/runs.txt" > "$RUNNER_TEMP/ids.txt"
+          echo "cancelling $(wc -l < "$RUNNER_TEMP/ids.txt") runs of pull request $PR_NUMBER"
+          # A run that finished since the listing answers 409; any other failure fails.
+          while read -r id; do
+            if ! gh api -X POST "repos/$GH_REPO/actions/runs/$id/cancel" 2> "$RUNNER_TEMP/error.txt"; then
+              cat "$RUNNER_TEMP/error.txt" >&2
+              grep -q 'HTTP 409' "$RUNNER_TEMP/error.txt" || exit 1
+              echo "::notice::run $id already finished"
+            fi
+          done < "$RUNNER_TEMP/ids.txt"

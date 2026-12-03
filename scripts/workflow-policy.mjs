@@ -34,6 +34,16 @@ const SCORECARD = { file: "scorecard.yml", job: "scorecard" };
 const FLAKY_ISSUES = { file: "rust.yml", job: "flaky-issues" };
 // Deletes the nightly's superseded macOS build caches, the only job that may write actions.
 const CACHE_PRUNE = { file: "rust.yml", job: "rust-macos-cache-prune" };
+// Cancels the queued and running pull_request runs of a pull request once it closes, so they stop
+// starving other pull requests of runners. The one writer that runs on a pull request event: it
+// triggers on pull_request_target types [closed] only (it runs from the base branch, with a
+// write token), so it may use no action at all (nothing is checked out), and no run script
+// expands an expression, so the event's values reach it only through env.
+const CANCEL_CLOSED = {
+  file: "cancel-closed-pr-runs.yml",
+  job: "cancel-closed-pr-runs",
+  triggers: ["pull_request_target"],
+};
 // The nightly tile, pane harness, perf and load lanes run on a schedule or by hand, never on a pull
 // request or merge group, so none of them can be a required check. Its issue job alone writes:
 // one issue for a red scheduled night on main.
@@ -124,6 +134,7 @@ const JOB_PERMISSIONS = new Map([
   [`${FLAKY_ISSUES.file}:${FLAKY_ISSUES.job}`, { contents: "read", issues: "write" }],
   [`${NIGHTLY.file}:${NIGHTLY.job}`, { contents: "read", issues: "write" }],
   [`${CACHE_PRUNE.file}:${CACHE_PRUNE.job}`, { actions: "write" }],
+  [`${CANCEL_CLOSED.file}:${CANCEL_CLOSED.job}`, { actions: "write" }],
   [
     `${SCORECARD.file}:${SCORECARD.job}`,
     { contents: "read", "security-events": "write", "id-token": "write" },
@@ -319,11 +330,31 @@ export function workflowPolicy(text, file = "") {
         ? REGENERATE_EXPORTS.triggers
         : file === NIGHTLY.file
           ? NIGHTLY.triggers
-          : allowedTriggers;
+          : file === CANCEL_CLOSED.file
+            ? CANCEL_CLOSED.triggers
+            : allowedTriggers;
   if (!triggers.length || triggers.some((t) => !permittedTriggers.includes(t)))
     errors.push(
       "triggers must match the workflow allowlist; Scorecard and commit emails forbid pull requests, export regeneration allows only schedule and workflow_dispatch, as does nightly.yml",
     );
+  if (file === CANCEL_CLOSED.file) {
+    const on = mapping(workflow.on) ? workflow.on : null;
+    if (JSON.stringify(on) !== '{"pull_request_target":{"types":["closed"]}}')
+      errors.push(
+        `${CANCEL_CLOSED.file}: on must be pull_request_target with types: [closed] only`,
+      );
+    if (JSON.stringify(Object.keys(workflow.jobs ?? {})) !== JSON.stringify([CANCEL_CLOSED.job]))
+      errors.push(`${CANCEL_CLOSED.file}: the only job must be ${CANCEL_CLOSED.job}`);
+    for (const [name, job] of Object.entries(workflow.jobs ?? {}))
+      for (const step of Array.isArray(job?.steps) ? job.steps : []) {
+        if (mapping(step) && Object.hasOwn(step, "uses"))
+          errors.push(`${name}: this job writes with a base-branch token and may use no action`);
+        if (mapping(step) && String(step.run ?? "").includes("${{"))
+          errors.push(
+            `${name}: step "${step.name ?? step.run}" expands an expression in run; pass it through env`,
+          );
+      }
+  }
   if (triggers.includes("merge_group")) {
     const mergeGroup = mapping(workflow.on) ? workflow.on.merge_group : null;
     if (mergeGroup !== null && JSON.stringify(mergeGroup) !== '{"types":["checks_requested"]}')
