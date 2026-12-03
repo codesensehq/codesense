@@ -27,7 +27,7 @@ const activeWorkspace = (page: Page) =>
   );
 
 /** Where the agent's tab is: its workspace, and whether it is that workspace's selected tab. */
-const agentTab = (page: Page) =>
+const agentTab = (page: Page, agent: string = AGENT) =>
   page.evaluate(
     async ([team, sid]) => {
       const m = await import("/src/shared/stores/viewer-store.ts");
@@ -39,7 +39,7 @@ const agentTab = (page: Page) =>
         selected: m.selectActiveTerminalTab(s, team, at.workspaceId) === sid,
       };
     },
-    [TEAM_KEY, AGENT] as const,
+    [TEAM_KEY, agent] as const,
   );
 
 /** Two named workspaces, A and B, with the agent's tab moved into B, then A shown. */
@@ -58,7 +58,7 @@ async function agentInB(page: Page): Promise<{ a: string; b: string }> {
 }
 
 /** Clicks the agent: the handler an agent row in the left nav runs, on its roster row. */
-async function clickAgent(page: Page) {
+async function clickAgent(page: Page, agent: string = AGENT) {
   await page.evaluate(
     async ([team, sid]) => {
       const { useAgentListProjectionStore } =
@@ -70,7 +70,7 @@ async function clickAgent(page: Page) {
       if (!row) throw new Error(`no roster row for ${sid}`);
       await showAgent(row, { teamKey: team });
     },
-    [TEAM_KEY, AGENT] as const,
+    [TEAM_KEY, agent] as const,
   );
 }
 
@@ -125,4 +125,34 @@ test("with A showing, clicking an agent of a saved and closed B opens B with its
       }, b),
     )
     .toBe(true);
+});
+
+test("clicking an agent started outside any workspace adopts it into a new Untitled workspace, and a second click keeps it there", async ({
+  page,
+}) => {
+  // A running agent whose session names no workspace of its own.
+  const HAND = "sess-docs-sweep";
+  await clickAgent(page, HAND);
+  await expect.poll(() => activeWorkspace(page)).toMatch(/^ws:untitled-\d+$/);
+  const untitled = (await activeWorkspace(page))!;
+  await expect.poll(() => agentTab(page, HAND)).toEqual({ workspaceId: untitled, selected: true });
+  // The session records the adoption, so its room is the workspace's.
+  await expect
+    .poll(() =>
+      page.evaluate(async (sid) => {
+        const { dashboardListSessions } = await import("/src/tauri/commands.ts");
+        return (await dashboardListSessions()).find((r) => r.sessionId === sid)?.chatWorkspaceId;
+      }, HAND),
+    )
+    .toBe(untitled);
+
+  // From another workspace, the next click goes back to the same one.
+  const other = await page.evaluate(async (team) => {
+    const app = await import("/src/features/viewer/lib/named-workspaces-app.ts");
+    return (await app.newNamedWorkspace(team, { name: "Alpha" }))!;
+  }, TEAM_KEY);
+  await expect.poll(() => activeWorkspace(page)).toBe(other);
+  await clickAgent(page, HAND);
+  await expect.poll(() => activeWorkspace(page)).toBe(untitled);
+  await expect.poll(() => agentTab(page, HAND)).toEqual({ workspaceId: untitled, selected: true });
 });
