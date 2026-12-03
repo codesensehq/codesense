@@ -701,7 +701,7 @@ export function useTabFace(sessionId: string): TabFaceView | null {
  *  color beside the tab name — dimmed, with an amber dot, while offline (so
  *  offline is never told by color alone). Hovering names the machine and its
  *  address. */
-function RemoteTabBadge({
+export function RemoteTabBadge({
   id,
   machineId,
   offline,
@@ -753,7 +753,7 @@ function RemoteTabBadge({
 /** A tab typed by hand whose CLI armed no inbox waiter wears a mail-off glyph after its name:
  *  mail waits there and nothing wakes it. Its name and tooltip are the same words. Foreground
  *  at 88%, since it is the tab's only cue and muted ink is under 3:1 on light tab bars. */
-function TabMailGlyph({ tab, id }: { tab: TerminalTab; id: string }) {
+export function TabMailGlyph({ tab, id }: { tab: TerminalTab; id: string }) {
   const typed = useAgentListProjectionStore((s) => {
     const row = s.sessions?.find((r) => r.sessionId === tab.sessionId);
     return !!row && isTypedByHand(row);
