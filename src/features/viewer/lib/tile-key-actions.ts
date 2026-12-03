@@ -254,6 +254,10 @@ const OFFERS_UNDO: ReadonlySet<string> = new Set([
 
 const PERSON: LayoutActor = { kind: "person" };
 
+/** The key of the layout's status line, the Undo offer and an undo's "Nothing to" reply alike:
+ *  each replaces the other, so a reply never waits behind an offer, nor comes back after it. */
+const LAYOUT_UNDO_LINE = "tiles-layout-undo";
+
 /** The Undo offer waiting for its turn: a newer change's offer replaces it. */
 let pendingOffer: ReturnType<typeof setTimeout> | undefined;
 
@@ -269,6 +273,7 @@ function offerLayoutUndo(teamKey: string): void {
     pendingOffer = undefined;
     if (statusLinePosts() !== posts) return;
     postStatusLine({
+      key: LAYOUT_UNDO_LINE,
       kind: "undo",
       text: "Layout changed",
       action: {
@@ -377,7 +382,11 @@ export function undoTileLayout(teamKey = getActiveTeamKey(), { redo = false } = 
   if (!to) {
     const none = redo ? "Nothing to redo" : "Nothing to undo";
     // A drifted layout cleared its steps: say why the step there was is gone.
-    postStatusLine({ kind: "info", text: had ? `${none}: the layout changed since` : none });
+    postStatusLine({
+      key: LAYOUT_UNDO_LINE,
+      kind: "info",
+      text: had ? `${none}: the layout changed since` : none,
+    });
     return false;
   }
   const back = restoreLayout(to, scope.layout);
