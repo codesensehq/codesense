@@ -9,8 +9,10 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { InfoTip } from "@/components/ui/tooltip";
 
@@ -73,10 +75,16 @@ export interface MosaicViewProps {
   /** The tiles' divider at every split, in place of today's handle: set by the tile host only.
    *  Keep it stable: a new object redraws every split. */
   tileDivider?: TileDividerOptions;
+  /** Mount each leaf's content once, for as long as its id is in the tree: a leaf that moves to
+   *  another split (a preset, a reshape) is moved, not mounted again. Its content lives in an
+   *  element of its own that the leaf's cell takes in. */
+  keepLeavesMounted?: boolean;
 }
 
 interface MosaicContextValue {
   renderLeaf: (id: string) => ReactNode;
+  /** Set with `keepLeavesMounted`: where each leaf's content is mounted. */
+  hosts?: LeafHosts;
   minSizePx?: Record<Axis, number>;
   resizeIdentity?: string;
   tileDivider?: TileDividerOptions;
@@ -112,12 +120,21 @@ export function MosaicView({
   railSpacer = false,
   onUnfold,
   tileDivider,
+  keepLeavesMounted = false,
 }: MosaicViewProps) {
   const committedRef = useRef<StableTree | null>(null);
   const tree = useMemo(() => stabilizeTree(committedRef.current, node), [node]);
   useLayoutEffect(() => {
     committedRef.current = tree;
   }, [tree]);
+
+  const [leafHosts] = useState(() => new LeafHosts());
+  const hosts = keepLeavesMounted ? leafHosts : undefined;
+  const leafIds = useMemo(() => (hosts ? leafIdsOf(tree.root) : NO_IDS), [hosts, tree]);
+  // A leaf that left the tree takes its element with it, after its content unmounted.
+  useLayoutEffect(() => {
+    hosts?.keepOnly(leafIds);
+  }, [hosts, leafIds]);
 
   // A commit finds its split's path in the tree on screen, so it holds whatever moved since.
   const onSizesCommitRef = useRef(onSizesCommit);
@@ -152,6 +169,7 @@ export function MosaicView({
   const context = useMemo<MosaicContextValue>(
     () => ({
       renderLeaf,
+      hosts,
       minSizePx:
         minRow === undefined || minColumn === undefined
           ? undefined
@@ -162,7 +180,17 @@ export function MosaicView({
       renderProbe,
       folding,
     }),
-    [renderLeaf, minRow, minColumn, resizeIdentity, tileDivider, commit, renderProbe, folding],
+    [
+      renderLeaf,
+      hosts,
+      minRow,
+      minColumn,
+      resizeIdentity,
+      tileDivider,
+      commit,
+      renderProbe,
+      folding,
+    ],
   );
 
   const trailKeys = zoomTrail(tree.root, zoomPath);
@@ -177,8 +205,120 @@ export function MosaicView({
       <ZoomTrailContext.Provider value={trail}>
         <MosaicNodeView stable={tree.root} hidden={false} />
       </ZoomTrailContext.Provider>
+      {/* After the tree and before the leaves: every cell takes its leaf's element in at once,
+          once the tree's own layout effects ran, and before a newly mounted leaf's run, so what
+          mounts there attaches in the document. */}
+      {hosts && <PlaceLeaves hosts={hosts} />}
+      {hosts &&
+        leafIds.map((id) =>
+          createPortal(<MosaicLeaf id={id} renderLeaf={renderLeaf} />, hosts.element(id), id),
+        )}
     </MosaicContext.Provider>
   );
+}
+
+const NO_IDS: readonly string[] = [];
+
+/** The tree's leaf ids, in order. */
+function leafIdsOf(root: StableNode | null): readonly string[] {
+  if (!root) return NO_IDS;
+  const ids: string[] = [];
+  const walk = (at: StableNode) => {
+    if (at.node.kind === "leaf") ids.push(at.node.id);
+    else at.children.forEach(walk);
+  };
+  walk(root);
+  return ids;
+}
+
+/**
+ * The elements `keepLeavesMounted` mounts each leaf's content in, one per leaf id. A cell takes its
+ * leaf's element in with `appendChild`, which moves the DOM and leaves the React tree inside it
+ * as it is: nothing unmounts, so nothing inside detaches, re-attaches or measures from scratch.
+ * The move takes the element out of the document for an instant, which drops focus inside it, so
+ * the focus is put back where it was.
+ *
+ * Cells only claim their leaf in their layout effects; the moves happen together afterwards
+ * (`placeClaimed`). A resizable group reads its panels' positions as each panel registers, so a
+ * move between two registrations would make every one of those reads lay the page out again.
+ */
+class LeafHosts {
+  private readonly elements = new Map<string, HTMLDivElement>();
+  /** The focused element inside a leaf whose cell went away, until its next cell takes it in. */
+  private readonly focusInside = new Map<string, HTMLElement>();
+  /** The cells that claimed a leaf since the last placement. */
+  private readonly claimed = new Map<string, HTMLElement>();
+  private placementQueued = false;
+
+  element(id: string): HTMLDivElement {
+    let el = this.elements.get(id);
+    if (!el) {
+      el = document.createElement("div");
+      el.className = "h-full w-full";
+      el.dataset.mosaicLeafHost = id;
+      this.elements.set(id, el);
+    }
+    return el;
+  }
+
+  /** The cell `slot` shows leaf `id` from the next placement on. Returns its release, for the
+   *  cell's cleanup. */
+  claim(id: string, slot: HTMLElement): () => void {
+    this.claimed.set(id, slot);
+    // `PlaceLeaves` places in the same commit; this covers a cell that mounted without it.
+    if (!this.placementQueued) {
+      this.placementQueued = true;
+      queueMicrotask(() => this.placeClaimed());
+    }
+    return () => {
+      if (this.claimed.get(id) === slot) this.claimed.delete(id);
+      const el = this.elements.get(id);
+      const active = document.activeElement;
+      if (el?.parentElement === slot && active instanceof HTMLElement && el.contains(active)) {
+        this.focusInside.set(id, active);
+      }
+    };
+  }
+
+  /** Move every claimed leaf's element into its cell. */
+  placeClaimed(): void {
+    this.placementQueued = false;
+    for (const [id, slot] of this.claimed) {
+      const el = this.element(id);
+      if (el.parentElement !== slot) slot.appendChild(el);
+      const focused = this.focusInside.get(id);
+      this.focusInside.delete(id);
+      if (focused?.isConnected && el.contains(focused) && nothingFocused()) {
+        focused.focus({ preventScroll: true });
+      }
+    }
+    this.claimed.clear();
+  }
+
+  /** Drop the elements of the leaves no longer in the tree. */
+  keepOnly(ids: readonly string[]): void {
+    const kept = new Set(ids);
+    for (const [id, el] of this.elements) {
+      if (kept.has(id)) continue;
+      el.remove();
+      this.elements.delete(id);
+      this.focusInside.delete(id);
+    }
+  }
+}
+
+/** Places the cells' claims of one commit; see {@link LeafHosts}. */
+function PlaceLeaves({ hosts }: { hosts: LeafHosts }) {
+  // Every commit of the view: the claims of the cells it mounted or moved.
+  useLayoutEffect(() => {
+    hosts.placeClaimed();
+  });
+  return null;
+}
+
+function nothingFocused(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body;
 }
 
 const NO_DRAWN: ReadonlyMap<string, readonly number[]> = new Map();
@@ -242,8 +382,8 @@ const MosaicNodeView = memo(function MosaicNodeView({ stable, hidden }: MosaicNo
 });
 
 function MosaicLeafView({ id }: { id: string }) {
-  const { renderLeaf, folding } = useMosaic();
-  if (!folding) return <MosaicLeaf id={id} renderLeaf={renderLeaf} />;
+  const { folding } = useMosaic();
+  if (!folding) return <MosaicLeafCell id={id} />;
   // A folded leaf stays mounted, hidden, so whatever measures it reads no area; its rail draws
   // in its place.
   const folded = folding.rails.has(id);
@@ -254,7 +394,7 @@ function MosaicLeafView({ id }: { id: string }) {
         className="h-full w-full"
         style={folded ? { display: "none" } : undefined}
       >
-        <MosaicLeaf id={id} renderLeaf={renderLeaf} />
+        <MosaicLeafCell id={id} />
       </div>
       {folded && folding.railSpacer && (
         <div data-tile-rail-spacer={id} aria-hidden="true" className="h-full w-full" />
@@ -292,6 +432,23 @@ function MosaicRail({ id }: { id: string }) {
       )}
     </>
   );
+}
+
+/** A leaf's cell: its content in place, or, with `keepLeavesMounted`, the element it is mounted
+ *  in, taken in by the cell. */
+function MosaicLeafCell({ id }: { id: string }) {
+  const { renderLeaf, hosts } = useMosaic();
+  if (!hosts) return <MosaicLeaf id={id} renderLeaf={renderLeaf} />;
+  return <MosaicLeafSlot id={id} hosts={hosts} />;
+}
+
+function MosaicLeafSlot({ id, hosts }: { id: string; hosts: LeafHosts }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const slot = ref.current;
+    if (slot) return hosts.claim(id, slot);
+  }, [hosts, id]);
+  return <div ref={ref} data-mosaic-leaf-slot={id} className="h-full w-full" />;
 }
 
 /** A leaf's content, redrawn only for a new id or a new `renderLeaf`. */
