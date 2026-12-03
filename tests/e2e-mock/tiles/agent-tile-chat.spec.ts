@@ -253,8 +253,10 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   // whole thread.
   const group = page.getByTestId(`chat-cli-switch-${SESSION}`);
   await expect(group).toHaveAttribute("role", "radiogroup");
-  // Icons only: no words, just the Party badge's count of the room's unread posts.
-  await expect(group).toHaveText("2");
+  // Icons only: no words, and no Party badge. Chat counts the agent's direct mail alone (none
+  // unread here); the room's posts are counted on the workspace header.
+  await expect(group.locator("[data-party-count]")).toHaveCount(0);
+  await expect(group).toHaveText("");
   await expect(page.locator(`[data-testid="terminal-grid-caption-${SESSION}"]`)).toHaveCount(0);
   await expectView(page, "chat");
   await expect(tile(page)).toContainText("Map every caller of the token refresh");
