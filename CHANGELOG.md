@@ -14,10 +14,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Images you send from chat no longer carry the camera's location.** When you drop or paste a JPEG, PNG or WebP, CodeSense removes its EXIF and XMP data (GPS position, device and time) before the image is stored or sent, without re-encoding the picture. A JPEG that needs turning keeps just its orientation.
 
-### Fixed
-
-- **"Start an agent" starts an agent.** The button in an empty terminal area opened a plain shell named "Agent", so a task typed there went to the shell instead of an agent. It now opens the same launch sheet as the agents list's "Launch an agent", with the same default agent and the same placement.
-
 ## [0.1.1] - 2026-11-23
 
 CodeSense 0.1.1 is the first update since launch. It adds pinned live views and GIF search in agent chat, the Foreman setup agent, rendered diffs for images and documents, and a refreshed chat overlay. It also lowers idle CPU, keeps machine saves from overwriting newer edits and fixes many small rough edges.
