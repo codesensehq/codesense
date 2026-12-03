@@ -1100,6 +1100,99 @@
         }
       },
       "valid": false
+    },
+    {
+      "name": "tabs",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "story-page:DEMO-63"
+        ],
+        "active": "story-page:DEMO-63"
+      },
+      "valid": true
+    },
+    {
+      "name": "tabs cleared",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": ""
+      },
+      "valid": true
+    },
+    {
+      "name": "tabs whose active is not one of them",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "notes:scratch"
+        ],
+        "active": "ws-b"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs none but an active one",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs listing a ref twice",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "ws-a"
+        ],
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs with an empty ref",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          ""
+        ],
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs that are not a list",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": "ws-a",
+        "active": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "tabs with no active",
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a"
+        ]
+      },
+      "valid": false
     }
   ],
   "apply": [
@@ -4238,6 +4331,161 @@
         "id": "ws-t",
         "workspaceId": "ws-t"
       }
+    },
+    {
+      "name": "tabs set a leaf's tabs and the one it shows",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      },
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [
+          "ws-a",
+          "story-page:DEMO-63",
+          "notes:scratch"
+        ],
+        "active": "notes:scratch"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a",
+            "tabs": [
+              "ws-a",
+              "story-page:DEMO-63",
+              "notes:scratch"
+            ],
+            "active": "notes:scratch"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabs cleared leave the one tab",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a",
+            "tabs": [
+              "ws-a",
+              "story-page:DEMO-63",
+              "notes:scratch"
+            ],
+            "active": "notes:scratch"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      },
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": ""
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tabs on a gone leaf",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "sizes": [
+          50,
+          50
+        ],
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ]
+      },
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-x",
+        "tabs": [],
+        "active": ""
+      },
+      "fails": true
+    },
+    {
+      "name": "tabs on no tree",
+      "before": null,
+      "op": {
+        "op": "tabs",
+        "leafId": "ws-a",
+        "tabs": [],
+        "active": ""
+      },
+      "fails": true
     }
   ],
   "closed": [

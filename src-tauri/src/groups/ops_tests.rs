@@ -94,6 +94,7 @@ fn every_shape_row_is_accepted_or_refused_as_listed() {
         "remember",
         "forget",
         "reopen",
+        "tabs",
     ];
     for kind in kinds {
         assert!(
@@ -274,6 +275,41 @@ fn a_tabbed_tile_keeps_its_tabs_through_move_swap_and_replace() {
     assert_eq!(
         leaf_in(&shown, "ws-d"),
         Some(tabbed("ws-d", &["ws-d", "notes:scratch"], "ws-d"))
+    );
+}
+
+/// A tabs op sets one leaf's tabs and the one it shows, and none puts back the one tab; it touches
+/// that leaf alone, and fails naming it when the leaf is gone.
+#[test]
+fn a_tabs_op_sets_one_leafs_tabs_and_the_one_it_shows() {
+    let set = op(serde_json::json!({"op": "tabs", "leafId": "ws-b",
+        "tabs": ["ws-b", "story-page:DEMO-63", "notes:scratch"], "active": "notes:scratch"}));
+    let after = apply(Some(tree()), &set).unwrap();
+    assert_eq!(
+        leaf_in(&after, "ws-b"),
+        Some(tabbed(
+            "ws-b",
+            &["ws-b", "story-page:DEMO-63", "notes:scratch"],
+            "notes:scratch",
+        ))
+    );
+    assert_eq!(leaf_in(&after, "ws-a"), Some(leaf("ws-a")));
+    assert_eq!(leaf_in(&after, "ws-c"), Some(leaf("ws-c")));
+    assert_eq!(touched_keys(Some(&tree()), &set), ["ws-b"]);
+
+    let cleared = apply(
+        after,
+        &op(serde_json::json!({"op": "tabs", "leafId": "ws-b", "tabs": [], "active": ""})),
+    )
+    .unwrap();
+    assert!(same_tree(&cleared, &Some(tree())), "{cleared:?}");
+
+    let gone = op(serde_json::json!({"op": "tabs", "leafId": "ws-x", "tabs": [], "active": ""}));
+    assert_eq!(
+        apply(Some(tree()), &gone),
+        Err(OpFailed {
+            keys: vec!["ws-x".into()]
+        })
     );
 }
 

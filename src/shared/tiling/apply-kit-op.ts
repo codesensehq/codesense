@@ -8,6 +8,8 @@
  * An op that can't run (its leaf or split is gone, or the leaf it adds is already placed)
  * returns `KIT_OP_FAILED`. Closing a leaf that is gone and placing one already there succeed and
  * change nothing. `applyClosed` is the twin of `apply_closed`: what an op does to the closed list.
+ * A `tabs` op runs on a leaf the tree holds and leaves the tree as it is: the window's tree holds
+ * no tabs.
  */
 import type { KitOp } from "./kit-op";
 import {
@@ -51,6 +53,7 @@ const KEYS: Record<KitOp["op"], [string[], string[]]> = {
   remember: [["entry"], []],
   forget: [["entry"], []],
   reopen: [["entry", "leafId"], []],
+  tabs: [["leafId", "tabs", "active"], []],
 };
 
 const isRef = (v: unknown) => typeof v === "string" && v !== "";
@@ -109,6 +112,18 @@ function entryProblem(entry: unknown): string | null {
   return entry.place === null ? null : placeProblem(entry.place);
 }
 
+/** Why `tabs` and `active` are not a tile's tabs and the one it shows: up to 4096 refs listed
+ *  once with `active` among them, or none with an empty `active`; the twin of `tabs_at`. */
+function tabsProblem(tabs: unknown, active: unknown): string | null {
+  if (!Array.isArray(tabs) || tabs.length > INDEX_MAX || !tabs.every(isRef)) {
+    return '"tabs" is a list of tile refs';
+  }
+  if (new Set(tabs).size !== tabs.length) return '"tabs" lists each ref once';
+  if (typeof active !== "string") return '"active" is text';
+  const shown = tabs.length === 0 ? active === "" : tabs.includes(active);
+  return shown ? null : '"active" is one of "tabs", or empty with none';
+}
+
 /** Why `value` is not a kit op, or null when it is one. */
 export function kitOpProblem(value: unknown): string | null {
   if (!isRecord(value)) return "an op is an object";
@@ -144,6 +159,7 @@ export function kitOpProblem(value: unknown): string | null {
   if (Object.hasOwn(value, "sizes") && !isSizes(value.sizes)) {
     return '"sizes" is a list of two or more sizes';
   }
+  if (kind === "tabs") return tabsProblem(value.tabs, value.active);
   if (Object.hasOwn(value, "entry")) {
     const problem = entryProblem(value.entry);
     if (problem !== null || kind !== "reopen") return problem;
@@ -202,6 +218,8 @@ function canApply(root: MosaicNode | null, op: KitOp): boolean {
       return true;
     case "reopen":
       return op.entry.kind === "tab" || !has(op.leafId);
+    case "tabs":
+      return has(op.leafId);
   }
 }
 
@@ -222,6 +240,7 @@ export function applyKitOp(
     case "unpin":
     case "remember":
     case "forget":
+    case "tabs":
       return root;
     case "reopen":
       return reopen(root, op.entry, op.leafId);

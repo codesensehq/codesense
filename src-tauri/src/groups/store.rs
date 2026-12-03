@@ -915,7 +915,7 @@ pub(super) fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result
     let stale = StoreError::Conflict {
         current_revision: head_rev,
     };
-    let (root, closed, keys) = if write.base_rev == head_rev {
+    let (mut root, closed, keys) = if write.base_rev == head_rev {
         run(root, closed, &ops).map_err(|failed| {
             StoreError::InvalidOp(format!(
                 "an op can't run on the group: {}",
@@ -959,6 +959,11 @@ pub(super) fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result
             }
         }
     };
+    // A tile placed, or a tab another window listed, takes its ref from a tile that held it as a
+    // tab: the first holder keeps it, as a load keeps it.
+    if let Some(root) = &mut root {
+        drop_repeated_tabs(root, &mut vec![]);
+    }
     if let Some(why) = root.as_ref().and_then(root_problem) {
         return Err(StoreError::InvalidTree(why));
     }
@@ -1115,6 +1120,15 @@ fn op_refs_mut(op: &mut KitOp) -> Vec<&mut String> {
         KitOp::Reopen { entry, leaf_id } => {
             let mut refs = entry_refs_mut(entry);
             Vec::push(&mut refs, leaf_id);
+            refs
+        }
+        KitOp::Tabs {
+            leaf_id,
+            tabs,
+            active,
+        } => {
+            let mut refs = vec![leaf_id, active];
+            Extend::extend(&mut refs, <[String]>::iter_mut(tabs));
             refs
         }
         KitOp::Resize { .. } | KitOp::EvenOut { .. } => vec![],

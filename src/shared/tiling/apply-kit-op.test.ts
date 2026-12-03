@@ -18,6 +18,13 @@ const table: Table = JSON.parse(readFileSync("tests/fixtures/kit-ops.json", "utf
 
 const tree = (value: unknown) => (value === null ? null : parseMosaicNode(value));
 
+/** `node` as the window's tree holds it: without a tile's tabs, which only the store keeps. */
+const untabbed = (node: unknown): unknown => {
+  if (!node || typeof node !== "object") return node;
+  const { tabs: _tabs, active: _active, children, ...rest } = node as Record<string, unknown>;
+  return Array.isArray(children) ? { ...rest, children: children.map(untabbed) } : rest;
+};
+
 describe("the kit ops' table", () => {
   it.each(table.shapes.map((row) => [row.name, row]))("shape: %s", (_, row) => {
     expect(kitOpProblem(row.op) === null).toBe(row.valid);
@@ -31,7 +38,7 @@ describe("the kit ops' table", () => {
     }
     expect(result).not.toBe(KIT_OP_FAILED);
     const after = result === null || result === KIT_OP_FAILED ? null : serializeMosaicNode(result);
-    expect(after).toEqual(row.after ?? null);
+    expect(after).toEqual(untabbed(row.after ?? null));
   });
 
   it.each(table.closed.map((row) => [row.name, row]))("closed: %s", (_, row) => {

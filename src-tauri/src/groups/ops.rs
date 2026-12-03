@@ -18,6 +18,9 @@
 //! back. The window decides each from its tiles and their tabs, which the file's tree doesn't
 //! hold; the store only keeps the list and runs the tree half. Each names its entry, so one
 //! rebased past another window's close still drops the right one.
+//!
+//! `tabs` keeps a tile's tabs and the one it shows on its leaf, so they come back at launch. The
+//! window's tree holds no tabs, so it runs there as nothing.
 
 use super::shape::{Axis, ClosedEntry, LeafPlace, SavedNode, CLOSED_KEPT};
 use serde_json::Value;
@@ -107,6 +110,13 @@ pub enum KitOp {
         entry: ClosedEntry,
         leaf_id: String,
     },
+    /// Sets leaf `leaf_id`'s tabs and the one it shows; no tabs (and no `active`) is the one tab,
+    /// its own ref.
+    Tabs {
+        leaf_id: String,
+        tabs: Vec<String>,
+        active: String,
+    },
 }
 
 /// An op that can't run on the tree it was given; nothing changed.
@@ -132,6 +142,7 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
         "replace" => (&["from", "to"], &[]),
         "remember" | "forget" => (&["entry"], &[]),
         "reopen" => (&["entry", "leafId"], &[]),
+        "tabs" => (&["leafId", "tabs", "active"], &[]),
         other => return Err(format!("{other:?} is not a kit op")),
     };
     if let Some(key) = Iterator::find(&mut object.keys(), |k| {
@@ -196,6 +207,14 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
                 );
             }
             KitOp::Reopen { entry, leaf_id }
+        }
+        "tabs" => {
+            let (tabs, active) = tabs_at(object.get("tabs"), object.get("active"))?;
+            KitOp::Tabs {
+                leaf_id: id("leafId")?,
+                tabs,
+                active,
+            }
         }
         _ => KitOp::Replace {
             from: id("from")?,
@@ -274,6 +293,34 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
         }
         _ => Err("\"entry\" is a closed tile or tab".into()),
     }
+}
+
+/// A tile's tabs and the one it shows: up to [`INDEX_MAX`] refs listed once with `active` among
+/// them, or none with an empty `active`. The twin of `tabsProblem`.
+fn tabs_at(tabs: Option<&Value>, active: Option<&Value>) -> Result<(Vec<String>, String), String> {
+    let tabs = tabs
+        .and_then(Value::as_array)
+        .filter(|tabs| Vec::len(tabs) as f64 <= INDEX_MAX)
+        .ok_or("\"tabs\" is a list of tile refs")?
+        .iter()
+        .map(|tab| ref_at(Some(tab), "tabs"))
+        .collect::<Result<Vec<_>, _>>()?;
+    if (1..tabs.len()).any(|i| tabs[..i].contains(&tabs[i])) {
+        return Err("\"tabs\" lists each ref once".into());
+    }
+    let active = active
+        .and_then(Value::as_str)
+        .ok_or("\"active\" is text")?
+        .to_string();
+    let shown = if Vec::is_empty(&tabs) {
+        str::is_empty(&active)
+    } else {
+        tabs.contains(&active)
+    };
+    if !shown {
+        return Err("\"active\" is one of \"tabs\", or empty with none".into());
+    }
+    Ok((tabs, active))
 }
 
 /// Whether a reopen of `entry` can put back `id`: a tile's own ref or one of its tabs (a tile
@@ -405,7 +452,7 @@ pub fn touched_keys(root: Option<&SavedNode>, op: &KitOp) -> Vec<String> {
         KitOp::Resize { path, .. } => under(path),
         KitOp::EvenOut { path } => under(path.as_deref().unwrap_or(&[])),
         KitOp::Remember { .. } | KitOp::Forget { .. } => vec![],
-        KitOp::Reopen { leaf_id, .. } => vec![leaf_id.clone()],
+        KitOp::Reopen { leaf_id, .. } | KitOp::Tabs { leaf_id, .. } => vec![leaf_id.clone()],
     }
 }
 
@@ -438,6 +485,11 @@ pub fn apply(root: Option<SavedNode>, op: &KitOp) -> Result<Option<SavedNode>, O
         KitOp::Pin { .. } | KitOp::Unpin { .. } => root,
         KitOp::Remember { .. } | KitOp::Forget { .. } => root,
         KitOp::Reopen { entry, leaf_id } => Some(reopen(root, entry, leaf_id)),
+        KitOp::Tabs {
+            leaf_id,
+            tabs,
+            active,
+        } => root.map(|r| set_tabs(r, leaf_id, tabs, active)),
     })
 }
 
@@ -520,6 +572,7 @@ fn can_apply(root: Option<&SavedNode>, op: &KitOp) -> bool {
             ..
         } => true,
         KitOp::Reopen { leaf_id, .. } => !has(leaf_id),
+        KitOp::Tabs { leaf_id, .. } => has(leaf_id),
         KitOp::SplitAt {
             target_leaf_id,
             leaf_id,
@@ -1046,6 +1099,20 @@ fn replace_leaf(root: SavedNode, from: &str, to: &str) -> Option<SavedNode> {
         active: renamed(active),
     };
     replace_at(root, &path, Some(next))
+}
+
+/// `root` with leaf `id` holding `tabs` and showing `active`.
+fn set_tabs(root: SavedNode, id: &str, tabs: &[String], active: &str) -> SavedNode {
+    let Some(path) = find_leaf_path(&root, id) else {
+        return root;
+    };
+    let next = SavedNode::Leaf {
+        id: id.to_string(),
+        workspace_id: id.to_string(),
+        tabs: tabs.to_vec(),
+        active: active.to_string(),
+    };
+    with_node_at(root, &path, next)
 }
 
 #[cfg(test)]
