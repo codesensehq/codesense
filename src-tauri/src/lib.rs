@@ -1016,6 +1016,7 @@ pub fn run() {
             app.manage(std::sync::Arc::new(
                 commands::workspace_open::MachineOpenRegistry::default(),
             ));
+            app.manage(mcp::named_workspace_tools::NamedWorkspaceRegistry::new());
             app.manage(mcp::state::RenderedDocumentRegistry::new());
             // SLW-RI-3: published as `RwLock<Arc<_>>` (a snapshot pointer) so
             // readers clone the inner `Arc` and run heavy work off-lock; writers
@@ -1905,6 +1906,8 @@ pub fn run() {
             mcp::state::admit_rendered_document,
             // SW-FX-131: the viewer's reply for an `open_workspace` machine open.
             commands::workspace_open::resolve_open_workspace_machine,
+            // The named-workspace store's reply to an MCP workspace tool.
+            mcp::named_workspace_tools::resolve_named_workspace_request,
             // SW-AW-4 ask_user answer bridge reply
             mcp::state::resolve_ask_user,
             // Source repo attachment (W.2)

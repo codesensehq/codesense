@@ -31,6 +31,7 @@ pub(crate) mod live_data_authoring;
 pub(crate) mod charge_tools;
 pub(crate) mod local_setup;
 pub(crate) mod machine_tools;
+pub(crate) mod named_workspace_tools;
 pub(crate) mod notes_tools;
 pub(crate) mod overview;
 pub(crate) mod probe_environment;

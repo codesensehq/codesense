@@ -210,3 +210,20 @@ it("two team agents reveal one retained context-worktree pill without spawning a
   ]);
   useViewerStore.setState({ workspaces: {}, activeWorkspace: {} });
 });
+
+it("an agent opened into a named workspace reveals it as that named workspace", async () => {
+  const openWorkspace = vi.fn();
+  useViewerStore.setState({ openWorkspace });
+  await revealOpenedWorkspace({
+    target: "team-workspace",
+    teamKey: "acme:core",
+    handle: "_worker/acme/core/ws-research",
+    workspaceId: "ws:research",
+    workspaceKind: "named",
+    cwd: "/content",
+    focus: true,
+  });
+  expect(openWorkspace).toHaveBeenCalledWith(
+    expect.objectContaining({ workspaceId: "ws:research", kind: "named" }),
+  );
+});

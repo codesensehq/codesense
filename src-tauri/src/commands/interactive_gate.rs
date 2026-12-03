@@ -133,6 +133,10 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "tile_open",
     "pane_open",
     "reorder_workspace",
+    // Named workspaces: list, save and close (creator-only discard).
+    "workspace_list",
+    "workspace_save",
+    "workspace_close",
     "workspace_group_edit",
     "workspace_group_list",
     "workspace_group_create",

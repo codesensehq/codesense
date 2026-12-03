@@ -251,6 +251,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useAgentTabTitles", kind: "hook", class: "skip", why: "renames main's tabs" },
   { id: "useAttendedAgentRelease", kind: "hook", class: "skip", why: "releases background-limit slots: one window acts" },
   { id: "useOpenWorkspaceReveal", kind: "hook", class: "skip", why: "reveals a workspace in main" },
+  { id: "useNamedWorkspaceRequests", kind: "hook", class: "skip", why: "answers MCP workspace tools from main's store" },
   { id: "useWorktreeRosterListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useEpicAssemblyListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useResolvedRepositoryPathsSync", kind: "hook", class: "skip", why: "moves the worktree watches main owns" },
