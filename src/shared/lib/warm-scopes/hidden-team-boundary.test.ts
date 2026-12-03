@@ -228,6 +228,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "e2e control surface installed only under the test harness; not rendered in a team view.",
   },
+  "src/app/e2e-windows-control.ts": {
+    count: 1,
+    reason:
+      "two-window e2e door registered only by the webdriver build; its seed waits for main's one tile host to mount, and reads nothing inside a team view.",
+  },
   "src/app/hooks/use-dashboard-stream.ts": {
     count: 2,
     reason:
