@@ -1433,6 +1433,11 @@ const renamesInFlight = new Map<string, Promise<void>>();
 /** The team deletions running now, by team key. */
 const deletionsInFlight = new Map<string, Promise<void>>();
 
+/** Whether this window is deleting `teamKey` now: set before the registry hears of it. */
+export function teamDeletionInFlight(teamKey: string): boolean {
+  return deletionsInFlight.has(teamKey);
+}
+
 function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
   // The UI's own delete and the registry-change event both land here for one deletion: the
   // second joins the first's run, set before its first await, so the registry is told once.

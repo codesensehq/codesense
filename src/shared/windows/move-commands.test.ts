@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 vi.mock("@/tauri/commands", () => ({
   getTilesEnabled: vi.fn(async () => h.tiles),
   windowMoveItem: vi.fn(),
+  windowCanMoveBodies: vi.fn(),
   windowFocusOwner: vi.fn(),
   windowOpenInMain: vi.fn(async () => undefined),
   windowTeamContentRoot: vi.fn(async (team: string) => {
@@ -33,6 +34,7 @@ import { toast } from "sonner";
 import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import {
+  windowCanMoveBodies,
   windowFocusOwner,
   windowMoveItem,
   windowOpenInMain,
@@ -76,6 +78,7 @@ const TAB_REASONS = [
   ["quit", "Couldn’t move mockups.html"],
 ] as const;
 const moveItem = vi.mocked(windowMoveItem);
+const canMoveCheck = vi.mocked(windowCanMoveBodies);
 const toastError = vi.mocked(toast.error);
 
 const OTHER_MACHINE =
@@ -96,6 +99,7 @@ beforeEach(() => {
     return () => {};
   });
   moveItem.mockResolvedValue({ status: "started", moveId: "m1", target: "pane-1" });
+  canMoveCheck.mockImplementation(async (keys) => keys.map((key) => ({ key, ok: true })));
   resetTilesEnabledForTests();
   resetMoveCommandsForTests();
 });
@@ -296,6 +300,27 @@ describe("refusals", () => {
     expect(await moveItemToNewWindow(shell, { check })).toBeNull();
     expect(moveItem).not.toHaveBeenCalled();
     expect(toastError).toHaveBeenCalledExactlyOnceWith(OLD_SERVER);
+  });
+
+  it("a move runs the up-front can-move check with the key, the target and its tab", async () => {
+    const tile: ItemKey = { kind: "tile", team: "acme:docs", id: "shell-1" };
+    await moveItemTo(tile, "pane-3");
+    expect(canMoveCheck).toHaveBeenCalledExactlyOnceWith([tile], "pane-3", [null]);
+    expect(moveItem).toHaveBeenCalledExactlyOnceWith(tile, "pane-3");
+  });
+
+  it("an up-front refusal shows the move's toast text and never calls window_move_item", async () => {
+    canMoveCheck.mockResolvedValue([{ key: shell, ok: false, reason: "moving" }]);
+    expect(await moveItemToNewWindow(shell)).toBeNull();
+    expect(moveItem).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("shell-1 is already moving");
+  });
+
+  it("an up-front check that fails leaves the move to its own checks", async () => {
+    canMoveCheck.mockRejectedValue(new Error("ipc down"));
+    await moveItemToNewWindow(shell);
+    expect(moveItem).toHaveBeenCalledExactlyOnceWith(shell, "new");
+    expect(toastError).not.toHaveBeenCalled();
   });
 
   it("a refusal at move time shows as the toast", async () => {

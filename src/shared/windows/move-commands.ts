@@ -32,6 +32,7 @@ import { relative } from "@/shared/lib/path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { windowMoveItem, windowOpenInMain, windowTeamContentRoot } from "@/tauri/commands";
 
+import { canMoveBodies } from "./bring-body";
 import { itemKeyForTab, itemName, LAYOUT_ITEM_KIND, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { isItemDirty } from "./hand-off";
 import { isRehydratable, NOT_REHYDRATABLE_TEXT } from "./rehydratable";
@@ -170,6 +171,17 @@ export async function moveItemTo(
   const refused = moveRefusal(key, options);
   if (refused) {
     toast.error(refused);
+    return null;
+  }
+  // The up-front check; a failed one leaves the move's own checks to refuse it.
+  let upFrontRefusal: string | null = null;
+  try {
+    upFrontRefusal = checkRefusal(await canMoveBodies([key], to), key);
+  } catch {
+    // Not a refusal: the move itself still checks.
+  }
+  if (upFrontRefusal) {
+    toast.error(upFrontRefusal);
     return null;
   }
   await listenForAborts();
