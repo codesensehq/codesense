@@ -5,7 +5,9 @@
  * question it reads "Waiting for you · ‹question›"; an ask only its CLI can answer reads "Input
  * needed" with "Open its CLI", and for a while after a timer wakes it "Woken by ‹name›" stands in for
  * what it is doing, unless a permission card above the chat already shows the ask; a crash reads Crashed with Restart, and the composer gives way to
- * "‹agent› crashed: Restart to continue". Only the focused tile's row is a live region.
+ * "‹agent› crashed: Restart to continue". An ended agent's chat (its history) has no composer: "‹agent›
+ * ended." with Start a fresh session stands in its place. Only the focused tile's row is a live
+ * region.
  *
  * Every read is this session's own, so another agent's change redraws nothing here.
  */
@@ -18,12 +20,15 @@ import {
 import { useSessionTab } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { type NeedsYouItemKind, useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { StatusMark } from "@/shared/components/status-mark";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { selectSessionHome, useViewerStore } from "@/shared/stores/viewer-store";
 
+import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { activityLine } from "../lib/agent-list-search";
 import { timerTargetKey } from "../lib/session-timers";
 import { wakeName } from "../lib/wake-marker";
 import { useSessionTimersStore } from "../stores/session-timers-store";
-import { openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
+import { freshAgentSession, openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
 
 type RowState = "working" | "waiting" | "input-needed" | "crashed";
 
@@ -150,6 +155,29 @@ export function CrashedComposer({ name }: { name: string }) {
   return (
     <div className="ibx-ov-closed" role="note" data-testid="agent-composer-closed">
       {name} crashed: Restart to continue
+    </div>
+  );
+}
+
+/** What stands in an ended agent's composer while its chat shows its history: that it ended, and
+ *  Start a fresh session, when its tab can start one (`freshAgentSession`). */
+export function EndedComposer({ sessionId }: { sessionId: string }) {
+  const name = useAgentListProjectionStore(
+    (s) => s.sessions?.find((r) => r.sessionId === sessionId)?.displayName,
+  );
+  const launch = useAgentStateStore((s) => s.launchBySession[sessionId]);
+  const busy = useAgentStateStore((s) => s.relaunchBySession[sessionId]?.busy === true);
+  const homed = useViewerStore((s) => selectSessionHome(s, sessionId) !== undefined);
+  // Read again whenever the agent's row, its launch or its tab changes.
+  const fresh = homed ? freshAgentSession(sessionId) : null;
+  return (
+    <div className="ibx-ov-closed" role="note" data-testid="agent-composer-ended">
+      {name || launch?.agent || "The agent"} ended.{" "}
+      {fresh && (
+        <button type="button" className="ibx-ov-pins-retry" disabled={busy} onClick={fresh}>
+          Start a fresh session
+        </button>
+      )}
     </div>
   );
 }
