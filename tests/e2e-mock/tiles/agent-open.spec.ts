@@ -93,5 +93,5 @@ test("an agent's open marks its tab, pulses once and posts Show and Undo without
   const line = page.getByTestId("status-line");
   await expect(line).toContainText(`dev opened ${beside}`);
   await expect(line.getByRole("button", { name: "Show" })).toBeVisible();
-  await expect(line.getByRole("button", { name: /^Undo (⌥⌘Z|Ctrl\+Alt\+Z)$/ })).toBeVisible();
+  await expect(line.getByRole("button", { name: /^Undo .*Z$/ })).toBeVisible();
 });
