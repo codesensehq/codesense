@@ -2630,7 +2630,19 @@ const MAX_UNRESOLVED_PATHS: usize = 282;
 /// collection, string and JSON reads, a read of the launch registry and the bridge's own
 /// in-memory request map; the store's file writes go through its existing atomic writer, and
 /// none of these calls a write primitive.
-const MAX_UNRESOLVED_METHODS: usize = 6_642;
+/// The tiles integration branch takes it to 6_646: the `X1_PRINT_UNRESOLVED_METHODS` list
+/// diffed against the 6_642 commit's adds 8 calls and drops 4. Added: `.is_empty()` in
+/// `WorkspaceChatStore::position` (commands/workspace_chat/store.rs:282, #678);
+/// `.as_str()` and `.is_empty()` in `tab_patch_error` (mcp/viewer_tabs.rs:30, #710);
+/// `.is_empty()` in `WorkspaceChatReadMessage::from` (mcp/workspace_chat_tools.rs:151, #657);
+/// and in windows/open.rs (#716) `.is_empty()` in `OpenAsk::title` (:106), `begin` (:181) and
+/// `open_with` (:278), and `.as_str()` in `arrangement_tiles` (:297). Dropped: the named
+/// workspace store's `.kind()`, `.find(..)`, `.retain(..)` and `.path()`
+/// (named_workspaces/mod.rs, rewritten with its file lock inline). The renames of
+/// `send_message_stored` and `prune_positions` carry their calls unchanged. They are std
+/// string, collection and option reads; none calls a write primitive
+/// (`no_unresolved_call_may_hide_a_writer` still passes).
+const MAX_UNRESOLVED_METHODS: usize = 6_646;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;
