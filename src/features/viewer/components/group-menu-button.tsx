@@ -79,6 +79,8 @@ import {
   openSavedNamedWorkspace,
   workspaceNameProblem,
 } from "../lib/named-workspaces-app";
+import { newWorkspaceLabel } from "../lib/terminal-column";
+import { useBottomSlot } from "../lib/cli-workspace/store/terminal-selectors";
 import type { WorkspaceGroup } from "../lib/workspace-groups";
 import { usePillLabel } from "./workspace-pill";
 import { useScopeActive } from "@/shared/lib/warm-scopes/use-scope-tier";
@@ -266,6 +268,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
   const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
   const shown = useShownGroup(teamKey);
   const workspace = useActiveWorkspace(teamKey);
+  const bottomSlot = useBottomSlot();
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<
     "save" | "rename" | "workspace-save" | "workspace-rename" | null
@@ -402,7 +405,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
         {/* Named workspaces follow the groups, so a group stays the menu's first item. */}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => void newNamedWorkspace(teamKey)}>
-          New workspace
+          {newWorkspaceLabel(bottomSlot)}
         </DropdownMenuItem>
         {savedClosed.length > 0 && (
           <>

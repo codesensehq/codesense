@@ -13,6 +13,7 @@
 // pattern mirrors `workspace-picker-items.ts` (a NUL separator that never
 // appears in a name/path); the dialog carries the dispatch kind in `id`.
 
+import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
 import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashboard-action-id";
 import type { QuickPickerItem } from "@/features/viewer/components/quick-open-dialog";
 import { runsWaitingText } from "@/shared/lib/runs-waiting-text";
@@ -203,6 +204,8 @@ export interface StaticIndexInputs {
   nextWindowChord?: string;
   /** Tiles are on in a team view, so "New workspace" can open one. */
   canNewWorkspace?: boolean;
+  /** The bottom slot is on: "New workspace" names it, where the workspace opens. */
+  bottomSlot?: boolean;
   /** With tiles on in a team view: what can open in a new window, the showing item first, then
    *  each group. */
   openInNewWindow?: PaletteOpenRow[];
@@ -317,7 +320,7 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
   if (inputs.canNewWorkspace) {
     items.push({
       id: encodeSelection({ kind: "new-named-workspace" }),
-      label: "New workspace",
+      label: newWorkspaceLabel(inputs.bottomSlot === true),
       sublabel: "action · open an Untitled workspace",
       tier: CP_TIER.action,
     });

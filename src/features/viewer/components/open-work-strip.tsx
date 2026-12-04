@@ -18,7 +18,7 @@
  * changing on one item draws that chip again and no other. The strip is the window's `strip` F6
  * stop.
  */
-import { BookOpen, Layers, PenLine, Terminal, X } from "lucide-react";
+import { BookOpen, Layers, PenLine, Plus, Terminal, X } from "lucide-react";
 import { memo, useEffect, useMemo, type KeyboardEvent, type ReactNode } from "react";
 
 import {
@@ -36,6 +36,7 @@ import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
@@ -44,10 +45,11 @@ import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useStoryFacts } from "../hooks/use-story-facts";
 import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
-import { useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
+import { useBottomSlot, useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
 import { activateAndFocusTrayWorkspace } from "../lib/focus-cascade";
-import { closeNamedWorkspaceTile } from "../lib/named-workspaces-app";
+import { closeNamedWorkspaceTile, newNamedWorkspace } from "../lib/named-workspaces-app";
+import { newWorkspaceLabel } from "../lib/terminal-column";
 import { GROUP_KEY_COUNT, leaveGroupFor, shownGroupIdIn, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { useTeamSurfaceStore, useTreeStoryStatus } from "../lib/team-surface-store";
@@ -121,6 +123,7 @@ export function OpenWorkStrip({
   trailing,
 }: OpenWorkStripProps) {
   const landmarkRef = useLandmark("strip");
+  const bottomSlot = useBottomSlot();
   const workspaces = useTeamWorkspaces(teamKey);
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
   const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
@@ -186,6 +189,7 @@ export function OpenWorkStrip({
       {!satellite && folded.length > 0 && <MoreMenu teamKey={teamKey} items={folded} />}
       {(!satellite || trailing) && (
         <span className="ml-auto flex items-center gap-1">
+          {!satellite && bottomSlot && <NewWorkspaceButton teamKey={teamKey} />}
           {!satellite && <GroupMenuButton teamKey={teamKey} />}
           {trailing}
         </span>
@@ -397,5 +401,22 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The strip's + as the bottom slot: a new "Untitled ‹n›" workspace, opened focused in the slot. */
+function NewWorkspaceButton({ teamKey }: { teamKey: string }) {
+  const label = newWorkspaceLabel(true);
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      data-testid="strip-new-workspace"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      onClick={() => withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ")}
+    >
+      <Plus className="h-3.5 w-3.5" aria-hidden />
+    </button>
   );
 }
