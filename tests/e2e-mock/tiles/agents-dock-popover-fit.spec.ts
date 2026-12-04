@@ -7,7 +7,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  * choice in it can be clicked. With too little room either way, its long section scrolls (Teams
  * with tiles off, Show with tiles on) and Arrange stays in view. It runs in the mock backend's
  * two-team world (`?agents=teams`), with tiles on and off. The short window is per mode: with
- * tiles off, Teams keeps at least 72px and Show and Arrange stay whole, so it is taller.
+ * tiles off, Teams keeps at least 72px and Show and Arrange stay whole, so it is taller. Shorter
+ * still, the whole menu scrolls inside the window.
  */
 
 const MODES = [
@@ -138,3 +139,21 @@ for (const mode of MODES) {
     });
   });
 }
+
+test(`with tiles off, in a window too short for its pinned rows, the whole menu scrolls @p0`, async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.goto("/?agents=teams");
+  await expect(page.locator(".ag-row:not(.ag-ghost)").first()).toBeVisible();
+  await openMenu(page);
+
+  expect(await insideViewport(page, menu(page))).toBe(true);
+  const scrolls = await menu(page).evaluate((el) => el.scrollHeight > el.clientHeight);
+  expect(scrolls).toBe(true);
+  await byManager(page).scrollIntoViewIfNeeded();
+  expect(await insideViewport(page, menu(page))).toBe(true);
+  expect(await hitTestable(byManager(page))).toBe(true);
+  await byManager(page).click();
+  await expect(byManager(page)).toHaveAttribute("aria-checked", "true");
+});
