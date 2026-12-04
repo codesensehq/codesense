@@ -14,20 +14,23 @@ import { StoryWorkspaceHeader } from "@/features/viewer/components/workspace-hea
  * The hosted teams are keyed by team by design: the foreground is the team's.
  *
  * With `shown` off (the place is hidden) it draws no header and no host, and keeps the teams'
- * wrappers. It is its own column, so the header heads the tiles whatever row the area draws in.
+ * wrappers. With `column`, it is its own column, so the header heads the tiles whatever row the
+ * area draws in (main's, beside the nav).
  */
 export function ForegroundChrome({
   teamKey,
   shown,
+  column = false,
   children,
 }: {
   teamKey: string | null;
   shown: boolean;
+  column?: boolean;
   children: ReactNode;
 }) {
   const teams = useCliTeams(teamKey);
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+  const chrome = (
+    <>
       {shown && <StoryWorkspaceHeader teamKey={teamKey} />}
       <div className="relative flex flex-col flex-1 min-h-0">
         {shown && children}
@@ -35,6 +38,7 @@ export function ForegroundChrome({
           <CliTeam key={tk} teamKey={tk} active={tk === teamKey} hosted />
         ))}
       </div>
-    </div>
+    </>
   );
+  return column ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">{chrome}</div> : chrome;
 }

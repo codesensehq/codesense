@@ -179,7 +179,8 @@ export function Workbench() {
   const bottomCollapsed = useSlotAreas(
     (s) => mainSlot && !bottomExpanded && !areaShows(s, "bottom", cliTeam),
   );
-  // The primary area's tile bodies draw in the main row's body layer, which carries its id.
+  // The primary area's tile bodies draw in the main row's body layer, which carries its id with
+  // main's slot on.
   const primaryArea = useSlotAreas((s) => s.areas.find((a) => a.primary)?.id);
   // D39: the CLI's chrome is one setting for every team.
   const terminalVisible = useTerminalVisible();
@@ -500,7 +501,7 @@ export function Workbench() {
                 ref={bodyLayerRef}
                 aria-label="Tiles"
                 data-tile-body-layer=""
-                data-tile-area={primaryArea}
+                data-tile-area={mainSlot ? primaryArea : undefined}
                 className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
               />
             )}
