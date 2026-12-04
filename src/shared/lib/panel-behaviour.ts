@@ -38,19 +38,15 @@ export const PANEL_DEFAULTS: Readonly<Record<PanelId, Readonly<PanelBehaviour>>>
 };
 
 /** The side of main each panel sits on. */
-export const PANEL_SIDES: Readonly<Record<PanelId, "left" | "right" | "bottom">> = {
+const PANEL_SIDES: Readonly<Record<PanelId, "left" | "right" | "bottom">> = {
   nav: "left",
   right: "right",
   bottom: "bottom",
 };
 
-/** How much of main a panel opening over it covers on its side, a CSS length on main's style.
+/** How much of main a panel opening over it covers, on its side: a CSS length on main's style.
  *  Main's scrollers read it through {@link UNDER_PANEL_PAD} to scroll their last row clear. */
-export const UNDER_PANEL_VAR: Readonly<Record<(typeof PANEL_SIDES)[PanelId], string>> = {
-  left: "--cs-under-left",
-  right: "--cs-under-right",
-  bottom: "--cs-under-bottom",
-};
+const underPanelVar = (panel: PanelId) => `--cs-under-${PANEL_SIDES[panel]}`;
 
 /** The class for a scroller at main's foot: it ends in a spacer as tall as what the bottom panel
  *  covers (`src/index.css`), so its last row scrolls into view above the panel. None while
@@ -115,9 +111,7 @@ export function withPanelMode(
 
 /** How a shown panel and main share the row or column they are in. */
 export interface PanelLayout {
-  /** The side of main the panel is on. */
-  side: (typeof PANEL_SIDES)[PanelId];
-  /** Main's flex. */
+  /** Main's own style. */
   main: CSSProperties;
   /** The panel's own style. */
   panel: CSSProperties;
@@ -130,24 +124,24 @@ export interface PanelLayout {
  * The one layout of a shown panel beside main, for either mode. `share` is main's share of the
  * row or column (a CSS number); `size` is the panel's length (a CSS length, its floor included).
  * Push: main and the panel split the length by `share`. Over: main keeps the whole length and the
- * panel lies over main's end at `size`, drawn after main so it paints over it; its edge moves out
- * with it. Hidden, a panel lays out the same in both modes, so its caller keeps its own layout.
+ * panel lies over main's end at `size`; its edge moves out with it. Main is its own stacking
+ * context, so nothing it layers (an overlay, a corner card) draws out over the panel, and the panel
+ * paints above it. Hidden, a panel lays out the same in both modes, so its caller keeps its own
+ * layout.
  */
 export function panelLayout(
   panel: PanelId,
   mode: PanelMode,
   { share, size }: { share: string; size: string },
 ): PanelLayout {
-  const side = PANEL_SIDES[panel];
   if (mode === "push") {
-    return { side, main: { flex: share }, panel: { flex: `calc(1 - ${share})` }, edgeOffset: null };
+    return { main: { flex: share }, panel: { flex: `calc(1 - ${share})` }, edgeOffset: null };
   }
   return {
-    side,
-    main: { flex: "1 1 0", [UNDER_PANEL_VAR[side]]: size } as CSSProperties,
-    // The edge pulls back over main by the panel's length and the panel follows it in the flow;
-    // positioned, it paints over main.
-    panel: { flex: `0 0 ${size}`, position: "relative" },
+    main: { flex: "1 1 0", isolation: "isolate", [underPanelVar(panel)]: size } as CSSProperties,
+    // The edge pulls back over main by the panel's length and the panel follows it in the flow, on
+    // a layer above main's.
+    panel: { flex: `0 0 ${size}`, position: "relative", zIndex: 1 },
     edgeOffset: size,
   };
 }

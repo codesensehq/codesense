@@ -70,6 +70,7 @@ import { TeamWorkspaceView } from "@/features/viewer/views/team-workspace-view";
 import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { panelLayout } from "@/shared/lib/panel-behaviour";
+import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
@@ -200,15 +201,17 @@ export function Workbench() {
   const terminalSplitShown = useViewerStore((s) => isTerminalSplitShown(s, cliTeam !== null));
   const terminalSplitRatio = useTerminalSplitRatio();
   const setTerminalSplitRatio = useViewerStore((s) => s.setTerminalSplitRatio);
-  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves.
-  const splitRatio = bottomCollapsed ? 1 : terminalSplitRatio;
+  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves. The
+  // saved split may be the slot's, past the pane's bounds; the pane holds its own.
+  const splitRatio = bottomCollapsed ? 1 : boundSplitRatio(terminalSplitRatio, bottomSlot);
   // Shown, the bottom slot opens over main or pushes it up, as its panel mode says; hidden, the
-  // two lay out alike. Over main, it is its share of the column in pixels, never under its floor.
+  // two lay out alike. Over main, it is its share of the column in pixels, never under its floor
+  // and never over main's (a window shrunk after the slot grew leaves main its floor).
   const bottomMode = usePanelMode("bottom");
   const splitShare = `var(${TERM_SPLIT_VAR}, ${splitRatio})`;
   const bottomLayout = panelLayout("bottom", bottomMode, {
     share: splitShare,
-    size: `max(${SLOT_FLOOR}, calc((1 - ${splitShare}) * var(${SLOT_COLUMN_VAR}, 0px)))`,
+    size: `min(calc(var(${SLOT_COLUMN_VAR}, 100vh) - ${MAIN_FLOOR} - 1px), max(${SLOT_FLOOR}, calc((1 - ${splitShare}) * var(${SLOT_COLUMN_VAR}, 0px))))`,
   });
   const bottomShown = bottomSlot && cliTeam !== null && terminalSplitShown;
   const bottomOver = bottomShown && bottomLayout.edgeOffset !== null;
@@ -517,13 +520,7 @@ export function Workbench() {
                     : isConsole
                       ? { flex: 1 }
                       : bottomShown
-                        ? {
-                            ...bottomLayout.panel,
-                            minHeight: SLOT_FLOOR,
-                            // Over main's slot, it covers main's tile bodies, drawn in the main
-                            // row's layer; its own draw inside it.
-                            ...(bottomOver && mainSlot ? { zIndex: 1 } : {}),
-                          }
+                        ? { ...bottomLayout.panel, minHeight: SLOT_FLOOR }
                         : {
                             flex: terminalSplitShown
                               ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`
@@ -567,7 +564,9 @@ export function Workbench() {
                 aria-label="Tiles"
                 data-tile-body-layer=""
                 data-tile-area={mainSlot ? primaryArea : bottomSlot ? BOTTOM_AREA : undefined}
-                className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
+                // Holding the bottom's own bodies, it draws with the bottom over main; holding
+                // main's, under it.
+                className={`pointer-events-none absolute inset-0 ${bottomOver && !mainSlot ? "z-[1]" : "z-0"} [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
               />
             )}
 

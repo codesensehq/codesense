@@ -54,6 +54,11 @@ const LAYOUT_MODES: readonly string[] = ["console", "shared", "viewer"];
 const isLayoutMode = (v: unknown): v is LayoutMode =>
   typeof v === "string" && LAYOUT_MODES.includes(v);
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
+
+/** The viewer's share of the column, held within its bounds: 0.1-0.9 for the pane, wider for the
+ *  bottom slot, whose pixel floors (its own and main's) are the limit. */
+export const boundSplitRatio = (ratio: number, bottomSlot: boolean) =>
+  bottomSlot ? clamp(ratio, 0.01, 0.99) : clamp(ratio, 0.1, 0.9);
 const isRatio = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isWidth = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -76,8 +81,10 @@ export function sanitizeCliChrome(raw: unknown): CliChrome {
         : layoutMode === "console"
           ? "console"
           : "shared",
+    // Read within the slot's bounds, the wider, so its size survives a relaunch; the pane holds
+    // its own where it reads it.
     splitRatio: isRatio(r.splitRatio)
-      ? clamp(r.splitRatio, 0.1, 0.9)
+      ? boundSplitRatio(r.splitRatio, true)
       : DEFAULT_TERMINAL_SPLIT_RATIO,
     expanded: r.expanded === true,
     agentsDockCollapsed: r.agentsDockCollapsed === true,

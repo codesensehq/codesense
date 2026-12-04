@@ -877,19 +877,33 @@ describe("Workbench: the bottom slot", () => {
 
   describe("opened over main, its default", () => {
     beforeEach(() => bottomMode(undefined));
+    afterEach(() => {
+      tilesFlag.on = false;
+    });
     const region = () => q("[data-testid='workbench-viewer-region']")!;
     const edge = () => q("[data-testid='terminal-drag-handle']")!;
 
     it("main keeps the whole column and the slot draws over its foot; hidden, as pushing", async () => {
+      tilesFlag.on = true;
       seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
       slotOn();
       await mount();
       expect(section()).toHaveAttribute("data-panel-mode", "over");
       expect(region().style.flex).toBe("1 1 0px");
       expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
-      // Positioned and opaque, after main in the flow, it paints over main's foot.
+      // Main is its own stacking context, so nothing it layers draws out over the slot; the slot,
+      // positioned and opaque on a layer above main's, paints over its foot.
+      expect(region().style.isolation).toBe("isolate");
       expect(section().style.position).toBe("relative");
+      expect(section().style.zIndex).toBe("1");
       expect(section()).toHaveClass("bg-background");
+      // The bottom's own tile bodies, in the main row's layer, draw with it.
+      const layer = await waitFor(() => {
+        const el = q("[data-tile-body-layer]");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(layer).toHaveClass("z-[1]");
       expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
       expect(edge()).toHaveAttribute("role", "separator");
       // Hidden, nothing of it keeps height, its kept edge at the column's foot, as pushing.
@@ -898,6 +912,8 @@ describe("Workbench: the bottom slot", () => {
       expect(section()).not.toHaveAttribute("data-panel-mode");
       expect(section().style.flex).toBe("0 0 0px");
       expect(section().style.position).toBe("");
+      expect(section().style.zIndex).toBe("");
+      expect(region().style.isolation).toBe("");
       expect(edge()).toHaveAttribute("aria-expanded", "false");
       expect(edge().style.marginTop).toBe("0px");
     });

@@ -12,9 +12,7 @@ import {
   panelLayout,
   panelMode,
   panelModeLabel,
-  PANEL_SIDES,
   resolvePanelSettings,
-  UNDER_PANEL_VAR,
   withPanelMode,
 } from "./panel-behaviour";
 
@@ -74,7 +72,6 @@ describe("panelLayout: one over/push layout for any panel", () => {
   it("push: main and the panel split the length by main's share, the edge where it is", () => {
     for (const panel of PANELS) {
       expect(panelLayout(panel, "push", { share, size }), panel).toEqual({
-        side: panel === "nav" ? "left" : panel === "right" ? "right" : "bottom",
         main: { flex: share },
         panel: { flex: `calc(1 - ${share})` },
         edgeOffset: null,
@@ -82,14 +79,16 @@ describe("panelLayout: one over/push layout for any panel", () => {
     }
   });
 
-  it("over: main keeps the whole length, telling its scrollers how much is covered; the panel keeps its size, positioned over main, its edge out by it", () => {
+  it("over: main keeps the whole length, isolated, telling its scrollers how much its side has covered; the panel keeps its size on a layer above, its edge out by it", () => {
+    const sides = { nav: "left", right: "right", bottom: "bottom" } as const;
     for (const panel of PANELS) {
       const layout = panelLayout(panel, "over", { share, size });
       expect(layout.main, panel).toEqual({
         flex: "1 1 0",
-        [UNDER_PANEL_VAR[PANEL_SIDES[panel]]]: size,
+        isolation: "isolate",
+        [`--cs-under-${sides[panel]}`]: size,
       });
-      expect(layout.panel, panel).toEqual({ flex: `0 0 ${size}`, position: "relative" });
+      expect(layout.panel, panel).toEqual({ flex: `0 0 ${size}`, position: "relative", zIndex: 1 });
       expect(layout.edgeOffset, panel).toBe(size);
     }
   });

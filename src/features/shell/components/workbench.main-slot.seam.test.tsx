@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installMockBackend } from "@/app/mock/install";
@@ -323,20 +323,30 @@ describe("Workbench: main's slot", () => {
     expect(region().style.minHeight).toBe("");
   });
 
-  it("opened over main, its default, the bottom covers main's tile bodies; pushing, it doesn't", async () => {
+  it("opened over main, its default, the bottom covers main and its tile bodies; pushing, it doesn't", async () => {
+    tiles.on = true;
     bottomMode(undefined);
     seed();
     slotsOn();
     await mount();
     const section = () => q("[data-testid='terminal-section']")!;
     expect(section()).toHaveAttribute("data-panel-mode", "over");
-    // Main's tile bodies draw in the main row's layer: the bottom paints over them.
+    const layer = await waitFor(() => {
+      const el = q("[data-tile-body-layer]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    // Main is its own stacking context, so nothing it layers draws out over the bottom. Main's
+    // tile bodies draw in the main row's layer, which stays under the bottom.
+    expect(region().style.isolation).toBe("isolate");
     expect(section().style.zIndex).toBe("1");
+    expect(layer).toHaveClass("z-0");
     expect(region().style.flexGrow).toBe("1");
     act(() => bottomMode("push"));
     expect(section()).toHaveAttribute("data-panel-mode", "push");
     expect(section().style.zIndex).toBe("");
     expect(section().style.position).toBe("");
+    expect(region().style.isolation).toBe("");
   });
 
   it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {

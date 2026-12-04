@@ -584,6 +584,93 @@ test("on a window too short for both floors, main keeps its 80px and the slot th
   await expect(section(page)).toBeVisible();
 });
 
+test("opened over main, it draws over what main layers over its own content @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await openPastFloor(page);
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // A layer of main's own, as an overlay or a corner card is, high in main's stacking order and
+  // reaching past main's foot.
+  await page.getByTestId("workbench-viewer-region").evaluate((main) => {
+    const layer = document.createElement("div");
+    layer.setAttribute("data-testid", "main-layer");
+    layer.style.cssText = "position:fixed;inset:0;z-index:50;background:rgb(200,0,0)";
+    main.appendChild(layer);
+  });
+  const slot = (await section(page).boundingBox())!;
+  const x = slot.x + slot.width / 2;
+  const y = slot.y + slot.height / 2;
+  const at = ([x, y]: readonly [number, number]) => {
+    const el = document.elementFromPoint(x, y);
+    return {
+      slot: Boolean(el?.closest("[data-bottom-slot], [data-tile-area='bottom']")),
+      layer: Boolean(el?.closest("[data-testid='main-layer']")),
+    };
+  };
+  // Over main, the layer covers main; at the slot's middle, the slot draws.
+  const above = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  expect(await page.evaluate(at, [above.x + above.width / 2, above.y + 20] as const)).toMatchObject(
+    { layer: true },
+  );
+  expect(await page.evaluate(at, [x, y] as const)).toEqual({ slot: true, layer: false });
+});
+
+test("a size at main's floor survives a relaunch, main keeping its 80px @p1", async ({ page }) => {
+  // Pushing main up, so main's height shows its floor.
+  await savedBottomMode(page, "push");
+  await openSlot(page);
+  const startsCollapsed = await mainSlotOn(page);
+  await openPastFloor(page);
+  await recordSaves(page);
+  await edge(page).focus();
+  await edge(page).press("End");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+  const ratio = await splitRatio(page);
+  // Main's floor is under a tenth of this column: the split a pane's bounds would not keep.
+  expect(ratio).toBeLessThan(0.1);
+  await expect
+    .poll(async () => JSON.parse(await savedState(page)).viewer?.cliChrome?.splitRatio)
+    .toBe(ratio);
+
+  await relaunch(page);
+  expect(await splitRatio(page)).toBe(ratio);
+  // Beside main's slot the empty bottom starts held at its floor, the split kept for its edge.
+  if (!startsCollapsed) {
+    await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+    expect(await height(page, "workbench-viewer-region")).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
+  }
+});
+
+test("opened over main and grown to main's floor, a shorter window leaves main its 80px @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await openPastFloor(page);
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // What main shows above the slot, and how far the slot runs past the column's foot.
+  const shown = () =>
+    page.evaluate(() => {
+      const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
+      const column = main.parentElement!.getBoundingClientRect();
+      const slot = document.querySelector('[data-testid="terminal-section"]')!;
+      const top = slot.getBoundingClientRect();
+      return {
+        main: Math.round(top.top - main.getBoundingClientRect().top),
+        overflow: Math.round(top.bottom - column.bottom),
+      };
+    });
+  await edge(page).focus();
+  await edge(page).press("End");
+  await expect.poll(async () => (await shown()).main).toBeLessThan(MAIN_FLOOR + 3);
+
+  await page.setViewportSize({ width: 1600, height: 500 });
+  await expect.poll(async () => (await shown()).overflow).toBeLessThanOrEqual(0);
+  const { main } = await shown();
+  expect(main).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
+  expect(main).toBeLessThan(MAIN_FLOOR + 3);
+});
+
 test("a terminal opens into the slot, echoes, moves with its session and asks before a running close @p0", async ({
   page,
 }) => {

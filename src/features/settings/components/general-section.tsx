@@ -76,6 +76,7 @@ import {
   setSlotDashboard,
 } from "@/features/dashboard/lib/dashboard-profile";
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
 import { dockChoice } from "@/features/shell/slots/dock-slot-host";
 import { dashboardIdentity } from "@/features/shell/slots/slot-fallback-strip";
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
@@ -463,6 +464,7 @@ export function GeneralSection({ query }: { query: string }) {
   );
   const visibleCount = visibleKeys.length;
   const visibleSet = new Set(visibleKeys);
+  const bottomSlot = useViewerStore(isBottomSlot);
   const announcement = query.trim().length > 0 ? `${visibleCount} settings shown` : "";
 
   return (
@@ -528,7 +530,11 @@ export function GeneralSection({ query }: { query: string }) {
           {visibleSet.has("dockDashboard") && <AgentsListRow />}
           {visibleSet.has("tiles") && <TilesRow />}
           {visibleSet.has("bottomPanelMode") && (
-            <PanelModeRow panel="bottom" label={GENERAL_ROW_SPECS.bottomPanelMode.label} />
+            <PanelModeRow
+              panel="bottom"
+              label={GENERAL_ROW_SPECS.bottomPanelMode.label}
+              wired={bottomSlot}
+            />
           )}
           {visibleSet.has("summaryHeadings") && <SummaryHeadingsRow />}
           {visibleSet.has("focusWorkspaceDoc") && <FocusWorkspaceDocRow />}
@@ -1875,12 +1881,20 @@ const PANEL_MODE_FOOTERS: Record<PanelId, string> = {
   nav: "Over main, the sidebar leaves main its width; pushing, main narrows beside it.",
   right: "Over main, the right panel leaves main its width; pushing, main narrows beside it.",
   bottom:
-    "Over main, the bottom slot opens at its height and main keeps its size; pushing, main shrinks above it. Applies while the bottom is a workspace slot.",
+    "Over main, the bottom slot opens at its height and main keeps its size; pushing, main shrinks above it.",
+};
+
+/** Why a panel's mode is off while that panel doesn't follow it. */
+const PANEL_MODE_UNWIRED: Record<PanelId, string> = {
+  nav: "The sidebar pushes main aside for now.",
+  right: "The right panel pushes main aside for now.",
+  bottom: "Applies while the bottom is a workspace slot.",
 };
 
 /** One panel's mode, over main or pushing it, set through the panel behaviour module as the
- *  panel's edge menu and ⌘K set it. */
-function PanelModeRow({ panel, label }: { panel: PanelId; label: string }) {
+ *  panel's edge menu and ⌘K set it. Off with its reason while the panel doesn't follow it
+ *  (`wired`), as ⌘K's switch is. */
+function PanelModeRow({ panel, label, wired }: { panel: PanelId; label: string; wired: boolean }) {
   const mode = usePanelMode(panel);
   return (
     <RadioGroupRow<PanelMode>
@@ -1893,6 +1907,7 @@ function PanelModeRow({ panel, label }: { panel: PanelId; label: string }) {
       gridClassName="grid-cols-2"
       buttonPaddingClassName="px-2 py-1.5"
       footer={<p className="mt-1 text-[10px] text-muted-foreground">{PANEL_MODE_FOOTERS[panel]}</p>}
+      disabledBy={wired ? undefined : { value: mode, reason: PANEL_MODE_UNWIRED[panel] }}
     />
   );
 }

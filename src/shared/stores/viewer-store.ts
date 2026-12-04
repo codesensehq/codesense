@@ -191,6 +191,7 @@ import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
   DEFAULT_TERMINAL_SPLIT_RATIO,
   applyCliChromePatch,
+  boundSplitRatio,
   sanitizeCliChrome,
   seedCliChrome,
   type CliChrome,
@@ -9794,8 +9795,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTerminalSplitRatio: (ratio) => {
     if (!Number.isFinite(ratio)) return;
     beginContextNavigation();
-    const [min, max] = isBottomSlot(get()) ? [0.01, 0.99] : [0.1, 0.9];
-    set({ terminalSplitRatio: Math.min(max, Math.max(min, ratio)) });
+    set({ terminalSplitRatio: boundSplitRatio(ratio, isBottomSlot(get())) });
     get().persistState();
   },
 
