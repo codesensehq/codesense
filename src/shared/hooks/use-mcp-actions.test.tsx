@@ -11,10 +11,32 @@ import {
   defaultRightPaneLayout,
   findPanelLocation,
 } from "@/features/shell/right-pane/right-pane-layout";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  setMainOpenRedirect,
+  useViewerStore,
+  type TabState,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { NO_TILES_OFF, openInMain } from "@/features/viewer/lib/main-open-redirect";
+import {
+  isKeyInTiles,
+  readTileKeysFlag,
+  resetTileKeysForTests,
+  setUntitledOpener,
+} from "@/features/viewer/lib/tile-key-actions";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
+import { FOREMAN_WORKSPACE_ID as FOREMAN } from "@/shared/lib/foreman-workspace";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 
-import { useMcpActions } from "./use-mcp-actions";
+import { AGENT_DOC_OPENER, useMcpActions } from "./use-mcp-actions";
 
 // Capture each event's handler so a test can emit a payload the way the Rust
 // backend would. `capturedHandler` is the "mcp:set-viewer-state" one.
@@ -33,7 +55,11 @@ vi.mock("@tauri-apps/api/event", () => ({
     return Promise.resolve(() => {});
   }),
 }));
-vi.mock("@/tauri/commands", () => ({
+const backend = vi.hoisted(() => ({ tiles: false }));
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  getTilesEnabled: vi.fn(async () => backend.tiles),
+  windowFocusOwner: vi.fn(async () => {}),
   saveAppState: vi.fn().mockResolvedValue(undefined),
   loadAppState: vi.fn().mockResolvedValue("{}"),
   pushViewerState: vi.fn().mockResolvedValue(undefined),
@@ -43,6 +69,12 @@ vi.mock("@/tauri/commands", () => ({
   detectTools: vi
     .fn()
     .mockResolvedValue({ terminals: [], editors: [], default_terminal: "", default_editor: "" }),
+}));
+vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
+  saveLayout: vi.fn(),
+  closedOf: () => [],
+  whenPlaced: () => undefined,
 }));
 
 beforeEach(() => {
@@ -366,3 +398,226 @@ describe("useMcpActions — with the right slot on there is no right pane to ope
     expect(useViewerStore.getState().rightPaneOpen).toBe(true);
   });
 });
+
+describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
+  const TEAM = "acme:default";
+  const OTHER_TEAM = "acme:ops";
+  const UNDO_KEY = `foreground:${TEAM}`;
+  const ROOT = "/orgs/acme/default/content";
+  const DOC = `${ROOT}/spec.md`;
+  const A = "doc:acme:default/board.md";
+  const B = "doc:acme:default/notes.md";
+  const PLAN = "doc:acme:default/plan.md";
+  const SPEC = "doc:acme:default/spec.md";
+  const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+  const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+  /** A workspace, the tile holding tabs A and B, and the plan tile. */
+  const TREE: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    sizes: [40, 30, 30],
+    children: [leaf("w1"), leaf(A), leaf(PLAN)],
+  };
+  const OPEN_TABS = {
+    [TEAM]: [{ name: "a.md", path: `${ROOT}/a.md` }],
+    [OTHER_TEAM]: [{ name: "x.md", path: "/orgs/acme/ops/content/x.md" }],
+  } as Record<string, TabState[]>;
+  const s = () => useViewerStore.getState();
+  const cells = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+  const focused = () => focusOfTeam(useTileFocus.getState().byTeam, TEAM).focused;
+  /** What an agent's open must leave alone: the nav, the right bar, the bottom and the CLI. */
+  const panels = () => {
+    const v = s();
+    return {
+      navCollapsed: v.navCollapsed,
+      rightPaneOpen: v.rightPaneOpen,
+      rightPaneRatio: v.rightPaneRatio,
+      rightPaneSplitRatio: v.rightPaneSplitRatio,
+      rightPaneLayout: v.rightPaneLayout,
+      terminalSplitRatio: v.terminalSplitRatio,
+      terminalVisible: v.terminalVisible,
+      layoutMode: v.layoutMode,
+      cliExpanded: v.cliExpanded,
+      maximizedPanel: v.maximizedPanel,
+      activeWorkspace: v.activeWorkspace,
+      slotBindings: useSlotAreas.getState().bindings,
+    };
+  };
+
+  async function tiles(on: boolean) {
+    backend.tiles = on;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    resetLayoutUndoForTests();
+    s().applyLayout({ kind: "tiles", on });
+    await readTileKeysFlag();
+  }
+
+  /** Main's tiles (`root`), its tile with tabs A and B, `openTabs` for two teams, and the plan
+   *  tile focused last, with keyboard focus in a terminal outside the tiles. */
+  function seed(root: MosaicNode | null = TREE, workspaces: Workspace[] = [ws("w1")]) {
+    useOrgStore.setState({
+      activeOrgSlug: "acme",
+      activeTeamName: "default",
+      discoveryComplete: true,
+      orgs: [
+        { slug: "acme", org_root: "/orgs/acme", teams: [{ name: "default" }, { name: "ops" }] },
+      ] as never,
+    });
+    useViewerStore.setState({
+      workspaces: workspaces.length ? { [TEAM]: workspaces } : {},
+      activeWorkspace: workspaces.length ? { [TEAM]: workspaces[0].id } : {},
+      foregroundLayout: root ? ({ [TEAM]: { preset: "custom", root } } as never) : {},
+      foregroundLayoutByRail: {},
+      workspaceTileLayout: {},
+      openTabs: structuredClone(OPEN_TABS),
+      activeTab: { [TEAM]: `${ROOT}/a.md` },
+    });
+    useTileCellTabs.setState({ byTeam: {} });
+    useTileCellTabs.getState().update(TEAM, () => new Map([[A, { keys: [A, B], active: B }]]));
+    useTileFocus.setState({ byTeam: {} });
+    useTileFocus.getState().focusTile(TEAM, PLAN);
+    useTileFocus.getState().blurTiles(TEAM);
+    document.body.replaceChildren();
+    const terminal = document.body.appendChild(document.createElement("textarea"));
+    terminal.focus();
+    return terminal;
+  }
+
+  function post(patch: Record<string, unknown>) {
+    renderHook(() => useMcpActions());
+    capturedHandler!({ payload: patch });
+  }
+
+  /** Main's slot on (the bottom slot with it) or off. */
+  function mainSlot(on: boolean) {
+    useViewerStore.setState((v) => ({
+      terminalLayout: { ...v.terminalLayout, bottomSlot: on, mainSlot: on },
+    }));
+  }
+
+  beforeEach(() => {
+    setMainOpenRedirect(openInMain);
+    resetStatusLineForTests();
+  });
+  afterEach(async () => {
+    setMainOpenRedirect(null);
+    setUntitledOpener(null);
+    mainSlot(false);
+    document.body.replaceChildren();
+    await tiles(false);
+  });
+
+  it("an agent's DrillDoc open goes through the tiles open rule and keeps the team's tabs", async () => {
+    await tiles(true);
+    seed();
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(isKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN, SPEC]);
+    expect(tabsOf(cells(), A).keys).toEqual([A, B]);
+    expect(s().openTabs).toEqual(OPEN_TABS);
+    expect(s().activeTab[TEAM]).toBe(`${ROOT}/a.md`);
+  });
+
+  it("with tiles off, the doc is one more viewer tab of its team, made active", async () => {
+    await tiles(false);
+    seed();
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(s().openTabs[TEAM].map((t) => t.path)).toEqual([`${ROOT}/a.md`, DOC]);
+    expect(s().activeTab[TEAM]).toBe(DOC);
+    expect(s().openTabs[OTHER_TEAM]).toEqual(OPEN_TABS[OTHER_TEAM]);
+  });
+
+  it("takes no keyboard focus and moves no tile focus (4 a)", async () => {
+    await tiles(true);
+    const terminal = seed();
+    post({ openDoc: { [TEAM]: DOC } });
+    await frames();
+    expect(isKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(focused()).toBeNull();
+    expect(document.activeElement).toBe(terminal);
+  });
+
+  it("writes no panel state: the nav, the right bar and the bottom stay (4 b)", async () => {
+    await tiles(true);
+    seed();
+    const before = panels();
+    const writers = (
+      [
+        "setNavCollapsed",
+        "setTerminalVisible",
+        "setLayoutMode",
+        "setRightPaneRatio",
+        "setTerminalSplitRatio",
+      ] as const
+    ).map((name) => vi.spyOn(s(), name));
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(isKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(panels()).toEqual(before);
+    for (const writer of writers) expect(writer).not.toHaveBeenCalled();
+  });
+
+  it("never lands in a Foreman workspace or the bottom slot's workspace (4 c)", async () => {
+    await tiles(true);
+    seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf(FOREMAN), leaf("w2")] }, [
+      ws(FOREMAN),
+      ws("w2"),
+      ws("w3"),
+    ]);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: FOREMAN } });
+    useTileFocus.getState().focusTile(TEAM, FOREMAN);
+    // The bottom slot shows w3 in its own tree.
+    useViewerStore.setState({
+      workspaceTileLayout: { [workspaceKey(TEAM, ws("w3"))]: leaf("w3") },
+    });
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
+    expect(tabsOf(cells(), "w3").keys).toEqual(["w3"]);
+    expect(tabsOf(cells(), "w2").keys).toEqual(["w2", SPEC]);
+    expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);
+  });
+
+  it("with main's slot on and no workspace in main, starts none and opens nowhere (4 d)", async () => {
+    await tiles(true);
+    seed(null, []);
+    mainSlot(true);
+    const opener = vi.fn();
+    setUntitledOpener(opener);
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(opener).not.toHaveBeenCalled();
+    expect(s().workspaces[TEAM] ?? []).toEqual([]);
+    expect(s().openTabs).toEqual(OPEN_TABS);
+    expect(getStatusLineState().line?.text).toBe(NO_TILES_OFF);
+  });
+
+  it("records the layout step as the agent's, not the person's (4 e)", async () => {
+    await tiles(true);
+    seed();
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(isKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(nextLayoutUndo(UNDO_KEY)?.by).toEqual(AGENT_DOC_OPENER);
+  });
+
+  it("an agent's DrillDoc open with focus true focuses the doc", async () => {
+    await tiles(true);
+    seed();
+    post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("drops a malformed openDoc entry and never writes openDoc into the store", async () => {
+    await tiles(true);
+    seed();
+    post({ openDoc: { [TEAM]: 7 }, openDocFocus: "yes" });
+    expect(isKeyInTiles(TEAM, SPEC)).toBe(false);
+    expect(s()).not.toHaveProperty("openDoc");
+    expect(s()).not.toHaveProperty("openDocFocus");
+    expect(s().openTabs).toEqual(OPEN_TABS);
+  });
+});
+
+/** Waits out the frames a focus move takes. */
+async function frames() {
+  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+}
