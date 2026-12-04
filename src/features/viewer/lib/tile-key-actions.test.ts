@@ -133,6 +133,7 @@ import {
   takeTileTabBack,
   tileLayoutOf,
   toggleTileExpand,
+  placeKeysInTiles,
   tryOpenKeyInTiles,
   undoTileLayout,
 } from "./tile-key-actions";
@@ -1719,6 +1720,23 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).active).toBe("docpath:acme:default//repo/src/a.ts");
     expect(readChange("docpath:acme:default//repo/src/a.ts")).toBe("/repo");
     expect(openChangeInTiles(TEAM, "/repo", "/repo/../a.ts")).toBe(false);
+  });
+  it("leaves a file another window holds out of the pins placed in one go, as held", () => {
+    seed(TREE, PLAN);
+    const item = { kind: "tab", team: TEAM, id: `${content}/docs/spec.md` };
+    applyOwnerMap({ [canonicalItemKey(item)]: "w2" });
+    vi.mocked(windowFocusOwner).mockClear();
+    try {
+      expect(placeKeysInTiles(TEAM, ["doc:acme:default/docs/spec.md"])).toEqual({
+        placed: [],
+        held: ["doc:acme:default/docs/spec.md"],
+        full: [],
+      });
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(windowFocusOwner).not.toHaveBeenCalled();
+    } finally {
+      applyOwnerMap({});
+    }
   });
   it("focuses the window that holds a file instead of opening it here", () => {
     seed(TREE, PLAN);
