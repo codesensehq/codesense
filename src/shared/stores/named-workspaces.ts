@@ -14,6 +14,9 @@
 
 import { useSyncExternalStore } from "react";
 
+import { FOREMAN_WORKSPACE_ID, isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
+import { logger } from "@/shared/lib/logger";
+
 /** Who made a workspace: the person, or an agent session (which may discard it unprompted). */
 export type NamedWorkspaceCreator = "person" | { agentSession: string };
 
@@ -234,6 +237,39 @@ export async function loadNamedWorkspaces(): Promise<void> {
   emit();
 }
 
+/** The name the Foreman workspace is made with. */
+export const FOREMAN_WORKSPACE_NAME = "Foreman";
+
+/** Why closing, ending or deleting the Foreman workspace is refused. */
+export const FOREMAN_WORKSPACE_STAYS = "The Foreman workspace can't be closed or deleted";
+
+/**
+ * Makes sure the Foreman workspace's saved record exists, running `agent`. One that exists is
+ * left exactly as it is. A new one is saved at once; when that write fails it is kept here for
+ * this run and logged.
+ */
+export async function ensureForemanWorkspace(agent: NamedWorkspaceAgent): Promise<void> {
+  if (entries.has(FOREMAN_WORKSPACE_ID)) return;
+  const t = now();
+  const record: SavedNamedWorkspace = {
+    id: FOREMAN_WORKSPACE_ID,
+    name: FOREMAN_WORKSPACE_NAME,
+    cwd: agent.cwd,
+    createdAtMs: t,
+    savedAtMs: t,
+    lastOpenedAtMs: t,
+    createdBy: "person",
+    agents: [agent],
+  };
+  entries.set(FOREMAN_WORKSPACE_ID, { record, saved: true, open: false });
+  emit();
+  try {
+    await persistence.put(record);
+  } catch (error) {
+    logger.warn("viewer", `saving the Foreman workspace: ${String(error)}`);
+  }
+}
+
 /** Makes a new unsaved workspace, open, and returns its id. A taken name gets " 2", " 3"… */
 export function createNamedWorkspace(opts: {
   name?: string;
@@ -318,6 +354,7 @@ export function duplicateNamedWorkspace(id: string): string {
 
 /** Forgets a workspace and its saved record; an open one closes and its agents keep running. */
 export async function deleteNamedWorkspace(id: string): Promise<void> {
+  if (isForemanWorkspaceId(id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
   const entry = entryOf(id);
   cancelTabsSave(id);
   if (entry.saved) await persistence.delete(id);
@@ -382,6 +419,7 @@ export async function closeNamedWorkspace(
   id: string,
   opts: { discard?: boolean; interactive: boolean },
 ): Promise<CloseOutcome> {
+  if (isForemanWorkspaceId(id)) return "cancelled";
   const entry = entryOf(id);
   if (entry.saved) {
     // A tab change still settling saves now, so the closed record holds it.

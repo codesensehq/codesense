@@ -7,6 +7,8 @@ import {
   createNamedWorkspace,
   deleteNamedWorkspace,
   duplicateNamedWorkspace,
+  ensureForemanWorkspace,
+  FOREMAN_WORKSPACE_STAYS,
   loadNamedWorkspaces,
   namedWorkspaceById,
   namedWorkspaceByName,
@@ -27,6 +29,7 @@ import {
   type NamedWorkspacesPersistence,
   type SavedNamedWorkspace,
 } from "./named-workspaces";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 
 let t = 1000;
 beforeEach(() => {
@@ -290,5 +293,69 @@ describe("joined tabs", () => {
     expect(await closeNamedWorkspace(id, { interactive: false })).toBe("closed");
     expect(dropped).toEqual([]);
     expect((await captured.list())[0]?.tabs).toEqual(TABS);
+  });
+});
+
+describe("the Foreman workspace", () => {
+  const FOREMAN = { agentKey: "docs/team/foreman", cwd: "/docs", name: "Foreman" };
+
+  it("is made once, saved and closed, running the Foreman", async () => {
+    await ensureForemanWorkspace(FOREMAN);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({
+      name: "Foreman",
+      saved: true,
+      open: false,
+      agents: [FOREMAN],
+    });
+    expect((await captured.list()).map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
+  });
+
+  it("leaves an existing record exactly as it is", async () => {
+    await ensureForemanWorkspace(FOREMAN);
+    renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
+    setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [{ ...FOREMAN, cliSessionId: "c1" }]);
+    const before = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
+    await ensureForemanWorkspace({ ...FOREMAN, cwd: "/elsewhere" });
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toEqual(before);
+  });
+
+  it("keeps one saved before a restart, after loading", async () => {
+    await ensureForemanWorkspace(FOREMAN);
+    renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
+    await new Promise((r) => setTimeout(r));
+    resetRowsKeepingBackend();
+    await loadNamedWorkspaces();
+    await ensureForemanWorkspace(FOREMAN);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.name).toBe("Home");
+  });
+
+  it("is kept for this run when saving it fails", async () => {
+    setNamedWorkspacesPersistence({
+      ...captured,
+      put: async () => {
+        throw new Error("disk full");
+      },
+    });
+    await ensureForemanWorkspace(FOREMAN);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents).toEqual([FOREMAN]);
+  });
+
+  it("is never deleted or closed", async () => {
+    await ensureForemanWorkspace(FOREMAN);
+    openNamedWorkspace(FOREMAN_WORKSPACE_ID);
+    await expect(deleteNamedWorkspace(FOREMAN_WORKSPACE_ID)).rejects.toThrow(
+      FOREMAN_WORKSPACE_STAYS,
+    );
+    expect(
+      await closeNamedWorkspace(FOREMAN_WORKSPACE_ID, { discard: true, interactive: false }),
+    ).toBe("cancelled");
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
+    expect((await captured.list()).map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
+  });
+
+  it("no name a person gives makes its id", () => {
+    for (const name of ["Foreman", "Foreman--Home", "foreman home", "Foreman: home"]) {
+      expect(createNamedWorkspace({ name, createdBy: "person" })).not.toBe(FOREMAN_WORKSPACE_ID);
+    }
   });
 });
