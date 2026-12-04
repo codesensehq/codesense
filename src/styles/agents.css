@@ -1096,6 +1096,23 @@
     0 0 0 1px var(--ag-line),
     0 10px 28px rgb(0 0 0 / 0.22);
 }
+/* With too little room the long section scrolls: Teams (at least 72px of it), or Show (at least
+   two rows) when there are no teams. What follows it stays in view, and more below fades in. */
+.ag-fm-scroll {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ag-fm-scroll[data-section="Show"] {
+  min-height: 52px;
+}
+.ag-fm-scroll[data-more] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+.ag-fpop > :not(.ag-fm-scroll) {
+  flex: none;
+}
 .ag-fm-sec {
   padding: 10px 6px 4px;
   font-size: 10.5px;

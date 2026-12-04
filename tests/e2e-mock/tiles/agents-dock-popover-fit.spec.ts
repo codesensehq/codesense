@@ -6,12 +6,13 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  * the find field: it opens toward the side with more room, out of the dock's clipping, and every
  * choice in it can be clicked. With too little room either way, its long section scrolls (Teams
  * with tiles off, Show with tiles on) and Arrange stays in view. It runs in the mock backend's
- * two-team world (`?agents=teams`), with tiles on and off.
+ * two-team world (`?agents=teams`), with tiles on and off. The short window is per mode: with
+ * tiles off, Teams keeps at least 72px and Show and Arrange stay whole, so it is taller.
  */
 
 const MODES = [
-  { name: "tiles on", url: "/?tiles=on&agents=teams", scrolls: "Show" },
-  { name: "tiles off", url: "/?agents=teams", scrolls: "Teams" },
+  { name: "tiles on", url: "/?tiles=on&agents=teams", scrolls: "Show", short: 420 },
+  { name: "tiles off", url: "/?agents=teams", scrolls: "Teams", short: 560 },
 ] as const;
 
 const menu = (page: Page) => page.getByRole("dialog", { name: "Filter and arrange agents" });
@@ -71,7 +72,7 @@ for (const mode of MODES) {
     test(`in a short window, ${mode.scrolls} scrolls and Arrange stays in reach @p0`, async ({
       page,
     }) => {
-      await page.setViewportSize({ width: 1280, height: 420 });
+      await page.setViewportSize({ width: 1280, height: mode.short });
       await page.goto(mode.url);
       await expect(page.locator(".ag-row:not(.ag-ghost)").first()).toBeVisible();
       await openMenu(page);

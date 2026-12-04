@@ -1916,6 +1916,14 @@ function filterMenuPlace(field: HTMLElement, menu: HTMLElement): FilterMenuPlace
   };
 }
 
+/** A scroll region with more below it fades at its foot. */
+function fadeFoot(region: HTMLElement | null) {
+  region?.toggleAttribute(
+    "data-more",
+    region.scrollTop + region.clientHeight < region.scrollHeight - 1,
+  );
+}
+
 /** The find field: search, the chips that name each active filter, and the filter menu. */
 function FilterField({
   openTeamKeys,
@@ -1967,6 +1975,7 @@ function FilterField({
   const fieldRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const regionRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const arrangeOptions = teamless ? TEAMLESS_ARRANGE_OPTIONS : ARRANGE_OPTIONS;
 
@@ -2007,6 +2016,7 @@ function FilterField({
     window.addEventListener("resize", placeMenu);
     return () => window.removeEventListener("resize", placeMenu);
   }, [menuOpen]);
+  useLayoutEffect(() => fadeFoot(regionRef.current), [place]);
 
   // Hidden teams that still have agents: a hidden team with none left is not on the pane.
   const pickedHidden = hiddenTeams.filter((key) => teams.some((t) => t.teamKey === key));
@@ -2093,6 +2103,65 @@ function FilterField({
     list.push({ teamKey, count: countOf.get(teamKey) ?? 0 });
     orgs.set(orgSlug, list);
   }
+
+  const teamsSection = (
+    <>
+      <div className="ag-fm-sec">Teams</div>
+      {[...orgs.entries()].map(([orgSlug, list]) => (
+        <div key={orgSlug} className="ag-fm-org">
+          <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
+          {list.map((t) => (
+            <label
+              key={t.teamKey}
+              className="ag-fm-team"
+              title={lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined}
+            >
+              <input
+                type="checkbox"
+                checked={!hiddenTeams.includes(t.teamKey)}
+                disabled={lastShown(t.teamKey)}
+                onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
+              />
+              <span className="truncate">{teamNameOf(t.teamKey)}</span>
+              <span className="ag-fm-n">{t.count}</span>
+            </label>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+  const showSection = (
+    <>
+      <div className="ag-fm-sec" id={`${menuId}-show`}>
+        Show
+      </div>
+      {/* One choice of several: a radio group, its arrow keys moving the choice. */}
+      <div
+        role="radiogroup"
+        aria-labelledby={`${menuId}-show`}
+        onKeyDown={(e) => radioGroupKeys(e, SHOW_OPTIONS, status, onStatusChange)}
+      >
+        {SHOW_OPTIONS.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            className="ag-fm-item"
+            aria-checked={status === o.id}
+            tabIndex={status === o.id ? 0 : -1}
+            onClick={() => onStatusChange(o.id)}
+          >
+            {/* A menu's marks are examples: they hold still. */}
+            <span className="cs-mark-still" aria-hidden>
+              {o.mark && <StatusMark mark={o.mark} size={8} />}
+            </span>
+            <span>{o.label}</span>
+            <span className="ag-fm-n">{plan.counts[o.id]}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
 
   return (
     <div
@@ -2185,59 +2254,18 @@ function FilterField({
               setMenuOpen(false);
             }}
           >
-            {!teamless && <div className="ag-fm-sec">Teams</div>}
-            {!teamless &&
-              [...orgs.entries()].map(([orgSlug, list]) => (
-                <div key={orgSlug} className="ag-fm-org">
-                  <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
-                  {list.map((t) => (
-                    <label
-                      key={t.teamKey}
-                      className="ag-fm-team"
-                      title={
-                        lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={!hiddenTeams.includes(t.teamKey)}
-                        disabled={lastShown(t.teamKey)}
-                        onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
-                      />
-                      <span className="truncate">{teamNameOf(t.teamKey)}</span>
-                      <span className="ag-fm-n">{t.count}</span>
-                    </label>
-                  ))}
-                </div>
-              ))}
-            <div className="ag-fm-sec" id={`${menuId}-show`}>
-              Show
-            </div>
-            {/* One choice of several: a radio group, its arrow keys moving the choice. */}
+            {/* With too little room, the long section scrolls (Teams, or Show when there are no
+                teams) and what follows it stays in view. */}
             <div
-              role="radiogroup"
-              aria-labelledby={`${menuId}-show`}
-              onKeyDown={(e) => radioGroupKeys(e, SHOW_OPTIONS, status, onStatusChange)}
+              ref={regionRef}
+              className="ag-fm-scroll"
+              data-testid="agents-filter-scroll"
+              data-section={teamless ? "Show" : "Teams"}
+              onScroll={(e) => fadeFoot(e.currentTarget)}
             >
-              {SHOW_OPTIONS.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  role="radio"
-                  className="ag-fm-item"
-                  aria-checked={status === o.id}
-                  tabIndex={status === o.id ? 0 : -1}
-                  onClick={() => onStatusChange(o.id)}
-                >
-                  {/* A menu's marks are examples: they hold still. */}
-                  <span className="cs-mark-still" aria-hidden>
-                    {o.mark && <StatusMark mark={o.mark} size={8} />}
-                  </span>
-                  <span>{o.label}</span>
-                  <span className="ag-fm-n">{plan.counts[o.id]}</span>
-                </button>
-              ))}
+              {teamless ? showSection : teamsSection}
             </div>
+            {!teamless && showSection}
             <div className="ag-fm-sec" aria-hidden>
               Arrange
             </div>
