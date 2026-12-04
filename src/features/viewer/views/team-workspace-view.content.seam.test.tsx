@@ -513,7 +513,7 @@ describe("team content with no source repository", () => {
     });
     expect(screen.queryByText(/context is unavailable/i)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Choose a team" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Switch context repo" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create a team" })).toBeNull();
   });
   it("still shows the recovery message when a team's context is really unavailable", async () => {
@@ -527,7 +527,9 @@ describe("team content with no source repository", () => {
     expect(
       await screen.findByText("Your context is unavailable. See the sidebar for recovery."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Choose a team" })).toBeTruthy();
+    expect(screen.getByText("Team gone isn't available in this repo.")).toBeTruthy();
+    // The shared Button, not a bare one.
+    expect(screen.getByRole("button", { name: "Switch context repo" }).dataset.slot).toBe("button");
   });
   it("reports scan failure and retries without covering the workspace", async () => {
     scanError = "Content folder cannot be read";

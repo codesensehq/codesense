@@ -15,7 +15,7 @@ _Context repos, teams, stories, worktrees, agents, routines and the rest, in one
 | Worktree | A git worktree of a source repo for one story, on its own branch, beside your clone. The first open creates it; it stays until you remove it. The story's sessions share it by default; a named session can have its own [seat worktree](../concepts/worktrees.md#seat-worktrees). |
 | Workspace | Where you work on one story or task: its terminal tabs and tiles, its worktree when it has one, and the diff, editor and Inbox overlays. In a story or epic workspace, each agent's chat pins the story. |
 | Context hydration | Copying team context into a workspace: when an agent launches there, or when an agent calls `hydrate_worktree` or `hydrate_story`. Never in the background. |
-| Agent | A saved definition, `config/agents/<id>/agent.yaml`: which CLI (Claude Code, Codex or OpenCode) runs, what it starts with, its MCP servers and permissions. Each CLI uses its own login. Open **Agent definitions** from the context repo menu. |
+| Agent | A saved definition, `config/agents/<id>/agent.yaml`: which CLI (Claude Code, Codex or OpenCode) runs, what it starts with, its MCP servers and permissions. Each CLI uses its own login. Open **Agents** from the context repo menu. |
 | Machine | This Mac, or a remote machine you reach over SSH with your own account. Open **Machines** from the context repo menu. |
 | Routine | An agent's task that runs on a schedule, on an event such as a message waiting for a role, or on demand. Shown under **Schedule**. |
 | Routine result | A stored result a routine publishes. Dashboards read it without launching an agent. |

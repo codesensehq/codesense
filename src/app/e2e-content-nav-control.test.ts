@@ -88,7 +88,7 @@ describe("content-nav e2e control door", () => {
     expect(window.__CODESENSE_CONTENT_NAV_E2E__).toBeDefined();
   });
 
-  it("enters a discovered team through the production route with Team (everything) by default", () => {
+  it("enters a discovered team through the production route with no agent picked by default", () => {
     const snap = window.__CODESENSE_CONTENT_NAV_E2E__!.enterTeam("alderco/primary", "source-team");
     expect(useOrgStore.getState().activeOrgSlug).toBe("alderco/primary");
     expect(useOrgStore.getState().activeTeamName).toBe("source-team");

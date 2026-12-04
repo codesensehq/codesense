@@ -176,8 +176,8 @@ function installClock(page: Page) {
       };
       // The team view after a switch: the named team is active and its tab's terminal is drawn.
       const team = (name: string) => {
-        const label = document.querySelector('[data-testid="identity-menu-team"]');
-        if (label?.textContent?.trim() !== name) return null;
+        // The title bar names no team, so the org store says which team is active.
+        if (window.__stores?.useOrgStore.getState().activeTeamName !== name) return null;
         const tabs = document.querySelectorAll(
           '[role="tab"][aria-selected="true"][data-testid^="terminal-tab-"]',
         );
@@ -380,7 +380,9 @@ test.describe("perf baseline (measurement)", () => {
         // Warm: back to an agent of the home team, then the other team's agent again.
         await page.locator(agentRow(HOME_TEAM, HOME_AGENT)).scrollIntoViewIfNeeded();
         await page.locator(agentRow(HOME_TEAM, HOME_AGENT)).click();
-        await expect(page.getByTestId("identity-menu-team")).toHaveText("default");
+        await expect
+          .poll(() => page.evaluate(() => window.__stores?.useOrgStore.getState().activeTeamName))
+          .toBe("default");
         // The label alone isn't enough once agents open without a team switch: wait until no
         // view of the other agent is left on screen.
         await page.waitForFunction((session) => !window.__perf.ends.agent(session), OTHER_SESSION);

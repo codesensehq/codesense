@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { useId } from "react";
-import { Check } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
@@ -8,10 +7,6 @@ import { cn } from "@/lib/utils";
  *  hover share one highlight; `useMenuRoving` moves focus with the pointer. */
 export const MENU_ITEM =
   "flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-[5px] text-left text-[13px] leading-5 outline-none transition-colors duration-100 hover:bg-foreground/[0.07] hover:text-foreground focus-visible:bg-foreground/[0.09] focus-visible:text-foreground disabled:pointer-events-none disabled:opacity-50";
-
-/** The row you're on: a resting wash so it stays findable while another row is
- *  highlighted. Pair it with `MenuActiveMark`. */
-export const MENU_ITEM_CURRENT = "bg-foreground/[0.05] font-medium text-foreground";
 
 /** A secondary action pinned to a row's trailing edge (hide, disable): its own menu
  *  item, revealed on the row's hover or on its own keyboard focus. */
@@ -91,31 +86,6 @@ export function MenuLeadIcon({ children }: { children: React.ReactNode }) {
     >
       {children}
     </span>
-  );
-}
-
-/** The lead column of a row nested under the row above (a repo's teams): a guide
- *  line under the parent's mark, so the children read as its own. */
-export function MenuTreeGuide() {
-  return (
-    <span aria-hidden="true" className="flex w-5 shrink-0 justify-center self-stretch">
-      <span className="-my-[5px] w-px bg-border" />
-    </span>
-  );
-}
-
-/** The check marking the row you're on, at the row's trailing edge; marked in
- *  place, never hoisted. Pair it with `MENU_ITEM_CURRENT` on the active row. A row
- *  with a hover action hides the check while that action shows. */
-export function MenuActiveMark({ active, className }: { active: boolean; className?: string }) {
-  if (!active) return null;
-  return (
-    <Check
-      size={14}
-      strokeWidth={2.25}
-      aria-hidden="true"
-      className={cn("ml-auto shrink-0 text-current opacity-80", className)}
-    />
   );
 }
 

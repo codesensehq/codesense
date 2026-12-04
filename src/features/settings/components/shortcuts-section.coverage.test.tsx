@@ -7,7 +7,7 @@ import { NAV_AXES, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 
-import { ShortcutsSection } from "./shortcuts-section";
+import { ShortcutsSection, shortcutRowSpecs } from "./shortcuts-section";
 
 // ---------- Mocks ----------
 
@@ -21,6 +21,13 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }));
 
+// The tiles flag, off unless a test turns it on.
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  tileKeysOn: () => tiles.on,
+}));
+
 const mockToast = vi.fn();
 vi.mock("sonner", () => ({
   toast: (...args: unknown[]) => mockToast(...args),
@@ -29,6 +36,7 @@ vi.mock("sonner", () => ({
 // ---------- Setup ----------
 
 beforeEach(() => {
+  tiles.on = false;
   useShortcutsStore.setState({ shortcuts: {}, stateLoaded: true });
   mockToast.mockReset();
 });
@@ -43,6 +51,16 @@ describe("ShortcutsSection", () => {
     for (const action of SHORTCUT_ACTIONS) {
       expect(screen.getByTestId(`shortcut-row-${action.id}`)).toBeInTheDocument();
     }
+  });
+
+  it("lists no Open Teams row with tiles on, where the context repo is the only switch", () => {
+    tiles.on = true;
+    render(<ShortcutsSection query="" />);
+    expect(screen.queryByTestId("shortcut-row-nav.open-teams")).toBeNull();
+    expect(screen.getByTestId("shortcut-row-nav.open-machines")).toBeInTheDocument();
+    expect(shortcutRowSpecs().map((spec) => spec.key)).not.toContain("nav.open-teams");
+    render(<ShortcutsSection query="teams" />);
+    expect(screen.queryByTestId("shortcut-row-nav.open-teams")).toBeNull();
   });
 
   it("renders both SW-SN-6 shortcuts as user-configurable rows (goto-heading + rebound switch-org)", () => {
@@ -76,12 +94,12 @@ describe("ShortcutsSection", () => {
   it("announces the visible count for screen readers when query is set", () => {
     render(<ShortcutsSection query="switch" />);
     const count = screen.getByTestId("settings-search-count-shortcuts");
-    // "Switch Context Repo" + "Switch Team", plus the SW-SN-3 "Open Note Switcher"
+    // "Switch Context Repo", plus the SW-SN-3 "Open Note Switcher"
     // (its label contains "Switch"). Switch Workspace was retired in SW-EW-33
     // (dup of the workspace palette, now ⌘K post-SW-FX-49). SW-OC-28 retired
     // SW-RM-UI-1's "Switch Machine" with the per-team machine picker.
     // Named groups add the nine "Switch to Group N".
-    expect(count).toHaveTextContent("12 shortcuts shown");
+    expect(count).toHaveTextContent("11 shortcuts shown");
   });
 
   it("Reset all button fires a sonner confirm toast with a Reset action", async () => {

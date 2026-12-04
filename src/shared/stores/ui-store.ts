@@ -34,12 +34,13 @@ export type MachinesPanel =
 
 interface UiState {
   /** SW-OC-28: the title bar's identity menu, opened by a click (focus lands on the
-   *  first section). The two flags below open the SAME menu with focus in their
-   *  section — the switch shortcuts set them. */
+   *  first section). The two flags below open the SAME menu with focus in its
+   *  context-repo section. */
   identityMenuOpen: boolean;
   /** The identity menu, open at its Context repo section (`nav.switch-org`). */
   orgSwitcherOpen: boolean;
-  /** The identity menu, open at its Team section (`nav.switch-team`). */
+  /** The identity menu, open at its Context repo section, from the dashboard's
+   *  "Switch context repo" on a team this repo doesn't have. */
   teamSwitcherOpen: boolean;
   machinesPanel: MachinesPanel | null;
   /** SW-UX (app-flow redesign): how the team-management tab (`virtual://manage-teams`)
@@ -111,7 +112,6 @@ interface UiState {
   setOrgSwitcherOpen: (open: boolean) => void;
   toggleOrgSwitcher: () => void;
   setTeamSwitcherOpen: (open: boolean) => void;
-  toggleTeamSwitcher: () => void;
   setMachinesPanel: (panel: MachinesPanel | null) => void;
   setManageTeamsIntent: (intent: "list" | "create" | null) => void;
   /** SW-FU-B7: open (or focus) `path` in the no-team tab host. */
@@ -190,12 +190,6 @@ export const useUiStore = create<UiState>((set) => ({
 
   setTeamSwitcherOpen: (open) =>
     set(open ? { ...CLOSED_SIBLINGS, teamSwitcherOpen: true } : { teamSwitcherOpen: false }),
-  toggleTeamSwitcher: () =>
-    set((s) =>
-      s.teamSwitcherOpen
-        ? { teamSwitcherOpen: false }
-        : { ...CLOSED_SIBLINGS, teamSwitcherOpen: true },
-    ),
 
   setMachinesPanel: (panel) => set({ machinesPanel: panel }),
 

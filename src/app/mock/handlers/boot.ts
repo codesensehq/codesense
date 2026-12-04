@@ -3,7 +3,7 @@ import { applyFieldPatch } from "@/shared/lib/field-patch";
 import { CAPABILITY_KEYS } from "@/shared/lib/capabilities";
 import { CODESENSE_DOCS_README, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import type { HandlerRegistry } from "../mock-router";
-import type { Org, Team } from "@/shared/types/domain";
+import type { Org, OrgSummary, Team } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
 import {
   MOCK_CODESENSE_ORG_SLUG,
@@ -36,6 +36,47 @@ function scenarioTeams(scenario: MockScenario): Team[] {
   }));
   return [{ name: MOCK_TEAM_NAME, source_repos }];
 }
+
+/** A context repo of the `?repos=edge` world, with one team. */
+function edgeRepo(slug: string, displayName: string, remoteUrl: string | null) {
+  const org_root = `/mock/users/${MOCK_USER.userId}/orgs/${slug}`;
+  const org: Org = {
+    slug,
+    display_name: displayName,
+    created_at: "2026-01-01T00:00:00Z",
+    remote_url: remoteUrl,
+    config_flags: {},
+    people: [],
+    teams: [{ name: MOCK_TEAM_NAME, source_repos: [] }],
+    org_root,
+  };
+  const summary: OrgSummary = {
+    slug,
+    display_name: displayName,
+    has_remote: remoteUrl != null,
+    remote_url: remoteUrl,
+    org_root,
+  };
+  const loaded: LoadedOrg = {
+    slug,
+    root: org_root,
+    org,
+    partial: { org_yml: null, people_yml: null, teams_yml: null },
+    file_errors: [],
+  };
+  return { org, summary, loaded };
+}
+
+/** `?repos=edge`: beside the fixture repo, a remote repo whose name runs long and a local repo
+ *  with a bare slug and no remote, for the title bar's and the switcher's edge cases. */
+const EDGE_REPOS = [
+  edgeRepo(
+    "acme/a-context-repo-with-a-deliberately-very-long-name-for-truncation",
+    "A Context Repo With A Deliberately Very Long Name For Truncation",
+    "https://github.com/acme/a-context-repo-with-a-deliberately-very-long-name-for-truncation.git",
+  ),
+  edgeRepo("scratch", "Scratch", null),
+];
 
 const mockLocalProfile = {
   principal: String(MOCK_USER.userId),
@@ -71,7 +112,13 @@ export function bootHandlers(scenario: MockScenario, search = ""): HandlerRegist
   // discoverable (it ships auto-added on launch), listed FIRST; the user's own org
   // follows per scenario. This is what makes the workspace switcher show the
   // pinned CodeSense help workspace alongside the user's work.
-  const orgSummaries = [mockCodesenseOrgSummary, ...(scenario.hasOrg ? [mockOrgSummary] : [])];
+  const edge = scenario.hasOrg && new URLSearchParams(search).get("repos") === "edge";
+  const edgeRepos = edge ? EDGE_REPOS : [];
+  const orgSummaries = [
+    mockCodesenseOrgSummary,
+    ...(scenario.hasOrg ? [mockOrgSummary] : []),
+    ...edgeRepos.map((repo) => repo.summary),
+  ];
 
   return {
     // The mock user is the selected local profile, so every principal-scoped read
@@ -118,7 +165,9 @@ export function bootHandlers(scenario: MockScenario, search = ""): HandlerRegist
     window_open_in_main: () => undefined,
     window_team_content_root: (args) => {
       const [slug, name] = String(args.team).split(":");
-      const org = [mockOrg, mockCodesenseOrg].find((each) => each.slug === slug);
+      const org = [mockOrg, mockCodesenseOrg, ...edgeRepos.map((repo) => repo.org)].find(
+        (each) => each.slug === slug,
+      );
       if (!org?.teams.some((team) => team.name === name)) throw new Error("unknown_team");
       return `${org.org_root}/${name}/content`;
     },
@@ -155,7 +204,9 @@ export function bootHandlers(scenario: MockScenario, search = ""): HandlerRegist
     // Resolve the requested org by slug — the CodeSense reference org or the
     // user's own org — so switching between them in the dropdown loads the right one.
     load_org_cmd: (args) =>
-      String(args.slug) === MOCK_CODESENSE_ORG_SLUG ? mockCodesenseLoadedOrg : loadedOrg,
+      String(args.slug) === MOCK_CODESENSE_ORG_SLUG
+        ? mockCodesenseLoadedOrg
+        : (edgeRepos.find((repo) => repo.org.slug === String(args.slug))?.loaded ?? loadedOrg),
 
     // R-10 per-repo workspace overrides. A first-run workspace has no overrides
     // yet, so an empty config is the honest answer — and it clears the

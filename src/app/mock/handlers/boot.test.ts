@@ -70,6 +70,53 @@ describe("bootHandlers scenario projection", () => {
   });
 });
 
+describe("the ?repos=edge world", () => {
+  const LONG = "acme/a-context-repo-with-a-deliberately-very-long-name-for-truncation";
+  const edge = () => bootHandlers(resolveScenario("?scenario=onboarded"), "?repos=edge");
+
+  it("lists the fixture repo, a long-named remote repo and a local repo after the docs", () => {
+    const orgs = edge().discover_local_orgs({}) as OrgSummary[];
+    expect(orgs.map((o) => o.slug)).toEqual(["codesense/docs", "acme/widgets", LONG, "scratch"]);
+    expect(orgs.find((o) => o.slug === "acme/widgets")).toMatchObject({
+      display_name: "Acme Widgets",
+      has_remote: true,
+    });
+    expect(orgs.find((o) => o.slug === LONG)).toMatchObject({
+      has_remote: true,
+      remote_url: `https://github.com/${LONG}.git`,
+    });
+    expect(orgs.find((o) => o.slug === "scratch")).toMatchObject({
+      has_remote: false,
+      remote_url: null,
+    });
+  });
+
+  it("loads each repo by slug, with one team, and answers its team's content root", () => {
+    const h = edge();
+    for (const slug of ["acme/widgets", LONG, "scratch"]) {
+      const { org } = h.load_org_cmd({ slug }) as LoadedOrg;
+      expect(org?.slug).toBe(slug);
+      expect(org?.teams.map((t) => t.name)).toEqual(["default"]);
+      expect(h.window_team_content_root({ team: `${slug}:default` })).toBe(
+        `${org?.org_root}/default/content`,
+      );
+    }
+    expect((h.load_org_cmd({ slug: "scratch" }) as LoadedOrg).org?.remote_url).toBeNull();
+  });
+
+  it("is off without the flag, and without an org of the user's own", () => {
+    const plain = bootHandlers(resolveScenario("?scenario=onboarded"));
+    expect((plain.discover_local_orgs({}) as OrgSummary[]).map((o) => o.slug)).toEqual([
+      "codesense/docs",
+      "acme/widgets",
+    ]);
+    const noOrg = bootHandlers(resolveScenario("?scenario=noOrg"), "?repos=edge");
+    expect((noOrg.discover_local_orgs({}) as OrgSummary[]).map((o) => o.slug)).toEqual([
+      "codesense/docs",
+    ]);
+  });
+});
+
 describe("the window registry's slice", () => {
   it("is main's, with no satellite item asked for", () => {
     for (const search of ["", "?window=main&item=a.md", "?window=pane-x"]) {

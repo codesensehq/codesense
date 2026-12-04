@@ -1087,7 +1087,10 @@ mod tests {
         assert_eq!(refused, crate::mcp::feedback_tool::FEEDBACK_REFUSED);
         assert!(refused.contains("nothing was sent"), "{refused}");
         let menu = include_str!("../menu.rs");
-        assert!(!menu.contains("let help_sub"), "no Help → feedback item");
+        assert!(
+            !menu.to_lowercase().contains("feedback"),
+            "no Help → feedback item"
+        );
     }
 
     // Row 11 (the internal channel) is `lib.rs`'s `license_channel_tests`.

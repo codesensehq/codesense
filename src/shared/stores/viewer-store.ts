@@ -2980,10 +2980,10 @@ export interface ViewerState {
   pipelineScope: Record<string, string>;
   /**
    * SW-XS-15 — per-team left-nav context pivot: whose context the nav shows.
-   * Absent = **Team (everything)** (the raw context repo); otherwise
-   * **Context for ‹Agent›**, `repoSlug` (`owner/repo`) adding **· in ‹Repo›**.
+   * Absent = **Everything** (the raw context repo); otherwise
+   * **For agent: ‹Agent›**, `repoSlug` (`owner/repo`) adding **· in ‹Repo›**.
    * Persisted, team-keyed. A stale agent or repo (archived / removed) reads as
-   * Team (everything) / the team workspace at read time (`useAgentContextPivot`),
+   * Everything / the context repo at read time (`useAgentContextPivot`),
    * so this slot never needs a reconciling write. Replaces the retired
    * install-tier pivot (`selectedSourceRepo` / `selectedContextId`, v14).
    */
@@ -4097,7 +4097,7 @@ export interface ViewerState {
   navigateBack: (teamKey: string, repoPath: string) => void;
   navigateForward: (teamKey: string, repoPath: string) => void;
   setPipelineScope: (teamKey: string, scopePath: string) => void;
-  /** SW-XS-15 — set the per-team context pivot (`null` = Team (everything)). */
+  /** SW-XS-15 — set the per-team context pivot (`null` = Everything). */
   setSelectedAgentContext: (teamKey: string, selection: AgentContextSelection | null) => void;
   setScopeRecoveryComplete: (done: boolean) => void;
   /**

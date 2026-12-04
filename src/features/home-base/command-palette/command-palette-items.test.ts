@@ -82,6 +82,15 @@ describe("buildStaticItems", () => {
     expect(teamIds).toEqual(["shown", "hidden"]);
   });
 
+  it("offers no team and no Create team when teams are off, keeping the repos", () => {
+    const kinds = buildStaticItems({ ...inputs, offerTeams: false }).map(
+      (i) => decodeSelection(i.id)?.kind,
+    );
+    expect(kinds).not.toContain("team");
+    expect(kinds).not.toContain("create-team");
+    expect(kinds).toContain("repo");
+  });
+
   it("dedupes source repos by owner/repo", () => {
     const items = buildStaticItems({
       ...inputs,

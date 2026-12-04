@@ -7,6 +7,7 @@ import { frameOf } from "@/features/dashboard/lib/frame-of";
 import { ScratchTreeBadge } from "@/features/viewer/components/scratch-file-badge";
 import { usePrivateNavFiles } from "@/features/scratch-space/lib/use-private-nav-files";
 import { Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { privateFile } from "@/shared/lib/private-file";
 import { resolveFileSource } from "@/shared/lib/file-source";
 import { useNavSource } from "@/shared/hooks/use-nav-source";
@@ -1069,7 +1070,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     !isPrivate && teamContent.kind === "unavailable" ? teamContent.error : null;
 
   // SW-XS-15: what the nav overlay and its context menu need from the picked agent's
-  // context. Absent on Team (everything): no overlay, no edits.
+  // context. Absent on Everything: no overlay, no edits.
   const {
     agent: contextAgent,
     repo: contextRepo,
@@ -1598,10 +1599,18 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           )}
           {teamUnavailableError && (
             <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-              <p>{teamUnavailableError}</p>
-              <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
-                Choose a team
-              </button>
+              <p title={teamUnavailableError}>
+                Team {metadataTeamName ?? teamKey} isn&apos;t available in this repo.
+              </p>
+              {/* Opens the identity menu on its context-repo section. */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}
+              >
+                Switch context repo
+              </Button>
             </div>
           )}
           <FileNavSlotMount teamKey={teamKey} selected={activeTabPath} native={navViewsOn === true}>
