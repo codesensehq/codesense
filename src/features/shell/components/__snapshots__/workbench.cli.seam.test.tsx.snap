@@ -1,0 +1,33 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Workbench: the right edge across the four flag states > with the right slot on, hidden: the upper row holds main, then right (the edge between while hidden); bottom is under it 1`] = `
+{
+  "column": [
+    "workbench-upper-row | 1 1 0px | var(--cs-main-floor, 80px)",
+    "div",
+    "terminal-section | var(--cs-slot-floor, 160px)",
+    "section",
+  ],
+  "upper": [
+    "workbench-viewer-region | 1 1 0px",
+    "right-slot-edge",
+    "span",
+    "right-slot-column | 0 0 30px | none",
+  ],
+}
+`;
+
+exports[`Workbench: the right edge across the four flag states > with the right slot on, shown at rest: the upper row holds main, then right (the edge between while hidden); bottom is under it 1`] = `
+{
+  "column": [
+    "workbench-upper-row | 1 1 0px | var(--cs-main-floor, 80px)",
+    "div",
+    "terminal-section | var(--cs-slot-floor, 160px)",
+    "section",
+  ],
+  "upper": [
+    "workbench-viewer-region | 1 1 0px",
+    "right-slot-column | 0 0 30px",
+  ],
+}
+`;

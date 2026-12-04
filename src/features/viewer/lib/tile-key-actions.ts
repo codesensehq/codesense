@@ -86,6 +86,7 @@ import {
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { setTileFileChange } from "./tile-file-change";
 import {
+  focusedScopeId,
   resolveScope,
   targetOfScope,
   teamOfScope,
@@ -176,7 +177,7 @@ export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
  *  the last tile closed into either, and `empty` lifts it for no tree at all, where an open
  *  seeds the first tile. */
 function scopeOf(
-  scopeId: TileScopeId = getActiveTeamKey(),
+  scopeId: TileScopeId = focusedScopeId(),
   { anyTree = false, empty = false, workspacesOnly = false } = {},
 ): KeyScope | null {
   if (!tileKeysOn() || !scopeId) return null;
@@ -213,21 +214,21 @@ function scopeOf(
 /** The tile the keys act on in `scopeId` (the active team by default): the one holding keyboard
  *  focus, else the tile-focus store's, else the active workspace's leaf. A workspace leaf can be
  *  it. Null with the flag off, no tile on screen, or none of those in the tree. */
-export function focusedTileOf(scopeId: TileScopeId = getActiveTeamKey()): string | null {
+export function focusedTileOf(scopeId: TileScopeId = focusedScopeId()): string | null {
   return scopeOf(scopeId)?.focused ?? null;
 }
 
 /** The focused tile of `scopeId` (the active team by default) when it is a tile with tabs of its
  *  own, not a workspace: where ⌘D splits and ⌥⇧⌘N opens + New tab. Null with the flag off, no
  *  tile on screen, or focus on a workspace. */
-export function focusedTabTileOf(scopeId: TileScopeId = getActiveTeamKey()): string | null {
+export function focusedTabTileOf(scopeId: TileScopeId = focusedScopeId()): string | null {
   return focusedTile(scopeOf(scopeId));
 }
 
 /** The tile with tabs of its own that an action run from outside the tiles (the command palette)
  *  acts on: the focused one, else the newest focused before focus left the tiles that is still
  *  such a tile. Null with the flag off, no tile on screen, or no such tile focused yet. */
-export function actingTabTileOf(scopeId: TileScopeId = getActiveTeamKey()): string | null {
+export function actingTabTileOf(scopeId: TileScopeId = focusedScopeId()): string | null {
   const scope = scopeOf(scopeId);
   if (!scope) return null;
   const focused = focusedTile(scope);
@@ -460,7 +461,7 @@ export function redoTileLayout(scopeId: TileScopeId = getActiveTeamKey()): boole
  * (one leaf for Expand) it does not claim ⇧⌘M either, and full width or height does nothing.
  */
 export function toggleTileExpand(
-  scopeId: TileScopeId = getActiveTeamKey(),
+  scopeId: TileScopeId = focusedScopeId(),
   cell?: string,
   mode: TileViewMode = "fill",
 ): boolean {
@@ -993,7 +994,7 @@ function focusShownTab(cell: string): boolean {
 /** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. A tree of workspaces
  *  alone takes it too, but leaves an edge to today's key: a grid's cell nav, else its nudge. */
 export function focusTileToward(direction: TileDirection): boolean {
-  const scope = scopeOf(getActiveTeamKey(), { workspacesOnly: true });
+  const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
   if (!scope?.focused) return false;
   const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
   if (neighbour) focusCell(scope, neighbour);
@@ -1006,7 +1007,7 @@ export function focusTileToward(direction: TileDirection): boolean {
 /** ⌃⌥⌘+arrow: the focused tile swaps places with the tile beside, both bodies kept, as one undo
  *  step; at an edge nothing happens. A tree of workspaces alone takes it too. */
 export function swapFocusedTileToward(direction: TileDirection): boolean {
-  const scope = scopeOf(getActiveTeamKey(), { workspacesOnly: true });
+  const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
   if (!scope?.focused) return false;
   const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
   if (neighbour) swapIn(scope, scope.focused, neighbour);

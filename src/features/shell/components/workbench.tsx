@@ -5,13 +5,14 @@ import { BottomAgentsDock } from "./bottom-agents-dock";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
 import { useSlotAreas } from "../slots/slot-areas";
 import { WorkspaceSlot } from "../slots/workspace-slot";
+import { useAreaState } from "../slots/use-area-state";
 import { createPortal } from "react-dom";
 import {
   markSwitchRevealed,
   startSwitchProfile,
   useSwitchCommitMark,
 } from "@/shared/lib/switch-profile";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -76,6 +77,9 @@ import { usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
+import { RIGHT_AREA, setRightAreaOpen } from "@/features/shell/lib/right-area";
+import { rightRange, rightShare } from "@/features/shell/lib/right-width";
+import { SlotLabel } from "@/features/viewer/components/slot-label";
 
 import { usePanelRegistry } from "../right-pane/panel-registry";
 import { selectRenderableLayout } from "../right-pane/right-pane-layout";
@@ -102,6 +106,11 @@ interface ActiveDrag {
  *  short for both, so neither is clipped. */
 const SLOT_FLOOR = `var(${SLOT_FLOOR_VAR}, ${SLOT_FLOOR_PX}px)`;
 const MAIN_FLOOR = `var(${MAIN_FLOOR_VAR}, ${MAIN_FLOOR_PX}px)`;
+
+/** The right slot's drag variable: main's share of the upper row while its edge is dragged. */
+const RIGHT_SPLIT_VAR = "--cs-right-split";
+/** The right slot at rest (nothing bound, or no context repo): its upright label's column. */
+const RIGHT_AT_REST_PX = 30;
 
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
@@ -254,12 +263,29 @@ export function Workbench() {
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.
   // Under the right slot there is no bar: the row is still measured, and nothing folds.
+  const navPx = useBarNavPx(shownTeam, isConsole);
   useMainRowWidth(
     mainRowRef,
     edgeShown === true || edgeShown === "slot",
-    useBarNavPx(shownTeam, isConsole),
+    navPx,
     edgeShown === true,
   );
+  // Under the right slot (N1) main and right sit side by side in the upper row, and the bottom
+  // spans under both. Right draws its bound workspace at its kept width (`rightPaneRatio`, the
+  // edge's range: `right-width.ts`), else its upright label in a 30px column with no edge; hidden
+  // (`rightPaneOpen` off) it stays mounted and its edge is the way back.
+  const rightSlot = edgeShown === "slot";
+  const upperRowRef = useRef<HTMLDivElement>(null);
+  const setRightPaneRatio = useViewerStore((s) => s.setRightPaneRatio);
+  const rightBound = useAreaState(RIGHT_AREA, cliTeam).bound !== null;
+  // Right's share of the upper row, which spans the main row: `rightWidth` of the kept ratio.
+  const rowPx = useRightBarDock((s) => s.mainRow);
+  const rightDrawn = rightShare(rowPx, navPx, rightPaneRatio);
+  // The first time the right slot is on, right shows (its label); a hide after that stands. The
+  // saved state is loaded: the app mounts the workbench only once it is.
+  useEffect(() => {
+    if (rightSlot) useViewerStore.getState().seedRightArea();
+  }, [rightSlot]);
   const bodyLayerRef = useCallback((el: HTMLElement | null) => {
     useRightBarDock.setState({ layer: el });
   }, []);
@@ -333,6 +359,86 @@ export function Workbench() {
     </ErrorBoundary>
   );
 
+  // The row above the bottom: the viewer region, or under the right slot main and right beside it.
+  // Sized by the split while the CLI shows as a pane; hidden in full screen.
+  const upperStyle: CSSProperties = isConsole
+    ? { display: "none" }
+    : bottomShown
+      ? // Main keeps its 80px floor above the slot whatever the saved ratio; the slot grows up
+        // over the rest.
+        { ...bottomLayout.main, minHeight: MAIN_FLOOR }
+      : { flex: cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1 };
+  const viewerRegion = (
+    <div
+      data-testid="workbench-viewer-region"
+      className={`relative flex ${mainSlot ? "flex-row" : "flex-col"} overflow-hidden min-h-0`}
+      style={rightSlot ? { flex: "1 1 0", minWidth: 0 } : upperStyle}
+    >
+      {showTeamEmptyState && (
+        <div className="flex-1 min-h-0 overflow-hidden">
+          {/* SW-FU-B7: management openers land here as tabs when there is no team
+                    content area; the empty state shows beneath. */}
+          <NoTeamTabHost>
+            <TeamWorkspaceEmptyState />
+          </NoTeamTabHost>
+        </div>
+      )}
+      <FileNavSlotHost />
+      {openedTeams.map((tk) => (
+        // The keyed wrapper stays for every opened team (stable reconciliation, hidden
+        // while another team is active); its view renders only while the gate keeps it.
+        <div
+          key={tk}
+          className={
+            mainSlot ? "flex-none min-h-0 overflow-hidden" : "flex-1 min-h-0 overflow-hidden"
+          }
+          style={{
+            // Settings is a tab inside the team's view, so the view stays visible for it.
+            display: teamPaneVisible({
+              settingsPanelOpen: false,
+              isActiveTeam: activeTeamKey === tk,
+            })
+              ? undefined
+              : "none",
+          }}
+        >
+          {teamRenderSet.has(tk) && (
+            // SF-11: a crash in one team's subtree (its portaled right pane included)
+            // degrades just this team; the shell, the CLI and the other teams stay alive.
+            <ErrorBoundary
+              key={`team-eb:${tk}:${teamResetNonce[tk] ?? 0}`}
+              scope={`team:${tk}`}
+              fallback={
+                <TeamCrashRecovery
+                  teamKey={tk}
+                  onRetry={() => retryTeam(tk)}
+                  consoleMode={isConsole}
+                  shown={tk === activeTeamKey}
+                  host={teamRecoveryHost}
+                />
+              }
+            >
+              <TeamWorkspaceView teamKey={tk} viewer={!mainSlot} />
+            </ErrorBoundary>
+          )}
+        </div>
+      ))}
+      {mainSlot && (
+        // Main's slot, beside the nav and outside the team views, so a team switch never
+        // remounts it. Its strip is the workspace tray; the empty-state ladder stands in
+        // for it with no team on screen.
+        <div
+          className="flex min-w-0 flex-1 overflow-hidden"
+          style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
+        >
+          <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
+            <WorkspaceSlot primary teamKey={cliTeam} />
+          </SlotFrame>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <DndContext
       sensors={dndSensors}
@@ -352,95 +458,66 @@ export function Workbench() {
             {/* The viewer region: the team views (nav and viewer) stacked, the active team's shown.
               Hidden in full screen, where the CLI fills the column; sized by the split while the
               CLI shows as a pane. */}
-            <div
-              data-testid="workbench-viewer-region"
-              className={`relative flex ${mainSlot ? "flex-row" : "flex-col"} overflow-hidden min-h-0`}
-              style={
-                isConsole
-                  ? { display: "none" }
-                  : bottomShown
-                    ? // Main keeps its 80px floor above the slot whatever the saved ratio; the
-                      // slot grows up over the rest.
-                      { ...bottomLayout.main, minHeight: MAIN_FLOOR }
-                    : {
-                        flex:
-                          cliTeam && terminalSplitShown
-                            ? `var(${TERM_SPLIT_VAR}, ${splitRatio})`
-                            : 1,
-                      }
-              }
-            >
-              {showTeamEmptyState && (
-                <div className="flex-1 min-h-0 overflow-hidden">
-                  {/* SW-FU-B7: management openers land here as tabs when there is no team
-                    content area; the empty state shows beneath. */}
-                  <NoTeamTabHost>
-                    <TeamWorkspaceEmptyState />
-                  </NoTeamTabHost>
-                </div>
-              )}
-              <FileNavSlotHost />
-              {openedTeams.map((tk) => (
-                // The keyed wrapper stays for every opened team (stable reconciliation, hidden
-                // while another team is active); its view renders only while the gate keeps it.
+            {rightSlot ? (
+              <div
+                ref={upperRowRef}
+                data-testid="workbench-upper-row"
+                className="relative flex flex-row overflow-hidden min-h-0"
+                style={upperStyle}
+              >
+                {viewerRegion}
+                {/* Right's left edge: drawn while right shows its workspace, and while it is
+                  hidden, as the way back. At rest it has no band. With no context repo there is
+                  nothing to show and ⌘J does nothing, so there is no edge either. */}
+                {cliTeam && (rightBound || !rightPaneOpen) && (
+                  <SlotEdge
+                    containerRef={upperRowRef}
+                    axis="horizontal"
+                    place="right"
+                    mainRatio={1 - rightDrawn}
+                    setMainRatio={(r) => setRightPaneRatio(Math.round((1 - r) * 10000) / 10000)}
+                    dragVar={RIGHT_SPLIT_VAR}
+                    collapsed={!rightPaneOpen}
+                    // Only to reopen: open, right's edge only resizes (⌘J hides it).
+                    onToggle={rightPaneOpen ? undefined : () => setRightAreaOpen(true)}
+                    hotkeyActionId="viewer.toggle-right-pane"
+                    range={(row) => rightRange(row, navPx)}
+                    format={(px, row) => `${px} px, ${row > 0 ? Math.round((px / row) * 100) : 0}%`}
+                    hiddenName="right area"
+                    data-testid="right-slot-edge"
+                  />
+                )}
                 <div
-                  key={tk}
-                  className={
-                    mainSlot
-                      ? "flex-none min-h-0 overflow-hidden"
-                      : "flex-1 min-h-0 overflow-hidden"
-                  }
+                  data-testid="right-slot-column"
+                  className="flex min-h-0 overflow-hidden"
                   style={{
-                    // Settings is a tab inside the team's view, so the view stays visible for it.
-                    display: teamPaneVisible({
-                      settingsPanelOpen: false,
-                      isActiveTeam: activeTeamKey === tk,
-                    })
-                      ? undefined
-                      : "none",
+                    // Drawn at `rightWidth`; while the edge is dragged, at the drag's share.
+                    flex: rightBound
+                      ? `0 0 calc((1 - var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})) * 100%)`
+                      : `0 0 ${RIGHT_AT_REST_PX}px`,
+                    display: rightPaneOpen ? undefined : "none",
                   }}
                 >
-                  {teamRenderSet.has(tk) && (
-                    // SF-11: a crash in one team's subtree (its portaled right pane included)
-                    // degrades just this team; the shell, the CLI and the other teams stay alive.
-                    <ErrorBoundary
-                      key={`team-eb:${tk}:${teamResetNonce[tk] ?? 0}`}
-                      scope={`team:${tk}`}
-                      fallback={
-                        <TeamCrashRecovery
-                          teamKey={tk}
-                          onRetry={() => retryTeam(tk)}
-                          consoleMode={isConsole}
-                          shown={tk === activeTeamKey}
-                          host={teamRecoveryHost}
-                        />
-                      }
-                    >
-                      <TeamWorkspaceView teamKey={tk} viewer={!mainSlot} />
-                    </ErrorBoundary>
-                  )}
-                </div>
-              ))}
-              {mainSlot && (
-                // Main's slot, beside the nav and outside the team views, so a team switch never
-                // remounts it. Its strip is the workspace tray; the empty-state ladder stands in
-                // for it with no team on screen.
-                <div
-                  className="flex min-w-0 flex-1 overflow-hidden"
-                  style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
-                >
                   <SlotFrame
-                    area="main"
-                    label="Main"
+                    area={RIGHT_AREA}
+                    label="Right"
                     teamKey={cliTeam}
                     asSlot
-                    strip={workspaceTray}
+                    upright
+                    strip={
+                      <div className="flex h-7 shrink-0 items-center border-b border-border px-1">
+                        {cliTeam && <SlotLabel slot="right" teamKey={cliTeam} />}
+                      </div>
+                    }
+                    rest={cliTeam && <SlotLabel slot="right" upright teamKey={cliTeam} />}
                   >
-                    <WorkspaceSlot primary teamKey={cliTeam} />
+                    <WorkspaceSlot teamKey={cliTeam} shown={rightPaneOpen} />
                   </SlotFrame>
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              viewerRegion
+            )}
 
             {/* SW-FX-8: the split divider is drawn in the pane layout whether the CLI shows or is
               collapsed, so its border stays on screen as the click-to-open target. Full screen

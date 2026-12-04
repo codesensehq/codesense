@@ -123,7 +123,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
     // The bottom slot's label: + 1 (viewer.change-bottom-workspace — unbound, its picker).
     // The bottom panel's mode: + 1 (viewer.panel-mode-bottom — unbound, over main or push).
-    expect(SHORTCUT_ACTIONS).toHaveLength(115);
+    // The right slot's label: + 1 (viewer.change-right-workspace — unbound, its picker).
+    expect(SHORTCUT_ACTIONS).toHaveLength(116);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

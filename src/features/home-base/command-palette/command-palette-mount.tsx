@@ -154,7 +154,9 @@ export function CommandPaletteMount() {
       }));
     const own = !open
       ? []
-      : SHORTCUT_ACTIONS.filter((a) => a.palette && a.available?.() !== false).map((a) => ({
+      : SHORTCUT_ACTIONS.filter(
+          (a) => a.palette && a.available?.() !== false && !a.unavailableReason?.(),
+        ).map((a) => ({
           actionId: a.id,
           label: a.paletteLabel?.() ?? a.label,
           dashboardTitle: a.palette!,

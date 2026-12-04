@@ -35,21 +35,30 @@ const elements = (source: string, tag: string) =>
   source.match(new RegExp(`<${tag}\\b[^>]*>`, "g")) ?? [];
 
 describe("one slot host", () => {
-  it("main's and the bottom's slots are SlotFrames: main's around the primary area, the bottom's around the CLI", () => {
+  it("main's, right's and the bottom's slots are SlotFrames: main's and right's around a WorkspaceSlot, the bottom's around the CLI", () => {
     const workbench = code("src/features/shell/components/workbench.tsx");
     const frames = elements(workbench, "SlotFrame");
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
     expect(frames[0]).toMatch(/\sarea="main"/);
-    expect(frames[1]).toMatch(/\sarea=\{BOTTOM_AREA\}/);
+    expect(frames[1]).toMatch(/\sarea=\{RIGHT_AREA\}/);
+    expect(frames[2]).toMatch(/\sarea=\{BOTTOM_AREA\}/);
     expect(elements(workbench, "GlobalCli")).toHaveLength(1);
     expect(workbench).toMatch(/<SlotFrame\b[^>]*>\s*<GlobalCli\b[^>]*\/>\s*<\/SlotFrame>/);
-    // Main's frame holds its area's WorkspaceSlot, the primary one; no tile host of its own.
+    // Main's frame holds its area's WorkspaceSlot, the primary one, and right's frame a second,
+    // not primary: the same component, no right-only renderer and no tile host of its own.
     const slots = elements(workbench, "WorkspaceSlot");
-    expect(slots).toHaveLength(1);
+    expect(slots).toHaveLength(2);
     expect(slots[0]).toMatch(/^<WorkspaceSlot\s+primary\s/);
+    expect(slots[1]).not.toMatch(/\sprimary\b/);
     expect(workbench).toMatch(
       /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
     );
+    expect(workbench).toMatch(
+      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
+    );
+    // Right's id is written once, where the right area's actions read it too.
+    expect(workbench).not.toMatch(/\barea="right"/);
+    expect(code("src/features/shell/lib/right-area.ts")).toMatch(/\bRIGHT_AREA = "right"/);
     // Each area's id is written once: main's on its frame, the bottom's in one constant, beside the
     // column it names, that its frame and the collapse both read. WorkspaceSlot reads the id from
     // its frame.

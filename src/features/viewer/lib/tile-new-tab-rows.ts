@@ -9,6 +9,10 @@
  * Agent… opens a second list, the agents to launch (`useNewTabAgents`); File… opens the file
  * quick open, whose Markdown or HTML pick lands in the tile focused. A dashboard or a story page
  * has no chooser that opens into a tile yet, so neither has a row until one does.
+ *
+ * In a shown workspace's own tree (a slot area's) the rows are the ones that open into that tree,
+ * Note and Inbox; a terminal, an agent and a file still open into the team's tiles, so they have no
+ * row there yet.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { orderStoryLaunchAgents } from "@/features/story-launch/story-agent-launch";
@@ -48,20 +52,29 @@ function keyOf(keystroke: string): NewTabKey | undefined {
     : undefined;
 }
 
-/** Focuses tile `cell` of `teamKey`, so whatever opens next lands there. */
-function focusTile(teamKey: string, cell: string): void {
-  useTileFocus.getState().focusTile(teamKey, cell);
+/** Focuses tile `cell` of tree `scopeId`, so whatever opens next lands there. */
+function focusTile(scopeId: string, cell: string): void {
+  useTileFocus.getState().focusTile(scopeId, cell);
 }
 
-/** The + New tab rows of tile `cell` in `teamKey`'s tiles. */
-export function useTileNewTabRows(teamKey: string, cell: string): NewTabRow[] {
+/** The + New tab rows of tile `cell` in `teamKey`'s tiles, in the tree of `scopeId`. */
+export function useTileNewTabRows(
+  teamKey: string,
+  cell: string,
+  scopeId: string = teamKey,
+): NewTabRow[] {
   const terminalKey = keyOf(useEffectiveShortcut("viewer.new-terminal-tab"));
   const fileKey = keyOf(useEffectiveShortcut("nav.quick-open"));
   const open = (key: string) => () => {
-    focusTile(teamKey, cell);
-    openKeyInTiles(teamKey, key);
+    focusTile(scopeId, cell);
+    openKeyInTiles(scopeId, key);
   };
   const { orgSlug } = parseTeamKey(teamKey);
+  const intoTree: NewTabRow[] = [
+    { label: "Note", pick: open(tileKeyOf({ kind: "notes" })) },
+    { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
+  ];
+  if (scopeId !== teamKey) return intoTree;
   return [
     { label: "Agent…", pick: "agents" },
     {
@@ -81,8 +94,7 @@ export function useTileNewTabRows(teamKey: string, cell: string): NewTabRow[] {
         useUiStore.getState().setFileQuickOpenOpen(true);
       },
     },
-    { label: "Note", pick: open(tileKeyOf({ kind: "notes" })) },
-    { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
+    ...intoTree,
   ];
 }
 

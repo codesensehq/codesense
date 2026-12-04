@@ -112,6 +112,8 @@ import {
 } from "@/features/shell/right-pane/panel-maximize-boundary";
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { MAIN_FLOOR_VAR } from "@/features/viewer/components/terminal-split-divider";
 import { INBOX_PANEL_ID, SCRATCH_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 
 const A = `${MOCK_ORG_SLUG}:default`;
@@ -1070,10 +1072,10 @@ describe("Workbench: the bottom slot", () => {
       await mount();
       const label = () => document.querySelector("[data-slot-label]");
       await waitFor(() => expect(label()).not.toBeNull());
-      expect(slotLabelMounted()).toBe(true);
+      expect(slotLabelMounted("bottom")).toBe(true);
       act(() => useOrgStore.setState({ activeTeamName: null }));
       expect(label()).toBeNull();
-      expect(slotLabelMounted()).toBe(false);
+      expect(slotLabelMounted("bottom")).toBe(false);
     } finally {
       tilesFlag.on = false;
     }
@@ -1177,6 +1179,52 @@ describe("Workbench: the right edge across the four flag states", () => {
     expect(layer).toHaveAttribute("data-tile-area", "bottom");
     expect(useRightBarDock.getState().layer).toBe(layer);
   });
+
+  /** Each child of `el`: its test id (else its tag) and the styles that place it. */
+  const shape = (el: Element) =>
+    [...el.children].map((child) => {
+      const { flex, display, minHeight } = (child as HTMLElement).style;
+      return [
+        child.getAttribute("data-testid") ?? child.tagName.toLowerCase(),
+        flex,
+        display,
+        minHeight,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+    });
+
+  it.each([
+    ["shown at rest", true],
+    ["hidden", false],
+  ])(
+    "with the right slot on, %s: the upper row holds main, then right (the edge between while hidden); bottom is under it",
+    async (_name, open) => {
+      tilesFlag.on = true;
+      rightFlag.on = true;
+      seed({ layoutMode: null, rightPaneOpen: open, rightAreaSeeded: true });
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+      await mount();
+      const upper = await waitFor(() => {
+        const el = q("[data-testid='workbench-upper-row']");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      await act(async () => {});
+      // The right area is registered, so a context-repo or team switch unbinds it.
+      expect(useSlotAreas.getState().areas.map((a) => a.id)).toContain("right");
+      // The bottom's layout over main and main's floor are on the upper row, not on main inside it.
+      expect(upper.style.flex).not.toBe("");
+      expect(upper.style.minHeight).toContain(MAIN_FLOOR_VAR);
+      const region = q("[data-testid='workbench-viewer-region']")!;
+      expect(region.style.minHeight).toBe("");
+      expect(region.style.flex).toBe("1 1 0px");
+      expect({
+        column: shape(upper.parentElement!),
+        upper: shape(upper),
+      }).toMatchSnapshot();
+    },
+  );
 });
 
 describe("Workbench: the pinned tiles' return at launch", () => {

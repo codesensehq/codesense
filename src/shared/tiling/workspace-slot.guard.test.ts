@@ -14,6 +14,7 @@ const ROOT = resolve(__dirname, "../../..");
 const SLOT = "src/features/shell/slots/workspace-slot.tsx";
 const AREAS = "src/features/shell/slots/slot-areas.ts";
 const FRAME = "src/features/shell/slots/slot-frame.tsx";
+const AREA_STATE = "src/features/shell/slots/use-area-state.ts";
 const AREAS_TEST = "src/features/shell/slots/workspace-slot.areas.test.tsx";
 const FIELDS = ["id", "landmark", "primary"];
 
@@ -97,10 +98,44 @@ describe("every area is the same code", () => {
     expect(read(SLOT)).toMatch(/export function WorkspaceSlot\b/);
   });
 
-  it("WorkspaceSlot, its frame and the area registry name no area", () => {
+  it("WorkspaceSlot, its frame, the area registry and the area state hook name no area", () => {
     const ids = areaIds();
     expect(ids).toContain("bottom");
-    expect([SLOT, FRAME, AREAS].flatMap((file) => areaNames(read(file), ids))).toEqual([]);
+    expect([SLOT, FRAME, AREAS, AREA_STATE].flatMap((file) => areaNames(read(file), ids))).toEqual(
+      [],
+    );
+  });
+
+  it("an area reads the viewer store only through the area state hook", () => {
+    // Slots-folder code that is not an area's state, each with why it reads the store.
+    const notAreaState: Record<string, string> = {
+      [AREAS]: "binds, opens and closes workspace scopes for an area: the store's own actions",
+      "src/features/shell/slots/dock-slot-host.tsx": "the side dock's width and collapse, no area",
+      "src/features/shell/slots/file-nav-slot-host.tsx":
+        "the file nav's collapse per team, no area",
+      "src/features/shell/slots/reveal-slot.ts": "reveals the legacy right pane and nav, no area",
+    };
+    const viewerStore = /from\s+"[^"]*\/viewer-store"/;
+    expect(viewerStore.test(`import { useViewerStore } from "@/shared/stores/viewer-store";`)).toBe(
+      true,
+    );
+    expect(strip(read(AREA_STATE))).toMatch(viewerStore);
+    const readers = files("src/features/shell/slots").filter(
+      (file) => file !== AREA_STATE && viewerStore.test(strip(read(file))),
+    );
+    expect(readers.filter((file) => !notAreaState[file])).toEqual([]);
+    expect([SLOT, FRAME].filter((file) => notAreaState[file])).toEqual([]);
+  });
+
+  it("right mounts the same WorkspaceSlot in its own frame, with no right-only renderer", () => {
+    const workbench = strip(read("src/features/shell/components/workbench.tsx"));
+    expect(workbench).toMatch(
+      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*<WorkspaceSlot\s+teamKey=\{cliTeam\}[^>]*\/>\s*<\/SlotFrame>/,
+    );
+    const rightOnly = files("src").filter((file) =>
+      /<TileHost(?:Mount)?\b[^>]*\b(?:right|RIGHT_AREA)\b/.test(strip(read(file))),
+    );
+    expect(rightOnly).toEqual([]);
   });
 
   it("an area is registered with only its declared fields", () => {

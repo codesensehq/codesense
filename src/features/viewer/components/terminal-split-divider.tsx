@@ -93,6 +93,14 @@ interface SlotEdgeProps {
   offset?: string;
   /** The edge's right-click menu (a `ContextMenuContent`), or none. */
   menu?: ReactNode;
+  /** The px range the slot may take in a container `total` px long; unset, the floors
+   *  ({@link slotFloorFor}, {@link mainFloorFor}). With it, the edge sets no floor on the container. */
+  range?: (total: number) => { min: number; max: number };
+  /** The size spoken as the separator's value; unset, "‹Place› ‹px› pixels". */
+  format?: (px: number, total: number) => string;
+  /** What the hidden edge's label names ("Expand ‹it›"); unset, "‹place› slot". */
+  hiddenName?: string;
+  "data-testid"?: string;
 }
 
 /**
@@ -234,6 +242,10 @@ export function SlotEdge({
   hotkeyActionId,
   offset,
   menu,
+  range,
+  format,
+  hiddenName,
+  "data-testid": testId = "terminal-drag-handle",
 }: SlotEdgeProps) {
   const vertical = axis === "vertical";
   const extent = (el: HTMLElement | null) =>
@@ -257,12 +269,22 @@ export function SlotEdge({
     return () => observer.disconnect();
   }, [containerRef, vertical]);
   const total = () => extent(containerRef.current) || measured;
+  /** The slot's px range in a container `t` long: the caller's, else the floors on both sides. */
+  const rangeOf = (t: number) => {
+    if (range) return range(t);
+    const min = slotFloorFor(t);
+    return { min, max: Math.max(min, t - mainFloorFor(t)) };
+  };
+  const hasRange = range !== undefined;
+  // Too short for both floors there is nothing to move; a caller's range always has room, in a
+  // container that has a size (not hidden, not mid-layout), so no ratio is a division by 0.
+  const movable = (t: number) => (hasRange ? t > 0 : holdsBothFloors(t));
   // Before the first measure, the full floors, as the workbench's fallbacks.
   const floor = measured > 0 ? slotFloorFor(measured) : SLOT_FLOOR_PX;
   const mainFloor = measured > 0 ? mainFloorFor(measured) : MAIN_FLOOR_PX;
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || hasRange) return;
     container.style.setProperty(SLOT_FLOOR_VAR, `${snapping ? 0 : floor}px`);
     container.style.setProperty(MAIN_FLOOR_VAR, `${mainFloor}px`);
     container.style.setProperty(SLOT_COLUMN_VAR, `${measured}px`);
@@ -271,44 +293,47 @@ export function SlotEdge({
       container.style.removeProperty(MAIN_FLOOR_VAR);
       container.style.removeProperty(SLOT_COLUMN_VAR);
     };
-  }, [containerRef, floor, mainFloor, measured, snapping]);
-  const max = Math.max(floor, measured - mainFloor);
+  }, [containerRef, floor, mainFloor, measured, snapping, hasRange]);
+  const { min, max } = measured > 0 ? rangeOf(measured) : { min: floor, max: floor };
   const toPx = (ratio: number) => Math.round((1 - ratio) * measured);
-  /** Main's share, held between main's floor and the slot's in a column `h` tall. */
-  const clampRatio = (ratio: number, h: number) =>
-    Math.min(1 - slotFloorFor(h) / h, Math.max(mainFloorFor(h) / h, ratio));
+  /** Main's share in a container `t` long, held where the slot's range lets it. */
+  const clampMain = (ratio: number, t: number) => {
+    if (t <= 0) return ratio;
+    const bounds = rangeOf(t);
+    return Math.min(1 - bounds.min / t, Math.max(1 - bounds.max / t, ratio));
+  };
   const windowExtent = vertical ? window.innerHeight : window.innerWidth;
   const size: PaneSize = {
-    now: Math.min(max, Math.max(floor, toPx(mainRatio))),
-    min: floor,
+    now: Math.min(max, Math.max(min, toPx(mainRatio))),
+    min,
     max,
     step: SLOT_STEP_PX,
     largeStep: SLOT_STEP_PX * 4,
     pageStep: Math.max(SLOT_STEP_PX, Math.round(windowExtent / 4)),
-    format: (px) => `${place[0]!.toUpperCase()}${place.slice(1)} ${px} pixels`,
+    format: (px) =>
+      format ? format(px, measured) : `${place[0]!.toUpperCase()}${place.slice(1)} ${px} pixels`,
     fromDrag: toPx,
     onChange: (px) => {
       const h = total();
-      // Too short for both floors: there is nothing to move.
-      if (!holdsBothFloors(h)) return;
-      const clamped = Math.min(h - mainFloorFor(h), Math.max(slotFloorFor(h), px));
+      if (!movable(h)) return;
+      const bounds = rangeOf(h);
+      const clamped = Math.min(bounds.max, Math.max(bounds.min, px));
       setMainRatio(Math.round((1 - clamped / h) * 10000) / 10000);
     },
   };
   const resize: Omit<DragResizeOptions, "onTap"> = {
     getContainerSize: total,
-    // From the size the floors draw, not the saved ratio: a slot held at its floor drags from there.
-    getStartRatio: () => {
-      const h = total();
-      return h > 0 ? clampRatio(mainRatio, h) : mainRatio;
-    },
+    // From the size the range draws, not the saved ratio: a slot held at its floor drags from there.
+    getStartRatio: () => clampMain(mainRatio, total()),
     getPos: (e) => (vertical ? e.clientY : e.clientX),
-    // The floors are the only limits, as for the keys; a collapsible slot that started above the
+    // The range is the only limit, as for the keys; a collapsible slot that started above the
     // snap point and is dragged under it previews collapsed.
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) => {
       const startPx = (1 - startRatio) * containerSize;
       const slotPx = startPx - (currentPos - startPos);
       if (onToggle && startPx >= SNAP_CLOSED_PX && slotPx < SNAP_CLOSED_PX) return COLLAPSED_RATIO;
+      if (range)
+        return clampMain(startRatio + (currentPos - startPos) / containerSize, containerSize);
       return computeClampedRatio(
         startRatio,
         startPos,
@@ -328,7 +353,7 @@ export function SlotEdge({
     onCommit: (r, { viaPointerUp }) => {
       if (r >= COLLAPSED_RATIO) {
         if (viaPointerUp) onToggle?.();
-      } else if (holdsBothFloors(total())) setMainRatio(r);
+      } else if (movable(total())) setMainRatio(r);
     },
     onCleanup: () => {
       containerRef.current?.style.removeProperty(dragVar);
@@ -342,12 +367,12 @@ export function SlotEdge({
       slotEdge={!collapsed}
       onToggle={onToggle}
       hotkeyActionId={hotkeyActionId}
-      paneLabel={collapsed ? `${place} slot` : place}
+      paneLabel={collapsed ? (hiddenName ?? `${place} slot`) : place}
       resize={resize}
       size={size}
       dragHint={snapping ? "Release to collapse" : undefined}
       offsetStart={collapsed ? undefined : offset}
-      data-testid="terminal-drag-handle"
+      data-testid={testId}
     />
   );
   if (!menu) return edge;

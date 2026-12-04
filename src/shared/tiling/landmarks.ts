@@ -16,7 +16,10 @@
  * one, and with none shown it is skipped.
  *
  * A stop can have an entry (`entry`, a selector: the bottom slot's label in its strip): entering
- * the stop focuses its first shown entry before anywhere focus last was in it.
+ * the stop focuses its first shown entry before anywhere focus last was in it. An entry drawn
+ * outside the stop's element (a slot's label above its tiles) registers itself
+ * (`registerLandmarkEntry`): it is a part of the stop, entered first, and keeps the stop in the
+ * walk while the stop's own element is hidden (the slot at rest, only its label drawn).
  *
  * A window place that draws a second tile host takes its own stop (`area:‹name›`): F6 visits those
  * after the dividers, or after the tiles in an order without dividers, in the order they
@@ -25,7 +28,9 @@
  * Three orders: the classic window's (`LANDMARK_ORDER`), the bottom slot's
  * (`BOTTOM_SLOT_LANDMARK_ORDER`), and main as the slot's (`MAIN_SLOT_LANDMARK_ORDER`): main's
  * strip, header, tiles and dividers, then the right edge, then each area's stop (the bottom), then
- * the Agents dock beside the bottom.
+ * the Agents dock beside the bottom. With the right slot, its stop takes the right edge's place
+ * (`RIGHT_SLOT_LANDMARK_ORDER`, `MAIN_RIGHT_SLOT_LANDMARK_ORDER`), so F6 visits main, then right,
+ * then the bottom.
  */
 import { useEffect, useState } from "react";
 
@@ -82,11 +87,34 @@ export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
   "dock",
 ];
 
+/** The right slot's stop: the place the right edge had in each order. */
+export const RIGHT_SLOT_STOP: AreaStop = "area:right";
+
+/** The main window's stops with the right slot and the bottom slot, main the team view: main's
+ *  stops, then right (its label first), then the bottom's strip, header, tiles and dock. The right
+ *  slot has the main window's right edge, so there is no `pinned-edge` stop. */
+export const RIGHT_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
+  "title-bar",
+  "nav",
+  RIGHT_SLOT_STOP,
+  "strip",
+  "workspace-header",
+  "tiles",
+  "dock",
+];
+
+/** The same with main a workspace slot too: main's stops and dividers, right, then the bottom's
+ *  area stop and the Agents dock. */
+export const MAIN_RIGHT_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = MAIN_SLOT_LANDMARK_ORDER.map(
+  (stop) => (stop === "pinned-edge" ? RIGHT_SLOT_STOP : stop),
+);
+
 const regions = new Map<LandmarkStop, HTMLElement>();
 const lastFocus = new WeakMap<HTMLElement, Element>();
 const parts = new Map<HTMLElement, LandmarkStop>();
 const onlyOf = new WeakMap<HTMLElement, string>();
 const entryOf = new WeakMap<HTMLElement, string>();
+const entries = new Map<LandmarkStop, HTMLElement>();
 const focusListeners = new Set<() => void>();
 const notifyFocus = () => focusListeners.forEach((listener) => listener());
 
@@ -163,13 +191,27 @@ export function useLandmark(
   return setEl;
 }
 
+/** Registers `el` as `stop`'s entry, drawn outside its element, until the returned unregister is
+ *  called: focus in it is the stop's, and entering the stop focuses it first while it shows. */
+export function registerLandmarkEntry(stop: LandmarkStop, el: HTMLElement): () => void {
+  const unpart = registerLandmarkPart(stop, el);
+  entries.set(stop, el);
+  return () => {
+    unpart();
+    if (entries.get(stop) === el) entries.delete(stop);
+  };
+}
+
 /** Moves focus to the next stop (`1`) or the previous one (`-1`) in `order` from the one holding
  *  focus; from outside every stop, to the first or the last. False with no stop to go to. */
 export function focusLandmark(
   step: 1 | -1,
   order: readonly LandmarkStop[] = LANDMARK_ORDER,
 ): boolean {
-  const areas = [...regions.keys()].filter((stop) => stop.startsWith("area:"));
+  // An area stop the order names keeps its place there; the rest go where the order says.
+  const areas = [...regions.keys()].filter(
+    (stop) => stop.startsWith("area:") && !order.includes(stop),
+  );
   const stops = order.includes(AREA_STOPS)
     ? order.flatMap((stop) => (stop === AREA_STOPS ? areas : [stop]))
     : order.flatMap((stop) =>
@@ -177,7 +219,7 @@ export function focusLandmark(
       );
   const shown = stops.flatMap((stop) => {
     const el = regions.get(stop);
-    return el && isShown(el) ? [el] : [];
+    return el && stopShown(stop, el) ? [el] : [];
   });
   if (shown.length === 0) return false;
   const active = document.activeElement;
@@ -194,7 +236,14 @@ export function focusLandmark(
  *  it took no focus. */
 export function focusLandmarkStop(stop: LandmarkStop): boolean {
   const el = regions.get(stop);
-  return !!el && isShown(el) && enter(el);
+  return !!el && stopShown(stop, el) && enter(el);
+}
+
+/** Whether `stop` (drawn by `region`) can take focus: its region shows, or its entry does (a
+ *  slot's label at rest, with nothing under it to show). */
+function stopShown(stop: LandmarkStop, region: HTMLElement): boolean {
+  const entry = entries.get(stop);
+  return isShown(region) || (!!entry && isShown(entry));
 }
 
 /** The stop holding focus, a part's included, or null outside every stop. */
@@ -212,7 +261,7 @@ function innermostOf(el: Element): HTMLElement | null {
   if (inner) return inner;
   for (const [part, stop] of parts) {
     const region = regions.get(stop);
-    if (part.contains(el) && region && isShown(region)) return region;
+    if (part.contains(el) && region && stopShown(stop, region)) return region;
   }
   return null;
 }
@@ -247,6 +296,12 @@ function isShown(el: HTMLElement): boolean {
  *  elements when it has them); false if none took it. A last focus that a stop registered since
  *  inside `region` holds is that stop's, not this. */
 function enter(region: HTMLElement): boolean {
+  const outside = [...regions].find(([, el]) => el === region)?.[0];
+  const own = outside !== undefined ? entries.get(outside) : undefined;
+  if (own && isShown(own)) {
+    own.focus();
+    if (document.activeElement === own) return true;
+  }
   const entry = entryOf.get(region);
   const first = entry && [...region.querySelectorAll<HTMLElement>(entry)].find(isShown);
   if (first) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { Workflow } from "lucide-react";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
@@ -17,6 +17,8 @@ import {
   handlePanelMenuAction,
   useRightPaneMenuSync,
 } from "./panel-menu";
+import { useSlotAreas } from "../slots/slot-areas";
+
 import { usePanelRegistry } from "./panel-registry";
 import { findPanelLocation, type RightPaneLayout } from "./right-pane-layout";
 
@@ -217,14 +219,32 @@ describe("the View menu under the right slot", () => {
     for (const id of GONE) expect(hiddenIds(0)).not.toContain(id);
   });
 
-  it("leaves Toggle Right Bar and Toggle Pane Full Screen out once the right slot is on, and back when it is off", async () => {
+  it("leaves Toggle Pane Full Screen out once the right slot is on, and back when it is off; ⌘J stays as the right area's toggle", async () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     renderHook(() => useRightPaneMenuSync());
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
-    await waitFor(() => expect(hiddenIds(1)).toEqual(expect.arrayContaining(GONE)));
+    await waitFor(() => expect(hiddenIds(1)).toContain("viewer.toggle-pane-full-screen"));
+    expect(hiddenIds(1)).not.toContain("viewer.toggle-right-pane");
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
     await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(3));
     for (const id of GONE) expect(hiddenIds(2)).not.toContain(id);
+  });
+
+  it("leaves Arrange and Even sizes out while the right slot has focus, and back when it leaves", async () => {
+    const ARRANGE = ["viewer.cycle-foreground-layout", "viewer.even-out-tiles"];
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    renderHook(() => useRightPaneMenuSync());
+    for (const id of ARRANGE) expect(hiddenIds(0)).not.toContain(id);
+    act(() => useSlotAreas.setState({ focused: "right" }));
+    await waitFor(() => expect(hiddenIds(1)).toEqual(expect.arrayContaining(ARRANGE)));
+    act(() => useSlotAreas.setState({ focused: null }));
+    await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(3));
+    for (const id of ARRANGE) expect(hiddenIds(2)).not.toContain(id);
+    // Nothing it leaves out flips: no rebuild.
+    act(() => useSlotAreas.setState({ focused: "bottom" }));
+    act(() => useSlotAreas.setState({ focused: null, bindings: {} }));
+    expect(rebuildMenu).toHaveBeenCalledTimes(3);
   });
 });
 

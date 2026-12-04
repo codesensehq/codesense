@@ -39,10 +39,13 @@ function onArrows(e: KeyboardEvent<HTMLElement>) {
 
 export function TileNewTabMenu({
   teamKey,
+  scopeId = teamKey,
   cell,
   onDone,
 }: {
   teamKey: string;
+  /** The tree the tile is in: the team's, or a shown workspace's own. */
+  scopeId?: string;
   cell: string;
   /** A pick was made: the menu closes. */
   onDone(): void;
@@ -56,6 +59,7 @@ export function TileNewTabMenu({
       ) : (
         <KindRows
           teamKey={teamKey}
+          scopeId={scopeId}
           cell={cell}
           onAgents={() => setView("agents")}
           onDone={onDone}
@@ -71,19 +75,21 @@ export function TileNewTabMenu({
 
 function KindRows({
   teamKey,
+  scopeId,
   cell,
   onAgents,
   onDone,
   focusAgents,
 }: {
   teamKey: string;
+  scopeId: string;
   cell: string;
   onAgents(): void;
   onDone(): void;
   /** Focus Agent… on mount. */
   focusAgents: boolean;
 }) {
-  const rows = useTileNewTabRows(teamKey, cell);
+  const rows = useTileNewTabRows(teamKey, cell, scopeId);
   const agentsRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusAgents) agentsRef.current?.focus();

@@ -101,6 +101,9 @@ import {
   stripSequence,
 } from "./test-utils/open-work-strip";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { RIGHT_AREA } from "@/features/shell/lib/right-area";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 
 beforeEach(resetStrip);
 
@@ -189,6 +192,27 @@ describe("the strip's marks", () => {
     ]);
     render(<OpenWorkStrip teamKey={TEAM} />);
     expect(chipNames()).toEqual(["a, ⌘1, busy", "b, ⌘2, busy", "c, ⌘3"]);
+  });
+
+  it("marks the chip the right slot shows with a static Right, named in its label", () => {
+    seedFixture();
+    const ws = useViewerStore.getState().workspaces[TEAM]!.find((w) => w.id === "story:418")!;
+    useSlotAreas.setState({ bindings: { [RIGHT_AREA]: workspaceKey(TEAM, ws) } });
+    try {
+      render(<OpenWorkStrip teamKey={TEAM} />);
+      expect(chipNames()).toEqual([
+        "431, ⌘1, needs you",
+        "418, shown in the right slot, ⌘2, needs you",
+        "notes, ⌘3",
+      ]);
+      const marks = document.querySelectorAll("[data-strip-mark='right']");
+      expect(marks).toHaveLength(1);
+      expect(marks[0]).toHaveTextContent("Right");
+      expect(marks[0]).toHaveAttribute("title", "Shown in the right slot.");
+      expect(marks[0]!.closest("button")).not.toBeNull();
+    } finally {
+      useSlotAreas.setState({ bindings: {} });
+    }
   });
 
   it("re-renders only the chip whose mark changed", () => {
