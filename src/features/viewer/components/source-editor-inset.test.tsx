@@ -2248,15 +2248,23 @@ describe("SourceEditorInset — no-drop rules under races (review round 3)", () 
     const textarea = await openTextFile();
     fireEvent.change(textarea, { target: { value: "keep this\n" } });
     let resolveWrite: () => void = () => {};
-    writeWorktreeFileMock.mockImplementationOnce(
-      () => new Promise<void>((r) => (resolveWrite = r)),
+    // The save hashes its lock (WebCrypto, off the main thread) before it writes, so the write
+    // can start after b.ts opens: resolve it only once it has started.
+    const writeStarted = new Promise<void>((started) =>
+      writeWorktreeFileMock.mockImplementationOnce(() => {
+        started();
+        return new Promise<void>((r) => (resolveWrite = r));
+      }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Close a.ts (unsaved changes)" }));
     fireEvent.click(screen.getByTestId("worktree-discard-confirm-save"));
     readFileMock.mockResolvedValueOnce("b\n");
     fireEvent.click(screen.getByTestId("pick-other"));
     expect(await screen.findByTestId("worktree-tab-b.ts")).toBeInTheDocument();
-    await act(async () => resolveWrite());
+    await act(async () => {
+      await writeStarted;
+      resolveWrite();
+    });
     await waitFor(() => expect(screen.queryByTestId("worktree-tab-a.ts")).not.toBeInTheDocument());
     expect(screen.getByTestId("worktree-tab-b.ts")).toBeInTheDocument();
   });
