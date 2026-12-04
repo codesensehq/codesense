@@ -7,6 +7,7 @@ import {
   isTerminalColumnShown,
   isTerminalSplitShown,
   isTerminalVisible,
+  openWorkspaceLabel,
 } from "./terminal-column";
 
 describe("isTerminalColumnShown", () => {
@@ -80,6 +81,16 @@ describe("the bottom slot", () => {
       expect(isTerminalVisible(s)).toBe(false);
       expect(isTerminalColumnShown({ ...s, layoutMode: "viewer" })).toBe(false);
     }
+  });
+});
+
+describe("a closed workspace's Open", () => {
+  it.each([
+    ["main's slot on", { bottomSlot: true, mainSlot: true }, "Open"],
+    ["the bottom slot alone", { bottomSlot: true }, "Open below"],
+    ["the classic layout", {}, "Open below"],
+  ])("reads its place with %s", (_, terminalLayout, label) => {
+    expect(openWorkspaceLabel(isMainSlot({ terminalLayout }))).toBe(label);
   });
 });
 

@@ -106,3 +106,9 @@ export function cyclePanesOf(
 export function newWorkspaceLabel(bottomSlot: boolean): string {
   return bottomSlot ? "New workspace in Bottom" : "New workspace";
 }
+
+/** What a closed workspace's Open reads: "Open below" while workspaces open below main, and
+ *  "Open" while main's slot ({@link isMainSlot}), the primary area, shows them. */
+export function openWorkspaceLabel(mainSlot: boolean): string {
+  return mainSlot ? "Open" : "Open below";
+}

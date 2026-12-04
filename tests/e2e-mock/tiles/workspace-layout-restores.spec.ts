@@ -333,7 +333,8 @@ test("(c) after the app reloads, the workspace reopened comes back as it was @p0
   const list = page.getByRole("tree", { name: "Workspaces" });
   await list.getByRole("treeitem", { name: /^Release prep, saved, not open/ }).hover();
   await list.getByRole("button", { name: "More for Release prep" }).click();
-  await page.getByRole("menuitem", { name: "Open below" }).click();
+  // "Open below", or "Open" while main's slot shows workspaces.
+  await page.getByRole("menuitem", { name: /^Open( below)?$/ }).click();
   await expect(frameOf(page, ws)).toHaveCount(1);
   await expect(barOf(page, ws).getByRole("tab")).toHaveCount(2);
   // Keyboard focus is in the shown terminal, the first tab's, ready to type.
