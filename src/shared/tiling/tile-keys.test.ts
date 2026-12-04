@@ -17,7 +17,7 @@ import {
   type ClosedEntry,
   type TileLayout,
 } from "./tile-keys";
-import { TABS_MAX, type CellTabsMap } from "./tile-tabs";
+import { TABS_MAX, tabsOf, type CellTabsMap } from "./tile-tabs";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 const row = (children: MosaicNode[], sizes?: number[]): MosaicNode => ({
@@ -420,6 +420,16 @@ describe("place a key", () => {
     expect(placeKey(layout, "n", { focused: null, lastFocused: "a" }, workspaces)?.cell).toBe("b");
     const only = { tree: leaf("a"), cells: cells() };
     expect(placeKey(only, "n", { focused: "a" }, workspaces)).toBeNull();
+  });
+
+  it("joins a workspace as its shown tab, or behind it with showJoin false", () => {
+    const workspaces = new Set(["a"]);
+    const only = { tree: leaf("a"), cells: cells() };
+    const shown = placeKey(only, "n", { focused: "a" }, workspaces, "a");
+    expect(tabsOf(shown!.layout.cells, "a")).toEqual({ keys: ["a", "n"], active: "n" });
+    const behind = placeKey(only, "n", { focused: "a" }, workspaces, "a", { showJoin: false });
+    expect(behind?.cell).toBe("a");
+    expect(tabsOf(behind!.layout.cells, "a")).toEqual({ keys: ["a", "n"], active: "a" });
   });
 
   it("falls back to the first tile, and to a new tree when there is none", () => {

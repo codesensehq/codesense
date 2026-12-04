@@ -43,9 +43,8 @@ function refused(text: string): true {
  * switch. An anchor is dropped: the file opens at its top. An open the user did not ask for
  * (`keepLayout`) leaves the keyboard where it is, unless main has no workspace to open it in:
  * then it opens one, as the user's own open does, but never for an agent's (`by`). `onScreenOnly`
- * as in `tryOpenKeyInTiles`. False with
- * main's slot off, so the viewer opens it. With it on, an open the tiles refuse opens nowhere,
- * and the status line says why.
+ * as in `tryOpenKeyInTiles`. False with main's slot off, so the viewer opens it. With it on, an
+ * open the tiles refuse opens nowhere, and the status line says why.
  */
 export const openInMain: MainOpenRedirect = (
   teamKey,

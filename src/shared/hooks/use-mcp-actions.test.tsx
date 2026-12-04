@@ -538,6 +538,17 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     expect(document.activeElement).toBe(terminal);
   });
 
+  it("joins the workspace whose terminal has the keyboard behind its shown tab (4 a)", async () => {
+    await tiles(true);
+    const terminal = seed(leaf("w1"));
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    post({ openDoc: { [TEAM]: DOC } });
+    await frames();
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: "w1" });
+    expect(focused()).toBe("w1");
+    expect(document.activeElement).toBe(terminal);
+  });
+
   it("writes no panel state: the nav, the right bar and the bottom stay (4 b)", async () => {
     await tiles(true);
     seed();
@@ -557,6 +568,27 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     for (const writer of writers) expect(writer).not.toHaveBeenCalled();
   });
 
+  it("with tiles off, leaves the person's nav, drill and scope as they are (4 b)", async () => {
+    await tiles(false);
+    seed();
+    const EPIC = `${ROOT}/epic-a`;
+    useViewerStore.setState({
+      drillPaths: { [TEAM]: EPIC },
+      pipelineScope: { [TEAM]: "epic-a" },
+      statusNavExpandedPaths: { [TEAM]: [EPIC] },
+    });
+    const nav = () => ({
+      drillPaths: s().drillPaths,
+      pipelineScope: s().pipelineScope,
+      statusNavExpandedPaths: s().statusNavExpandedPaths,
+      revealCounter: s().revealCounter,
+    });
+    const before = nav();
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(s().activeTab[TEAM]).toBe(DOC);
+    expect(nav()).toEqual(before);
+  });
+
   it("never lands in a Foreman workspace or the bottom slot's workspace (4 c)", async () => {
     await tiles(true);
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf(FOREMAN), leaf("w2")] }, [
@@ -573,7 +605,7 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     post({ openDoc: { [TEAM]: DOC } });
     expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
     expect(tabsOf(cells(), "w3").keys).toEqual(["w3"]);
-    expect(tabsOf(cells(), "w2").keys).toEqual(["w2", SPEC]);
+    expect(tabsOf(cells(), "w2")).toEqual({ keys: ["w2", SPEC], active: "w2" });
     expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);
   });
 
@@ -619,6 +651,29 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
     expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
     expect(focused()).toBe(PLAN);
+  });
+
+  it("with focus true, main's slot on and no workspace in main, starts one for the doc (AC 5)", async () => {
+    await tiles(true);
+    seed(null, []);
+    mainSlot(true);
+    const UNTITLED = "ws:untitled-1";
+    const opener = vi.fn((teamKey: string) =>
+      s().openWorkspace({
+        teamKey,
+        workspaceId: UNTITLED,
+        kind: "named",
+        cwd: "/acme",
+        focus: true,
+        spawn: false,
+      }),
+    );
+    setUntitledOpener(opener);
+    post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
+    expect(opener).toHaveBeenCalledWith(TEAM);
+    expect(tabsOf(cells(), UNTITLED)).toEqual({ keys: [UNTITLED, SPEC], active: SPEC });
+    expect(s().activeWorkspace[TEAM]).toBe(UNTITLED);
+    expect(getStatusLineState().line).toBeNull();
   });
 
   it("drops a malformed openDoc entry and never writes openDoc into the store", async () => {

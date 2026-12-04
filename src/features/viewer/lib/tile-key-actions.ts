@@ -656,8 +656,9 @@ export type TileOpen = "opened" | "held" | "full" | "off";
  *  With no workspace open, an open the user asked for opens a new "Untitled ‹n›" for the key;
  *  one that would join the Foreman's workspace joins the other workspace used most recently
  *  instead, else a new "Untitled ‹n›". With `onScreenOnly` (and `focus` false), one that would
- *  join the Foreman's workspace joins another workspace already on screen instead, else is "off".
- *  `by` records the layout step as that actor's. */
+ *  join the Foreman's workspace joins another workspace already on screen instead, else is "off",
+ *  and a workspace it joins keeps the tab it shows. `by` records the layout step as that
+ *  actor's. */
 export function tryOpenKeyInTiles(
   scopeId: TileScopeId,
   key: string,
@@ -721,7 +722,7 @@ export function tryOpenKeyInTiles(
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
     asPreview && leaves.length > 0
       ? previewPlacement(layout, key, focus, workspaces, join)
-      : placeKey(layout, key, focus, workspaces, join);
+      : placeKey(layout, key, focus, workspaces, join, { showJoin: takeFocus || !onScreenOnly });
   // With no other workspace on screen, it has nowhere to go: the caller opens it elsewhere.
   if (!placed) return quietlyAway && !join ? "off" : "full";
   if (!open) forgetFileTileState(key);
@@ -872,11 +873,11 @@ export function openChangeInTiles(
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
  * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is; `by` records the layout
- * step as that actor's (the person by default); `onScreenOnly` as in `tryOpenKeyInTiles`. `keyTeam` keys the file
- * by another team's content (its `doc:` ref), opening it in this scope's tiles. False with the flag
- * off, for a private file that replaces none of the team's and for a path no tile key holds, so
- * today's open runs. The override is
- * noted only once the file is in the tiles: when every tile is full nothing is.
+ * step as that actor's (the person by default); `onScreenOnly` as in `tryOpenKeyInTiles`.
+ * `keyTeam` keys the file by another team's content (its `doc:` ref), opening it in this scope's
+ * tiles. False with the flag off, for a private file that replaces none of the team's and for a
+ * path no tile key holds, so today's open runs. The override is noted only once the file is in
+ * the tiles: when every tile is full nothing is.
  */
 export function openFileInTiles(
   scopeId: TileScopeId,

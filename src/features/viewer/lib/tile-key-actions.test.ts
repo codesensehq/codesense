@@ -423,7 +423,7 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
       // The options `use-agent-open-events.ts` passes for a joined open with no cell.
       const by = { kind: "agent", id: "dev" } as const;
       expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
-      expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN, SPEC]);
+      expect(tabsOf(cells(), FOREMAN)).toEqual({ keys: [FOREMAN, SPEC], active: SPEC });
       expect(nextLayoutUndo(KEY)?.by).toEqual(by);
     });
 
@@ -436,7 +436,7 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
       expect(status.post).not.toHaveBeenCalled();
     });
 
-    it("an on-screen-only open joins another workspace already on screen", () => {
+    it("an on-screen-only open joins another workspace already on screen, behind its shown tab", () => {
       foremanCurrent([FOREMAN, "w2"]);
       seed({ ...TREE, children: [leaf(FOREMAN), leaf("w2")], sizes: [50, 50] }, FOREMAN);
       useViewerStore.setState({
@@ -449,7 +449,7 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
         "opened",
       );
       expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
-      expect(tabsOf(cells(), "w2").keys).toEqual(["w2", SPEC]);
+      expect(tabsOf(cells(), "w2")).toEqual({ keys: ["w2", SPEC], active: "w2" });
       expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);
       expect(focused()).toBe(FOREMAN);
       expect(opener).not.toHaveBeenCalled();
