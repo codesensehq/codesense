@@ -650,6 +650,29 @@ describe("host lifetimes, switches and hydration", () => {
     expect(leaves()).toEqual(["w2"]);
   });
 
+  it("a team switch inside the settle window keeps a clean exit it held: once its team shows again and the tile stays, that tab closes itself", async () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), { w1: ["a", "c"], w2: ["b"] });
+    const hook = renderHook(({ team }) => useEmptyWorkspaceTileClose(team), {
+      initialProps: { team: TEAM },
+    });
+    const held = holdLayouts(() => {
+      terminalHost().exit("c", 0);
+      void terminalHost().closeTab("a", "kill");
+    });
+    await applyHeld(held[held.length - 1]);
+    expect(tabsOf("w1")).toEqual(["c"]);
+    hook.rerender({ team: OTHER_TEAM });
+    // The tile beside it closes while its team is not shown: w1 is the only tile, and stays.
+    await act(() => void closeWorkspaceTile(TEAM, "w2"));
+    await pastSettle();
+    expect(tabsOf("w1")).toEqual(["c"]);
+    hook.rerender({ team: TEAM });
+    await pastSettle();
+    expect(leaves()).toEqual(["w1"]);
+    expect(tabsOf("w1")).toEqual([]);
+    expect(popClosedTab(TEAM)?.tab.sessionId).toBe("c");
+  });
+
   it("hydration closes no tile, and keeps a tab that ended while the app was closed", async () => {
     useViewerStore.setState({ terminalLayout: EMPTY_TERMINAL_LAYOUT });
     s().applyLayout({ kind: "tiles", on: true });
@@ -691,6 +714,27 @@ describe("a tab whose process exited", () => {
     expect(tabsOf("w1")).toEqual(["c"]);
     expect(leaves()).toEqual(["w1", "w2"]);
     expect(popClosedTab(TEAM)?.tab.sessionId).toBe("a");
+  });
+
+  it("cleanly while its tile waits to close, which then cannot: nothing closes, the mark clears and that tab closes itself", async () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), { w1: ["a", "c"], w2: ["b"] });
+    renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+    const closing = renderHook(() => useTileClosing(TEAM, "w1"));
+    const held = holdLayouts(() => {
+      terminalHost().exit("c", 0);
+      void terminalHost().closeTab("a", "kill");
+    });
+    await applyHeld(held[held.length - 1]);
+    expect(closing.result.current).toBe(true);
+    expect(tabsOf("w1")).toEqual(["c"]);
+    // The tile beside it closes inside the window: w1 is left the only tile.
+    await act(() => void closeWorkspaceTile(TEAM, "w2"));
+    expect(closing.result.current).toBe(true);
+    await pastSettle();
+    expect(leaves()).toEqual(["w1"]);
+    expect(closing.result.current).toBe(false);
+    expect(tabsOf("w1")).toEqual([]);
+    expect(popClosedTab(TEAM)?.tab.sessionId).toBe("c");
   });
 
   it("cleanly as the only tile's last tab: the tab closes itself and the tile stays, empty", async () => {
