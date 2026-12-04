@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  BOTTOM_SLOT_LANDMARK_ORDER,
   focusLandmark,
   registerLandmark,
   registerLandmarkPart,
@@ -30,6 +31,18 @@ const at = () =>
   (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-stop]")?.dataset.stop;
 
 describe("the F6 landmarks", () => {
+  it("with the bottom slot's order, visits its strip, then its tiles, then the dock beside them", () => {
+    region("dock");
+    region("cli");
+    region("tiles");
+    region("strip");
+    region("nav");
+    const seen = [1, 2, 3, 4, 5, 6].map(() => (focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER), at()));
+    expect(seen).toEqual(["nav", "strip", "tiles", "dock", "cli", "nav"]);
+    // The classic order is unchanged: the strip after the tiles.
+    expect([1, 2].map(() => (focusLandmark(1), at()))).toEqual(["tiles", "strip"]);
+  });
+
   it("visits the stops in order whatever order they register in, wrapping at the ends", () => {
     region("cli");
     region("tiles");

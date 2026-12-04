@@ -68,9 +68,13 @@ vi.mock("@/features/viewer/lib/focus-cascade", async (actual) => ({
   revealOrToggleTerminal: cascade.revealOrToggleTerminal,
 }));
 const landmarks = vi.hoisted(() => ({ focusLandmark: vi.fn() }));
-vi.mock("@/shared/tiling/landmarks", () => landmarks);
+vi.mock("@/shared/tiling/landmarks", async (actual) => ({
+  ...(await actual<typeof import("@/shared/tiling/landmarks")>()),
+  ...landmarks,
+}));
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { BOTTOM_SLOT_LANDMARK_ORDER, LANDMARK_ORDER } from "@/shared/tiling/landmarks";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 
 import { SHORTCUT_ACTIONS } from "./registry";
@@ -135,7 +139,24 @@ describe("the new tile keys", () => {
     tile.handles = true;
     run("viewer.focus-landmark-next");
     run("viewer.focus-landmark-prev");
-    expect(landmarks.focusLandmark.mock.calls).toEqual([[1], [-1]]);
+    expect(landmarks.focusLandmark.mock.calls).toEqual([
+      [1, LANDMARK_ORDER],
+      [-1, LANDMARK_ORDER],
+    ]);
+  });
+
+  it("F6 visits the bottom slot's strip before its tiles, and the dock after them", () => {
+    tile.handles = true;
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    try {
+      run("viewer.focus-landmark-next");
+      expect(landmarks.focusLandmark).toHaveBeenCalledWith(1, BOTTOM_SLOT_LANDMARK_ORDER);
+      const order = BOTTOM_SLOT_LANDMARK_ORDER;
+      expect(order.indexOf("strip")).toBeLessThan(order.indexOf("tiles"));
+      expect(order.indexOf("tiles")).toBeLessThan(order.indexOf("dock"));
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
   });
 
   it("are not available with the flag off", () => {
@@ -155,11 +176,25 @@ describe("⌘\\", () => {
   it.each([true, false])("shows or hides the CLI workspace as today (tiles %s)", (on) => {
     tile.handles = on;
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal");
-    // Not re-bound, and not behind the flag.
+    // Not re-bound, and not behind the flag: only the bottom slot turns it off.
     expect(action?.defaultKeystroke).toBe("CmdOrCtrl+\\");
-    expect(action?.available).toBeUndefined();
+    expect(action?.available?.()).toBe(true);
+    expect(action?.unlisted?.()).toBeUndefined();
     run("viewer.toggle-terminal");
     expect(cascade.revealOrToggleTerminal).toHaveBeenCalledWith("acme:default");
+  });
+
+  it("does nothing and is not listed with the bottom slot, nor is the full-screen toggle", () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    try {
+      for (const id of ["viewer.toggle-terminal", "viewer.toggle-console"]) {
+        const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+        expect(action?.available?.(), id).toBe(false);
+        expect(action?.unlisted?.(), id).toMatch(/workspace slot/);
+      }
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
   });
 });
 

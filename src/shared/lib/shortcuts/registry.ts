@@ -88,7 +88,12 @@ import {
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { focusLandmark } from "@/shared/tiling/landmarks";
+import {
+  BOTTOM_SLOT_LANDMARK_ORDER,
+  focusLandmark,
+  LANDMARK_ORDER,
+} from "@/shared/tiling/landmarks";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
@@ -244,6 +249,20 @@ function resolvePaneNav(
   };
 }
 
+/** Whether the main window's bottom is a workspace slot (its pane toggles do nothing). */
+const inBottomSlot = () => isBottomSlot(useViewerStore.getState());
+const notBottomSlot = () => !inBottomSlot();
+const slotStaysOpen = () =>
+  inBottomSlot()
+    ? "the bottom of the window is a workspace slot, which stays open. Drag its top edge to resize it"
+    : undefined;
+const slotHasNoFullScreen = () =>
+  inBottomSlot()
+    ? "the bottom of the window is a workspace slot, which has no full screen"
+    : undefined;
+/** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops. */
+const landmarkOrder = () => (inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER);
+
 export interface ShortcutAction {
   id: string;
   label: string;
@@ -269,6 +288,10 @@ export interface ShortcutAction {
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
+  /** Why the action does nothing in this layout (the bottom slot's pane toggles), or undefined
+   *  when it acts. With a reason, Settings → Shortcuts leaves it out and its native menu item,
+   *  which stays in the menu, says "Not yet available: <reason>" when it fires. */
+  unlisted?: () => string | undefined;
   /** The OS capability the action needs. With it off the action never fires, holds no chord and
    *  has no Settings row. */
   capability?: CapabilityKey;
@@ -567,6 +590,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+\\",
     scope: "team",
     windowScope: "main",
+    // The bottom slot is always there: nothing to toggle.
+    available: notBottomSlot,
+    unlisted: slotStaysOpen,
     run: () => {
       // The terminal layout is one for every team (D39), so this acts even in the empty
       // state (last workspace closed): it needs a team, not a focused workspace.
@@ -645,6 +671,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+\\",
     scope: "team",
     windowScope: "main",
+    // The bottom slot has no full screen.
+    available: notBottomSlot,
+    unlisted: slotHasNoFullScreen,
     run: () => {
       // Console↔shared is a flip of the CLI's layout, one for every team; it works in the
       // empty state, like the terminal toggle above.
@@ -1198,7 +1227,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: runsHere(() => focusLandmark(1)),
     run: () => {
-      focusLandmark(1);
+      focusLandmark(1, landmarkOrder());
     },
   },
   {
@@ -1212,7 +1241,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: runsHere(() => focusLandmark(-1)),
     run: () => {
-      focusLandmark(-1);
+      focusLandmark(-1, landmarkOrder());
     },
   },
   // ⌥⇧⌘, and ⌥⇧⌘.: the focused tile's shown tab one place left or right in its bar.

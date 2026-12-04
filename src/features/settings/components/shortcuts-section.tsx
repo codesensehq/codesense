@@ -14,6 +14,8 @@ import {
 } from "@/shared/lib/shortcuts/registry";
 import { rowMatches, type SettingRowSpec } from "@/features/settings/lib/row-matches";
 import { useEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
 
 import { ShortcutRow, showResetAllConfirm, takeChord } from "./shortcut-row";
 import { commandHumanOnly, dashboardHumanOnly, useHumanOnlyPolicy } from "./human-only";
@@ -182,11 +184,14 @@ export function ShortcutsSection({ query }: ShortcutsSectionProps) {
   const actions = useDynamicShortcutActions((s) => s.all);
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
 
-  const visible = useMemo(
-    () =>
-      query.trim() ? actions.filter((a) => rowMatches(shortcutRowSpec(a), query)) : [...actions],
-    [actions, query],
-  );
+  // An action that does nothing in this layout has no row; the bottom slot turns on at boot, maybe
+  // after Settings first renders.
+  const bottomSlot = useViewerStore(isBottomSlot);
+  const visible = useMemo(() => {
+    const listed = actions.filter((a) => !a.unlisted?.());
+    return query.trim() ? listed.filter((a) => rowMatches(shortcutRowSpec(a), query)) : listed;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `unlisted` reads the slot
+  }, [actions, query, bottomSlot]);
 
   const { conflicts, navGroups, rest, dashboards } = useMemo(() => {
     const bindings = resolveBindings(shortcuts);

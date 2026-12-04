@@ -20,7 +20,10 @@ const h = vi.hoisted(() => ({
   runSettings: vi.fn(),
   runBack: vi.fn(),
   runForward: vi.fn(),
+  toast: vi.fn(),
 }));
+
+vi.mock("sonner", () => ({ toast: h.toast }));
 
 vi.mock("@/features/shell/right-pane/panel-menu", () => ({
   handlePanelMenuAction: (id: string) => h.handlePanel(id),
@@ -66,7 +69,31 @@ vi.mock("@/shared/lib/shortcuts/registry", async (importOriginal) => {
   };
 });
 
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { dispatchMenuAction } from "./menu-action-dispatch";
+
+describe("Toggle Terminal with the bottom slot", () => {
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    h.toast.mockClear();
+    h.runToggleTerminal.mockClear();
+  });
+
+  it("toggles nothing and says why, once, rather than nothing", () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    dispatchMenuAction("viewer.toggle-terminal");
+    expect(h.runToggleTerminal).not.toHaveBeenCalled();
+    expect(h.toast).toHaveBeenCalledOnce();
+    expect(h.toast.mock.calls[0][0]).toMatch(/^Not yet available: .*workspace slot/);
+    expect(h.toast.mock.calls[0][1]).toEqual({ id: "unlisted:viewer.toggle-terminal" });
+  });
+
+  it("toggles as today without it", () => {
+    dispatchMenuAction("viewer.toggle-terminal");
+    expect(h.runToggleTerminal).toHaveBeenCalledOnce();
+    expect(h.toast).not.toHaveBeenCalled();
+  });
+});
 
 describe("dispatchMenuAction", () => {
   beforeEach(() => {
