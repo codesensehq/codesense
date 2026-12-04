@@ -1738,6 +1738,17 @@ describe("a file opened with the tiles on", () => {
       applyOwnerMap({});
     }
   });
+  it("starts each pin placed in one go clean of the state it was left with", () => {
+    seed(TREE, PLAN);
+    const key = "doc:acme:default/docs/spec.md";
+    setTileFileEditing(key, true);
+    try {
+      expect(placeKeysInTiles(TEAM, [key])?.placed).toEqual([key]);
+      expect(isTileFileEditing(key)).toBe(false);
+    } finally {
+      setTileFileEditing(key, false);
+    }
+  });
   it("focuses the window that holds a file instead of opening it here", () => {
     seed(TREE, PLAN);
     const item = { kind: "tab", team: TEAM, id: `${content}/docs/spec.md` };
