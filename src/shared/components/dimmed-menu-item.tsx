@@ -37,7 +37,8 @@ export function DimmedMenuItem({
       {...rest}
       className={cn(
         className,
-        "group flex-col items-start gap-0.5 hover:bg-transparent hover:text-current",
+        // A pointer's focus (Radix focuses the item under it) doesn't light it; a key's does.
+        "group flex-col items-start gap-0.5 focus:bg-transparent focus:text-current focus-visible:bg-accent focus-visible:text-accent-foreground",
       )}
       aria-disabled="true"
       aria-labelledby={labelId}
@@ -51,7 +52,7 @@ export function DimmedMenuItem({
       {/* On keyboard focus the item takes the accent background; the reason follows its ink. */}
       <span
         id={reasonId}
-        className="block max-w-64 text-xs text-muted-foreground group-focus:text-accent-foreground"
+        className="block max-w-64 text-xs text-muted-foreground group-focus-visible:text-accent-foreground"
       >
         {reason}
       </span>
