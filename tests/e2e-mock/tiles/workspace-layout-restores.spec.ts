@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Tiling basic 10, widened: a tiled workspace comes back exactly as the person left it. With

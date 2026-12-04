@@ -6,9 +6,6 @@ import {
   crowdedTabIds,
   staleForegroundLayout,
 } from "../../fixtures/legacy-launch-layouts";
-import { skipForemanLanding } from "./fixtures/app-layout";
-
-test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A first launch with tiles on (`?tiles=on`) and no group file, over saved state a long-used
