@@ -113,7 +113,7 @@ import {
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
 import { useSlotAreas } from "@/features/shell/slots/slot-areas";
-import { TERM_SPLIT_VAR } from "@/features/viewer/components/terminal-split-divider";
+import { MAIN_FLOOR_VAR } from "@/features/viewer/components/terminal-split-divider";
 import { INBOX_PANEL_ID, SCRATCH_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 
 const A = `${MOCK_ORG_SLUG}:default`;
@@ -1213,10 +1213,12 @@ describe("Workbench: the right edge across the four flag states", () => {
       await act(async () => {});
       // The right area is registered, so a context-repo or team switch unbinds it.
       expect(useSlotAreas.getState().areas.map((a) => a.id)).toContain("right");
-      // The bottom split's share and main's floor are on the upper row, not on main inside it.
-      expect(upper.style.flex).toContain(TERM_SPLIT_VAR);
-      expect(upper.style.minHeight).not.toBe("");
-      expect(q("[data-testid='workbench-viewer-region']")!.style.minHeight).toBe("");
+      // The bottom's layout over main and main's floor are on the upper row, not on main inside it.
+      expect(upper.style.flex).not.toBe("");
+      expect(upper.style.minHeight).toContain(MAIN_FLOOR_VAR);
+      const region = q("[data-testid='workbench-viewer-region']")!;
+      expect(region.style.minHeight).toBe("");
+      expect(region.style.flex).toBe("1 1 0px");
       expect({
         column: shape(upper.parentElement!),
         upper: shape(upper),
