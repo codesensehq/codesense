@@ -225,15 +225,18 @@ function closeLeaf(
 
 /** Drops the close waiting on `key`, closing the tabs that exited cleanly while it waited. With
  *  `keep`, the tabs it waited on stay what the rule last saw in that tile, so the close is weighed
- *  again when the rule next runs for its team (the team shown again after a switch). */
+ *  again when the rule next runs for its team (the team shown again after a switch), and the tabs
+ *  that exited meanwhile count as running, so that pass finds their exits again. */
 function cancel(state: RuleState, key: string, { keep = false } = {}): void {
   const pending = state.pending.get(key);
   if (!pending) return;
   clearTimeout(pending.timer);
   state.pending.delete(key);
   setTileClosing(pending.teamKey, pending.leaf, false);
-  if (keep) {
-    state.seen.get(pending.teamKey)?.live.set(pending.leaf, pending.before);
+  const seen = keep ? state.seen.get(pending.teamKey) : undefined;
+  if (seen) {
+    seen.live.set(pending.leaf, pending.before);
+    for (const tab of pending.exits) seen.running.add(tab.sessionId);
     return;
   }
   for (const tab of pending.exits) endEndedTab(pending.teamKey, pending.leaf, tab.id);
