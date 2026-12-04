@@ -68,6 +68,7 @@ import {
   resetNamedWorkspacesBootForTests,
   showForemanWorkspace,
 } from "./named-workspaces-app";
+import { isBottomSlot, isMainSlot } from "./terminal-column";
 
 const TEAM = "acme:default";
 const DOCS_TEAM = `${CODESENSE_DOCS_SLUG}:${CODESENSE_DOCS_TEAM}`;
@@ -210,7 +211,25 @@ describe("the Foreman workspace's record", () => {
   });
 });
 
-describe("landing on the Foreman workspace", () => {
+// With main's slot off the Foreman lands in the foreground, the bottom slot; on, the foreground is
+// main. Either way it lands through the same show, and the landing leaves the window's layout
+// alone: it turns no slot on or off, and reveals no bottom.
+describe.each([
+  { slot: "the bottom slot", main: false },
+  { slot: "main's slot", main: true },
+])("landing on the Foreman workspace, in $slot", ({ main }) => {
+  beforeEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "mainSlot", on: main });
+    useViewerStore.setState({ terminalVisible: false });
+  });
+  afterEach(() => {
+    const s = useViewerStore.getState();
+    expect(isMainSlot(s)).toBe(main);
+    expect(isBottomSlot(s)).toBe(true);
+    expect(s.terminalVisible).toBe(false);
+  });
+
   it("shows it focused in the active team once the saved layout is back", async () => {
     useViewerStore.setState({ persistedStateRestored: false });
     const landing = landOnForeman();
