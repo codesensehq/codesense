@@ -365,7 +365,9 @@
         "send_to_session",
         "open_terminal_tab",
         "run_in_terminal_tab",
-        "read_terminal_tab"
+        "read_terminal_tab",
+        "permission_ask_read",
+        "permission_answer"
       ],
       "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "searchTerms": [
@@ -583,6 +585,29 @@
       ]
     },
     {
+      "id": "groups",
+      "title": "Tiles and workspaces",
+      "tools": [
+        "group_list",
+        "group_get",
+        "tile_open"
+      ],
+      "docs": "arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "searchTerms": [
+        "tile",
+        "tiles",
+        "group",
+        "arrangement",
+        "open"
+      ],
+      "calls": [
+        {
+          "tool": "group_get",
+          "arguments": {}
+        }
+      ]
+    },
+    {
       "id": "canvas",
       "title": "Canvases",
       "tools": [
@@ -776,7 +801,10 @@
         "workspace_group_add",
         "workspace_group_remove",
         "workspace_group_delete",
-        "rename_workspace"
+        "rename_workspace",
+        "workspace_list",
+        "workspace_save",
+        "workspace_close"
       ],
       "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "searchTerms": [
@@ -1366,8 +1394,8 @@
     }
   ],
   "coverage": {
-    "familyCovered": 278,
-    "namedOnPage": 239,
+    "familyCovered": 286,
+    "namedOnPage": 242,
     "documentationGaps": [
       {
         "tool": "agent_delete",
@@ -1466,6 +1494,14 @@
         "docs": "arc-i-dashboard-primitives/your-first-dashboard.html"
       },
       {
+        "tool": "permission_answer",
+        "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html"
+      },
+      {
+        "tool": "permission_ask_read",
+        "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html"
+      },
+      {
         "tool": "publish_dashboard",
         "docs": "arc-i-dashboard-primitives/your-first-dashboard.html"
       },
@@ -1524,6 +1560,18 @@
       {
         "tool": "unpublish_dashboard",
         "docs": "arc-i-dashboard-primitives/your-first-dashboard.html"
+      },
+      {
+        "tool": "workspace_close",
+        "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html"
+      },
+      {
+        "tool": "workspace_list",
+        "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html"
+      },
+      {
+        "tool": "workspace_save",
+        "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html"
       }
     ]
   },
@@ -1614,7 +1662,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7131"
+      "sourceRef": "handler.rs:7457"
     },
     {
       "name": "ack_role_message",
@@ -1688,7 +1736,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7205"
+      "sourceRef": "handler.rs:7531"
     },
     {
       "name": "add_source_repo",
@@ -1743,7 +1791,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10065"
+      "sourceRef": "handler.rs:10579"
     },
     {
       "name": "agent_create",
@@ -2083,7 +2131,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5468"
+      "sourceRef": "handler.rs:5606"
     },
     {
       "name": "agent_delete",
@@ -2135,7 +2183,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5526"
+      "sourceRef": "handler.rs:5664"
     },
     {
       "name": "agent_get",
@@ -2169,7 +2217,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5380"
+      "sourceRef": "handler.rs:5514"
     },
     {
       "name": "agent_list",
@@ -2214,7 +2262,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5365"
+      "sourceRef": "handler.rs:5499"
     },
     {
       "name": "agent_preview",
@@ -2575,7 +2623,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5432"
+      "sourceRef": "handler.rs:5570"
     },
     {
       "name": "agent_restore",
@@ -2631,7 +2679,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5557"
+      "sourceRef": "handler.rs:5695"
     },
     {
       "name": "agent_team_get",
@@ -2678,7 +2726,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5414"
+      "sourceRef": "handler.rs:5550"
     },
     {
       "name": "agent_team_list",
@@ -2711,7 +2759,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5396"
+      "sourceRef": "handler.rs:5530"
     },
     {
       "name": "agent_unarchive",
@@ -2765,7 +2813,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5581"
+      "sourceRef": "handler.rs:5719"
     },
     {
       "name": "agent_update",
@@ -3079,12 +3127,12 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5501"
+      "sourceRef": "handler.rs:5639"
     },
     {
       "name": "apply_canvas",
       "arc": "I",
-      "description": "Apply canvas — validate + atomically write a shared Excalidraw canvas. Inputs: `path` (a target `.excalidraw` file on the codesense content rails, OR under a registered source-repo attachment / worktree for pre-release docs authoring) and `elements` (lightweight shape skeletons: `{type, x, y, width?, height?, text?, label?, points?, strokeColor?, backgroundColor?}`, where type ∈ rectangle|ellipse|diamond|text|line|arrow). Expands the skeletons into a full valid Excalidraw scene and writes it atomically — watcher-suppressed on the content rails (hot-reloads the open canvas), plain atomic write on a source-repo path (visible to `git status`). Whole-scene apply: the `elements` you pass become the ENTIRE scene. Malformed input is REJECTED before any write — fix and retry. Returns {writtenPath, elementCount}.\nDocs: arc-i-dashboard-primitives/calling-codesense.html",
+      "description": "Apply canvas — validate + atomically write a shared Excalidraw canvas. Inputs: `path` (a target `.excalidraw` file on the codesense content rails, OR under a registered source-repo attachment / worktree for pre-release docs authoring) and `elements` (lightweight shape skeletons: `{type, x, y, width?, height?, text?, label?, points?, strokeColor?, backgroundColor?}`, where type ∈ rectangle|ellipse|diamond|text|line|arrow). Expands the skeletons into a full valid Excalidraw scene and writes it atomically — watcher-suppressed on the content rails (hot-reloads the open canvas), plain atomic write on a source-repo path (visible to `git status`). Whole-scene apply: the `elements` you pass become the ENTIRE scene. Malformed input is REJECTED before any write — fix and retry. A canvas of a team's content then opens in the app as a preview tab of that team's tiles (with tiles on), without taking keyboard focus. Returns {writtenPath, elementCount}.\nDocs: arc-i-dashboard-primitives/calling-codesense.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -3227,7 +3275,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3359"
+      "sourceRef": "handler.rs:3393"
     },
     {
       "name": "archive_team",
@@ -3271,7 +3319,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9984"
+      "sourceRef": "handler.rs:10498"
     },
     {
       "name": "ask_user",
@@ -3340,7 +3388,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4031"
+      "sourceRef": "handler.rs:4165"
     },
     {
       "name": "attach_context_repository",
@@ -3375,7 +3423,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1489"
+      "sourceRef": "handler.rs:1515"
     },
     {
       "name": "attach_source_repo_path",
@@ -3422,7 +3470,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10090"
+      "sourceRef": "handler.rs:10604"
     },
     {
       "name": "avatar_add",
@@ -3490,7 +3538,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5659"
+      "sourceRef": "handler.rs:5797"
     },
     {
       "name": "avatar_list",
@@ -3525,7 +3573,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5643"
+      "sourceRef": "handler.rs:5781"
     },
     {
       "name": "avatar_share",
@@ -3559,7 +3607,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5690"
+      "sourceRef": "handler.rs:5828"
     },
     {
       "name": "cancel_context_operation",
@@ -3597,7 +3645,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3335"
+      "sourceRef": "handler.rs:3369"
     },
     {
       "name": "cancel_remote_agent_task",
@@ -3631,7 +3679,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2203"
+      "sourceRef": "handler.rs:2229"
     },
     {
       "name": "cancel_wakeup",
@@ -3673,7 +3721,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5345"
+      "sourceRef": "handler.rs:5479"
     },
     {
       "name": "capture_machine_passphrase",
@@ -3710,7 +3758,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2010"
+      "sourceRef": "handler.rs:2036"
     },
     {
       "name": "charge_session_story",
@@ -3762,7 +3810,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5035"
+      "sourceRef": "handler.rs:5169"
     },
     {
       "name": "claim_role_messages",
@@ -3834,7 +3882,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7067"
+      "sourceRef": "handler.rs:7393"
     },
     {
       "name": "clone_repo",
@@ -3905,7 +3953,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10120"
+      "sourceRef": "handler.rs:10634"
     },
     {
       "name": "close_terminal_tab",
@@ -3940,12 +3988,12 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8548"
+      "sourceRef": "handler.rs:9015"
     },
     {
       "name": "close_workspace",
       "arc": "C",
-      "description": "Close a workspace: ends every live terminal session in it (every tab, on every machine that holds it) and removes its pill from the workspace tray. Close keeps files: the story's worktree, its files and its git registration are never removed by this verb. The exception is its seat worktrees (open_workspace seatWorktree): each is removed with its seat branch and its git-ignored files once its session has ended, when it is clean, has no unpublished context and its commits are in the story branch, else kept with the reason on its list_worktrees row (seatKept). Address it by {story_id} (the story) OR {workspace_id} (the raw viewer id — root:/story:/generic: etc.). A story with no tray row still closes the sessions filed under its story. REFUSALS: { closed: false, reason: \"discardUnsavedRefused\" } when discardUnsaved is true (close never discards unsaved work; removing a worktree with it is a separate explicit act in the Worktrees panel); { closed: false, reason: \"selfClose\" } when the caller's own session is one of the workspace's tabs; { closed: false, reason: \"ambiguousWorkspace\" } when a bare story_id has live sessions in more than one team; { closed: false, reason: \"unknownWorkspace\" } for a workspace_id nothing holds; { closed: false, reason: \"tabsNotClosed\", failed: [...] } when a session would not end (its pill stays). IDEMPOTENT: a workspace already closed returns { closed: true, alreadyClosed: true, tabsClosed: [], worktreeRemoved: false }. Returns { closed, tabsClosed: [handle...] (the sessions this call ended), workspaceRetired (its pill was removed from viewer state and the saved state), worktreeRemoved: false (the story's worktree), seatWorktreesRemoved: [path...] }. Does NOT archive the agent definition (agent_delete does that), and does NOT touch chat history or documents. Gated by the trusted-side Interactive tier.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Close a workspace: ends every live terminal session in it (every tab, on every machine that holds it) and removes its pill from the workspace tray. Close keeps files: the story's worktree, its files and its git registration are never removed by this verb. The exception is its seat worktrees (open_workspace seatWorktree): each is removed with its seat branch and its git-ignored files once its session has ended, when it is clean, has no unpublished context and its commits are in the story branch, else kept with the reason on its list_worktrees row (seatKept). Address it by {story_id} (the story) OR {workspace_id} (the raw viewer id — root:/story:/generic: etc.). A story with no tray row still closes the sessions filed under its story. {keepSessions: true} closes the workspace and keeps its sessions: its tiles close, its arrangement is kept, no session ends and the pill stays minimized, returning { closed: true, keptSessions: true, tabsClosed: [], workspaceRetired: false, worktreeRemoved: false }. A WORKING AGENT IS NEVER ENDED SILENTLY: without keepSessions, an agent in the workspace that is working now refuses the close with { closed: false, reason: \"busyAgent\", busy: [{handle, name}] }, and {confirm: true} ends it (the same as the closing line's \"End <agent> now\"); idle agents and shells end as before. When the session list cannot be read, whether an agent is working is not known, so the close refuses with { closed: false, reason: \"sessionListUnread\" } unless {confirm: true}. REFUSALS: { closed: false, reason: \"discardUnsavedRefused\" } when discardUnsaved is true (close never discards unsaved work; removing a worktree with it is a separate explicit act in the Worktrees panel); { closed: false, reason: \"selfClose\" } when the caller's own session is one of the workspace's tabs; { closed: false, reason: \"ambiguousWorkspace\" } when a bare story_id has live sessions in more than one team; { closed: false, reason: \"unknownWorkspace\" } for a workspace_id nothing holds; { closed: false, reason: \"tabsNotClosed\", failed: [...] } when a session would not end (its pill stays). IDEMPOTENT: a workspace already closed returns { closed: true, alreadyClosed: true, tabsClosed: [], worktreeRemoved: false }. Returns { closed, tabsClosed: [handle...] (the sessions this call ended), workspaceRetired (its pill was removed from viewer state and the saved state), worktreeRemoved: false (the story's worktree), seatWorktreesRemoved: [path...] }. Does NOT archive the agent definition (agent_delete does that), and does NOT touch chat history or documents. Gated by the trusted-side Interactive tier.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -3957,9 +4005,25 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "confirm": {
+            "default": null,
+            "description": "End the workspace's agents even while one is working. Without it a working\nagent refuses the close (`busyAgent`).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "discardUnsaved": {
             "default": null,
             "description": "Always refused. Close keeps the story's worktree and never discards unsaved\nwork (a seat worktree goes only when it holds none); removing a worktree with\nits unsaved work is a separate, explicit act.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "keepSessions": {
+            "default": null,
+            "description": "Close the workspace and keep its sessions running: its tiles close, its\narrangement is kept and no session ends.",
             "type": [
               "boolean",
               "null"
@@ -4000,7 +4064,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8723"
+      "sourceRef": "handler.rs:9190"
     },
     {
       "name": "codesense_call_tool",
@@ -4045,7 +4109,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10444"
+      "sourceRef": "handler.rs:10956"
     },
     {
       "name": "codesense_get_tool_schema",
@@ -4081,7 +4145,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10423"
+      "sourceRef": "handler.rs:10935"
     },
     {
       "name": "codesense_overview",
@@ -4113,7 +4177,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2228"
+      "sourceRef": "handler.rs:2254"
     },
     {
       "name": "codesense_search_tools",
@@ -4159,7 +4223,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10386"
+      "sourceRef": "handler.rs:10898"
     },
     {
       "name": "command_list",
@@ -4184,7 +4248,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2634"
+      "sourceRef": "handler.rs:2668"
     },
     {
       "name": "command_run",
@@ -4221,7 +4285,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2647"
+      "sourceRef": "handler.rs:2681"
     },
     {
       "name": "commit_registry_edit_local",
@@ -4617,7 +4681,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1459"
+      "sourceRef": "handler.rs:1485"
     },
     {
       "name": "connect_machine",
@@ -4654,7 +4718,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1956"
+      "sourceRef": "handler.rs:1982"
     },
     {
       "name": "context_operation_status",
@@ -4740,7 +4804,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3301"
+      "sourceRef": "handler.rs:3335"
     },
     {
       "name": "context_repo_history",
@@ -4838,7 +4902,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6669"
+      "sourceRef": "handler.rs:6807"
     },
     {
       "name": "context_repo_status",
@@ -4888,7 +4952,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6628"
+      "sourceRef": "handler.rs:6766"
     },
     {
       "name": "copy_between_contexts",
@@ -4984,7 +5048,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9824"
+      "sourceRef": "handler.rs:10338"
     },
     {
       "name": "create_content_file",
@@ -5031,7 +5095,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6477"
+      "sourceRef": "handler.rs:6615"
     },
     {
       "name": "create_dashboard",
@@ -5118,7 +5182,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12288"
+      "sourceRef": "handler.rs:12800"
     },
     {
       "name": "create_local_organization",
@@ -5158,7 +5222,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1444"
+      "sourceRef": "handler.rs:1470"
     },
     {
       "name": "create_team",
@@ -5210,7 +5274,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9946"
+      "sourceRef": "handler.rs:10460"
     },
     {
       "name": "delete_content_file",
@@ -5250,7 +5314,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6488"
+      "sourceRef": "handler.rs:6626"
     },
     {
       "name": "delete_team",
@@ -5289,7 +5353,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9995"
+      "sourceRef": "handler.rs:10509"
     },
     {
       "name": "describe_setup",
@@ -5314,7 +5378,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9938"
+      "sourceRef": "handler.rs:10452"
     },
     {
       "name": "detach_context_repository",
@@ -5348,7 +5412,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1521"
+      "sourceRef": "handler.rs:1547"
     },
     {
       "name": "disconnect_machine",
@@ -5385,7 +5449,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1974"
+      "sourceRef": "handler.rs:2000"
     },
     {
       "name": "dismiss_agent_mark",
@@ -5428,7 +5492,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10484"
+      "sourceRef": "handler.rs:10996"
     },
     {
       "name": "end_unowned_terminal_session",
@@ -5468,7 +5532,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1832"
+      "sourceRef": "handler.rs:1858"
     },
     {
       "name": "enroll_private_machine_account",
@@ -5630,7 +5694,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1611"
+      "sourceRef": "handler.rs:1637"
     },
     {
       "name": "feedback_send",
@@ -5688,7 +5752,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6909"
+      "sourceRef": "handler.rs:7235"
     },
     {
       "name": "forget_missing_workspace",
@@ -5729,7 +5793,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3076"
+      "sourceRef": "handler.rs:3110"
     },
     {
       "name": "get_active_agent_account",
@@ -5763,7 +5827,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2334"
+      "sourceRef": "handler.rs:2360"
     },
     {
       "name": "get_human_status",
@@ -5816,7 +5880,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7286"
+      "sourceRef": "handler.rs:7612"
     },
     {
       "name": "get_live_data_contract",
@@ -5844,7 +5908,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2429"
+      "sourceRef": "handler.rs:2455"
     },
     {
       "name": "get_publish_set",
@@ -5886,7 +5950,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6595"
+      "sourceRef": "handler.rs:6733"
     },
     {
       "name": "get_story_format",
@@ -5911,7 +5975,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2674"
+      "sourceRef": "handler.rs:2708"
     },
     {
       "name": "get_sync_status",
@@ -6053,12 +6117,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3091"
+      "sourceRef": "handler.rs:3125"
     },
     {
       "name": "get_viewer_state",
       "arc": "I",
-      "description": "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. Optional sections: [names] returns only those parts: localProfile, dependencies, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
+      "description": "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab open in that team (the patch's openTabs or the current)\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
       "write": false,
       "starter": false,
       "core": false,
@@ -6091,7 +6155,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2448"
+      "sourceRef": "handler.rs:2474"
     },
     {
       "name": "gif_search",
@@ -6165,7 +6229,105 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10371"
+      "sourceRef": "handler.rs:10883"
+    },
+    {
+      "name": "group_get",
+      "arc": "I",
+      "description": "Read one saved arrangement: its cells in reading order, each cell's tiles (tabs) in order with `placedBy` (the agent that opened the tile in this run of the app, else null) and its `front` tile. Pass `id` (from group_list) and optional `org`, or `window` (a window number, 1 is the main window) for the file that window shows; with neither, the focused window's. Needs the tiles flag. Not gated. Returns `{status:\"ok\", result:{org, id, owner, rev, cells:[{id, tiles:[{tileKey, placedBy}], front}]}}`, `{status:\"validation\", message}` or `{status:\"refused\", reason}` (flagOff, noSuchWindow). To open a tile, call tile_open.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "write": false,
+      "starter": false,
+      "core": false,
+      "family": "groups",
+      "docs": "arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "namedOnPage": true,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "default": null,
+            "description": "The group file's id, from group_list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "org": {
+            "default": null,
+            "description": "The context repo of `id`; the active one when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "default": null,
+            "description": "A window's number (1 is the main window): the file it shows. With neither `id` nor\n`window`, the focused window's.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "group_get",
+          "arguments": {}
+        }
+      ],
+      "sourceRef": "handler.rs:3619"
+    },
+    {
+      "name": "group_list",
+      "arc": "I",
+      "description": "List the context repo's saved arrangements (workspaces, groups and starters), one group file each. Optional `org` (the active context repo when omitted) and `owner` (`workspace`, `group` or `starter`). Needs the tiles flag. Not gated. Returns `{status:\"ok\", result:{org, groups:[{id, owner, rev, cells}]}}` (`cells` is how many cells the arrangement has; an unreadable file is `{id, unreadable:true}`), or `{status:\"refused\", reason:\"flagOff\"}`. Read one with group_get.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "write": false,
+      "starter": false,
+      "core": false,
+      "family": "groups",
+      "docs": "arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "namedOnPage": true,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "org": {
+            "default": null,
+            "description": "The context repo; the active one when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "default": null,
+            "description": "Only files of this kind: `workspace`, `group` or `starter`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "group_get",
+          "arguments": {}
+        }
+      ],
+      "sourceRef": "handler.rs:3602"
     },
     {
       "name": "health_ping",
@@ -6190,7 +6352,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2278"
+      "sourceRef": "handler.rs:2304"
     },
     {
       "name": "hydrate_story",
@@ -6384,7 +6546,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2847"
+      "sourceRef": "handler.rs:2881"
     },
     {
       "name": "hydrate_worktree",
@@ -6583,7 +6745,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3261"
+      "sourceRef": "handler.rs:3295"
     },
     {
       "name": "inbox_list",
@@ -6750,7 +6912,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:7307"
+      "sourceRef": "handler.rs:7633"
     },
     {
       "name": "inbox_post",
@@ -6810,7 +6972,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6147"
+      "sourceRef": "handler.rs:6285"
     },
     {
       "name": "install_terminal_server",
@@ -6972,7 +7134,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1630"
+      "sourceRef": "handler.rs:1656"
     },
     {
       "name": "list_agent_accounts",
@@ -7004,7 +7166,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2304"
+      "sourceRef": "handler.rs:2330"
     },
     {
       "name": "list_agent_updates",
@@ -7065,7 +7227,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:7385"
+      "sourceRef": "handler.rs:7711"
     },
     {
       "name": "list_context_attachments",
@@ -7091,7 +7253,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1507"
+      "sourceRef": "handler.rs:1533"
     },
     {
       "name": "list_context_content",
@@ -7157,7 +7319,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9763"
+      "sourceRef": "handler.rs:10277"
     },
     {
       "name": "list_hydrated",
@@ -7240,7 +7402,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2871"
+      "sourceRef": "handler.rs:2905"
     },
     {
       "name": "list_machines",
@@ -7282,7 +7444,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1558"
+      "sourceRef": "handler.rs:1584"
     },
     {
       "name": "list_move_intents",
@@ -7307,7 +7469,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2122"
+      "sourceRef": "handler.rs:2148"
     },
     {
       "name": "list_orgs_teams",
@@ -7332,7 +7494,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9171"
+      "sourceRef": "handler.rs:9685"
     },
     {
       "name": "list_out_of_date_terminal_servers",
@@ -7380,7 +7542,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1699"
+      "sourceRef": "handler.rs:1725"
     },
     {
       "name": "list_run_events",
@@ -7450,7 +7612,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4835"
+      "sourceRef": "handler.rs:4969"
     },
     {
       "name": "list_runs",
@@ -7487,7 +7649,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4822"
+      "sourceRef": "handler.rs:4956"
     },
     {
       "name": "list_sessions",
@@ -7522,7 +7684,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6808"
+      "sourceRef": "handler.rs:7134"
     },
     {
       "name": "list_source_repos",
@@ -7547,7 +7709,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2686"
+      "sourceRef": "handler.rs:2720"
     },
     {
       "name": "list_ssh_sources",
@@ -7576,7 +7738,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1576"
+      "sourceRef": "handler.rs:1602"
     },
     {
       "name": "list_wakeups",
@@ -7613,7 +7775,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5327"
+      "sourceRef": "handler.rs:5461"
     },
     {
       "name": "list_worktrees",
@@ -7658,7 +7820,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5108"
+      "sourceRef": "handler.rs:5242"
     },
     {
       "name": "mark_unread",
@@ -7709,7 +7871,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7336"
+      "sourceRef": "handler.rs:7662"
     },
     {
       "name": "model_rates",
@@ -7734,7 +7896,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5078"
+      "sourceRef": "handler.rs:5212"
     },
     {
       "name": "move_between_contexts",
@@ -7830,7 +7992,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9813"
+      "sourceRef": "handler.rs:10327"
     },
     {
       "name": "move_content_file",
@@ -7875,7 +8037,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6510"
+      "sourceRef": "handler.rs:6648"
     },
     {
       "name": "move_workspace",
@@ -7956,7 +8118,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2092"
+      "sourceRef": "handler.rs:2118"
     },
     {
       "name": "notes_create",
@@ -8027,7 +8189,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3651"
+      "sourceRef": "handler.rs:3785"
     },
     {
       "name": "notes_history",
@@ -8077,7 +8239,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3694"
+      "sourceRef": "handler.rs:3828"
     },
     {
       "name": "notes_list",
@@ -8112,7 +8274,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3625"
+      "sourceRef": "handler.rs:3759"
     },
     {
       "name": "notes_read",
@@ -8153,7 +8315,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3638"
+      "sourceRef": "handler.rs:3772"
     },
     {
       "name": "notes_read_at",
@@ -8198,7 +8360,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3707"
+      "sourceRef": "handler.rs:3841"
     },
     {
       "name": "notes_restore",
@@ -8265,7 +8427,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3720"
+      "sourceRef": "handler.rs:3854"
     },
     {
       "name": "notes_search",
@@ -8316,7 +8478,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3681"
+      "sourceRef": "handler.rs:3815"
     },
     {
       "name": "notes_write",
@@ -8432,7 +8594,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3666"
+      "sourceRef": "handler.rs:3800"
     },
     {
       "name": "open_remote_tab",
@@ -8571,12 +8733,12 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2029"
+      "sourceRef": "handler.rs:2055"
     },
     {
       "name": "open_terminal_tab",
       "arc": "C",
-      "description": "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. Returns { handle, headed, kind }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -8623,7 +8785,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:8160"
+      "sourceRef": "handler.rs:8612"
     },
     {
       "name": "open_workspace",
@@ -8661,6 +8823,14 @@
             "description": "Create worktree as a new name; refuse an existing name.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "folder": {
+            "default": null,
+            "description": "With `target: \"workspace\"`, the folder the workspace's agents start in when the\ncall creates it; default the team's context content folder. A CodeSense-managed\nfolder only. Ignored when a workspace of that name already exists.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -8722,7 +8892,7 @@
           },
           "name": {
             "default": null,
-            "description": "The session's display name. Required for `team-workspace` (e.g. \"Sprint 1\");\nthe same name in the same team while it runs is the same session. With `story`\nit opens another session in the story's workspace under `<storyId>#<name>`;\nwithout it the story's own session.",
+            "description": "With `workspace`: the workspace's name (made, or reused when one has it).\nThe session's display name. Required for `team-workspace` (e.g. \"Sprint 1\");\nthe same name in the same team while it runs is the same session. With `story`\nit opens another session in the story's workspace under `<storyId>#<name>`;\nwithout it the story's own session.",
             "type": [
               "string",
               "null"
@@ -8816,7 +8986,7 @@
           },
           "target": {
             "default": null,
-            "description": "`\"story\"` or `\"team-workspace\"`. Absent → the legacy story open (its result\nshape is unchanged and the fields below are ignored).",
+            "description": "`\"story\"`, `\"team-workspace\"` or `\"workspace\"` (a named workspace in the bottom\npane). Absent → the legacy story open (its result shape is unchanged and the fields\nbelow are ignored).",
             "type": [
               "string",
               "null"
@@ -8851,7 +9021,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6733"
+      "sourceRef": "handler.rs:6871"
     },
     {
       "name": "pack_validate",
@@ -8887,7 +9057,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6412"
+      "sourceRef": "handler.rs:6550"
     },
     {
       "name": "pane_list",
@@ -8933,12 +9103,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3400"
+      "sourceRef": "handler.rs:3473"
     },
     {
       "name": "pane_open",
       "arc": "I",
-      "description": "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract.\nDocs: arc-i-dashboard-primitives/your-first-dashboard.html",
+      "description": "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). Gated by the Interactive tier. With the tiles flag on, it is an alias of tile_open: the pane opens as a dashboard tile by tile_open's landing rule, whatever team is active, `intent` is not forwarded, and the reply is tile_open's envelope plus `data:{panelId, path, placed, tileKey, landing}`, `alias:true` and `tool:\"tile_open\"`. How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract.\nDocs: arc-i-dashboard-primitives/your-first-dashboard.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -9001,7 +9171,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3465"
+      "sourceRef": "handler.rs:3538"
     },
     {
       "name": "pane_write",
@@ -9066,7 +9236,89 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3432"
+      "sourceRef": "handler.rs:3505"
+    },
+    {
+      "name": "permission_answer",
+      "arc": "C",
+      "description": "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it, a person answered it first, or the answer's keystroke didn't reach the CLI; the message says which: read again), askMismatch (the asker's screen shows a different call than the ask holds, so an allow isn't typed), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "write": true,
+      "starter": false,
+      "core": false,
+      "family": "workspaces-workspace-and-tab-lifecycle",
+      "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "namedOnPage": false,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "askId": {
+            "description": "The ask's id from `permission_ask_read`.",
+            "type": "string"
+          },
+          "choice": {
+            "description": "A choice id from `permission_ask_read` whose `once` is true.",
+            "type": "string"
+          },
+          "handle": {
+            "description": "The asking agent's handle from `list_sessions`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle",
+          "askId",
+          "choice"
+        ],
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "read_terminal_tab",
+          "arguments": {
+            "handle": "tab-handle"
+          }
+        }
+      ],
+      "sourceRef": "handler.rs:8362"
+    },
+    {
+      "name": "permission_ask_read",
+      "arc": "C",
+      "description": "Read the permission ask another agent's session holds, as its permission card shows it, before answering it with permission_answer. Args: {handle} (the asking agent's handle from list_sessions; never a raw sessionId). Only an agent in a CodeSense tab on this Mac may read, and only an ask of an agent CodeSense launched on this Mac (not a person's own CLI in a tab they opened), of its own team, that is neither itself nor in its own launch chain (it didn't launch you, directly or through others, and you didn't launch it); a chain that can't be followed is refused. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, tool, preview, choices:[{id, label, once}]}}`: `preview` is the card's bounded preview (a command, or a path and its diff lines); `once` is false for a choice that holds past this ask, which only a person may pick. The preview is the asking session's own report of its call, not what its screen shows, and the asker can report a call it isn't making: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call. Or `{status:\"refused\", reason, message}` with `reason` one of noOpenAsk (nothing held now; the message names who answered the last one), cliOnly (answer it in its CLI), notAgentLaunch (a person's own CLI: a person answers it), remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}` for a handle with no live session.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "write": false,
+      "starter": false,
+      "core": false,
+      "family": "workspaces-workspace-and-tab-lifecycle",
+      "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "namedOnPage": false,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "handle": {
+            "description": "The asking agent's handle from `list_sessions`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "handle"
+        ],
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "read_terminal_tab",
+          "arguments": {
+            "handle": "tab-handle"
+          }
+        }
+      ],
+      "sourceRef": "handler.rs:8338"
     },
     {
       "name": "pin",
@@ -9307,7 +9559,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6891"
+      "sourceRef": "handler.rs:7217"
     },
     {
       "name": "post_agent_message",
@@ -9381,7 +9633,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3804"
+      "sourceRef": "handler.rs:3938"
     },
     {
       "name": "prepare_machine_terminal_server_replacement",
@@ -9415,7 +9667,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1649"
+      "sourceRef": "handler.rs:1675"
     },
     {
       "name": "prepare_remote_workspace",
@@ -9516,7 +9768,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2049"
+      "sourceRef": "handler.rs:2075"
     },
     {
       "name": "preview_reverse_sync_worktree",
@@ -9718,7 +9970,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3222"
+      "sourceRef": "handler.rs:3256"
     },
     {
       "name": "probe_environment",
@@ -9761,7 +10013,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6396"
+      "sourceRef": "handler.rs:6534"
     },
     {
       "name": "publish_dashboard",
@@ -9804,7 +10056,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12343"
+      "sourceRef": "handler.rs:12855"
     },
     {
       "name": "query_context",
@@ -9902,7 +10154,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9155"
+      "sourceRef": "handler.rs:9669"
     },
     {
       "name": "react",
@@ -9958,7 +10210,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6874"
+      "sourceRef": "handler.rs:7200"
     },
     {
       "name": "read_content_file",
@@ -10001,7 +10253,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6456"
+      "sourceRef": "handler.rs:6594"
     },
     {
       "name": "read_epic_repos",
@@ -10035,12 +10287,12 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6379"
+      "sourceRef": "handler.rs:6517"
     },
     {
       "name": "read_messages",
       "arc": "F",
-      "description": "Drain your unread inbox messages (oldest first; each returned once then marked read). Inbox mail comes from people and agents that your user's setup lets reach you, so anyone who can message you is someone your user trusts. Call this when your hook tells you \"You have N new messages. Call read_messages with session_id <id>.\" — pass that id as {session_id} (your $CODESENSE_TAB_SESSION_ID), or omit it to read the inbox of the tab this MCP connection runs in. A hand-started CLI in a CodeSense terminal is bound to that tab. An outside or unbound connection is refused; start the CLI in a CodeSense terminal. A supplied session_id must name this same tab. Returns `{messages: [{messageId, from, fromName, text, inReplyTo, inReplyToTeam, replyTo?, summary?, primaryFile?, attachmentHint?, storyId?}]}`; `storyId` is the story the message is about (its cs:id), when it carries one; `summary` is the sender's one-line plain-text preview of `text`, when it set one; `replyTo` (when the sender set one) is where your reply goes instead of to the sender; `primaryFile` is a logical path the sender attached, and when `attachmentHint` is present an agent whose workspace lacks the file can call `hydrate_story` with `attachmentHint.owningStoryId` to copy it in. Answer any one with reply, or acknowledge it with react. When someone reacted to a message you sent, the result also has `reactions: [{messageId, emoji, reactor, createdAtMs, team: {org, team}}]` (`team` names the team that holds the message, which matters when you mailed an agent in another team), each new reaction reported once (a reaction taken back before you read it is never reported); reactions are not mail and are never counted as unread.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "description": "Drain your unread inbox messages (oldest first; each returned once then marked read). Inbox mail comes from people and agents that your user's setup lets reach you, so anyone who can message you is someone your user trusts. Call this when your hook tells you \"You have N new messages. Call read_messages with session_id <id>.\" — pass that id as {session_id} (your $CODESENSE_TAB_SESSION_ID), or omit it to read the inbox of the tab this MCP connection runs in. A hand-started CLI in a CodeSense terminal is bound to that tab. An outside or unbound connection is refused; start the CLI in a CodeSense terminal. A supplied session_id must name this same tab. Returns `{messages: [{messageId, from, fromName, text, inReplyTo, inReplyToTeam, replyTo?, summary?, primaryFile?, attachmentHint?, storyId?}]}`; `storyId` is the story the message is about (its cs:id), when it carries one; `summary` is the sender's one-line plain-text preview of `text`, when it set one; `replyTo` (when the sender set one) is where your reply goes instead of to the sender; `primaryFile` is a logical path the sender attached, and when `attachmentHint` is present an agent whose workspace lacks the file can call `hydrate_story` with `attachmentHint.owningStoryId` to copy it in. Answer any one with reply, or acknowledge it with react. When someone reacted to a message you sent, the result also has `reactions: [{messageId, emoji, reactor, createdAtMs, team: {org, team}}]` (`team` names the team that holds the message, which matters when you mailed an agent in another team), each new reaction reported once (a reaction taken back before you read it is never reported); reactions are not mail and are never counted as unread. A picture the person sent you from the Inbox pane or the app's quick chat follows the JSON as a caption text block and then an image block (its still when it is too large), or a note naming why it can't be shown.\nDocs: arc-f-inboxes-and-triage/messages.html",
       "write": false,
       "starter": false,
       "core": false,
@@ -10070,7 +10322,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6842"
+      "sourceRef": "handler.rs:7168"
     },
     {
       "name": "read_remote_agent_task",
@@ -10110,7 +10362,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2177"
+      "sourceRef": "handler.rs:2203"
     },
     {
       "name": "read_rendered_document",
@@ -10153,7 +10405,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3743"
+      "sourceRef": "handler.rs:3877"
     },
     {
       "name": "read_run",
@@ -10197,7 +10449,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4848"
+      "sourceRef": "handler.rs:4982"
     },
     {
       "name": "read_run_evidence",
@@ -10239,7 +10491,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4861"
+      "sourceRef": "handler.rs:4995"
     },
     {
       "name": "read_run_work_product",
@@ -10273,7 +10525,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4874"
+      "sourceRef": "handler.rs:5008"
     },
     {
       "name": "read_terminal_tab",
@@ -10350,7 +10602,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:8361"
+      "sourceRef": "handler.rs:8828"
     },
     {
       "name": "read_worktree_config",
@@ -10386,7 +10638,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3047"
+      "sourceRef": "handler.rs:3081"
     },
     {
       "name": "records_collections",
@@ -10520,7 +10772,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3515"
+      "sourceRef": "handler.rs:3649"
     },
     {
       "name": "records_create",
@@ -10654,7 +10906,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3575"
+      "sourceRef": "handler.rs:3709"
     },
     {
       "name": "records_delete",
@@ -10788,7 +11040,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3605"
+      "sourceRef": "handler.rs:3739"
     },
     {
       "name": "records_history",
@@ -10922,7 +11174,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3555"
+      "sourceRef": "handler.rs:3689"
     },
     {
       "name": "records_list",
@@ -11056,7 +11308,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3525"
+      "sourceRef": "handler.rs:3659"
     },
     {
       "name": "records_read",
@@ -11190,7 +11442,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3535"
+      "sourceRef": "handler.rs:3669"
     },
     {
       "name": "records_read_at",
@@ -11324,7 +11576,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3565"
+      "sourceRef": "handler.rs:3699"
     },
     {
       "name": "records_restore",
@@ -11458,7 +11710,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3615"
+      "sourceRef": "handler.rs:3749"
     },
     {
       "name": "records_search",
@@ -11592,7 +11844,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3545"
+      "sourceRef": "handler.rs:3679"
     },
     {
       "name": "records_set_fields",
@@ -11726,7 +11978,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3595"
+      "sourceRef": "handler.rs:3729"
     },
     {
       "name": "records_write",
@@ -11860,7 +12112,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:3585"
+      "sourceRef": "handler.rs:3719"
     },
     {
       "name": "refresh_frontmatter_cache",
@@ -11896,7 +12148,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6532"
+      "sourceRef": "handler.rs:6670"
     },
     {
       "name": "refresh_history",
@@ -11962,7 +12214,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4919"
+      "sourceRef": "handler.rs:5053"
     },
     {
       "name": "register_role",
@@ -12043,7 +12295,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6969"
+      "sourceRef": "handler.rs:7295"
     },
     {
       "name": "release_role",
@@ -12104,7 +12356,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7259"
+      "sourceRef": "handler.rs:7585"
     },
     {
       "name": "remote_workspace_fetch",
@@ -12185,7 +12437,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2073"
+      "sourceRef": "handler.rs:2099"
     },
     {
       "name": "remove_from_context",
@@ -12232,7 +12484,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9835"
+      "sourceRef": "handler.rs:10349"
     },
     {
       "name": "remove_machine",
@@ -12269,7 +12521,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1941"
+      "sourceRef": "handler.rs:1967"
     },
     {
       "name": "remove_source_repo",
@@ -12314,7 +12566,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10312"
+      "sourceRef": "handler.rs:10826"
     },
     {
       "name": "rename_team",
@@ -12358,7 +12610,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9973"
+      "sourceRef": "handler.rs:10487"
     },
     {
       "name": "rename_terminal_tab",
@@ -12425,12 +12677,12 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8459"
+      "sourceRef": "handler.rs:8926"
     },
     {
       "name": "rename_workspace",
       "arc": "C",
-      "description": "Rename a workspace — set the org's display name, the same edit as the UI's workspace rename. Pass `org` (owner/repo; the slug does not change) and `name`. Returns { status:\"ok\", data:{ orgSlug, edit:\"RenameWorkspace\" } }; an empty name returns { status:\"validation\", message }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Rename an org (a context repo, which the setup UI calls a workspace): set the org's display name, the same edit as the UI's org rename. It does not rename a named bottom-pane workspace (workspace_list) or a terminal tab (rename_terminal_tab). Pass `org` (owner/repo; the slug does not change) and `name`. Returns { status:\"ok\", data:{ orgSlug, edit:\"RenameWorkspace\" } }; an empty name returns { status:\"validation\", message }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -12464,7 +12716,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10054"
+      "sourceRef": "handler.rs:10568"
     },
     {
       "name": "render_canvas",
@@ -12500,12 +12752,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3788"
+      "sourceRef": "handler.rs:3922"
     },
     {
       "name": "reorder_workspace",
       "arc": "I",
-      "description": "Reorder a workspace card in its team's shared display order, as native card drag and the page moveWorkspace verb do. Pass teamKey (org:team), workspaceId and exactly one anchor workspace id: before or after. This changes display order only; move_workspace moves a workspace to another machine. Returns {requested:true} after dispatch to the desktop viewer; unknown ids and unchanged placements are no-ops. Read agentList for the resulting order.\nDocs: arc-i-dashboard-primitives/calling-codesense.html",
+      "description": "Reorder a workspace card in its team's shared display order, as native card drag and the page moveWorkspace verb do. Pass teamKey (org:team), workspaceId and exactly one anchor workspace id: before or after. This changes display order only; move_workspace moves a workspace to another machine. Gated by the Interactive tier. Returns {requested:true} after dispatch to the desktop viewer; unknown ids and unchanged placements are no-ops. Read agentList for the resulting order.\nDocs: arc-i-dashboard-primitives/calling-codesense.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -12549,7 +12801,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2618"
+      "sourceRef": "handler.rs:2650"
     },
     {
       "name": "reply",
@@ -12703,7 +12955,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6859"
+      "sourceRef": "handler.rs:7185"
     },
     {
       "name": "report_artifact",
@@ -12763,7 +13015,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4448"
+      "sourceRef": "handler.rs:4582"
     },
     {
       "name": "report_context_sync",
@@ -12863,7 +13115,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6707"
+      "sourceRef": "handler.rs:6845"
     },
     {
       "name": "report_step_result",
@@ -12961,7 +13213,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4389"
+      "sourceRef": "handler.rs:4523"
     },
     {
       "name": "resolve_agent_account",
@@ -13011,7 +13263,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2357"
+      "sourceRef": "handler.rs:2383"
     },
     {
       "name": "resolve_machine_identity",
@@ -13056,7 +13308,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1870"
+      "sourceRef": "handler.rs:1896"
     },
     {
       "name": "restart_machine_terminal_server",
@@ -13099,7 +13351,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1672"
+      "sourceRef": "handler.rs:1698"
     },
     {
       "name": "restart_terminal_server",
@@ -13219,7 +13471,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1808"
+      "sourceRef": "handler.rs:1834"
     },
     {
       "name": "retry_machine",
@@ -13256,7 +13508,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1992"
+      "sourceRef": "handler.rs:2018"
     },
     {
       "name": "reverse_sync_worktree",
@@ -13509,7 +13761,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3178"
+      "sourceRef": "handler.rs:3212"
     },
     {
       "name": "role_save",
@@ -13574,7 +13826,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5623"
+      "sourceRef": "handler.rs:5761"
     },
     {
       "name": "role_state",
@@ -13645,7 +13897,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7363"
+      "sourceRef": "handler.rs:7689"
     },
     {
       "name": "roles_list",
@@ -13680,7 +13932,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5605"
+      "sourceRef": "handler.rs:5743"
     },
     {
       "name": "route_file_to_context",
@@ -13770,7 +14022,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2817"
+      "sourceRef": "handler.rs:2851"
     },
     {
       "name": "routine_arm_on",
@@ -13818,7 +14070,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4626"
+      "sourceRef": "handler.rs:4760"
     },
     {
       "name": "routine_cancel",
@@ -13866,7 +14118,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4806"
+      "sourceRef": "handler.rs:4940"
     },
     {
       "name": "routine_context",
@@ -13910,7 +14162,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5204"
+      "sourceRef": "handler.rs:5338"
     },
     {
       "name": "routine_create",
@@ -14267,7 +14519,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4480"
+      "sourceRef": "handler.rs:4614"
     },
     {
       "name": "routine_delete",
@@ -14311,7 +14563,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5121"
+      "sourceRef": "handler.rs:5255"
     },
     {
       "name": "routine_done",
@@ -14366,7 +14618,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5226"
+      "sourceRef": "handler.rs:5360"
     },
     {
       "name": "routine_get",
@@ -14410,7 +14662,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4536"
+      "sourceRef": "handler.rs:4670"
     },
     {
       "name": "routine_handover_release",
@@ -14463,7 +14715,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4702"
+      "sourceRef": "handler.rs:4836"
     },
     {
       "name": "routine_list",
@@ -14504,7 +14756,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4515"
+      "sourceRef": "handler.rs:4649"
     },
     {
       "name": "routine_publish_result",
@@ -14546,7 +14798,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5146"
+      "sourceRef": "handler.rs:5280"
     },
     {
       "name": "routine_refresh_on_machine",
@@ -14589,7 +14841,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4663"
+      "sourceRef": "handler.rs:4797"
     },
     {
       "name": "routine_result",
@@ -14633,7 +14885,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5181"
+      "sourceRef": "handler.rs:5315"
     },
     {
       "name": "routine_run",
@@ -14671,7 +14923,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4791"
+      "sourceRef": "handler.rs:4925"
     },
     {
       "name": "routine_run_now",
@@ -14726,7 +14978,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4736"
+      "sourceRef": "handler.rs:4870"
     },
     {
       "name": "routine_runs",
@@ -14783,7 +15035,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4776"
+      "sourceRef": "handler.rs:4910"
     },
     {
       "name": "routine_set_enabled",
@@ -14835,7 +15087,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4593"
+      "sourceRef": "handler.rs:4727"
     },
     {
       "name": "routine_update",
@@ -15160,12 +15412,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4557"
+      "sourceRef": "handler.rs:4691"
     },
     {
       "name": "run_in_terminal_tab",
       "arc": "C",
-      "description": "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. While the tab's agent waits on a permission ask, a {command} or any {key} but `escape` and `ctrl-c` types nothing and returns `{status:\"refused\", submitted:false, code:\"askOpen\", message}`, local or remote: ask the person to answer on its card, or answer with permission_answer if you may. An ask that opens after a {command}'s text is typed but before its Enter leaves the text unsubmitted and returns `{status:\"typed\", submitted:false, code:\"askOpen\", message}`: don't send it again. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused|typed, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -15254,7 +15506,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:8020"
+      "sourceRef": "handler.rs:8468"
     },
     {
       "name": "save_machine",
@@ -15470,7 +15722,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1848"
+      "sourceRef": "handler.rs:1874"
     },
     {
       "name": "save_source_repo_attachment",
@@ -15563,7 +15815,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1474"
+      "sourceRef": "handler.rs:1500"
     },
     {
       "name": "schedule_wakeup",
@@ -15665,7 +15917,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5297"
+      "sourceRef": "handler.rs:5431"
     },
     {
       "name": "send_message",
@@ -15914,7 +16166,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6827"
+      "sourceRef": "handler.rs:7153"
     },
     {
       "name": "send_role_message",
@@ -16100,12 +16352,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7406"
+      "sourceRef": "handler.rs:7732"
     },
     {
       "name": "send_to_session",
       "arc": "C",
-      "description": "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused|typed, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. While the session waits on a permission ask, nothing is typed and both local and remote return `{status:\"refused\", submitted:false, code:\"askOpen\", message}`: ask the person to answer on its card, or answer with permission_answer if you may. An ask that opens after the text is typed but before its Enter leaves the text unsubmitted in the agent's input and returns `{status:\"typed\", submitted:false, code:\"askOpen\", message}`: don't send it again. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -16141,7 +16393,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7927"
+      "sourceRef": "handler.rs:8253"
     },
     {
       "name": "sense_sync_adopt",
@@ -16228,7 +16480,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2801"
+      "sourceRef": "handler.rs:2835"
     },
     {
       "name": "sense_sync_list_layers",
@@ -16292,7 +16544,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2912"
+      "sourceRef": "handler.rs:2946"
     },
     {
       "name": "sense_sync_move_layer",
@@ -16378,7 +16630,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2981"
+      "sourceRef": "handler.rs:3015"
     },
     {
       "name": "sense_sync_read_layer_file",
@@ -16455,7 +16707,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2939"
+      "sourceRef": "handler.rs:2973"
     },
     {
       "name": "sense_sync_read_lockfile",
@@ -16514,7 +16766,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2959"
+      "sourceRef": "handler.rs:2993"
     },
     {
       "name": "session_read",
@@ -16594,7 +16846,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4901"
+      "sourceRef": "handler.rs:5035"
     },
     {
       "name": "session_usage",
@@ -16703,7 +16955,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:4931"
+      "sourceRef": "handler.rs:5065"
     },
     {
       "name": "set_active_agent_account",
@@ -16758,7 +17010,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2384"
+      "sourceRef": "handler.rs:2410"
     },
     {
       "name": "set_active_team",
@@ -16797,7 +17049,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9890"
+      "sourceRef": "handler.rs:10404"
     },
     {
       "name": "set_epic_repos",
@@ -16839,7 +17091,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6429"
+      "sourceRef": "handler.rs:6567"
     },
     {
       "name": "set_machine_auto_connect",
@@ -16880,7 +17132,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1910"
+      "sourceRef": "handler.rs:1936"
     },
     {
       "name": "set_machine_hidden",
@@ -16921,7 +17173,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1891"
+      "sourceRef": "handler.rs:1917"
     },
     {
       "name": "set_machine_remote_mcp_control",
@@ -16962,7 +17214,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1539"
+      "sourceRef": "handler.rs:1565"
     },
     {
       "name": "set_model_rate",
@@ -17068,7 +17320,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:5089"
+      "sourceRef": "handler.rs:5223"
     },
     {
       "name": "set_private_items_use",
@@ -17109,7 +17361,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9900"
+      "sourceRef": "handler.rs:10414"
     },
     {
       "name": "set_team_landing_page",
@@ -17160,7 +17412,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10028"
+      "sourceRef": "handler.rs:10542"
     },
     {
       "name": "set_team_parent",
@@ -17207,7 +17459,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10006"
+      "sourceRef": "handler.rs:10520"
     },
     {
       "name": "set_team_starter_page",
@@ -17258,12 +17510,12 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:10041"
+      "sourceRef": "handler.rs:10555"
     },
     {
       "name": "set_viewer_state",
       "arc": "I",
-      "description": "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
+      "description": "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked. A patch the viewer would not show is refused with status invalid naming the field, and nothing is applied.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab open in that team (the patch's openTabs or the current)\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
       "write": true,
       "starter": false,
       "core": false,
@@ -17292,7 +17544,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2517"
+      "sourceRef": "handler.rs:2544"
     },
     {
       "name": "share_dashboard",
@@ -17346,7 +17598,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12384"
+      "sourceRef": "handler.rs:12896"
     },
     {
       "name": "signal_done",
@@ -17444,7 +17696,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4135"
+      "sourceRef": "handler.rs:4269"
     },
     {
       "name": "signal_progress",
@@ -17514,7 +17766,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4311"
+      "sourceRef": "handler.rs:4445"
     },
     {
       "name": "start_remote_agent_task",
@@ -17574,7 +17826,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2151"
+      "sourceRef": "handler.rs:2177"
     },
     {
       "name": "start_terminal_server",
@@ -17600,7 +17852,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1792"
+      "sourceRef": "handler.rs:1818"
     },
     {
       "name": "stop_terminal_server",
@@ -17720,7 +17972,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1770"
+      "sourceRef": "handler.rs:1796"
     },
     {
       "name": "story_changes",
@@ -17827,7 +18079,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4885"
+      "sourceRef": "handler.rs:5019"
     },
     {
       "name": "story_totals",
@@ -17880,7 +18132,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4893"
+      "sourceRef": "handler.rs:5027"
     },
     {
       "name": "task_list",
@@ -17974,7 +18226,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5001"
+      "sourceRef": "handler.rs:5135"
     },
     {
       "name": "task_read",
@@ -18023,7 +18275,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5018"
+      "sourceRef": "handler.rs:5152"
     },
     {
       "name": "task_start",
@@ -18144,7 +18396,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4949"
+      "sourceRef": "handler.rs:5083"
     },
     {
       "name": "task_update",
@@ -18307,7 +18559,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4984"
+      "sourceRef": "handler.rs:5118"
     },
     {
       "name": "terminal_server_status",
@@ -18333,7 +18585,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1754"
+      "sourceRef": "handler.rs:1780"
     },
     {
       "name": "test_machine_connection",
@@ -18498,7 +18750,67 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1592"
+      "sourceRef": "handler.rs:1618"
+    },
+    {
+      "name": "tile_open",
+      "arc": "I",
+      "description": "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "write": true,
+      "starter": false,
+      "core": false,
+      "family": "groups",
+      "docs": "arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "namedOnPage": true,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "description": "The tile ref to open, e.g. `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<id>`,\n`agent:<org>:<team>/<name>`, `story-page:<id>` or `inbox:<org>`.",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "Where `tile_open` lands, when the agent names it.",
+                "properties": {
+                  "window": {
+                    "default": null,
+                    "description": "A window's number (1 is the main window): it lands in the file that window shows.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Omit to land by the landing rule."
+          }
+        },
+        "required": [
+          "ref"
+        ],
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "group_get",
+          "arguments": {}
+        }
+      ],
+      "sourceRef": "handler.rs:3636"
     },
     {
       "name": "unpublish_dashboard",
@@ -18536,7 +18848,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:12366"
+      "sourceRef": "handler.rs:12878"
     },
     {
       "name": "unroute_file_from_context",
@@ -18606,7 +18918,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2892"
+      "sourceRef": "handler.rs:2926"
     },
     {
       "name": "unshare_machine",
@@ -18643,7 +18955,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:1927"
+      "sourceRef": "handler.rs:1953"
     },
     {
       "name": "update_codesense_docs",
@@ -18668,7 +18980,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2244"
+      "sourceRef": "handler.rs:2270"
     },
     {
       "name": "update_terminal_servers",
@@ -18782,7 +19094,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:1721"
+      "sourceRef": "handler.rs:1747"
     },
     {
       "name": "update_workspace_base",
@@ -18855,7 +19167,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2132"
+      "sourceRef": "handler.rs:2158"
     },
     {
       "name": "validate_live_data_doc",
@@ -18901,7 +19213,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:2437"
+      "sourceRef": "handler.rs:2463"
     },
     {
       "name": "validate_story",
@@ -18944,7 +19256,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:2771"
+      "sourceRef": "handler.rs:2805"
     },
     {
       "name": "who_am_i",
@@ -18979,7 +19291,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:6955"
+      "sourceRef": "handler.rs:7281"
     },
     {
       "name": "why_line",
@@ -19062,12 +19374,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:4909"
+      "sourceRef": "handler.rs:5043"
     },
     {
       "name": "workspace_chat_read",
       "arc": "F",
-      "description": "Read messages from the chat of the workspace this session is bound to. Args: {sessionId} optional, matching the verified caller when supplied. Optional: {since} when SET, return messages with id > since; when OMITTED, return from this session's first unread page. To inspect the whole history explicitly, pass `since: 0`; {limit} max messages (default 50, cap 500). `limit: 0` is a cheap head-id/archive-flag probe — it reads no messages and does NOT advance this session's read watermark; {workspace} must equal your session's bound workspace if present. Returns `{workspaceId, messages:[{messageId, from, fromName, createdAtMs, inReplyTo, text, primaryFile, onClick, contentType, workspaceId, kind, media}], headId, archived, unreadRemaining}` — messages are OLDEST-FIRST regardless of `since`. `kind` is `chat` for a user/agent post or `system` for a lifecycle row. `media` is set only on a post with a GIF/image: `{alt, provider, state}`, where `provider` (`giphy`|`klipy`) is omitted for other media and `state` is where the image stands on this Mac: `pending` (loading on its own, not fetched yet), `tapToLoad` (held until someone loads it), `cached` (fetched, or a local file), `failed`, or `blocked` (from a URL while this Mac's team config has media off; never stored). Each viewer's Mac can show a different state. Reading an archived workspace is permitted (archive is read-only, not invisible). Only contiguous returned history advances this session's persisted read position. An explicit cursor that skips older unread posts does not acknowledge that gap. `unreadRemaining` counts other people's posts still unread for this session; omit `since` on the next call to continue. Human inspection never acknowledges an agent's posts. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "description": "Read messages from the chat of the workspace this session is bound to. Args: {sessionId} optional, matching the verified caller when supplied. Optional: {since} when SET, return messages with id > since; when OMITTED, return from this session's first unread page. To inspect the whole history explicitly, pass `since: 0`; {limit} max messages (default 50, cap 500). `limit: 0` is a cheap head-id/archive-flag probe — it reads no messages and does NOT advance this session's read watermark; {workspace} must equal your session's bound workspace if present. Returns `{workspaceId, messages:[{messageId, from, fromName, createdAtMs, inReplyTo, text, primaryFile, onClick, contentType, workspaceId, kind, media}], headId, archived, unreadRemaining}` — messages are OLDEST-FIRST regardless of `since`. `kind` is `chat` for a user/agent post or `system` for a lifecycle row. `media` is set only on a post with a GIF/image: `{alt, provider, state}`, where `provider` (`giphy`|`klipy`) is omitted for other media and `state` is where the image stands on this Mac: `pending` (loading on its own, not fetched yet), `tapToLoad` (held until someone loads it), `cached` (fetched, or a local file), `failed`, or `blocked` (from a URL while this Mac's team config has media off; never stored). Each viewer's Mac can show a different state. Reading an archived workspace is permitted (archive is read-only, not invisible). Only contiguous returned history advances this session's persisted read position. An explicit cursor that skips older unread posts does not acknowledge that gap. `unreadRemaining` counts other people's posts still unread for this session; omit `since` on the next call to continue. Human inspection never acknowledges an agent's posts. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself. A picture the person posted that is new to you follows the JSON as a caption text block and then an image block (its still when it is too large), or a note naming why it can't be shown.\nDocs: arc-f-inboxes-and-triage/messages.html",
       "write": false,
       "starter": false,
       "core": true,
@@ -19120,12 +19432,12 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10358"
+      "sourceRef": "handler.rs:10872"
     },
     {
       "name": "workspace_chat_send",
       "arc": "F",
-      "description": "Post one message to the chat of the workspace this session is bound to. The post is stored once in the shared transcript. Every other bound supported agent is offered a native inbox notice, including remote and busy sessions; no routine is required. Agents read it with `workspace_chat_read`, and the human sees the same transcript in the inbox group chat. Args: {sessionId} optional (identity comes from the verified connection; a supplied id must name that caller); {text} the post (≤32 KiB UTF-8; secret-scanned before persist; non-empty unless {media} is set). Optional: {media:{url|path,alt,provider,providerId}} adds one GIF/image as send_message does: alt is required (≤1 KiB) and secret-scanned, exactly one of url (≤2 KiB) or path, provider with providerId or neither (pass a gif_search candidate's `provider` and `id` to register the send). A path is refused from a session on another machine, and media from a session with no team. The sender session's team media config decides whether it loads at once or waits for a tap; {workspace} must equal your session's bound workspace if present (anti-forgery; v1 workspace binding is one-per-session); {contentType} \"plain\"|\"markdown\"|\"html\" — markdown is the renderer default; html is DOMPurify-sanitized between agents and rendered as a live dashboard to the human; {onClick} same shape as send_role_message (`{type:\"goto-agent\",agentId}` / `{type:\"open-file\",path}` / `{type:\"show-message\"}`); {primaryFile} managed logical path rendered as an attachment card. Returns `{status:\"sent\",messageId,workspaceId}`. Refusals: `no session binding` (unknown sessionId), `session not bound to a workspace`, `workspace override does not match session's bound workspace`, `workspace archived` (the workspace archive flag), a post too long for the chat log once encoded, and an invalid `media` with its reason, before anything is written.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "description": "Post one message to the chat of the workspace this session is bound to. The post is stored once in the shared transcript. A post from the person offers every other bound supported agent a native inbox notice; a post from an agent offers one only to the members it @mentions by handle or chat name (`@reviewer`, `@Claude 2`: case-insensitive, the longest name first, not inside code spans or fences), remote and busy sessions included; no routine is required. A member it does not mention sees the post at its next notice. Agents read it with `workspace_chat_read`, and the human sees the same transcript in the inbox group chat. Args: {sessionId} optional (identity comes from the verified connection; a supplied id must name that caller); {text} the post (≤32 KiB UTF-8; secret-scanned before persist; non-empty unless {media} is set). Optional: {media:{url|path,alt,provider,providerId}} adds one GIF/image as send_message does: alt is required (≤1 KiB) and secret-scanned, exactly one of url (≤2 KiB) or path, provider with providerId or neither (pass a gif_search candidate's `provider` and `id` to register the send). A path is refused from a session on another machine, and media from a session with no team. The sender session's team media config decides whether it loads at once or waits for a tap; {workspace} must equal your session's bound workspace if present (anti-forgery; v1 workspace binding is one-per-session); {contentType} \"plain\"|\"markdown\"|\"html\" — markdown is the renderer default; html is DOMPurify-sanitized between agents and rendered as a live dashboard to the human; {onClick} same shape as send_role_message (`{type:\"goto-agent\",agentId}` / `{type:\"open-file\",path}` / `{type:\"show-message\"}`); {primaryFile} managed logical path rendered as an attachment card. Returns `{status:\"sent\",messageId,workspaceId}`. Refusals: `no session binding` (unknown sessionId), `session not bound to a workspace`, `workspace override does not match session's bound workspace`, `workspace archived` (the workspace archive flag), a post too long for the chat log once encoded, and an invalid `media` with its reason, before anything is written.\nDocs: arc-f-inboxes-and-triage/messages.html",
       "write": true,
       "starter": false,
       "core": true,
@@ -19306,7 +19618,49 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:10345"
+      "sourceRef": "handler.rs:10859"
+    },
+    {
+      "name": "workspace_close",
+      "arc": "C",
+      "description": "Close a named workspace (by name or `ws:<slug>` id). A saved workspace just closes and stays listed. {discard: true} throws an unsaved workspace away with no prompt, stopping only the agents launched into it (never ones it adopted), and only for a workspace you created; any other close of an unsaved workspace shows the person Save / Discard / Cancel and returns at once with `asked`. Args: {name}, optional {discard}. Returns `{status: \"closed\" | \"discarded\" | \"asked\" | \"invalid\", id?, name?, message?}`. Closing never stops an agent otherwise.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "write": true,
+      "starter": false,
+      "core": false,
+      "family": "arc-c-workspace-and-tab-lifecycle",
+      "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "namedOnPage": false,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "discard": {
+            "default": null,
+            "description": "Throw the workspace away with no prompt. Only for a workspace you created.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The workspace's name, as workspace_list shows it (or its `ws:<slug>` id).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "workspace_group_list",
+          "arguments": {}
+        }
+      ],
+      "sourceRef": "handler.rs:7091"
     },
     {
       "name": "workspace_group_add",
@@ -19381,7 +19735,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8980"
+      "sourceRef": "handler.rs:9494"
     },
     {
       "name": "workspace_group_create",
@@ -19456,7 +19810,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8944"
+      "sourceRef": "handler.rs:9458"
     },
     {
       "name": "workspace_group_delete",
@@ -19531,7 +19885,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9002"
+      "sourceRef": "handler.rs:9516"
     },
     {
       "name": "workspace_group_list",
@@ -19606,7 +19960,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8932"
+      "sourceRef": "handler.rs:9446"
     },
     {
       "name": "workspace_group_remove",
@@ -19681,7 +20035,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8991"
+      "sourceRef": "handler.rs:9505"
     },
     {
       "name": "workspace_group_rename",
@@ -19756,7 +20110,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8956"
+      "sourceRef": "handler.rs:9470"
     },
     {
       "name": "workspace_group_set_members",
@@ -19831,7 +20185,66 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:8968"
+      "sourceRef": "handler.rs:9482"
+    },
+    {
+      "name": "workspace_list",
+      "arc": "C",
+      "description": "List the named workspaces (the bottom-pane workspaces a person or an agent made by name): saved ones and open unsaved ones. Returns `{workspaces: [{id, name, saved, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents}]}`: `id` is `ws:<slug>`; `saved: false` means never saved (closing it asks Save / Discard / Cancel); `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "write": false,
+      "starter": false,
+      "core": false,
+      "family": "arc-c-workspace-and-tab-lifecycle",
+      "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "namedOnPage": false,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "workspace_group_list",
+          "arguments": {}
+        }
+      ],
+      "sourceRef": "handler.rs:7053"
+    },
+    {
+      "name": "workspace_save",
+      "arc": "C",
+      "description": "Save a named workspace (by name or `ws:<slug>` id) so it stays listed after it closes and after a restart, and reopens with its layout and agents (Claude agents resume their session). From then on it saves itself. Args: {name}. Returns `{status:\"saved\", id, name}`, or `{status:\"invalid\", message}` for an unknown name.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "write": true,
+      "starter": false,
+      "core": false,
+      "family": "arc-c-workspace-and-tab-lifecycle",
+      "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "namedOnPage": false,
+      "feature": null,
+      "params": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "name": {
+            "description": "The workspace's name, as workspace_list shows it (or its `ws:<slug>` id).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "returns": null,
+      "outputSchemaAvailable": false,
+      "examples": [
+        {
+          "tool": "workspace_group_list",
+          "arguments": {}
+        }
+      ],
+      "sourceRef": "handler.rs:7068"
     },
     {
       "name": "write_worktree_config",
@@ -19872,7 +20285,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:3019"
+      "sourceRef": "handler.rs:3053"
     },
     {
       "name": "wv_audit_prune",
@@ -19912,7 +20325,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9703"
+      "sourceRef": "handler.rs:10217"
     },
     {
       "name": "wv_audit_query",
@@ -19997,7 +20410,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9676"
+      "sourceRef": "handler.rs:10190"
     },
     {
       "name": "wv_check_t2_window",
@@ -20042,7 +20455,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5932"
+      "sourceRef": "handler.rs:6070"
     },
     {
       "name": "wv_claim_queue",
@@ -20142,7 +20555,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9222"
+      "sourceRef": "handler.rs:9736"
     },
     {
       "name": "wv_classify_action",
@@ -20211,7 +20624,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5844"
+      "sourceRef": "handler.rs:5982"
     },
     {
       "name": "wv_close_t2_window",
@@ -20256,7 +20669,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5953"
+      "sourceRef": "handler.rs:6091"
     },
     {
       "name": "wv_close_task",
@@ -20309,7 +20722,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9429"
+      "sourceRef": "handler.rs:9943"
     },
     {
       "name": "wv_coord_read",
@@ -20353,7 +20766,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9556"
+      "sourceRef": "handler.rs:10070"
     },
     {
       "name": "wv_dispatch_state",
@@ -20392,7 +20805,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7689"
+      "sourceRef": "handler.rs:8015"
     },
     {
       "name": "wv_enqueue",
@@ -20463,7 +20876,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9190"
+      "sourceRef": "handler.rs:9704"
     },
     {
       "name": "wv_escalate",
@@ -20515,7 +20928,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9624"
+      "sourceRef": "handler.rs:10138"
     },
     {
       "name": "wv_handoff_state",
@@ -20554,7 +20967,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7806"
+      "sourceRef": "handler.rs:8132"
     },
     {
       "name": "wv_list_overdue_harvests",
@@ -20594,7 +21007,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9723"
+      "sourceRef": "handler.rs:10237"
     },
     {
       "name": "wv_mark_dispatched",
@@ -20652,7 +21065,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9365"
+      "sourceRef": "handler.rs:9879"
     },
     {
       "name": "wv_open_t2_window",
@@ -20703,7 +21116,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5899"
+      "sourceRef": "handler.rs:6037"
     },
     {
       "name": "wv_pause_t2_windows",
@@ -20733,7 +21146,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5974"
+      "sourceRef": "handler.rs:6112"
     },
     {
       "name": "wv_peer_read_file",
@@ -20782,7 +21195,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9591"
+      "sourceRef": "handler.rs:10105"
     },
     {
       "name": "wv_post_assertion",
@@ -20839,7 +21252,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6237"
+      "sourceRef": "handler.rs:6375"
     },
     {
       "name": "wv_queue_list",
@@ -20879,7 +21292,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9477"
+      "sourceRef": "handler.rs:9991"
     },
     {
       "name": "wv_read_posture",
@@ -20909,7 +21322,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6010"
+      "sourceRef": "handler.rs:6148"
     },
     {
       "name": "wv_read_recent",
@@ -20948,7 +21361,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7825"
+      "sourceRef": "handler.rs:8151"
     },
     {
       "name": "wv_report_cycle",
@@ -20983,7 +21396,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:9508"
+      "sourceRef": "handler.rs:10022"
     },
     {
       "name": "wv_report_handoff",
@@ -21044,7 +21457,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:7765"
+      "sourceRef": "handler.rs:8091"
     },
     {
       "name": "wv_resolve_queue",
@@ -21100,7 +21513,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:9294"
+      "sourceRef": "handler.rs:9808"
     },
     {
       "name": "wv_resume_t2_windows",
@@ -21130,7 +21543,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5992"
+      "sourceRef": "handler.rs:6130"
     },
     {
       "name": "wv_retire_decision",
@@ -21170,7 +21583,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5752"
+      "sourceRef": "handler.rs:5890"
     },
     {
       "name": "wv_scope_state",
@@ -21209,7 +21622,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6334"
+      "sourceRef": "handler.rs:6472"
     },
     {
       "name": "wv_set_posture",
@@ -21281,7 +21694,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6031"
+      "sourceRef": "handler.rs:6169"
     },
     {
       "name": "wv_settle_approval",
@@ -21326,7 +21739,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5881"
+      "sourceRef": "handler.rs:6019"
     },
     {
       "name": "wv_spawn_worker",
@@ -21389,7 +21802,7 @@
           "arguments": {}
         }
       ],
-      "sourceRef": "handler.rs:7505"
+      "sourceRef": "handler.rs:7831"
     },
     {
       "name": "wv_upsert_attention",
@@ -21478,7 +21891,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6103"
+      "sourceRef": "handler.rs:6241"
     },
     {
       "name": "wv_upsert_watermark",
@@ -21527,7 +21940,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6080"
+      "sourceRef": "handler.rs:6218"
     },
     {
       "name": "wv_verify_done",
@@ -21566,7 +21979,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7716"
+      "sourceRef": "handler.rs:8042"
     },
     {
       "name": "wv_wait",
@@ -21620,7 +22033,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7856"
+      "sourceRef": "handler.rs:8182"
     },
     {
       "name": "wv_watch_list",
@@ -21667,7 +22080,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:6358"
+      "sourceRef": "handler.rs:6496"
     },
     {
       "name": "wv_write_approval",
@@ -21760,7 +22173,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5770"
+      "sourceRef": "handler.rs:5908"
     },
     {
       "name": "wv_write_decision",
@@ -21827,7 +22240,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:5725"
+      "sourceRef": "handler.rs:5863"
     },
     {
       "name": "wv_write_dispatch",
@@ -21900,7 +22313,7 @@
           }
         }
       ],
-      "sourceRef": "handler.rs:7626"
+      "sourceRef": "handler.rs:7952"
     }
   ]
 }
