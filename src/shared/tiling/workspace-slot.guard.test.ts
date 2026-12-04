@@ -106,10 +106,25 @@ describe("every area is the same code", () => {
     );
   });
 
-  it("the slot and its frame read the viewer store only through the area state hook", () => {
+  it("an area reads the viewer store only through the area state hook", () => {
+    // Slots-folder code that is not an area's state, each with why it reads the store.
+    const notAreaState: Record<string, string> = {
+      [AREAS]: "binds, opens and closes workspace scopes for an area: the store's own actions",
+      "src/features/shell/slots/dock-slot-host.tsx": "the side dock's width and collapse, no area",
+      "src/features/shell/slots/file-nav-slot-host.tsx":
+        "the file nav's collapse per team, no area",
+      "src/features/shell/slots/reveal-slot.ts": "reveals the legacy right pane and nav, no area",
+    };
     const viewerStore = /from\s+"[^"]*\/viewer-store"/;
+    expect(viewerStore.test(`import { useViewerStore } from "@/shared/stores/viewer-store";`)).toBe(
+      true,
+    );
     expect(strip(read(AREA_STATE))).toMatch(viewerStore);
-    expect([SLOT, FRAME].filter((file) => viewerStore.test(strip(read(file))))).toEqual([]);
+    const readers = files("src/features/shell/slots").filter(
+      (file) => file !== AREA_STATE && viewerStore.test(strip(read(file))),
+    );
+    expect(readers.filter((file) => !notAreaState[file])).toEqual([]);
+    expect([SLOT, FRAME].filter((file) => notAreaState[file])).toEqual([]);
   });
 
   it("right mounts the same WorkspaceSlot in its own frame, with no right-only renderer", () => {
