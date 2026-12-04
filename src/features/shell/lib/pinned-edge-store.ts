@@ -301,7 +301,7 @@ function readReturned(org: string): string[] {
 }
 
 /** The status line for pins no tile had room for: they come back at the next launch. */
-export const returnFullLine = (names: readonly string[]) =>
+const returnFullLine = (names: readonly string[]) =>
   `No tile has room for ${names.join(", ")} from the right bar. Close a tab, and it comes back at the next launch.`;
 
 /**
