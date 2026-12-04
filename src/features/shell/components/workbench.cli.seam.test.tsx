@@ -837,15 +837,116 @@ describe("Workbench: the bottom slot", () => {
     }
   });
 
-  it("its edge never collapses it", async () => {
+  it("a click, Enter or Space on its edge collapses it, as ⌘\\ does: one hidden state", async () => {
+    const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+    const edge = () => q("[data-testid='terminal-drag-handle']")!;
+    for (const collapse of ["click", "Enter", " "] as const) {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      expect(edge(), collapse).toHaveAttribute("role", "separator");
+      if (collapse === "click") fireEvent.click(edge());
+      else fireEvent.keyDown(edge(), { key: collapse });
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("viewer");
+      expect(section().style.flex, collapse).toBe("0 0 0px");
+      expect(edge(), collapse).toHaveAttribute("aria-expanded", "false");
+      // ⌘\ opens what the edge collapsed, at the saved height.
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("shared");
+      expect(useViewerStore.getState().terminalSplitRatio, collapse).toBe(0.6);
+      expect(edge(), collapse).toHaveAttribute("role", "separator");
+      // And the edge opens what ⌘\ collapsed.
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("viewer");
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("shared");
+      expect(section().style.flex, collapse).toContain("0.6");
+      cleanup();
+    }
+  });
+
+  it("main keeps an 80px floor while the slot shows, and none while it is hidden", async () => {
     seed();
     slotOn();
     await mount();
-    const edge = q("[data-testid='terminal-drag-handle']")!;
-    fireEvent.click(edge);
-    fireEvent.keyDown(edge, { key: "Enter" });
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
-    expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
+    const region = () => q("[data-testid='workbench-viewer-region']")!;
+    expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
+    expect(region().getAttribute("style")).not.toContain("160px");
+    expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+    act(() => useViewerStore.getState().setLayoutMode("viewer"));
+    expect(region().style.minHeight).toBe("");
+  });
+
+  it("hidden by its edge, the slot keeps its workspace, and its CLI stays mounted without tiles", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const host = q("[data-xterm-host]");
+    const before = {
+      active: useViewerStore.getState().activeWorkspace,
+      tiles: useViewerStore.getState().workspaceTileLayout,
+    };
+    fireEvent.click(q("[data-testid='terminal-drag-handle']")!);
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(q("[data-xterm-host]")).toBe(host);
+    expect(useViewerStore.getState().activeWorkspace).toEqual(before.active);
+    expect(useViewerStore.getState().workspaceTileLayout).toEqual(before.tiles);
+  });
+
+  describe("focus as it hides and shows", () => {
+    const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+    const frame = () =>
+      act(async () => {
+        await new Promise((r) => requestAnimationFrame(r));
+      });
+    /** The team views are stand-ins here: the viewer the hide lands in. */
+    const viewerContent = () => {
+      const viewer = document.createElement("div");
+      viewer.setAttribute("data-viewer-content", "");
+      viewer.tabIndex = -1;
+      document.body.append(viewer);
+      return viewer;
+    };
+
+    it("hidden with focus in the slot, focus goes to the viewer, not the page body", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      const viewer = viewerContent();
+      const inSlot = q("[data-testid='agents-launch']")!;
+      act(() => inSlot.focus());
+      act(() => toggle.run());
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(viewer);
+    });
+
+    it("hidden by its edge, focus stays on the edge, the way back", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      viewerContent();
+      const edge = q("[data-testid='terminal-drag-handle']")!;
+      act(() => edge.focus());
+      fireEvent.keyDown(edge, { key: "Enter" });
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(q("[data-testid='terminal-drag-handle']"));
+    });
+
+    it("hidden with focus elsewhere, focus stays there", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      viewerContent();
+      const elsewhere = document.createElement("textarea");
+      document.body.append(elsewhere);
+      act(() => elsewhere.focus());
+      act(() => toggle.run());
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(elsewhere);
+    });
   });
 
   it("with no team it is a 28px line, with the CLI kept mounted and no edge", async () => {

@@ -95,9 +95,12 @@ interface PaneCollapseDividerProps {
   flushStartWhenCollapsed?: boolean;
   /** Counts and pane names supplied by the owning surface. */
   collapsedBadge?: { count: number; label: string };
-  /** A slot's edge: it only resizes. An 8px band with a grip always drawn, always a separator,
-   *  and nothing (click, Enter or Space) collapses it. */
+  /** A slot's edge: an 8px band with a grip always drawn, always a separator. With no `onToggle`
+   *  it only resizes: nothing (click, Enter or Space) collapses it. */
   slotEdge?: boolean;
+  /** What a click, Enter or Space does to the open pane, as its tip says it: "collapse" unless the
+   *  owner says otherwise (a slot held at its floor expands). */
+  tapVerb?: "collapse" | "expand";
   "data-testid"?: string;
 }
 
@@ -149,9 +152,12 @@ export function PaneCollapseDivider({
   flushStartWhenCollapsed = false,
   collapsedBadge,
   slotEdge = false,
+  tapVerb = "collapse",
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
   const collapsed = !slotEdge && collapsedProp;
+  // A slot's edge with no toggle only resizes.
+  const resizeOnly = slotEdge && !onToggle;
   const hitPadding = hitPaddingProp ?? (slotEdge ? SLOT_EDGE_HIT_PADDING : undefined);
   const coarse = useCoarsePointer(coarseHitPx !== undefined);
   const coarsePad = coarse && coarseHitPx !== undefined ? (coarseHitPx - 1) / 2 : null;
@@ -223,14 +229,13 @@ export function PaneCollapseDivider({
       ? `Open ${paneLabel}: ${collapsedBadge.label}${hint}`
       : `Expand ${paneLabel}${hint}`
     : `Resize ${paneLabel}`;
-  const tooltip = slotEdge
+  const tooltip = resizeOnly
     ? "Drag to resize"
     : collapsed
       ? ariaLabel
-      : `Click to collapse · drag to resize${hint}`;
-  const keyboardHelp = slotEdge
-    ? `${tooltip}. Arrow keys resize, Shift for larger steps${size.pageStep ? "; Page Up and Page Down by larger steps" : ""}; Home and End go to the limits.`
-    : `${tooltip}. Arrow keys resize, Shift for larger steps; Home and End go to the limits; Enter collapses.`;
+      : `Click to ${tapVerb} · drag to resize${hint}`;
+  const pageKeys = size.pageStep ? "; Page Up and Page Down by larger steps" : "";
+  const keyboardHelp = `${tooltip}. Arrow keys resize, Shift for larger steps${pageKeys}; Home and End go to the limits${resizeOnly ? "" : `; Enter ${tapVerb}s`}.`;
   const now = Math.min(size.max, Math.max(size.min, liveNow ?? size.now));
 
   const handleToggle = () => {
@@ -241,7 +246,7 @@ export function PaneCollapseDivider({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!slotEdge && (e.key === "Enter" || e.key === " ")) {
+    if (!resizeOnly && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       onToggle?.();
       return;
@@ -329,7 +334,7 @@ export function PaneCollapseDivider({
           aria-label={ariaLabel}
           data-dragging={dragging || undefined}
           onKeyDown={onKeyDown}
-          onClick={slotEdge ? undefined : handleToggle}
+          onClick={resizeOnly ? undefined : handleToggle}
           data-testid={testId}
           // Arm handlers always wired (see destructure); drag handlers only when
           // expanded — a collapsed pane has nothing to size.

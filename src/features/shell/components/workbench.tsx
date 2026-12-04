@@ -35,6 +35,8 @@ import {
 import { GlobalCli } from "@/features/viewer/components/global-cli";
 import { SharedWorkspaceTray } from "@/features/viewer/components/shared-workspace-tray";
 import {
+  MAIN_FLOOR_PX,
+  MAIN_FLOOR_VAR,
   SLOT_FLOOR_PX,
   SLOT_FLOOR_VAR,
   SlotEdge,
@@ -53,6 +55,7 @@ import { CliDragStaleContext } from "@/features/viewer/lib/cli-drag-scope";
 import { registerRightPaneHost } from "@/features/viewer/lib/right-pane-host-registry";
 import { unwrapDragWorkspaceId } from "@/features/viewer/lib/terminal-drag";
 import {
+  BOTTOM_AREA,
   isBottomSlot,
   isMainSlot,
   isConsoleLayout,
@@ -90,12 +93,10 @@ interface ActiveDrag {
   teamKey: string;
 }
 
-/** Main's floor above the bottom slot and the slot's own: the slot's edge scales it down in a
- *  column too short for both, so neither is clipped. */
+/** The bottom slot's floor and main's above it: the slot's edge scales them down in a column too
+ *  short for both, so neither is clipped. */
 const SLOT_FLOOR = `var(${SLOT_FLOOR_VAR}, ${SLOT_FLOOR_PX}px)`;
-
-/** The bottom slot's area id: its frame registers it, and the collapse reads what it shows. */
-const BOTTOM_AREA = "bottom";
+const MAIN_FLOOR = `var(${MAIN_FLOOR_VAR}, ${MAIN_FLOOR_PX}px)`;
 
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
@@ -357,8 +358,11 @@ export function Workbench() {
                   : {
                       flex:
                         cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1,
-                      // Main keeps its floor above the slot whatever the saved ratio.
-                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR } : {}),
+                      // Main keeps its 80px floor above the slot whatever the saved ratio; the slot
+                      // grows up over the rest.
+                      ...(bottomSlot && cliTeam && terminalSplitShown
+                        ? { minHeight: MAIN_FLOOR }
+                        : {}),
                     }
               }
             >
@@ -440,8 +444,10 @@ export function Workbench() {
             {cliTeam &&
               !isConsole &&
               (bottomSlot ? (
-                // The slot's top edge resizes it. Hidden, it stays as the pane's kept border, the
-                // way back: with main as the team view the tray (the slot's strip) hides with it.
+                // The slot's top edge resizes and collapses it, as the pane's border did. Hidden, it
+                // stays as the pane's kept border, the way back: with main as the team view the
+                // tray (the slot's strip) hides with it. The empty bottom held at its floor beside
+                // main isn't hidden, so a click expands it instead.
                 <SlotEdge
                   containerRef={leftColumnRef}
                   axis="vertical"
@@ -451,6 +457,7 @@ export function Workbench() {
                   dragVar={TERM_SPLIT_VAR}
                   collapsed={!terminalSplitShown}
                   onToggle={() => toggleTerminalWithFocus(cliTeam)}
+                  onExpand={bottomCollapsed ? () => setBottomExpanded(true) : undefined}
                   hotkeyActionId="viewer.toggle-terminal"
                 />
               ) : (

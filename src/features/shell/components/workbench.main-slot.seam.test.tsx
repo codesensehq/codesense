@@ -65,6 +65,7 @@ import {
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
 import { showInPrimaryArea } from "@/features/viewer/lib/named-workspaces-app";
 import {
+  MAIN_FLOOR_VAR,
   SLOT_FLOOR_VAR,
   TERM_SPLIT_VAR,
 } from "@/features/viewer/components/terminal-split-divider";
@@ -276,6 +277,41 @@ describe("Workbench: main's slot", () => {
     expect(all("[data-team-view]").length).toBeGreaterThan(0);
     for (const view of all("[data-team-view]"))
       expect(view).toHaveAttribute("data-viewer", "false");
+  });
+
+  it("the empty bottom held at its floor: a click on its edge expands it to the saved split, never hides it", async () => {
+    for (const open of ["click", "Enter"] as const) {
+      seed();
+      useViewerStore.setState({ terminalSplitRatio: 0.6 });
+      slotsOn();
+      await mount();
+      const section = () => q("[data-testid='terminal-section']")!;
+      const edge = () => q("[data-testid='terminal-drag-handle']")!;
+      expect(section().style.flex, open).toContain(`var(${TERM_SPLIT_VAR}, 1)`);
+      expect(edge().getAttribute("aria-describedby"), open).not.toBeNull();
+      expect(
+        document.getElementById(edge().getAttribute("aria-describedby")!),
+        open,
+      ).toHaveTextContent(/^Click to expand · drag to resize/);
+      if (open === "click") fireEvent.click(edge());
+      else fireEvent.keyDown(edge(), { key: "Enter" });
+      expect(useViewerStore.getState().layoutMode, open).not.toBe("viewer");
+      expect(section().style.flex, open).toContain(`var(${TERM_SPLIT_VAR}, 0.6)`);
+      // Expanded, its edge collapses it as the pane's border did.
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode, open).toBe("viewer");
+      cleanup();
+    }
+  });
+
+  it("main keeps an 80px floor over the shown bottom, and none while it is hidden", async () => {
+    seed();
+    slotsOn();
+    await mount();
+    expect(region().style.minHeight).toBe(`var(${MAIN_FLOOR_VAR}, 80px)`);
+    expect(region().getAttribute("style")).not.toContain("160px");
+    act(() => useViewerStore.getState().setLayoutMode("viewer"));
+    expect(region().style.minHeight).toBe("");
   });
 
   it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {

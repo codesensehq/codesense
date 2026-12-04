@@ -3752,6 +3752,8 @@ export interface ViewerState {
   requestHeadingJump: (slug: string) => void;
   /** SW-SN-6: clear the pending jump (the panel calls this once it has scrolled). */
   clearHeadingJump: () => void;
+  /** Main's share above the terminal. The pane keeps it within 0.1–0.9; the bottom slot's edge
+   *  holds its own pixel floors, so with it on only 0 and 1 are out. */
   setTerminalSplitRatio: (ratio: number) => void;
   toggleStatusNavExpanded: (teamKey: string, absolutePath: string) => void;
   /** SLW-NC-7: toggle a PERSONAL nav pin (local-only) for `path` under `teamKey`. */
@@ -9787,7 +9789,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTerminalSplitRatio: (ratio) => {
     if (!Number.isFinite(ratio)) return;
     beginContextNavigation();
-    set({ terminalSplitRatio: Math.min(0.9, Math.max(0.1, ratio)) });
+    const [min, max] = isBottomSlot(get()) ? [0.01, 0.99] : [0.1, 0.9];
+    set({ terminalSplitRatio: Math.min(max, Math.max(min, ratio)) });
     get().persistState();
   },
 
