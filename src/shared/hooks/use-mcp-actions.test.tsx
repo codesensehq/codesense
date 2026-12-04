@@ -549,6 +549,21 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     expect(document.activeElement).toBe(terminal);
   });
 
+  it("a repeat post of a doc behind the workspace's shown tab leaves it there (4 a)", async () => {
+    await tiles(true);
+    const terminal = seed(leaf("w1"));
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([["w1", { keys: ["w1", SPEC], active: "w1" }]]));
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    post({ openDoc: { [TEAM]: DOC } });
+    await frames();
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: "w1" });
+    expect(document.activeElement).toBe(terminal);
+    post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
+    expect(tabsOf(cells(), "w1").active).toBe(SPEC);
+  });
+
   it("writes no panel state: the nav, the right bar and the bottom stay (4 b)", async () => {
     await tiles(true);
     seed();

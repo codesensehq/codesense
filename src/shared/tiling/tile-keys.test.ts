@@ -430,6 +430,12 @@ describe("place a key", () => {
     const behind = placeKey(only, "n", { focused: "a" }, workspaces, "a", { showJoin: false });
     expect(behind?.cell).toBe("a");
     expect(tabsOf(behind!.layout.cells, "a")).toEqual({ keys: ["a", "n"], active: "a" });
+    const again = placeKey(behind!.layout, "n", { focused: "a" }, workspaces, "a", {
+      showJoin: false,
+    });
+    expect(again).toEqual({ layout: behind!.layout, cell: "a" });
+    const shownAgain = placeKey(behind!.layout, "n", { focused: "a" }, workspaces, "a");
+    expect(tabsOf(shownAgain!.layout.cells, "a").active).toBe("n");
   });
 
   it("falls back to the first tile, and to a new tree when there is none", () => {
