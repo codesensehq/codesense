@@ -48,6 +48,7 @@ import {
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
   selectRunningTerminalTabIndex,
+  setMainOpenRedirect,
   useViewerStore,
   type TerminalTab,
 } from "@/shared/stores/viewer-store";
@@ -56,6 +57,7 @@ import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 
 import { useAgentListProjectionStore } from "./agent-list-projection";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
+import { openInMain } from "./main-open-redirect";
 import { setForemanWorkspaceCheck, setUntitledOpener } from "./tile-key-actions";
 
 /** The `agentKey` a plain terminal tab records. */
@@ -378,6 +380,7 @@ export function bootNamedWorkspaces(): Promise<void> {
     setDiscardedAgentsStopper(stopDiscarded);
     setDiscardedTabsDropper(dropJoinedTabs);
     setUntitledOpener(openUntitledForOpen);
+    setMainOpenRedirect(openInMain);
     setForemanWorkspaceCheck((id) =>
       isForemanWorkspace(id, useAgentListProjectionStore.getState().sessions ?? []),
     );

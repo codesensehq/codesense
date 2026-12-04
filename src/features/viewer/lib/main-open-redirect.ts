@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT
+/**
+ * With main's slot on (`isMainSlot`), the per-team viewer is not drawn, so every viewer open
+ * (`openFile`, `openFilePreview`: links, the inbox, the docs, Help, another team's doc) becomes a
+ * tile in main's workspace instead. The viewer store asks this first (`setMainOpenRedirect`).
+ */
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { isVirtualTabPath } from "@/shared/lib/virtual-viewer-registry";
+import { useViewerStore, type MainOpenRedirect } from "@/shared/stores/viewer-store";
+
+/**
+ * Opens `filePath` as a tile in main, the active team's foreground, and says whether it did. A
+ * file of another team opens there too, read-only by its path, with no team switch. An anchor is
+ * dropped: the file opens at its top. An open the user did not ask for (`keepLayout`) leaves the
+ * keyboard where it is. False with main's slot off and with no team, so the viewer opens it.
+ */
+export const openInMain: MainOpenRedirect = (_teamKey, filePath, { preview, keepLayout }) => {
+  if (!isMainSlot(useViewerStore.getState())) return false;
+  const active = getActiveTeamKey();
+  if (!active) return false;
+  if (isVirtualTabPath(filePath)) return false;
+  return openFileInTiles(active, filePath, undefined, { preview, focus: !keepLayout });
+};
