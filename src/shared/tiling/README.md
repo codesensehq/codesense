@@ -156,6 +156,9 @@ it shows (`useLandmark(stop, present)` returns the ref to set on it) and draws i
 to the one before, wrapping at the ends; a stop nobody registered, or one inert or hidden, is
 skipped. Entering a stop focuses where focus last was inside it, else the region itself. Stops may
 nest (the CLI workspace holds the tiles while it hosts them): the innermost one holds focus.
+With the bottom a workspace slot, the main window passes `BOTTOM_SLOT_LANDMARK_ORDER` as
+`focusLandmark`'s second argument: the slot's strip comes before its header and tiles, and the
+Agents dock, a stop only there, after them.
 
 ## Drop zones
 

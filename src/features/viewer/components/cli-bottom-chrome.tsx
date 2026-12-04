@@ -8,6 +8,7 @@ import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import {
+  useBottomSlot,
   useHasFocusedWorkspace,
   useTerminalColumnShown,
   useActiveForegroundPreset,
@@ -43,10 +44,11 @@ type TipSide = "top" | "bottom";
  * width calc is needed (the SW-EW-18 `StatusBar` rendered outside the viewer DOM
  * and had to align its right edge from `rightPaneOpen`/`rightPaneRatio`).
  *
- * Hosts the layout-preset picker, the console / full-screen toggle, and the
- * epic-repos toggle. Shown whenever the terminal is foreground (a workspace is
- * focused and the layout is showing the terminal — shared split OR console
- * full-screen, not the file viewer).
+ * Hosts the layout-preset picker, the console / full-screen toggle (not in the
+ * bottom slot, which has no full screen), and the epic-repos toggle. Shown
+ * whenever the terminal is foreground (a workspace is focused and the layout is
+ * showing the terminal — shared split OR console full-screen, not the file
+ * viewer).
  *
  * SW-EW-35: the chrome rides the tray in BOTH shared and console mode so the
  * CLI's controls stay put when the terminal goes full-screen. The layout-preset
@@ -72,6 +74,8 @@ export function CliBottomChrome({
   const teamKey = useActiveTeamKey();
   const foreground = useTerminalForeground(teamKey);
   const hasWorkspace = useHasFocusedWorkspace(teamKey);
+  // The bottom slot has no full screen, so no toggle for it.
+  const bottomSlot = useBottomSlot();
   if (!foreground) return null;
   const side: TipSide = placement === "titlebar" ? "bottom" : "top";
 
@@ -85,7 +89,7 @@ export function CliBottomChrome({
           separator when the chrome self-gates to null (e.g. Settings open). */}
       {leadingDivider && <span aria-hidden className={CHROME_DIVIDER} />}
       {hasWorkspace && <CliLayoutControl teamKey={teamKey} side={side} />}
-      <ConsoleToggle side={side} />
+      {!bottomSlot && <ConsoleToggle side={side} />}
       <EpicReposToggle side={side} />
       {trailingDivider && <span aria-hidden className={CHROME_DIVIDER} />}
     </div>

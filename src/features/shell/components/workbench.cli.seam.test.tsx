@@ -663,3 +663,115 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     expect(liveInstanceCount("cli")).toBe(1);
   });
 });
+
+describe("Workbench: the bottom slot", () => {
+  beforeEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState({
+      openedTeams: [],
+      layoutMode: null,
+      terminalVisible: false,
+      trayMode: {},
+      workspaces: {},
+      activeWorkspace: {},
+    });
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+  });
+
+  const slotOn = () =>
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  const section = () => q("[data-testid='terminal-section']")!;
+
+  it("is one workspace slot: its strip across its top, then the one CLI, with the dock beside it", async () => {
+    seed();
+    slotOn();
+    await mount();
+    expect(section()).toHaveAttribute("data-bottom-slot");
+    const slot = q("[data-workspace-slot='bottom']")!;
+    const bar = q("[data-workspace-bar]")!;
+    const host = q("[data-xterm-host]")!;
+    expect(slot.parentElement).toBe(section());
+    expect(slot.firstElementChild!.contains(bar)).toBe(true);
+    expect(bar.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(slot.contains(host)).toBe(true);
+    expect(all("[data-workspace-bar]")).toHaveLength(1);
+    expect(liveInstanceCount("cli")).toBe(1);
+    // The Agents list is the slot's sibling: the slot holds no dock.
+    const dock = q("[data-testid='agents-dock']")!;
+    expect(dock.parentElement).toBe(section());
+    expect(
+      slot.querySelector("[data-testid='agents-dock'], [data-testid='agents-width-divider']"),
+    ).toBeNull();
+  });
+
+  it("whatever is saved, it shows: hidden or full screen still give the split and its edge", async () => {
+    for (const saved of [
+      { layoutMode: "shared" as const, terminalVisible: false },
+      { layoutMode: "viewer" as const, terminalVisible: false },
+      { layoutMode: "console" as const, terminalVisible: true },
+    ]) {
+      seed(saved);
+      slotOn();
+      await mount();
+      expect(
+        q("[data-testid='workbench-viewer-region']")!.style.display,
+        saved.layoutMode,
+      ).not.toBe("none");
+      expect(section().style.flex, saved.layoutMode).not.toBe("0 0 0px");
+      expect(section().style.minHeight).toBe("160px");
+      const edge = q("[data-testid='terminal-drag-handle']")!;
+      expect(edge).toHaveAttribute("role", "separator");
+      expect(edge).toHaveAttribute("aria-label", "Resize bottom");
+      // The saved fields are untouched, so turning the slot off gives them back.
+      expect(useViewerStore.getState().layoutMode).toBe(saved.layoutMode);
+      expect(useViewerStore.getState().terminalVisible).toBe(saved.terminalVisible);
+      cleanup();
+    }
+  });
+
+  it("its edge never collapses it", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const edge = q("[data-testid='terminal-drag-handle']")!;
+    fireEvent.click(edge);
+    fireEvent.keyDown(edge, { key: "Enter" });
+    expect(useViewerStore.getState().terminalVisible).toBe(true);
+    expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
+  });
+
+  it("with no team it is a 28px line, with the CLI kept mounted and no edge", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const host = q("[data-xterm-host]");
+    act(() => useOrgStore.setState({ activeTeamName: null }));
+    expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
+      "Bottom · No workspace",
+    );
+    expect(section().style.flex).toBe("0 0 28px");
+    expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+    expect(q("[data-workspace-bar]")).toBeNull();
+    expect(q("[data-xterm-host]")).toBe(host);
+  });
+
+  it("turning on keeps the same CLI: it is only laid out again", async () => {
+    seed();
+    await mount();
+    const host = q("[data-xterm-host]");
+    slotOn();
+    expect(q("[data-xterm-host]")).toBe(host);
+    expect(liveInstanceCount("cli")).toBe(1);
+  });
+});

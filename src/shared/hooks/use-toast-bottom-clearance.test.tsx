@@ -5,8 +5,8 @@ import { render } from "@testing-library/react";
 import { TOAST_BOTTOM_CLEARANCE_VAR } from "@/components/ui/toaster-placement";
 import { useToastBottomClearance } from "./use-toast-bottom-clearance";
 
-function Strip({ h }: { h: number }) {
-  const ref = useToastBottomClearance();
+function Strip({ h, pinned }: { h: number; pinned?: boolean }) {
+  const ref = useToastBottomClearance(pinned);
   return <div ref={ref} data-h={h} />;
 }
 
@@ -35,5 +35,15 @@ describe("toasts clear the bottom chrome", () => {
     tray.unmount();
     hidden.unmount();
     expect(clearance()).toBe("0px");
+  });
+
+  it("a bar that is not pinned to the bottom (the bottom slot's top row) clears nothing", () => {
+    const strip = render(<Strip h={32} pinned={false} />);
+    expect(clearance()).toBe("0px");
+    strip.rerender(<Strip h={32} pinned />);
+    expect(clearance()).toBe("32px");
+    strip.rerender(<Strip h={32} pinned={false} />);
+    expect(clearance()).toBe("0px");
+    strip.unmount();
   });
 });

@@ -55,6 +55,9 @@ function clampWidth(px: number): number {
   return Math.min(DOCK_MAX_WIDTH_PX, Math.max(DOCK_MIN_WIDTH_PX, Math.round(px)));
 }
 
+/** The dock's width from its saved one, kept in range. */
+export const dockWidth = (saved?: number) => clampWidth(saved ?? DOCK_DEFAULT_WIDTH_PX);
+
 export const dockChoice = () => singleSlotChoice("dock");
 
 /**
@@ -67,7 +70,7 @@ export function DockSlotHost({ teamKey, visible }: { teamKey: string; visible: b
   const setCollapsed = useViewerStore((s) => s.setWorkspacePanelCollapsed);
   const savedWidth = useViewerStore((s) => s.workspacePanelWidth ?? undefined);
   const setSavedWidth = useViewerStore((s) => s.setWorkspacePanelWidth);
-  const width = clampWidth(savedWidth ?? DOCK_DEFAULT_WIDTH_PX);
+  const width = dockWidth(savedWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const shownWidth = dragWidth ?? width;
   const narrow = shownWidth < SLOT_REGISTRY.dock.narrowBelowPx;

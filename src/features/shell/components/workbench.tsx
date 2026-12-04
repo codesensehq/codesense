@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { FileNavSlotHost } from "../slots/file-nav-slot-host";
 import { DockSlotHost } from "../slots/dock-slot-host";
+import { BottomAgentsDock } from "./bottom-agents-dock";
+import { NO_WORKSPACE_LINE_PX, WorkspaceSlot } from "./workspace-slot";
 import { createPortal } from "react-dom";
 import {
   markSwitchRevealed,
@@ -24,13 +26,14 @@ import {
   resolveMainTreeSurfaces,
   teamPaneVisible,
 } from "@/features/home-base/lib/home-base-routing";
-import { GlobalCli } from "@/features/viewer/components/global-cli";
 import {
   RIGHT_PANE_RATIO_VAR,
   ScratchNoteWidthDivider,
 } from "@/features/viewer/components/scratch-note-width-divider";
 import { SharedWorkspaceTray } from "@/features/viewer/components/shared-workspace-tray";
 import {
+  SLOT_FLOOR_PX,
+  SlotEdge,
   TERM_SPLIT_VAR,
   TerminalSplitDivider,
 } from "@/features/viewer/components/terminal-split-divider";
@@ -46,6 +49,7 @@ import { CliDragStaleContext } from "@/features/viewer/lib/cli-drag-scope";
 import { registerRightPaneHost } from "@/features/viewer/lib/right-pane-host-registry";
 import { unwrapDragWorkspaceId } from "@/features/viewer/lib/terminal-drag";
 import {
+  isBottomSlot,
   isConsoleLayout,
   isTerminalColumnShown,
   isTerminalSplitShown,
@@ -154,11 +158,15 @@ export function Workbench() {
   // dock and tray around a view that is still being opened. Without any team there is none.
   const cliTeam = activeTeamName !== null ? activeTeamKey : null;
 
+  // The bottom slot (`tilesBottomSlot`): always there with a team, sized only by its top edge. The
+  // predicates below already say so; the layout reads it for the strip's row and the edge.
+  const bottomSlot = useViewerStore(isBottomSlot);
   // D39: the CLI's chrome is one setting for every team.
   const terminalVisible = useTerminalVisible();
   const terminalColumnShown = useViewerStore((s) => isTerminalColumnShown(s, cliTeam !== null));
   const terminalSplitShown = useViewerStore((s) => isTerminalSplitShown(s, cliTeam !== null));
   const terminalSplitRatio = useTerminalSplitRatio();
+  const setTerminalSplitRatio = useViewerStore((s) => s.setTerminalSplitRatio);
   // Full screen needs a view to give way to: with the active team not (yet) open, the empty-state
   // ladder stays reachable beside the CLI.
   const isConsole = useViewerStore((s) => isConsoleLayout(s, shownTeam !== null));
@@ -257,6 +265,19 @@ export function Workbench() {
     endDrag();
   }, [staleDrag, endDrag]);
 
+  // The tray's own boundary, retried with the CLI's, so the body layer sits outside both.
+  const workspaceTray = (
+    <ErrorBoundary
+      key={`cli-tray:${cliResetNonce}`}
+      scope="global-cli-tray"
+      fallback={
+        <TeamCrashFallback teamKey="global-cli" onRetry={() => setCliResetNonce((n) => n + 1)} />
+      }
+    >
+      {cliTeam && <SharedWorkspaceTray teamKey={cliTeam} />}
+    </ErrorBoundary>
+  );
+
   return (
     <DndContext
       sensors={dndSensors}
@@ -287,6 +308,8 @@ export function Workbench() {
                         cliTeam && terminalSplitShown
                           ? `var(${TERM_SPLIT_VAR}, ${terminalSplitRatio})`
                           : 1,
+                      // Main keeps its floor above the slot whatever the saved ratio.
+                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR_PX } : {}),
                     }
               }
             >
@@ -342,14 +365,26 @@ export function Workbench() {
             {/* SW-FX-8: the split divider is drawn in the pane layout whether the CLI shows or is
               collapsed, so its border stays on screen as the click-to-open target. Full screen
               has no viewer to split from. */}
-            {cliTeam && !isConsole && (
-              <TerminalSplitDivider
-                leftColumnRef={leftColumnRef}
-                viewerRatio={terminalSplitRatio}
-                collapsed={!terminalVisible}
-                onToggle={() => toggleTerminalWithFocus(cliTeam)}
-              />
-            )}
+            {cliTeam &&
+              !isConsole &&
+              (bottomSlot ? (
+                // The slot's top edge only resizes it.
+                <SlotEdge
+                  containerRef={leftColumnRef}
+                  axis="vertical"
+                  place="bottom"
+                  mainRatio={terminalSplitRatio}
+                  setMainRatio={setTerminalSplitRatio}
+                  dragVar={TERM_SPLIT_VAR}
+                />
+              ) : (
+                <TerminalSplitDivider
+                  leftColumnRef={leftColumnRef}
+                  viewerRatio={terminalSplitRatio}
+                  collapsed={!terminalVisible}
+                  onToggle={() => toggleTerminalWithFocus(cliTeam)}
+                />
+              ))}
 
             <ErrorBoundary
               key={`cli:${cliResetNonce}`}
@@ -363,25 +398,41 @@ export function Workbench() {
             >
               {/* The terminal section: the Agents pane on the left and the one CLI. Always mounted
               at this position; it takes the rest of the split (SF-7: the same TERM_SPLIT_VAR,
-              inverted), the whole column in full screen, nothing while the CLI is collapsed. */}
+              inverted), the whole column in full screen, nothing while the CLI is collapsed. As the
+              bottom slot it holds the slot (its strip, then its workspace), with the Agents list
+              beside it and outside it, never under its floor; with no team, a 28px line rather
+              than nothing. */}
               <div
                 ref={registerSection}
                 data-testid="terminal-section"
+                data-bottom-slot={bottomSlot || undefined}
                 className="flex overflow-hidden"
                 style={
                   !cliTeam
-                    ? { flex: "0 0 0px" }
+                    ? { flex: bottomSlot ? `0 0 ${NO_WORKSPACE_LINE_PX}px` : "0 0 0px" }
                     : isConsole
                       ? { flex: 1 }
                       : {
                           flex: terminalSplitShown
                             ? `calc(1 - var(${TERM_SPLIT_VAR}, ${terminalSplitRatio}))`
                             : "0 0 0px",
+                          ...(bottomSlot ? { minHeight: SLOT_FLOOR_PX } : {}),
                         }
                 }
               >
-                {cliTeam && <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />}
-                <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />
+                {cliTeam &&
+                  (bottomSlot ? (
+                    <BottomAgentsDock teamKey={cliTeam} />
+                  ) : (
+                    <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />
+                  ))}
+                <WorkspaceSlot
+                  place="bottom"
+                  teamKey={cliTeam}
+                  asSlot={bottomSlot}
+                  hostTiles={terminalSectionShown}
+                  strip={workspaceTray}
+                />
               </div>
             </ErrorBoundary>
 
@@ -401,20 +452,9 @@ export function Workbench() {
             {/* The workspace tray: one, at the bottom of the whole left column, so it never leaves
               the screen (under the CLI when it shows, under the viewer when it is collapsed). In
               full screen it portals its top part into the title bar. A direct child of this
-              column: the split divider measures the column above it. Its own boundary, retried
-              with the CLI's, so the body layer above sits outside both. */}
-            <ErrorBoundary
-              key={`cli-tray:${cliResetNonce}`}
-              scope="global-cli-tray"
-              fallback={
-                <TeamCrashFallback
-                  teamKey="global-cli"
-                  onRetry={() => setCliResetNonce((n) => n + 1)}
-                />
-              }
-            >
-              {cliTeam && <SharedWorkspaceTray teamKey={cliTeam} />}
-            </ErrorBoundary>
+              column: the split divider measures the column above it. As the bottom slot, it is
+              the slot's top row instead. */}
+            {!bottomSlot && workspaceTray}
           </div>
 
           <div

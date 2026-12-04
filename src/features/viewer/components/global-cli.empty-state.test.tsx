@@ -160,3 +160,17 @@ it("passes collapsed CLI visibility to the retained run review host", async () =
   act(() => useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false }));
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "false");
 });
+
+it("as the bottom slot over a saved hidden CLI, the empty state shows and Start works", async () => {
+  content.kind = "ready";
+  useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false });
+  act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  try {
+    await mount();
+    expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
+    expect(useLaunchSheetStore.getState().request).toEqual({ teamKey: TEAM, task: "" });
+  } finally {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+  }
+});
