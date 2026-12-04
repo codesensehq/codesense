@@ -563,7 +563,7 @@ export function tileNameOf(teamKey: string, key: string): string {
  * else of the tile focused last (focus is outside the tiles, or in a workspace), else of the
  * first with room; when no tile takes it, it joins the current workspace as a tab after its
  * terminals' tabs (`currentWorkspaceOf`). It records once for layout undo. Keyboard focus goes to
- * it. A file another window holds focuses that window instead. When every tile is full the status
+ * it, unless `focus` is false. A file another window holds focuses that window instead. When every tile is full the status
  * line says so. False with the flag off or no tile on screen, so today's open runs.
  *
  * A `preview` open of a thing not yet open opens it as the cell's preview tab, in place of the
@@ -573,7 +573,7 @@ export function tileNameOf(teamKey: string, key: string): string {
 export function openKeyInTiles(
   teamKey: string,
   key: string,
-  options?: { preview?: boolean; empty?: boolean },
+  options?: { preview?: boolean; empty?: boolean; focus?: boolean },
 ): boolean {
   return placeKeyInTiles(teamKey, key, options) !== "off";
 }

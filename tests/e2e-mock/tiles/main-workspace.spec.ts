@@ -81,6 +81,34 @@ test("a file open lands as a tile in main, never as a viewer tab @p0", async ({ 
   await expect(page.getByTestId("title-bar-middle").getByRole("tab")).toHaveCount(0);
 });
 
+test("Settings (through its shortcuts row) and Agents from the palette open as page tiles in main @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openMain(page);
+  for (const [query, option, key] of [
+    ["View keyboard shortcuts", /^View keyboard shortcuts/, "page:settings"],
+    ["Agents", /^Agents\b/, "page:agents"],
+  ] as const) {
+    await page.evaluate(() => window.__stores!.useUiStore.setState({ commandPaletteOpen: true }));
+    // Typed first, as a person does: unfiltered, the action rows sit past the list's visible cap.
+    await page.getByRole("combobox", { name: /run an action/ }).fill(query);
+    await page.getByRole("option", { name: option }).first().click();
+    // The page's key, with any argument (Settings opens on its Shortcuts section).
+    const opened = async () =>
+      Object.values(await cellTabs(page))
+        .flat()
+        .find((k) => k === key || k.startsWith(`${key}/`));
+    await expect.poll(opened).toBeTruthy();
+    await expect(page.locator(`[data-tile-body="${await opened()}"]`).first()).toBeVisible();
+  }
+  expect(
+    (await viewerTabs(page))
+      .map((tab: { path: string }) => tab.path)
+      .filter((path: string) => path.startsWith("virtual://")),
+  ).toEqual([]);
+});
+
 test("main's frame is the same node across a workspace switch and a team switch @p1", async ({
   page,
 }) => {
