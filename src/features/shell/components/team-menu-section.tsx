@@ -45,7 +45,7 @@ export function ScratchItemsSwitch({
       }
       onClick={() => {
         setOn(orgSlug, team, !on).catch((err: unknown) =>
-          toastFailure("Couldn't change your private items for this team", err),
+          toastFailure("Couldn't change your private items", err),
         );
       }}
       className={MENU_ITEM}

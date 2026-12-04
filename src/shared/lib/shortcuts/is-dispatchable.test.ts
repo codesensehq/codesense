@@ -27,6 +27,10 @@ const ITEM_GATED = new Set([
   "window.move-item-to-main",
   "window.close-item",
 ]);
+// The team entry points fire only with tiles off, which this state isn't
+// (`panel-menu.test.ts` pins that gate).
+const TILES_OFF_ONLY = new Set(["nav.open-teams"]);
+const gated = (a: ShortcutAction) => ITEM_GATED.has(a.id) || TILES_OFF_ONLY.has(a.id);
 
 const action = (scope: ShortcutAction["scope"]): ShortcutAction => ({
   id: `test.${scope}`,
@@ -156,13 +160,13 @@ describe("isDispatchable", () => {
 
     it("blocks every registered action but a short list", () => {
       expect([...ROW_POPUP_ALLOWED].sort()).toEqual([...ALLOWED_IN_ROW_POPUP].sort());
-      for (const a of SHORTCUT_ACTIONS.filter((a) => !ITEM_GATED.has(a.id))) {
+      for (const a of SHORTCUT_ACTIONS.filter((a) => !gated(a))) {
         expect(isDispatchable(a, inPopup()), a.id).toBe(ALLOWED_IN_ROW_POPUP.includes(a.id));
         if (ALLOWED_IN_ROW_POPUP.includes(a.id))
           expect(a.scope, a.id).toBe(a.id === "viewer.toggle-terminal" ? "team" : "global");
       }
       // The same actions dispatch again once focus leaves the popup.
-      for (const a of SHORTCUT_ACTIONS.filter((a) => !ITEM_GATED.has(a.id)))
+      for (const a of SHORTCUT_ACTIONS.filter((a) => !gated(a)))
         expect(isDispatchable(a, state()), a.id).toBe(true);
     });
 

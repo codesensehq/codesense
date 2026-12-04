@@ -323,6 +323,19 @@ describe("CommandPaletteMount", () => {
     ]);
   });
 
+  it("offers no team with tiles on: no Create team, no team rows, no team in the placeholder", () => {
+    tiles.on = true;
+    render(<CommandPaletteMount />);
+    const input = screen.getByPlaceholderText("Jump to a repo or epic — or run an action…");
+    expect(screen.queryByText("Create team…")).toBeNull();
+    for (const name of ["shown", "hidden"]) {
+      fireEvent.change(input, { target: { value: name } });
+      expect(screen.queryByText(name)).toBeNull();
+    }
+    fireEvent.change(input, { target: { value: "create team" } });
+    expect(screen.queryByText("Create team…")).toBeNull();
+  });
+
   it("selecting Create team opens the team-management tab in create mode", () => {
     render(<CommandPaletteMount />);
     fireEvent.click(screen.getByText("Create team…"));

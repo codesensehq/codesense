@@ -528,7 +528,8 @@ describe("team content with no source repository", () => {
       await screen.findByText("Your context is unavailable. See the sidebar for recovery."),
     ).toBeTruthy();
     expect(screen.getByText("Team gone isn't available in this repo.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Switch context repo" })).toBeTruthy();
+    // The shared Button, not a bare one.
+    expect(screen.getByRole("button", { name: "Switch context repo" }).dataset.slot).toBe("button");
   });
   it("reports scan failure and retries without covering the workspace", async () => {
     scanError = "Content folder cannot be read";

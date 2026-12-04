@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
  * with a bare slug. Each test switches repo through a real switcher row click, since the
  * Foreman opens the docs at every boot.
  *
- * `CI=1 PORT=<free port> pnpm test:e2e:mock tests/e2e-mock/title-bar-context-repo.spec.ts`
+ * `CI=1 PORT=<free port> pnpm test:e2e:mock tests/e2e-mock/tiles/title-bar-context-repo.spec.ts`
  */
 
 const LONG = "acme/a-context-repo-with-a-deliberately-very-long-name-for-truncation";

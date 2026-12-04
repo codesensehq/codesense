@@ -7,6 +7,7 @@ import { frameOf } from "@/features/dashboard/lib/frame-of";
 import { ScratchTreeBadge } from "@/features/viewer/components/scratch-file-badge";
 import { usePrivateNavFiles } from "@/features/scratch-space/lib/use-private-nav-files";
 import { Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { privateFile } from "@/shared/lib/private-file";
 import { resolveFileSource } from "@/shared/lib/file-source";
 import { useNavSource } from "@/shared/hooks/use-nav-source";
@@ -1069,7 +1070,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     !isPrivate && teamContent.kind === "unavailable" ? teamContent.error : null;
 
   // SW-XS-15: what the nav overlay and its context menu need from the picked agent's
-  // context. Absent on Team (everything): no overlay, no edits.
+  // context. Absent on Everything: no overlay, no edits.
   const {
     agent: contextAgent,
     repo: contextRepo,
@@ -1602,9 +1603,14 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                 Team {metadataTeamName ?? teamKey} isn&apos;t available in this repo.
               </p>
               {/* Opens the identity menu on its context-repo section. */}
-              <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}
+              >
                 Switch context repo
-              </button>
+              </Button>
             </div>
           )}
           <FileNavSlotMount teamKey={teamKey} selected={activeTabPath} native={navViewsOn === true}>

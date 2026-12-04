@@ -105,7 +105,7 @@ function byRepoName<T extends Pick<Org, "slug">>(orgs: readonly T[]): T[] {
 /**
  * SW-OC-28 — the identity menu: ONE trigger after the macOS traffic lights naming the
  * context repo you're in, and one menu holding everything about that space — switch
- * context repo (or connect / create one), what's yours (Private, agent definitions,
+ * context repo (or connect / create one), what's yours (Private, Agents,
  * routines; agent accounts have no menu row yet), Machines, Settings, keyboard
  * shortcuts and the CodeSense documentation. No team shows: the context repo is the one
  * switch.
@@ -424,7 +424,7 @@ function ContextRepoSection({
   );
 }
 
-/** What's yours in this space: Private, agent definitions, routines (with how many
+/** What's yours in this space: Private, Agents, routines (with how many
  *  wait on you). Agent accounts have no menu row yet (SV-ENG-78). */
 function YouSection({
   routineRunsWaiting,

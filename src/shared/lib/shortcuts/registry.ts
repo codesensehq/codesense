@@ -357,6 +357,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Alt+T",
     scope: "global",
     windowScope: "main",
+    // With tiles on the context repo is the only switch: no team entry point, so the chord does
+    // nothing and the Go menu leaves the item out (`panel-menu.ts`).
+    available: () => !tileKeysOn(),
     run: () =>
       void import("@/features/shell/manage-teams-virtual-tab").then((m) => m.openManageTeams()),
   },

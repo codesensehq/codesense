@@ -206,6 +206,9 @@ export interface StaticIndexInputs {
   /** With tiles on in a team view: what can open in a new window, the showing item first, then
    *  each group. */
   openInNewWindow?: PaletteOpenRow[];
+  /** Whether the palette offers teams: "Create team…" and a row per team. Off with tiles on, where
+   *  the context repo is the only switch. Unset, it does. */
+  offerTeams?: boolean;
 }
 
 /** A team's Home (`railKey` null) or group, offered as "Open ‹name› in New Window". */
@@ -257,12 +260,15 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
   }
 
   // Setup actions (tier 1). Leading verb distinguishes them from objects (G3).
-  items.push({
-    id: encodeSelection({ kind: "create-team" }),
-    label: "Create team…",
-    sublabel: "action · create a new team",
-    tier: CP_TIER.action,
-  });
+  const offerTeams = inputs.offerTeams !== false;
+  if (offerTeams) {
+    items.push({
+      id: encodeSelection({ kind: "create-team" }),
+      label: "Create team…",
+      sublabel: "action · create a new team",
+      tier: CP_TIER.action,
+    });
+  }
   // Discoverability launcher (OC-17): opens Settings → Shortcuts, where the
   // keyboard-nav axes are listed with their live bindings. Always offered — the
   // shortcuts surface is global, so it works from the hub and inside a team.
@@ -385,13 +391,15 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
 
   // Objects (tier 2 — one tier so teams/repos/epic-files inter-rank by fuzzy).
   for (const team of inputs.teams) {
-    const n = repoCount(team);
-    items.push({
-      id: encodeSelection({ kind: "team", teamName: team.name }),
-      label: team.name,
-      sublabel: `team · ${n} ${n === 1 ? "repo" : "repos"}`,
-      tier: CP_TIER.object,
-    });
+    if (offerTeams) {
+      const n = repoCount(team);
+      items.push({
+        id: encodeSelection({ kind: "team", teamName: team.name }),
+        label: team.name,
+        sublabel: `team · ${n} ${n === 1 ? "repo" : "repos"}`,
+        tier: CP_TIER.object,
+      });
+    }
     // Deduped source repos (AC-3).
     const seen = new Set<string>();
     for (const slug of team.source_repos) {
