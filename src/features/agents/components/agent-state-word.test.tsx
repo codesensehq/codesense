@@ -82,7 +82,7 @@ describe("StateWord: every row with live instances offers the reveal shortcut, w
         const r = row(c.row);
         const status = agentRowStatus(r, c.instances(live));
         expect(status.state).toBe(c.state);
-        render(<StateWord row={r} status={status} onShow={vi.fn()} />);
+        render(<StateWord row={r} status={status} />);
         const shortcut = screen.queryByTestId("agent-running");
         if (live === 0) {
           expect(shortcut).toBeNull();
@@ -103,11 +103,7 @@ describe("StateWord: every row with live instances offers the reveal shortcut, w
   it("a needs-you row keeps its word in the shortcut", () => {
     const r = row({});
     render(
-      <StateWord
-        row={r}
-        status={agentRowStatus(r, [instance({ handle: "x", state: "needs" })])}
-        onShow={vi.fn()}
-      />,
+      <StateWord row={r} status={agentRowStatus(r, [instance({ handle: "x", state: "needs" })])} />,
     );
     expect(screen.getByTestId("agent-running").textContent).toBe("Needs you · 1");
   });
@@ -129,17 +125,15 @@ describe("StateWord with tiles on and the terminal column hidden", () => {
     })),
   );
 
-  const clickRunning = (onShow: (key: string) => void) => {
+  const clickRunning = () => {
     const r = row({});
-    render(<StateWord row={r} status={agentRowStatus(r, [instance()])} onShow={onShow} />);
+    render(<StateWord row={r} status={agentRowStatus(r, [instance()])} />);
     fireEvent.click(screen.getByTestId("agent-running"));
   };
 
-  it("selects the definition and opens the Agents tab on its Running view", async () => {
-    const onShow = vi.fn();
-    clickRunning(onShow);
+  it("opens the Agents tab on its Running view, the agent selected", async () => {
+    clickRunning();
     expect(useViewerStore.getState().agentsListFilter).toBeNull();
-    expect(onShow).toHaveBeenCalledWith("acme/api/triage");
     await vi.waitFor(() => expect(useAgentsStore.getState().view).toBe("running"));
     expect(useAgentsStore.getState().selectedKey).toBe("acme/api/triage");
     expect(toasts.error).not.toHaveBeenCalled();
@@ -153,7 +147,7 @@ describe("StateWord with tiles on and the terminal column hidden", () => {
         throw new Error("list failed");
       }),
     });
-    clickRunning(vi.fn());
+    clickRunning();
     await vi.waitFor(() =>
       expect(toasts.error).toHaveBeenCalledWith("Couldn't show Triage's running agents", {
         description: expect.stringContaining("list failed"),

@@ -393,7 +393,7 @@ const AgentListRow = memo(function AgentListRow({
               (state === "ready" || state === "archived") && "text-muted-foreground",
             )}
           >
-            <StateWord row={row} status={status} onShow={onShow} />
+            <StateWord row={row} status={status} />
           </span>
           <div className="hidden items-center gap-0.5 group-focus-within/row:flex group-hover/row:flex has-[[data-state=open]]:flex">
             {status.live > 0 && (
@@ -402,7 +402,7 @@ const AgentListRow = memo(function AgentListRow({
                 variant="ghost"
                 data-testid="agent-running-action"
                 aria-label={`Show ${row.name}'s ${status.live} live ${status.live === 1 ? "agent" : "agents"}`}
-                onClick={() => showLiveAgents(row, onShow)}
+                onClick={() => showLiveAgents(row)}
               >
                 {status.live} running
               </Button>
