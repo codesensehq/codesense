@@ -922,12 +922,16 @@ function focusShownTab(cell: string, frames: number): void {
   });
 }
 
-/** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. */
+/** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. A tree of workspaces
+ *  alone takes it too, but leaves an edge to today's key: a grid's cell nav, else its nudge. */
 export function focusTileToward(direction: TileDirection): boolean {
-  const scope = scopeOf();
+  const scope = scopeOf(getActiveTeamKey(), { workspacesOnly: true });
   if (!scope?.focused) return false;
   const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
   if (neighbour) focusCell(scope, neighbour);
+  else if (leafWorkspaceIds(scope.layout.tree).every((leaf) => scope.workspaces.has(leaf))) {
+    return false;
+  }
   return true;
 }
 
