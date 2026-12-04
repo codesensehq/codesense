@@ -35,17 +35,22 @@ const elements = (source: string, tag: string) =>
   source.match(new RegExp(`<${tag}\\b[^>]*>`, "g")) ?? [];
 
 describe("one slot host", () => {
-  it("main's and the bottom's slots are SlotFrames around the CLI, and the workbench mounts no tile host", () => {
+  it("main's and the bottom's slots are SlotFrames: main's around the primary area, the bottom's around the CLI", () => {
     const workbench = code("src/features/shell/components/workbench.tsx");
     const frames = elements(workbench, "SlotFrame");
     expect(frames).toHaveLength(2);
     expect(frames[0]).toMatch(/\sarea="main"/);
     expect(frames[1]).toMatch(/\sarea="bottom"/);
-    // Each frame holds the CLI; only one of them mounts it, by main's slot flag.
-    expect(elements(workbench, "GlobalCli")).toHaveLength(2);
+    expect(elements(workbench, "GlobalCli")).toHaveLength(1);
     expect(workbench).toMatch(/<SlotFrame\b[^>]*>\s*<GlobalCli\b[^>]*\/>\s*<\/SlotFrame>/);
-    expect(workbench).toMatch(/\{!mainSlot && <GlobalCli\b[^>]*\/>\}/);
-    expect(workbench).not.toMatch(/<(?:WorkspaceSlot|TileHostMount|TileHost)\b/);
+    // Main's frame holds its area's WorkspaceSlot, the primary one; no tile host of its own.
+    const slots = elements(workbench, "WorkspaceSlot");
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatch(/\sarea="main"\s+primary\s+landmark="tiles"/);
+    expect(workbench).toMatch(
+      /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\s+area="main"[^>]*\/>\s*<\/SlotFrame>/,
+    );
+    expect(workbench).not.toMatch(/<(?:TileHostMount|TileHost)\b/);
   });
 
   it("the CLI draws its tiles through one WorkspaceSlot, the one place TileHostMount mounts", () => {
@@ -89,7 +94,7 @@ describe("one slot host", () => {
     expect(slots.sort()).toEqual([SLOT, "src/features/shell/slots/slot-areas.ts"].sort());
   });
 
-  it("nothing offers to open a workspace in main, which has no tile host yet", () => {
+  it("nothing offers to open a workspace in main by name: main is where every open lands", () => {
     const offers = sources("src").filter((file) =>
       /\b(?:Open|Move|Show|New workspace) (?:in|to) (?:▸ )?Main\b|Open in ▸|"Main ·/.test(
         code(file),

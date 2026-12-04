@@ -3,6 +3,8 @@ import { FileNavSlotHost } from "../slots/file-nav-slot-host";
 import { DockSlotHost } from "../slots/dock-slot-host";
 import { BottomAgentsDock } from "./bottom-agents-dock";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
+import { areaShows, useSlotAreas } from "../slots/slot-areas";
+import { WorkspaceSlot } from "../slots/workspace-slot";
 import { createPortal } from "react-dom";
 import {
   markSwitchRevealed,
@@ -168,9 +170,11 @@ export function Workbench() {
   // The bottom slot (`tilesBottomSlot`): always there with a team, sized only by its top edge. The
   // predicates below already say so; the layout reads it for the strip's row and the edge.
   const bottomSlot = useViewerStore(isBottomSlot);
-  // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main hosts the workspace
-  // beside each team's nav, and the bottom draws its frame alone.
+  // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main is the primary area,
+  // beside each team's nav, and the bottom is an area of its own.
   const mainSlot = useViewerStore(isMainSlot);
+  // With nothing bound to it, the bottom collapses to its one line: no edge, no Agents list.
+  const bottomCollapsed = useSlotAreas((s) => mainSlot && !areaShows(s, "bottom", cliTeam));
   // D39: the CLI's chrome is one setting for every team.
   const terminalVisible = useTerminalVisible();
   const terminalColumnShown = useViewerStore((s) => isTerminalColumnShown(s, cliTeam !== null));
@@ -315,11 +319,13 @@ export function Workbench() {
                   ? { display: "none" }
                   : {
                       flex:
-                        cliTeam && terminalSplitShown
+                        cliTeam && terminalSplitShown && !bottomCollapsed
                           ? `var(${TERM_SPLIT_VAR}, ${terminalSplitRatio})`
                           : 1,
                       // Main keeps its floor above the slot whatever the saved ratio.
-                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR } : {}),
+                      ...(bottomSlot && cliTeam && !bottomCollapsed
+                        ? { minHeight: SLOT_FLOOR }
+                        : {}),
                     }
               }
             >
@@ -383,7 +389,7 @@ export function Workbench() {
                   style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
                 >
                   <SlotFrame area="main" teamKey={cliTeam} asSlot strip={workspaceTray}>
-                    <GlobalCli teamKey={cliTeam} hostTiles={cliTeam !== null} />
+                    <WorkspaceSlot area="main" primary landmark="tiles" teamKey={cliTeam} />
                   </SlotFrame>
                 </div>
               )}
@@ -394,6 +400,7 @@ export function Workbench() {
               has no viewer to split from. */}
             {cliTeam &&
               !isConsole &&
+              !bottomCollapsed &&
               (bottomSlot ? (
                 // The slot's top edge only resizes it.
                 <SlotEdge
@@ -435,7 +442,7 @@ export function Workbench() {
                 data-bottom-slot={bottomSlot || undefined}
                 className="flex overflow-hidden"
                 style={
-                  !cliTeam
+                  !cliTeam || bottomCollapsed
                     ? { flex: bottomSlot ? `0 0 ${NO_WORKSPACE_LINE_PX}px` : "0 0 0px" }
                     : isConsole
                       ? { flex: 1 }
@@ -448,19 +455,25 @@ export function Workbench() {
                 }
               >
                 {cliTeam &&
+                  !bottomCollapsed &&
                   (bottomSlot ? (
                     <BottomAgentsDock teamKey={cliTeam} />
                   ) : (
                     <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />
                   ))}
+                {/* With main's slot on, the tray is main's strip, and the bottom's CLI draws the
+                  bottom's own area, not the foreground. */}
                 <SlotFrame
                   area="bottom"
-                  teamKey={mainSlot ? null : cliTeam}
+                  teamKey={cliTeam}
                   asSlot={bottomSlot}
-                  strip={workspaceTray}
+                  strip={mainSlot ? null : workspaceTray}
                 >
-                  {/* With main's slot on, main holds the one host: the bottom draws its frame alone. */}
-                  {!mainSlot && <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />}
+                  <GlobalCli
+                    teamKey={cliTeam}
+                    hostTiles={terminalSectionShown}
+                    primary={!mainSlot}
+                  />
                 </SlotFrame>
               </div>
             </ErrorBoundary>

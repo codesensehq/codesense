@@ -23,10 +23,22 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
   WorkspaceInitOverlay: () => null,
 }));
 
+// Tiles are on, as main's slot needs; the tile host stands in as a box naming its scope and stop.
+vi.mock("@/features/shell/components/tile-host-mount", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/components/tile-host-mount")>()),
+  useTilesFlag: () => true,
+  TileHostMount: ({ scope, landmark }: { scope: string | null; landmark: string }) => (
+    <div data-tile-host-mount="" data-scope={scope ?? ""} data-landmark={landmark} />
+  ),
+  TiledTerminalReconcile: () => null,
+  WorkspaceTileCloseRule: () => null,
+}));
+
 import { useTeamSurfaceStore } from "@/features/viewer/lib/team-surface-store";
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { INBOX_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 import { openInMain } from "@/features/viewer/lib/main-open-redirect";
+import { slotAreas } from "@/features/shell/slots/slot-areas";
 import { Workbench } from "./workbench";
 
 const A = `${MOCK_ORG_SLUG}:default`;
@@ -125,23 +137,42 @@ afterEach(() => {
 });
 
 describe("Workbench: main's slot", () => {
-  it("main holds the one CLI and the strip, beside the team's nav; the bottom draws its frame alone", async () => {
+  it("main is the primary area, with the foreground and the strip, beside the team's nav; the bottom collapses to its line", async () => {
     seed();
     slotsOn();
     await mount();
     const main = mainFrame()!;
     expect(region().contains(main)).toBe(true);
     expect(region().className).toContain("flex-row");
+    expect(slotAreas()).toEqual([
+      { id: "main", primary: true, landmark: "tiles" },
+      { id: "bottom", primary: false, landmark: "area:bottom" },
+    ]);
+    // The one tile host draws the team in main; the bottom, bound to nothing, draws none.
+    expect(all("[data-tile-host-mount]")).toHaveLength(1);
+    expect(main.contains(q("[data-tile-host-mount]"))).toBe(true);
+    expect(q("[data-tile-host-mount]")!.dataset).toMatchObject({ scope: A, landmark: "tiles" });
+    // The foreground's grids are main's, once each; the bottom draws none.
+    expect([...all("[data-cli-team]")].map((grid) => grid.dataset.cliTeam)).toEqual([A]);
+    expect(main.contains(q(`[data-cli-team='${A}']`))).toBe(true);
+    // The strip, with tiles on, is the tray's open work strip: main's top row.
+    expect(all("[data-testid='open-work-strip']")).toHaveLength(1);
+    expect(main.contains(q("[data-testid='open-work-strip']"))).toBe(true);
+    // The one CLI host stays in the bottom, for the window's terminal keys, hidden with it.
     expect(all("[data-xterm-host]")).toHaveLength(1);
-    expect(main.contains(q("[data-xterm-host]"))).toBe(true);
-    expect(all("[data-workspace-bar]")).toHaveLength(1);
-    expect(main.contains(q("[data-workspace-bar]"))).toBe(true);
     expect(liveInstanceCount("cli")).toBe(1);
     const bottom = q("[data-workspace-slot='bottom']")!;
-    expect(bottom.querySelector("[data-xterm-host]")).toBeNull();
+    expect(bottom.contains(q("[data-xterm-host]"))).toBe(true);
+    expect(q("[data-xterm-host]")!.checkVisibility()).toBe(false);
     expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
       "Bottom · No workspace",
     );
+    // Collapsed: its line's height, no edge to drag and no Agents list.
+    expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 28px");
+    expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+    // Main takes the column: no split ratio, no floor (jsdom keeps a stale \`flex\` shorthand).
+    expect(region().style.flexGrow).toBe("1");
+    expect(region().style.minHeight).toBe("");
   });
 
   it("the team views draw their nav only: main's slot is the content area", async () => {
@@ -157,9 +188,11 @@ describe("Workbench: main's slot", () => {
     seed();
     slotsOn();
     await mount();
+    const frame = mainFrame();
     const host = q("[data-xterm-host]");
     act(() => useOrgStore.setState({ activeTeamName: null }));
     expect(mainFrame()!.parentElement!.style.display).toBe("none");
+    expect(mainFrame()).toBe(frame);
     expect(q("[data-xterm-host]")).toBe(host);
   });
 
@@ -169,22 +202,32 @@ describe("Workbench: main's slot", () => {
     await mount();
     expect(mainFrame()).toBeNull();
     expect(q("[data-workspace-slot='bottom']")!.contains(q("[data-xterm-host]"))).toBe(true);
+    expect(q("[data-workspace-slot='bottom']")!.contains(q(`[data-cli-team='${A}']`))).toBe(true);
+    expect(slotAreas()).toEqual([{ id: "bottom", primary: true, landmark: "tiles" }]);
     expect(region().className).toContain("flex-col");
     for (const view of all("[data-team-view]")) expect(view).toHaveAttribute("data-viewer", "true");
   });
 });
 
 describe("Workbench: main's slot mounts once", () => {
-  /** Mounts with both slots on and returns main's frame and its CLI host, held by reference. */
+  /** Mounts with both slots on and returns main's frame, the active team's grid in it and the
+   *  CLI host, held by reference. */
   async function held() {
     seed();
     slotsOn();
     await mount();
-    return { frame: mainFrame()!, host: q("[data-xterm-host]")! };
+    return {
+      frame: mainFrame()!,
+      grid: q(`[data-cli-team='${A}']`)!,
+      host: q("[data-xterm-host]")!,
+    };
   }
-  const same = ({ frame, host }: { frame: HTMLElement; host: HTMLElement }) => {
-    expect(mainFrame()).toBe(frame);
-    expect(q("[data-xterm-host]")).toBe(host);
+  const same = (nodes: { frame: HTMLElement; grid: HTMLElement; host: HTMLElement }) => {
+    expect(mainFrame()).toBe(nodes.frame);
+    expect(q("[data-xterm-host]")).toBe(nodes.host);
+    // A warm team's grid stays mounted (hidden) while another team shows.
+    expect(q(`[data-cli-team='${A}']`)).toBe(nodes.grid);
+    expect(nodes.frame.contains(nodes.grid)).toBe(true);
     expect(liveInstanceCount("cli")).toBe(1);
   };
 

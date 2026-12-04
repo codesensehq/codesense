@@ -13,8 +13,8 @@ import {
 
 /**
  * Main's content area as the workspace slot (`tilesMainWorkspace`, with tiles and the bottom
- * slot on): the one CLI and its strip sit in main beside the Context nav, the bottom draws its
- * frame with no workspace, a file open lands as a tile in main with no viewer tab, and main's
+ * slot on): main is the primary area, its tiles and strip beside the Context nav; the bottom,
+ * bound to nothing, collapses to its one line; a file open lands as a tile in main with no viewer tab, and main's
  * frame is the same node across a workspace and a team switch.
  */
 
@@ -46,18 +46,28 @@ const viewerTabs = (page: Page) =>
     TEAM_KEY,
   );
 
-test("main holds the CLI and its strip beside the nav, and the bottom has no workspace @p0", async ({
+test("main holds the tiles and the strip beside the nav, and the bottom collapses to its line @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);
   await openMain(page);
-  await expect(mainFrame(page).getByTestId("global-cli")).toBeVisible();
+  // The one tile host is main's, the window's `main` landmark.
+  await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
+  await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
+  await expect(mainFrame(page).getByRole("main")).toBeVisible();
   // The strip's row tops main; with no workspace open, the foreground's empty state fills it.
+  await expect(mainFrame(page).getByTestId("open-work-strip")).toBeVisible();
   await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
     1,
   );
-  await expect(page.locator("[data-xterm-host]")).toHaveCount(1);
+  // The bottom: its line, at its line's height, with no edge and no Agents list; the one CLI host
+  // stays mounted there, hidden.
   await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  const section = page.getByTestId("terminal-section");
+  await expect.poll(async () => (await section.boundingBox())?.height).toBe(28);
+  await expect(page.getByTestId("terminal-drag-handle")).toHaveCount(0);
+  await expect(page.locator("[data-xterm-host]")).toHaveCount(1);
+  await expect(page.locator("[data-xterm-host]")).toBeHidden();
   // The nav stays on main's left; no team viewer draws.
   await expect(page.locator("[data-viewer-content]")).toHaveCount(0);
 });

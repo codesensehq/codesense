@@ -48,6 +48,13 @@ export function slotAreas(): readonly SlotArea[] {
   return useSlotAreas.getState().areas;
 }
 
+/** Whether area `id` has a workspace to show: its scope once it registers; before that (its
+ *  host still mounting, or not mounted at all), whether there is a team. */
+export function areaShows(state: SlotAreasState, id: string, teamKey: string | null): boolean {
+  if (!state.areas.some((a) => a.id === id)) return teamKey !== null;
+  return areaScope(state, id, teamKey) !== null;
+}
+
 /** The scope area `id` draws: the team's (`teamKey`) for the primary area, the bound workspace's
  *  for a bound one, else null (it shows its empty state). */
 export function areaScope(
