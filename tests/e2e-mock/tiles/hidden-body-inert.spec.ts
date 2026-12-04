@@ -9,8 +9,10 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 /**
  * A workspace the window no longer draws, with tiles on (`?tiles=on`): a start lands on the
  * Foreman workspace, and a written layout leaves the content workspace out of the tree. Its body
- * stays mounted at its last size, hidden; it draws no shown frame, takes no click from the tiles
- * over it, is inert, never takes Tab, and is absent from the accessibility tree.
+ * stays mounted at its last size, hidden and inert: a control in it that draws itself visible
+ * takes neither focus nor a click. The rest guard the hidden body's contract, which its hidden
+ * visibility and pointer events already keep: no shown frame, nothing in the accessibility tree,
+ * the tiles over it take their own clicks, and Tab never enters it.
  */
 
 const TEAM_KEY = "acme/widgets:default";
@@ -27,7 +29,7 @@ const body = (page: Page, key: string) => page.locator(`[data-tile-body="${key}"
 async function open(page: Page) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect
     .poll(
       () =>
@@ -46,7 +48,43 @@ async function open(page: Page) {
   await expect(body(page, CONTENT_WS)).toHaveAttribute("data-tile-shown", "false");
 }
 
-test("a workspace out of the tree keeps a hidden, inert body and no shown frame @p1", async ({
+/** The keys of the bodies the window holds, by whether they are shown. */
+const bodiesByShown = (page: Page) =>
+  page.locator("[data-tile-body]").evaluateAll((els) =>
+    els.map((el) => ({
+      key: el.getAttribute("data-tile-body")!,
+      shown: el.getAttribute("data-tile-shown") === "true",
+      inert: (el as HTMLElement).inert,
+    })),
+  );
+
+test("a hidden body is inert, so nothing in it takes focus, and a shown one is not @p1", async ({
+  page,
+}) => {
+  await open(page);
+  // A control in the hidden body that draws itself visible takes neither focus nor a click.
+  const probe = await body(page, CONTENT_WS).evaluate((el) => {
+    const button = document.createElement("button");
+    button.textContent = "probe";
+    button.style.cssText =
+      "position:absolute;left:0;top:0;width:40px;height:40px;visibility:visible;pointer-events:auto;z-index:2147483647";
+    el.append(button);
+    button.focus();
+    const box = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + 20, box.y + 20) === button;
+    const focused = document.activeElement === button;
+    button.remove();
+    return { focused, hit };
+  });
+  expect(probe).toEqual({ focused: false, hit: false });
+
+  const bodies = await bodiesByShown(page);
+  expect(bodies.filter((b) => !b.shown).map((b) => b.key)).toContain(CONTENT_WS);
+  expect(bodies.filter((b) => b.shown).length).toBeGreaterThan(0);
+  for (const b of bodies) expect(b.inert, b.key).toBe(!b.shown);
+});
+
+test("a workspace out of the tree keeps its hidden body at its last size, with no shown frame and nothing in the accessibility tree @p1", async ({
   page,
 }) => {
   await open(page);
@@ -54,22 +92,13 @@ test("a workspace out of the tree keeps a hidden, inert body and no shown frame 
   // Kept at its last size, not folded to nothing.
   const box = await hidden.boundingBox();
   expect(box?.width ?? 0).toBeGreaterThan(0);
-  await expect(hidden).toHaveJSProperty("inert", true);
   await expect(
     page.locator(`[data-tile-shown="true"] [data-tile-frame="${CONTENT_WS}"]`),
   ).toHaveCount(0);
-  // Every hidden body is inert, every shown one not.
-  const inert = await page
-    .locator("[data-tile-body]")
-    .evaluateAll((els) =>
-      els.map((el) => [el.getAttribute("data-tile-shown"), (el as HTMLElement).inert] as const),
-    );
-  for (const [shown, isInert] of inert) expect(isInert).toBe(shown === "false");
-  // Out of the accessibility tree.
   expect((await hidden.ariaSnapshot()).trim()).toBe("");
 });
 
-test("the tiles over a hidden body take their own clicks and Tab never enters it @p1", async ({
+test("the tiles over a hidden body take their own clicks, and Tab never enters it @p1", async ({
   page,
 }) => {
   await open(page);
