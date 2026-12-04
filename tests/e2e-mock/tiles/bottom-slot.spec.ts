@@ -237,6 +237,34 @@ test("its top edge resizes it within both floors, and the size survives a relaun
   await expect(edge(page)).toHaveAttribute("aria-valuenow", String(SLOT_FLOOR));
 });
 
+test("on a window too short for both floors, main and the slot share it and neither is clipped @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  // A column a little under the two floors.
+  await page.setViewportSize({ width: 1600, height: 340 });
+  const boxes = () =>
+    page.evaluate(() => {
+      const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
+      const rect = (el: Element) => el.getBoundingClientRect();
+      const column = rect(main.parentElement!);
+      const slot = rect(document.querySelector('[data-workspace-slot="bottom"]')!);
+      return {
+        column: column.height,
+        overflow: Math.round(slot.bottom - column.bottom),
+        main: rect(main).height,
+        slot: slot.height,
+      };
+    });
+  await expect.poll(async () => (await boxes()).overflow).toBeLessThanOrEqual(0);
+  const { column, main, slot } = await boxes();
+  expect(column).toBeLessThan(SLOT_FLOOR * 2);
+  // Each keeps about half the column: the floors gave way together.
+  expect(main).toBeGreaterThan(column / 2 - 20);
+  expect(slot).toBeGreaterThan(column / 2 - 20);
+  await expect(section(page)).toBeVisible();
+});
+
 test("a terminal opens into the slot, echoes, moves with its session and asks before a running close @p0", async ({
   page,
 }) => {

@@ -3,11 +3,14 @@ import {
   activeTeamKey,
   bottomSlotOn,
   holdLayout,
+  slotShowsInItsProject,
   tilesFillWindow,
   writeLayout,
 } from "./fixtures/app-layout";
 import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-renderer";
 import type { SavedNode } from "./fixtures/tile-host";
+
+slotShowsInItsProject(test);
 
 /**
  * A terminal moved into a tile in the app itself, with tiles on (`?tiles=on`): the same session

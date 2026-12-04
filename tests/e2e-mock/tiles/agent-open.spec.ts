@@ -2,9 +2,17 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
-import { activeTeamKey, agentOpen, holdLayout, writeLayout } from "./fixtures/app-layout";
+import {
+  activeTeamKey,
+  agentOpen,
+  holdLayout,
+  slotShowsInItsProject,
+  writeLayout,
+} from "./fixtures/app-layout";
 import { watchProbeLoads, writeProbe } from "./fixtures/probe";
 import { leaf } from "./fixtures/tile-host";
+
+slotShowsInItsProject(test);
 
 /**
  * An agent's tile_open adds a tile without touching the person's focus. The new tab reads "added

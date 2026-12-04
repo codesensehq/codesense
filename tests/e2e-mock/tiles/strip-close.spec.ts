@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey } from "./fixtures/app-layout";
+import { activeTeamKey, slotShowsInItsProject } from "./fixtures/app-layout";
+
+slotShowsInItsProject(test);
 
 /**
  * Closing an open-work strip chip, with tiles on (`?tiles=on`), closes its tiles only: the story's
