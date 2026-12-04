@@ -746,10 +746,8 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
             }
         } else if let Some(org) = Iterator::find(
             &mut inside.ancestors().take_while(|dir| dir.starts_with(&own)),
-            |dir| dir.join("org.yml").is_file(),
-        )
-        .filter(|org| tree.reached_without_a_link(org))
-        {
+            |dir| dir.join("org.yml").is_file() && tree.reached_without_a_link(dir),
+        ) {
             // The scratch slug comes from where the org sits, never from its org.yml.
             let slug = || {
                 tree.managed_org_slug(org).or_else(|| {

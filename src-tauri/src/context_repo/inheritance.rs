@@ -1048,11 +1048,11 @@ fn same_profile(source: &Path, root: &Path) -> bool {
     }
 }
 
-/// The profile whose context worktree record holds `path`, by either spelling of the
-/// record's root.
+/// The one profile whose context worktree records hold `path`, by either spelling of a
+/// record's root. When records of two profiles hold it, it has no known owner.
 fn context_worktree_owner(home: &Path, path: &Path) -> Option<crate::domain::Principal> {
     let users = Result::ok(std::fs::read_dir(home.join(super::USERS_DIR)))?;
-    users.flatten().find_map(|user| {
+    let mut owners = users.flatten().filter_map(|user| {
         let name = user.file_name();
         let principal = Result::ok(crate::domain::Principal::parse_local(name.to_str()?))?;
         let records = crate::install::worktree_index::context_records(home, &principal);
@@ -1064,7 +1064,9 @@ fn context_worktree_owner(home: &Path, path: &Path) -> Option<crate::domain::Pri
                         .is_some_and(|root| path.starts_with(root))
             })
             .then_some(principal)
-    })
+    });
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
 }
 
 /// The one other org a team caller reads: the bundled docs, at the placed docs
@@ -1852,18 +1854,44 @@ mod checkout_tests {
             .unwrap();
     }
 
-    #[test]
-    fn another_profiles_attachment_of_the_org_is_not_a_source() {
-        let (home, root) = test_fixture();
-        let checkout = home.path().join("their-context");
-        for entry in walkdir::WalkDir::new(&root).into_iter().flatten() {
-            let target = checkout.join(entry.path().strip_prefix(&root).unwrap());
+    fn copy_of(root: &Path, checkout: &Path) {
+        for entry in walkdir::WalkDir::new(root).into_iter().flatten() {
+            let target = checkout.join(entry.path().strip_prefix(root).unwrap());
             if entry.file_type().is_dir() {
                 std::fs::create_dir_all(target).unwrap();
             } else {
                 std::fs::copy(entry.path(), target).unwrap();
             }
         }
+    }
+
+    fn register(home: &Path, principal: u64, checkout: &Path) {
+        use crate::install::worktree_index::{self, ContextWorktreeRecord};
+        let row = ContextWorktreeRecord {
+            owner: Some(worktree_index::ContextWorktreeOwner::Person),
+            schema_version: worktree_index::SCHEMA_VERSION,
+            kind: "context".into(),
+            id: format!("cw_{principal}"),
+            org: "acme/ctx".into(),
+            team: "child".into(),
+            name: "checkout".into(),
+            branch: "child/checkout".into(),
+            base_sha: String::new(),
+            root: checkout.to_path_buf(),
+            launch_cwd: checkout.join("child/content"),
+            created_at: 1,
+            last_used_at: 1,
+            work_item: None,
+            extras: Default::default(),
+        };
+        worktree_index::write_context_record(home, &principal.into(), &row).unwrap();
+    }
+
+    #[test]
+    fn another_profiles_attachment_of_the_org_is_not_a_source() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("their-context");
+        copy_of(&root, &checkout);
         let child = team_view(&root, "acme/ctx", "child");
         let theirs = checkout.join("grand/content/shared.md");
         // A checkout outside `users/` that no profile attached is no profile's.
@@ -1873,6 +1901,46 @@ mod checkout_tests {
         assert!(child
             .read_path(&root.join("grand/content/shared.md"))
             .is_ok());
+    }
+
+    #[test]
+    fn another_profiles_registered_context_worktree_is_refused() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("their-worktree");
+        copy_of(&root, &checkout);
+        register(home.path(), 2, &checkout);
+        // Profile 1's clone and profile 2's worktree of the org: neither reads the other.
+        let child = team_view(&root, "acme/ctx", "child");
+        assert!(child
+            .read_path(&checkout.join("grand/content/shared.md"))
+            .is_err());
+        let theirs = team_view(&checkout, "acme/ctx", "child");
+        assert!(theirs
+            .read_path(&root.join("grand/content/shared.md"))
+            .is_err());
+    }
+
+    #[test]
+    fn a_context_worktree_two_profiles_register_has_no_owner() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("both-worktree");
+        copy_of(&root, &checkout);
+        register(home.path(), 1, &checkout);
+        register(home.path(), 2, &checkout);
+        let shared = team_view(&checkout, "acme/ctx", "child");
+        assert!(shared
+            .read_path(&root.join("grand/content/shared.md"))
+            .is_err());
+    }
+
+    #[test]
+    fn the_readers_registered_context_worktree_shares_with_its_clone() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("own-worktree");
+        copy_of(&root, &checkout);
+        register(home.path(), 1, &checkout);
+        let own = team_view(&checkout, "acme/ctx", "child");
+        assert!(own.read_path(&root.join("grand/content/shared.md")).is_ok());
     }
 }
 

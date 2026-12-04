@@ -845,3 +845,69 @@ fn main_window_reads_through_a_symlinked_worktree_root() {
     );
     assert!(editor_read_fs(app).list(&link).is_ok());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_link_from_one_own_org_to_another_own_org_root_reads() {
+    use std::os::unix::fs::symlink;
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let zeta = f.fixture.home.join("users/1/orgs/zeta/ctx");
+    org_named(&f, &zeta, "zeta/ctx");
+    // The link holds an org.yml, so it names an org of its own; the bound is still the
+    // profile's org that the path is spelled in.
+    let link = f.fixture.path("child", "content/zeta-root");
+    symlink(&zeta, &link).unwrap();
+    let secret = link.join("parent/content/secret.md");
+    assert_eq!(
+        editor_read_fs(app).read(&secret).unwrap(),
+        "parent-secret.md-bytes"
+    );
+    assert!(validate_main_window_read_path_owned(&secret.to_string_lossy(), app).is_ok());
+    // The same link to another profile's org root is refused.
+    let theirs = f.fixture.home.join("users/2/orgs/zeta/ctx");
+    org_named(&f, &theirs, "zeta/ctx");
+    let link = f.fixture.path("child", "content/their-zeta-root");
+    symlink(&theirs, &link).unwrap();
+    main_window_refuses(app, &link.join("parent/content/secret.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_read_root_bound_names_scratch_by_place_and_keeps_workspace_links_out() {
+    use std::os::unix::fs::symlink;
+    let f = AppFixture::new();
+    let app = f.app.handle();
+    let home = &f.fixture.home;
+    let principal = crate::domain::Principal::from(1u64);
+    // An org at `orgs/acme/zeta` whose org.yml names another slug.
+    let zeta = home.join("users/1/orgs/acme/zeta");
+    org_named(&f, &zeta, "zeta/ctx");
+    let scratch = |slug: &str| {
+        let (space, _) =
+            crate::context_repo::scratch_space::ensure_org_space(home, &principal, slug).unwrap();
+        write(&space.content_dir().join("notes.md"), slug)
+    };
+    // A link into the scratch of the slug where the org sits is followed; one into the
+    // scratch its org.yml names is not.
+    let by_place = zeta.join("child/content/by-place.md");
+    symlink(scratch("acme/zeta"), &by_place).unwrap();
+    assert!(resolves_inside_a_read_root(&by_place, app));
+    let by_yml = zeta.join("child/content/by-yml.md");
+    symlink(scratch("zeta/ctx"), &by_yml).unwrap();
+    assert!(!resolves_inside_a_read_root(&by_yml, app));
+    // A link from an org into the profile's `_epic/` is refused.
+    let epic = home.join("users/1").join(crate::context_repo::EPIC_DIR);
+    let plan = write(&epic.join("acme/ctx/EP-1/plan.md"), "epic-plan");
+    let into_epic = f.fixture.path("child", "content/epic-plan.md");
+    symlink(&plan, &into_epic).unwrap();
+    assert!(!resolves_inside_a_read_root(&into_epic, app));
+    // So is a path in `_epic/` when `_epic` itself is a link.
+    let elsewhere = f.fixture.temp.path().canonicalize().unwrap().join("epic");
+    std::fs::rename(&epic, &elsewhere).unwrap();
+    symlink(&elsewhere, &epic).unwrap();
+    assert!(!resolves_inside_a_read_root(
+        &epic.join("acme/ctx/EP-1/plan.md"),
+        app
+    ));
+}
