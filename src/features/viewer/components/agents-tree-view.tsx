@@ -325,6 +325,8 @@ export interface AgentsTreeViewProps extends RowActions {
   onShowAllTeams: () => void;
   /** Team headers offer a funnel (more than one team can show). */
   teamFunnel?: boolean;
+  /** Tiles on: the list names no team, so the pane draws none of the team controls and words. */
+  teamless?: boolean;
   /** The team the hide list narrows the pane to, if it leaves only one showing. */
   focusedTeam?: string | null;
   /** A team header's funnel: show only that team, or (when it is the one shown) put back what was
@@ -394,6 +396,7 @@ const ARRANGE_OPTIONS: readonly { id: AgentListArrange; label: string }[] = [
   { id: "status", label: "By status" },
   { id: "manager", label: "By manager" },
 ];
+const TEAMLESS_ARRANGE_OPTIONS = ARRANGE_OPTIONS.filter((o) => o.id !== "teams");
 
 export function AgentsTreeView({
   teamKey,
@@ -405,6 +408,7 @@ export function AgentsTreeView({
   onSetTeamHidden,
   onShowAllTeams,
   teamFunnel = false,
+  teamless = false,
   focusedTeam = null,
   onToggleTeamFocus,
   query,
@@ -618,6 +622,7 @@ export function AgentsTreeView({
         pinnedExpanded,
         pinnedVisibleMax: PINNED_VISIBLE_MAX,
         teams: plan.teams,
+        teamHeads: !teamless,
         arrange,
         statusRows,
         collapsed: effectiveCollapsed,
@@ -805,7 +810,10 @@ export function AgentsTreeView({
       const name = agentNameOf(teams, managerTeam, handle);
       if (filtering) {
         toast(`${name} is hidden by the current search or filter.`, {
-          action: { label: "Clear search, filters and teams", onClick: onClearAll },
+          action: {
+            label: teamless ? "Clear search and filters" : "Clear search, filters and teams",
+            onClick: onClearAll,
+          },
         });
       } else if (hiddenTeams.includes(managerTeam)) {
         toast(`${name} is in a team the pane hides.`, {
@@ -1129,7 +1137,7 @@ export function AgentsTreeView({
     onTogglePin: togglePin,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
-    multiTeam: teams.length > 1,
+    multiTeam: teams.length > 1 && !teamless,
   };
 
   const anyAgents = teams.some((t) => t.nodes.length > 0);
@@ -1193,7 +1201,7 @@ export function AgentsTreeView({
                   ...(customGroups?.[railScope.teamKey] ?? []).map((g) => customRailKey(g.id)),
                 ].includes(railScope.railKey)) && (
                 <option value={JSON.stringify([railScope.teamKey, railScope.railKey])}>
-                  {identityNow.teamLabelOf(railScope.teamKey)} ·{" "}
+                  {!teamless && `${identityNow.teamLabelOf(railScope.teamKey)} · `}
                   {
                     railInfo(
                       railScope.teamKey,
@@ -1217,7 +1225,8 @@ export function AgentsTreeView({
                     key={JSON.stringify([teamKey, key])}
                     value={JSON.stringify([teamKey, key])}
                   >
-                    {identityNow.teamLabelOf(teamKey)} · {info.title}
+                    {!teamless && `${identityNow.teamLabelOf(teamKey)} · `}
+                    {info.title}
                     {info.kind === "custom" ? " (custom group)" : ""}
                   </option>
                 );
@@ -1237,6 +1246,7 @@ export function AgentsTreeView({
         hiddenTeams={hiddenTeams}
         onSetTeamHidden={onSetTeamHidden}
         onShowAllTeams={onShowAllTeams}
+        teamless={teamless}
         focusedTeam={focusedTeam}
         onToggleTeamFocus={onToggleTeamFocus}
         workspace={workspace}
@@ -1292,6 +1302,7 @@ export function AgentsTreeView({
               hiddenTeams={chipEmpty ? plan.chipHiddenTeams : hiddenTeamsWithAgents}
               onShowTeam={(team) => onSetTeamHidden(team, false)}
               onClearAgentFilter={onClearAgentFilter}
+              teamless={teamless}
               onLaunch={() => openLaunchSheet({ teamKey: launchTeamKey ?? teamKey })}
             />
           </>
@@ -1321,10 +1332,12 @@ export function AgentsTreeView({
           <div className="px-[15px] py-3" data-testid="agents-no-match">
             <p className="text-[12px] font-medium text-[var(--ag-text)]">Nothing matches</p>
             <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-              No agent in these teams matches the current search and filters.
+              {teamless
+                ? "No agent matches the current search and filters."
+                : "No agent in these teams matches the current search and filters."}
             </p>
             <button type="button" className="ag-link mt-1.5" onClick={onClearAll}>
-              Clear search, filters and teams
+              {teamless ? "Clear search and filters" : "Clear search, filters and teams"}
             </button>
           </div>
         ) : (
@@ -1890,6 +1903,7 @@ function FilterField({
   onArrangeChange,
   agentFilterName,
   onClearAgentFilter,
+  teamless,
 }: {
   query: string;
   onQueryChange: (query: string) => void;
@@ -1912,6 +1926,7 @@ function FilterField({
   onArrangeChange: (arrange: AgentListArrange) => void;
   agentFilterName: string | null;
   onClearAgentFilter: () => void;
+  teamless: boolean;
 }): React.JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const { teamLabelOf } = useContext(Identity);
@@ -1919,6 +1934,7 @@ function FilterField({
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+  const arrangeOptions = teamless ? TEAMLESS_ARRANGE_OPTIONS : ARRANGE_OPTIONS;
 
   // Opening the menu moves focus into it, onto its first control.
   useEffect(() => {
@@ -1973,7 +1989,7 @@ function FilterField({
       onClear: () => onStatusChange("all"),
     });
   }
-  if (arrange === "status") {
+  if (arrange === "status" && !teamless) {
     // The Arrange choice shows as a chip too, so a list that is not drawn by team says so.
     chips.push({
       key: "arrange",
@@ -2105,30 +2121,31 @@ function FilterField({
               setMenuOpen(false);
             }}
           >
-            <div className="ag-fm-sec">Teams</div>
-            {[...orgs.entries()].map(([orgSlug, list]) => (
-              <div key={orgSlug} className="ag-fm-org">
-                <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
-                {list.map((t) => (
-                  <label
-                    key={t.teamKey}
-                    className="ag-fm-team"
-                    title={
-                      lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined
-                    }
-                  >
-                    <input
-                      type="checkbox"
-                      checked={!hiddenTeams.includes(t.teamKey)}
-                      disabled={lastShown(t.teamKey)}
-                      onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
-                    />
-                    <span className="truncate">{teamNameOf(t.teamKey)}</span>
-                    <span className="ag-fm-n">{t.count}</span>
-                  </label>
-                ))}
-              </div>
-            ))}
+            {!teamless && <div className="ag-fm-sec">Teams</div>}
+            {!teamless &&
+              [...orgs.entries()].map(([orgSlug, list]) => (
+                <div key={orgSlug} className="ag-fm-org">
+                  <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
+                  {list.map((t) => (
+                    <label
+                      key={t.teamKey}
+                      className="ag-fm-team"
+                      title={
+                        lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        checked={!hiddenTeams.includes(t.teamKey)}
+                        disabled={lastShown(t.teamKey)}
+                        onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
+                      />
+                      <span className="truncate">{teamNameOf(t.teamKey)}</span>
+                      <span className="ag-fm-n">{t.count}</span>
+                    </label>
+                  ))}
+                </div>
+              ))}
             <div className="ag-fm-sec" id={`${menuId}-show`}>
               Show
             </div>
@@ -2164,9 +2181,9 @@ function FilterField({
               role="radiogroup"
               aria-label="Arrange"
               className="ag-fp-seg"
-              onKeyDown={(e) => radioGroupKeys(e, ARRANGE_OPTIONS, arrange, onArrangeChange)}
+              onKeyDown={(e) => radioGroupKeys(e, arrangeOptions, arrange, onArrangeChange)}
             >
-              {ARRANGE_OPTIONS.map((o) => (
+              {arrangeOptions.map((o) => (
                 <button
                   key={o.id}
                   type="button"
@@ -3667,6 +3684,7 @@ function EmptyState({
   hiddenTeams = [],
   onShowTeam,
   onClearAgentFilter,
+  teamless = false,
   onLaunch,
 }: {
   filtered: string | null;
@@ -3674,6 +3692,7 @@ function EmptyState({
   hiddenTeams?: readonly string[];
   onShowTeam?: (teamKey: string) => void;
   onClearAgentFilter?: () => void;
+  teamless?: boolean;
   onLaunch: () => void;
 }): React.JSX.Element {
   // A name two open teams share reads as "org › team".
@@ -3729,7 +3748,9 @@ function EmptyState({
       </p>
       {!filtered && (
         <p className="mt-1 text-[11px] leading-[15px] text-[var(--ag-faint)]">
-          Agents you or other agents launch show here, grouped by team and workspace.
+          {teamless
+            ? "Agents you or other agents launch show here."
+            : "Agents you or other agents launch show here, grouped by team and workspace."}
         </p>
       )}
       {!filtered && (

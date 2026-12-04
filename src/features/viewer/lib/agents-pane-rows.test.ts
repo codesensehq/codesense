@@ -465,3 +465,73 @@ describe("manager arrangement", () => {
     ).toHaveLength(4);
   });
 });
+
+describe("manager arrangement with no team heads", () => {
+  const crew = (teamKey: string) =>
+    teamOf(teamKey, [row("lead"), row("worker", { launchedBy: "lead" }), row("solo")], {
+      lead: "ws-a",
+      worker: "ws-a",
+      solo: "ws-b",
+    });
+  const teams = [crew("team-1"), crew("acme:ops")];
+
+  it("draws every team's manager trees, then one No manager group holding every unmanaged agent", () => {
+    const rows = buildPaneRows(input({ teams, arrange: "manager", teamHeads: false }));
+    expect(rows.some((r) => r.kind === "team")).toBe(false);
+    expect(
+      rows.map((r) => (r.kind === "agent" ? `${r.teamKey}/${r.node.row.handle}` : r.kind)),
+    ).toEqual([
+      "team-1/lead",
+      "team-1/worker",
+      "acme:ops/lead",
+      "acme:ops/worker",
+      "manager-head",
+      "team-1/solo",
+      "acme:ops/solo",
+    ]);
+    expect(rows.filter((r) => r.kind === "manager-head")).toHaveLength(1);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(rows.length);
+  });
+
+  it("ignores a saved team fold and keeps the per-team manager folds", () => {
+    const collapsed = {
+      [teamFoldKey("team-1")]: true,
+      [managerFoldKey("acme:ops", "lead")]: true,
+    };
+    const handles = buildPaneRows(
+      input({ teams, arrange: "manager", teamHeads: false, collapsed }),
+    ).flatMap((r) => (r.kind === "agent" ? [`${r.teamKey}/${r.node.row.handle}`] : []));
+    expect(handles).toEqual([
+      "team-1/lead",
+      "team-1/worker",
+      "acme:ops/lead",
+      "team-1/solo",
+      "acme:ops/solo",
+    ]);
+  });
+
+  it("lists no No manager group when every agent has a manager", () => {
+    const managed = teamOf("team-1", [row("lead"), row("worker", { launchedBy: "lead" })], {
+      lead: "ws-a",
+      worker: "ws-a",
+    });
+    const rows = buildPaneRows(input({ teams: [managed], arrange: "manager", teamHeads: false }));
+    expect(rows.some((r) => r.kind === "manager-head")).toBe(false);
+  });
+
+  it("names the No manager group as a level 3 heading, a level 4 one under a team head", () => {
+    const level = (over: Partial<PaneRowsInput>) => {
+      const rows = buildPaneRows(input({ teams, arrange: "manager", ...over }));
+      const at = rows.findIndex((r) => r.kind === "manager-head");
+      return paneRowSemantics(rows)[at]!.headingLevel;
+    };
+    expect(level({ teamHeads: false })).toBe(3);
+    expect(level({})).toBe(4);
+  });
+
+  it("keeps team heads and one No manager group per team when heads are on", () => {
+    const rows = buildPaneRows(input({ teams, arrange: "manager", teamHeads: true }));
+    expect(rows.filter((r) => r.kind === "team")).toHaveLength(2);
+    expect(rows.filter((r) => r.kind === "manager-head")).toHaveLength(2);
+  });
+});

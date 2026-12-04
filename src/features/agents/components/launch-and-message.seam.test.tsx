@@ -48,6 +48,12 @@ import { AgentDetailPane } from "./agent-detail";
  * command round-trips, recorded at the router.
  */
 
+const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tiles.on,
+}));
+
 const { goTo, pipeline, branchLaunches, gate, openTabs } = vi.hoisted(() => ({
   /** The management tabs the Agents navigation asked to open. */
   openTabs: [] as string[],
@@ -157,6 +163,7 @@ function machine(machineId: string, state: string): unknown {
 }
 
 beforeEach(() => {
+  tiles.on = false;
   calls = [];
   refusal = null;
   machines = [];
@@ -1529,6 +1536,40 @@ describe("launch sheet: context worktrees", () => {
     launchCwd: `/worktrees/${id}/default/content`,
     lastUsedAt,
     agents: [],
+  });
+  describe.each([
+    ["on", true],
+    ["off", false],
+  ])("with tiles %s", (_name, on) => {
+    beforeEach(() => {
+      tiles.on = on;
+    });
+    it("the context-repo note names the team folder only with tiles off", async () => {
+      contextWorktrees = [context("own", "Sprint 1", 2)];
+      const { sheet } = renderSheet({ teamKey: TEAM, contextWorktreeId: "own", agentKey: TRIAGE });
+      const note = await sheet.findByText(/Opens as a new tab in Sprint 1/);
+      expect(note.textContent).toContain("on branch default/own");
+      expect(note.textContent?.includes("default/content")).toBe(!on);
+    });
+    it("the new-worktree note names the team folder only with tiles off", async () => {
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
+      const note = await sheet.findByText(/from your clone's main/);
+      expect(note.textContent).toContain("Edits stay on that branch");
+      expect(note.textContent?.includes("default/content")).toBe(!on);
+    });
+    it("the agent picker lists Mine and each team's group only with tiles off", async () => {
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
+      await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Triage"));
+      fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
+      const choices = await screen.findAllByRole("menuitem");
+      const groups = screen.getAllByRole("group");
+      // Every agent is still offered, templates included.
+      expect(choices.some((choice) => choice.textContent?.includes("Triage"))).toBe(true);
+      expect(groups.some((g) => g.getAttribute("aria-label") === "Templates")).toBe(true);
+      expect(screen.queryByText("Mine") !== null).toBe(!on);
+      expect(groups.some((g) => (g.getAttribute("aria-label") ?? "").includes(" · "))).toBe(!on);
+      if (on) expect(groups.some((g) => g.getAttribute("aria-label") === null)).toBe(true);
+    });
   });
   it("waits for placement after sessions before revealing a folded context workspace and keeps its filter", async () => {
     const worktree = context("own", "Sprint 1", 2);
