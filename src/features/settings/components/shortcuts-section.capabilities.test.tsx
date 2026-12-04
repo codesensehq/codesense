@@ -161,3 +161,25 @@ describe("Settings → Shortcuts with the bottom slot", () => {
       expect(screen.getByTestId(`shortcut-row-${id}`), id).toBeInTheDocument();
   });
 });
+
+describe("Settings → Shortcuts with the right slot", () => {
+  const BAR = ["viewer.toggle-right-pane", "viewer.toggle-pane-full-screen"];
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  it("lists no row for the right bar's toggle or the pane full screen", () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    render(<ShortcutsSection query="" />);
+    for (const id of BAR) expect(screen.queryByTestId(`shortcut-row-${id}`), id).toBeNull();
+    expect(screen.getByTestId(EXPORT_ROW)).toBeInTheDocument();
+  });
+
+  it("lists them with the bottom slot alone", () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    render(<ShortcutsSection query="" />);
+    for (const id of BAR) expect(screen.getByTestId(`shortcut-row-${id}`), id).toBeInTheDocument();
+  });
+});

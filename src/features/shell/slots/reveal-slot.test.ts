@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { DashboardRef } from "@/tauri/commands";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dashboardSelected, declaresSlot, revealSlot, resolveSlot } from "./reveal-slot";
 import { paneDefinitions } from "../right-pane/panes/use-register-pane-panels";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -19,6 +19,11 @@ vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readDashboardProfile: vi.fn(async () => null),
   writeDashboardProfile: vi.fn(async (_org, profile) => profile),
+}));
+const tiles = vi.hoisted(() => ({ open: vi.fn((_scope: string, _key: string) => true) }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
+  ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openKeyInTiles: tiles.open,
 }));
 const ref = { scope: "team" as const, org: "acme", team: "dev", id: "inbox" };
 beforeEach(() => {
@@ -519,3 +524,54 @@ it.each(["right-pane", "dock", "file-nav"] as const)(
     ).not.toContain(pane.panelId);
   },
 );
+
+describe("with the right slot on, the right pane's surfaces open as tiles", () => {
+  beforeEach(() => {
+    tiles.open.mockClear();
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+  });
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  it("the Inbox opens as the org's Inbox tile, with the intent passed on", () => {
+    revealSlot("right-pane", { surface: "inbox", intent: { conversation: "#qa" } });
+    expect(tiles.open).toHaveBeenCalledWith("acme:dev", "inbox:acme");
+    expect(usePaneStore.getState().pendingIntents["tile:inbox:acme"]).toEqual({
+      conversation: "#qa",
+      focusComposer: true,
+      focusList: false,
+    });
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("the Inbox with no intent opens each time, never toggling a pane", () => {
+    revealSlot("right-pane", { surface: "inbox" });
+    revealSlot("right-pane", { surface: "inbox" });
+    expect(tiles.open).toHaveBeenCalledTimes(2);
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("Notes opens as its notes tile, with the intent passed on", () => {
+    revealSlot("right-pane", { surface: "notes", intent: { noteId: "n-1" } });
+    expect(tiles.open).toHaveBeenCalledWith("acme:dev", "notes:scratch");
+    expect(usePaneStore.getState().pendingIntents["tile:notes:scratch"]).toEqual({
+      noteId: "n-1",
+    });
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("a pane with a dashboard opens as its dashboard tile", () => {
+    revealSlot("right-pane", { dashboard: "pane:acme:dev/inbox" });
+    expect(tiles.open).toHaveBeenCalledWith("acme:dev", "dashboard:team:acme:dev/inbox");
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
+  it("a pane no tile shows opens nothing, and never the right pane", () => {
+    revealSlot("right-pane", { dashboard: "pane:acme:dev/gone" });
+    expect(tiles.open).not.toHaveBeenCalled();
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+});

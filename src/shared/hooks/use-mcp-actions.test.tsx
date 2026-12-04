@@ -3,7 +3,7 @@ import { useRef } from "react";
 import { NavFilterField } from "@/features/dashboard/components/status-nav/nav-filter-field";
 import { DEFAULT_NAV_LENS, countLenses } from "@/shared/lib/nav-lens";
 import { act, render, screen, renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   SCRATCH_PANEL_ID,
@@ -338,5 +338,31 @@ describe("useMcpActions — an agent's activeTab and openTabs apply per team, as
     const s = useViewerStore.getState();
     expect(s.openTabs).toEqual({ "acme:dev": [A, C], "acme:ops": [OTHER] });
     expect(s.activeTab).toEqual({ "acme:dev": C.path, "acme:ops": OTHER.path });
+  });
+});
+
+describe("useMcpActions — with the right slot on there is no right pane to open", () => {
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  it("drops rightPaneOpen and keeps the rest of the write", () => {
+    useViewerStore.setState({ rightPaneOpen: false, navCollapsed: {} });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    renderHook(() => useMcpActions());
+    act(() =>
+      capturedHandler!({ payload: { rightPaneOpen: true, navCollapsed: { "acme:dev": true } } }),
+    );
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+    expect(useViewerStore.getState().navCollapsed).toEqual({ "acme:dev": true });
+  });
+
+  it("opens the right pane with it off (control)", () => {
+    useViewerStore.setState({ rightPaneOpen: false });
+    renderHook(() => useMcpActions());
+    act(() => capturedHandler!({ payload: { rightPaneOpen: true } }));
+    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
   });
 });

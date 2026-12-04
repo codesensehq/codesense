@@ -259,6 +259,22 @@ fn build_nav_items<R: Runtime>(
         .collect()
 }
 
+/// The View menu's items above its Panels submenu, in order.
+const VIEW_ITEM_IDS: &[&str] = &[
+    "viewer.toggle-terminal",
+    "viewer.toggle-right-pane",
+    "viewer.toggle-pane-full-screen",
+    "viewer.toggle-console",
+    "viewer.open-story-dashboard",
+];
+
+/// The View items a rebuild draws: every one but those the frontend says are gone for this
+/// session (`hidden`), so a gone action has no item rather than a dead one.
+#[allow(unused_variables)]
+pub fn visible_menu_ids(hidden: &[String]) -> Vec<&'static str> {
+    VIEW_ITEM_IDS.to_vec()
+}
+
 /// Build the full menu tree from `MENU_ITEMS` + the user's overrides and
 /// pushed labels + the registry-driven panel and nav lists. Used by both the
 /// startup builder (empty overrides and labels + no panels/nav) and the
@@ -491,6 +507,37 @@ mod items {
                 "nav.switch-org",
                 "window.show-main",
                 "help.docs",
+            ],
+        );
+    }
+
+    #[test]
+    fn visible_menu_ids_draws_every_view_item_with_none_hidden() {
+        assert_eq!(
+            visible_menu_ids(&[]),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-right-pane",
+                "viewer.toggle-pane-full-screen",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+            ],
+        );
+    }
+
+    #[test]
+    fn visible_menu_ids_omits_the_hidden_items_and_ignores_unknown_ids() {
+        let hidden = [
+            "viewer.toggle-right-pane".to_string(),
+            "viewer.toggle-pane-full-screen".to_string(),
+            "no.such-item".to_string(),
+        ];
+        assert_eq!(
+            visible_menu_ids(&hidden),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
             ],
         );
     }

@@ -53,7 +53,7 @@ async function seedDefaults(org: string, pins: string[]) {
 /** Whether this window draws the edge: the main window, with the tiles flag on. Null in the
  *  main window until the flag is read. The edge takes the right pane's place: the workbench
  *  draws the right pane only once this reads false. */
-export function usePinnedEdgeShown(): boolean | null {
+export function usePinnedEdgeShown(): boolean | "slot" | null {
   const [shown, setShown] = useState<boolean | null>(() => (isMainWindow() ? null : false));
   useEffect(() => {
     if (!isMainWindow()) return;

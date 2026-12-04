@@ -109,6 +109,9 @@ export interface TerminalLayoutProjection {
   /** Whether main's content area is a workspace slot this session (`tilesMainWorkspace`). Unset
    *  until read, which is off. Never persisted. */
   mainSlot?: boolean;
+  /** Whether the right bar steps aside for a workspace slot this session (`tilesRightSlot`).
+   *  Unset until read, which is off. Never persisted. */
+  rightSlot?: boolean;
 }
 
 /** The viewer-held part of a workspace's grid: its paned remote tabs, each
@@ -163,7 +166,9 @@ export type LayoutInput =
   /** The bottom of the window is a workspace slot (or not) this session. */
   | { kind: "bottomSlot"; on: boolean }
   /** Main's content area is a workspace slot (or not) this session. */
-  | { kind: "mainSlot"; on: boolean };
+  | { kind: "mainSlot"; on: boolean }
+  /** The right edge is a workspace slot (or not) this session. */
+  | { kind: "rightSlot"; on: boolean };
 
 /** `applied` — the projection moved; `stale` — an old or duplicate input,
  *  dropped; `resync` — the viewer missed changes (an unknown member, a new
@@ -694,6 +699,10 @@ export function applyLayoutInput(
     if ((prev.mainSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
     return { next: { ...prev, mainSlot: input.on }, outcome: "applied" };
   }
+  if (input.kind === "rightSlot") {
+    if ((prev.rightSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
+    return { next: { ...prev, rightSlot: input.on }, outcome: "applied" };
+  }
   const current = prev.grids ?? {};
   if (input.kind === "viewer-grid" || input.kind === "viewer-grids") {
     let grids: Record<string, ViewerGrid>;
@@ -751,6 +760,7 @@ function applyMemberInput(
     | { kind: "tiles" }
     | { kind: "bottomSlot" }
     | { kind: "mainSlot" }
+    | { kind: "rightSlot" }
   >,
   now: number,
 ): { next: TerminalLayoutProjection; outcome: LayoutApplyOutcome } {
@@ -876,6 +886,7 @@ function applyMemberInput(
         ...(prev.tiles ? { tiles: true } : {}),
         ...(prev.bottomSlot ? { bottomSlot: true } : {}),
         ...(prev.mainSlot ? { mainSlot: true } : {}),
+        ...(prev.rightSlot ? { rightSlot: true } : {}),
       },
       outcome: incomplete ? "resync" : "applied",
     };

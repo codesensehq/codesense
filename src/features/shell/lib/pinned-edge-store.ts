@@ -278,3 +278,7 @@ export function openInboxWherever(teamKey: string) {
   else if (usePinnedEdge.getState().folded) openPinOverlay(inbox);
   else showPin(inbox);
 }
+
+/** With the right slot on, brings this window's pinned tiles for `org` back into `teamKey`'s
+ *  tiles, once each. */
+export async function returnPinnedTiles(_org: string, _teamKey: string): Promise<void> {}

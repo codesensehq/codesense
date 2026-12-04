@@ -58,6 +58,7 @@ export function useMainRowWidth(
   mainRow: RefObject<HTMLElement | null>,
   on: boolean,
   navPx: number,
+  _fold = true,
 ) {
   const hosted = useRightBarDock((s) => s.hosted);
   // The bar is a tiles surface: with the flag off nothing is measured, so it never docks or folds.

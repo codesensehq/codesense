@@ -17,6 +17,9 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 
 import { useAgentOpensStore } from "./agent-opens-store";
 
+/** The status line a refused pin posts under the right slot, where no bar shows the pins. */
+export const PIN_FIRST_FULL_LINE = "";
+
 /**
  * "Pin <dashboard> from <repo>?": asked once when an agent tried to open a ref from another
  * context repo that this window has not pinned. Pin adds the key to the window's pins, so the
