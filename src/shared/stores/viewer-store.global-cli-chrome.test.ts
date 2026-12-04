@@ -500,7 +500,7 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     useViewerStore.getState().reopenSoftClosedWorkspace(TEAM_A, "A-2");
     expect(chrome()).toMatchObject({ layoutMode: "shared", lastTerminalMode: "shared" });
   });
-  it("the bottom slot shows over a saved hidden or full-screen CLI, and saves no slot", async () => {
+  it("the bottom slot hides with a saved hidden CLI, shows over a full-screen one, and saves no slot", async () => {
     try {
       for (const cliChrome of [
         { layoutMode: "viewer", visible: false },
@@ -509,13 +509,14 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         resetViewer();
         await loadSaved({ viewer: { schemaVersion: 15, cliChrome } });
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
-        const shown = () => {
+        const shown = (on = true) => {
           const s = useViewerStore.getState();
-          expect(isTerminalColumnShown(s), cliChrome.layoutMode).toBe(true);
-          expect(isTerminalSplitShown(s), cliChrome.layoutMode).toBe(true);
+          expect(isTerminalColumnShown(s), cliChrome.layoutMode).toBe(on);
+          expect(isTerminalSplitShown(s), cliChrome.layoutMode).toBe(on);
           expect(isConsoleLayout(s), cliChrome.layoutMode).toBe(false);
         };
-        shown();
+        // Hidden, as ⌘\\ hid the pane; full screen shows as the split.
+        shown(cliChrome.layoutMode !== "viewer");
         // Turning the slot on writes none of the saved chrome.
         expect(chrome()).toMatchObject({ layoutMode: cliChrome.layoutMode });
         // The slot is this session's: no save carries it, and turning it off changes no chrome
@@ -531,6 +532,29 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         shown();
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
       }
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
+  });
+
+  it("a first run that settles before the bottom slot lands still starts the slot shown", () => {
+    try {
+      // No saved layout and no workspace: the pane would start hidden.
+      useViewerStore.setState({ layoutMode: null });
+      useViewerStore.getState().settleInitialLayout(TEAM_A);
+      expect(chrome()).toMatchObject({ layoutMode: "viewer" });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+      expect(chrome()).toMatchObject({ layoutMode: "shared", terminalVisible: true });
+      expect(isTerminalSplitShown(useViewerStore.getState())).toBe(true);
+
+      // A toggle made before the slot lands is kept.
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+      useViewerStore.setState({ layoutMode: null });
+      useViewerStore.getState().settleInitialLayout(TEAM_A);
+      useViewerStore.getState().setLayoutMode("shared");
+      useViewerStore.getState().setLayoutMode("viewer");
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+      expect(chrome()).toMatchObject({ layoutMode: "viewer" });
     } finally {
       useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
     }

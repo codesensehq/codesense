@@ -724,10 +724,9 @@ describe("Workbench: the bottom slot", () => {
     ).toBeNull();
   });
 
-  it("whatever is saved, it shows: hidden or full screen still give the split and its edge", async () => {
+  it("shows as a split, with its edge, unless hidden; full screen still gives the split", async () => {
     for (const saved of [
       { layoutMode: "shared" as const, terminalVisible: false },
-      { layoutMode: "viewer" as const, terminalVisible: false },
       { layoutMode: "console" as const, terminalVisible: true },
     ]) {
       seed(saved);
@@ -747,6 +746,41 @@ describe("Workbench: the bottom slot", () => {
       expect(useViewerStore.getState().layoutMode).toBe(saved.layoutMode);
       expect(useViewerStore.getState().terminalVisible).toBe(saved.terminalVisible);
       cleanup();
+    }
+  });
+
+  it("⌘\\ hides the slot, giving main the column, then shows it again (tiles on)", async () => {
+    tilesFlag.on = true;
+    try {
+      seed({
+        layoutMode: "shared",
+        terminalVisible: true,
+        lastTerminalMode: "shared",
+        rightPaneOpen: false,
+      });
+      slotOn();
+      await mount();
+      const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+      const region = () => q("[data-testid='workbench-viewer-region']")!;
+      expect(toggle.available?.() ?? true).toBe(true);
+      expect(section().style.flex).not.toBe("0 0 0px");
+
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      // Hidden: nothing of the slot keeps height, and main takes the whole column.
+      expect(section().style.flex).toBe("0 0 0px");
+      expect(section().style.minHeight).toBe("");
+      // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
+      expect(region().style.flexGrow).toBe("1");
+      expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode).toBe("shared");
+      expect(section().style.flex).not.toBe("0 0 0px");
+      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+      expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
+    } finally {
+      tilesFlag.on = false;
     }
   });
 

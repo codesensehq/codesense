@@ -172,7 +172,9 @@ beforeEach(() => {
 describe("CommandPaletteMount", () => {
   it("indexes ALL teams incl. curated-out ones (G1/AC-2 curation transparency)", () => {
     render(<CommandPaletteMount />);
-    // The curated-out "hidden" team is reachable from the palette.
+    // The curated-out "hidden" team is reachable from the palette. The app's actions lead the
+    // unsearched list, so search for the teams.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "team" } });
     expect(screen.getByText("hidden")).toBeInTheDocument();
     expect(screen.getByText("shown")).toBeInTheDocument();
   });
@@ -275,6 +277,7 @@ describe("CommandPaletteMount", () => {
     );
     act(() => useUiStore.setState({ commandPaletteOpen: false }));
     act(() => useUiStore.setState({ commandPaletteOpen: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "team" } });
     await waitFor(() => expect(screen.getByText("hidden")).toBeInTheDocument());
     expect(mockListContextFiles).toHaveBeenCalledTimes(2);
   });

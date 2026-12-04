@@ -79,16 +79,11 @@ describe("Toggle Terminal with the bottom slot", () => {
     h.runToggleTerminal.mockClear();
   });
 
-  it("toggles nothing and says, once, what to do instead", () => {
+  it("toggles the slot, with no refusal", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     dispatchMenuAction("viewer.toggle-terminal");
-    expect(h.runToggleTerminal).not.toHaveBeenCalled();
-    expect(h.toast).toHaveBeenCalledOnce();
-    // One sentence, and no "not yet": the slot is never toggled.
-    expect(h.toast.mock.calls[0][0]).toBe(
-      "The bottom slot stays open; drag its top edge to resize it.",
-    );
-    expect(h.toast.mock.calls[0][1]).toEqual({ id: "unlisted:viewer.toggle-terminal" });
+    expect(h.runToggleTerminal).toHaveBeenCalledOnce();
+    expect(h.toast).not.toHaveBeenCalled();
   });
 
   it("toggles as today without it", () => {

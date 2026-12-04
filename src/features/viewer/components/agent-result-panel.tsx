@@ -55,7 +55,7 @@ import { toast } from "sonner";
 
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { isTerminalVisible } from "@/features/viewer/lib/terminal-column";
 
 /** SW-OR-13 (AC-1b): the live-tail render cap, mirroring the Rust `tail_bounded` budget
  *  (`run_artifact.rs`) — keep the LAST ~1 MiB (the end holds the outcome), prefixed with a
@@ -933,8 +933,7 @@ export function openAgentResult(target: {
   const current = useAgentResultStore.getState();
   const sameTeam = current.runId !== null && current.teamKey === teamKey;
   const viewer = useViewerStore.getState();
-  const hidden =
-    !isBottomSlot(viewer) && (viewer.layoutMode === "viewer" || !viewer.terminalVisible);
+  const hidden = viewer.layoutMode === "viewer" || !isTerminalVisible(viewer);
   // The column is one for every team (D39), so the output keeps the first open's pending restore
   // when it switches runs or follows the active team: closing returns the column to how it was
   // before any output opened.
