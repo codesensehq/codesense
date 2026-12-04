@@ -9,11 +9,19 @@ const { focusTileCell, focusedTileOf, focusScratchNoteEditor } = vi.hoisted(() =
 vi.mock("./tile-key-actions", () => ({ focusTileCell, focusedTileOf }));
 vi.mock("./focus-cascade", () => ({ focusScratchNoteEditor }));
 
+import { registerSlotArea } from "@/features/shell/slots/slot-areas";
+
 import { cycleMainSlotPanes } from "./main-slot-cycle";
 
 const TEAM = "acme/widgets:default";
 
+let unregister: (() => void)[] = [];
+
 beforeEach(() => {
+  unregister = [
+    registerSlotArea({ id: "main", primary: true }),
+    registerSlotArea({ id: "bottom", primary: false }),
+  ];
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
     cb(0);
     return 0;
@@ -26,6 +34,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  for (const off of unregister) off();
   vi.restoreAllMocks();
   focusTileCell.mockReset();
   focusScratchNoteEditor.mockReset();
@@ -67,5 +76,16 @@ describe("cycleMainSlotPanes", () => {
     focus("nav");
     expect(cycleMainSlotPanes(TEAM, true)).toBe(false);
     expect(focusTileCell).not.toHaveBeenCalled();
+  });
+
+  it("main's tiles are the primary area's, whatever its id", () => {
+    for (const off of unregister) off();
+    unregister = [
+      registerSlotArea({ id: "main", primary: false }),
+      registerSlotArea({ id: "bottom", primary: true }),
+    ];
+    focus("bottom");
+    expect(cycleMainSlotPanes(TEAM, true)).toBe(true);
+    expect(focusScratchNoteEditor).toHaveBeenCalledTimes(1);
   });
 });
