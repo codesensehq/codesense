@@ -21,6 +21,18 @@ describe("TerminalEmptyState — SW-EW-18 AC-8", () => {
     render(<TerminalEmptyState onOpenWorkspace={vi.fn()} />);
     expect(screen.getByTestId("terminal-empty-state-open")).toHaveTextContent("Open workspace");
   });
+
+  it("with no action, its copy names none: the heading alone, and neither action", () => {
+    for (const backgroundCount of [0, 2]) {
+      const { unmount } = render(<TerminalEmptyState backgroundCount={backgroundCount} />);
+      const state = screen.getByTestId("terminal-empty-state");
+      expect(state).toHaveTextContent("No workspace open");
+      expect(state.textContent).not.toMatch(/open a story|open one|start an agent|start another/i);
+      expect(screen.queryByTestId("terminal-empty-state-open")).toBeNull();
+      expect(screen.queryByTestId("terminal-empty-state-start-agent")).toBeNull();
+      unmount();
+    }
+  });
 });
 
 describe("TerminalEmptyState — background-aware copy (SW-EW-30)", () => {

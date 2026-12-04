@@ -24,7 +24,8 @@ import { CliTeam, useCliTeams } from "./cli-team";
  * With tiles on, the tile host draws the active team's workspaces as leaves of its tree and owns
  * every terminal body; each team keeps only its empty state and overlays, over the host, in the
  * foreground's chrome (`ForegroundChrome`), drawn by the primary area's `WorkspaceSlot`. That is
- * this one unless main's slot holds it (`primary` off): then this draws the bottom's own area.
+ * this one unless main's slot holds it (`primary` off): then this draws the bottom's own area,
+ * whose empty state offers the window's workspaces but main's (`picker="window"`).
  * While the section is hidden (`hostTiles` off) no tile host mounts, here or over the content
  * area, and the section draws no terminal body. Its orphan reconcile stays mounted either way,
  * so a tiled terminal no tile holds (a closed satellite's) returns to its tray at once, not when
@@ -73,7 +74,7 @@ export function GlobalCli({
         <>
           <TiledTerminalReconcile />
           <WorkspaceTileCloseRule teamKey={teamKey} />
-          <WorkspaceSlot primary={primary} teamKey={teamKey} shown={hostTiles} />
+          <WorkspaceSlot primary={primary} teamKey={teamKey} shown={hostTiles} picker="window" />
         </>
       ) : (
         teams.map((tk) => <CliTeam key={tk} teamKey={tk} active={tk === teamKey} />)

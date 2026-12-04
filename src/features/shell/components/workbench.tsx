@@ -3,7 +3,7 @@ import { FileNavSlotHost } from "../slots/file-nav-slot-host";
 import { DockSlotHost } from "../slots/dock-slot-host";
 import { BottomAgentsDock } from "./bottom-agents-dock";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
-import { areaShows, useSlotAreas } from "../slots/slot-areas";
+import { useSlotAreas } from "../slots/slot-areas";
 import { WorkspaceSlot } from "../slots/workspace-slot";
 import { createPortal } from "react-dom";
 import {
@@ -183,15 +183,6 @@ export function Workbench() {
   // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main is the primary area,
   // beside each team's nav, and the bottom is an area of its own.
   const mainSlot = useViewerStore(isMainSlot);
-  // With nothing bound to it, the bottom starts collapsed to its edge's floor, its Agents list
-  // beside it; its edge expands it to the saved split again, for the rest of the session. So does
-  // showing a workspace: once it has, emptying it (its workspace moved to main) keeps its height.
-  const [bottomExpanded, setBottomExpanded] = useState(false);
-  const bottomBound = useSlotAreas((s) => s.bindings[BOTTOM_AREA] !== undefined);
-  if (mainSlot && bottomBound && !bottomExpanded) setBottomExpanded(true);
-  const bottomCollapsed = useSlotAreas(
-    (s) => mainSlot && !bottomExpanded && !areaShows(s, BOTTOM_AREA, cliTeam),
-  );
   // The primary area's tile bodies draw in the main row's body layer, which carries its id with
   // main's slot on.
   const primaryArea = useSlotAreas((s) => s.areas.find((a) => a.primary)?.id);
@@ -201,9 +192,8 @@ export function Workbench() {
   const terminalSplitShown = useViewerStore((s) => isTerminalSplitShown(s, cliTeam !== null));
   const terminalSplitRatio = useTerminalSplitRatio();
   const setTerminalSplitRatio = useViewerStore((s) => s.setTerminalSplitRatio);
-  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves. The
-  // saved split may be the slot's, past the pane's bounds; the pane holds its own.
-  const splitRatio = bottomCollapsed ? 1 : boundSplitRatio(terminalSplitRatio, bottomSlot);
+  // The saved split may be the slot's, past the pane's bounds; the pane holds its own.
+  const splitRatio = boundSplitRatio(terminalSplitRatio, bottomSlot);
   // Shown, the bottom slot opens over main or pushes it up, as its panel mode says; hidden, the
   // two lay out alike. Over main, it is its share of the column in pixels, never under its floor
   // and never over main's (a window shrunk after the slot grew leaves main its floor).
@@ -215,10 +205,6 @@ export function Workbench() {
   });
   const bottomShown = bottomSlot && cliTeam !== null && terminalSplitShown;
   const bottomOver = bottomShown && bottomLayout.edgeOffset !== null;
-  const setSlotRatio = (ratio: number) => {
-    setBottomExpanded(true);
-    setTerminalSplitRatio(ratio);
-  };
   // Full screen needs a view to give way to: with the active team not (yet) open, the empty-state
   // ladder stays reachable beside the CLI.
   const isConsole = useViewerStore((s) => isConsoleLayout(s, shownTeam !== null));
@@ -464,18 +450,16 @@ export function Workbench() {
               (bottomSlot ? (
                 // The slot's top edge resizes and collapses it, as the pane's border did. Hidden, it
                 // stays as the pane's kept border, the way back: with main as the team view the
-                // tray (the slot's strip) hides with it. The empty bottom held at its floor beside
-                // main isn't hidden, so a click expands it instead.
+                // tray (the slot's strip) hides with it.
                 <SlotEdge
                   containerRef={leftColumnRef}
                   axis="vertical"
                   place="bottom"
                   mainRatio={splitRatio}
-                  setMainRatio={setSlotRatio}
+                  setMainRatio={setTerminalSplitRatio}
                   dragVar={TERM_SPLIT_VAR}
                   collapsed={!terminalSplitShown}
                   onToggle={() => toggleTerminalWithFocus(cliTeam)}
-                  onExpand={bottomCollapsed ? () => setBottomExpanded(true) : undefined}
                   hotkeyActionId="viewer.toggle-terminal"
                   offset={bottomOver ? (bottomLayout.edgeOffset ?? undefined) : undefined}
                   menu={<PanelModeMenu panel="bottom" />}

@@ -181,7 +181,7 @@ afterEach(() => {
 });
 
 describe("Workbench: main's slot", () => {
-  it("main is the primary area, with the foreground and the strip, beside the team's nav; the bottom starts collapsed to its edge, its Agents list kept", async () => {
+  it("main is the primary area, with the foreground and the strip, beside the team's nav; the empty bottom keeps its split and offers its picker, its Agents list kept", async () => {
     seed();
     slotsOn();
     await mount();
@@ -202,12 +202,12 @@ describe("Workbench: main's slot", () => {
     // The strip, with tiles on, is the tray's open work strip: main's top row.
     expect(all("[data-testid='open-work-strip']")).toHaveLength(1);
     expect(main.contains(q("[data-testid='open-work-strip']"))).toBe(true);
-    // The one CLI host stays in the bottom, for the window's terminal keys, hidden with it.
+    // The one CLI host stays in the bottom, for the window's terminal keys, holding its empty state.
     expect(all("[data-xterm-host]")).toHaveLength(1);
     expect(liveInstanceCount("cli")).toBe(1);
     const bottom = q("[data-workspace-slot='bottom']")!;
     expect(bottom.contains(q("[data-xterm-host]"))).toBe(true);
-    expect(q("[data-xterm-host]")!.checkVisibility()).toBe(false);
+    expect(q("[data-xterm-host]")!.checkVisibility()).toBe(true);
     expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
       "Bottom · No workspace",
     );
@@ -215,15 +215,20 @@ describe("Workbench: main's slot", () => {
     for (const id of ["terminal-empty-state-start-agent", "workspace-terminal-empty-start-agent"])
       expect(bottom.querySelector(`[data-testid='${id}']`)).toBeNull();
     expect(bottom.textContent).not.toMatch(/start an agent/i);
-    // Collapsed to its edge: the split reads as all main, so the bottom holds its floor, with its
-    // edge to drag it open again and its Agents list beside it.
+    // Under its line, its picker: the team's other open workspace, main's left out.
+    expect(bottom.querySelector("[data-testid='slot-area-open-workspace']")).toHaveTextContent(
+      "Open workspace here",
+    );
+    // It keeps the saved split, its floor under it, with its edge and its Agents list beside it.
     const section = q("[data-testid='terminal-section']")!;
-    expect(section.style.flex).toContain(`calc(1 - var(${TERM_SPLIT_VAR}, 1))`);
+    expect(section.style.flex).toMatch(
+      new RegExp(`calc\\(1 - var\\(${TERM_SPLIT_VAR}, 0\\.\\d+\\)\\)`),
+    );
     expect(section.style.minHeight).toContain(SLOT_FLOOR_VAR);
     expect(q("[data-testid='terminal-drag-handle']")).not.toBeNull();
     expect(section.contains(q("[data-testid='agents-dock']"))).toBe(true);
     // Main takes the rest, above its own floor.
-    expect(region().style.flex).toContain(`var(${TERM_SPLIT_VAR}, 1)`);
+    expect(region().style.flex).toMatch(new RegExp(`var\\(${TERM_SPLIT_VAR}, 0\\.\\d+\\)`));
   });
 
   describe("moving the bottom's workspace to main keeps the bottom's height", () => {
@@ -286,31 +291,6 @@ describe("Workbench: main's slot", () => {
     expect(all("[data-team-view]").length).toBeGreaterThan(0);
     for (const view of all("[data-team-view]"))
       expect(view).toHaveAttribute("data-viewer", "false");
-  });
-
-  it("the empty bottom held at its floor: a click on its edge expands it to the saved split, never hides it", async () => {
-    for (const open of ["click", "Enter"] as const) {
-      seed();
-      useViewerStore.setState({ terminalSplitRatio: 0.6 });
-      slotsOn();
-      await mount();
-      const section = () => q("[data-testid='terminal-section']")!;
-      const edge = () => q("[data-testid='terminal-drag-handle']")!;
-      expect(section().style.flex, open).toContain(`var(${TERM_SPLIT_VAR}, 1)`);
-      expect(edge().getAttribute("aria-describedby"), open).not.toBeNull();
-      expect(
-        document.getElementById(edge().getAttribute("aria-describedby")!),
-        open,
-      ).toHaveTextContent(/^Click to expand · drag to resize/);
-      if (open === "click") fireEvent.click(edge());
-      else fireEvent.keyDown(edge(), { key: "Enter" });
-      expect(useViewerStore.getState().layoutMode, open).not.toBe("viewer");
-      expect(section().style.flex, open).toContain(`var(${TERM_SPLIT_VAR}, 0.6)`);
-      // Expanded, its edge collapses it as the pane's border did.
-      fireEvent.click(edge());
-      expect(useViewerStore.getState().layoutMode, open).toBe("viewer");
-      cleanup();
-    }
   });
 
   it("main keeps an 80px floor over the shown bottom, and none while it is hidden", async () => {

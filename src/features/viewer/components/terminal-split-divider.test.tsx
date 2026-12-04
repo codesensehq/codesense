@@ -411,7 +411,6 @@ describe("the bottom slot's top edge", () => {
     viewerRatio?: number;
     collapsed?: boolean;
     onToggle?: () => void;
-    onExpand?: () => void;
   }
   function Slot({ viewerRatio = 0.55, ...toggle }: SlotProps) {
     const leftColumnRef = useRef<HTMLDivElement>(null);
@@ -614,27 +613,6 @@ describe("the bottom slot's top edge", () => {
       expect(screen.getByRole("status")).toHaveTextContent("");
       fireEvent.pointerUp(handle, { pointerId: 1, clientY: 60 });
       expect(onToggle).not.toHaveBeenCalled();
-    });
-
-    it("held at its floor (onExpand), a click expands it instead, while a snap still collapses it", () => {
-      const onToggle = vi.fn();
-      const onExpand = vi.fn();
-      render(<Slot viewerRatio={1} onToggle={onToggle} onExpand={onExpand} />);
-      fireEvent.click(edge());
-      fireEvent.keyDown(edge(), { key: "Enter" });
-      expect(onExpand).toHaveBeenCalledTimes(2);
-      expect(onToggle).not.toHaveBeenCalled();
-      expect(
-        screen.getByText(/click to expand · drag to resize/i, { selector: ".sr-only" }),
-      ).toHaveTextContent(/Enter expands/);
-      // From the floor (840) to 975: the slot would be 25px.
-      const handle = screen.getByTestId("terminal-drag-handle");
-      fireEvent.pointerDown(handle, { pointerId: 1, clientY: 840 });
-      fireEvent.pointerMove(handle, { pointerId: 1, clientY: 975 });
-      act(() => flushFrame());
-      fireEvent.pointerUp(handle, { pointerId: 1, clientY: 975 });
-      expect(onToggle).toHaveBeenCalledTimes(1);
-      expect(onExpand).toHaveBeenCalledTimes(2);
     });
   });
 
