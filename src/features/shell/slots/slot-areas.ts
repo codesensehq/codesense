@@ -53,6 +53,7 @@ export function registerSlotArea({ id, primary }: Omit<SlotArea, "landmark">): (
   const first = areas.find((a) => a.primary);
   if (primary && first) throw new Error(`slot area ${id}: ${first.id} is already the primary area`);
   const area: SlotArea = { id, primary, landmark: areaLandmark(id, primary) };
+  hookViewer();
   useSlotAreas.setState((s) => ({ areas: [...s.areas, area] }));
   return () => {
     // An area going away gives its workspace back to the foreground, so nothing is hidden.
@@ -160,24 +161,32 @@ export function unbindArea(areaId: string): void {
   useViewerStore.getState().closeWorkspaceScope(key);
 }
 
-// A workspace's tree goes when it closes, its team closes or its key changes (a renamed team, a
-// story whose id arrived): its area goes back to empty.
-useViewerStore.subscribe((viewer) => {
-  const { bindings } = useSlotAreas.getState();
-  for (const [areaId, key] of Object.entries(bindings)) {
-    if (!Object.hasOwn(viewer.workspaceTileLayout, key)) {
-      useSlotAreas.setState((s) => {
-        const { [areaId]: _left, ...rest } = s.bindings;
-        return { bindings: rest };
-      });
-    }
-  }
-});
+let viewerHooked = false;
 
-// Activating a workspace an area shows focuses that area.
-setBoundWorkspaceShower((key) => {
-  const state = useSlotAreas.getState();
-  const areaId = areaShowing(state, key);
-  const area = areaId ? state.areas.find((a) => a.id === areaId) : undefined;
-  if (area) focusLandmarkStop(area.landmark);
-});
+/** Hooks the viewer store once, on the first area's registration: until an area registers, no
+ *  workspace can be bound, so importing this module reads nothing of the store's. */
+function hookViewer(): void {
+  if (viewerHooked) return;
+  viewerHooked = true;
+  // A workspace's tree goes when it closes, its team closes or its key changes (a renamed team, a
+  // story whose id arrived): its area goes back to empty.
+  useViewerStore.subscribe((viewer) => {
+    const { bindings } = useSlotAreas.getState();
+    for (const [areaId, key] of Object.entries(bindings)) {
+      if (!Object.hasOwn(viewer.workspaceTileLayout, key)) {
+        useSlotAreas.setState((s) => {
+          const { [areaId]: _left, ...rest } = s.bindings;
+          return { bindings: rest };
+        });
+      }
+    }
+  });
+
+  // Activating a workspace an area shows focuses that area.
+  setBoundWorkspaceShower((key) => {
+    const state = useSlotAreas.getState();
+    const areaId = areaShowing(state, key);
+    const area = areaId ? state.areas.find((a) => a.id === areaId) : undefined;
+    if (area) focusLandmarkStop(area.landmark);
+  });
+}

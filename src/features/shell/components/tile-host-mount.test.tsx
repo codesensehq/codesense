@@ -199,7 +199,6 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
   selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
   terminalTabMirrorRows: () => [],
-  setBoundWorkspaceShower: () => {},
 }));
 // The name reads the whole store, which this one mocks; `tiles-landmark-label.test.ts` covers it.
 vi.mock("@/features/viewer/lib/tiles-landmark-label", () => ({
