@@ -204,7 +204,8 @@ jobs:
       - name: Run the @p0 tile specs
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts
-          --project=tiles-webkit --project=tiles-chromium --grep @p0
+          --project=tiles-webkit --project=tiles-chromium --project=tiles-bottom-slot-chromium
+          --grep @p0
       - name: Upload failure traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -220,7 +221,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: tiles-p1-report.json
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts
-          --project=tiles-webkit --project=tiles-chromium --grep @p1 --pass-with-no-tests
+          --project=tiles-webkit --project=tiles-chromium --project=tiles-bottom-slot-chromium
+          --grep @p1 --pass-with-no-tests
           --reporter=list,json
       - name: Upload the @p1 report
         if: ${{ !cancelled() }}

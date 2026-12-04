@@ -55,6 +55,26 @@ export default defineConfig({
       testMatch: /tiles\/.*\.spec\.ts$/,
       use: { ...devices["Desktop Chrome"] },
     },
+    // The tiles specs that the bottom slot must not change, run again with its setting on: the
+    // mock reads `mock.tilesBottomSlot`, so their `/?tiles=on` URLs stay as they are. (The bottom
+    // slot's own spec turns it on itself, in the two projects above.)
+    {
+      name: "tiles-bottom-slot-chromium",
+      testMatch:
+        /tiles\/(?:terminal-one-copy|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses)\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(BASE_URL).origin,
+              localStorage: [{ name: "mock.tilesBottomSlot", value: "on" }],
+            },
+          ],
+        },
+      },
+    },
   ],
   webServer: process.env.BASE_URL
     ? undefined

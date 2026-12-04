@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, tilesFillWindow, writeLayout } from "./fixtures/app-layout";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
@@ -104,7 +104,7 @@ async function open(page: Page) {
       }),
     )
     .toBe(true);
-  await page.getByRole("button", { name: "Full screen" }).click();
+  await tilesFillWindow(page);
   await holdLayout(page, TEAM_KEY);
   await writeLayout(page, TEAM_KEY, TREE);
   await expect

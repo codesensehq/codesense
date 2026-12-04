@@ -93,3 +93,15 @@ export const showAgain = (page: Page, teamKey: string, label: string, number: nu
   );
 
 type Invoke = (command: string, args: unknown) => Promise<unknown>;
+
+/** Whether the bottom of the window is the workspace slot (`tilesBottomSlot`, read at boot). */
+export const bottomSlotOn = (page: Page) =>
+  page.evaluate(() => window.__stores?.useViewerStore.getState().terminalLayout.bottomSlot === true);
+
+/** Gives the tiles the window's height: the CLI's Full screen, or, as the bottom slot (which has
+ *  no full screen), the slot at main's floor. */
+export async function tilesFillWindow(page: Page) {
+  if (await bottomSlotOn(page))
+    await page.evaluate(() => window.__stores!.useViewerStore.getState().setTerminalSplitRatio(0.1));
+  else await page.getByRole("button", { name: "Full screen" }).click();
+}
