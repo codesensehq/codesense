@@ -26,7 +26,11 @@ import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
 import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
-import { isTerminalColumnShown, isTerminalVisible } from "@/features/viewer/lib/terminal-column";
+import {
+  isRightSlot,
+  isTerminalColumnShown,
+  isTerminalVisible,
+} from "@/features/viewer/lib/terminal-column";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
@@ -9806,6 +9810,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // A host push can return focus to This Mac without a viewer selection verb.
     // Save that clearing too, so restart cannot resurrect the old remote choice.
     if (input.kind === "change" && focusChanged && get().stateLoaded) get().persistState();
+    // The mirror says whether the right slot is on; it is never saved.
+    if (input.kind === "rightSlot" && outcome === "applied") void syncLiveViewerMirror();
     return outcome;
   },
 
@@ -14482,6 +14488,8 @@ export function viewerMirrorFields(state: ViewerState): Record<string, unknown> 
     softClosedWorkspaces: state.softClosedWorkspaces,
     statusNavPinnedPaths: state.statusNavPinnedPaths,
     terminalTabs: terminalTabMirrorRows(state),
+    // Only while on: MCP refuses `rightPaneOpen` then, as there is no right pane.
+    ...(isRightSlot(state) ? { rightSlot: true } : {}),
   };
 }
 

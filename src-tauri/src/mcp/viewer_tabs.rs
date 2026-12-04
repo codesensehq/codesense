@@ -49,9 +49,12 @@ pub(crate) fn tab_patch_error(patch: &Value, current: &Value, tiles: bool) -> Op
 /// Why `patch` can't open or close the right pane, or `None` when it can (or doesn't try). With
 /// the right slot on (the viewer's `current` says `rightSlot`), the right pane and its bar are
 /// gone, so `rightPaneOpen` is refused rather than reported as done.
-#[allow(unused_variables)]
 pub(crate) fn right_slot_patch_error(patch: &Value, current: &Value) -> Option<String> {
-    None
+    let slot = current.get("rightSlot").and_then(Value::as_bool) == Some(true);
+    (slot && patch.get("rightPaneOpen").is_some()).then(|| {
+        "rightPaneOpen: the right slot is on, so there is no right pane; open the surface with tile_open"
+            .to_owned()
+    })
 }
 
 #[cfg(test)]

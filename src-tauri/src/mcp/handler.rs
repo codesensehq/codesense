@@ -2567,6 +2567,7 @@ impl CodesenseHandler {
         }
         if let Some(message) =
             super::viewer_tabs::tab_patch_error(&patch, &current, self.tiles_on())
+                .or_else(|| super::viewer_tabs::right_slot_patch_error(&patch, &current))
         {
             return ok_json(serde_json::json!({"status":"invalid", "message":message}));
         }
