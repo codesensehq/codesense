@@ -136,6 +136,7 @@ import {
   placeKeysInTiles,
   tryOpenKeyInTiles,
   undoTileLayout,
+  workspaceLeavesOf,
 } from "./tile-key-actions";
 import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
@@ -191,8 +192,9 @@ function focusIn(cell: string) {
 }
 
 /** Draws the tiles as the host does: a body per tab, only the shown one visible, each with its
- *  cell's own frame and tab bar. `focus` puts keyboard focus on that cell's shown tab. */
-function draw(focus?: string) {
+ *  cell's own frame and tab bar, and a workspace's own body its terminal unless `terminals` is
+ *  off. `focus` puts keyboard focus on that cell's shown tab. */
+function draw(focus?: string, { terminals = true } = {}) {
   document.body.replaceChildren();
   resetTileFileChangeForTests();
   for (const cell of leafWorkspaceIds(tree())) {
@@ -208,11 +210,17 @@ function draw(focus?: string) {
         tab.setAttribute("role", "tab");
         tab.setAttribute("aria-selected", String(tabKey === active));
       }
+      if (terminals && key === cell && workspaceLeavesOf(TEAM).has(cell)) {
+        frame.appendChild(document.createElement("div")).className = "xterm";
+        frame.lastElementChild?.appendChild(document.createElement("textarea"));
+      }
     }
   }
   if (focus) shownTab(focus)?.focus();
 }
 
+const terminalOf = (workspace: string) =>
+  queryShown(`[data-tile-body="${workspace}"][data-tile-shown="true"] .xterm textarea`);
 const shownTab = (cell: string) =>
   queryShown(`[data-tile-shown="true"] [data-tile-frame="${cell}"] [aria-selected="true"]`);
 /** Waits out the frames a focus move takes to find a tile that has just rendered. */
@@ -228,9 +236,9 @@ function domFocus(): [string | undefined, string | undefined] {
   ];
 }
 
-function seed(root: MosaicNode = TREE, focus: string | null = BOARD) {
+function seed(root: MosaicNode = TREE, focus: string | null = BOARD, workspaces = [ws("w1")]) {
   useViewerStore.setState({
-    workspaces: { [TEAM]: [ws("w1")] },
+    workspaces: { [TEAM]: workspaces },
     activeWorkspace: { [TEAM]: "w1" },
     foregroundLayout: { [TEAM]: { preset: "custom", root } } as never,
     foregroundLayoutByRail: {},
@@ -287,9 +295,8 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
     expect(undo.record).not.toHaveBeenCalled();
   });
 
-  it("a tree of workspaces alone keeps today's keys, and an open joins the current workspace", () => {
+  it("an open in a tree of workspaces alone joins the current workspace", () => {
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
-    expect(focusTileToward("right")).toBe(false);
     expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
     expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: SPEC });
   });
@@ -413,6 +420,28 @@ describe("focus moves", () => {
     expect(focusTileToward("right")).toBe(true);
     expect(focused()).toBe(PLAN);
     expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+
+  it("between workspace tiles alone, and falls through at an edge", async () => {
+    const pair: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      sizes: [50, 50],
+      children: [leaf("w1"), leaf("w2")],
+    };
+    seed(pair, null, [ws("w1"), ws("w2")]);
+    useViewerStore.setState({ terminalVisible: false });
+    draw();
+    expect(focusTileToward("right")).toBe(true);
+    expect(s().activeWorkspace[TEAM]).toBe("w2");
+    await frames();
+    expect(document.activeElement).toBe(terminalOf("w2"));
+    // Nothing that way: today's fallback runs (cell nav in a grid, the blocked-nav nudge).
+    expect(focusTileToward("right")).toBe(false);
+    expect(s().activeWorkspace[TEAM]).toBe("w2");
+    seed(leaf("w1"), null, [ws("w1"), ws("w2")]);
+    draw();
+    expect(focusTileToward("left")).toBe(false);
   });
 });
 
@@ -851,6 +880,38 @@ describe("keyboard focus", () => {
     expect(focusTileToward("left")).toBe(true);
     await frames();
     expect(domFocus()).toEqual([BOARD, NOTES]);
+  });
+
+  it("lands in a workspace tile's terminal with the terminal pane hidden", async () => {
+    seed(TREE, BOARD);
+    useViewerStore.setState({ terminalVisible: false });
+    draw(BOARD);
+    expect(focusTileToward("left")).toBe(true);
+    await frames();
+    expect(document.activeElement).toBe(terminalOf("w1"));
+    expect(domFocus()).toEqual(["w1", "w1"]);
+  });
+
+  it("lands on a workspace tile's shown tab when it has no terminal", async () => {
+    seed(TREE, BOARD);
+    useViewerStore.setState({ terminalVisible: false });
+    // Its terminal isn't mounted yet.
+    draw(BOARD, { terminals: false });
+    expect(focusTileToward("left")).toBe(true);
+    await frames();
+    expect(domFocus()).toEqual(["w1", "w1"]);
+    // A joined tab is shown, so its terminal's body is hidden.
+    seed(TREE, BOARD);
+    useViewerStore.setState({ terminalVisible: false });
+    useTileCellTabs.getState().update(TEAM, (byCell) => {
+      const next = new Map(byCell);
+      next.set("w1", { keys: ["w1", SPEC], active: SPEC });
+      return next;
+    });
+    draw(BOARD);
+    expect(focusTileToward("left")).toBe(true);
+    await frames();
+    expect(domFocus()).toEqual(["w1", SPEC]);
   });
 
   it("never lands in a warm team hidden behind this one", async () => {
