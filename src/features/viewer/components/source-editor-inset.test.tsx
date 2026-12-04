@@ -678,10 +678,15 @@ describe("SourceEditorInset — edit + save (SLW-WDE-2)", () => {
   });
 
   it("race guard: a save resolving after another tab opens never touches that tab", async () => {
-    // File A's write hangs until released — simulating a still-in-flight save.
+    // File A's write hangs until released — simulating a still-in-flight save. The save hashes
+    // its lock before it writes, so the write can start after b.ts opens: release it only once
+    // it has started.
     let releaseA: () => void = () => {};
-    writeWorktreeFileMock.mockImplementationOnce(
-      () => new Promise<void>((r) => (releaseA = () => r())),
+    const writeStarted = new Promise<void>((started) =>
+      writeWorktreeFileMock.mockImplementationOnce(() => {
+        started();
+        return new Promise<void>((r) => (releaseA = () => r()));
+      }),
     );
     readFileMock.mockResolvedValueOnce("const x = 1;\n"); // a.ts
     render(<SourceEditorInset workspace={ws} seedRelPath={null} onClose={vi.fn()} />);
@@ -697,7 +702,10 @@ describe("SourceEditorInset — edit + save (SLW-WDE-2)", () => {
     );
 
     // A's write resolves — B is untouched and A reads clean.
-    releaseA();
+    await act(async () => {
+      await writeStarted;
+      releaseA();
+    });
     await waitFor(() => expect(screen.queryByTestId("worktree-dirty-dot")).not.toBeInTheDocument());
     expect(activePane().getByTestId("editor-textarea")).toHaveValue("export const b = 3;\n");
   });
@@ -2248,15 +2256,23 @@ describe("SourceEditorInset — no-drop rules under races (review round 3)", () 
     const textarea = await openTextFile();
     fireEvent.change(textarea, { target: { value: "keep this\n" } });
     let resolveWrite: () => void = () => {};
-    writeWorktreeFileMock.mockImplementationOnce(
-      () => new Promise<void>((r) => (resolveWrite = r)),
+    // The save hashes its lock (WebCrypto, off the main thread) before it writes, so the write
+    // can start after b.ts opens: resolve it only once it has started.
+    const writeStarted = new Promise<void>((started) =>
+      writeWorktreeFileMock.mockImplementationOnce(() => {
+        started();
+        return new Promise<void>((r) => (resolveWrite = r));
+      }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Close a.ts (unsaved changes)" }));
     fireEvent.click(screen.getByTestId("worktree-discard-confirm-save"));
     readFileMock.mockResolvedValueOnce("b\n");
     fireEvent.click(screen.getByTestId("pick-other"));
     expect(await screen.findByTestId("worktree-tab-b.ts")).toBeInTheDocument();
-    await act(async () => resolveWrite());
+    await act(async () => {
+      await writeStarted;
+      resolveWrite();
+    });
     await waitFor(() => expect(screen.queryByTestId("worktree-tab-a.ts")).not.toBeInTheDocument());
     expect(screen.getByTestId("worktree-tab-b.ts")).toBeInTheDocument();
   });
