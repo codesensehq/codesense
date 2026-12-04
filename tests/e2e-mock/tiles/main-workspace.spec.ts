@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, mainSlotOn } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
 import {
   TEAM_KEY,
   cellTabs,
@@ -26,8 +26,10 @@ const RIVERSIDE = `${ORG}:${TEAM}`;
 /** The bottom slot's floor (`SLOT_FLOOR_PX`), its height while collapsed. */
 const SLOT_FLOOR = 160;
 
-// Every test here runs with both slot settings on, whatever project runs it.
+// Every test here runs with both slot settings on, whatever project runs it, and starts on the
+// team, not on the Foreman's landing.
 test.beforeEach(async ({ page }) => {
+  await skipForemanLanding(page);
   await page.addInitScript(() => {
     localStorage.setItem("mock.tilesBottomSlot", "on");
     localStorage.setItem("mock.tilesMainWorkspace", "on");
