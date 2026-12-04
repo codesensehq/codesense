@@ -4,7 +4,7 @@
  * with its icon, its name as its tooltip and (the Inbox) its count; a pin past the third goes in at once and a
  * full bar says so; and the Move to row's text, read before any click.
  */
-import { act, render, screen, waitFor, within } from "@/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test-utils";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,16 +20,20 @@ vi.mock("@/tauri/commands", async (original) => ({
 }));
 vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
 
-import { PinnedEdge, pinTile } from "./pinned-edge";
+import { EMPTY_BAR_TOGGLE, PinnedEdge, pinTile } from "./pinned-edge";
 import {
   BAR_FULL_LINE,
+  BAR_RESTORE_REFUSED_LINE,
+  emptiedByPerson,
   pinEdgeRow,
   placedAmong,
+  replacePins,
   showPin,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -52,19 +56,72 @@ describe("the default edge", () => {
     expect(backend.writes).toEqual([[INBOX, NOTES]]);
   });
 
-  it("keeps an existing entry, even an empty one", async () => {
-    backend.pins = [NOTES];
+  it("seeds the defaults again when the pins read empty, whatever an older build recorded", async () => {
+    // An older build recorded the first seed; the store now reads no pins (a lost or moved file).
     localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
+    backend.pins = [];
+    render(<PinnedEdge />);
+    const pins = within(await edge()).findAllByRole("button", { name: /pinned/ });
+    expect((await pins).map((pin) => pin.dataset.pin)).toEqual([INBOX, NOTES]);
+    expect(backend.writes).toEqual([[INBOX, NOTES]]);
+  });
+
+  it("keeps a bar the person emptied empty, with its rail and toggle still drawn", async () => {
+    backend.pins = [NOTES];
     const { unmount } = render(<PinnedEdge />);
     await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([NOTES]));
+    await act(async () => {
+      expect(await replacePins([])).toBe(true);
+    });
     unmount();
-    backend.pins = [];
     usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
     render(<PinnedEdge />);
     await waitFor(() => expect(commandsMock.windowPinsRead).toHaveBeenCalledTimes(2));
     await act(async () => {});
-    expect(backend.writes).toEqual([]);
+    expect(backend.writes).toEqual([[]]);
+    const rail = await edge();
+    expect(within(rail).queryAllByRole("button", { name: /pinned/ })).toHaveLength(0);
+    expect(within(rail).getByRole("button", { name: "Right bar" })).toHaveAttribute(
+      "title",
+      EMPTY_BAR_TOGGLE,
+    );
+  });
+
+  it("an empty bar's toggle pins the defaults again and shows the first", async () => {
+    backend.pins = [NOTES];
+    render(<PinnedEdge />);
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([NOTES]));
+    await act(async () => {
+      await replacePins([]);
+    });
+    fireEvent.click(within(await edge()).getByRole("button", { name: "Right bar" }));
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([INBOX, NOTES]));
+    expect(usePinnedEdge.getState().open).toBe(INBOX);
+    // A pin again clears the record: a later empty read seeds the defaults.
+    expect(emptiedByPerson("acme")).toBe(false);
+  });
+
+  it("says so on the status line when the store refuses an empty bar's defaults", async () => {
+    backend.pins = [NOTES];
+    render(<PinnedEdge />);
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([NOTES]));
+    await act(async () => {
+      await replacePins([]);
+    });
+    backend.refuse = "no-org";
+    fireEvent.click(within(await edge()).getByRole("button", { name: "Right bar" }));
+    await waitFor(() => expect(getStatusLineState().line?.text).toBe(BAR_RESTORE_REFUSED_LINE));
+    expect(usePinnedEdge.getState().pins).toEqual([]);
+    expect(usePinnedEdge.getState().open).toBeNull();
+  });
+
+  it("draws no rail and no toggle with no active org", async () => {
+    useOrgStore.setState({ activeOrgSlug: null });
+    render(<PinnedEdge />);
+    await act(async () => {});
     expect(screen.queryByRole("complementary", { name: "Pinned" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Right bar" })).toBeNull();
+    expect(commandsMock.windowPinsRead).not.toHaveBeenCalled();
   });
 
   it("draws each pin as a 32 px strip with its icon and no caption, the Inbox with its count", async () => {
@@ -77,7 +134,10 @@ describe("the default edge", () => {
       expect(pin.querySelector("svg")).not.toBeNull();
       expect(pin.querySelector("[data-pin-caption]")).toBeNull();
     }
-    await waitFor(() => expect(inbox.querySelector("[data-pin-badge]")?.textContent).toBe("2"));
+    // The count loads the mock backend on first use, which can take past the default wait.
+    await waitFor(() => expect(inbox.querySelector("[data-pin-badge]")?.textContent).toBe("2"), {
+      timeout: 5000,
+    });
     expect(inbox.textContent).toBe("2");
     expect(notes.textContent).toBe("");
     expect(notes.querySelector("[data-pin-badge]")).toBeNull();
@@ -104,10 +164,6 @@ describe("the default edge", () => {
 
 describe("past three pins", () => {
   const many = (n: number) => Array.from({ length: n }, (_, i) => `file:pin-${i}.md`);
-
-  beforeEach(() => {
-    localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
-  });
 
   it("pins a fourth in one step, with no chooser", async () => {
     backend.pins = [INBOX, NOTES, DASHBOARD];
@@ -156,7 +212,6 @@ describe("re-renders", () => {
 describe("pinTile", () => {
   it("pins a key with room in one write, and a pinned key again writes nothing", async () => {
     backend.pins = [INBOX];
-    localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
     render(<PinnedEdge />);
     await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([INBOX]));
     await expect(pinTile(STORY)).resolves.toBe("pinned");
@@ -174,7 +229,6 @@ describe("pinTile", () => {
 
   it("a refused write pins nothing", async () => {
     backend.pins = [INBOX];
-    localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
     render(<PinnedEdge />);
     await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([INBOX]));
     backend.refuse = "no-org";

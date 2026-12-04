@@ -106,13 +106,17 @@ export function WorkspaceChatCompose({
   // Send off until it is removed.
   const [refused, setRefused] = useState<string | null>(null);
   const [stageNote, setStageNote] = useState<string | null>(null);
-  useEffect(() => {
+  // A newly staged GIF, picked here or set in the host's draft, clears the image, the refused
+  // file and the note. Adjusted during render, not in an effect.
+  const [seenMedia, setSeenMedia] = useState(media);
+  if (media !== seenMedia) {
+    setSeenMedia(media);
     if (media) {
       setImage(null);
       setRefused(null);
       setStageNote(null);
     }
-  }, [media]);
+  }
   const dropEnabled = useRef(visible && !sending);
   useEffect(() => {
     dropEnabled.current = visible && !sending;

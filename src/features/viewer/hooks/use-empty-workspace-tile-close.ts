@@ -225,15 +225,18 @@ function closeLeaf(
 
 /** Drops the close waiting on `key`, closing the tabs that exited cleanly while it waited. With
  *  `keep`, the tabs it waited on stay what the rule last saw in that tile, so the close is weighed
- *  again when the rule next runs for its team (the team shown again after a switch). */
+ *  again when the rule next runs for its team (the team shown again after a switch), and the tabs
+ *  that exited meanwhile count as running, so that pass finds their exits again. */
 function cancel(state: RuleState, key: string, { keep = false } = {}): void {
   const pending = state.pending.get(key);
   if (!pending) return;
   clearTimeout(pending.timer);
   state.pending.delete(key);
   setTileClosing(pending.teamKey, pending.leaf, false);
-  if (keep) {
-    state.seen.get(pending.teamKey)?.live.set(pending.leaf, pending.before);
+  const seen = keep ? state.seen.get(pending.teamKey) : undefined;
+  if (seen) {
+    seen.live.set(pending.leaf, pending.before);
+    for (const tab of pending.exits) seen.running.add(tab.sessionId);
     return;
   }
   for (const tab of pending.exits) endEndedTab(pending.teamKey, pending.leaf, tab.id);
@@ -345,6 +348,15 @@ export function useEmptyWorkspaceTileClose(
   doc: Document | undefined = typeof document === "undefined" ? undefined : document,
 ): void {
   const state = useRef<RuleState>({ seen: new Map(), pending: new Map() });
+  // Set when the rule unmounts (tiles turned off), before the effect below cleans up:
+  // its state goes with it, so a close then finishes the exits it held instead of carrying them.
+  const unmounting = useRef(false);
+  useLayoutEffect(() => {
+    unmounting.current = false;
+    return () => {
+      unmounting.current = true;
+    };
+  }, []);
   // Before paint: the store's own change runs the rule, so a closing tile never draws empty.
   useLayoutEffect(() => {
     if (!teamKey) return;
@@ -388,8 +400,9 @@ export function useEmptyWorkspaceTileClose(
     });
     return () => {
       off();
+      const keep = !unmounting.current;
       for (const key of [...rule.pending.keys()]) {
-        if (rule.pending.get(key)?.teamKey === teamKey) cancel(rule, key, { keep: true });
+        if (rule.pending.get(key)?.teamKey === teamKey) cancel(rule, key, { keep });
       }
     };
   }, [teamKey, doc]);

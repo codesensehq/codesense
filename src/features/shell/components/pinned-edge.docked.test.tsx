@@ -34,7 +34,6 @@ const many = (n: number) => Array.from({ length: n }, (_, i) => `file:pin-${i}.m
 
 beforeEach(() => {
   resetWorld();
-  localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
   useViewerStore.setState({
     rightPaneOpen: false,
     rightPaneRatio: 0.33,
@@ -92,6 +91,11 @@ describe("the docked column", () => {
   it("is drawn beside the tiles at its share of the bar row", () => {
     const column = dock();
     expect(column.style.flex).toBe("0 0 339.9px");
+  });
+
+  it("takes no pointer input: it paints over the body the tile host draws in its place", () => {
+    const column = dock();
+    expect(column.className.split(" ")).toContain("pointer-events-none");
   });
 
   it("draws nothing while closed", () => {

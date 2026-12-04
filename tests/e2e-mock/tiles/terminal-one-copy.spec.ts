@@ -192,7 +192,8 @@ test("one tile host mounts in the terminal section while it shows; hidden, the f
   page,
 }) => {
   await page.goto("/?agents=team&tiles=on");
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  // A cold dev server still serves the app's modules past the 5 s default, so the boot waits longer.
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   // The bottom slot ignores the saved visibility: it always shows.
   const slot = await bottomSlotOn(page);
@@ -213,8 +214,9 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
 }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
-  // The team, the saved trees and the terminal layout are read, so the view stops settling.
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  // The team, the saved trees and the terminal layout are read, so the view stops settling. The
+  // boot waits as long as on a cold dev server.
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   await tilesFillWindow(page);
   await holdLayout(page, TEAM_KEY);

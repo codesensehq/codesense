@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The bodies of the tab kinds a tile renders by key: a dashboard, a story page, a diff, Notes, the
- * Inbox, an agent and a workspace's Party room. A file's body and a shell's are not here: an HTML
+ * Inbox, an agent, a workspace's Party room and a page. A file's body and a shell's are not here: an HTML
  * file is the host's own doc body, other files come later, and a shell is the host's own terminal
  * body.
  */
@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { PartyTileBody } from "@/features/inbox/components/party-tile-body";
 import { AgentProblemGate } from "@/features/viewer/components/agent-problem-gate";
 import { DiffTileBody } from "@/features/viewer/components/diff-tile-body";
+import { PageTileBody } from "@/features/viewer/components/page-tile-body";
 import { StoryTileBody } from "@/features/viewer/components/story-tile-body";
 import { tileKindOf, type TileKind } from "@/shared/tiling/tile-kinds";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
@@ -50,7 +51,13 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   {
     kind: "notes",
     matches: ofKind("notes"),
-    Body: ({ tileKey }) => <ScratchSlotBody panelId={`tile:${tileKey}`} />,
+    // A column the tile's height, as the right pane's section is: the panel grows into it with
+    // `flex-1 min-h-0`, so its note scrolls inside the tile instead of growing past it.
+    Body: ({ tileKey }) => (
+      <div className="flex h-full min-h-0 flex-col">
+        <ScratchSlotBody panelId={`tile:${tileKey}`} />
+      </div>
+    ),
     skeleton: skeleton("notes"),
   },
   { kind: "inbox", matches: ofKind("inbox"), Body: InboxTileBody, skeleton: skeleton("inbox") },
@@ -58,4 +65,6 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   { kind: "agent", matches: ofKind("agent"), Body: AgentProblemGate, skeleton: skeleton("agent") },
   // A workspace's chat room, its Party.
   { kind: "party", matches: ofKind("party"), Body: PartyTileBody, skeleton: skeleton("party") },
+  // A page the viewer drew as a tab (Settings, Agents, …), by its virtual path.
+  { kind: "page", matches: ofKind("page"), Body: PageTileBody, skeleton: skeleton("page") },
 ];

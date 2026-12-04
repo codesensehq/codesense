@@ -2,6 +2,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 
 import { activeTeamKey, holdLayout, writeLayout } from "./app-layout";
+import { evaluateRetried } from "./evaluate";
 import type { SavedNode } from "./tile-host";
 
 /**
@@ -129,7 +130,8 @@ export async function pressMod(page: Page, key: string) {
 
 /** The keys of the tabs in each of the team's cells. */
 export const cellTabs = (page: Page) =>
-  page.evaluate(
+  evaluateRetried(
+    page,
     async ([cells, teamKey]) => {
       const { cellsOfTeam, useTileCellTabs } = await import(/* @vite-ignore */ cells);
       const byCell = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey) as Map<
@@ -143,7 +145,8 @@ export const cellTabs = (page: Page) =>
 
 /** The cell's tabs and its active one. */
 export const tabsOfCell = (page: Page, cell: string) =>
-  page.evaluate(
+  evaluateRetried(
+    page,
     async ([cells, tabs, teamKey, cell]) => {
       const { cellsOfTeam, useTileCellTabs } = await import(/* @vite-ignore */ cells);
       const { tabsOf } = await import(/* @vite-ignore */ tabs);
@@ -156,7 +159,8 @@ export const tabsOfCell = (page: Page, cell: string) =>
 
 /** The team's focused tile, as the tile-focus store holds it. */
 export const focusedCell = (page: Page) =>
-  page.evaluate(
+  evaluateRetried(
+    page,
     async ([focus, teamKey]) => {
       const { useTileFocus } = await import(/* @vite-ignore */ focus);
       return (useTileFocus.getState().byTeam[teamKey]?.focused ?? null) as string | null;
@@ -166,7 +170,8 @@ export const focusedCell = (page: Page) =>
 
 /** The team's tree as the window holds it, serialized. */
 export const shownTree = (page: Page) =>
-  page.evaluate(
+  evaluateRetried(
+    page,
     async ([store, teamKey]) => {
       const { useViewerStore } = await import(/* @vite-ignore */ store);
       return JSON.stringify(useViewerStore.getState().foregroundLayout[teamKey]?.root ?? null);

@@ -148,6 +148,10 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "window focus refresh of registry data; no input, no id lookup.",
   },
+  "src/features/viewer/hooks/use-tile-find-edit-keys.ts": {
+    count: 1,
+    reason: "Gated: the ⌘F keydown starts with `!isScopeActive(teamKey)`.",
+  },
   "src/features/viewer/hooks/use-tray-reorder.ts": {
     count: 8,
     reason:

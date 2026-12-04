@@ -33,6 +33,7 @@ import { StageRail } from "@/shared/components/stage-rail";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
+import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
@@ -203,6 +204,12 @@ export function tabFaceOfKey(
       return { key, kind, name: key };
     case "party":
       return partyTabFace({ key, room: key.slice("party:".length) });
+    case "page": {
+      // A page faces as its viewer tab did: the title its registration gives.
+      const ref = tileRefOfKey(key);
+      const path = ref?.kind === "page" ? ref.path : key;
+      return { key, kind, name: resolveVirtualTabTitle(path) ?? path };
+    }
   }
 }
 

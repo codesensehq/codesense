@@ -15,11 +15,13 @@
  * - Dismissing it: when the landing page itself is among the tabs just closed,
  *   the team stays empty until it is next entered, so the user can still close it.
  * - Never: before the saved viewer state is really restored, in console layout
- *   (opening a file would switch the layout), or into a team the user has left.
+ *   (opening a file would switch the layout), into a team the user has left, or
+ *   with the main workspace on (the viewer is hidden there and always reads empty).
  * - A content folder that is missing or empty (not cloned or synced yet) opens
  *   nothing; the next entry tries again.
  */
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { tilesMainWorkspaceEnabled } from "@/shared/lib/tiles-main-workspace";
 import { logger } from "@/shared/lib/logger";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -253,6 +255,7 @@ export async function openTeamLandingPage(input: {
 }): Promise<LandingOutcome> {
   const { org, team, justClosed = [], fresh = false, resolve = resolveTeamLandingPage } = input;
   const teamKey = buildTeamKey(org.slug, team.name);
+  if (await tilesMainWorkspaceEnabled()) return "skipped";
   const before = useViewerStore.getState();
   // Saved tabs come back with `loadPersistedState`; deciding before it finishes
   // would open the landing page over them (the boot watchdog can force

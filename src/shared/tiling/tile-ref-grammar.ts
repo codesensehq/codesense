@@ -70,3 +70,48 @@ export function isRoomId(room: string): boolean {
       return false;
   }
 }
+
+/** A page's name, the virtual path's `virtual://<name>`: a pane id's shape. */
+export const isPageName = (text: string): boolean => PANE_ID.test(text);
+
+/** The characters a page's rest keeps as they are; it encodes every other one. */
+const PAGE_KEPT = /^[A-Za-z0-9._~/-]$/;
+const PAGE_ARG_MAX = 1024;
+
+/** A page's rest, as `pageArgOf` encodes it: at most 1024 characters, the kept characters and
+ *  `%XX` (upper-case hex, never a kept character), no empty, `.` or `..` segment, and UTF-8
+ *  with no control character once decoded. */
+export function isPageArg(arg: string): boolean {
+  if (arg === "" || arg.length > PAGE_ARG_MAX) return false;
+  if (arg.split("/").some((segment) => segment === "" || segment === "." || segment === ".."))
+    return false;
+  for (let i = 0; i < arg.length; i += 1) {
+    if (PAGE_KEPT.test(arg[i])) continue;
+    const hex = /^%([0-9A-F]{2})/.exec(arg.slice(i))?.[1];
+    if (hex === undefined || PAGE_KEPT.test(String.fromCharCode(parseInt(hex, 16)))) return false;
+    i += 2;
+  }
+  return pageArgText(arg) !== null;
+}
+
+/** A page's rest decoded, or null when it is not UTF-8 or holds a control character. */
+export function pageArgText(arg: string): string | null {
+  try {
+    const text = decodeURIComponent(arg);
+    // eslint-disable-next-line no-control-regex
+    return /[\u0000-\u001f\u007f-\u009f]/.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/** `text` as a page's rest: every character but the kept ones as `%XX`. */
+export function pageArgOf(text: string): string | null {
+  try {
+    return encodeURIComponent(text)
+      .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+      .replaceAll("%2F", "/");
+  } catch {
+    return null;
+  }
+}

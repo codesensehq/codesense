@@ -38,6 +38,12 @@
 //!     `remote:<workspace id>`, `ws:<named workspace slug>` or `generic:<absolute directory>`):
 //!     machine-local, valid only in the private layer. The room is the rest after `party:`,
 //!     verbatim.
+//!   - `page:<name>[/<rest>]`: a page the app draws (Settings, Agents, a message, a diff route),
+//!     by its virtual path `virtual://<name>…`; machine-local, valid only in the private layer.
+//!     The name is `[a-z0-9][a-z0-9-]{0,63}`. The rest is the path after the name's `/` (or
+//!     its `?` or `#`, kept as `%3F` or `%23`), percent-encoded: at most 1024 characters of
+//!     `[A-Za-z0-9._~/-]` and `%XX` (upper-case hex, never a kept character), no empty, `.` or
+//!     `..` segment, and UTF-8 with no control character once decoded.
 //!
 //!   A story, worktree or note id keeps the local id's charset and length bound; an org is
 //!   `<owner>/<name>` or `<name>`, each part a local id; a pane id is `[a-z0-9][a-z0-9-]*`.
@@ -66,11 +72,13 @@ const DASHBOARD_PREFIX: &str = "dashboard:";
 const DIFF_PREFIX: &str = "diff:";
 const NOTES_PREFIX: &str = "notes:";
 const PARTY_PREFIX: &str = "party:";
+const PAGE_PREFIX: &str = "page:";
 const REMOTE_PREFIX: &str = "remote:";
 const NAMED_PREFIX: &str = "ws:";
 const GENERIC_PATH_MAX: usize = 4096;
 const LOCAL_ID_MAX: usize = 128;
 const SEGMENT_MAX: usize = 64;
+const PAGE_ARG_MAX: usize = 1024;
 
 /// Why `leaf` can't be stored in `layer`, or `None` when it can.
 pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
@@ -128,7 +136,7 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
     }
     Some(format!(
         "{leaf:?}: not a tile ref (agent:, doc:, docpath:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
-         generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
+         page:, generic:, root:, story:, ws:, integration:, a workspace or a terminal tab id)"
     ))
 }
 
@@ -183,6 +191,13 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
             "a party ref is party:<story:id|remote:id|ws:slug|generic:absolute directory>",
         );
     }
+    if let Some(rest) = leaf.strip_prefix(PAGE_PREFIX) {
+        return check(
+            is_page_rest(rest),
+            Reach::Private,
+            "a page ref is page:<name>[/<percent-encoded rest>]",
+        );
+    }
     if let Some(rest) = leaf.strip_prefix(DASHBOARD_PREFIX) {
         return Some(dashboard_reach(rest).ok_or(
             "a dashboard ref is dashboard:<built-in|private>:<org>/<pane id> or \
@@ -219,6 +234,56 @@ fn is_room_slug(slug: &str) -> bool {
         && !chars.any(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
 }
 
+/// A `page:` ref's rest: `<name>` or `<name>/<arg>`, the name a named workspace's slug's shape.
+fn is_page_rest(rest: &str) -> bool {
+    match rest.split_once('/') {
+        Some((name, arg)) => is_room_slug(name) && is_page_arg(arg),
+        None => is_room_slug(rest),
+    }
+}
+
+/// A page's encoded rest: at most 1024 characters, the kept characters and `%XX` (upper-case
+/// hex, never a kept character), no empty, `.` or `..` segment, and UTF-8 with no control
+/// character once decoded.
+fn is_page_arg(arg: &str) -> bool {
+    if arg.is_empty() || arg.len() > PAGE_ARG_MAX {
+        return false;
+    }
+    if arg
+        .split('/')
+        .any(|segment| matches!(segment, "" | "." | ".."))
+    {
+        return false;
+    }
+    let bytes = arg.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_page_kept(bytes[i]) {
+            decoded.push(bytes[i]);
+            i += 1;
+            continue;
+        }
+        let byte = bytes
+            .get(i + 1..i + 3)
+            .filter(|hex| {
+                bytes[i] == b'%' && hex.iter().all(|c| matches!(c, b'0'..=b'9' | b'A'..=b'F'))
+            })
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        match byte {
+            Some(byte) if !is_page_kept(byte) => decoded.push(byte),
+            _ => return false,
+        }
+        i += 3;
+    }
+    String::from_utf8(decoded).is_ok_and(|text| !text.chars().any(char::is_control))
+}
+
+/// A character a page's rest keeps as it is: `[A-Za-z0-9._~/-]`.
+fn is_page_kept(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"._~/-".contains(&byte)
+}
+
 /// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid. An org may
 /// hold `/`; a pane id never does.
 fn dashboard_reach(rest: &str) -> Option<Reach> {
@@ -243,8 +308,8 @@ fn private_only(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a diff, notes, party or private dashboard ref is this machine's or this \
-             person's own and stays in the private layer"
+            "{leaf:?}: a diff, notes, party, page or private dashboard ref is this machine's or \
+             this person's own and stays in the private layer"
         )),
     }
 }
@@ -467,6 +532,8 @@ mod tests {
             "party:ws:bug-hunt",
             "party:generic:/home/me/code",
             "dashboard:private:acme/board",
+            "page:settings",
+            "page:routines/%3Fagent%3Dacme/infra/barb",
         ] {
             assert_eq!(leaf_ref_problem(leaf, Layer::Private), None);
             assert!(leaf_ref_problem(leaf, Layer::Shared).is_some());
@@ -521,6 +588,31 @@ mod tests {
             }
         }
         assert!(checked > 1000);
+    }
+
+    /// Every page the app registers has a name the grammar keeps.
+    #[test]
+    fn every_registered_page_name_is_a_page_name() {
+        for name in [
+            "settings",
+            "workspaces",
+            "manage-teams",
+            "machines",
+            "agents",
+            "dashboards",
+            "scratch",
+            "source-repos",
+            "routines",
+            "inbox-message",
+            "machine-file",
+            "source-diff",
+            "git-sync",
+        ] {
+            assert_eq!(
+                leaf_ref_problem(&format!("page:{name}"), Layer::Private),
+                None
+            );
+        }
     }
 
     #[test]
