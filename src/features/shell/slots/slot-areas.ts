@@ -5,16 +5,17 @@
  * team's foreground tiles; any other area draws the workspace bound to it, or its empty state. Two
  * areas drawing the foreground would draw it twice, so a window holds one primary area.
  *
- * Any open workspace can be sent to any area but the primary one (`sendWorkspaceToArea`): it gets
- * its own tile tree there, and the team's foreground stops drawing it. A workspace is shown in one
- * place: sent on, it moves; when it leaves (`unbindArea`, a send that displaces it, its area going
+ * Any open workspace can be sent to any area (`sendWorkspaceToArea`). Any area but the primary one
+ * gives it its own tile tree there, and the team's foreground stops drawing it; sent to the primary
+ * area it is the foreground's again. A workspace is shown in one place: sent on, it moves; when it
+ * leaves (`unbindArea`, a send that displaces it or sends it to the primary area, its area going
  * away, or its close) its tree folds back into its own leaf in the foreground as tabs.
  *
  * Nothing here names an area: every id comes from the place that registers it.
  */
 import { create } from "zustand";
 
-import { workspaceKey } from "@/shared/lib/workspace-key";
+import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import { setBoundWorkspaceShower, useViewerStore } from "@/shared/stores/viewer-store";
 import { focusLandmarkStop, type AreaStop } from "@/shared/tiling/landmarks";
 import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
@@ -106,14 +107,15 @@ function areaShowing(state: SlotAreasState, key: TileScopeId): string | null {
 /**
  * Shows the workspace with key `key` in area `areaId`, with its own tile tree. A workspace another
  * area shows moves here, its tree kept; one this area showed leaves first, folded back into the
- * foreground. Sending to an area that isn't registered, or to the primary area, is a programming
- * error and throws. False, changing nothing, for a key that names no open workspace.
+ * foreground. Sent to the primary area, it is shown in the foreground (`showInForeground`).
+ * Sending to an area that isn't registered is a programming error and throws. False, changing
+ * nothing, for a key that names no open workspace.
  */
 export function sendWorkspaceToArea(key: TileScopeId, areaId: string): boolean {
   const state = useSlotAreas.getState();
   const area = state.areas.find((a) => a.id === areaId);
   if (!area) throw new Error(`slot area ${areaId} is not registered`);
-  if (area.primary) throw new Error(`slot area ${areaId} is the primary area`);
+  if (area.primary) return showInForeground(key, area);
   const shown = state.bindings[areaId];
   if (shown === key) return true;
   const from = areaShowing(state, key);
@@ -124,6 +126,25 @@ export function sendWorkspaceToArea(key: TileScopeId, areaId: string): boolean {
     if (from) delete bindings[from];
     return { bindings };
   });
+  return true;
+}
+
+/**
+ * The primary area draws the team's foreground, which holds every workspace no other area shows.
+ * So the workspace leaves the area that shows it, if one does (`unbindArea`: its tree folds into
+ * tabs of its own leaf, which no undo brings back), then is activated in the foreground, and the
+ * primary area takes focus. It reads only that the area is primary, never which one it is.
+ */
+function showInForeground(key: TileScopeId, area: SlotArea): boolean {
+  const teamKey = parseWorkspaceKey(key)?.teamKey;
+  const ws = teamKey
+    ? useViewerStore.getState().workspaces[teamKey]?.find((w) => workspaceKey(teamKey, w) === key)
+    : undefined;
+  if (!teamKey || !ws) return false;
+  const from = areaShowing(useSlotAreas.getState(), key);
+  if (from) unbindArea(from);
+  useViewerStore.getState().activateTrayWorkspace(teamKey, ws.id);
+  focusLandmarkStop(area.landmark);
   return true;
 }
 

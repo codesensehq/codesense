@@ -33,7 +33,7 @@ import {
   resizeTileSplit,
   tryOpenKeyInTiles,
 } from "@/features/viewer/lib/tile-key-actions";
-import { workspaceKey } from "@/shared/lib/workspace-key";
+import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import { registerLandmark } from "@/shared/tiling/landmarks";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { closeTab, moveTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
@@ -43,6 +43,18 @@ import { useTileCellTabs } from "./tile-cell-tabs";
 import { selectForegroundTileRoot, selectScopeTileRoot, useViewerStore } from "./viewer-store";
 
 const TEAM = "acme:default";
+
+/** A small seeded generator, so a failure names the run that made it. */
+function random(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 const ws = (id: string) => ({
   id,
   kind: "generic" as const,
@@ -231,11 +243,77 @@ describe("a workspace a slot area shows", () => {
     expect(drawn()).toEqual(["w1", "w2"]);
   });
 
-  it("sending to an unregistered or the primary area is a programming error", () => {
+  it("sending to an unregistered area is a programming error", () => {
     expect(() => sendWorkspaceToArea(W2, "nowhere")).toThrow("not registered");
-    expect(() => sendWorkspaceToArea(W2, "probe-main")).toThrow("primary");
     expect(sendWorkspaceToArea(workspaceKey(TEAM, ws("gone")), "probe-a")).toBe(false);
+    expect(sendWorkspaceToArea(workspaceKey(TEAM, ws("gone")), "probe-main")).toBe(false);
     expect(useSlotAreas.getState().bindings).toEqual({});
+  });
+
+  it("sent to the primary area, it leaves its area flattened, and is the foreground's active and focused one", () => {
+    sendWorkspaceToArea(W2, "probe-a");
+    const tree = {
+      kind: "split" as const,
+      axis: "row" as const,
+      children: [
+        { kind: "leaf" as const, id: "w2" },
+        { kind: "leaf" as const, id: DOC },
+      ],
+      sizes: [50, 50],
+    };
+    state().commitWorkspaceTileTree(W2, tree, { gesture: "tile.drop" });
+    const tiles = document.body.appendChild(document.createElement("div"));
+    const off = registerLandmark("tiles", tiles);
+    try {
+      expect(sendWorkspaceToArea(W2, "probe-main")).toBe(true);
+      expect(useSlotAreas.getState().bindings).toEqual({});
+      expect(areaOfWorkspace(TEAM, "w2")).toBeNull();
+      // Its split folds into tabs of its own leaf, as any leaving does.
+      expect(state().workspaceTileLayout).toEqual({});
+      expect(tabsOf(useTileCellTabs.getState().byTeam[TEAM]!, "w2").keys).toEqual(["w2", DOC]);
+      expect(drawn()).toEqual(["w1", "w2"]);
+      expect(state().activeWorkspace[TEAM]).toBe("w2");
+      expect(document.activeElement).toBe(tiles);
+    } finally {
+      off();
+      tiles.remove();
+    }
+  });
+
+  it("sent to the primary area while no area shows it, it is activated and nothing is bound", () => {
+    sendWorkspaceToArea(W1, "probe-a");
+    expect(sendWorkspaceToArea(W2, "probe-main")).toBe(true);
+    expect(useSlotAreas.getState().bindings).toEqual({ "probe-a": W1 });
+    expect(state().activeWorkspace[TEAM]).toBe("w2");
+  });
+
+  it("shows a workspace in at most one area over 60 random sends and unbinds", () => {
+    const seed = Number(process.env.TILE_SCOPE_SEED ?? Date.now() % 1_000_000);
+    const next = random(seed);
+    const pick = <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2"), ws("w3")] },
+    } as never);
+    const keys = ["w1", "w2", "w3"].map((id) => workspaceKey(TEAM, ws(id)));
+    const areas = ["probe-main", "probe-a", "probe-b"];
+    for (let i = 0; i < 60; i++) {
+      const op = pick(["send", "send", "unbind"] as const);
+      const key = pick(keys);
+      const area = pick(areas);
+      if (op === "send") sendWorkspaceToArea(key, area);
+      else unbindArea(area);
+      const where = `seed ${seed}, op ${i} (${op} ${key} ${area})`;
+      const { bindings } = useSlotAreas.getState();
+      const bound = Object.values(bindings);
+      expect(new Set(bound).size, where).toBe(bound.length);
+      expect(bindings["probe-main"], where).toBeUndefined();
+      expect([...state().boundWorkspaceKeys].sort(), where).toEqual([...bound].sort());
+      expect(Object.keys(state().workspaceTileLayout).sort(), where).toEqual([...bound].sort());
+      if (op === "send" && area === "probe-main") {
+        expect(bound, where).not.toContain(key);
+        expect(state().activeWorkspace[TEAM], where).toBe(parseWorkspaceKey(key)!.form);
+      }
+    }
   });
 
   it("activating it from the strip focuses its area and draws it nowhere else", () => {
@@ -357,18 +435,6 @@ describe("a workspace a slot area shows", () => {
 });
 
 describe("no tile in two scopes of a team", () => {
-  /** A small seeded generator, so a failure names the run that made it. */
-  function random(seed: number) {
-    let a = seed >>> 0;
-    return () => {
-      a = (a + 0x6d2b79f5) >>> 0;
-      let t = a;
-      t = Math.imul(t ^ (t >>> 15), t | 1);
-      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
   const keysOf = (scope: string) => {
     const cells = useTileCellTabs.getState().byTeam[TEAM] ?? new Map();
     const tree = selectScopeTileRoot(useViewerStore.getState(), scope);
