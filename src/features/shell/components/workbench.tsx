@@ -430,6 +430,7 @@ export function Workbench() {
                   dragVar={TERM_SPLIT_VAR}
                   collapsed={!terminalSplitShown}
                   onToggle={() => toggleTerminalWithFocus(cliTeam)}
+                  hotkeyActionId="viewer.toggle-terminal"
                 />
               ) : (
                 <TerminalSplitDivider

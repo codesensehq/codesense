@@ -60,10 +60,12 @@ interface SlotEdgeProps {
   setMainRatio: (ratio: number) => void;
   /** The CSS variable a drag moves before the release saves it. */
   dragVar: string;
-  /** Hidden (⌘\): the edge stays as the pane's kept border, a button that opens the slot again
+  /** Hidden: the edge stays as the pane's kept border, a button that opens the slot again
    *  through `onToggle`. Omitted ⇒ always open, only resizing. */
   collapsed?: boolean;
   onToggle?: () => void;
+  /** The shortcut action that toggles the slot, whose binding the hidden edge's label shows. */
+  hotkeyActionId?: string;
 }
 
 /**
@@ -198,6 +200,7 @@ export function SlotEdge({
   dragVar,
   collapsed = false,
   onToggle,
+  hotkeyActionId,
 }: SlotEdgeProps) {
   const vertical = axis === "vertical";
   const extent = (el: HTMLElement | null) =>
@@ -274,25 +277,14 @@ export function SlotEdge({
     },
     onCleanup: () => containerRef.current?.style.removeProperty(dragVar),
   };
-  if (collapsed)
-    return (
-      <PaneCollapseDivider
-        edge={vertical ? "top" : "left"}
-        collapsed
-        onToggle={onToggle}
-        hotkeyActionId="viewer.toggle-terminal"
-        paneLabel={`${place} slot`}
-        resize={resize}
-        size={size}
-        data-testid="terminal-drag-handle"
-      />
-    );
   return (
     <PaneCollapseDivider
       edge={vertical ? "top" : "left"}
-      collapsed={false}
-      slotEdge
-      paneLabel={place}
+      collapsed={collapsed}
+      slotEdge={!collapsed}
+      onToggle={onToggle}
+      hotkeyActionId={hotkeyActionId}
+      paneLabel={collapsed ? `${place} slot` : place}
       resize={resize}
       size={size}
       data-testid="terminal-drag-handle"
