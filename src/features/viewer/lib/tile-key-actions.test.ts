@@ -117,6 +117,7 @@ import {
   moveFocusedTabToward,
   openChangeInTiles,
   openFileInTiles,
+  openKeyBesideKey,
   openKeyInTiles,
   pickFocusedTab,
   readTileKeysFlag,
@@ -2177,5 +2178,95 @@ describe("a file tab closed with the tiles on", () => {
       expect.objectContaining({ text: expect.stringMatching(/^Every tile is full/) }),
     );
     expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+});
+
+describe("an open beside another tile's key", () => {
+  const by = { kind: "agent", id: "post_agent_message" } as const;
+  /** `root` on screen with the agent's own tile focused, or the cell `focus` names. */
+  function beside(root: MosaicNode, focus: string = AGENT) {
+    seed(root, focus);
+    useTileCellTabs.setState({ byTeam: {} });
+  }
+  const row = (...ids: string[]): MosaicNode => ({
+    kind: "split",
+    axis: "row",
+    sizes: ids.map(() => 100 / ids.length),
+    children: ids.map(leaf),
+  });
+
+  it("joins the tile right of it, shown there, and moves no focus", () => {
+    beside(row(AGENT, PLAN, "w1"));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([AGENT, PLAN, "w1"]);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+    expect(tabsOf(cells(), AGENT)).toEqual({ keys: [AGENT], active: AGENT });
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+    expect(focused()).toBe(AGENT);
+    expect(nextLayoutUndo(KEY)?.by).toEqual(by);
+  });
+
+  it("splits a new tile off to its right when none is there", () => {
+    beside(row("w1", PLAN, AGENT));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN, AGENT, SPEC]);
+    expect(tabsOf(cells(), SPEC)).toEqual({ keys: [SPEC], active: SPEC });
+    expect(tabsOf(cells(), AGENT)).toEqual({ keys: [AGENT], active: AGENT });
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(focused()).toBe(AGENT);
+    expect(nextLayoutUndo(KEY)?.by).toEqual(by);
+  });
+
+  it("never joins a workspace to its right: it splits off instead", () => {
+    beside(row(AGENT, "w1"));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([AGENT, SPEC, "w1"]);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+  });
+
+  it("finds the key as a tab of a workspace's tile, and opens beside that tile", () => {
+    beside(row("w1", PLAN), "w1");
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([["w1", { keys: ["w1", AGENT], active: AGENT }]]));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", AGENT], active: AGENT });
+    expect(focused()).toBe("w1");
+
+    beside(row(PLAN, "w1"), "w1");
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([["w1", { keys: ["w1", AGENT], active: AGENT }]]));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual([PLAN, "w1", SPEC]);
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", AGENT], active: AGENT });
+    expect(nextLayoutUndo(KEY)?.by).toEqual(by);
+  });
+
+  it("with focus, focuses the tile the key opened in", () => {
+    beside(row(AGENT, PLAN));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { focus: true, by })).toBe(true);
+    expect(focused()).toBe(PLAN);
+
+    beside(row("w1", PLAN, AGENT));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { focus: true, by })).toBe(true);
+    expect(focused()).toBe(SPEC);
+  });
+
+  it("is false, changing nothing, when no tile holds the key or the key is already open", () => {
+    beside(row(PLAN, BOARD), PLAN);
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(false);
+    beside(row(AGENT, PLAN, SPEC));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    beside(row(AGENT, PLAN));
+    expect(openKeyBesideKey(TEAM, SPEC, AGENT, { by })).toBe(false);
   });
 });
