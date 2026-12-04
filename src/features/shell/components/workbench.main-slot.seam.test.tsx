@@ -171,6 +171,10 @@ describe("Workbench: main's slot", () => {
     expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
       "Bottom · No workspace",
     );
+    // "Start agent" is hidden there: only main's foreground offers it.
+    for (const id of ["terminal-empty-state-start-agent", "workspace-terminal-empty-start-agent"])
+      expect(bottom.querySelector(`[data-testid='${id}']`)).toBeNull();
+    expect(bottom.textContent).not.toMatch(/start an agent/i);
     // Collapsed to its edge: the split reads as all main, so the bottom holds its floor, with its
     // edge to drag it open again and its Agents list beside it.
     const section = q("[data-testid='terminal-section']")!;
