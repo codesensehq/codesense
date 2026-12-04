@@ -4,10 +4,12 @@
  * scope the registry gives it through the one tile host every window uses (`TileHostMount`).
  *
  * - The primary area draws the team's foreground with the host's defaults: the window's `main`
- *   region, the `tiles` stop, the pinned edge and the main row's body layer. With no team it
- *   still mounts the host, empty, as the window always has.
+ *   region, the `tiles` stop, the pinned edge and the main row's body layer, inside the
+ *   foreground's chrome (`ForegroundChrome`). With no team it still mounts the host, empty, as
+ *   the window always has.
  * - Any other area draws its bound workspace in its own region and stop, with its own body layer
- *   and no edge, or, with nothing bound, the slot's empty state under its own stop.
+ *   and no edge, or, with nothing bound, the slot's empty state under its own stop. Nothing can
+ *   bind one yet, so that empty state offers nothing.
  *
  * The code is the same for every area: nothing here names one, and every place that shows a
  * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s.
@@ -16,9 +18,9 @@ import { useLayoutEffect, useState } from "react";
 
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
 import { TerminalEmptyState } from "@/features/viewer/components/terminal-empty-state";
-import { useUiStore } from "@/shared/stores/ui-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
+import { ForegroundChrome } from "./foreground-chrome";
 import { areaScope, registerSlotArea, useSlotAreas, type SlotArea } from "./slot-areas";
 
 export function WorkspaceSlot({
@@ -26,12 +28,15 @@ export function WorkspaceSlot({
   primary = false,
   landmark,
   teamKey,
+  shown = true,
 }: {
   area: SlotArea["id"];
   primary?: boolean;
   landmark: SlotArea["landmark"];
   /** The team the window shows: the primary area draws its foreground. */
   teamKey: string | null;
+  /** Whether its tile host mounts: while its place shows. */
+  shown?: boolean;
 }) {
   useLayoutEffect(
     () => registerSlotArea({ id: area, primary, landmark }),
@@ -40,6 +45,7 @@ export function WorkspaceSlot({
   // The primary area's scope is the team's from its first draw; its registration lands after.
   const scope = useSlotAreas((s) => (primary ? teamKey : areaScope(s, area, teamKey)));
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
+  if (!primary && !shown) return null;
   if (!primary && !scope) return <AreaEmptyState landmark={landmark} />;
   const host = (
     <TileHostMount
@@ -48,7 +54,13 @@ export function WorkspaceSlot({
       {...(primary ? {} : { role: "region" as const, bodyLayer, edge: false })}
     />
   );
-  if (primary) return host;
+  if (primary) {
+    return (
+      <ForegroundChrome teamKey={teamKey} shown={shown}>
+        {host}
+      </ForegroundChrome>
+    );
+  }
   return (
     <div className="relative min-h-0 flex-1">
       {host}
@@ -61,13 +73,13 @@ export function WorkspaceSlot({
   );
 }
 
-/** An area with nothing to show: the slot's empty state, its own F6 stop. */
+/** An area with nothing to show: the slot's empty state, its own F6 stop. It offers no action:
+ *  the workspace picker opens into the primary area, never this one. */
 function AreaEmptyState({ landmark }: { landmark: SlotArea["landmark"] }) {
   const landmarkRef = useLandmark(landmark);
-  const openPalette = useUiStore((s) => s.setWorkspacePaletteOpen);
   return (
     <div ref={landmarkRef} data-slot-area-empty="" className="min-h-0 flex-1">
-      <TerminalEmptyState onOpenWorkspace={() => openPalette(true)} />
+      <TerminalEmptyState />
     </div>
   );
 }

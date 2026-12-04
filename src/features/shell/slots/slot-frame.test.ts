@@ -52,7 +52,10 @@ describe("one slot host", () => {
     const cli = code("src/features/viewer/components/global-cli.tsx");
     const slots = elements(cli, "WorkspaceSlot");
     expect(slots).toHaveLength(1);
-    expect(slots[0]).toMatch(/\sarea="bottom"\s+primary\s+landmark="tiles"/);
+    // The bottom's area: the primary one, with the tiles stop, unless main's slot holds that.
+    expect(slots[0]).toMatch(
+      /\sarea="bottom"\s+primary=\{primary\}\s+landmark=\{primary \? "tiles" : "area:bottom"\}/,
+    );
     expect(cli).not.toMatch(/<TileHostMount\b/);
     expect(elements(code(SLOT), "TileHostMount")).toHaveLength(1);
     // A satellite window is its own window: its one host is TileHostMount with the defaults.

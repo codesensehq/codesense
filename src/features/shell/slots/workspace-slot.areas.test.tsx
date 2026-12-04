@@ -4,7 +4,7 @@
  * fourth area, beside the bottom, shows the slot's empty state under its own F6 stop and is listed
  * with the others, while the bottom's host draws as before. Nothing binds it a workspace yet.
  */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("@/features/shell/components/tile-host-mount", () => ({
@@ -18,7 +18,6 @@ vi.mock("@/features/shell/components/tile-host-mount", () => ({
   ),
 }));
 
-import { useUiStore } from "@/shared/stores/ui-store";
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
   focusLandmark,
@@ -33,7 +32,6 @@ const TEAM = "acme:alpha";
 afterEach(() => {
   cleanup();
   useSlotAreas.setState({ areas: [], bindings: {} });
-  useUiStore.getState().setWorkspacePaletteOpen(false);
 });
 
 function mountBoth() {
@@ -67,14 +65,20 @@ it("the bottom's host draws the team as before, and the fourth area draws no sec
   expect(hosts[0]!.dataset).toMatchObject({ scope: TEAM, landmark: "tiles", role: "main" });
 });
 
-it("with nothing bound, the fourth area shows the slot's empty state, which opens the workspace picker", () => {
+it("only the primary area draws the foreground's chrome: the team's grid over its host", () => {
+  mountBoth();
+  const grids = document.querySelectorAll<HTMLElement>("[data-cli-team]");
+  expect([...grids].map((grid) => grid.dataset.cliTeam)).toEqual([TEAM]);
+  expect(screen.getByTestId("bottom")).toContainElement(grids[0]!);
+});
+
+it("with nothing bound, the fourth area shows the slot's empty state, with no action", () => {
   mountBoth();
   const fourth = screen.getByTestId("fourth");
   expect(fourth.querySelector("[data-testid=terminal-empty-state]")).not.toBeNull();
-  // Only the way to a workspace: no agent to start in an area nothing is bound to.
+  // Nothing can bind it a workspace, and the picker opens into the primary area: no action.
   expect(fourth.querySelector("[data-testid=terminal-empty-state-start-agent]")).toBeNull();
-  fireEvent.click(fourth.querySelector("[data-testid=terminal-empty-state-open]")!);
-  expect(useUiStore.getState().workspacePaletteOpen).toBe(true);
+  expect(fourth.querySelector("[data-testid=terminal-empty-state-open]")).toBeNull();
 });
 
 it("the fourth area's empty state is its own F6 stop, after the tiles", () => {

@@ -8,8 +8,8 @@ import { CliShortcutsHint } from "./cli-shortcuts-hint";
 
 interface TerminalEmptyStateProps {
   /** Opens the workspace picker so the user can start a story / epic-integration
-   *  workspace (the only things that live in the CLI). */
-  onOpenWorkspace: () => void;
+   *  workspace (the only things that live in the CLI). Absent, the state offers no action. */
+  onOpenWorkspace?: () => void;
   /** Starts a fresh agent terminal in the team, the empty CLI's first action. Absent, only
    *  "Open workspace" is offered. */
   onStartAgent?: () => void;
@@ -68,14 +68,16 @@ export function TerminalEmptyState({
             Start an agent
           </AppButton>
         )}
-        <button
-          type="button"
-          data-testid="terminal-empty-state-open"
-          onClick={onOpenWorkspace}
-          className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
-        >
-          Open workspace
-        </button>
+        {onOpenWorkspace && (
+          <button
+            type="button"
+            data-testid="terminal-empty-state-open"
+            onClick={onOpenWorkspace}
+            className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+          >
+            Open workspace
+          </button>
+        )}
       </div>
       {startAgentUnavailable && (
         <p role="status" className="text-xs text-muted-foreground">
