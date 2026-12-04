@@ -15,6 +15,9 @@
  * elsewhere in it is the enclosing stop's, entering it with no last focus focuses the first shown
  * one, and with none shown it is skipped.
  *
+ * A stop can have an entry (`entry`, a selector: the bottom slot's label in its strip): entering
+ * the stop focuses its first shown entry before anywhere focus last was in it.
+ *
  * A window place that draws a second tile host takes its own stop (`area:‹name›`): F6 visits those
  * after the dividers, or after the tiles in an order without dividers, in the order they
  * registered. An order that names the area stops' place (`AREA_STOPS`) puts them there instead.
@@ -83,24 +86,45 @@ const regions = new Map<LandmarkStop, HTMLElement>();
 const lastFocus = new WeakMap<HTMLElement, Element>();
 const parts = new Map<HTMLElement, LandmarkStop>();
 const onlyOf = new WeakMap<HTMLElement, string>();
+const entryOf = new WeakMap<HTMLElement, string>();
+const focusListeners = new Set<() => void>();
+const notifyFocus = () => focusListeners.forEach((listener) => listener());
 
-/** Registers `el` as `stop` until the returned unregister is called; with `only`, the stop is
- *  just the elements inside `el` that match it. */
+/** Calls `listener` whenever focus moves into or out of a stop or a part, until the returned
+ *  unsubscribe is called. Read where it is with `focusedLandmarkStop`. */
+export function subscribeLandmarkFocus(listener: () => void): () => void {
+  focusListeners.add(listener);
+  return () => void focusListeners.delete(listener);
+}
+
+interface LandmarkOptions {
+  /** The stop is just the elements inside its element that match this. */
+  only?: string;
+  /** Entering the stop focuses the first shown element that matches this. */
+  entry?: string;
+}
+
+/** Registers `el` as `stop` until the returned unregister is called. */
 export function registerLandmark(
   stop: LandmarkStop,
   el: HTMLElement,
-  { only }: { only?: string } = {},
+  { only, entry }: LandmarkOptions = {},
 ): () => void {
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
     if (target instanceof Element && innermostOf(target) === el) lastFocus.set(el, target);
+    notifyFocus();
   };
   regions.set(stop, el);
   if (only) onlyOf.set(el, only);
+  if (entry) entryOf.set(el, entry);
   el.addEventListener("focusin", onFocusIn);
+  el.addEventListener("focusout", notifyFocus);
   return () => {
     el.removeEventListener("focusin", onFocusIn);
+    el.removeEventListener("focusout", notifyFocus);
     onlyOf.delete(el);
+    entryOf.delete(el);
     if (regions.get(stop) === el) regions.delete(stop);
   };
 }
@@ -113,19 +137,29 @@ export function registerLandmarkPart(stop: LandmarkStop, part: HTMLElement): () 
     if (region && target instanceof Element && innermostOf(target) === region) {
       lastFocus.set(region, target);
     }
+    notifyFocus();
   };
   parts.set(part, stop);
   part.addEventListener("focusin", onFocusIn);
+  part.addEventListener("focusout", notifyFocus);
   return () => {
     part.removeEventListener("focusin", onFocusIn);
+    part.removeEventListener("focusout", notifyFocus);
     if (parts.get(part) === stop) parts.delete(part);
   };
 }
 
-/** A ref that registers its element as `stop` while `present`. */
-export function useLandmark(stop: LandmarkStop, present = true): (el: HTMLElement | null) => void {
+/** A ref that registers its element as `stop` while `present`, with `entry` as its entry. */
+export function useLandmark(
+  stop: LandmarkStop,
+  present = true,
+  entry?: string,
+): (el: HTMLElement | null) => void {
   const [el, setEl] = useState<HTMLElement | null>(null);
-  useEffect(() => (present && el ? registerLandmark(stop, el) : undefined), [stop, el, present]);
+  useEffect(
+    () => (present && el ? registerLandmark(stop, el, { entry }) : undefined),
+    [stop, el, present, entry],
+  );
   return setEl;
 }
 
@@ -161,6 +195,15 @@ export function focusLandmark(
 export function focusLandmarkStop(stop: LandmarkStop): boolean {
   const el = regions.get(stop);
   return !!el && isShown(el) && enter(el);
+}
+
+/** The stop holding focus, a part's included, or null outside every stop. */
+export function focusedLandmarkStop(): LandmarkStop | null {
+  const active = document.activeElement;
+  const region = active ? innermostOf(active) : null;
+  if (!region) return null;
+  for (const [stop, el] of regions) if (el === region) return stop;
+  return null;
 }
 
 /** The innermost shown stop holding `el`, or null; in a part, the stop that draws it. */
@@ -200,10 +243,16 @@ function isShown(el: HTMLElement): boolean {
   );
 }
 
-/** Focuses where focus last was in `region`, else `region` itself (the first shown of its `only`
+/** Focuses `region`'s first shown entry when it has one, else where focus last was in it, else `region` itself (the first shown of its `only`
  *  elements when it has them); false if none took it. A last focus that a stop registered since
  *  inside `region` holds is that stop's, not this. */
 function enter(region: HTMLElement): boolean {
+  const entry = entryOf.get(region);
+  const first = entry && [...region.querySelectorAll<HTMLElement>(entry)].find(isShown);
+  if (first) {
+    first.focus();
+    if (document.activeElement === first) return true;
+  }
   const last = lastFocus.get(region);
   if (last instanceof HTMLElement && innermostOf(last) === region && !last.closest("[inert]")) {
     last.focus();

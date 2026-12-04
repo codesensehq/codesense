@@ -99,7 +99,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
     // and viewer.close-tile — ⌥⇧⌘W).
     // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
-    expect(SHORTCUT_ACTIONS).toHaveLength(113);
+    // The bottom slot's label: + 1 (viewer.change-bottom-workspace — unbound, its picker).
+    expect(SHORTCUT_ACTIONS).toHaveLength(114);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

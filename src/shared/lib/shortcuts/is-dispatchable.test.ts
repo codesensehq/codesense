@@ -30,7 +30,11 @@ const ITEM_GATED = new Set([
 // The team entry points fire only with tiles off, which this state isn't
 // (`panel-menu.test.ts` pins that gate).
 const TILES_OFF_ONLY = new Set(["nav.open-teams"]);
-const gated = (a: ShortcutAction) => ITEM_GATED.has(a.id) || TILES_OFF_ONLY.has(a.id);
+// The bottom slot's picker opens only while its label is mounted, which this state doesn't
+// mount (`registry.bottom-slot-label.test.ts` pins that gate).
+const LABEL_GATED = new Set(["viewer.change-bottom-workspace"]);
+const gated = (a: ShortcutAction) =>
+  ITEM_GATED.has(a.id) || TILES_OFF_ONLY.has(a.id) || LABEL_GATED.has(a.id);
 
 const action = (scope: ShortcutAction["scope"]): ShortcutAction => ({
   id: `test.${scope}`,

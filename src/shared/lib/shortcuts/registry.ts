@@ -82,6 +82,7 @@ import {
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
+import { openSlotLabelPicker, slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
@@ -1582,6 +1583,19 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
+  },
+  {
+    // The bottom slot's label picker, focused on its Find field. Offered only while the label is
+    // mounted: tiles and the bottom slot on, main's slot off, a context repo open.
+    id: "viewer.change-bottom-workspace",
+    label: "Bottom slot: change workspace…",
+    menuPath: ["View", "Change Bottom Slot Workspace…"],
+    defaultKeystroke: "",
+    scope: "global",
+    palette: "Tiles",
+    available: slotLabelMounted,
+    windowScope: "main",
+    run: () => void openSlotLabelPicker(),
   },
   {
     // ⌥⌘\ with tiles on: the nav's selected file in a new tile right of the focused one, or

@@ -355,6 +355,18 @@ export function activateAndFocusTrayWorkspace(teamKey: string, workspaceId: stri
 }
 
 /**
+ * Shows `workspaceId` in the bottom slot and focuses it: the slot label's pick, and any later
+ * route that puts a workspace there. The slot shows the active context repo's active workspace,
+ * so this is a strip click in that context repo; the workspace shown before stays open. No
+ * context repo open, nothing happens.
+ */
+export function placeInBottomSlot(workspaceId: string): void {
+  const teamKey = getActiveTeamKey();
+  if (!teamKey) return;
+  activateAndFocusTrayWorkspace(teamKey, workspaceId);
+}
+
+/**
  * OC-6 — select an epic rail and resume its MRU story workspace (activate + focus
  * in ONE call). The shared tail of BOTH the pointer pill click and keyboard
  * prev/next-epic, so the two can never drift (AC5). `members` exposes each

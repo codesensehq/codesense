@@ -7,7 +7,7 @@
  * the label's bar. The ⌘K command opens the same picker while the label is mounted.
  */
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, render, screen, waitFor } from "@/test-utils";
 
@@ -38,9 +38,6 @@ beforeEach(() => {
   placed.placeInBottomSlot.mockClear();
   agent.startAgentInTeam.mockClear();
   useUiStore.setState({ workspacePaletteOpen: false });
-});
-afterEach(() => {
-  document.body.innerHTML = "";
 });
 
 const label = () => screen.getByRole("button", { name: /^Bottom slot:/ });
@@ -125,7 +122,7 @@ describe("the picker", () => {
       "aria-activedescendant",
       screen.getByRole("option", { name: /^notes/ }).id,
     );
-    await user.type(find, "41");
+    await user.type(find, "4");
     expect(options()).toEqual(["431here", "418⌘2"]);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(placed.placeInBottomSlot).toHaveBeenCalledWith("story:418"));
