@@ -83,7 +83,7 @@ const NO_WORKSPACES: Workspace[] = [];
 
 /** An area with nothing to show, its own F6 stop: it offers the team's open workspaces, and the
  *  one picked opens here. With none open it opens the workspace palette, where one comes from;
- *  with no team there is no palette, so it says to pick one. */
+ *  with no team there is no palette, so it says where a workspace comes from. */
 function AreaEmptyState({
   area,
   landmark,
@@ -106,7 +106,7 @@ function AreaEmptyState({
         <p className="text-sm text-foreground">No workspace here</p>
         <p className="mt-1 text-xs text-muted-foreground">
           {!teamKey
-            ? "Pick a team, then open a workspace to show it here."
+            ? "Open a context repo, then open a workspace to show it here."
             : open.length > 0
               ? "Pick an open workspace to show it here."
               : "Open a workspace first, then show it here."}

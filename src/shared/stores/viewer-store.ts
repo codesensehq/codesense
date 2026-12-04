@@ -2215,17 +2215,17 @@ export function setBoundWorkspaceShower(show: ((workspaceKey: string) => void) |
 }
 
 /** The open workspace workspace key `key` names, or undefined. */
+function workspaceOfKey(s: Pick<ViewerState, "workspaces">, key: string): Workspace | undefined {
+  const teamKey = parseWorkspaceKey(key)?.teamKey;
+  if (!teamKey) return undefined;
+  return (s.workspaces[teamKey] ?? []).find((w) => workspaceKey(teamKey, w) === key);
+}
+
 /** Lets every workspace of `teamKey` that a slot area shows go, as `closeWorkspaceScope` does. */
 function flattenBoundOfTeam(s: ViewerState, teamKey: string): void {
   for (const key of Object.keys(s.workspaceTileLayout)) {
     if (parseWorkspaceKey(key)?.teamKey === teamKey) s.closeWorkspaceScope(key);
   }
-}
-
-function workspaceOfKey(s: Pick<ViewerState, "workspaces">, key: string): Workspace | undefined {
-  const teamKey = parseWorkspaceKey(key)?.teamKey;
-  if (!teamKey) return undefined;
-  return (s.workspaces[teamKey] ?? []).find((w) => workspaceKey(teamKey, w) === key);
 }
 
 /** With tiles on, the open workspaces a foreground draws: those its tree places and the active

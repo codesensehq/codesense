@@ -121,6 +121,14 @@ it("with nothing open, the fourth area's empty state opens the workspace palette
   expect(useUiStore.getState().workspacePaletteOpen).toBe(true);
 });
 
+it("with no team, the fourth area's empty state says where a workspace comes from, with no button", () => {
+  render(<WorkspaceSlot area="test-fourth" landmark="area:test-fourth" teamKey={null} />);
+  const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
+  expect(empty).toHaveTextContent("Open a context repo, then open a workspace to show it here.");
+  expect(empty.querySelector("[data-testid=slot-area-open-palette]")).toBeNull();
+  expect(empty.querySelector("[data-testid=slot-area-open-workspace]")).toBeNull();
+});
+
 it("its empty state opens a picked workspace in this area, which draws its own tree until unbound", async () => {
   withWorkspace();
   mountBoth();

@@ -17,10 +17,18 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { canonicalItemKey } from "@/shared/windows/item-key";
 import { applyOwnerMap } from "@/shared/windows/owner-map";
+import { registerPinEdge, resetPinEdgeForTests } from "@/features/viewer/lib/pin-edge-slot";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => Promise.resolve(true),
+}));
+// Another window shows the team, so a tile's Move to ▸ has a window row to offer.
+vi.mock("@/tauri/commands", async (original) => ({
+  ...(await original<typeof import("@/tauri/commands")>()),
+  windowMoveTargets: async () => [
+    { label: "sat-1", number: 2, title: "Alpha", shows: "acme:alpha" },
+  ],
 }));
 
 /** Each doc body's commits and mounts, by file. */
@@ -139,6 +147,67 @@ describe("a host given a workspace's own tree", () => {
       boundWorkspaceKeys: [KEY],
     } as never);
     useTileCellTabs.setState({ byTeam: {} });
+  });
+
+  /** The rows of the menu open now, and of its Move to ▸. */
+  async function menuRows(): Promise<string[]> {
+    const rows = (await screen.findAllByRole("menuitem")).map((r) => r.textContent ?? "");
+    const moveTo = screen.queryByRole("menuitem", { name: "Move to" });
+    if (moveTo) {
+      act(() => {
+        moveTo.focus();
+        fireEvent.keyDown(moveTo, { key: "ArrowRight" });
+      });
+      await settle();
+    }
+    const all = screen.getAllByRole("menuitem").map((r) => r.textContent ?? "");
+    act(() => void fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" }));
+    await settle();
+    return [...new Set([...rows, ...all])];
+  }
+  const UNWIRED = /New tab|Pinned edge|Move to New Window|Window \d/;
+
+  async function tileAndTabRows(container: HTMLElement): Promise<string[]> {
+    const more = screen.getAllByRole("button", { name: /^More for / })[0]!;
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const tile = await menuRows();
+    const tab = container.querySelector<HTMLElement>("[role=tab]")!;
+    act(() => void fireEvent.contextMenu(tab));
+    const own = await menuRows();
+    return [...tile, ...own];
+  }
+
+  it("its tile and tab menus draw no row it can't do yet, and Close tile closes in its tree", async () => {
+    const off = registerPinEdge({
+      row: () => ({ explanation: "Pin it", hint: null, full: false }),
+      pin: async () => "pinned",
+    });
+    try {
+      // `tile-move-menu.test.tsx` pins these rows drawn for a team's own tile.
+      const foreground = useViewerStore.getState().foregroundLayout;
+      const { container } = render(
+        <TileHostMount scope={KEY} landmark="area:probe" role="region" />,
+      );
+      await settle();
+      const rows = await tileAndTabRows(container);
+      expect(rows.filter((r) => UNWIRED.test(r))).toEqual([]);
+      expect(container.querySelector("[aria-label='New tab']")).toBeNull();
+      expect(container.querySelector("[aria-label='New tab in this tile']")).toBeNull();
+
+      const more = screen.getAllByRole("button", { name: /^More for / })[0]!;
+      fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+      const close = await screen.findByRole("menuitem", { name: /Close tile/ });
+      act(() => void fireEvent.click(close));
+      await vi.waitFor(() =>
+        expect(
+          leafWorkspaceIds(useViewerStore.getState().workspaceTileLayout[KEY] ?? null),
+        ).toEqual([KEYS[1]]),
+      );
+      expect(useViewerStore.getState().foregroundLayout).toBe(foreground);
+    } finally {
+      off();
+      resetPinEdgeForTests();
+    }
   });
 
   it("draws both its tiles, focuses the one pressed and closes a tile with its last tab", async () => {
