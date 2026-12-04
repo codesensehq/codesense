@@ -10,6 +10,9 @@ import { cn } from "@/lib/utils";
  * dimmed and its reason shows under it at full ink, selecting it does nothing and the menu stays
  * open. It is named by its label and described by its reason. With no reason it is a plain item
  * that runs `onSelect`.
+ *
+ * A pointer-hovered dimmed item stays unlit on purpose, like a disabled native menu item; keyboard
+ * focus lights it so its reason is read.
  */
 export function DimmedMenuItem({
   reason,
