@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, mainSlotOn } from "./fixtures/app-layout";
 import {
   STORES,
   TEAM_KEY as DOCS_TEAM_KEY,
@@ -20,6 +20,9 @@ import { leaf } from "./fixtures/tile-host";
  * only resizes it, and the size is the saved split. A file, an agent and a terminal open into it
  * and work there, and a running terminal's close asks first. A saved hidden or full-screen CLI
  * still shows the slot.
+ *
+ * With main's slot on too (`tilesMainWorkspace`), main is the primary area: the foreground's tiles,
+ * strip and opens are main's, and the bottom, bound to nothing, is its one line.
  */
 
 // The agents world's team, whose content workspace runs a shell, and one worker agent.
@@ -58,13 +61,19 @@ async function openSlot(page: Page, query = "") {
 }
 
 const section = (page: Page) => page.getByTestId("terminal-section");
+const mainFrame = (page: Page) => page.locator("[data-workspace-slot='main']");
+/** Where the foreground's tiles draw: main's slot while it is on, else the bottom. */
+const place = async (page: Page) => ((await mainSlotOn(page)) ? mainFrame(page) : section(page));
+/** The tile host's place, as `hostPlaces` names it. */
+const hostPlace = async (page: Page) => ((await mainSlotOn(page)) ? "main" : "slot");
 const edge = (page: Page) => page.getByRole("separator", { name: "Resize bottom" });
 const height = async (page: Page, testId: string) =>
   (await page.getByTestId(testId).boundingBox())!.height;
-/** Whether `locator` draws inside the slot (tile bodies draw in a layer over the host, not in it). */
+/** Whether `locator` draws inside the foreground's place (tile bodies draw in a layer over the
+ *  host, not in it). */
 const inSlot = async (page: Page, locator: Locator) => {
   const box = (await locator.boundingBox())!;
-  const slot = (await section(page).boundingBox())!;
+  const slot = (await (await place(page)).boundingBox())!;
   return box.y >= slot.y - 1 && box.y + box.height <= slot.y + slot.height + 1;
 };
 const splitRatio = (page: Page) =>
@@ -151,11 +160,15 @@ const openInTile = (
     [TILES, SESSIONS, TEAM_KEY, ref, target, withSessions] as const,
   );
 
-/** Each mounted tile host: in the slot, or anywhere else. */
+/** Each mounted tile host: in main's slot, in the bottom slot, or anywhere else. */
 const hostPlaces = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll("[data-tile-host-mount]")].map((el) =>
-      el.closest("[data-bottom-slot]") ? "slot" : "elsewhere",
+      el.closest("[data-workspace-slot='main']")
+        ? "main"
+        : el.closest("[data-bottom-slot]")
+          ? "slot"
+          : "elsewhere",
     ),
   );
 
@@ -164,6 +177,27 @@ test("the bottom is the slot: the strip on top, the tiles under it, and nothing 
 }) => {
   await openSlot(page);
   await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
+  if (await mainSlotOn(page)) {
+    // Main holds the one tile host and the strip above it; the bottom is its line, and nothing
+    // hides main.
+    expect(await hostPlaces(page)).toEqual(["main"]);
+    await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+    await expect(section(page).getByRole("navigation", { name: "Open work" })).toHaveCount(0);
+    const strip = mainFrame(page).getByRole("navigation", { name: "Open work" });
+    await expect(strip).toBeVisible();
+    const stripBox = (await strip.boundingBox())!;
+    const hostBox = (await page.locator("[data-tile-host-mount]").boundingBox())!;
+    expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(hostBox.y + 1);
+    await expect(page.getByRole("button", { name: "Full screen" })).toHaveCount(0);
+    await expect(page.getByTestId("cli-chrome-console-toggle")).toHaveCount(0);
+    const before = (await mainFrame(page).boundingBox())!.height;
+    await page.locator("body").press("ControlOrMeta+Backslash");
+    await page.locator("body").press("ControlOrMeta+Shift+Backslash");
+    await expect(mainFrame(page)).toBeVisible();
+    expect((await mainFrame(page).boundingBox())!.height).toBeCloseTo(before, 0);
+    await expect(page.getByTestId("bottom-slot-no-workspace")).toBeVisible();
+    return;
+  }
   expect(await hostPlaces(page)).toEqual(["slot"]);
   // One slot component holds the strip and the tile host; the Agents list sits beside it.
   const slot = page.locator("[data-workspace-slot='bottom']");
@@ -200,6 +234,10 @@ test("its top edge resizes it within both floors, and the size survives a relaun
   page,
 }) => {
   await openSlot(page);
+  test.skip(
+    await mainSlotOn(page),
+    "Not yet available: with main as the slot, the bottom is its line, with no edge, until it can show a workspace",
+  );
   await recordSaves(page);
   const start = await height(page, "terminal-section");
   const box = (await edge(page).boundingBox())!;
@@ -259,6 +297,13 @@ test("on a window too short for both floors, main and the slot share it and neit
   await expect.poll(async () => (await boxes()).overflow).toBeLessThanOrEqual(0);
   const { column, main, slot } = await boxes();
   expect(column).toBeLessThan(SLOT_FLOOR * 2);
+  if (await mainSlotOn(page)) {
+    // The bottom keeps its line; main has the rest.
+    expect(slot).toBeCloseTo(28, 0);
+    expect(main).toBeGreaterThan(column - slot - 2);
+    await expect(page.getByTestId("bottom-slot-no-workspace")).toBeVisible();
+    return;
+  }
   // Each keeps about half the column: the floors gave way together.
   expect(main).toBeGreaterThan(column / 2 - 20);
   expect(slot).toBeGreaterThan(column / 2 - 20);
@@ -421,7 +466,9 @@ for (const [saved, cliChrome] of [
     expect((await state()).ratio).toBe(0.6);
     await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
     await expect(section(page)).toBeVisible();
-    const shown = await height(page, "terminal-section");
+    // The foreground's place: main's slot, at main's height, or the bottom at its saved size.
+    const placeHeight = async () => (await (await place(page)).boundingBox())!.height;
+    const shown = await placeHeight();
     expect(shown).toBeGreaterThan(SLOT_FLOOR);
 
     await holdLayout(page, TEAM_KEY);
@@ -437,8 +484,8 @@ for (const [saved, cliChrome] of [
     await expect(page.locator(`[data-tile-body="${SHELL}"] .xterm`)).toHaveCount(1);
     await expect(section(page)).toBeVisible();
     await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
-    expect(await height(page, "terminal-section")).toBeCloseTo(shown, -1);
-    expect(await hostPlaces(page)).toEqual(["slot"]);
+    expect(await placeHeight()).toBeCloseTo(shown, -1);
+    expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
   });
 }
 
@@ -450,16 +497,17 @@ test("the strip's + opens a new workspace in the slot, focused @p1", async ({ pa
       TEAM_KEY,
     );
   const before = await active();
-  await page.getByRole("button", { name: "New workspace in Bottom" }).click();
+  const name = (await mainSlotOn(page)) ? "New workspace" : "New workspace in Bottom";
+  await page.getByRole("button", { name, exact: true }).click();
   await expect.poll(active).toMatch(/^ws:/);
   expect(await active()).not.toBe(before);
   const strip = page.getByRole("navigation", { name: "Open work" });
   await expect(strip.getByRole("button", { name: /Untitled/ }).first()).toBeVisible();
-  // It shows in the slot's tile host, the only one, and focus is in the slot.
-  expect(await hostPlaces(page)).toEqual(["slot"]);
+  // It shows in the place's tile host, the only one, and focus is in the place.
+  expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
   await expect
     .poll(async () => {
-      const box = await section(page).boundingBox();
+      const box = await (await place(page)).boundingBox();
       const focus = await page.evaluate(() => {
         const el = document.activeElement;
         if (!el || el === document.body) return null;
