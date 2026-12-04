@@ -24,6 +24,7 @@ import {
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { currentWindowLabel } from "@/shared/lib/current-window";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { flushGroupCommits } from "@/shared/stores/layout-store-client";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -313,6 +314,9 @@ export async function returnPinnedTiles(org: string, teamKey: string): Promise<v
   const own = due.filter((key) => (orgOfTileKey(key) ?? org) === org);
   const result = placeKeysInTiles(teamKey, own);
   if (!result) return;
+  // The record follows the layout's commit, so a pin is never marked returned before it is saved;
+  // a launch cut short in between finds the pin placed and records it then.
+  if (result.placed.length > 0) await flushGroupCommits();
   const open = due.filter((key) => !own.includes(key) && isKeyInTiles(teamKey, key));
   const done = [...result.placed, ...result.held, ...open];
   if (done.length > 0)
