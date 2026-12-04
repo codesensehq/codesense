@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installMockBackend } from "@/app/mock/install";
@@ -214,6 +214,20 @@ describe("Workbench: main's slot", () => {
     expect(all("[data-team-view]").length).toBeGreaterThan(0);
     for (const view of all("[data-team-view]"))
       expect(view).toHaveAttribute("data-viewer", "false");
+  });
+
+  it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {
+    seed();
+    slotsOn();
+    await mount();
+    act(() => useViewerStore.getState().setLayoutMode("viewer"));
+    expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 0px");
+    const kept = q("[data-testid='terminal-drag-handle']")!;
+    expect(kept).toHaveAttribute("aria-expanded", "false");
+    expect(mainFrame()!.contains(q("[data-testid='open-work-strip']"))).toBe(true);
+    fireEvent.click(kept);
+    expect(useViewerStore.getState().layoutMode).not.toBe("viewer");
+    expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
   });
 
   it("with no team, main's slot hides and the CLI stays mounted", async () => {

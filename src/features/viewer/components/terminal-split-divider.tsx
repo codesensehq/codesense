@@ -60,6 +60,12 @@ interface SlotEdgeProps {
   setMainRatio: (ratio: number) => void;
   /** The CSS variable a drag moves before the release saves it. */
   dragVar: string;
+  /** Hidden: the edge stays as the pane's kept border, a button that opens the slot again
+   *  through `onToggle`. Omitted ⇒ always open, only resizing. */
+  collapsed?: boolean;
+  onToggle?: () => void;
+  /** The shortcut action that toggles the slot, whose binding the hidden edge's label shows. */
+  hotkeyActionId?: string;
 }
 
 /**
@@ -182,6 +188,8 @@ function columnSplitHeight(column: HTMLElement | null): number {
  * window, Home/End the slot's floor and main's. Neither side goes under {@link SLOT_FLOOR_PX}, or
  * under half the column when it is shorter than both floors; the edge sets that floor on the column
  * as {@link SLOT_FLOOR_VAR}, which the workbench holds at render time.
+ *
+ * Hidden (`collapsed`), it is the pane's kept border: a click, Enter or Space opens the slot.
  */
 export function SlotEdge({
   containerRef,
@@ -190,6 +198,9 @@ export function SlotEdge({
   mainRatio,
   setMainRatio,
   dragVar,
+  collapsed = false,
+  onToggle,
+  hotkeyActionId,
 }: SlotEdgeProps) {
   const vertical = axis === "vertical";
   const extent = (el: HTMLElement | null) =>
@@ -269,9 +280,11 @@ export function SlotEdge({
   return (
     <PaneCollapseDivider
       edge={vertical ? "top" : "left"}
-      collapsed={false}
-      slotEdge
-      paneLabel={place}
+      collapsed={collapsed}
+      slotEdge={!collapsed}
+      onToggle={onToggle}
+      hotkeyActionId={hotkeyActionId}
+      paneLabel={collapsed ? `${place} slot` : place}
       resize={resize}
       size={size}
       data-testid="terminal-drag-handle"
