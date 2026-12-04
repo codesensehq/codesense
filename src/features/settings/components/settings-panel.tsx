@@ -20,6 +20,7 @@ import { PhasesSection } from "./phases-section/phases-section";
 import { ProjectionExcludesSection } from "./projection-excludes-section";
 import { RepoSection } from "./repo-section";
 import { ShortcutsSection } from "./shortcuts-section";
+import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { SettingsSidebar, SECTION_NAV_ITEMS, sectionHasContent } from "./settings-sidebar";
 
 /**
@@ -59,6 +60,7 @@ export function SettingsPanel() {
   const [query, setQuery] = useState("");
   const [activeSection, setActiveSection] = useState<SectionKey>(initialSection ?? "general");
   const [collapsed, setCollapsed] = useState(false);
+  const teamless = useTilesFlag() === true;
 
   // Ref tracks activeSection for the auto-switch effect without
   // re-triggering it — avoids double-render and prevents auto-switch
@@ -97,11 +99,11 @@ export function SettingsPanel() {
   useEffect(() => {
     if (!query.trim()) return;
     const current = activeSectionRef.current;
-    if (sectionHasContent(current, query, GENERAL_ROW_SPEC_LIST)) {
+    if (sectionHasContent(current, query, GENERAL_ROW_SPEC_LIST, teamless)) {
       return; // current section still has matching rows
     }
     const first = SECTION_NAV_ITEMS.find((n) =>
-      sectionHasContent(n.key, query, GENERAL_ROW_SPEC_LIST),
+      sectionHasContent(n.key, query, GENERAL_ROW_SPEC_LIST, teamless),
     );
     // Set-state-in-effect is intentional — auto-switch needs to observe
     // query changes (a side-effectful trigger) and reconcile with the
@@ -111,7 +113,7 @@ export function SettingsPanel() {
     // setActiveSection writer, so the value isn't a pure function of query.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (first) setActiveSection(first.key);
-  }, [query]);
+  }, [query, teamless]);
 
   // Manual section change from sidebar click.
   // A row an opener asked for is dropped once the user moves on by hand, so it never replays.

@@ -188,10 +188,10 @@ describe("SettingsSidebar — Teams search", () => {
 
   it("dims Workspace for a teams search with tiles on only", () => {
     const { unmount } = render(<SettingsSidebar {...defaultProps} query="create team" />);
-    expect(screen.getByTestId("settings-nav-workspace")).not.toBeDisabled();
+    expect(screen.getByTestId("settings-nav-workspace")).not.toHaveAttribute("aria-disabled");
     unmount();
     tilesOn = true;
     render(<SettingsSidebar {...defaultProps} query="create team" />);
-    expect(screen.getByTestId("settings-nav-workspace")).toBeDisabled();
+    expect(screen.getByTestId("settings-nav-workspace")).toHaveAttribute("aria-disabled", "true");
   });
 });

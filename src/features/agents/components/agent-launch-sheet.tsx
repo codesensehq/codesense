@@ -139,6 +139,7 @@ import { useAgentsStore, watchAgentList } from "../stores/agents-store";
 import { draftFromDefinition, emptyDraft, formFromDraft } from "../lib/agent-form";
 import { useAgentPreview } from "../lib/use-agent-preview";
 import { FacePicker } from "./face-picker";
+import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import {
   formatKeystrokeDisplay,
   formatModifiersDisplay,
@@ -358,6 +359,8 @@ export function AgentLaunchSheet({
   onClose: () => void;
 }): React.JSX.Element {
   const rows = useAgentsStore((s) => s.rows);
+  // Tiles on, the sheet names no team in its note or its agent list.
+  const teamless = useTilesFlag() === true;
   useEffect(() => watchAgentList(false), []);
   const agents = useMemo(() => (rows ?? []).filter((r) => !r.archived), [rows]);
 
@@ -847,6 +850,7 @@ export function AgentLaunchSheet({
                   agents={agents}
                   value={agentKey}
                   loading={rows === null}
+                  teamless={teamless}
                   onChange={(key) => set("agentKey", key)}
                 />
               </Field>
@@ -1110,8 +1114,8 @@ export function AgentLaunchSheet({
                     ? `The previous worktree no longer exists, so ${preselected.name}, the most recent, is selected. `
                     : ""}
                   {selectedWorktree
-                    ? `Opens as a new tab in ${selectedWorktree.name}, in ${team}/content on branch ${selectedWorktree.branch}. ${selectedWorktree.agents.length} agents already work there.`
-                    : `Creates branch cs/${team}/${launchHandle({ where: "team-workspace", storyId: "", name: worktreeName })} from your clone's main and opens in ${team}/content. Edits stay on that branch until an agent commits or syncs them.`}
+                    ? `Opens as a new tab in ${selectedWorktree.name}${teamless ? "" : `, in ${team}/content`} on branch ${selectedWorktree.branch}. ${selectedWorktree.agents.length} agents already work there.`
+                    : `Creates branch cs/${team}/${launchHandle({ where: "team-workspace", storyId: "", name: worktreeName })} from your clone's main${teamless ? "" : ` and opens in ${team}/content`}. Edits stay on that branch until an agent commits or syncs them.`}
                 </p>
               </div>
             )}
@@ -1369,11 +1373,13 @@ function AgentPicker({
   agents,
   value,
   loading,
+  teamless,
   onChange,
 }: {
   agents: readonly AgentRow[];
   value: string;
   loading: boolean;
+  teamless: boolean;
   onChange: (key: string) => void;
 }): React.JSX.Element {
   const picked = agents.find((a) => a.key === value);
@@ -1381,9 +1387,13 @@ function AgentPicker({
   const { mine, teams, builtin } = groupAgents(agents);
   // One-off launches still reach the templates, grouped at the bottom under "Templates".
   // A saved agent (Mine / Team) is always what you'd pick first.
-  const groups = [
-    { id: "mine", label: "Mine", rows: mine },
-    ...teams.map((t) => ({ id: t.id, label: t.label, rows: t.rows })),
+  const groups: { id: string; label: string | null; rows: AgentRow[] }[] = [
+    ...(teamless
+      ? [{ id: "saved", label: null, rows: [...mine, ...teams.flatMap((t) => t.rows)] }]
+      : [
+          { id: "mine", label: "Mine", rows: mine },
+          ...teams.map((t) => ({ id: t.id, label: t.label, rows: t.rows })),
+        ]),
     { id: "builtin", label: "Templates", rows: builtin },
   ].filter((g) => g.rows.length > 0);
   return (
@@ -1413,11 +1423,15 @@ function AgentPicker({
       </span>
       <DropdownMenuContent align="start" className="max-h-80 w-80 overflow-y-auto">
         {groups.map((g, i) => (
-          <div key={g.id} role="group" aria-label={g.label}>
+          <div key={g.id} role="group" aria-label={g.label ?? undefined}>
             {i > 0 && <DropdownMenuSeparator />}
-            <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
-              {g.label}
-            </div>
+            {g.label === null ? (
+              <div className="pt-1.5" />
+            ) : (
+              <div className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                {g.label}
+              </div>
+            )}
             {g.rows.map((a) => (
               <DropdownMenuItem
                 key={a.key}

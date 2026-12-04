@@ -94,6 +94,7 @@ import { agentPinId, agentRowKey, type AgentPin } from "@/shared/lib/agent-pins"
 import type { AgentStatus } from "@/shared/lib/agent-status-config";
 import { parseSyntheticRepoKey, workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
+import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { computeTeamGlyphMap, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
@@ -116,6 +117,7 @@ const NO_CHOICES: Readonly<Record<string, AgentIdentityChoice>> = {};
 const NO_FACE_TAGS: ReadonlyMap<string, number> = new Map();
 const NO_CREWS: ReadonlyMap<string, PillCrew> = new Map();
 const NO_OPEN_TEAMS: readonly string[] = [];
+const NO_TEAMS: readonly string[] = [];
 const NO_ACTIVITY: Readonly<Record<string, string | null>> = {};
 
 /** A team's repo glyphs: only a team with two or more source repos marks its repos. */
@@ -156,7 +158,11 @@ export function AgentsList({
   narrow = false,
 }: AgentsListProps): React.JSX.Element | null {
   const collapsed = useViewerStore((s) => s.workspacePanelCollapsed);
-  const hiddenTeams = useViewerStore((s) => s.agentsPaneHiddenTeams);
+  // Tiles on, the list shows no team: the saved hidden teams, team focus and "By team" arrange are
+  // read past, never written, so tiles off returns to them.
+  const teamless = useTilesFlag() === true;
+  const storedHiddenTeams = useViewerStore((s) => s.agentsPaneHiddenTeams);
+  const hiddenTeams = teamless ? NO_TEAMS : storedHiddenTeams;
   const workspaceFilter = useViewerStore((s) => s.agentsWorkspaceFilter);
   const setWorkspaceFilter = useViewerStore((s) => s.setAgentsWorkspaceFilter);
   const setTeamHidden = useViewerStore((s) => s.setAgentsPaneTeamHidden);
@@ -170,7 +176,8 @@ export function AgentsList({
   const filter = useViewerStore((s) => s.agentsPaneSearch);
   const setFilter = useViewerStore((s) => s.setAgentsPaneSearch);
   const arrowFilter = workspaceFilter;
-  const arrange = useViewerStore((s) => s.agentsPaneArrange);
+  const storedArrange = useViewerStore((s) => s.agentsPaneArrange);
+  const arrange = teamless && storedArrange === "teams" ? "status" : storedArrange;
   const setArrange = useViewerStore((s) => s.setAgentsPaneArrange);
   const [railScope, setRailScope] = useState<
     import("../lib/agents-pane-plan").PaneRailFilter | null
@@ -876,8 +883,8 @@ export function AgentsList({
     setFilter({ query: "", status: "all" });
     setWorkspaceFilter(null);
     clearAgentFilter();
-    setTeamScope([], null);
-  }, [setTeamScope, setFilter, setWorkspaceFilter, clearAgentFilter]);
+    if (!teamless) setTeamScope([], null);
+  }, [teamless, setTeamScope, setFilter, setWorkspaceFilter, clearAgentFilter]);
   // The last team the Teams checklist shows checked cannot be unchecked: the pane always keeps one
   // team in view. The checklist lists every open team and every team with agents.
   const hideTeam = useCallback(
@@ -892,7 +899,9 @@ export function AgentsList({
     },
     [openTeamKeys, paneTeams, hiddenTeams, setTeamHidden],
   );
-  const showAllTeams = useCallback(() => setTeamScope([], null), [setTeamScope]);
+  const showAllTeams = useCallback(() => {
+    if (!teamless) setTeamScope([], null);
+  }, [teamless, setTeamScope]);
   // A team header's funnel reads the teams on the pane (whether it is on) and hides every team
   // the Teams checklist lists but its own.
   const funnelTeams = useMemo(
@@ -902,7 +911,7 @@ export function AgentsList({
     }),
     [openTeamKeys, paneTeams],
   );
-  const teamInFocus = focusedTeam(funnelTeams.shownTeams, hiddenTeams);
+  const teamInFocus = teamless ? null : focusedTeam(funnelTeams.shownTeams, hiddenTeams);
   const toggleTeamInFocus = useCallback(
     (team: string) => {
       const next = toggleTeamFocus(team, funnelTeams, hiddenTeams, teamFocusRestore);
@@ -1015,7 +1024,7 @@ export function AgentsList({
             </span>
           )}
           <span className="flex-1" />
-          {!showRuns && (
+          {!showRuns && !teamless && (
             <div className="ag-view-switch" role="group" aria-label="Agents view">
               <button
                 type="button"
@@ -1077,7 +1086,8 @@ export function AgentsList({
             onSetTeamHidden={hideTeam}
             onShowAllTeams={showAllTeams}
             // Offered while more than one team has agents on the pane.
-            teamFunnel={funnelTeams.shownTeams.length > 1}
+            teamFunnel={!teamless && funnelTeams.shownTeams.length > 1}
+            teamless={teamless}
             focusedTeam={teamInFocus}
             onToggleTeamFocus={toggleTeamInFocus}
             query={filter.query}

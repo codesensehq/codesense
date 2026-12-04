@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { showAgent } from "./agents-tab-nav";
 import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import {
@@ -93,6 +94,8 @@ export function AgentList({
   const listError = useAgentsStore((s) => s.listError);
   const includeArchived = useAgentsStore((s) => s.includeArchived);
   const setIncludeArchived = useAgentsStore((s) => s.setIncludeArchived);
+  // Tiles on, the list is flat: no Mine or team headings.
+  const flat = useTilesFlag() === true;
   if (rows === null) {
     return listError ? (
       <InlineAlert
@@ -133,13 +136,18 @@ export function AgentList({
             data-testid="agent-list-error"
           />
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto pb-3">
+        <div className={cn("min-h-0 flex-1 overflow-y-auto pb-3", flat && "pt-1.5")}>
           {empty ? (
             <EmptyState
               testId="agent-list-empty"
               icon={<Users />}
               title="No agents yet"
               body="Pick a template or start blank from the New agent button above."
+            />
+          ) : flat ? (
+            <AgentRows
+              rows={[...mine, ...teams.flatMap((group) => group.rows)]}
+              onDelete={onDelete}
             />
           ) : (
             <>

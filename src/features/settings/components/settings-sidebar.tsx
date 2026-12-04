@@ -13,9 +13,13 @@ import {
   MessageSquare,
 } from "lucide-react";
 
+import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { InfoTip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { WORKSPACE_ROW_SPECS } from "@/features/settings/components/workspace-section/lib/workspace-row-specs";
+import {
+  WORKSPACE_ROW_SPECS,
+  workspaceRowSpecs,
+} from "@/features/settings/components/workspace-section/lib/workspace-row-specs";
 import type { SectionKey } from "@/features/settings/lib/types";
 import { rowMatches, type SettingRowSpec } from "@/features/settings/lib/row-matches";
 import { DASHBOARDS_SECTION_SPEC } from "./dashboards-section";
@@ -81,9 +85,15 @@ export function sectionHasContent(
   key: SectionKey,
   query: string,
   generalSpecs: readonly SettingRowSpec[],
+  teamless = false,
 ): boolean {
   if (!query.trim()) return true;
-  const specs = key === "general" ? generalSpecs : SECTION_ROW_SPECS[key];
+  const specs =
+    key === "general"
+      ? generalSpecs
+      : key === "workspace"
+        ? workspaceRowSpecs(teamless)
+        : SECTION_ROW_SPECS[key];
   return specs.some((spec) => rowMatches(spec, query));
 }
 
@@ -102,9 +112,10 @@ export function SettingsSidebar({
   query,
   collapsed,
 }: SettingsSidebarProps) {
+  const teamless = useTilesFlag() === true;
   const enabledItems = SECTION_NAV_ITEMS.map((item) => ({
     ...item,
-    enabled: sectionHasContent(item.key, query, GENERAL_ROW_SPEC_LIST),
+    enabled: sectionHasContent(item.key, query, GENERAL_ROW_SPEC_LIST, teamless),
   }));
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {

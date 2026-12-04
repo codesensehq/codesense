@@ -84,6 +84,14 @@ export const WORKSPACE_ROW_SPECS: SettingRowSpec[] = [
   },
 ];
 
+/** The rows Settings search can reach: with tiles on the Teams card, which holds the Teams and
+ *  Source Repos rows, is not drawn. */
+export function workspaceRowSpecs(teamless: boolean): SettingRowSpec[] {
+  return teamless
+    ? WORKSPACE_ROW_SPECS.filter((s) => s.key !== "teams" && s.key !== "source-repos")
+    : WORKSPACE_ROW_SPECS;
+}
+
 export type WorkspaceRowKey = (typeof WORKSPACE_ROW_SPECS)[number]["key"];
 
 export function findRowSpec(key: WorkspaceRowKey): SettingRowSpec {
