@@ -32,11 +32,12 @@ const elements = (source: string, tag: string) =>
   source.match(new RegExp(`<${tag}\\b[^>]*>`, "g")) ?? [];
 
 describe("one slot host", () => {
-  it("the bottom slot is one WorkspaceSlot, and the workbench mounts no other tile host", () => {
+  it("the bottom and main's slot are one WorkspaceSlot each, and the workbench mounts no other tile host", () => {
     const workbench = code("src/features/shell/components/workbench.tsx");
     const slots = elements(workbench, "WorkspaceSlot");
-    expect(slots).toHaveLength(1);
-    expect(slots[0]).toMatch(/\splace="bottom"/);
+    expect(slots).toHaveLength(2);
+    expect(slots.filter((slot) => /\splace="main"/.test(slot))).toHaveLength(1);
+    expect(slots.filter((slot) => /\splace="bottom"/.test(slot))).toHaveLength(1);
     expect(workbench).not.toMatch(/<(?:GlobalCli|TileHostMount|TileHost)\b/);
   });
 
