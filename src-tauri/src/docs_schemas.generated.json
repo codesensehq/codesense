@@ -2618,7 +2618,7 @@
     "src-tauri/src/packs/manifest.rs": "cbefe924e32f030e301da71b9162d7d5bff7e98894d1782f7a43bd7a45b35a62",
     "src-tauri/src/queue_roles.rs": "6fc6f267cb42bcb9fd9cb2080d4164f63ba0b3d9830a721b986677e818ac6aa8",
     "src-tauri/src/routines/model.rs": "7e58ebd53b3cd85bbbca9e4b3dea4de90c2a5432c64d9a903e7f6c31a795c60e",
-    "src-tauri/src/session_usage/spend_caps.rs": "d93e86963f2e8ee7354a56935ec19e2f33cde17005d16966ebada13716dcf0c1",
-    "src-tauri/src/team_registry.rs": "77fbac2e867a84414192d52d81eea6db5766f0e881efbdadd0c8b7ec35e40a38"
+    "src-tauri/src/session_usage/spend_caps.rs": "a9437191973a8a19242a189bd494233b1fd5a3e9ff5f9ea9e01d0033f0193fe0",
+    "src-tauri/src/team_registry.rs": "155a04a656ac26322dbba1fc0dc389255b950d740f2476e2b6536de27ef6e7c5"
   }
 }
