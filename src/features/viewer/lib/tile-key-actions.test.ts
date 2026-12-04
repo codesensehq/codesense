@@ -110,6 +110,7 @@ import {
   commitTileLayout,
   evenOutTiles,
   fileTileKeyOf,
+  focusedTabTileOf,
   focusedTileOf,
   focusTileToward,
   holdsTileTab,
@@ -2216,6 +2217,52 @@ describe("the keys act on the focused slot area's tree", () => {
     expect(focusedTileOf()).toBe(SPEC);
     expect(focusTileToward("right")).toBe(true);
     expect(focusOfTeam(useTileFocus.getState().byTeam, W2).focused).toBe(AGENT);
+    expect(focused()).toBe(PLAN);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+  });
+
+  // AC 8: each tile key, with no scope given, acts in the focused area's tree.
+  const shownLeaves = () => leafWorkspaceIds(selectScopeTileRoot(s(), W2));
+  it.each<[string, () => unknown, () => void]>([
+    ["focusedTabTileOf", () => expect(focusedTabTileOf()).toBe(SPEC), () => {}],
+    ["actingTabTileOf", () => expect(actingTabTileOf()).toBe(SPEC), () => {}],
+    [
+      "toggleTileExpand (⇧⌘M)",
+      () => {
+        expect(toggleTileExpand()).toBe(true);
+        expect(useTileExpand.getState().byTeam[W2]).toMatchObject({ cell: SPEC });
+      },
+      () => {
+        expect(useTileExpand.getState().byTeam[TEAM]).toBeUndefined();
+        useTileExpand.setState({ byTeam: {} });
+      },
+    ],
+    [
+      "swapFocusedTileToward (⌃⌥⌘+arrow)",
+      () => expect(swapFocusedTileToward("right")).toBe(true),
+      () => expect(shownLeaves()).toEqual(["w2", AGENT, SPEC]),
+    ],
+    [
+      "moveFocusedTabToward (⌥⇧⌘+arrow)",
+      () => expect(moveFocusedTabToward("right")).toBe(true),
+      () => expect(shownLeaves()).toEqual(["w2", AGENT]),
+    ],
+    [
+      "closeFocusedTab (⌘W), then reopenLastClosed (⇧⌘T)",
+      async () => {
+        focusIn(SPEC);
+        expect(closeFocusedTab()).toBe(true);
+        await settle();
+        expect(shownLeaves()).toEqual(["w2", AGENT]);
+        expect(reopenLastClosed()).toBe(true);
+      },
+      () => expect(shownLeaves()).toEqual(["w2", SPEC, AGENT]),
+    ],
+  ])("%s acts in the focused area's tree, main's unchanged", async (_key, run, after) => {
+    seedShown();
+    setFocusedAreaScopeReader(() => W2);
+    await run();
+    after();
     expect(focused()).toBe(PLAN);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
   });
