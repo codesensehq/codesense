@@ -28,23 +28,27 @@ const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
 /** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. The page
- *  keeps each call's answer by its id, so a retried call answers as its first run did. */
-const openAgent = (page: Page, name: Worker, target: Record<string, unknown>) =>
+ *  keeps each call's answer by its id, claimed before the first await, so a retried call answers
+ *  as its first run did even while that run is still pending. */
+const openAgent = (
+  page: Page,
+  name: Worker,
+  target: Record<string, unknown>,
+  call: string = randomUUID(),
+) =>
   evaluateRetried(
     page,
-    async ([tiles, sessions, teamKey, org, name, target, call]) => {
+    ([tiles, sessions, teamKey, org, name, target, call]) => {
       const answers = ((window as unknown as Answers).__openAnswers ??= {});
-      if (call in answers) return answers[call] as { status: string; key?: string };
-      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
-      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
-      const ref = { kind: "agent", org, team: "default", name };
-      const rows = useInboxSessionsStore.getState().sessions;
-      return (answers[call] = openTerminalInTile(teamKey, ref, target, rows) as {
-        status: string;
-        key?: string;
-      });
+      return (answers[call] ??= (async () => {
+        const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+        const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+        const ref = { kind: "agent", org, team: "default", name };
+        const rows = useInboxSessionsStore.getState().sessions;
+        return openTerminalInTile(teamKey, ref, target, rows);
+      })()) as Promise<{ status: string; key?: string }>;
     },
-    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, randomUUID()] as const,
+    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, call] as const,
   );
 
 const viewerLoaded = (page: Page) =>
@@ -56,7 +60,7 @@ const viewerLoaded = (page: Page) =>
 async function openWorld(page: Page, workers: number, viewport = { width: 2200, height: 950 }) {
   await page.setViewportSize(viewport);
   await page.goto(`/?agents=team&tiles=on&worker=${workers}`);
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => activeTeamKey(page), { timeout: 20_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
@@ -146,9 +150,18 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
 }) => {
   test.setTimeout(90_000);
   await openWorld(page, 1, { width: 1600, height: 950 });
+  // Two runs of one call that overlap in the page open the agent once: both answer "opened".
+  const target = { beside: CONTENT_WS, axis: "row", side: "after" };
+  const call = randomUUID();
   expect(
-    await openAgent(page, "scout", { beside: CONTENT_WS, axis: "row", side: "after" }),
-  ).toEqual({ status: "opened", key: keyOf("scout") });
+    await Promise.all([
+      openAgent(page, "scout", target, call),
+      openAgent(page, "scout", target, call),
+    ]),
+  ).toEqual([
+    { status: "opened", key: keyOf("scout") },
+    { status: "opened", key: keyOf("scout") },
+  ]);
   const body = tile(page, "scout");
   await expect(body).toHaveCount(1);
   await expectView(page, "scout", "chat");

@@ -110,20 +110,22 @@ async function start(page: Page, url: string, tree: SavedNode) {
 }
 
 /** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop calls it. The page keeps
- *  each call's answer by its id, so a retried call answers as its first run did. */
+ *  each call's answer by its id, claimed before the first await, so a retried call answers as its
+ *  first run did even while that run is still pending. */
 const openAgent = (page: Page, name: string, target: Record<string, unknown>) =>
   evaluateRetried(
     page,
-    async ([org, teamKey, name, target, call]) => {
+    ([org, teamKey, name, target, call]) => {
       const answers = ((window as unknown as Answers).__openAnswers ??= {});
-      if (call in answers) return answers[call];
-      const tiles = "/src/features/viewer/lib/tile-terminals.ts";
-      const sessions = "/src/features/inbox/hooks/use-inbox-sessions.ts";
-      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
-      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
-      const ref = { kind: "agent", org, team: "default", name };
-      const rows = useInboxSessionsStore.getState().sessions;
-      return (answers[call] = openTerminalInTile(teamKey, ref, target, rows) as { status: string });
+      return (answers[call] ??= (async () => {
+        const tiles = "/src/features/viewer/lib/tile-terminals.ts";
+        const sessions = "/src/features/inbox/hooks/use-inbox-sessions.ts";
+        const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+        const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+        const ref = { kind: "agent", org, team: "default", name };
+        const rows = useInboxSessionsStore.getState().sessions;
+        return openTerminalInTile(teamKey, ref, target, rows);
+      })()) as Promise<{ status: string }>;
     },
     [ORG, TEAM_KEY, name, target, randomUUID()] as const,
   );
