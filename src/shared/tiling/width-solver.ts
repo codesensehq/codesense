@@ -4,15 +4,16 @@
  * function of the tree the view draws, the space and the tiles the person unfolded, so a resize
  * recomputes it and nothing else.
  *
- * When a tile would drop under the floor, the nav collapses first. Past that, a tile under the
- * floor is held at it, taking from its siblings, and when the floor can't hold for every tile the
- * smallest tile folds to a 30 px rail, then the next smallest, until the rest fit or nothing is
- * left to fold. A tile the person unfolded stays open at the floor while others can fold.
+ * When a tile would drop under the floor, a nav the caller offers (`navWidth`) collapses first;
+ * the app offers none, so its nav changes only when the person changes it. Past that, a tile under
+ * the floor is held at it, taking from its siblings, and when the floor can't hold for every tile
+ * the smallest tile folds to a 30 px rail, then the next smallest, until the rest fit or nothing
+ * is left to fold. A tile the person unfolded stays open at the floor while others can fold.
  *
- * A dedicated pane beside the tiles (the right bar) yields last: after the nav and the rails it
- * shrinks to its floor, and it folds to its rail when the row it shares with the tiles is under
- * `PANE_FOLD_BELOW_PX`, with or without a tree. The solver works along one axis (`along`), the
- * pane's edge's: widths for a side pane, heights for a bottom one.
+ * A dedicated pane beside the tiles (the right bar) keeps its stored size, never under its floor,
+ * whatever the tiles need: it folds to its rail only when the row it shares with the tiles is
+ * under `PANE_FOLD_BELOW_PX`, with or without a tree. The solver works along one axis (`along`),
+ * the pane's edge's: widths for a side pane, heights for a bottom one.
  *
  * The arrangement is drawn only: it never becomes a tree or an op, and the stored tree is never
  * touched. Its drawn sizes are keyed by the split's path in the given tree, whose shape it keeps,
@@ -83,19 +84,10 @@ export function solveWidths(
   const shared = row + (navForPane ? space.navWidth : 0);
   const nav = navForPane ? 0 : space.navWidth;
   const drawn = solvePane(shared, pane);
-  let tiles = solveTiles(node, { width: shared - drawn.px, navWidth: nav }, unfolded, along);
+  // The tiles fold to rails in what the pane leaves them: the pane never narrows for them.
+  const tiles = solveTiles(node, { width: shared - drawn.px, navWidth: nav }, unfolded, along);
   const collapseNav = navForPane || tiles.collapseNav;
-  let px = drawn.px;
-  if (node && !drawn.folded) {
-    // Last, the pane gives up to its floor what the tiles still lack once nothing else folds.
-    const tileRow = shared - drawn.px + (tiles.collapseNav ? nav : 0);
-    const short = minWidth(node, tiles.rails, along) - tileRow;
-    if (short > 0 && px > pane.floor) {
-      px = Math.max(pane.floor, px - short);
-      tiles = solveTiles(node, { width: tileRow + drawn.px - px, navWidth: 0 }, unfolded, along);
-    }
-  }
-  const paneDrawn = drawn.folded ? drawn : px === pane.size ? null : { px, folded: false };
+  const paneDrawn = drawn.folded || drawn.px !== pane.size ? drawn : null;
   if (!collapseNav && !paneDrawn && tiles === NO_ARRANGEMENT) return NO_ARRANGEMENT;
   return { ...tiles, collapseNav, pane: paneDrawn };
 }

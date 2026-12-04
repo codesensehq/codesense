@@ -178,12 +178,16 @@ describe("solveWidths with a dedicated pane", () => {
     expect(px(sizes[0], 499) + px(sizes[1], 499)).toBeCloseTo(499);
   });
 
-  it("shrinks the bar to its floor only when no tile is left to fold, and never under it", () => {
-    const got = solveWidths(two(), barRow(700, 350), new Set([A, B]));
-    expect(got.rails.size).toBe(0);
-    expect(got.pane).toEqual({ px: PANE_FLOOR_PX, folded: false });
-    const tight = solveWidths(two(), barRow(560, 280), new Set([A, B]));
-    expect(tight.pane).toEqual({ px: PANE_FLOOR_PX, folded: false });
+  it("keeps the bar at its stored width when a selected workspace's tiles are short of room", () => {
+    // Three tiles in the 350 px the bar leaves: two fold to rails, and the bar stays at 350.
+    const short = solveWidths(three(), barRow(700, 350), NONE);
+    expect(short.rails.size).toBe(2);
+    expect(short.pane).toBeNull();
+    // Nothing left to fold (both unfolded): the bar still never narrows for them.
+    const unfolded = solveWidths(two(), barRow(700, 350), new Set([A, B]));
+    expect(unfolded.rails.size).toBe(0);
+    expect(unfolded.pane).toBeNull();
+    expect(solveWidths(two(), barRow(560, 280), new Set([A, B])).pane).toBeNull();
   });
 
   it("keeps a tile the person unfolded at the floor beside the bar", () => {
