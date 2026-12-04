@@ -97,7 +97,7 @@ import {
   focusLandmark,
   LANDMARK_ORDER,
 } from "@/shared/tiling/landmarks";
-import { isBottomSlot, isMainSlot } from "@/features/viewer/lib/terminal-column";
+import { isBottomSlot, isMainSlot, isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
@@ -256,6 +256,10 @@ function resolvePaneNav(
 /** Whether the main window's bottom is a workspace slot (its pane toggles do nothing). */
 const inBottomSlot = () => isBottomSlot(useViewerStore.getState());
 const notBottomSlot = () => !inBottomSlot();
+/** Whether the right slot has the main window's right edge: the right bar and its toggles are
+ *  gone, not disabled. */
+const inRightSlot = () => isRightSlot(useViewerStore.getState());
+const notRightSlot = () => !inRightSlot();
 const slotStaysOpen = () =>
   inBottomSlot() ? "The bottom slot stays open; drag its top edge to resize it." : undefined;
 const slotHasNoFullScreen = () =>
@@ -642,6 +646,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+J",
     scope: "team",
     windowScope: "main",
+    // Under the right slot there is no bar to toggle: no menu item, no row, no chord.
+    available: notRightSlot,
+    hidden: inRightSlot,
     run: () => {
       // SW-EW-35 / SW-FX-33: the right pane (team-level) renders
       // without a focused workspace, so its toggle must work in the empty state
@@ -660,6 +667,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     scope: "team",
     windowScope: "main",
+    available: notRightSlot,
+    hidden: inRightSlot,
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
