@@ -81,7 +81,7 @@ import { logger } from "@/shared/lib/logger";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import {
   NO_WORKSPACE_ID,
-  WORKSPACE_KEY_SEPARATOR,
+  isWorkspaceKey,
   parseWorkspaceKey,
   teamFoldKey,
   teamOfFoldKey,
@@ -2230,7 +2230,7 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
  *  foreground's (`selectForegroundTileRoot`, the same reference); a workspace key names a
  *  workspace's own tree, which nothing draws yet, so it has none. */
 export function selectScopeTileRoot(s: ViewerState, scopeId: string): MosaicNode | null {
-  if (scopeId.includes(WORKSPACE_KEY_SEPARATOR)) return null;
+  if (isWorkspaceKey(scopeId)) return null;
   return selectForegroundTileRoot(s, scopeId);
 }
 

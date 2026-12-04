@@ -9,11 +9,7 @@
  *
  * It sits beside the seam rather than in the tiling kit, which reads no team and no store.
  */
-import {
-  WORKSPACE_KEY_SEPARATOR,
-  parseWorkspaceKey,
-  workspaceKey,
-} from "@/shared/lib/workspace-key";
+import { isWorkspaceKey, parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import type { LayoutTarget } from "@/shared/stores/layout-store-client";
 import { activeRailKey, foregroundTarget, type ViewerState } from "@/shared/stores/viewer-store";
 
@@ -36,7 +32,7 @@ export type ScopeState = Pick<ViewerState, "workspaces"> & Parameters<typeof act
 
 /** Whether `id` names a workspace's own tree rather than a team's foreground. */
 export function isWorkspaceScopeId(id: TileScopeId): boolean {
-  return id.includes(WORKSPACE_KEY_SEPARATOR);
+  return isWorkspaceKey(id);
 }
 
 /** The scope `id` names, or null for an id that names none: empty, or a workspace key whose team

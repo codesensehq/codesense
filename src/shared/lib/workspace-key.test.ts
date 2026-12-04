@@ -4,6 +4,7 @@ import { readdirSync, readFileSync, statSync } from "fs";
 import { join, relative, resolve } from "path";
 
 import {
+  isWorkspaceKey,
   parseWorkspaceKey,
   teamFoldKey,
   NO_WORKSPACE_ID,
@@ -32,6 +33,11 @@ describe("workspaceKey — the terminal host's team-scoped key", () => {
     expect(workspaceKey("acme/app:core", { id: "root:acme/app" })).not.toBe(
       workspaceKey("acme/app:infra", { id: "root:acme/app" }),
     );
+  });
+
+  it("tells a workspace key from a team key", () => {
+    expect(isWorkspaceKey(workspaceKey("acme/app:core", { id: "w1" }))).toBe(true);
+    expect(isWorkspaceKey("acme/app:core")).toBe(false);
   });
 
   it("keys a story by its frontmatter story_id (as MCP `open_workspace` does), else its id", () => {
