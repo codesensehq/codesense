@@ -19814,6 +19814,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn drill_doc_patch_carries_beside_only_when_set() {
+        let path = "/ctx/acme/dev/content/report.md";
+        assert!(drill_doc_patch("acme:dev", path, false, None)
+            .get("openDocBeside")
+            .is_none());
+        assert_eq!(
+            drill_doc_patch("acme:dev", path, false, Some("tab-7")),
+            serde_json::json!({ "openDoc": { "acme:dev": path }, "openDocBeside": "tab-7" })
+        );
+        assert_eq!(
+            drill_doc_patch("acme:dev", path, true, Some("tab-7")),
+            serde_json::json!({
+                "openDoc": { "acme:dev": path },
+                "openDocFocus": true,
+                "openDocBeside": "tab-7",
+            })
+        );
+    }
+
+    #[test]
     fn drill_doc_refuses_a_path_outside_the_contexts_root() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
@@ -19869,6 +19889,21 @@ pub(crate) mod tests {
             viewer_patch_refusal(&serde_json::json!({ "navCollapsed": {} }), &current, true),
             None
         );
+    }
+
+    #[test]
+    fn set_viewer_state_refuses_open_doc_beside() {
+        let current = serde_json::json!({});
+        for patch in [
+            serde_json::json!({ "openDocBeside": "tab-7" }),
+            serde_json::json!({ "navCollapsed": { "acme:dev": true }, "openDocBeside": "tab-7" }),
+        ] {
+            for tiles in [false, true] {
+                let message = viewer_patch_refusal(&patch, &current, tiles)
+                    .expect("a patch with openDocBeside is refused");
+                assert!(message.starts_with("openDocBeside"), "{message}");
+            }
+        }
     }
 
     #[test]
