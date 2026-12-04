@@ -26,6 +26,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
     subscribe: () => () => {},
     getState: getStoreState,
   }),
+  setBoundWorkspaceShower: () => {},
 }));
 
 // Mount harness: a parent <div> whose height is locked to 1000px so the
