@@ -11,7 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const tiles = vi.hoisted(() => ({
   on: true,
   held: true,
-  entry: { kind: "tab", tab: "doc:acme:docs/pages/plan.md", tileKey: "cell-1" } as unknown,
+  entry: {
+    scopeId: "acme:docs|w1",
+    entry: { kind: "tab", tab: "doc:acme:docs/pages/plan.md", tileKey: "cell-1" },
+  } as unknown,
   backFits: true,
   letTileTabGo: vi.fn(),
   takeTileTabBack: vi.fn(),
@@ -70,7 +73,8 @@ describe("main lets a file tile's tab go", () => {
     expect(tiles.letTileTabGo).toHaveBeenCalledWith(TEAM, PLAN);
     expect(close).not.toHaveBeenCalled();
     side.takeBack(ITEM, place);
-    expect(tiles.takeTileTabBack).toHaveBeenCalledWith(TEAM, tiles.entry);
+    // It goes back to the scope that let it go, a workspace's own tree here.
+    expect(tiles.takeTileTabBack).toHaveBeenCalledWith(tiles.entry);
     expect(tiles.tryOpenKeyInTiles).not.toHaveBeenCalled();
   });
 

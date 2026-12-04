@@ -14,6 +14,9 @@
  *
  * The tile menu's Pinned edge row pins the tile through the registered slot (`pin-edge-slot.ts`)
  * and, once it is pinned, closes it out of the tree as one recorded `close` and says so.
+ *
+ * A move's `teamKey` is the scope whose tree holds the tile: a team key, or the key of a
+ * workspace a slot area shows, whose own tree the move then changes.
  */
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
@@ -40,6 +43,7 @@ import {
   workspaceLeavesOf,
 } from "./tile-key-actions";
 import { droppedBeside, movedText, postMoveHint, SIDE_WORD } from "./tile-move-hint";
+import { teamOfScope } from "./tile-scope";
 
 export type { MoveTarget, MoveWhat };
 
@@ -111,7 +115,7 @@ export function moveTileTab(
 ): boolean {
   const drop = menuDropOf(
     tileLayoutOf(teamKey),
-    workspaceLeavesOf(teamKey),
+    workspaceLeavesOf(teamOfScope(teamKey)),
     cell,
     { kind: "tab", key },
     to,
@@ -149,7 +153,13 @@ function sideDropOf(
   if (cells === layout.cells) return null;
   const joined = { ...layout, cells };
   const to: MoveTarget = { tileId: cell, side: "right" };
-  return menuDropOf(joined, workspaceLeavesOf(teamKey), cell, { kind: "tab", key }, to);
+  return menuDropOf(
+    joined,
+    workspaceLeavesOf(teamOfScope(teamKey)),
+    cell,
+    { kind: "tab", key },
+    to,
+  );
 }
 
 /**
@@ -181,7 +191,13 @@ export function openToTheSide(teamKey: string, key: string): boolean {
  */
 export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): boolean {
   const layout = tileLayoutOf(teamKey);
-  const drop = menuDropOf(layout, workspaceLeavesOf(teamKey), cell, { kind: "tile" }, to);
+  const drop = menuDropOf(
+    layout,
+    workspaceLeavesOf(teamOfScope(teamKey)),
+    cell,
+    { kind: "tile" },
+    to,
+  );
   const gesture: KitOp | undefined =
     to.side === "center"
       ? undefined
@@ -278,7 +294,7 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
   const layout = tileLayoutOf(teamKey);
   const { tree } = layout;
   if (!tree) return [];
-  const workspaces = workspaceLeavesOf(teamKey);
+  const workspaces = workspaceLeavesOf(teamOfScope(teamKey));
   const neighbour = (side: TileEdgeSide) => besideOf(layout, cell, side);
   const keyed = what.kind === "tab" || tabsOf(layout.cells, cell).keys.length < 2;
   const rows: MoveRow[] = [];

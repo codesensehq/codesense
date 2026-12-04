@@ -126,7 +126,8 @@ export function unbindArea(areaId: string): void {
   useViewerStore.getState().closeWorkspaceScope(key);
 }
 
-// A workspace's tree goes when it closes or stops being open: its area goes back to empty.
+// A workspace's tree goes when it closes, its team closes or its key changes (a renamed team, a
+// story whose id arrived): its area goes back to empty.
 useViewerStore.subscribe((viewer) => {
   const { bindings } = useSlotAreas.getState();
   for (const [areaId, key] of Object.entries(bindings)) {

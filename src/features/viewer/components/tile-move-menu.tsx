@@ -12,6 +12,11 @@
  * (a shell's and an agent's show it disabled: a terminal doesn't move to a window yet). A
  * shell's or an agent's tab menu also has Rename…, which edits
  * its name in place (`tile-tab-rename.ts`).
+ *
+ * The rows act on the tree that holds the tile (`scopeHoldingCell`): the team's foreground, or the
+ * own tree of a workspace a slot area shows. In such a tree the rows that would act on the
+ * foreground or the window instead (Move to New Window, a whole tile's window rows, Pinned edge)
+ * are not drawn.
  */
 import { useEffect, useId, useState, type ReactNode } from "react";
 
@@ -48,6 +53,7 @@ import {
   type WindowMoveRow,
 } from "@/features/viewer/lib/tile-menu-moves";
 import { logger } from "@/shared/lib/logger";
+import { isWorkspaceKey } from "@/shared/lib/workspace-key";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import {
   MOVE_TO_NEW_WINDOW,
@@ -70,9 +76,16 @@ import type { TileDirection } from "@/shared/tiling/tile-keys";
 import type { TileViewMode } from "@/shared/tiling/tile-view-zoom";
 
 interface MoveMenuProps {
+  /** The scope whose tree holds the tile: a team key, or the key of a workspace a slot area
+   *  shows (the menus' entry points resolve it). */
   teamKey: string;
   /** The tile the menu is for. */
   cell: string;
+}
+
+/** The scope whose tree holds `teamKey`'s tile `cell`: the team's, or a shown workspace's. */
+function useScopeHolding(teamKey: string, cell: string): string {
+  return useViewerStore((s) => scopeHoldingCell(s, teamKey, cell));
 }
 
 /** The ⌥⇧⌘+arrow keys as bound now, by direction. */
@@ -245,7 +258,9 @@ function MoveToSub(props: MoveMenuProps & { what: MoveWhat }) {
       <DropdownMenuSubTrigger>Move to</DropdownMenuSubTrigger>
       <DropdownMenuSubContent data-tile-move-menu="">
         <MoveToRows {...props} />
-        {props.what.kind === "tile" && <WindowMoveRows teamKey={props.teamKey} cell={props.cell} />}
+        {props.what.kind === "tile" && !isWorkspaceKey(props.teamKey) && (
+          <WindowMoveRows teamKey={props.teamKey} cell={props.cell} />
+        )}
       </DropdownMenuSubContent>
     </DropdownMenuSub>
   );
@@ -261,14 +276,12 @@ const VIEW_ROWS: ReadonlyArray<{ mode: TileViewMode; label: string; action: stri
  *  Restore the layout, the way back. */
 function ViewItem({ teamKey, cell, row }: MoveMenuProps & { row: (typeof VIEW_ROWS)[number] }) {
   const key = useEffectiveShortcut(row.action);
-  // The tree holding the cell: a workspace's own when a slot area shows it.
-  const scope = useViewerStore((s) => scopeHoldingCell(s, teamKey, cell));
   const on = useTileExpand((s) => {
-    const view = tileViewOf(s.byTeam, scope);
+    const view = tileViewOf(s.byTeam, teamKey);
     return view?.cell === cell && view.mode === row.mode;
   });
   return (
-    <KeyedItem keystroke={key} onSelect={() => toggleTileExpand(scope, cell, row.mode)}>
+    <KeyedItem keystroke={key} onSelect={() => toggleTileExpand(teamKey, cell, row.mode)}>
       {on ? "Restore the layout" : row.label}
     </KeyedItem>
   );
@@ -276,7 +289,8 @@ function ViewItem({ teamKey, cell, row }: MoveMenuProps & { row: (typeof VIEW_RO
 
 /** A tab's move rows: Split Right, Split Down, Expand, Full width, Full height, Move to ▸ and
  *  Move to New Window. Never the Pinned edge row: a tab is not a tile. */
-export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey: string }) {
+export function TabMoveItems({ teamKey: team, cell, tabKey }: MoveMenuProps & { tabKey: string }) {
+  const teamKey = useScopeHolding(team, cell);
   const rows = moveRowsOf(teamKey, cell, { kind: "tab", key: tabKey });
   // A split that changes nothing (a one-tab tile's own tab) is disabled, as its Move to row is.
   const stays = (side: "right" | "bottom") =>
@@ -299,7 +313,7 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
         <ViewItem key={row.mode} teamKey={teamKey} cell={cell} row={row} />
       ))}
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
-      <MoveToNewWindowItem teamKey={teamKey} tabKey={tabKey} />
+      {teamKey === team && <MoveToNewWindowItem teamKey={teamKey} tabKey={tabKey} />}
     </>
   );
 }
@@ -387,8 +401,9 @@ function CloseTileItem({ teamKey, cell }: MoveMenuProps) {
 /** A tile's ⋯ move rows: Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
  *  sizes, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
-export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
-  const pins = pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
+export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
+  const teamKey = useScopeHolding(team, cell);
+  const pins = teamKey === team && pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
   return (
     <>
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />

@@ -5,16 +5,19 @@
  * tile host draw from. The reconcile mounts beside the host, as the terminal section mounts it.
  * Each doc body sits in its own `Profiler`, as in the pressure test.
  */
-import { act, render } from "@/test-utils";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { canonicalItemKey } from "@/shared/windows/item-key";
 import { applyOwnerMap } from "@/shared/windows/owner-map";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => Promise.resolve(true),
@@ -120,5 +123,46 @@ describe("an owner-map change with a satellite's terminal key", () => {
     expect(after).toHaveLength(nodes.length);
     after.forEach((node, i) => expect(node).toBe(nodes[i]));
     expect(writes).toBe(0);
+  });
+});
+
+describe("a host given a workspace's own tree", () => {
+  const W = { id: "w1", kind: "generic" as const, cwd: "/w1", status: "ready" as const };
+  const KEY = workspaceKey("acme:alpha", W);
+  const [, DOC] = KEYS;
+
+  beforeEach(() => {
+    useViewerStore.setState({
+      workspaces: { "acme:alpha": [W] },
+      foregroundLayout: { "acme:alpha": { root: { kind: "leaf", id: "w1" } } },
+      workspaceTileLayout: { [KEY]: tree },
+      boundWorkspaceKeys: [KEY],
+    } as never);
+    useTileCellTabs.setState({ byTeam: {} });
+  });
+
+  it("draws both its tiles, focuses the one pressed and closes a tile with its last tab", async () => {
+    const { container } = render(<TileHostMount scope={KEY} landmark="area:probe" role="region" />);
+    await settle();
+    expect(
+      [...container.querySelectorAll<HTMLElement>("[data-doc]")].map((n) => n.dataset.doc),
+    ).toEqual(FILES);
+
+    const doc = container.querySelector<HTMLElement>(`[data-doc="${FILES[1]}"]`)!;
+    // A press focuses what it lands in; jsdom moves no focus on a press, so the test does.
+    act(() => {
+      fireEvent.pointerDown(doc);
+      fireEvent.focusIn(doc);
+    });
+    expect(focusOfTeam(useTileFocus.getState().byTeam, KEY).focused).toBe(DOC);
+
+    const closes = screen.getAllByRole("button", { name: /^Close / });
+    act(() => void fireEvent.click(closes[1]!));
+    await settle();
+    await vi.waitFor(() =>
+      expect(leafWorkspaceIds(useViewerStore.getState().workspaceTileLayout[KEY] ?? null)).toEqual([
+        KEYS[0],
+      ]),
+    );
   });
 });

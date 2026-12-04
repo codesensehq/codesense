@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
@@ -82,6 +83,7 @@ vi.mock("@/shared/stores/status-line-store", async (actual) => ({
 
 import {
   selectForegroundTileRoot,
+  selectScopeTileRoot,
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
@@ -986,12 +988,15 @@ describe("a tab moving to another window", () => {
     seed();
     expect(holdsTileTab(TEAM, NOTES)).toBe(true);
     const entry = letTileTabGo(TEAM, NOTES);
-    expect(entry).toMatchObject({ kind: "tab", tab: NOTES, tileKey: BOARD });
+    expect(entry).toMatchObject({
+      scopeId: TEAM,
+      entry: { kind: "tab", tab: NOTES, tileKey: BOARD },
+    });
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
     expect(holdsTileTab(TEAM, NOTES)).toBe(false);
     expect(undo.record).not.toHaveBeenCalled();
     expect(client.closed).toEqual([]);
-    expect(takeTileTabBack(TEAM, entry!)).toBe(true);
+    expect(takeTileTabBack(entry!)).toBe(true);
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
     expect(undo.record).not.toHaveBeenCalled();
     expect(client.closed).toEqual([]);
@@ -1000,16 +1005,54 @@ describe("a tab moving to another window", () => {
   it("lets a tile's last tab go with its tile, and puts the tile back where it was", () => {
     seed(TREE, PLAN);
     const entry = letTileTabGo(TEAM, PLAN);
-    expect(entry).toMatchObject({ kind: "tile", tileKey: PLAN, tabs: [PLAN] });
+    expect(entry).toMatchObject({
+      scopeId: TEAM,
+      entry: { kind: "tile", tileKey: PLAN, tabs: [PLAN] },
+    });
     expect(tree()).toEqual({ ...TREE, sizes: [40, 60], children: [leaf("w1"), leaf(BOARD)] });
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
       { gesture: "tab.close" },
       { op: "closeToNeighbour", leafId: PLAN },
     ]);
-    expect(takeTileTabBack(TEAM, entry!)).toBe(true);
+    expect(takeTileTabBack(entry!)).toBe(true);
     expect(tree()).toEqual(TREE);
     expect(undo.record).not.toHaveBeenCalled();
     expect(client.closed).toEqual([]);
+  });
+
+  it("lets a tab of a workspace's own tree go from there, and takes it back there", () => {
+    seed();
+    const W2 = workspaceKey(TEAM, ws("w2"));
+    const own: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      sizes: [50, 50],
+      children: [leaf("w2"), leaf(SPEC)],
+    };
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            ...TREE,
+            sizes: [25, 25, 25, 25],
+            children: [leaf("w1"), leaf("w2"), leaf(BOARD), leaf(PLAN)],
+          },
+        },
+      } as never,
+      workspaceTileLayout: { [W2]: own },
+      boundWorkspaceKeys: [W2],
+    } as never);
+    expect(holdsTileTab(TEAM, SPEC)).toBe(true);
+    const entry = letTileTabGo(TEAM, SPEC);
+    expect(entry).toMatchObject({ scopeId: W2, entry: { kind: "tile", tileKey: SPEC } });
+    expect(selectScopeTileRoot(s(), W2)).toEqual(leaf("w2"));
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(takeTileTabBack(entry!)).toBe(true);
+    expect(selectScopeTileRoot(s(), W2)).toEqual(own);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
   });
 
   it("lets go nothing no tile holds, and nothing with the flag off", async () => {

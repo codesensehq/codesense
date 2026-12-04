@@ -1229,26 +1229,32 @@ export function holdsTileTab(scopeId: TileScopeId, key: string): boolean {
   return scopeHoldingKey(scopeId, key, { anyTree: false }) !== null;
 }
 
-/**
- * Lets the tab `key` go from scope `scopeId`'s tiles as it moves to another window: closed with no
- * ask (the move refused an unsaved edit before it got here), and neither recorded for undo nor
- * remembered for ⇧⌘T (it moved; it did not close). Returns what puts it back where it was, or
- * null when no tile holds it.
- */
-export function letTileTabGo(scopeId: TileScopeId, key: string): ClosedEntry | null {
-  const scope = scopeOf(scopeId);
-  const cell = scope && cellHoldingKey(scope.layout, key);
-  const closed = cell ? closeKey(scope.layout, cell, key) : null;
-  if (!scope || !cell || !closed) return null;
-  const gesture: KitOp | undefined =
-    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
-  commit(scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
-  return closed.entry;
+/** A tab `letTileTabGo` let go: the scope whose tiles held it, and what puts it back there. */
+export interface LetGoTab {
+  scopeId: TileScopeId;
+  entry: ClosedEntry;
 }
 
-/** Puts back a tab `letTileTabGo` let go, where it was when it fits, with focus left as it is.
- *  False when it can't come back (it is open again, or the tiles are off). */
-export function takeTileTabBack(scopeId: TileScopeId, entry: ClosedEntry): boolean {
+/**
+ * Lets the tab `key` go from the tiles of scope `scopeId`'s team that hold it, in any of its
+ * scopes, as it moves to another window: closed with no ask (the move refused an unsaved edit
+ * before it got here), and neither recorded for undo nor remembered for ⇧⌘T (it moved; it did not
+ * close). Returns what puts it back where it was, or null when no tile holds it.
+ */
+export function letTileTabGo(scopeId: TileScopeId, key: string): LetGoTab | null {
+  const held = scopeHoldingKey(scopeId, key, { anyTree: false });
+  const closed = held ? closeKey(held.scope.layout, held.cell, key) : null;
+  if (!held || !closed) return null;
+  const gesture: KitOp | undefined =
+    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: held.cell } : undefined;
+  commit(held.scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
+  return { scopeId: held.scope.id, entry: closed.entry };
+}
+
+/** Puts back a tab `letTileTabGo` let go, in the scope it left and where it was when it fits,
+ *  with focus left as it is. False when it can't come back (it is open again, its scope is gone,
+ *  or the tiles are off). */
+export function takeTileTabBack({ scopeId, entry }: LetGoTab): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
   const reopened = scope && reopenClosed(scope.layout, entry, null, scope.workspaces);
   if (!scope || !reopened) return false;

@@ -108,13 +108,17 @@ it("the bottom's host draws the team as before, and the fourth area draws no sec
   expect(hosts[0]!.dataset).toMatchObject({ scope: TEAM, landmark: "tiles", role: "main" });
 });
 
-it("with nothing open, the fourth area's empty state says where a workspace comes from", () => {
+it("with nothing open, the fourth area's empty state opens the workspace palette", () => {
   mountBoth();
   const fourth = screen.getByTestId("fourth");
   expect(fourth.querySelector("[data-slot-area-empty]")).not.toBeNull();
   expect(fourth).toHaveTextContent("No workspace here");
   expect(fourth).toHaveTextContent("Open a workspace first, then show it here.");
   expect(fourth.querySelector("[data-testid=slot-area-open-workspace]")).toBeNull();
+  const open = fourth.querySelector<HTMLElement>("[data-testid=slot-area-open-palette]")!;
+  expect(open).toHaveTextContent("Open a workspace");
+  act(() => void fireEvent.click(open));
+  expect(useUiStore.getState().workspacePaletteOpen).toBe(true);
 });
 
 it("its empty state opens a picked workspace in this area, which draws its own tree until unbound", async () => {

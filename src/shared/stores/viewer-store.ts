@@ -1387,7 +1387,8 @@ function setWorkspaceGrid(
  *  background entries, in order and keeping each placement — to `toKey` in its
  *  host, describing the target with `describe` applied to the source's
  *  descriptor; its tab-grid sizes move with it. For a workspace whose key changed: a renamed team, an agent
- *  following the active team, a story whose frontmatter id arrived. */
+ *  following the active team, a story whose frontmatter id arrived. A slot area showing it lets
+ *  it go first, its tiles folded into its own leaf, so no tree stays on the old key. */
 function moveWorkspaceTerminals(
   s: ViewerState,
   fromKey: string,
@@ -1395,6 +1396,7 @@ function moveWorkspaceTerminals(
   describe: (d: TerminalWorkspaceDescriptor) => TerminalWorkspaceDescriptor = (d) => d,
 ): void {
   if (fromKey === toKey) return;
+  useViewerStore.getState().closeWorkspaceScope(fromKey);
   const gridSizes = s.tabGridLayout[fromKey];
   if (gridSizes) {
     useViewerStore.setState((st) => {
@@ -2213,6 +2215,13 @@ export function setBoundWorkspaceShower(show: ((workspaceKey: string) => void) |
 }
 
 /** The open workspace workspace key `key` names, or undefined. */
+/** Lets every workspace of `teamKey` that a slot area shows go, as `closeWorkspaceScope` does. */
+function flattenBoundOfTeam(s: ViewerState, teamKey: string): void {
+  for (const key of Object.keys(s.workspaceTileLayout)) {
+    if (parseWorkspaceKey(key)?.teamKey === teamKey) s.closeWorkspaceScope(key);
+  }
+}
+
 function workspaceOfKey(s: Pick<ViewerState, "workspaces">, key: string): Workspace | undefined {
   const teamKey = parseWorkspaceKey(key)?.teamKey;
   if (!teamKey) return undefined;
@@ -3568,9 +3577,10 @@ export interface ViewerState {
   expandWorkspace: (teamKey: string, workspaceId: string) => void;
   /** SW-EW-4 AC-2: set the layout-switcher preset (syncs `direction`, leaves expanded). */
   setForegroundPreset: (teamKey: string, preset: LayoutPreset) => void;
-  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from
-   *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
-   *  close is `closeWorkspace`'s, so this leaves it. */
+  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from the
+   *  tree of `teamKey`'s that holds it, its active foreground or the own tree of a workspace a
+   *  slot area shows, and saves the close to that tree's file. A workspace's leaf is not a tile:
+   *  its close is `closeWorkspace`'s, so this leaves it. */
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
   /** Takes back the tile leaf `leafId` its caller has just placed in `teamKey`'s active
    *  foreground: the layout goes back to `before`, preset and all, `cliExpanded` too, and the
@@ -9180,6 +9190,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   closeForegroundTile: (teamKey, leafId, cause) => {
+    const s0 = get();
+    for (const w of s0.workspaces[teamKey] ?? []) {
+      const key = workspaceKey(teamKey, w);
+      const tree = s0.workspaceTileLayout[key];
+      if (!tree || leafId === w.id || !leafWorkspaceIds(tree).includes(leafId)) continue;
+      s0.commitWorkspaceTileTree(key, pruneLeaf(tree, leafId), cause, { op: "close", leafId });
+      return;
+    }
     let closed = false;
     set((s) => {
       const slot = activeForegroundSlot(s, teamKey);
@@ -11095,6 +11113,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
     // A move made from the team's tray is not repeated when it opens again.
     clearTrayMove(teamKey);
+    // Its workspaces slot areas show leave them, their tiles folded into their own leaves.
+    flattenBoundOfTeam(get(), teamKey);
 
     // SW-WL-3 AC-1 / F-5: team-switch detaches every open watch for the team
     // we're leaving — "cold launch / team-switch are free until I open
@@ -11287,6 +11307,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const newKey = buildTeamKey(orgSlug, newName);
     teamCloseEpoch.set(oldKey, teamLifecycleVersion(oldKey) + 1);
     teamCloseEpoch.set(newKey, teamLifecycleVersion(newKey) + 1);
+    // Its workspaces slot areas show leave them first, their tiles folded into their own leaves.
+    flattenBoundOfTeam(get(), oldKey);
     // The team's terminals follow it: every host key carries the team.
     const before = get();
     for (const key of Object.keys(before.terminalLayout.byKey)) {

@@ -26,6 +26,7 @@ import { TileHostMount } from "@/features/shell/components/tile-host-mount";
 import { AppButton } from "@/shared/components/app-button";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
+import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
@@ -81,7 +82,8 @@ export function WorkspaceSlot({
 const NO_WORKSPACES: Workspace[] = [];
 
 /** An area with nothing to show, its own F6 stop: it offers the team's open workspaces, and the
- *  one picked opens here. With none open it says where one comes from. */
+ *  one picked opens here. With none open it opens the workspace palette, where one comes from;
+ *  with no team there is no palette, so it says to pick one. */
 function AreaEmptyState({
   area,
   landmark,
@@ -93,6 +95,7 @@ function AreaEmptyState({
 }) {
   const landmarkRef = useLandmark(landmark);
   const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
+  const openPalette = useUiStore((s) => s.setWorkspacePaletteOpen);
   return (
     <div
       ref={landmarkRef}
@@ -102,11 +105,18 @@ function AreaEmptyState({
       <div className="max-w-xs">
         <p className="text-sm text-foreground">No workspace here</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          {open.length > 0
-            ? "Pick an open workspace to show it here."
-            : "Open a workspace first, then show it here."}
+          {!teamKey
+            ? "Pick a team, then open a workspace to show it here."
+            : open.length > 0
+              ? "Pick an open workspace to show it here."
+              : "Open a workspace first, then show it here."}
         </p>
       </div>
+      {teamKey && open.length === 0 && (
+        <AppButton size="sm" data-testid="slot-area-open-palette" onClick={() => openPalette(true)}>
+          Open a workspace
+        </AppButton>
+      )}
       {teamKey && open.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

@@ -253,6 +253,100 @@ describe("a workspace a slot area shows", () => {
     }
   });
 
+  it("a tile of its tree whose last tab ended closes from its tree", () => {
+    sendWorkspaceToArea(W2, "probe-a");
+    state().commitWorkspaceTileTree(
+      W2,
+      {
+        kind: "split",
+        axis: "row",
+        children: [
+          { kind: "leaf", id: "w2" },
+          { kind: "leaf", id: DOC },
+        ],
+        sizes: [50, 50],
+      },
+      { gesture: "tile.drop" },
+    );
+    state().closeForegroundTile(TEAM, DOC, { gesture: "tab.close" });
+    expect(selectScopeTileRoot(state(), W2)).toEqual({ kind: "leaf", id: "w2" });
+    expect(vi.mocked(saveLayout).mock.calls.at(-1)?.[0]).toEqual({
+      kind: "workspace",
+      workspaceKey: W2,
+    });
+    expect(drawn()).toEqual(["w1"]);
+  });
+
+  describe("its key changing or its team closing lets it go, its tiles folded into its leaf", () => {
+    const withDoc = () => {
+      sendWorkspaceToArea(W2, "probe-a");
+      state().commitWorkspaceTileTree(
+        W2,
+        {
+          kind: "split",
+          axis: "row",
+          children: [
+            { kind: "leaf", id: "w2" },
+            { kind: "leaf", id: DOC },
+          ],
+          sizes: [50, 50],
+        },
+        { gesture: "tile.drop" },
+      );
+    };
+    const letGo = () => {
+      expect(state().workspaceTileLayout).toEqual({});
+      expect(state().boundWorkspaceKeys).toEqual([]);
+      expect(useSlotAreas.getState().bindings).toEqual({});
+    };
+
+    it("a story whose id arrives is drawn once, with no tab hidden", () => {
+      const path = "/ctx/stories/w2.md";
+      useViewerStore.setState({
+        workspaces: { [TEAM]: [ws("w1"), { ...ws("w2"), kind: "story", storyFilePath: path }] },
+      } as never);
+      withDoc();
+      const story = {
+        fileName: "w2.md",
+        filePath: path,
+        title: null,
+        dependsOn: null,
+        status: null,
+        storyText: null,
+        documentType: null,
+        supportingDocs: null,
+        storyId: "S-9",
+        sourceRepo: null,
+        team: null,
+      };
+      state().syncWorkspaceFrontmatter(TEAM, {
+        dirPath: "",
+        dirName: "root",
+        absoluteDirPath: "/ctx",
+        stories: [story],
+        subEpics: [],
+        orderError: null,
+        mainDoc: null,
+      });
+      expect(state().workspaces[TEAM]![1]!.storyId).toBe("S-9");
+      letGo();
+      expect(drawn()).toEqual(["w1", "w2"]);
+      expect(tabsOf(useTileCellTabs.getState().byTeam[TEAM]!, "w2").keys).toEqual(["w2", DOC]);
+    });
+
+    it("a renamed team", () => {
+      withDoc();
+      state().rekeyTeam("acme", "default", "renamed");
+      letGo();
+    });
+
+    it("a closed team", () => {
+      withDoc();
+      state().closeTeam(TEAM);
+      letGo();
+    });
+  });
+
   it("its area going away gives it back to the foreground", () => {
     sendWorkspaceToArea(W2, "probe-a");
     unregister[1]!();
