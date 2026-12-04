@@ -34,6 +34,13 @@ const launches = vi.hoisted(() => ({
 vi.mock("@/features/dashboard/components/dashboard-launch-controller", () => ({
   connectNamedAgent: launches.named,
 }));
+const cli = vi.hoisted(() => ({
+  connect: vi.fn(async (..._args: unknown[]) => ({ sessionId: "s-cli" })),
+}));
+vi.mock("@/shared/lib/agent-session-launcher", async (actual) => ({
+  ...(await actual<typeof import("@/shared/lib/agent-session-launcher")>()),
+  connectAgentSession: cli.connect,
+}));
 
 import { CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import {
@@ -42,6 +49,7 @@ import {
   isForemanWorkspaceId,
 } from "@/shared/lib/foreman-workspace";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import {
   namedWorkspaceById,
   resetNamedWorkspacesForTests,
@@ -54,7 +62,9 @@ import { agentLaunchRetry } from "./agent-launch-retry";
 import { useAgentListProjectionStore } from "./agent-list-projection";
 import {
   bootNamedWorkspaces,
+  isSavedAgentKey,
   landOnForeman,
+  openSavedNamedWorkspace,
   resetNamedWorkspacesBootForTests,
   showForemanWorkspace,
 } from "./named-workspaces-app";
@@ -67,9 +77,28 @@ const DOCS = {
   teams: [{ name: CODESENSE_DOCS_TEAM }],
 } as never;
 
+const ACME = { slug: "acme", org_root: "/acme", teams: [{ name: "default" }] } as never;
+const BETA = { slug: "beta", org_root: "/beta", teams: [{ name: "core" }] } as never;
+
+/** The Foreman workspace's running tabs in `TEAM`, as the host's layout lists them. */
+function foremanTabs(...sessions: string[]) {
+  useViewerStore.setState((s) => ({
+    terminalLayout: {
+      ...s.terminalLayout,
+      byKey: {
+        [`${TEAM}|${FOREMAN_WORKSPACE_ID}`]: {
+          tabs: sessions.map((sessionId) => ({ sessionId, name: "Foreman", cwd: "/docs" })),
+          hiddenTabs: [],
+        },
+      },
+    } as never,
+  }));
+}
+
 const initialViewer = useViewerStore.getState();
 const initialOrgs = useOrgStore.getState();
 const initialProjection = useAgentListProjectionStore.getState();
+const initialAgentState = useAgentStateStore.getState();
 const openWorkspace = vi.fn();
 const failAgentRun = vi.fn();
 
@@ -80,6 +109,7 @@ beforeEach(() => {
   backend.puts = [];
   launches.named.mockClear();
   launches.named.mockImplementation(async () => ({ sessionId: "s-foreman" }));
+  cli.connect.mockClear();
   openWorkspace.mockClear();
   failAgentRun.mockClear();
   resetNamedWorkspacesForTests();
@@ -93,6 +123,7 @@ afterEach(() => {
   useViewerStore.setState(initialViewer, true);
   useOrgStore.setState(initialOrgs, true);
   useAgentListProjectionStore.setState(initialProjection, true);
+  useAgentStateStore.setState(initialAgentState, true);
 });
 
 /** A saved record as the file holds it. */
@@ -126,17 +157,34 @@ describe("the Foreman workspace's record", () => {
   });
 
   it("is made once across boots and restarts, an existing one never rewritten", async () => {
-    backend.records.set(FOREMAN_WORKSPACE_ID, saved(FOREMAN_WORKSPACE_ID, { name: "Home" }));
+    const running = { agentKey: FOREMAN_AGENT_KEY, cwd: "/docs", sessionId: "s-live" };
+    const record = saved(FOREMAN_WORKSPACE_ID, { name: "Home", agents: [running] });
+    backend.records.set(FOREMAN_WORKSPACE_ID, record);
+    useAgentListProjectionStore.setState({
+      sessions: [{ sessionId: "s-live", alive: true } as never],
+    });
     await bootNamedWorkspaces();
     await bootNamedWorkspaces();
     await showForemanWorkspace();
-    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.name).toBe("Home");
-    expect(backend.puts.filter((id) => id === FOREMAN_WORKSPACE_ID)).toHaveLength(1);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({
+      name: "Home",
+      agents: [running],
+    });
+    // Only its open is saved (when it was last opened): nothing else of it is rewritten.
+    expect(backend.puts).toEqual([FOREMAN_WORKSPACE_ID]);
+    expect(backend.records.get(FOREMAN_WORKSPACE_ID)).toEqual({
+      ...record,
+      lastOpenedAtMs: expect.any(Number),
+    });
   });
 
   it("is not made, nor shown, when the saved workspaces can't be read", async () => {
     backend.failList = true;
-    expect(await showForemanWorkspace()).toBe(false);
+    expect(await showForemanWorkspace()).toEqual({
+      shown: false,
+      reason: "the saved workspaces couldn't be read",
+    });
+    expect(await landOnForeman()).toBe(false);
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toBeUndefined();
     expect(backend.puts).toEqual([]);
     expect(openWorkspace).not.toHaveBeenCalled();
@@ -156,7 +204,7 @@ describe("the Foreman workspace's record", () => {
   it("is never read or written with tiles off", async () => {
     flags.tiles = false;
     expect(await landOnForeman()).toBe(false);
-    expect(await showForemanWorkspace()).toBe(false);
+    expect(await showForemanWorkspace()).toEqual({ shown: false, reason: "tiles are off" });
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toBeUndefined();
     expect(backend.puts).toEqual([]);
   });
@@ -185,6 +233,23 @@ describe("landing on the Foreman workspace", () => {
     openWorkspace.mockClear();
     expect(await landOnForeman()).toBe(true);
     expect(openWorkspace).not.toHaveBeenCalled();
+  });
+
+  it("is one workspace in one team: shown from another team, it switches to the team holding it", async () => {
+    useOrgStore.setState({
+      orgs: [DOCS, ACME, BETA],
+      activeOrgSlug: "beta",
+      activeTeamName: "core",
+    });
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: FOREMAN_WORKSPACE_ID, kind: "named" }] } as never,
+    });
+    await showForemanWorkspace();
+    expect(getActiveTeamKey()).toBe(TEAM);
+    expect(openWorkspace).toHaveBeenCalledWith(expect.objectContaining({ teamKey: TEAM }));
+    expect(openWorkspace).not.toHaveBeenCalledWith(
+      expect.objectContaining({ teamKey: "beta:core" }),
+    );
   });
 
   it("with no team chosen, shows it in the docs repo's team", async () => {
@@ -259,7 +324,7 @@ describe("the Foreman's agent", () => {
     launches.named.mockImplementation(async () => {
       throw new Error("claude is not installed");
     });
-    expect(await showForemanWorkspace()).toBe(true);
+    expect(await showForemanWorkspace()).toEqual({ shown: true });
     expect(failAgentRun).toHaveBeenCalledWith(
       TEAM,
       FOREMAN_WORKSPACE_ID,
@@ -271,5 +336,101 @@ describe("the Foreman's agent", () => {
     launches.named.mockImplementation(async () => ({ sessionId: "s-retried" }));
     await retry!();
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents[0].sessionId).toBe("s-retried");
+  });
+});
+
+describe("the Foreman's agent after it stops", () => {
+  it("comes back, resuming its conversation, when its last tab has closed", async () => {
+    await showForemanWorkspace();
+    foremanTabs("s-foreman");
+    useAgentStateStore.setState({
+      askBySession: { "s-foreman": { cliSession: "c9" } },
+      launchBySession: { "s-foreman": { agent: "claude" } },
+    } as never);
+    foremanTabs();
+    // Its record stays, still the saved Foreman, not the CLI it ran.
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents).toEqual([
+      expect.objectContaining({ agentKey: FOREMAN_AGENT_KEY, cliSessionId: "c9" }),
+    ]);
+    launches.named.mockClear();
+    launches.named.mockImplementation(async () => ({ sessionId: "s-again" }));
+    expect(await showForemanWorkspace()).toEqual({ shown: true });
+    expect(launches.named).toHaveBeenCalledTimes(1);
+    const [p] = launches.named.mock.calls[0] as [{ resumeArgs?: (a: string) => string[] }];
+    expect(p.resumeArgs?.("/bin/claude")).toEqual(["--resume", "c9"]);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents[0].sessionId).toBe("s-again");
+  });
+
+  it("is put back when the record has lost it, and started", async () => {
+    await showForemanWorkspace();
+    setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, []);
+    launches.named.mockClear();
+    await showForemanWorkspace();
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.agents).toEqual([
+      expect.objectContaining({ agentKey: FOREMAN_AGENT_KEY, sessionId: "s-foreman" }),
+    ]);
+    expect(launches.named).toHaveBeenCalledTimes(1);
+    expect(backend.records.get(FOREMAN_WORKSPACE_ID)).toMatchObject({
+      agents: [expect.objectContaining({ agentKey: FOREMAN_AGENT_KEY })],
+    });
+  });
+
+  it("starts once when it is shown twice at once", async () => {
+    await showForemanWorkspace();
+    setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, []);
+    launches.named.mockClear();
+    await Promise.all([showForemanWorkspace(), showForemanWorkspace()]);
+    expect(launches.named).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a saved workspace's agents relaunch by their kind", () => {
+  it("a saved agent as itself, resumed; a CLI on the PATH; a terminal not at all", async () => {
+    useOrgStore.setState({ orgs: [DOCS, ACME] });
+    backend.records.set(
+      "ws:review",
+      saved("ws:review", {
+        cwd: "/acme",
+        agents: [
+          { agentKey: "acme/default/reviewer", cwd: "/acme", name: "Reviewer", cliSessionId: "c1" },
+          { agentKey: "codex", cwd: "/acme", name: "Codex" },
+          { agentKey: "terminal", cwd: "/acme" },
+        ],
+      }),
+    );
+    await bootNamedWorkspaces();
+    await openSavedNamedWorkspace(TEAM, "ws:review");
+    expect(launches.named).toHaveBeenCalledTimes(1);
+    const [p, agent] = launches.named.mock.calls[0] as [
+      { resumeArgs?: (a: string) => string[]; workspaceKey: string },
+      unknown,
+    ];
+    expect(agent).toEqual({ agent: "acme/default/reviewer" });
+    expect(p.workspaceKey).toBe("ws:review");
+    expect(p.resumeArgs?.("/bin/claude")).toEqual(["--resume", "c1"]);
+    expect(cli.connect).toHaveBeenCalledTimes(1);
+    expect(cli.connect.mock.calls[0][0]).toMatchObject({ agentPath: "codex", orgRoot: "/acme" });
+  });
+});
+
+describe("isSavedAgentKey", () => {
+  it("is a connected org's <org>/<team>/<id>, never a CLI's path", () => {
+    useOrgStore.setState({ orgs: [DOCS, ACME] });
+    expect(isSavedAgentKey(FOREMAN_AGENT_KEY)).toBe(true);
+    expect(isSavedAgentKey("acme/default/reviewer")).toBe(true);
+    for (const key of [
+      "claude",
+      "bin/claude",
+      "tools/bin/claude",
+      "C:/tools/claude",
+      "/usr/bin/claude",
+      "./bin/claude",
+      "~/bin/claude",
+      "acme/default/nested/claude",
+      "other/default/reviewer",
+      undefined,
+    ]) {
+      expect(isSavedAgentKey(key)).toBe(false);
+    }
   });
 });

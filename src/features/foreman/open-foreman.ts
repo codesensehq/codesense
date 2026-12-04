@@ -48,11 +48,12 @@ export function openForeman(): Promise<void> {
   return (async () => {
     const path = foremanPagePath();
     if (!path) {
-      toast.info("The Foreman isn't ready yet: docs are still loading");
+      toast.info("The Foreman runs from the CodeSense docs, which aren't connected");
       return;
     }
     if (await tilesEnabled()) {
-      if (!(await showForemanWorkspace())) toast.info("Couldn't open the Foreman workspace");
+      const show = await showForemanWorkspace();
+      if (!show.shown) toast.error(`Couldn't open the Foreman workspace: ${show.reason}`);
       return;
     }
     openForemanPage(path);
@@ -64,7 +65,7 @@ function openForemanPage(path: string): void {
     openFileInTeam({ org: CODESENSE_DOCS_SLUG, team: CODESENSE_DOCS_TEAM, path }, { newTab: true });
   } catch (e) {
     logger.warn("viewer", `open the Foreman failed: ${String(e)}`);
-    toast.info(`Couldn't open the Foreman: ${e instanceof Error ? e.message : String(e)}`);
+    toast.error(`Couldn't open the Foreman: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 

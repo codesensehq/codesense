@@ -8,14 +8,18 @@ vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => flags.t
 
 const foreman = vi.hoisted(() => ({
   land: vi.fn(async () => true),
-  show: vi.fn(async () => true),
+  show: vi.fn(
+    async (): Promise<{ shown: true } | { shown: false; reason: string }> => ({
+      shown: true,
+    }),
+  ),
 }));
 vi.mock("@/features/viewer/lib/named-workspaces-app", () => ({
   landOnForeman: async () => (flags.tiles ? foreman.land() : false),
   showForemanWorkspace: foreman.show,
 }));
 
-const toasts = vi.hoisted(() => ({ info: vi.fn() }));
+const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
 
 const opening = vi.hoisted(() => ({ fails: null as Error | null }));
@@ -67,15 +71,17 @@ beforeEach(() => {
   flags.tiles = false;
   foreman.land.mockClear();
   foreman.show.mockClear();
-  foreman.show.mockImplementation(async () => true);
+  foreman.land.mockImplementation(async () => true);
+  foreman.show.mockImplementation(async () => ({ shown: true }));
   toasts.info.mockClear();
+  toasts.error.mockClear();
   opening.fails = null;
   resetStartLanding();
   useViewerStore.setState({ openTabs: {}, activeTab: {}, openedTeams: [] });
   setting(undefined);
 });
 
-describe("start-up routing", async () => {
+describe("start-up routing", () => {
   it("zero user repos, setting on: opens the Foreman page, not the README", async () => {
     connect([docsOrg], null, null);
     await openStartLanding(README);
@@ -158,7 +164,7 @@ describe("start-up routing", async () => {
   });
 });
 
-describe("one Foreman tab", async () => {
+describe("one Foreman tab", () => {
   it("start, then the menu and the palette entries, focus the one tab", async () => {
     connect([docsOrg, acme], "local/acme", "core");
     await openStartLanding(README);
@@ -174,14 +180,14 @@ describe("one Foreman tab", async () => {
 });
 
 describe("a Foreman entry that can't open says why", () => {
-  it("while the docs repo is still loading, with tiles on or off", async () => {
+  it("while the docs repo isn't connected, with tiles on or off", async () => {
     for (const tiles of [false, true]) {
       flags.tiles = tiles;
       toasts.info.mockClear();
       connect([acme], "local/acme", "core");
       await openForeman();
       expect(toasts.info).toHaveBeenCalledWith(
-        "The Foreman isn't ready yet: docs are still loading",
+        "The Foreman runs from the CodeSense docs, which aren't connected",
       );
       expect(foreman.show).not.toHaveBeenCalled();
       expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
@@ -192,7 +198,7 @@ describe("a Foreman entry that can't open says why", () => {
     connect([docsOrg, acme], "local/acme", "core");
     opening.fails = new Error("the docs team isn't loaded");
     await openForeman();
-    expect(toasts.info).toHaveBeenCalledWith(
+    expect(toasts.error).toHaveBeenCalledWith(
       "Couldn't open the Foreman: the docs team isn't loaded",
     );
   });
@@ -230,12 +236,26 @@ describe("with tiles on, the Foreman workspace", () => {
     expect(foreman.show).toHaveBeenCalledTimes(1);
     expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
     expect(toasts.info).not.toHaveBeenCalled();
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 
-  it("says so when it can't be shown", async () => {
-    foreman.show.mockImplementation(async () => false);
+  it("says why when it can't be shown", async () => {
+    foreman.show.mockImplementation(async () => ({
+      shown: false,
+      reason: "the saved workspaces couldn't be read",
+    }));
     connect([docsOrg, acme], "local/acme", "core");
     await openForeman();
-    expect(toasts.info).toHaveBeenCalledWith("Couldn't open the Foreman workspace");
+    expect(toasts.error).toHaveBeenCalledWith(
+      "Couldn't open the Foreman workspace: the saved workspaces couldn't be read",
+    );
+  });
+
+  it("that couldn't be landed on leaves the start where it landed before", async () => {
+    foreman.land.mockImplementation(async () => false);
+    connect([docsOrg, acme], "local/acme", "core");
+    await openStartLanding(README);
+    expect(foreman.land).toHaveBeenCalledTimes(1);
+    expect(Object.values(useViewerStore.getState().openTabs).flat()).not.toEqual([]);
   });
 });

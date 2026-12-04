@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The Foreman workspace stays open: no Hide, End, Close or Delete reaches it, from a menu, a key,
- * an agent's request or an internal teardown, while any other named workspace still closes.
+ * an agent's request or an internal teardown, while any other named workspace still closes. Nor
+ * is it duplicated.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -12,11 +13,16 @@ import {
   ensureForemanWorkspace,
   namedWorkspaceById,
   openNamedWorkspace,
+  namedWorkspaceRows,
   resetNamedWorkspacesForTests,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
-import { closeNamedWorkspaceTile, deleteNamedWorkspaceTile } from "./named-workspaces-app";
+import {
+  closeNamedWorkspaceTile,
+  deleteNamedWorkspaceTile,
+  duplicateNamedWorkspaceTile,
+} from "./named-workspaces-app";
 import { closeWorkspace, endWorkspace, hideWorkspace } from "./terminal-close";
 
 const TEAM = "acme:default";
@@ -64,6 +70,12 @@ describe("the Foreman workspace stays open", () => {
     await deleteNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID);
     expect(hide).not.toHaveBeenCalled();
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
+  });
+
+  it("is never duplicated: a copy would run a second Foreman", async () => {
+    useViewerStore.setState({ openWorkspace: vi.fn() });
+    await duplicateNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID);
+    expect(namedWorkspaceRows().map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
   });
 
   it("while another named workspace still closes", () => {

@@ -58,7 +58,7 @@ const openFile = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: openFile }));
 const tiles = vi.hoisted(() => ({ on: false }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => tiles.on }));
-const showForeman = vi.hoisted(() => vi.fn(async () => true));
+const showForeman = vi.hoisted(() => vi.fn(async () => ({ shown: true }) as const));
 vi.mock("@/features/viewer/lib/named-workspaces-app", async (orig) => ({
   ...(await orig<typeof import("@/features/viewer/lib/named-workspaces-app")>()),
   showForemanWorkspace: showForeman,

@@ -29,7 +29,12 @@ import {
 } from "@/shared/lib/foreman-workspace";
 import { logger } from "@/shared/lib/logger";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
-import { buildTeamKey, getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
+import {
+  buildTeamKey,
+  getActiveTeamKey,
+  parseTeamKey,
+  teamKeyHasTeam,
+} from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import {
@@ -169,7 +174,16 @@ export async function openSavedNamedWorkspace(
   showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true, opts.spawn);
   if (opts.keyboard !== false) focusActiveWorkspaceTerminal(teamKey);
   restoreJoinedTabs(teamKey, id, row.tabs);
-  await Promise.all(
+  await relaunchStopped(teamKey, id, agents);
+}
+
+/** Relaunches each of workspace `id`'s agents that no longer runs; a plain terminal stays. */
+function relaunchStopped(
+  teamKey: string,
+  id: string,
+  agents: readonly NamedWorkspaceAgent[],
+): Promise<unknown> {
+  return Promise.all(
     agents.map((agent, i) =>
       agent.agentKey === TERMINAL_AGENT || sessionRuns(agent.sessionId)
         ? Promise.resolve()
@@ -192,15 +206,21 @@ export async function showNamedWorkspace(teamKey: string, id: string): Promise<b
   return true;
 }
 
-/** Whether `agentKey` names a saved agent (`<org>/<team>/<id>`) rather than a CLI. */
-function isSavedAgentKey(agentKey: string | undefined): agentKey is string {
-  return !!agentKey && agentKey.includes("/") && !/^[/~.]/.test(agentKey);
+/** Whether `agentKey` names a saved agent rather than a CLI: `<org>/<team>/<id>`, the org one
+ *  that is connected (its slug may hold a `/`), the team and id one plain segment each. */
+export function isSavedAgentKey(agentKey: string | undefined): agentKey is string {
+  if (!agentKey) return false;
+  return useOrgStore
+    .getState()
+    .orgs.some(
+      (o) =>
+        agentKey.startsWith(`${o.slug}/`) &&
+        /^[^/\s]+\/[^/\s]+$/.test(agentKey.slice(o.slug.length + 1)),
+    );
 }
 
-/** The saved-agent launcher, loaded when a saved agent relaunches so this module stays off its
- *  import graph. */
-const savedAgentLauncher = () =>
-  import("@/features/dashboard/components/dashboard-launch-controller");
+/** In flight relaunches, by workspace and slot, so a second show doesn't start a second copy. */
+const relaunching = new Set<string>();
 
 async function relaunch(
   teamKey: string,
@@ -213,35 +233,34 @@ async function relaunch(
     ? { resumeArgs: (agentPath: string) => resumeArgs(agentPath, agent.cliSessionId) }
     : {};
   const name = agent.name ?? agent.agentKey;
+  const title = agent.name ? { title: agent.name } : {};
+  // A saved agent launches as itself, prepared by the backend; a CLI on the PATH by the name it
+  // was launched as. Either in the folder it ran in.
+  const start = async (): Promise<{ sessionId: string }> => {
+    if (!isSavedAgentKey(agent.agentKey)) {
+      return connectAgentSession(
+        {
+          teamKey,
+          orgRoot: agent.cwd,
+          agentPath: agent.agentKey,
+          role,
+          workspaceKey: id,
+          ...title,
+          ...resume,
+        },
+        makeRealLaunchDeps(async () => {}),
+      );
+    }
+    // Loaded here, so this module stays off the saved-agent launcher's import graph.
+    const { connectNamedAgent } =
+      await import("@/features/dashboard/components/dashboard-launch-controller");
+    return connectNamedAgent(
+      { teamKey, cwd: agent.cwd, role, workspaceKey: id, ...title, ...resume },
+      { agent: agent.agentKey },
+    );
+  };
   const launch = async () => {
-    // A saved agent launches as itself, prepared by the backend; a CLI on the PATH by the name
-    // it was launched as. Either in the folder it ran in.
-    const session = isSavedAgentKey(agent.agentKey)
-      ? await (
-          await savedAgentLauncher()
-        ).connectNamedAgent(
-          {
-            teamKey,
-            cwd: agent.cwd,
-            role,
-            workspaceKey: id,
-            ...(agent.name ? { title: agent.name } : {}),
-            ...resume,
-          },
-          { agent: agent.agentKey },
-        )
-      : await connectAgentSession(
-          {
-            teamKey,
-            orgRoot: agent.cwd,
-            agentPath: agent.agentKey,
-            role,
-            workspaceKey: id,
-            ...(agent.name ? { title: agent.name } : {}),
-            ...resume,
-          },
-          makeRealLaunchDeps(async () => {}),
-        );
+    const session = await start();
     claimSession(id, agent, session.sessionId);
   };
   // A launch that fails says why on the workspace's setup line, whose Retry runs it again.
@@ -256,8 +275,12 @@ async function relaunch(
       );
       throw error;
     });
+  if (relaunching.has(role)) return;
+  relaunching.add(role);
   rememberAgentLaunch(teamKey, id, [name], run);
-  await run().catch(() => {});
+  await run()
+    .catch(() => {})
+    .finally(() => relaunching.delete(role));
 }
 
 /** The args that resume CLI conversation `cliSessionId` at `agentPath`: Claude's
@@ -333,6 +356,8 @@ export async function nameNamedWorkspace(
  *  agents are listed in the copy and start when it is saved and reopened; its joined tabs come
  *  along, save one another tile already shows, which stays put. */
 export async function duplicateNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
+  // A copy of the Foreman workspace would run a second Foreman.
+  if (isForemanWorkspaceId(id)) return;
   if (!(await tilesEnabled())) return;
   const copy = duplicateNamedWorkspace(id);
   const row = namedWorkspaceById(copy);
@@ -397,9 +422,14 @@ function syncAgents(): void {
     const live = new Set(tabs.map((t) => t.sessionId));
     for (const sid of live) seen.add(sid);
     // A record whose session ran here this run and has gone closed with its tab; one still
-    // waiting to relaunch (never seen) stays.
+    // waiting to relaunch (never seen) stays, and so does the Foreman in its own workspace,
+    // which the next show relaunches into its conversation.
     const kept = row.agents.filter(
-      (a) => !a.sessionId || live.has(a.sessionId) || !seen.has(a.sessionId),
+      (a) =>
+        !a.sessionId ||
+        live.has(a.sessionId) ||
+        !seen.has(a.sessionId) ||
+        isForemanOwnAgent(row.id, a),
     );
     const next = kept.map((a) => {
       const tab = a.sessionId ? tabs.find((t) => t.sessionId === a.sessionId) : undefined;
@@ -412,9 +442,14 @@ function syncAgents(): void {
   }
 }
 
+/** Whether `agent` is the Foreman running in its own workspace `id`. */
+function isForemanOwnAgent(id: string, agent: NamedWorkspaceAgent): boolean {
+  return isForemanWorkspaceId(id) && agent.agentKey === FOREMAN_AGENT_KEY;
+}
+
 let booted: Promise<void> | null = null;
-/** Settles once the Foreman workspace's record exists; null when the load failed. */
-let foremanEnsured: Promise<void> | null = null;
+/** The Foreman's agent once its workspace's record exists; null when the load failed. */
+let foremanEnsured: Promise<NamedWorkspaceAgent> | null = null;
 
 /** The CodeSense docs repo's root, once it is connected (at once when it already is). */
 function whenDocsConnected(): Promise<string> {
@@ -444,25 +479,51 @@ function whenLayoutRestored(): Promise<void> {
   });
 }
 
-/** The team the Foreman workspace shows in: the active one, else the docs repo's own. */
+/**
+ * The one team the Foreman workspace shows in, made the active team: the team it is already in,
+ * else the active one, else the docs repo's own. It never opens a second copy in another team.
+ */
 function foremanTeamKey(): string {
+  const orgs = useOrgStore.getState().orgs;
+  const known = (team: string) => {
+    const { orgSlug, teamName } = parseTeamKey(team);
+    return orgs.some((o) => o.slug === orgSlug && o.teams.some((t) => t.name === teamName));
+  };
+  const holding = Object.entries(viewer().workspaces).find(
+    ([team, list]) => list.some((w) => isForemanWorkspaceId(w.id)) && known(team),
+  )?.[0];
   const active = getActiveTeamKey();
-  if (teamKeyHasTeam(active)) return active;
-  useOrgStore.getState().setActiveTeamIn(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM);
-  return buildTeamKey(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM);
+  const team =
+    holding ??
+    (teamKeyHasTeam(active) ? active : buildTeamKey(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM));
+  const { orgSlug, teamName } = parseTeamKey(team);
+  if (team !== active && teamName) useOrgStore.getState().setActiveTeamIn(orgSlug, teamName);
+  return team;
 }
+
+/** What showing the Foreman workspace came to: shown, or the reason it wasn't. */
+export type ForemanShow = { shown: true } | { shown: false; reason: string };
 
 /**
  * Shows the Foreman workspace, focused, in the slot it opens in (the bottom one, made visible
- * at its saved size), starting or resuming its agent as any saved workspace does. False with
- * tiles off, or when it doesn't exist (its saved workspaces could not be read).
+ * at its saved size), starting or resuming its agent as any saved workspace does; an open one
+ * whose Foreman has stopped (its tab closed, its CLI exited) gets it back. Not shown with tiles
+ * off, or when it doesn't exist (its saved workspaces could not be read).
  */
-export async function showForemanWorkspace(): Promise<boolean> {
-  if (!(await tilesEnabled())) return false;
+export async function showForemanWorkspace(): Promise<ForemanShow> {
+  if (!(await tilesEnabled())) return { shown: false, reason: "tiles are off" };
   await bootNamedWorkspaces();
-  if (!foremanEnsured) return false;
-  await foremanEnsured;
-  return showNamedWorkspace(foremanTeamKey(), FOREMAN_WORKSPACE_ID);
+  if (!foremanEnsured) return { shown: false, reason: "the saved workspaces couldn't be read" };
+  const agent = await foremanEnsured;
+  await ensureForemanWorkspace(agent);
+  const teamKey = foremanTeamKey();
+  const wasOpen = namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.open ?? false;
+  if (!(await showNamedWorkspace(teamKey, FOREMAN_WORKSPACE_ID))) {
+    return { shown: false, reason: "it has no saved record" };
+  }
+  const row = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
+  if (wasOpen && row) await relaunchStopped(teamKey, FOREMAN_WORKSPACE_ID, row.agents);
+  return { shown: true };
 }
 
 let landed = false;
@@ -481,15 +542,17 @@ function mockSkipsForemanLanding(): boolean {
 /**
  * Where an app start lands, once per start: the Foreman workspace, shown once the saved
  * workspaces are read and the viewer's saved layout is back. A later call (an org refresh, a
- * repo attached) does nothing. False with tiles off.
+ * repo attached) does nothing. False with tiles off, or when it couldn't be shown, so the start
+ * lands where it did before.
  */
 export async function landOnForeman(): Promise<boolean> {
   if (!(await tilesEnabled()) || mockSkipsForemanLanding()) return false;
   if (landed) return true;
   landed = true;
   await whenLayoutRestored();
-  await showForemanWorkspace();
-  return true;
+  const show = await showForemanWorkspace();
+  if (!show.shown) logger.warn("viewer", `landing on the Foreman workspace: ${show.reason}`);
+  return show.shown;
 }
 
 /** Test seam: forget the boot and the landing, so a test boots afresh. */
@@ -511,14 +574,16 @@ export function bootNamedWorkspaces(): Promise<void> {
     try {
       await loadNamedWorkspaces();
       // Only over a load that worked: a write now could replace a record it failed to read.
-      foremanEnsured = whenDocsConnected().then((docsRoot) =>
-        ensureForemanWorkspace({
+      foremanEnsured = whenDocsConnected().then(async (docsRoot) => {
+        const agent: NamedWorkspaceAgent = {
           agentKey: FOREMAN_AGENT_KEY,
           cwd: docsRoot,
           name: FOREMAN_WORKSPACE_NAME,
           launchedHere: true,
-        }),
-      );
+        };
+        await ensureForemanWorkspace(agent);
+        return agent;
+      });
     } catch (error) {
       logger.warn("viewer", `reading saved workspaces: ${String(error)}`);
     }
