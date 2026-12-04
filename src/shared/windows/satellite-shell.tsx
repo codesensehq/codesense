@@ -202,7 +202,7 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
     body = (
       <>
         <WorkspaceTileCloseRule teamKey={teamKey} />
-        <TileHostMount teamKey={teamKey} />
+        <TileHostMount scope={teamKey} />
       </>
     );
   }

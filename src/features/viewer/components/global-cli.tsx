@@ -17,9 +17,9 @@ import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import {
   TiledTerminalReconcile,
   WorkspaceTileCloseRule,
-  TileHostMount,
   useTilesFlag,
 } from "@/features/shell/components/tile-host-mount";
+import { WorkspaceSlot } from "@/features/shell/slots/workspace-slot";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import {
@@ -115,7 +115,9 @@ export function GlobalCli({
           {/* A story workspace's header: an F6 stop after the nav and before the tiles. */}
           {hostTiles && <StoryWorkspaceHeader teamKey={teamKey} />}
           <div className="relative flex flex-col flex-1 min-h-0">
-            {hostTiles && <TileHostMount teamKey={teamKey} />}
+            {hostTiles && (
+              <WorkspaceSlot area="bottom" primary landmark="tiles" teamKey={teamKey} />
+            )}
             {teams.map((tk) => (
               <CliTeam key={tk} teamKey={tk} active={tk === teamKey} hosted />
             ))}

@@ -45,6 +45,19 @@ describe("the F6 landmarks", () => {
     expect([1, 2, 3].map(() => (focusLandmark(1), at()))).toEqual(["tiles", "dividers", "strip"]);
   });
 
+  it("visits an area's own stop after the dividers, or after the tiles in an order without them", () => {
+    region("dock");
+    region("area:second");
+    region("tiles");
+    region("dividers");
+    region("strip");
+    const bottom = [1, 2, 3, 4].map(() => (focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER), at()));
+    expect(bottom).toEqual(["strip", "tiles", "area:second", "dock"]);
+    (document.activeElement as HTMLElement | null)?.blur();
+    const classic = [1, 2, 3, 4].map(() => (focusLandmark(1), at()));
+    expect(classic).toEqual(["tiles", "dividers", "area:second", "strip"]);
+  });
+
   it("visits the stops in order whatever order they register in, wrapping at the ends", () => {
     region("cli");
     region("tiles");

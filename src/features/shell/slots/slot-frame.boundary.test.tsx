@@ -6,15 +6,14 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const cli = vi.hoisted(() => ({ throws: true }));
-vi.mock("@/features/viewer/components/global-cli", () => ({
-  GlobalCli: () => {
-    if (cli.throws) throw new Error("cli crashed");
-    return <div data-testid="cli" />;
-  },
-}));
+import { SlotFrame } from "./slot-frame";
 
-import { WorkspaceSlot } from "./workspace-slot";
+const cli = { throws: true };
+/** The slot's workspace: the CLI, crashing while `cli.throws`. */
+function Cli() {
+  if (cli.throws) throw new Error("cli crashed");
+  return <div data-testid="cli" />;
+}
 
 beforeEach(() => {
   cli.throws = true;
@@ -27,13 +26,9 @@ afterEach(() => {
 
 it("keeps the strip when the workspace crashes, and its retry brings the workspace back", () => {
   render(
-    <WorkspaceSlot
-      place="bottom"
-      teamKey="acme:alpha"
-      asSlot
-      hostTiles
-      strip={<nav data-testid="strip" />}
-    />,
+    <SlotFrame area="bottom" teamKey="acme:alpha" asSlot strip={<nav data-testid="strip" />}>
+      <Cli />
+    </SlotFrame>,
   );
   expect(screen.getByTestId("strip")).toBeInTheDocument();
   expect(screen.queryByTestId("cli")).toBeNull();

@@ -81,6 +81,7 @@ import { logger } from "@/shared/lib/logger";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import {
   NO_WORKSPACE_ID,
+  isWorkspaceKey,
   parseWorkspaceKey,
   teamFoldKey,
   teamOfFoldKey,
@@ -2223,6 +2224,14 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
   const root = tileMosaicRoot(s, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
   tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, active, tiles, root });
   return root;
+}
+
+/** The tree the tile host draws for tile scope `scopeId` (`tile-scope.ts`): a team key's is its
+ *  foreground's (`selectForegroundTileRoot`, the same reference); a workspace key names a
+ *  workspace's own tree, which nothing draws yet, so it has none. */
+export function selectScopeTileRoot(s: ViewerState, scopeId: string): MosaicNode | null {
+  if (isWorkspaceKey(scopeId)) return null;
+  return selectForegroundTileRoot(s, scopeId);
 }
 
 // ---------------------------------------------------------------------------

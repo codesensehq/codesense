@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+/**
+ * One slot area of the window: it registers itself (`slot-areas.ts`) while mounted and draws the
+ * scope the registry gives it through the one tile host every window uses (`TileHostMount`).
+ *
+ * - The primary area draws the team's foreground with the host's defaults: the window's `main`
+ *   region, the `tiles` stop, the pinned edge and the main row's body layer. With no team it
+ *   still mounts the host, empty, as the window always has.
+ * - Any other area draws its bound workspace in its own region and stop, with its own body layer
+ *   and no edge, or, with nothing bound, the slot's empty state under its own stop.
+ *
+ * The code is the same for every area: nothing here names one, and every place that shows a
+ * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s.
+ */
+import { useLayoutEffect, useState } from "react";
+
+import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { TerminalEmptyState } from "@/features/viewer/components/terminal-empty-state";
+import { useUiStore } from "@/shared/stores/ui-store";
+import { useLandmark } from "@/shared/tiling/landmarks";
+
+import { areaScope, registerSlotArea, useSlotAreas, type SlotArea } from "./slot-areas";
+
+export function WorkspaceSlot({
+  area,
+  primary = false,
+  landmark,
+  teamKey,
+}: {
+  area: SlotArea["id"];
+  primary?: boolean;
+  landmark: SlotArea["landmark"];
+  /** The team the window shows: the primary area draws its foreground. */
+  teamKey: string | null;
+}) {
+  useLayoutEffect(
+    () => registerSlotArea({ id: area, primary, landmark }),
+    [area, primary, landmark],
+  );
+  // The primary area's scope is the team's from its first draw; its registration lands after.
+  const scope = useSlotAreas((s) => (primary ? teamKey : areaScope(s, area, teamKey)));
+  const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
+  if (!primary && !scope) return <AreaEmptyState landmark={landmark} />;
+  const host = (
+    <TileHostMount
+      scope={scope}
+      landmark={landmark}
+      {...(primary ? {} : { role: "region" as const, bodyLayer, edge: false })}
+    />
+  );
+  if (primary) return host;
+  return (
+    <div className="relative min-h-0 flex-1">
+      {host}
+      <div
+        ref={setBodyLayer}
+        data-tile-body-layer=""
+        className="pointer-events-none absolute inset-0 z-0"
+      />
+    </div>
+  );
+}
+
+/** An area with nothing to show: the slot's empty state, its own F6 stop. */
+function AreaEmptyState({ landmark }: { landmark: SlotArea["landmark"] }) {
+  const landmarkRef = useLandmark(landmark);
+  const openPalette = useUiStore((s) => s.setWorkspacePaletteOpen);
+  return (
+    <div ref={landmarkRef} data-slot-area-empty="" className="min-h-0 flex-1">
+      <TerminalEmptyState onOpenWorkspace={() => openPalette(true)} />
+    </div>
+  );
+}
