@@ -9622,6 +9622,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setNotePinned: (id, pinned) => writeNoteMeta(id, "pinned", pinned),
 
   toggleRightPane: () => {
+    // Under the right slot there is no right pane to toggle.
+    if (isRightSlot(get())) return;
     beginContextNavigation();
     const isOpen = get().rightPaneOpen;
     set({ rightPaneOpen: !isOpen });

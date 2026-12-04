@@ -12,7 +12,12 @@ import { queryAllShown, queryShown } from "@/shared/lib/warm-scopes";
 import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
-import { isBottomSlot, isTerminalColumnShown, isTerminalVisible } from "./terminal-column";
+import {
+  isBottomSlot,
+  isRightSlot,
+  isTerminalColumnShown,
+  isTerminalVisible,
+} from "./terminal-column";
 import {
   pickMruResumeTarget,
   railsFromOrder,
@@ -464,6 +469,8 @@ export function runFocusCascade(_teamKey: string): void {
  */
 export function toggleRightPaneWithFocus(teamKey: string): void {
   const state = getViewerState();
+  // Under the right slot there is no right pane, and nothing moves focus.
+  if (isRightSlot(state)) return;
   // F-6 AC-10: rightPaneOpen is global now; toggleRightPane takes no args.
   const wasOpen = state.rightPaneOpen;
   state.toggleRightPane();
