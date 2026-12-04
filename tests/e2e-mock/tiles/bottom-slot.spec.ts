@@ -801,7 +801,6 @@ test("a file opens into the slot and scrolls there @p1", async ({ page }) => {
   }).toPass({ timeout: 15_000 });
 });
 
-/** Boots with these CLI settings saved. */
 test("opened over main's slot, a Markdown tile and a code tile in main scroll their last line clear of it @p1", async ({
   page,
 }) => {
@@ -854,6 +853,7 @@ test("opened over main's slot, a Markdown tile and a code tile in main scroll th
   await clearsTheSlot(scroller, frame.locator(".cm-line", { hasText: "const line199 = 199;" }));
 });
 
+/** Boots with these CLI settings saved. */
 const savedCliChrome = (page: Page, cliChrome: Record<string, unknown>) =>
   page.addInitScript((chrome) => {
     (window as unknown as { __mockAppState: (state: string) => string }).__mockAppState = (
