@@ -675,10 +675,11 @@ describe("host lifetimes, switches and hydration", () => {
 
   /** `c` exits cleanly in the same update as `a`, w1's last live tab, going: the rule holds `c`'s
    *  exit while w1's close waits out the settle window. */
-  async function exitInsideSettle() {
+  async function exitInsideSettle(reactStrictMode = false) {
     seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), { w1: ["a", "c"], w2: ["b"] });
     const hook = renderHook(({ team }) => useEmptyWorkspaceTileClose(team), {
       initialProps: { team: TEAM },
+      reactStrictMode,
     });
     const held = holdLayouts(() => {
       terminalHost().exit("c", 0);
@@ -697,15 +698,20 @@ describe("host lifetimes, switches and hydration", () => {
     expect(popClosedTab(TEAM)?.tab.sessionId).toBe("c");
   });
 
-  it("a team switch inside the settle window carries the clean exit it held, for its team's return", async () => {
-    const hook = await exitInsideSettle();
-    hook.rerender({ team: OTHER_TEAM });
-    await pastSettle();
-    expect(tabsOf("w1")).toEqual(["c"]);
-    hook.rerender({ team: TEAM });
-    await pastSettle();
-    expect(leaves()).toEqual(["w2"]);
-  });
+  it.each([false, true])(
+    "a team switch inside the settle window carries the clean exit it held, for its team's return (StrictMode: %s)",
+    async (strict) => {
+      // StrictMode replays the effects once on mount: the rule unmounts and mounts again, and
+      // must not stay marked unmounting after.
+      const hook = await exitInsideSettle(strict);
+      hook.rerender({ team: OTHER_TEAM });
+      await pastSettle();
+      expect(tabsOf("w1")).toEqual(["c"]);
+      hook.rerender({ team: TEAM });
+      await pastSettle();
+      expect(leaves()).toEqual(["w2"]);
+    },
+  );
 
   it("hydration closes no tile, and keeps a tab that ended while the app was closed", async () => {
     useViewerStore.setState({ terminalLayout: EMPTY_TERMINAL_LAYOUT });

@@ -552,8 +552,16 @@ export class LiveHub {
   }
   private start() {
     if (this.ready) return this.ready;
+    // Like the event listeners: a watcher that cannot start leaves subscriptions working.
     if (this.deps.watchUi)
-      this.unlisteners.push(this.deps.watchUi((topic, key) => this.refreshUi(topic, key)));
+      this.unlisteners.push(
+        this.deps
+          .watchUi((topic, key) => this.refreshUi(topic, key))
+          .catch((error) => {
+            logger.info("live-hub", `Cannot watch shared UI state: ${String(error)}`);
+            return () => {};
+          }),
+      );
     this.listen("codesense:delta", (e) => this.receive(e.payload as HubDelta));
     this.listen("codesense:subscription-delta", ({ payload }) => {
       const { subscriptionId, baseRev, delta } = payload as {
