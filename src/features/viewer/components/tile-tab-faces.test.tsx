@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { tabBarFit } from "@/shared/tiling/size-class";
 import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { revealPath } from "@/tauri/commands";
@@ -267,5 +268,14 @@ describe("a tab's face from its key", () => {
     const face = tabFaceOfKey(key);
     expect(face).toMatchObject({ key, kind, name });
     expect(face.fullName).toBe(fullName);
+  });
+
+  it("names a page as its viewer tab did, by its registered title", () => {
+    registerVirtualTab("virtual://inbox-message", "Message", () => <p />);
+    expect(tabFaceOfKey("page:inbox-message/acme/mail/7/Ada%2520Lovelace")).toMatchObject({
+      kind: "page",
+      name: "Message",
+    });
+    expect(tabFaceOfKey("page:nowhere")).toMatchObject({ kind: "page", name: "virtual://nowhere" });
   });
 });

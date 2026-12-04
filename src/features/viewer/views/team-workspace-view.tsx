@@ -87,12 +87,12 @@ import { exportViewerToPdf } from "../lib/export-pdf";
 import { FindBar } from "../components/find-bar";
 import { useWorkspaceBarCallbacks } from "../hooks/use-workspace-bar-callbacks";
 import { useFocusActiveWorkspaceDoc } from "../hooks/use-focus-active-workspace-doc";
+import { useTileFindEditKeys } from "../hooks/use-tile-find-edit-keys";
 import { toastError, withErrorToast } from "@/shared/lib/with-error-toast";
 import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approval-modal";
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
-import { editFocusedFileTile, openFindInFocusedFileTile } from "../lib/tile-file-focus";
 import { openFileInTiles } from "../lib/tile-key-actions";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
@@ -149,7 +149,7 @@ import { getEffectiveTreeFontPx } from "@/shared/lib/font-sizes";
 import { useTrailingDebounce } from "@/shared/lib/use-trailing-debounce";
 import { PaneCollapseDivider, type PaneSize } from "../components/pane-collapse-divider";
 import type { DragResizeOptions } from "./use-drag-resize";
-import { hasCmd, hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { hasCmd } from "@/shared/lib/shortcuts/keystroke";
 import { basename } from "@/shared/lib/path";
 import { LeftNavViews } from "@/features/workspaces-nav/components/left-nav-views";
 import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
@@ -711,21 +711,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       // tab: find, pane cycling and tab cycling do nothing there.
       const inPopup = isRowPopupFocused();
 
-      if (hasMod(e) && e.key === "f" && !inPopup) {
-        e.preventDefault();
-        // SW-VE-8: single-owner ⌘F. When a SEARCH-CAPABLE CM6 editor holds focus
-        // (the deliberate-edit inset — marked `data-cm-search`) its own in-editor
-        // find (searchKeymap) owns ⌘F — do NOT also open the viewer FindBar (two
-        // find UIs from one keypress). CM6's keymap preventDefaults but doesn't
-        // stopPropagation, so this document-level handler must bow out itself
-        // Gated on the marker,
-        // NOT a bare `.cm-editor`, so the READ-ONLY code viewer (focusable, no
-        // search extension) still gets the viewer FindBar.
-        if ((document.activeElement as HTMLElement | null)?.closest?.("[data-cm-search]")) return;
-        // Tiles on: a focused file tile docks find under its own bar, scoped to its file.
-        if (openFindInFocusedFileTile(teamKey)) return;
-        setFindVisible(true);
-      }
+      // ⌘F is `useTileFindEditKeys`'s: a focused file tile's find, else the viewer's.
       // SW-EW-33: ⇧⌘K (open/switch workspace palette) moved to the shortcut
       // registry as `nav.open-workspace` (discoverable + rebindable). It now
       // opens via `ui-store.workspacePaletteOpen`; the handler below is gone.
@@ -769,7 +755,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       // SW-VE-8: ⌘E (enter deliberate edit) moved to the canonical shortcut
       // registry (`viewer.edit-file`) — discoverable in Settings → Shortcuts +
       // the File menu and user-rebindable. Its `run()` drives the viewer store
-      // (`requestEditActiveFile`), which the effect below honors through the
+      // (`requestEditActiveFile`), which `useTileFindEditKeys` honors through the
       // same `editEntryRef` gate this inline branch used. No local keydown here.
       // Cmd+Shift+] / Cmd+Shift+[ switch tabs (unshifted, they are the registry's team and
       // workspace back and forward). Excludes Alt so `Cmd+Opt+]` / `Cmd+Opt+[` (workspace-cycle
@@ -1377,27 +1363,15 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   useEffect(() => {
     editEntryRef.current = { canEnter: canEditActive && !editingActive, enter: enterEdit };
   }, [canEditActive, editingActive, enterEdit]);
-  // SW-VE-8: honor a `viewer.edit-file` shortcut / File-menu request routed
-  // through the store (the registry `run()` can't reach `editEntryRef`). React
-  // only to THIS team's request, once per nonce, through the SAME gate the ⌘E
-  // keydown used (no-op on read-only / non-editable / already
-  // editing). The ref is seeded with the current nonce so a pre-existing
-  // request never auto-enters edit on mount.
-  const editFileRequest = useViewerStore((s) => s.editFileRequest);
-  const handledEditRequestNonceRef = useRef(editFileRequest?.nonce ?? 0);
-  useEffect(() => {
-    // Skipping the ref update on a teamKey mismatch is safe ONLY because
-    // `requestEditActiveFile` bumps a single GLOBAL-MONOTONIC nonce — a team
-    // never sees a nonce it already handled reappear. If that ever becomes
-    // per-team, record the last-seen nonce regardless of team match.
-    if (!editFileRequest || editFileRequest.teamKey !== teamKey) return;
-    if (editFileRequest.nonce === handledEditRequestNonceRef.current) return;
-    handledEditRequestNonceRef.current = editFileRequest.nonce;
-    // Tiles on: a focused file tile edits its own file.
-    if (editFocusedFileTile(teamKey)) return;
-    const entry = editEntryRef.current;
-    if (entry.canEnter) entry.enter();
-  }, [editFileRequest, teamKey]);
+  // ⌘F and a `viewer.edit-file` request (⌘E, File ▸ Edit File): a focused file tile's first,
+  // else the viewer's find bar and the same edit-entry gate the ⌘E keydown used.
+  useTileFindEditKeys(teamKey, {
+    find: () => setFindVisible(true),
+    edit: () => {
+      const entry = editEntryRef.current;
+      if (entry.canEnter) entry.enter();
+    },
+  });
   useLayoutEffect(() => {
     if (activeTabPath) {
       useViewerStore.getState().touchViewerPath(teamKey, activeTabPath);

@@ -39,6 +39,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  AppWindow,
   Bot,
   BookOpen,
   FileText,
@@ -172,6 +173,7 @@ export const KIND_ICONS: Record<TileKind, typeof FileText> = {
   agent: Bot,
   shell: TerminalSquare,
   party: Users,
+  page: AppWindow,
 };
 
 const ICON_SIZE = 12;

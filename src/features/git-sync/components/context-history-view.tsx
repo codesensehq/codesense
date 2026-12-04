@@ -16,6 +16,7 @@ import { resolveAgentFace } from "@/features/viewer/lib/agent-list-view";
 import { useAvatarPacks } from "@/shared/hooks/use-avatar-packs";
 import { FileKindIcon, fileKindOf } from "@/shared/lib/icons/file-kind";
 import type { HistoryBranchFilter } from "@/shared/lib/nav-lens";
+import { tilesMainWorkspaceEnabled } from "@/shared/lib/tiles-main-workspace";
 import { stripViewerExtension } from "@/shared/lib/viewer-file-type";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { ContextRepoStatus, HistoryCommit } from "@/tauri/commands";
@@ -333,6 +334,20 @@ function useCommitFiles(
   }, [sha, state, scope]);
 }
 
+/** Whether the main area hosts a workspace this session. A file tile shows no commit's change
+ *  yet, so History's files open nothing there. */
+function useMainWorkspace(): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void tilesMainWorkspaceEnabled().then((value) => live && setOn(value));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return on;
+}
+
 function fileLabel(change: NavChange): string {
   // eslint-disable-next-line no-restricted-syntax -- logical path: repo-relative path from Rust
   const name = change.relPath.split("/").pop() ?? change.relPath;
@@ -367,7 +382,7 @@ type Focus = { sha: string; file: string | null };
  * merged branches grey, an open PR dashed, a backup dotted), a filled label on the branch
  * this Mac is on, merged PRs as diamonds with their number, and an agent's commit wearing
  * the agent's face. Opening a commit unfolds its files, tinted by change; a file opens that
- * commit's change in an ordinary tab. Maximized (or dragged wide), each commit is one line
+ * commit's change in an ordinary tab (not with the main workspace on). Maximized (or dragged wide), each commit is one line
  * with columns. Read-only: the branch filter changes what is drawn, never what is checked out.
  */
 export function ContextHistoryView({
@@ -434,6 +449,7 @@ export function ContextHistoryView({
   const readyFiles = files?.kind === "ready" ? files.changes : [];
   const shownFiles = allFiles ? readyFiles : readyFiles.slice(0, FILES_SHOWN);
   const [now] = useState(() => Date.now());
+  const filesOpen = !useMainWorkspace();
 
   /** In an agent's context, the tier a file reaches the agent from ("team", "repo"). */
   const tierOf = (f: NavChange): string | null => {
@@ -514,7 +530,7 @@ export function ContextHistoryView({
         e.preventDefault();
         if (cur.file && commit) {
           const change = readyFiles.find((f) => f.absPath === cur.file);
-          if (change) openFile(commit, change, true);
+          if (change && filesOpen) openFile(commit, change, true);
         } else toggle(cur.sha);
         break;
     }
@@ -758,11 +774,13 @@ export function ContextHistoryView({
                             className={cn(
                               "flex h-[22px] min-w-0 flex-1 cursor-default items-center gap-1.5 rounded-[5px] pr-1.5 pl-1 outline-none",
                               "focus-visible:shadow-[inset_0_0_0_1.5px_var(--ring)]",
-                              selectedFile ? "cs-sidebar-item-selected" : "cs-sidebar-hover",
+                              selectedFile
+                                ? "cs-sidebar-item-selected"
+                                : filesOpen && "cs-sidebar-hover",
                             )}
                             onFocus={() => setFocus({ sha: c.sha, file: f.absPath })}
-                            onClick={() => openFile(c, f, false)}
-                            onDoubleClick={() => openFile(c, f, true)}
+                            onClick={filesOpen ? () => openFile(c, f, false) : undefined}
+                            onDoubleClick={filesOpen ? () => openFile(c, f, true) : undefined}
                           >
                             <FileKindIcon
                               kind={fileKindOf(f.relPath)}

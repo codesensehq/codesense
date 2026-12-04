@@ -399,6 +399,10 @@ impl OpenOutcome {
     }
 }
 
+/// Why `tile_open` refuses a page: as the app's `parseTileRef` says it.
+const PAGE_REF_REASON: &str =
+    "A page opens from the app's own menus, not by ref. Open it from CodeSense.";
+
 /// `tile_open` of `tile` for the MCP session `session`, opened by `caller`. With no `window` it
 /// lands by [`landing_window`] and [`land`], in `home` (the agent's workspace's file, else the
 /// current one's) when no window says which file it shows; a named window lands in the file it
@@ -420,6 +424,9 @@ pub fn open_tile(
             RefusalReason::FlagOff,
             None,
         )));
+    }
+    if tile.starts_with("page:") {
+        return Ok(OpenOutcome::reply(Reply::validation(PAGE_REF_REASON)));
     }
     if let Some(why) = leaf_ref_problem(tile, Layer::Private) {
         return Ok(OpenOutcome::reply(Reply::validation(why)));
