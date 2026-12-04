@@ -39,6 +39,33 @@ describe("agent inbox rail store", () => {
     expect(useAgentInboxRailStore.getState().bySession[SID]).toBeUndefined();
   });
 
+  it("keeps a shown chat through a re-read that lands with no agent, until the process exits", () => {
+    const snapshot = (revision: number, observed: boolean) => ({
+      session: SID,
+      identity: { hostBootId: "host", sessionIncarnation: "shell", invocationId: "agent" },
+      revision,
+      turnGeneration: 0,
+      provider: "codex" as const,
+      state: observed ? ("idle" as const) : ("done" as const),
+      observed,
+      limited: false,
+      exit: null,
+      asks: [],
+    });
+    const store = useAgentStateStore.getState();
+    store.setProcessAgent(SID, null);
+    store.recordActivity(snapshot(1, true), 0);
+    openAgentInboxRail(SID);
+    const open = useAgentInboxRailStore.getState().bySession[SID];
+    expect(open).toBeDefined();
+    store.activityUnavailable([SID], "recovering");
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toBe(open);
+    store.recordActivity(snapshot(2, false), 0);
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toBe(open);
+    store.recordPtyExit(SID, { code: 0, signal: null, requested: false });
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toBeUndefined();
+  });
+
   it("open adds a shown entry with composeRequest 0", () => {
     openAgentInboxRail(SID);
     expect(useAgentInboxRailStore.getState().bySession[SID]).toEqual({
