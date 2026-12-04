@@ -22,6 +22,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { NO_TILES_OFF, openInMain } from "@/features/viewer/lib/main-open-redirect";
 import {
   isKeyInTiles,
@@ -33,7 +34,7 @@ import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { FOREMAN_WORKSPACE_ID as FOREMAN } from "@/shared/lib/foreman-workspace";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
-import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { AGENT_DOC_OPENER, useMcpActions } from "./use-mcp-actions";
@@ -710,6 +711,163 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     expect(tabsOf(cells(), UNTITLED)).toEqual({ keys: [UNTITLED, SPEC], active: SPEC });
     expect(s().activeWorkspace[TEAM]).toBe(UNTITLED);
     expect(getStatusLineState().line).toBeNull();
+  });
+
+  describe("beside the agent's own tile (openDocBeside)", () => {
+    const AGENT = "agent:acme:default/dev";
+    const SESSION = "tab-7";
+    const row = (...ids: string[]): MosaicNode => ({
+      kind: "split",
+      axis: "row",
+      sizes: ids.map(() => 100 / ids.length),
+      children: ids.map(leaf),
+    });
+    const tree = () => s().foregroundLayout[TEAM]?.root ?? null;
+    /** Main's tiles `root`, with the agent's terminal running as session `SESSION` and tile A
+     *  focused last, where an open without beside goes. */
+    function seedAgent(root: MosaicNode) {
+      const terminal = seed(root);
+      useTileFocus.getState().focusTile(TEAM, A);
+      useTileFocus.getState().blurTiles(TEAM);
+      useTileCellTabs
+        .getState()
+        .update(TEAM, (c) => new Map(c).set(AGENT, { keys: [AGENT], active: AGENT }));
+      useInboxSessionsStore.setState({
+        sessions: [
+          { sessionId: SESSION, handle: "_worker/acme/default/dev", state: "running" },
+        ] as never,
+      });
+      return terminal;
+    }
+    /** The tiles as they stand: every leaf and its tabs. */
+    const layout = () => ({
+      leaves: leafWorkspaceIds(tree()),
+      tabs: Object.fromEntries(leafWorkspaceIds(tree()).map((c) => [c, tabsOf(cells(), c)])),
+    });
+    afterEach(() => {
+      useInboxSessionsStore.setState({ sessions: null });
+    });
+
+    it("an agent's DrillDoc with beside joins the tile right of the agent", async () => {
+      await tiles(true);
+      const terminal = seedAgent(row("w1", A, AGENT, PLAN));
+      post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION });
+      await frames();
+      expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+      expect(tabsOf(cells(), AGENT)).toEqual({ keys: [AGENT], active: AGENT });
+      expect(tabsOf(cells(), A)).toEqual({ keys: [A, B], active: B });
+      expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", A, AGENT, PLAN]);
+      expect(focused()).toBeNull();
+      expect(document.activeElement).toBe(terminal);
+      expect(s()).not.toHaveProperty("openDocBeside");
+    });
+
+    it("an agent's DrillDoc with beside splits a new tile off right of the agent when none is there", async () => {
+      await tiles(true);
+      const terminal = seedAgent(row("w1", A, PLAN, AGENT));
+      post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION });
+      await frames();
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", A, PLAN, AGENT, SPEC]);
+      expect(tabsOf(cells(), A)).toEqual({ keys: [A, B], active: B });
+      expect(tabsOf(cells(), SPEC)).toEqual({ keys: [SPEC], active: SPEC });
+      expect(tabsOf(cells(), AGENT)).toEqual({ keys: [AGENT], active: AGENT });
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(focused()).toBeNull();
+      expect(document.activeElement).toBe(terminal);
+      expect(nextLayoutUndo(UNDO_KEY)?.by).toEqual(AGENT_DOC_OPENER);
+      expect(s().openTabs).toEqual(OPEN_TABS);
+    });
+
+    it("finds the agent as a tile of its own", async () => {
+      await tiles(true);
+      seedAgent(row("w1", A, AGENT, PLAN));
+      useTileFocus.getState().focusTile(TEAM, "w1");
+      post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION });
+      expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+      expect(tabsOf(cells(), A).keys).toEqual([A, B]);
+      expect(focused()).toBe("w1");
+    });
+
+    it("finds the agent as a tab of a workspace's tile, and opens beside that tile", async () => {
+      await tiles(true);
+      seed(row(A, "w1", PLAN));
+      useTileFocus.getState().focusTile(TEAM, A);
+      useTileFocus.getState().blurTiles(TEAM);
+      useTileCellTabs
+        .getState()
+        .update(TEAM, (c) => new Map(c).set("w1", { keys: ["w1", AGENT], active: AGENT }));
+      useInboxSessionsStore.setState({
+        sessions: [
+          { sessionId: SESSION, handle: "_worker/acme/default/dev", state: "running" },
+        ] as never,
+      });
+      post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION });
+      expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+      expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", AGENT], active: AGENT });
+      expect(tabsOf(cells(), A).keys).toEqual([A, B]);
+      expect(nextLayoutUndo(UNDO_KEY)?.by).toEqual(AGENT_DOC_OPENER);
+    });
+
+    it("an agent's DrillDoc beside with focus true focuses the doc", async () => {
+      await tiles(true);
+      seedAgent(row("w1", A, AGENT, PLAN));
+      post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION, openDocFocus: true });
+      expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+      expect(focused()).toBe(PLAN);
+
+      await tiles(true);
+      seedAgent(row("w1", A, PLAN, AGENT));
+      post({ openDoc: { [TEAM]: DOC }, openDocBeside: SESSION, openDocFocus: true });
+      expect(focused()).toBe(SPEC);
+    });
+
+    /** What an open of the doc leaves in the tiles and the viewer tabs, with `patch` posted over
+     *  `arrange`'s seed. */
+    async function outcome(on: boolean, arrange: () => void, patch: Record<string, unknown>) {
+      await tiles(on);
+      arrange();
+      post(patch);
+      return {
+        layout: layout(),
+        openTabs: s().openTabs,
+        activeTab: s().activeTab,
+        by: nextLayoutUndo(UNDO_KEY)?.by,
+      };
+    }
+    const plain = { openDoc: { [TEAM]: DOC } };
+    const beside = { ...plain, openDocBeside: SESSION };
+
+    it("with tiles off, opens the doc as it does without beside", async () => {
+      const arrange = () => void seedAgent(row("w1", A, AGENT, PLAN));
+      const without = await outcome(false, arrange, plain);
+      expect(without.activeTab[TEAM]).toBe(DOC);
+      expect(await outcome(false, arrange, beside)).toEqual(without);
+    });
+
+    it("for an unknown session, opens the doc as it does without beside", async () => {
+      const arrange = () => {
+        seedAgent(row("w1", A, AGENT, PLAN));
+        useInboxSessionsStore.setState({ sessions: [] });
+      };
+      const without = await outcome(true, arrange, plain);
+      expect(without.layout.tabs[A].keys).toContain(SPEC);
+      expect(await outcome(true, arrange, beside)).toEqual(without);
+    });
+
+    it("with the agent on no tile on screen, opens the doc as it does without beside", async () => {
+      const arrange = () => {
+        seedAgent(row("w1", A, PLAN));
+        useTileCellTabs.getState().update(TEAM, (c) => {
+          const next = new Map(c);
+          next.delete(AGENT);
+          return next;
+        });
+      };
+      const without = await outcome(true, arrange, plain);
+      expect(without.layout.tabs[A].keys).toContain(SPEC);
+      expect(await outcome(true, arrange, beside)).toEqual(without);
+    });
   });
 
   it("drops a malformed openDoc entry and never writes openDoc into the store", async () => {
