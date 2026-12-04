@@ -125,6 +125,30 @@ describe("the tile focus feed with two hosts", () => {
     expect(focusOf(OTHER).focused).toBeNull();
   });
 
+  it("a cell in a shared body layer, outside both hosts, focuses the scope that holds it", () => {
+    const layer = document.body.appendChild(document.createElement("div"));
+    layer.dataset.tileBodyLayer = "";
+    const body = layer.appendChild(document.createElement("div"));
+    body.dataset.tileBody = W1;
+    press(body);
+    expect(focusOf(OTHER).focused).toBe(W1);
+    expect(focus().focused).toBeNull();
+  });
+
+  it("focus outside every tile leaves both with none", () => {
+    press(tile(mount, BOARD));
+    press(document.body);
+    expect(focus().focused).toBeNull();
+    expect(focusOf(OTHER).focused).toBeNull();
+  });
+
+  it("one host stopping keeps the other fed", () => {
+    stopOther();
+    press(tile(mount, BOARD));
+    expect(focus().focused).toBe(BOARD);
+    stopOther = feedTileFocus(OTHER);
+  });
+
   it("listens once for the window, and a scope fed twice keeps feeding until both stop", () => {
     stop();
     stopOther();
