@@ -5,11 +5,18 @@
  * team's foreground tiles; any other area draws the workspace bound to it, or its empty state. Two
  * areas drawing the foreground would draw it twice, so a window holds one primary area.
  *
+ * Any open workspace can be sent to any area but the primary one (`sendWorkspaceToArea`): it gets
+ * its own tile tree there, and the team's foreground stops drawing it. A workspace is shown in one
+ * place: sent on, it moves; when it leaves (`unbindArea`, a send that displaces it, its area going
+ * away, or its close) its tree folds back into its own leaf in the foreground as tabs.
+ *
  * Nothing here names an area: every id comes from the place that registers it.
  */
 import { create } from "zustand";
 
-import type { AreaStop } from "@/shared/tiling/landmarks";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { setBoundWorkspaceShower, useViewerStore } from "@/shared/stores/viewer-store";
+import { focusLandmarkStop, type AreaStop } from "@/shared/tiling/landmarks";
 import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
 
 /** A registered area: exactly these fields. */
@@ -23,7 +30,7 @@ export interface SlotArea {
 
 interface SlotAreasState {
   areas: readonly SlotArea[];
-  /** The workspace each area shows, by area id: a workspace key. Nothing binds one yet. */
+  /** The workspace each area shows, by area id: a workspace key. */
   bindings: Record<string, TileScopeId>;
 }
 
@@ -40,7 +47,11 @@ export function registerSlotArea({ id, primary, landmark }: SlotArea): () => voi
   if (primary && first) throw new Error(`slot area ${id}: ${first.id} is already the primary area`);
   const area: SlotArea = { id, primary, landmark };
   useSlotAreas.setState((s) => ({ areas: [...s.areas, area] }));
-  return () => useSlotAreas.setState((s) => ({ areas: s.areas.filter((a) => a !== area) }));
+  return () => {
+    // An area going away gives its workspace back to the foreground, so nothing is hidden.
+    if (useSlotAreas.getState().bindings[id] !== undefined) unbindArea(id);
+    useSlotAreas.setState((s) => ({ areas: s.areas.filter((a) => a !== area) }));
+  };
 }
 
 /** The areas registered now, in registration order. */
@@ -60,3 +71,78 @@ export function areaScope(
   if (area.primary) return teamKey;
   return state.bindings[id] ?? null;
 }
+
+/** The workspace key of `teamKey`'s open workspace `workspaceId` (the scope id its own tree has),
+ *  or null when it isn't open: the id `sendWorkspaceToArea` takes, from the pair
+ *  `activateTrayWorkspace` takes. */
+export function workspaceScopeOf(teamKey: string, workspaceId: string): TileScopeId | null {
+  const ws = useViewerStore.getState().workspaces[teamKey]?.find((w) => w.id === workspaceId);
+  return ws ? workspaceKey(teamKey, ws) : null;
+}
+
+/** The area showing `teamKey`'s workspace `workspaceId`, or null when none does. */
+export function areaOfWorkspace(teamKey: string, workspaceId: string): string | null {
+  const key = workspaceScopeOf(teamKey, workspaceId);
+  return key ? areaShowing(useSlotAreas.getState(), key) : null;
+}
+
+function areaShowing(state: SlotAreasState, key: TileScopeId): string | null {
+  return Object.entries(state.bindings).find(([, bound]) => bound === key)?.[0] ?? null;
+}
+
+/**
+ * Shows the workspace with key `key` in area `areaId`, with its own tile tree. A workspace another
+ * area shows moves here, its tree kept; one this area showed leaves first, folded back into the
+ * foreground. Sending to an area that isn't registered, or to the primary area, is a programming
+ * error and throws. False, changing nothing, for a key that names no open workspace.
+ */
+export function sendWorkspaceToArea(key: TileScopeId, areaId: string): boolean {
+  const state = useSlotAreas.getState();
+  const area = state.areas.find((a) => a.id === areaId);
+  if (!area) throw new Error(`slot area ${areaId} is not registered`);
+  if (area.primary) throw new Error(`slot area ${areaId} is the primary area`);
+  const shown = state.bindings[areaId];
+  if (shown === key) return true;
+  const from = areaShowing(state, key);
+  if (!from && !useViewerStore.getState().openWorkspaceScope(key)) return false;
+  if (shown !== undefined) useViewerStore.getState().closeWorkspaceScope(shown);
+  useSlotAreas.setState((s) => {
+    const bindings = { ...s.bindings, [areaId]: key };
+    if (from) delete bindings[from];
+    return { bindings };
+  });
+  return true;
+}
+
+/** Area `areaId` stops showing its workspace, which folds back into its own leaf in the
+ *  foreground; the area shows its empty state. Records no undo step. */
+export function unbindArea(areaId: string): void {
+  const key = useSlotAreas.getState().bindings[areaId];
+  if (key === undefined) return;
+  useSlotAreas.setState((s) => {
+    const { [areaId]: _left, ...bindings } = s.bindings;
+    return { bindings };
+  });
+  useViewerStore.getState().closeWorkspaceScope(key);
+}
+
+// A workspace's tree goes when it closes or stops being open: its area goes back to empty.
+useViewerStore.subscribe((viewer) => {
+  const { bindings } = useSlotAreas.getState();
+  for (const [areaId, key] of Object.entries(bindings)) {
+    if (!Object.hasOwn(viewer.workspaceTileLayout, key)) {
+      useSlotAreas.setState((s) => {
+        const { [areaId]: _left, ...rest } = s.bindings;
+        return { bindings: rest };
+      });
+    }
+  }
+});
+
+// Activating a workspace an area shows focuses that area.
+setBoundWorkspaceShower((key) => {
+  const state = useSlotAreas.getState();
+  const areaId = areaShowing(state, key);
+  const area = areaId ? state.areas.find((a) => a.id === areaId) : undefined;
+  if (area) focusLandmarkStop(area.landmark);
+});

@@ -45,5 +45,16 @@
       "owner": "workspace",
       "id": "ws-31a3fab3ebe78814dc713fa0375a592f"
     }
+  },
+  {
+    "target": {
+      "kind": "workspace",
+      "workspaceKey": "acme:app|ws-1"
+    },
+    "org": "acme",
+    "file": {
+      "owner": "workspace",
+      "id": "wt-31a3fab3ebe78814dc713fa0375a592f"
+    }
   }
 ]

@@ -39,6 +39,7 @@ import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { useCarriesAsk } from "@/shared/stores/agent-state-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
@@ -57,6 +58,7 @@ import {
   useResumeLoading,
 } from "../lib/agent-resume";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
+import { scopeHoldingCell } from "../lib/tile-scope";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
 import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
@@ -259,12 +261,16 @@ export function AgentTileBody({
   );
 }
 
-/** Whether the tile-focus store focuses the cell that holds `tileKey` in `teamKey`'s tiles. */
+/** Whether the tile-focus store focuses the cell that holds `tileKey` in `teamKey`'s tiles, in
+ *  the scope whose tree holds it. */
 function useAgentTileFocused(tileKey: string, teamKey: string | null): boolean {
-  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
   const cell = useTileCellTabs((s) =>
     teamKey ? cellHoldingTab(cellsOfTeam(s.byTeam, teamKey), tileKey) : null,
   );
+  const scope = useViewerStore((s) =>
+    teamKey ? scopeHoldingCell(s, teamKey, cell ?? tileKey) : null,
+  );
+  const focused = useTileFocus((s) => (scope ? focusOfTeam(s.byTeam, scope).focused : null));
   return focused !== null && (focused === tileKey || focused === cell);
 }
 

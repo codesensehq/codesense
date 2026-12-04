@@ -23,7 +23,7 @@ import { activeWorkspaceIdForTeam, getActiveTeamKey } from "@/shared/lib/team-ke
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import {
   createTerminalTab,
-  selectForegroundTileRoot,
+  selectScopeTileRoot,
   selectSessionHome,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
@@ -92,7 +92,7 @@ async function openStartedInTile(
   what: string,
   start: (workspaceId: string) => Promise<string>,
 ): Promise<boolean> {
-  if (!tileKeysOn() || !selectForegroundTileRoot(useViewerStore.getState(), teamKey)) return false;
+  if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey)) return false;
   const s = useViewerStore.getState();
   const workspaceId = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
   if (!s.workspaces[teamKey]?.some((w) => w.id === workspaceId)) return false;
@@ -173,7 +173,7 @@ export async function placeOpenedTerminalInTile(
   teamKey: string,
   session: string,
 ): Promise<OpenedTerminalPlacement> {
-  if (!tileKeysOn() || !selectForegroundTileRoot(useViewerStore.getState(), teamKey))
+  if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey))
     return { placed: false, reason: "no tile is on screen" };
   const moved = await moveStartedIntoTile(teamKey, session, (key) => {
     const cell = tileForNewTab(teamKey, key);

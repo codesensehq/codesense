@@ -32,6 +32,7 @@ import {
   toggleTileExpand,
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
+import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import {
   moveRowsOf,
@@ -64,6 +65,7 @@ import {
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { TileDirection } from "@/shared/tiling/tile-keys";
 import type { TileViewMode } from "@/shared/tiling/tile-view-zoom";
 
@@ -259,12 +261,14 @@ const VIEW_ROWS: ReadonlyArray<{ mode: TileViewMode; label: string; action: stri
  *  Restore the layout, the way back. */
 function ViewItem({ teamKey, cell, row }: MoveMenuProps & { row: (typeof VIEW_ROWS)[number] }) {
   const key = useEffectiveShortcut(row.action);
+  // The tree holding the cell: a workspace's own when a slot area shows it.
+  const scope = useViewerStore((s) => scopeHoldingCell(s, teamKey, cell));
   const on = useTileExpand((s) => {
-    const view = tileViewOf(s.byTeam, teamKey);
+    const view = tileViewOf(s.byTeam, scope);
     return view?.cell === cell && view.mode === row.mode;
   });
   return (
-    <KeyedItem keystroke={key} onSelect={() => toggleTileExpand(teamKey, cell, row.mode)}>
+    <KeyedItem keystroke={key} onSelect={() => toggleTileExpand(scope, cell, row.mode)}>
       {on ? "Restore the layout" : row.label}
     </KeyedItem>
   );

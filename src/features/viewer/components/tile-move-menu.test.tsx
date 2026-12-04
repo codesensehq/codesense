@@ -152,6 +152,39 @@ describe("the tab menu's Expand, Full width and Full height", () => {
   });
 });
 
+describe("the Expand rows of a tile a slot area's workspace holds", () => {
+  const OWN = `${TEAM}|w1`;
+
+  afterEach(() => {
+    useTileExpand.setState({ byTeam: {} });
+    useViewerStore.setState({ workspaceTileLayout: {} } as never);
+  });
+
+  it("read and toggle that workspace's own tree, not the team's", () => {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: "w1", kind: "generic", cwd: "/w1", status: "ready" }] },
+      workspaceTileLayout: {
+        [OWN]: {
+          kind: "split",
+          axis: "row",
+          children: [
+            { kind: "leaf", id: "w1" },
+            { kind: "leaf", id: PLAN },
+          ],
+          sizes: [50, 50],
+        },
+      },
+    } as never);
+    useTileExpand.setState({
+      byTeam: { [TEAM]: { cell: PLAN, mode: "width" }, [OWN]: { cell: PLAN, mode: "height" } },
+    });
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(screen.getByRole("menuitem", { name: "Full width" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore the layout" }));
+    expect(keys.view).toHaveBeenCalledWith(OWN, PLAN, "height");
+  });
+});
+
 describe("the tile menu's Close tile", () => {
   it("closes the whole tile", () => {
     menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);

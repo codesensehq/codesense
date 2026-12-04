@@ -109,6 +109,7 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
@@ -213,6 +214,35 @@ describe("an agent tile's body", () => {
     expect(host().dataset.focused).toBe("true");
     act(() => useTileFocus.getState().focusTile(TEAM, "c2"));
     expect(host().dataset.focused).toBeUndefined();
+  });
+
+  it("in a slot area's workspace tree, is focused by that tree's focus, not the team's", () => {
+    const own = `${TEAM}|w1`;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: "w1", kind: "generic", cwd: "/w1", status: "ready" }] },
+      workspaceTileLayout: {
+        [own]: {
+          kind: "split",
+          axis: "row",
+          children: [
+            { kind: "leaf", id: "w1" },
+            { kind: "leaf", id: DEV },
+          ],
+          sizes: [50, 50],
+        },
+      },
+    } as never);
+    try {
+      seed(running, { sessionId: "sid-dev", kind: "interactive" });
+      body();
+      const host = () => screen.getByTestId("terminal").parentElement!;
+      act(() => useTileFocus.getState().focusTile(TEAM, DEV));
+      expect(host().dataset.focused).toBeUndefined();
+      act(() => useTileFocus.getState().focusTile(own, DEV));
+      expect(host().dataset.focused).toBe("true");
+    } finally {
+      useViewerStore.setState({ workspaceTileLayout: {} } as never);
+    }
   });
 
   it("a session list or agents list update about another agent does not render its pane again", () => {

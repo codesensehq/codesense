@@ -2,7 +2,8 @@
 /**
  * The cross-window tile move: one `window_move_tile` per move, a refusal that shows its text and
  * writes nothing, a plain conflict replayed once and a collided one never, and the window of a
- * target that already held the tile focused.
+ * target that already held the tile focused. The tile moves out of the tree that holds it: the
+ * team's foreground, or the own tree of a workspace a slot area shows.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +33,8 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
+
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { moveTileToWindow } from "./cross-window-move";
 
@@ -120,5 +123,44 @@ describe("moveTileToWindow", () => {
     mocks.head.mockResolvedValue(undefined);
     expect(await moveTileToWindow(TILE, "w2", { fileId: "fg-dst" })).toBe("refused");
     expect(mocks.move).not.toHaveBeenCalled();
+  });
+
+  describe("its source", () => {
+    const OWN = "demo:team|w1";
+
+    beforeEach(() => {
+      mocks.move.mockResolvedValue({ fromRev: 5, toRev: 9, alreadyThere: false });
+      useViewerStore.setState({
+        workspaces: {
+          [TILE.teamKey]: [{ id: "w1", kind: "generic", cwd: "/w1", status: "ready" }],
+        },
+        workspaceTileLayout: {},
+      } as never);
+    });
+
+    it("is the team's foreground while no slot area shows the tile", async () => {
+      await moveTileToWindow(TILE, "w2", { fileId: "fg-dst" });
+      expect(mocks.head).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "foreground", teamKey: TILE.teamKey }),
+      );
+    });
+
+    it("is the own tree of the workspace whose area shows it", async () => {
+      useViewerStore.setState({
+        workspaceTileLayout: {
+          [OWN]: {
+            kind: "split",
+            axis: "row",
+            children: [
+              { kind: "leaf", id: "w1" },
+              { kind: "leaf", id: TILE.id },
+            ],
+            sizes: [50, 50],
+          },
+        },
+      } as never);
+      await moveTileToWindow(TILE, "w2", { fileId: "fg-dst" });
+      expect(mocks.head).toHaveBeenCalledWith({ kind: "workspace", workspaceKey: OWN });
+    });
   });
 });
