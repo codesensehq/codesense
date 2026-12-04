@@ -70,9 +70,9 @@ The tab bar fits itself to the tile's width. Under 420 px wide, names drop their
 
 ## No tile narrower than 250 px
 
-When the window or a split would make a tile narrower than 250 px, the team's nav collapses first. If that isn't enough, the smallest tile folds to a 30 px rail showing its tab's icon and name. A folded tile keeps running. Click its rail to open it again: in a window that is still too narrow it stays open at 250 px, and the next smallest tile folds instead.
+When the window or a split would make a tile narrower than 250 px, the smallest tile folds to a 30 px rail showing its tab's icon and name. The team's nav never collapses to make room: it opens and closes only when you open or close it. A folded tile keeps running. Click its rail to open it again: in a window that is still too narrow it stays open at 250 px, and the next smallest tile folds instead.
 
-When the window widens again, rails open and the nav comes back, unless you opened or closed the nav yourself in the meantime. None of this changes your saved layout. Dragging a divider next to a rail changes only the two tiles beside that divider.
+When the window widens again, rails open. None of this changes your saved layout. Dragging a divider next to a rail changes only the two tiles beside that divider.
 
 ## Keys
 
