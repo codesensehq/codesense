@@ -102,9 +102,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
       "an agents popover, anchored to the control the user opened; closes on its own outside press and acts on its own DOM, never by id.",
   },
   "src/features/viewer/components/agents-tree-view.tsx": {
-    count: 1,
+    count: 2,
     reason:
-      "closes this view's own filter menu on an outside press; only while that menu is open, on its own field ref.",
+      "closes this view's own filter menu on an outside press, and places it again on a window resize; only while that menu is open, on its own refs.",
   },
   "src/features/viewer/components/fullscreen-overlay-shell.tsx": {
     count: 4,
