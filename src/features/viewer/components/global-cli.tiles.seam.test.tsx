@@ -74,6 +74,7 @@ vi.mock(
 
 import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { GlobalCli } from "./global-cli";
+import { SharedWorkspaceTray } from "./shared-workspace-tray";
 
 const TEAM = "acme:alpha";
 const ws = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -335,5 +336,64 @@ describe("the terminal section as the bottom slot, in each flag state", () => {
     expect(slot()).toBeNull();
     expect(host()).toBeNull();
     expect(screen.getByTestId("panels")).toBeInTheDocument();
+  });
+});
+
+describe("the slot label in the strip's row, in each flag state", () => {
+  const mountTray = async () => {
+    // Out of full screen, where the strip draws in the section rather than the title bar, and
+    // with the agents list folded, so the Agents control draws.
+    act(() =>
+      useViewerStore.setState({ layoutMode: null, workspacePanelCollapsed: true } as never),
+    );
+    render(
+      <TooltipProvider>
+        <SharedWorkspaceTray teamKey={TEAM} />
+      </TooltipProvider>,
+    );
+    await flush();
+  };
+  const label = () => screen.queryByRole("button", { name: /^Bottom slot:/ });
+  afterEach(() => {
+    act(() => {
+      useViewerStore.getState().applyLayout({ kind: "mainSlot", on: false });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    });
+  });
+
+  it("the sub-flag on: the label leads the strip's row, before the Agents control", async () => {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mountTray();
+    const strip = screen.getByRole("navigation", { name: "Open work" });
+    expect(strip.firstElementChild).toBe(label());
+    const agents = screen.getByRole("button", { name: /^Agents/ });
+    expect(
+      label()!.compareDocumentPosition(agents) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(label()).toHaveAccessibleName("Bottom slot: w1. Change workspace");
+  });
+
+  it("the sub-flag off: the strip as before, with no label", async () => {
+    await mountTray();
+    expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
+    expect(label()).toBeNull();
+  });
+
+  it("main's slot on: the strip is main's, with no bottom label", async () => {
+    act(() => {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+      useViewerStore.getState().applyLayout({ kind: "mainSlot", on: true });
+    });
+    await mountTray();
+    expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
+    expect(label()).toBeNull();
+  });
+
+  it("tiles off: the classic tray, with no label even with the sub-flag on", async () => {
+    flag.read = Promise.resolve(false);
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mountTray();
+    expect(screen.queryByRole("navigation", { name: "Open work" })).toBeNull();
+    expect(label()).toBeNull();
   });
 });

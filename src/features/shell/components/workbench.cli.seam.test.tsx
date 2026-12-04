@@ -767,6 +767,18 @@ describe("Workbench: the bottom slot", () => {
     expect(q("[data-xterm-host]")).toBe(host);
   });
 
+  it("draws no slot label with tiles off or with no context repo open", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const label = () => document.querySelector("[data-slot-label]");
+    // Tiles off: the classic tray, with no label.
+    expect(q("[data-workspace-bar]")).not.toBeNull();
+    expect(label()).toBeNull();
+    act(() => useOrgStore.setState({ activeTeamName: null }));
+    expect(label()).toBeNull();
+  });
+
   it("turning on keeps the same CLI: it is only laid out again", async () => {
     seed();
     await mount();

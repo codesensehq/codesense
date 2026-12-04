@@ -5,6 +5,7 @@ import {
   BOTTOM_SLOT_LANDMARK_ORDER,
   MAIN_SLOT_LANDMARK_ORDER,
   focusLandmark,
+  focusedLandmarkStop,
   registerLandmark,
   registerLandmarkPart,
   type LandmarkStop,
@@ -224,6 +225,53 @@ describe("the F6 landmarks", () => {
     buttonOf(tiles).focus();
     focusLandmark(1);
     expect(at()).toBe("cli");
+  });
+
+  it("enters a stop with an entry at its entry, on a cold start and after focus was elsewhere in it", () => {
+    region("nav");
+    const strip = document.body.appendChild(document.createElement("div"));
+    strip.dataset.stop = "strip";
+    const entry = strip.appendChild(document.createElement("button"));
+    entry.dataset.entry = "";
+    const chip = strip.appendChild(document.createElement("button"));
+    unregisters.push(registerLandmark("strip", strip, { entry: "[data-entry]" }));
+    region("tiles");
+    focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER);
+    focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER);
+    expect(document.activeElement).toBe(entry);
+    chip.focus();
+    focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER);
+    expect(at()).toBe("tiles");
+    focusLandmark(-1, BOTTOM_SLOT_LANDMARK_ORDER);
+    expect(document.activeElement).toBe(entry);
+  });
+
+  it("enters a stop whose entry isn't drawn as it would without one", () => {
+    region("nav");
+    const strip = document.body.appendChild(document.createElement("div"));
+    strip.dataset.stop = "strip";
+    strip.appendChild(document.createElement("button")).textContent = "chip";
+    unregisters.push(registerLandmark("strip", strip, { entry: "[data-entry]" }));
+    region("tiles");
+    buttonOf(strip).focus();
+    focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER);
+    focusLandmark(-1, BOTTOM_SLOT_LANDMARK_ORDER);
+    expect(document.activeElement).toBe(buttonOf(strip));
+  });
+
+  it("names the stop holding focus, a part's included, or null outside every stop", () => {
+    const nav = region("nav");
+    region("tiles");
+    const part = document.body.appendChild(document.createElement("div"));
+    const inPart = part.appendChild(document.createElement("button"));
+    const outside = document.body.appendChild(document.createElement("button"));
+    unregisters.push(registerLandmarkPart("tiles", part));
+    buttonOf(nav).focus();
+    expect(focusedLandmarkStop()).toBe("nav");
+    inPart.focus();
+    expect(focusedLandmarkStop()).toBe("tiles");
+    outside.focus();
+    expect(focusedLandmarkStop()).toBeNull();
   });
 
   it("does nothing with no stop registered", () => {
