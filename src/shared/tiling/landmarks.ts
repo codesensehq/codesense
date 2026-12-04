@@ -56,7 +56,7 @@ export const BOTTOM_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
 
 /** Where an order places the second tile hosts' stops; without it they follow the dividers, or the
  *  tiles in an order with no dividers. */
-export const AREA_STOPS: AreaStop = "area:*";
+const AREA_STOPS: AreaStop = "area:*";
 
 /** The main window's stops with main a workspace slot beside the bottom (AC: per-area order):
  *  main's strip, header and tiles, then the right edge, then the bottom's stop and the Agents dock
