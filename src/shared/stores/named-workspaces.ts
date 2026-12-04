@@ -244,12 +244,20 @@ export const FOREMAN_WORKSPACE_NAME = "Foreman";
 export const FOREMAN_WORKSPACE_STAYS = "The Foreman workspace can't be closed or deleted";
 
 /**
- * Makes sure the Foreman workspace's saved record exists, running `agent`. One that exists is
- * left exactly as it is. A new one is saved at once; when that write fails it is kept here for
- * this run and logged.
+ * Makes sure the Foreman workspace's saved record exists, running `agent`. One that exists keeps
+ * its name, folder and agents, and gets `agent` back if it has lost it (an agent whose session
+ * ended leaves the record), so the workspace always runs the Foreman. A new one is saved at
+ * once; when that write fails it is kept here for this run and logged.
  */
 export async function ensureForemanWorkspace(agent: NamedWorkspaceAgent): Promise<void> {
-  if (entries.has(FOREMAN_WORKSPACE_ID)) return;
+  const existing = entries.get(FOREMAN_WORKSPACE_ID);
+  if (existing) {
+    const agents = existing.record.agents;
+    if (!agents.some((a) => a.agentKey === agent.agentKey)) {
+      setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [...agents, agent]);
+    }
+    return;
+  }
   const t = now();
   const record: SavedNamedWorkspace = {
     id: FOREMAN_WORKSPACE_ID,
@@ -419,7 +427,7 @@ export async function closeNamedWorkspace(
   id: string,
   opts: { discard?: boolean; interactive: boolean },
 ): Promise<CloseOutcome> {
-  if (isForemanWorkspaceId(id)) return "cancelled";
+  if (isForemanWorkspaceId(id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
   const entry = entryOf(id);
   if (entry.saved) {
     // A tab change still settling saves now, so the closed record holds it.

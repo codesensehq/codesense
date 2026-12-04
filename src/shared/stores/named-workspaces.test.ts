@@ -310,13 +310,26 @@ describe("the Foreman workspace", () => {
     expect((await captured.list()).map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
   });
 
-  it("leaves an existing record exactly as it is", async () => {
+  it("leaves an existing record running it exactly as it is", async () => {
     await ensureForemanWorkspace(FOREMAN);
     renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
     setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [{ ...FOREMAN, cliSessionId: "c1" }]);
     const before = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
     await ensureForemanWorkspace({ ...FOREMAN, cwd: "/elsewhere" });
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toEqual(before);
+  });
+
+  it("gets its agent back when the record has lost it, keeping the rest", async () => {
+    await ensureForemanWorkspace(FOREMAN);
+    renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
+    const shell = { agentKey: "terminal", cwd: "/docs", sessionId: "s1" };
+    setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [shell]);
+    await ensureForemanWorkspace(FOREMAN);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({
+      name: "Home",
+      agents: [shell, FOREMAN],
+    });
+    expect((await captured.list())[0]?.agents).toEqual([shell, FOREMAN]);
   });
 
   it("keeps one saved before a restart, after loading", async () => {
@@ -346,9 +359,9 @@ describe("the Foreman workspace", () => {
     await expect(deleteNamedWorkspace(FOREMAN_WORKSPACE_ID)).rejects.toThrow(
       FOREMAN_WORKSPACE_STAYS,
     );
-    expect(
-      await closeNamedWorkspace(FOREMAN_WORKSPACE_ID, { discard: true, interactive: false }),
-    ).toBe("cancelled");
+    await expect(
+      closeNamedWorkspace(FOREMAN_WORKSPACE_ID, { discard: true, interactive: false }),
+    ).rejects.toThrow(FOREMAN_WORKSPACE_STAYS);
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
     expect((await captured.list()).map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
   });
