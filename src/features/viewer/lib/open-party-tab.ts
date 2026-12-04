@@ -6,10 +6,15 @@
  * When every tile is full it splits off right of the focused tile as a tile of its own. Never a
  * silent no-op: when nothing can take it the status line says so.
  */
+import { toast } from "sonner";
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { postStatusLine } from "@/shared/stores/status-line-store";
+import type { Workspace } from "@/shared/stores/viewer-store";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { leafWorkspaceIds, splitAt } from "@/shared/tiling/mosaic-tree";
 
+import { partyReason, partyTarget } from "./party-member";
 import {
   commitTileLayout,
   focusedTileOf,
@@ -36,6 +41,16 @@ export function openPartyTab(teamKey: string, key: string): boolean {
   }
   focusComposerOf(key, COMPOSER_FRAMES);
   return true;
+}
+
+/** Opens `workspace`'s party chat (`partyTarget`): its room's Party tab once an agent has joined,
+ *  or while the sessions are still loading; otherwise a toast says why. ⌥⌘G with tiles on and
+ *  the header ⋯ item both land here. */
+export function openPartyChat(teamKey: string, workspace: Workspace): void {
+  const target = partyTarget(workspace, useInboxSessionsStore.getState().sessions);
+  const reason = partyReason(target);
+  if (reason) toast.info(reason, { id: "party-chat" });
+  else if (target.kind === "open" || target.kind === "loading") openPartyTab(teamKey, target.key);
 }
 
 /** `key` as a tile of its own right of the focused tile (else the first), as Split Right does.

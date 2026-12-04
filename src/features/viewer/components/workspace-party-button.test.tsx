@@ -21,7 +21,7 @@ vi.mock("../lib/open-party-tab", () => ({ openPartyTab: acts.open }));
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
-import { partyMember, WorkspacePartyButton } from "./workspace-party-button";
+import { WorkspacePartyButton } from "./workspace-party-button";
 
 const TEAM = "acme:delivery";
 const ROOM = "story:431";
@@ -54,65 +54,6 @@ beforeEach(() => {
   unread.rooms = [];
   acts.held.clear();
   useInboxSessionsStore.setState({ sessions: [row({})] });
-});
-
-describe("partyMember", () => {
-  it("prefers the live story lead, whatever room it is bound to", () => {
-    const rows = [row({}), row({ sessionId: "tab-dev", handle: "dev", launchedBy: "tab-lead" })];
-    expect(partyMember("431", rows)).toEqual({
-      handle: "_worker/acme/delivery/story-431",
-      sessionId: "tab-lead",
-    });
-    // A lead bound elsewhere (adopted into a named workspace) still puts the button up; the
-    // room is the workspace's, never read from the member.
-    expect(partyMember("431", [row({ chatWorkspaceId: "ws:bug-hunt" }), rows[1]])?.sessionId).toBe(
-      "tab-lead",
-    );
-  });
-
-  it("falls back to another live member with a room", () => {
-    const rows = [
-      row({ chatWorkspaceId: null }),
-      row({ sessionId: "tab-dev", handle: "dev", launchedBy: "tab-lead" }),
-    ];
-    expect(partyMember("431", rows)?.sessionId).toBe("tab-dev");
-  });
-
-  it("is null without a live member holding a room", () => {
-    expect(partyMember("431", [row({ chatWorkspaceId: null })])).toBeNull();
-    expect(partyMember("431", [row({ state: "exited" })])).toBeNull();
-    expect(partyMember("431", [row({ story: "418" })])).toBeNull();
-    expect(partyMember("431", null)).toBeNull();
-  });
-
-  it("finds a named workspace's member by its room, not by a story", () => {
-    const rows = [
-      row({}),
-      row({
-        sessionId: "tab-pip",
-        handle: "pip",
-        story: undefined,
-        chatWorkspaceId: "ws:bug-hunt",
-      }),
-    ];
-    expect(partyMember("ws:bug-hunt", rows)).toEqual({ handle: "pip", sessionId: "tab-pip" });
-    expect(partyMember("ws:other", rows)).toBeNull();
-  });
-
-  it("finds a folder or context worktree workspace's member by its room", () => {
-    // A story seat whose tab sits in the folder: its room is the folder's, not its story's.
-    const rows = [row({ chatWorkspaceId: "generic:/wt/one" })];
-    expect(partyMember("generic:/wt/one", rows)).toEqual({
-      handle: "_worker/acme/delivery/story-431",
-      sessionId: "tab-lead",
-    });
-    expect(partyMember("generic:/wt/two", rows)).toBeNull();
-    expect(
-      partyMember("generic:/wt/one", [
-        row({ chatWorkspaceId: "generic:/wt/one", state: "exited" }),
-      ]),
-    ).toBeNull();
-  });
 });
 
 describe("WorkspacePartyButton", () => {

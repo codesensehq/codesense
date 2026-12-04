@@ -56,7 +56,7 @@ import {
   swapLeaves,
   type LayoutPreset,
 } from "@/shared/tiling/mosaic-tree";
-import { beforeClose } from "@/shared/tiling/tile-before-close";
+import { beforeClose, CLOSED, type CloseResult } from "@/shared/tiling/tile-before-close";
 import {
   closeKey,
   closeTile,
@@ -94,7 +94,7 @@ import { pinTilePreview, placePreviewKey, setTilePreview, tilePreviews } from ".
 import { setTilePrivateOverride, showTilePrivateVersion } from "./tile-private-override";
 import { confirmEnd } from "./terminal-close";
 import { reopenFoldedTab } from "./terminal-tab-keys";
-import { closeTileTab, isTerminalTileKey } from "./tile-terminal-close";
+import { closeTileTab, isTerminalTileKey, NOT_HELD } from "./tile-terminal-close";
 
 // The keys read the flag themselves rather than through `hosted-frame`'s read: every module that
 // records layout undo awaits `tilesEnabled()` in its own code (`tiles-flag.guard.test.ts`).
@@ -1084,17 +1084,21 @@ export async function closeTabIn(
   cause: LayoutCause,
 ): Promise<boolean> {
   const scope = scopeOf(scopeId);
-  return !!scope && closeTabOf(scope, cell, key, { cause });
+  return !!scope && (await closeTabOf(scope, cell, key, { cause })).closed;
 }
 
 /** A file tab's ✕, or its unsaved dot: closes `key` of `scopeId`'s tile `cell` as ⌘W does, so
- *  ⇧⌘T reopens it. Focus moves only when it was on that tile. False with the flag off or no tile
- *  on screen, so the bar's own close runs. */
-export function closeTabInTiles(scopeId: TileScopeId, cell: string, key: string): boolean {
+ *  ⇧⌘T reopens it. Focus moves only when it was on that tile. Resolves the close's result, or a
+ *  refusal saying why it didn't happen. Null with the flag off or no tile on screen, so the bar's
+ *  own close runs. */
+export function closeTabInTiles(
+  scopeId: TileScopeId,
+  cell: string,
+  key: string,
+): Promise<CloseResult> | null {
   const scope = scopeOf(scopeId);
-  if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
-  void closeTabOf(scope, cell, key, { refocus: scope.focused === cell });
-  return true;
+  if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return null;
+  return closeTabOf(scope, cell, key, { refocus: scope.focused === cell });
 }
 
 /** ⌥⇧⌘W: closes the focused tile, as Close tile does. False with no tile of its own focused. */
@@ -1129,7 +1133,7 @@ export async function closeTileIn(scopeId: TileScopeId, cell: string): Promise<b
     if (!now || !at) continue;
     const refocus = i === keys.length - 1;
     const one = await closeTabOf(now, at, key, { cause, confirm: true, record: false, refocus });
-    closed ||= one;
+    closed ||= one.closed;
   }
   if (closed && !keys.some((key) => tileKindOf(key) === "shell")) {
     recordTileLayoutChange(scopeId, before);
@@ -1184,8 +1188,8 @@ async function closeTabOf(
     confirm = false,
     record: recordAny = true,
   }: { cause?: LayoutCause; refocus?: boolean; confirm?: boolean; record?: boolean } = {},
-): Promise<boolean> {
-  if (!closeKey(scope.layout, cell, key)) return false;
+): Promise<CloseResult> {
+  if (!closeKey(scope.layout, cell, key)) return NOT_HELD;
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
   let left = null as { scope: KeyScope; closed: TileClose } | null;
   const leave = (record: boolean) => {
@@ -1210,18 +1214,19 @@ async function closeTabOf(
       confirm,
       leave: () => leave(record),
     });
-    if (!result.closed) return false;
+    if (!result.closed) return result;
   } else {
     const asked = await beforeClose([key], { ask: confirmEnd, confirm });
-    if (!asked.closed || !leave(recordAny)) return false;
+    if (!asked.closed) return asked;
+    if (!leave(recordAny)) return NOT_HELD;
   }
-  if (!left) return false;
-  if (!refocus) return true;
+  if (!left) return NOT_HELD;
+  if (!refocus) return CLOSED;
   const { scope: now, closed } = left;
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
   if (next) focusCell({ ...now, layout: closed.layout }, next);
-  return true;
+  return CLOSED;
 }
 
 /** Whether a tile of scope `scopeId`'s team, in any of its scopes, holds `key` as a tab, with

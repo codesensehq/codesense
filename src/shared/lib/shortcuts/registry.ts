@@ -21,6 +21,7 @@ import { create } from "zustand";
 import { isMac, isReservedForDashboardCommand } from "./keystroke";
 import { terminalChord } from "./terminal-chord";
 import { requestNewWorkspaceTerminal } from "@/features/viewer/lib/new-workspace-terminal";
+import { openPartyChat } from "@/features/viewer/lib/open-party-tab";
 import {
   flipAgentView,
   showAgentChat,
@@ -919,9 +920,11 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
+    // The focused workspace's party chat. With tiles on it opens the room's Party tab, as the
+    // header's Party button does, or says why it can't; with tiles off it opens the active agent
+    // tab's group pane. No `capability`: that would unbind the chord.
     id: "viewer.open-group-chat",
-    label: "Open Group Chat",
-    menuPath: ["View", "Open Group Chat"],
+    label: "Party chat",
     defaultKeystroke: "CmdOrCtrl+Alt+G",
     scope: "workspace",
     windowScope: "main",
@@ -929,6 +932,10 @@ const shortcutActions: readonly ShortcutAction[] = [
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
+      if (tileKeysOn()) {
+        openPartyChat(teamKey, workspace);
+        return;
+      }
       const session = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
       if (session) useAgentInboxRailStore.getState().openGroup(session);
     },

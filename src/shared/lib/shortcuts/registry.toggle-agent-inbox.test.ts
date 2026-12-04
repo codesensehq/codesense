@@ -156,7 +156,8 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
   it("opens group chat for the focused agent and registers its View command", () => {
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.open-group-chat")!;
     expect(action.defaultKeystroke).toBe("CmdOrCtrl+Alt+G");
-    expect(action.menuPath).toEqual(["View", "Open Group Chat"]);
+    expect(action.label).toBe("Party chat");
+    expect(action.menuPath).toBeUndefined();
     expect(action.macCmdOnly).toBe(true);
     action.run();
     expect(useAgentInboxRailStore.getState().bySession.sess1?.groupRequest).toBe(1);

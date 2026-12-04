@@ -245,7 +245,7 @@ describe("⌘⌥G belongs to group chat", () => {
   it("has no tab-grid action, and the chord does not change the view", async () => {
     expect(SHORTCUT_ACTIONS.some((a) => a.id === "viewer.toggle-tab-grid")).toBe(false);
     expect(SHORTCUT_ACTIONS.filter((a) => a.defaultKeystroke === "CmdOrCtrl+Alt+G")).toEqual([
-      expect.objectContaining({ id: "viewer.open-group-chat", label: "Open Group Chat" }),
+      expect.objectContaining({ id: "viewer.open-group-chat", label: "Party chat" }),
     ]);
     seed(["t1", "t2", "t3"]);
     render(<TerminalArea />);

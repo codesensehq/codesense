@@ -56,7 +56,8 @@ export function isTerminalTileKey(key: string): boolean {
 const heldIn = (teamKey: string, cell: string, key: string) =>
   tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).keys.includes(key);
 
-const NOT_HELD: CloseResult = {
+/** The tile no longer holds the tab, so nothing closed. */
+export const NOT_HELD: CloseResult = {
   closed: false,
   reason: "notHeld",
   fix: "That tile no longer holds the tab; close it where it is now.",

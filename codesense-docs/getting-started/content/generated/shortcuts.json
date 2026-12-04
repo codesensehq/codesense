@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-03T21:46:48.762Z",
+  "generatedAt": "2026-12-04T08:04:53.411Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
   "totalCount": 102,
   "groups": [
@@ -227,10 +227,10 @@
         },
         {
           "id": "viewer.open-group-chat",
-          "label": "Open Group Chat",
+          "label": "Party chat",
           "mac": "⌘⌥G",
           "winLinux": "Ctrl+Alt+G",
-          "menu": "Inbox → the workspace's group chat"
+          "menu": "Workspace header ⋯ → Party chat"
         },
         {
           "id": "viewer.toggle-terminal-zoom",
