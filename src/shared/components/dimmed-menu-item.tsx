@@ -46,7 +46,11 @@ export function DimmedMenuItem({
       // Inert: the menu stays open on the item, so its reason can still be read.
       onSelect={(e) => e.preventDefault()}
     >
-      <span id={labelId} className="flex w-full items-center gap-1.5 opacity-50">
+      {/* The label's text dims; a shortcut hint in it keeps its own ink, and so its contrast. */}
+      <span
+        id={labelId}
+        className="flex w-full items-center gap-1.5 text-foreground/50 group-focus-visible:text-accent-foreground/50"
+      >
         {children}
       </span>
       {/* On keyboard focus the item takes the accent background; the reason follows its ink. */}
