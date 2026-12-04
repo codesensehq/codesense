@@ -25,9 +25,12 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
+/** The group-file lane: a test holds it to see what the return does before its commit lands. */
+const lane = vi.hoisted(() => ({ flush: vi.fn(async () => {}) }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: vi.fn(),
+  flushGroupCommits: lane.flush,
   closedOf: () => [],
   whenPlaced: () => undefined,
 }));
@@ -147,6 +150,7 @@ beforeEach(async () => {
   pins.write.mockClear();
   status.post.mockClear();
   undo.record.mockClear();
+  lane.flush.mockClear();
   seed();
 });
 
@@ -157,6 +161,21 @@ afterEach(() => {
 });
 
 describe("returnPinnedTiles", () => {
+  it("records a returned pin only once the group-file lane has committed the layout", async () => {
+    pins.byOrg.acme = [PLAN];
+    let land = () => {};
+    lane.flush.mockImplementationOnce(() => new Promise<void>((resolve) => (land = resolve)));
+    const returning = returnPinnedTiles("acme", TEAM);
+    await vi.waitFor(() => expect(lane.flush).toHaveBeenCalled());
+    expect(count(PLAN)).toBe(1);
+    expect(localStorage.getItem("codesense.pinned-edge.returned:acme:main")).toBeNull();
+    land();
+    await returning;
+    expect(JSON.parse(localStorage.getItem("codesense.pinned-edge.returned:acme:main")!)).toEqual([
+      PLAN,
+    ]);
+  });
+
   it("places each pinned tile in the tiles, in pin order, and never writes the pins", async () => {
     pins.byOrg.acme = [PLAN, SPEC];
     await returnPinnedTiles("acme", TEAM);
