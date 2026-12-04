@@ -31,7 +31,7 @@ const OFF_ON_WIN_LINUX = new Set(
 );
 
 // The hardcoded native items, read from src-tauri/src/menu.rs: each MENU_ITEMS label in
-// the submenu whose builder adds it. Settings… is built just before its CodeSense menu.
+// the submenu whose builder adds it, and the View items from their list. Settings… is built just before its CodeSense menu.
 function nativeMenu(): Record<string, string> {
   const rust = readFileSync(join(ROOT, "src-tauri/src/menu.rs"), "utf8");
   const table = rust.slice(rust.indexOf("pub const MENU_ITEMS"));
@@ -49,6 +49,10 @@ function nativeMenu(): Record<string, string> {
       menus.find((m) => m.index! > item.index!);
     paths[item[1]] = `${menu![1]} → ${labels.get(item[1])}`;
   }
+  // The View items are built from their list, less those the frontend hides for the session.
+  const view = rust.slice(rust.indexOf("const VIEW_ITEM_IDS"));
+  for (const id of view.slice(0, view.indexOf("];")).matchAll(/"([a-z0-9._-]+)"/g))
+    paths[id[1]] = `View → ${labels.get(id[1])}`;
   expect(Object.keys(paths).sort()).toEqual([...labels.keys()].sort());
   return paths;
 }
