@@ -225,3 +225,18 @@ test("main's frame is the same node across a workspace switch and a team switch 
   await expect.poll(() => activeTeamKey(page)).toBe(first);
   await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
 });
+
+test("on a narrow window, main's tiles keep the right bar docked as long as the tiles do without the slot @p1", async ({
+  page,
+}) => {
+  await openMain(page);
+  const tooNarrow = page.getByRole("button", { name: /window too narrow/ });
+  // 700 px: the host solves the row, the nav folding first, so the bar still docks.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
+  await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
+  await expect(tooNarrow).toHaveCount(0);
+  // Under a 500 px bar row the bar folds to its rail and says why.
+  await page.setViewportSize({ width: 520, height: 900 });
+  await expect(tooNarrow).toBeVisible();
+});

@@ -61,6 +61,7 @@ import { renderShowingElsewhere } from "@/features/viewer/components/showing-els
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import {
   barRowOf,
+  holdHostedRow,
   storedBarPx,
   useBarDocked,
   useRightBarDock,
@@ -587,8 +588,7 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   // The host solves the row, folding the nav before the bar; the grid draws its own widths.
   useEffect(() => {
     if (!teamKey || gridDrawn) return;
-    useRightBarDock.setState({ hosted: true });
-    return () => useRightBarDock.setState({ hosted: false });
+    return holdHostedRow();
   }, [teamKey, gridDrawn]);
   // One per team, so a resize or the fold itself never tells the floor's need again.
   const onNavFold = useCallback(

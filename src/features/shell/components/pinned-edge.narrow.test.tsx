@@ -30,7 +30,7 @@ import {
   setBarFolded,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
-import { barFoldsAt, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
+import { barFoldsAt, holdHostedRow, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -87,6 +87,39 @@ it("folds the bar in a view with no tile host from the main row and the nav as d
   expect(usePinnedEdge.getState().folded).toBe(true);
   rerender({ navPx: 0 });
   expect(usePinnedEdge.getState().folded).toBe(false);
+});
+
+it("with main as the slot, its host's remount at boot keeps the row hosted: a 700 px row docks", async () => {
+  useViewerStore.setState({
+    terminalLayout: {
+      ...useViewerStore.getState().terminalLayout,
+      bottomSlot: true,
+      mainSlot: true,
+    },
+  });
+  const row = document.createElement("div");
+  row.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
+  renderHook(() => useMainRowWidth({ current: row }, true, 240));
+  await act(async () => {});
+  // The host first mounts in the bottom, then in main once the setting lands; the new host's hold
+  // lands before the old one's release.
+  let bottomHost = () => {};
+  let mainHost = () => {};
+  act(() => {
+    bottomHost = holdHostedRow();
+  });
+  act(() => {
+    mainHost = holdHostedRow();
+  });
+  act(() => bottomHost());
+  expect(useRightBarDock.getState().hosted).toBe(true);
+  expect(usePinnedEdge.getState().folded).toBe(false);
+  // A release twice counts once; the last host's release unhosts the row.
+  act(() => bottomHost());
+  expect(useRightBarDock.getState().hosted).toBe(true);
+  act(() => mainHost());
+  expect(useRightBarDock.getState().hosted).toBe(false);
+  expect(usePinnedEdge.getState().folded).toBe(true);
 });
 
 it("folded, a nav toggle or a grid change that keeps it folded leaves the overlay open and says nothing again", async () => {
