@@ -50,4 +50,36 @@ export function popClosedTab(teamKey: string): ClosedTabEntry | undefined {
 /** Test-only reset. */
 export function resetClosedTabHistoryForTests(): void {
   entries = [];
+  folded.clear();
+}
+
+// ---------------------------------------------------------------------------
+// A workspace tile closed with its last tab
+// ---------------------------------------------------------------------------
+
+/** The ended tab each workspace tile closed with, by `teamKey` and workspace: what the tile's
+ *  reopen (⇧⌘T, layout undo) brings back with it, so it never comes back empty. */
+const folded = new Map<string, ClosedTabEntry>();
+
+const foldKey = (teamKey: string, workspaceId: string) => `${teamKey}\n${workspaceId}`;
+
+/**
+ * The workspace tile `workspaceId` closed after its last tab, `tab`, was ended: that tab's close
+ * folds into the tile's, so one reopen brings back the tile with a fresh shell, not the tile and
+ * then, on a second press, its shell. Takes the tab's own ended entry off the history (an agent's
+ * `close_terminal_tab` left none, so one is made from `tab`).
+ */
+export function foldClosedTab(teamKey: string, workspaceId: string, tab: TerminalTab): void {
+  const own = entries.findIndex((e) => e.kind === "ended" && e.tab.id === tab.id);
+  const entry =
+    own >= 0 ? entries.splice(own, 1)[0] : { kind: "ended" as const, teamKey, workspaceId, tab };
+  folded.set(foldKey(teamKey, workspaceId), { ...entry, wasLastTab: false });
+}
+
+/** Takes the ended tab the workspace tile `workspaceId` closed with off the fold, if any. */
+export function takeFoldedTab(teamKey: string, workspaceId: string): ClosedTabEntry | undefined {
+  const key = foldKey(teamKey, workspaceId);
+  const entry = folded.get(key);
+  folded.delete(key);
+  return entry;
 }

@@ -26,7 +26,11 @@ import {
   selectSessionsNeedingYou,
   type SessionNeedsYou,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
-import { popClosedTab, type ClosedTabEntry } from "@/features/viewer/lib/closed-tab-history";
+import {
+  popClosedTab,
+  takeFoldedTab,
+  type ClosedTabEntry,
+} from "@/features/viewer/lib/closed-tab-history";
 import {
   activateAndFocus,
   focusActiveWorkspaceTerminal,
@@ -630,6 +634,29 @@ async function reopen(entry: ClosedTabEntry): Promise<void> {
       .catch(() => {});
   }
   if (stillHere()) land(teamKey, workspaceId, "terminal");
+}
+
+/**
+ * A workspace tile that closed after its last tab was ended, back on screen (⇧⌘T, layout undo):
+ * the tab folded into its close (`foldClosedTab`) reopens as a fresh shell, as ⇧⌘T reopens an
+ * ended tab, so the tile never comes back empty. False when nothing was folded, or the workspace
+ * already has a tab again.
+ */
+export function reopenFoldedTab(teamKey: string, workspaceId: string): boolean {
+  const entry = takeFoldedTab(teamKey, workspaceId);
+  if (!entry || selectWorkspaceTabs(getViewerState(), teamKey, workspaceId).length > 0)
+    return false;
+  const name = entry.wasAgent ? undefined : entry.tab.name;
+  const cwd = entry.tab.cwd;
+  void getViewerState()
+    .addTerminalTab(
+      teamKey,
+      createTerminalTab(name),
+      workspaceId,
+      cwd ? { tabCwd: cwd } : undefined,
+    )
+    .catch(() => {});
+  return true;
 }
 
 /** Reopen the most recently Hidden or Ended tab, skipping any that can't come back. */

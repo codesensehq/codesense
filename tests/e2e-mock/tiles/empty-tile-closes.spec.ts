@@ -209,3 +209,161 @@ test("a story tile whose last process exited cleanly closes, and ⇧⌘T brings 
   await expect(story.getByRole("tab")).toHaveCount(1);
   await expect(story.getByTestId("terminal-ended-close")).toBeVisible();
 });
+
+/** ⌥⌘Z: one layout undo of the team's tiles. */
+const undoLayout = (page: Page) =>
+  page.evaluate(async (teamKey) => {
+    const keys = "/src/features/viewer/lib/tile-key-actions.ts";
+    const { undoTileLayout } = await import(/* @vite-ignore */ keys);
+    return undoTileLayout(teamKey) as boolean;
+  }, TEAM_KEY);
+
+/** The width each tile on screen takes, by id. */
+const widths = (page: Page, ids: string[]) =>
+  Promise.all(ids.map(async (id) => (await tile(page, id).boundingBox())?.width ?? 0));
+
+/** The scratch tile's shell ended by its ×. */
+async function endScratchByX(page: Page) {
+  const scratch = body(page, SCRATCH);
+  await scratch.getByRole("tab").click();
+  await scratch.getByRole("button", { name: /^Close / }).click();
+}
+
+test("an agent's close_terminal_tab while the person types in another tile leaves their focus there @p0", async ({
+  page,
+}) => {
+  const session = await openScratchBeside(page);
+  // The person is typing in the content tile.
+  await body(page, CONTENT).evaluate((el) => {
+    const input = document.createElement("input");
+    input.id = "typing-in-content";
+    input.setAttribute("aria-label", "typing in content");
+    el.append(input);
+    input.focus();
+  });
+  await page.evaluate((s) => (window as unknown as MockWindow).__mockTerminalEnd(s), session);
+  await expectScratchClosed(page);
+  expect(await page.evaluate(() => document.activeElement?.id)).toBe("typing-in-content");
+});
+
+test("closing the middle of three tiles leaves the two beside it filling the row @p0", async ({
+  page,
+}) => {
+  await openTiles(page, split("row", [leaf(CONTENT), leaf(SCRATCH), leaf(STORY)]));
+  await openScratchShell(page);
+  await expect(body(page, SCRATCH).getByRole("tab")).toHaveCount(1);
+  const before = (await widths(page, [CONTENT, SCRATCH, STORY])).reduce((a, b) => a + b, 0);
+  await endScratchByX(page);
+  await expect(tile(page, SCRATCH)).toHaveCount(0);
+  expect(await tileLeaves(page)).toEqual([CONTENT, STORY]);
+  await expect
+    .poll(async () => (await widths(page, [CONTENT, STORY])).reduce((a, b) => a + b, 0))
+    .toBeGreaterThan(before * 0.97);
+});
+
+test("the × then one ⇧⌘T brings back the tile with a live shell @p0", async ({ page }) => {
+  await openScratchBeside(page);
+  await endScratchByX(page);
+  await expectScratchClosed(page);
+  await reopenClosed(page);
+  await expect(tile(page, SCRATCH)).toHaveCount(1);
+  expect(await tileLeaves(page)).toEqual([CONTENT, SCRATCH]);
+  await expect(body(page, SCRATCH).getByRole("tab")).toHaveCount(1);
+  await expect(body(page, SCRATCH).getByTestId("terminal-ended-close")).toHaveCount(0);
+  await expect(body(page, SCRATCH).getByTestId("workspace-terminal-empty")).toHaveCount(0);
+});
+
+test("the × then one undo brings back the tile with a live shell, its workspace active again @p0", async ({
+  page,
+}) => {
+  await openScratchBeside(page);
+  await page.evaluate(
+    ([teamKey, ws]) => window.__stores!.useViewerStore.getState().switchWorkspace(teamKey, ws),
+    [TEAM_KEY, SCRATCH] as const,
+  );
+  await endScratchByX(page);
+  await expectScratchClosed(page);
+  await expect.poll(() => activeWorkspace(page)).toBe(CONTENT);
+  expect(await undoLayout(page)).toBe(true);
+  await expect(tile(page, SCRATCH)).toHaveCount(1);
+  expect(await tileLeaves(page)).toEqual([CONTENT, SCRATCH]);
+  await expect(body(page, SCRATCH).getByRole("tab")).toHaveCount(1);
+  await expect.poll(() => activeWorkspace(page)).toBe(SCRATCH);
+});
+
+test("a story tile whose last process exited cleanly comes back with that tab on one undo @p0", async ({
+  page,
+}) => {
+  const story = await openStoryWithShellOnly(page);
+  await page.evaluate((s) => (window as unknown as MockWindow).__mockTerminalExit(s, 0), SHELL);
+  await expect(tile(page, STORY)).toHaveCount(0);
+  expect(await undoLayout(page)).toBe(true);
+  await expect(tile(page, STORY)).toHaveCount(1);
+  expect(await tileLeaves(page)).toEqual([CONTENT, STORY]);
+  await expect(story.getByRole("tab")).toHaveCount(1);
+  await expect(story.getByTestId("terminal-ended-close")).toBeVisible();
+});
+
+test("the only tile stays on its empty body after its last tab ends @p0", async ({ page }) => {
+  await openTiles(page, leaf(SCRATCH));
+  // The one workspace on screen is the active one: switched to, then alone in the tree.
+  await page.evaluate(
+    ([teamKey, ws]) => {
+      const store = window.__stores!.useViewerStore.getState();
+      store.switchWorkspace(teamKey, ws);
+      store.commitForegroundTileTree(teamKey, { kind: "leaf", id: ws } as never, {
+        gesture: "tile.open",
+      });
+    },
+    [TEAM_KEY, SCRATCH] as const,
+  );
+  expect(await tileLeaves(page)).toEqual([SCRATCH]);
+  await openScratchShell(page);
+  await expect(body(page, SCRATCH).getByRole("tab")).toHaveCount(1);
+  await endScratchByX(page);
+  await expect(body(page, SCRATCH).getByTestId("workspace-terminal-empty")).toBeVisible();
+  await expect(tile(page, SCRATCH)).toHaveCount(1);
+  expect(await tileLeaves(page)).toEqual([SCRATCH]);
+  // No fresh shell took its place.
+  await expect(body(page, SCRATCH).getByRole("tab")).toHaveCount(0);
+});
+
+test("a story tile before its lead starts stays on its empty body @p0", async ({ page }) => {
+  const NEW_STORY = "BUG-160";
+  await openTiles(page, split("row", [leaf(CONTENT), leaf(SCRATCH), leaf(NEW_STORY)]));
+  // A story opened with no terminal yet: its lead has not started.
+  await page.evaluate(
+    ([teamKey, id]) => {
+      const store = window.__stores!.useViewerStore;
+      const workspaces = store.getState().workspaces[teamKey] ?? [];
+      store.setState({
+        workspaces: {
+          ...store.getState().workspaces,
+          [teamKey]: [
+            ...workspaces,
+            {
+              id,
+              kind: "story",
+              cwd: `/mock/worktrees/${id}`,
+              status: "ready",
+              storyId: id,
+              storyTitle: "Not started",
+              storyStatus: "ready-for-dev",
+            } as never,
+          ],
+        },
+      });
+    },
+    [TEAM_KEY, NEW_STORY] as const,
+  );
+  await openScratchShell(page);
+  await expect(body(page, SCRATCH).getByRole("tab")).toHaveCount(1);
+  const story = tile(page, NEW_STORY);
+  await expect(story.getByTestId("workspace-terminal-empty")).toBeVisible();
+  // Another tile's last tab ends, and the rule runs: the never-used story tile stays.
+  await endScratchByX(page);
+  await expect(tile(page, SCRATCH)).toHaveCount(0);
+  expect(await tileLeaves(page)).toEqual([CONTENT, NEW_STORY]);
+  await expect(story.getByTestId("workspace-terminal-empty")).toBeVisible();
+  await expect(story.getByTestId("workspace-terminal-empty-start-agent")).toBeEnabled();
+});
