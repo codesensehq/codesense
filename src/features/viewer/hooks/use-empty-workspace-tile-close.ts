@@ -348,6 +348,15 @@ export function useEmptyWorkspaceTileClose(
   doc: Document | undefined = typeof document === "undefined" ? undefined : document,
 ): void {
   const state = useRef<RuleState>({ seen: new Map(), pending: new Map() });
+  // Set when the rule unmounts (tiles off, a window closing), before the effect below cleans up:
+  // its state goes with it, so a close then finishes the exits it held instead of carrying them.
+  const unmounting = useRef(false);
+  useLayoutEffect(() => {
+    unmounting.current = false;
+    return () => {
+      unmounting.current = true;
+    };
+  }, []);
   // Before paint: the store's own change runs the rule, so a closing tile never draws empty.
   useLayoutEffect(() => {
     if (!teamKey) return;
@@ -391,8 +400,9 @@ export function useEmptyWorkspaceTileClose(
     });
     return () => {
       off();
+      const keep = !unmounting.current;
       for (const key of [...rule.pending.keys()]) {
-        if (rule.pending.get(key)?.teamKey === teamKey) cancel(rule, key, { keep: true });
+        if (rule.pending.get(key)?.teamKey === teamKey) cancel(rule, key, { keep });
       }
     };
   }, [teamKey, doc]);
