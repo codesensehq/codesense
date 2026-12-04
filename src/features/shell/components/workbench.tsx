@@ -93,6 +93,9 @@ interface ActiveDrag {
  *  column too short for both, so neither is clipped. */
 const SLOT_FLOOR = `var(${SLOT_FLOOR_VAR}, ${SLOT_FLOOR_PX}px)`;
 
+/** The bottom slot's area id: its frame registers it, and the collapse reads what it shows. */
+const BOTTOM_AREA = "bottom";
+
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
  * team keeps its nav and viewer, shown while it is the active team), the split divider, the
@@ -177,7 +180,7 @@ export function Workbench() {
   // beside it; its edge expands it to the saved split again, for the rest of the session.
   const [bottomExpanded, setBottomExpanded] = useState(false);
   const bottomCollapsed = useSlotAreas(
-    (s) => mainSlot && !bottomExpanded && !areaShows(s, "bottom", cliTeam),
+    (s) => mainSlot && !bottomExpanded && !areaShows(s, BOTTOM_AREA, cliTeam),
   );
   // The primary area's tile bodies draw in the main row's body layer, which carries its id with
   // main's slot on.
@@ -477,7 +480,7 @@ export function Workbench() {
                 {/* With main's slot on, the tray is main's strip, and the bottom's CLI draws the
                   bottom's own area, not the foreground. */}
                 <SlotFrame
-                  area="bottom"
+                  area={BOTTOM_AREA}
                   label="Bottom"
                   teamKey={cliTeam}
                   asSlot={bottomSlot}
