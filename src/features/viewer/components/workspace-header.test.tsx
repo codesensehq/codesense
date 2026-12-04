@@ -381,7 +381,7 @@ describe("WorkspaceHeader", () => {
     await renderHeader();
     await openMore();
     const item = await screen.findByTestId("workspace-header-party-chat");
-    expectDimmed(item, /^Party chat/, "No agent has joined this workspace's party chat yet.");
+    expectDimmed(item, /^Party chat/, "No agent has joined this workspace’s party chat yet.");
     // Arrow keys move through both dimmed items.
     const threads = screen.getByTestId("workspace-header-threads");
     threads.focus();

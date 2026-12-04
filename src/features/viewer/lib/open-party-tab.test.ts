@@ -159,7 +159,7 @@ describe("openPartyChat", () => {
     openPartyChat(TEAM, ws("w1"));
     expect(tabsOf(cells(), PLAN).keys).not.toContain(PARTY);
     expect(toasts.info).toHaveBeenCalledWith(
-      "No agent has joined this workspace's party chat yet.",
+      "No agent has joined this workspace’s party chat yet.",
       { id: "party-chat" },
     );
   });

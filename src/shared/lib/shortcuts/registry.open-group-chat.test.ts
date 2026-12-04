@@ -52,7 +52,7 @@ const lead = {
 } as SessionListRow;
 
 const action = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.open-group-chat")!;
-const NO_MEMBER = "No agent has joined this workspace's party chat yet.";
+const NO_MEMBER = "No agent has joined this workspace’s party chat yet.";
 
 beforeEach(() => {
   vi.clearAllMocks();

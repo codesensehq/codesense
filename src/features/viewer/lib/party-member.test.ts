@@ -129,7 +129,7 @@ describe("partyTarget", () => {
 
   it("says why in one sentence each, and nothing when it opens", () => {
     expect(partyReason({ kind: "no-member" })).toBe(
-      "No agent has joined this workspace's party chat yet.",
+      "No agent has joined this workspace’s party chat yet.",
     );
     expect(partyReason({ kind: "no-room" })).toBe("This workspace has no party chat.");
     expect(partyReason({ kind: "open" })).toBeNull();

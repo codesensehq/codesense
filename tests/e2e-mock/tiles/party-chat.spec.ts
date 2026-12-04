@@ -17,7 +17,7 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
 const TEAM_KEY = "acme/widgets:default";
 const STORY_WS = "story:431";
 const ROOM = "story:431";
-const NO_MEMBER = "No agent has joined this workspace's party chat yet.";
+const NO_MEMBER = "No agent has joined this workspace’s party chat yet.";
 
 const viewerLoaded = (page: Page) =>
   page.evaluate(() => {

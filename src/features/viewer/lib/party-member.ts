@@ -66,7 +66,7 @@ export function partyTarget(
 /** Why `target`'s party chat can't open, one sentence; null when it opens. No live agent has
  *  joined its room yet, or it has no room (the root workspace). */
 export function partyReason(target: Pick<PartyTarget, "kind">): string | null {
-  if (target.kind === "no-member") return "No agent has joined this workspace's party chat yet.";
+  if (target.kind === "no-member") return "No agent has joined this workspace’s party chat yet.";
   if (target.kind === "no-room") return "This workspace has no party chat.";
   return null;
 }
