@@ -43,7 +43,7 @@ const launch = vi.hoisted(() => {
     reset() {
       state.restored = new Promise<void>((resolve) => (state.restore = resolve));
     },
-    returnPinnedTiles: vi.fn(async () => {}),
+    returnPinnedTiles: vi.fn(async (_org: string, _scope: string) => {}),
   };
 });
 vi.mock("@/shared/stores/viewer-store", async (original) => ({
