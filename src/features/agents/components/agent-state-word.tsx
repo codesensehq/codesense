@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { toast } from "sonner";
+
+import { userFacingErrorMessage } from "@/shared/lib/error-message";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentRow } from "@/tauri/commands";
 
+import { openAgentRunning } from "../agents-virtual-tab";
 import type { AgentRowState, AgentRowStatus } from "../lib/agent-row-state";
 
 const WORD: Record<AgentRowState, string> = {
@@ -20,14 +24,20 @@ function liveLabel(state: AgentRowState, live: number): string {
 
 /**
  * Shows `row`'s live agents: the bottom agents list, filtered to it. With tiles on and the
- * bottom pane hidden the list stays put, so the pane never opens, and `onShow` shows the agent's
- * definition instead.
+ * bottom pane hidden the list stays put, so the pane never opens: `onShow` selects the agent's
+ * definition and the Agents tab opens on its Running view. A failure there says so in a toast.
  */
 export function showLiveAgents(row: AgentRow, onShow: (key: string) => void): void {
   const revealed = useViewerStore
     .getState()
     .revealAgentsListFor({ agentKey: row.key, name: row.name });
-  if (!revealed) onShow(row.key);
+  if (revealed) return;
+  onShow(row.key);
+  openAgentRunning(row.key).catch((err: unknown) =>
+    toast.error(`Couldn't show ${row.name}'s running agents`, {
+      description: userFacingErrorMessage(err),
+    }),
+  );
 }
 
 /**
