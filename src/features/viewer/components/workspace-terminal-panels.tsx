@@ -1760,7 +1760,7 @@ function WorkspaceEmptyStartAgent({
           startAgentInTeam(teamKey);
         }
       }}
-      className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+      className="rounded border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       Start an agent
     </button>
@@ -2067,8 +2067,13 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
             </div>
           </div>
         )}
-      {/* Keyed siblings retain their pane and slot when selection moves. */}
-      <div ref={gridWrapRef} className="absolute inset-0">
+      {/* Keyed siblings retain their pane and slot when selection moves. With no tabs the wrapper
+          lies over the empty state, so it lets that state's buttons take the click. */}
+      <div
+        ref={gridWrapRef}
+        data-testid="workspace-terminal-grid"
+        className={tabs.length === 0 ? "pointer-events-none absolute inset-0" : "absolute inset-0"}
+      >
         {showGrid ? (
           <PaneViewsContext.Provider value={paneStore}>
             <TabGridView

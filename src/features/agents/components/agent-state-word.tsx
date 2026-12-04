@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { toast } from "sonner";
+
+import { userFacingErrorMessage } from "@/shared/lib/error-message";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentRow } from "@/tauri/commands";
 
+import { openAgentRunning } from "../agents-virtual-tab";
 import type { AgentRowState, AgentRowStatus } from "../lib/agent-row-state";
 
 const WORD: Record<AgentRowState, string> = {
@@ -20,14 +24,19 @@ function liveLabel(state: AgentRowState, live: number): string {
 
 /**
  * Shows `row`'s live agents: the bottom agents list, filtered to it. With tiles on and the
- * bottom pane hidden the list stays put, so the pane never opens, and `onShow` shows the agent's
- * definition instead.
+ * bottom pane hidden the list stays put, so the pane never opens: the Agents tab opens on the
+ * agent's Running view, the agent selected. A failure there says so in a toast.
  */
-export function showLiveAgents(row: AgentRow, onShow: (key: string) => void): void {
+export function showLiveAgents(row: AgentRow): void {
   const revealed = useViewerStore
     .getState()
     .revealAgentsListFor({ agentKey: row.key, name: row.name });
-  if (!revealed) onShow(row.key);
+  if (revealed) return;
+  openAgentRunning(row.key).catch((err: unknown) =>
+    toast.error(`Couldn't show ${row.name}'s running agents`, {
+      description: userFacingErrorMessage(err),
+    }),
+  );
 }
 
 /**
@@ -35,16 +44,7 @@ export function showLiveAgents(row: AgentRow, onShow: (key: string) => void): vo
  * shows the word as a button that shows its live agents (`showLiveAgents`), so the shortcut
  * never depends on the state; a row with none shows the plain word.
  */
-export function StateWord({
-  row,
-  status,
-  onShow,
-}: {
-  row: AgentRow;
-  status: AgentRowStatus;
-  /** Shows the agent's definition, where its live agents can't show. */
-  onShow: (key: string) => void;
-}) {
+export function StateWord({ row, status }: { row: AgentRow; status: AgentRowStatus }) {
   if (status.live > 0) {
     return (
       <button
@@ -52,7 +52,7 @@ export function StateWord({
         data-testid="agent-running"
         title="Show its live agents"
         className="rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        onClick={() => showLiveAgents(row, onShow)}
+        onClick={() => showLiveAgents(row)}
       >
         {liveLabel(status.state, status.live)}
       </button>

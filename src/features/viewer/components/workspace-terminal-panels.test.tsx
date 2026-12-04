@@ -1813,6 +1813,27 @@ describe("WorkspaceTerminalPanels — empty workspace", () => {
     });
   });
 
+  it("a story with no story file still opens its launch sheet, with an empty path", () => {
+    seedEmpty({ storyId: "S-8" });
+    const { getByTestId } = renderPanels();
+    fireEvent.click(getByTestId("workspace-terminal-empty-start-agent"));
+    expect(openLaunchSheet).toHaveBeenLastCalledWith({
+      teamKey: TEAM,
+      storyId: "S-8",
+      task: storyLaunchPrompt(""),
+    });
+  });
+
+  it("the grid lets the empty state take clicks, and takes them again once a tab opens", async () => {
+    seedEmpty();
+    const { getByTestId } = renderPanels();
+    expect(getByTestId("workspace-terminal-grid")).toHaveClass("pointer-events-none");
+    await act(async () => {
+      fireEvent.click(getByTestId("workspace-terminal-empty-new"));
+    });
+    expect(getByTestId("workspace-terminal-grid")).not.toHaveClass("pointer-events-none");
+  });
+
   it("Start an agent in any other workspace opens the team's launch sheet", () => {
     seedEmpty({ kind: "generic" });
     const { getByTestId } = renderPanels();

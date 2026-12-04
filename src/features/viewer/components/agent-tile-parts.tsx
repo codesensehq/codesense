@@ -18,11 +18,10 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { isForemanAgent } from "@/features/foreman/open-foreman";
+import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { openAgentFullView, teamAgentPage } from "@/features/inbox/lib/agent-full-view";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
-import { getErrorMessage } from "@/shared/lib/error-message";
-import { logger } from "@/shared/lib/logger";
 import { openInEditorFromCwd } from "@/shared/lib/open-in-editor";
 import { basename } from "@/shared/lib/path";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
@@ -45,6 +44,7 @@ import { sessionOfAgentKey } from "../lib/session-of-agent-key";
 import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
 import { agentStopRule, stopItemRule } from "../lib/tile-problems";
+import { tileTabLabelsOf, tileTabSessionsOf } from "../lib/tile-tab-rename";
 import { closeTileTab } from "../lib/tile-terminal-close";
 import {
   chooseAgentTileView,
@@ -62,6 +62,7 @@ import {
 } from "./agent-tile-body";
 import { useCliInputNeeded } from "./agent-activity-row";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
+import { tabFaceOfKey } from "./tile-tab-faces";
 
 /** The agent tile's switch: icon only, its tile's view, and the person's choice kept by tile.
  *  Under an override it shows the override's view and takes no choice. */
@@ -128,6 +129,13 @@ export function AgentTileStopHost() {
     };
   }, [requestStop]);
   return dialog;
+}
+
+/** The name the agent tab `tileKey` shows: its session's rename, else the agent's name. */
+function agentTabName(tileKey: string): string {
+  const sessions = tileTabSessionsOf([tileKey], useInboxSessionsStore.getState().sessions);
+  const renamed = tileTabLabelsOf(useViewerStore.getState(), [tileKey], sessions)[tileKey];
+  return renamed ?? tabFaceOfKey(tileKey).name;
 }
 
 /** The agent's ⋯ rows, after the tab's own. `teamKey` is the team whose tiles hold the tab. */
@@ -249,8 +257,9 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           onSelect={() => {
             const cell = cellOfTab();
             if (!cell) return;
-            closeTileTab(teamKey, cell, tileKey, { ask: confirmEnd }).catch((e) =>
-              logger.warn("tiles", `closing an agent tile failed: ${getErrorMessage(e)}`),
+            sayIfCloseFails(
+              closeTileTab(teamKey, cell, tileKey, { ask: confirmEnd }),
+              agentTabName(tileKey),
             );
           }}
         >

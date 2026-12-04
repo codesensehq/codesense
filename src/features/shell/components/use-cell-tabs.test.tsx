@@ -28,6 +28,14 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => {
   tiles.closeTabInTiles.mockImplementation(real.closeTabInTiles);
   return { ...real, closeTabInTiles: tiles.closeTabInTiles };
 });
+const closes = vi.hoisted(() => ({ closeTileTab: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-terminal-close", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/features/viewer/lib/tile-terminal-close")>();
+  closes.closeTileTab.mockImplementation(real.closeTileTab);
+  return { ...real, closeTileTab: closes.closeTileTab };
+});
+const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
@@ -96,6 +104,8 @@ beforeEach(() => {
   resetTilePreviewsForTests();
   asker.confirmEnd.mockReset().mockResolvedValue(false);
   tiles.closeTabInTiles.mockClear();
+  closes.closeTileTab.mockClear();
+  toasts.error.mockClear();
 });
 
 /** The hook mounted, and how many times it has drawn. */
@@ -173,7 +183,9 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
   it("closes a file's tab by its ✕ or its unsaved dot as ⌘W does, so ⇧⌘T can reopen it", () => {
     // The tile keys take the close when the tiles are on screen; the bar's own close is the
     // fallback. The dot is the ✕'s button while the file is dirty: both call onClose.
-    tiles.closeTabInTiles.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    tiles.closeTabInTiles
+      .mockReturnValueOnce(Promise.resolve({ closed: true }))
+      .mockReturnValueOnce(Promise.resolve({ closed: true }));
     const { hook } = mount();
     act(() => hook.result.current.view.onClose(BOARD, NOTES));
     act(() => setTileFileDirty(NOTES, true));
@@ -246,5 +258,78 @@ describe("+ New tab in the cell tabs", () => {
     expect(shown.onNewTab).toBeUndefined();
     expect(shown.newTabMenuOf).toBeUndefined();
     expect(shown.onNewTabRequest).toBeUndefined();
+  });
+});
+
+describe("a tile tab's close that doesn't happen", () => {
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+  const refused = (reason: string) => ({ closed: false, reason, fix: `fix for ${reason}` });
+
+  it.each(["checkFailed", "probeFailed"])("a %s close says so, naming the tab", async (reason) => {
+    closes.closeTileTab.mockResolvedValueOnce(refused(reason));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, SHELL));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Terminal 2”", {
+      description: `fix for ${reason}`,
+    });
+  });
+
+  it("a shell that couldn't be ended says it is still in the tray", async () => {
+    closes.closeTileTab.mockResolvedValueOnce(refused("endFailed"));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, SHELL));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Terminal 2”", {
+      description: "It’s still running in this workspace’s tray.",
+    });
+  });
+
+  it("a rejected close says so, and the tab stays", async () => {
+    closes.closeTileTab.mockRejectedValueOnce(new Error("The host has gone."));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, SHELL));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Terminal 2”", {
+      description: "The host has gone. The tab is still open.",
+    });
+    expect(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(BOARD)?.keys).toContain(SHELL);
+  });
+
+  it("a file tab's close whose check failed says so, naming the file", async () => {
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.resolve(refused("checkFailed")));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “notes.md”", {
+      description: "fix for checkFailed",
+    });
+  });
+
+  it("a file tab's rejected close says so", async () => {
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.reject(new Error("The host has gone.")));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “notes.md”", {
+      description: "The host has gone. The tab is still open.",
+    });
+  });
+
+  it("a file tab whose discard was declined stays silent", async () => {
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.resolve(refused("unsavedEdits")));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
+
+  it.each(["cancelled", "notHeld"])("a %s close stays silent", async (reason) => {
+    closes.closeTileTab.mockResolvedValueOnce(refused(reason));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, SHELL));
+    await settle();
+    expect(closes.closeTileTab).toHaveBeenCalledWith(TEAM, BOARD, SHELL, expect.anything());
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 });

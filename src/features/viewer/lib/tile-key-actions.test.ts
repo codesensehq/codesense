@@ -1783,12 +1783,38 @@ describe("a file tab closed with the tiles on", () => {
 
   it("closes by its ✕ as ⌘W does, so ⇧⌘T reopens it where it was", async () => {
     seed();
-    expect(closeTabInTiles(TEAM, BOARD, NOTES)).toBe(true);
-    await settle();
+    expect(await closeTabInTiles(TEAM, BOARD, NOTES)).toEqual({ closed: true });
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
     expect(client.closed.at(-1)).toMatchObject({ kind: "tab", tab: NOTES, tileKey: BOARD });
     expect(reopenLastClosed()).toBe(true);
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+  });
+
+  it("resolves why its close didn't happen: a check that throws, or a declined discard", async () => {
+    seed();
+    const off = registerBeforeClose(() => {
+      throw new Error("check broke");
+    });
+    try {
+      expect(await closeTabInTiles(TEAM, BOARD, NOTES)).toMatchObject({
+        closed: false,
+        reason: "checkFailed",
+      });
+    } finally {
+      off();
+    }
+    setTileFileDirty(NOTES, true);
+    asker.confirmEnd.mockResolvedValueOnce(false);
+    expect(await closeTabInTiles(TEAM, BOARD, NOTES)).toMatchObject({
+      closed: false,
+      reason: "unsavedEdits",
+    });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+  });
+
+  it("takes no close for a tile not on screen", () => {
+    seed();
+    expect(closeTabInTiles(TEAM, "elsewhere", NOTES)).toBeNull();
   });
 
   it("keeps a dirty file's mark until its close lands, then drops it", async () => {
