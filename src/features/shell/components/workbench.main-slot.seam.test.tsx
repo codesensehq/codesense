@@ -260,6 +260,8 @@ describe("Workbench: main's slot", () => {
       act(() => useViewerStore.setState({ trayOrderByTeam: { [A]: ["a-1", "a-2"] } }));
       act(() => void useViewerStore.getState().jumpToTrayIndex(A, 1));
       act(() => void useViewerStore.getState().jumpToTrayIndex(A, 0));
+      // The bottom kept its workspace throughout: none of these move it.
+      expect(useSlotAreas.getState().bindings).toEqual({ [BOTTOM]: workspaceScopeOf(A, "a-2") });
       expectBottomOpen();
       // Emptied afterwards, it still keeps its height.
       act(() => unbindArea(BOTTOM));

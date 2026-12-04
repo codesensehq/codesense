@@ -214,7 +214,7 @@ vi.mock(
 );
 
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
-import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
+import { BAR_RAIL_PX, storedBarPx, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
@@ -1052,5 +1052,61 @@ describe("the mount's width floor", () => {
     store.state.navCollapsed = { "acme:core": true };
     await mount("acme:core");
     expect(setNavCollapsed).not.toHaveBeenCalled();
+  });
+
+  /** Three doc tiles, about 253 px each in a 760 px host. */
+  const three = () => treeOf("doc:acme:core/a.md", "doc:acme:core/b.md", "doc:acme:core/c.md");
+
+  it("with main's slot on, the host beside the nav doesn't count the nav again: three tiles of about 253 px keep the floor", async () => {
+    // A 1000 px window less the 240 px open nav: the host is the nav's flex sibling, 760 px.
+    store.state.terminalLayout = { bottomSlot: true, mainSlot: true };
+    store.roots["acme:core"] = three();
+    root.width = 760;
+    const { container } = await mount("acme:core");
+    expect(rails(container)).toBe(0);
+    // Narrower than three floors, one folds.
+    root.width = 700;
+    fire();
+    expect(rails(container)).toBe(1);
+  });
+
+  it("keeps the docked bar at its stored width when a workspace's tiles are short of room", async () => {
+    // A 700 px bar row beside the 240 px nav, the bar stored at half of it: three tiles in the
+    // other 350 px fold two to rails, and the bar never narrows for them, even once the person
+    // unfolds tiles that can't fit.
+    store.state.rightPaneOpen = true;
+    store.state.rightPaneRatio = 0.5;
+    usePinnedEdge.setState({ open: "file:notes.md", folded: false });
+    useRightBarDock.setState({ mainRow: 700 + BAR_RAIL_PX + 240 });
+    store.roots["acme:core"] = three();
+    try {
+      const { container } = await mount("acme:core");
+      fire();
+      expect(rails(container)).toBe(2);
+      // The person unfolds two: their 500 px can't fit beside the bar, and nothing else folds.
+      for (let i = 0; i < 2; i++)
+        act(() =>
+          container.querySelector<HTMLElement>("[data-tile-host] [data-tile-rail]")!.click(),
+        );
+      expect(rails(container)).toBe(1);
+      const drawn = useRightBarDock.getState().solvedPx ?? storedBarPx(0.5, 700);
+      expect(drawn).toBe(storedBarPx(0.5, 700));
+    } finally {
+      usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+      useRightBarDock.setState(useRightBarDock.getInitialState(), true);
+    }
+  });
+
+  it("the bottom area's host solves over its own width: the nav isn't in its row", async () => {
+    store.state.terminalLayout = { bottomSlot: true, mainSlot: true };
+    store.roots["acme:core"] = three();
+    root.width = 760;
+    const { container } = render(
+      <TileHostMount scope="acme:core" role="region" bodyLayer={null} edge={false} />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(rails(container)).toBe(0);
   });
 });
