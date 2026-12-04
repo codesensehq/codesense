@@ -128,7 +128,15 @@ const slotsOn = () =>
 /** The backend's commands, as called: a publish from main's frame would show here. */
 const invoked: string[] = [];
 
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+const bottomMode = (mode: "over" | "push" | undefined) =>
+  useViewerStore.setState((s) => ({
+    settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
+  }));
+
 beforeEach(() => {
+  // The rows read the split main and the bottom share: the bottom pushing main up.
+  bottomMode("push");
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   installMockBackend();
   const internals = (
@@ -168,6 +176,7 @@ afterEach(() => {
     openTabs: {},
     activeTab: {},
   });
+  bottomMode(undefined);
   useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
 });
 
@@ -312,6 +321,22 @@ describe("Workbench: main's slot", () => {
     expect(region().getAttribute("style")).not.toContain("160px");
     act(() => useViewerStore.getState().setLayoutMode("viewer"));
     expect(region().style.minHeight).toBe("");
+  });
+
+  it("opened over main, its default, the bottom covers main's tile bodies; pushing, it doesn't", async () => {
+    bottomMode(undefined);
+    seed();
+    slotsOn();
+    await mount();
+    const section = () => q("[data-testid='terminal-section']")!;
+    expect(section()).toHaveAttribute("data-panel-mode", "over");
+    // Main's tile bodies draw in the main row's layer: the bottom paints over them.
+    expect(section().style.zIndex).toBe("1");
+    expect(region().style.flexGrow).toBe("1");
+    act(() => bottomMode("push"));
+    expect(section()).toHaveAttribute("data-panel-mode", "push");
+    expect(section().style.zIndex).toBe("");
+    expect(section().style.position).toBe("");
   });
 
   it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {

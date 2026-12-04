@@ -385,6 +385,7 @@ import {
   resolveWorkspaceBarSize,
   type WorkspaceBarSize,
 } from "@/shared/lib/workspace-bar-size";
+import { resolvePanelSettings, type PanelSettings } from "@/shared/lib/panel-behaviour";
 import {
   isRemoteWorkspace,
   remoteWorkspaceDriver,
@@ -1793,6 +1794,10 @@ export interface ViewerSettings {
   // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. The
   // General "Tiles" row draws it. Optional — missing reads as `true` (on, the default).
   tiles?: boolean;
+  // How each panel behaves, keyed by panel (`panel-behaviour.ts`): only the parts the person
+  // chose; the rest are the panel's defaults. Read with `panelMode`, written with
+  // `setPanelMode`. Optional — missing reads as every panel's defaults.
+  panels?: PanelSettings;
   // Show this instance's terminal server in the macOS menu bar or Linux tray (status,
   // Open, Restart, Stop/Start, Quit; a no-op where the terminal-server-tray
   // capability is off). Pushed to Rust via
@@ -14293,6 +14298,7 @@ function normalizeViewerSettings(settings: unknown): ViewerSettings {
   }
   merged.editorTabSize = coerceTabSize(merged.editorTabSize);
   merged.workspaceBarSize = resolveWorkspaceBarSize(merged.workspaceBarSize);
+  merged.panels = resolvePanelSettings(merged.panels);
   if (typeof merged.editorProseFont !== "boolean") {
     merged.editorProseFont = false;
   }

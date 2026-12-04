@@ -101,6 +101,9 @@ interface PaneCollapseDividerProps {
   /** What a click, Enter or Space does to the open pane, as its tip says it: "collapse" unless the
    *  owner says otherwise (a slot held at its floor expands). */
   tapVerb?: "collapse" | "expand";
+  /** How much further the open edge sits back from its place in the flow (a CSS length): a panel
+   *  that opens over main has its edge out at its far side, over main. */
+  offsetStart?: string;
   "data-testid"?: string;
 }
 
@@ -153,6 +156,7 @@ export function PaneCollapseDivider({
   collapsedBadge,
   slotEdge = false,
   tapVerb = "collapse",
+  offsetStart,
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
   const collapsed = !slotEdge && collapsedProp;
@@ -275,13 +279,14 @@ export function PaneCollapseDivider({
   // Wide invisible hit area around the 1px line; negative margins keep the
   // layout footprint ~1px. Collapsed top-edge sits flush (margin 0) so it
   // doesn't overlap the viewer content above.
+  const startMargin = offsetStart ? `calc(${-padStart}px - ${offsetStart})` : -padStart;
   const hitStyle: CSSProperties = isVertical
     ? {
         boxSizing: "content-box",
         width: "1px",
         paddingLeft: padStart,
         paddingRight: padEnd,
-        marginLeft: collapsed && flushStartWhenCollapsed ? 0 : -padStart,
+        marginLeft: collapsed && flushStartWhenCollapsed ? 0 : startMargin,
         marginRight: -padEnd,
         zIndex: 20,
       }
@@ -290,7 +295,7 @@ export function PaneCollapseDivider({
         height: "1px",
         paddingTop: padStart,
         paddingBottom: padEnd,
-        marginTop: collapsed ? 0 : -padStart,
+        marginTop: collapsed ? 0 : startMargin,
         marginBottom: collapsed ? 0 : -padEnd,
         zIndex: 20,
       };

@@ -698,8 +698,17 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
   });
 });
 
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+const bottomMode = (mode: "over" | "push" | undefined) =>
+  useViewerStore.setState((s) => ({
+    settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
+  }));
+
 describe("Workbench: the bottom slot", () => {
   beforeEach(() => {
+    // These rows read the split main and the slot share: the slot pushing main up. Opened over
+    // main, below, main keeps the column.
+    bottomMode("push");
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     installMockBackend();
     registerBuiltinPanels();
@@ -720,6 +729,7 @@ describe("Workbench: the bottom slot", () => {
       workspaces: {},
       activeWorkspace: {},
     });
+    bottomMode(undefined);
     useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
   });
 
@@ -863,6 +873,66 @@ describe("Workbench: the bottom slot", () => {
       expect(section().style.flex, collapse).toContain("0.6");
       cleanup();
     }
+  });
+
+  describe("opened over main, its default", () => {
+    beforeEach(() => bottomMode(undefined));
+    const region = () => q("[data-testid='workbench-viewer-region']")!;
+    const edge = () => q("[data-testid='terminal-drag-handle']")!;
+
+    it("main keeps the whole column and the slot draws over its foot; hidden, as pushing", async () => {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      expect(section()).toHaveAttribute("data-panel-mode", "over");
+      expect(region().style.flex).toBe("1 1 0px");
+      expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
+      // Positioned and opaque, after main in the flow, it paints over main's foot.
+      expect(section().style.position).toBe("relative");
+      expect(section()).toHaveClass("bg-background");
+      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+      expect(edge()).toHaveAttribute("role", "separator");
+      // Hidden, nothing of it keeps height, its kept edge at the column's foot, as pushing.
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(section()).not.toHaveAttribute("data-panel-mode");
+      expect(section().style.flex).toBe("0 0 0px");
+      expect(section().style.position).toBe("");
+      expect(edge()).toHaveAttribute("aria-expanded", "false");
+      expect(edge().style.marginTop).toBe("0px");
+    });
+
+    it("its edge's right-click menu switches it to pushing main up and back, as Settings does", async () => {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      fireEvent.contextMenu(edge());
+      const push = await waitFor(() => {
+        const item = [...document.querySelectorAll("[role='menuitemradio']")].find(
+          (el) => el.textContent === "Pushes main up",
+        );
+        expect(item).toBeDefined();
+        return item as HTMLElement;
+      });
+      const over = [...document.querySelectorAll("[role='menuitemradio']")].find(
+        (el) => el.textContent === "Opens over main",
+      )!;
+      expect(over).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(push);
+      expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "push" } });
+      expect(section()).toHaveAttribute("data-panel-mode", "push");
+      expect(section().style.flex).toContain("calc(1 - var(--cs-term-split, 0.6))");
+      expect(region().getAttribute("style")).toContain("flex: var(--cs-term-split, 0.6)");
+      expect(section()).not.toHaveClass("bg-background");
+      // ⌘K's switch takes it back over main.
+      const palette = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.panel-mode-bottom")!;
+      expect(palette.available?.()).toBe(true);
+      expect(palette.paletteLabel?.()).toBe("Bottom slot: Opens over main");
+      act(() => palette.run());
+      expect(section()).toHaveAttribute("data-panel-mode", "over");
+      // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
+      expect(region().style.flexGrow).toBe("1");
+    });
   });
 
   it("main keeps an 80px floor while the slot shows, and none while it is hidden", async () => {

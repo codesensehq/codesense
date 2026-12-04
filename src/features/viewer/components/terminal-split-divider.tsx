@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { computeClampedRatio } from "@/features/viewer/views/drag-resize-utils";
 import type { DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
@@ -27,6 +28,9 @@ export const SLOT_FLOOR_VAR = "--cs-slot-floor";
 /** Main's floor in this column, which the slot's edge sets (see {@link mainFloorFor}); read as
  *  `var(MAIN_FLOOR_VAR, MAIN_FLOOR_PX)`. */
 export const MAIN_FLOOR_VAR = "--cs-main-floor";
+/** The column's length, which the slot's edge sets (px), for a slot over main to size itself in
+ *  pixels (a margin's percentage is of the width, not the column's height). */
+export const SLOT_COLUMN_VAR = "--cs-slot-column";
 
 /** Main's floor beside a slot's edge in a column `px` tall: {@link MAIN_FLOOR_PX}, or, in a column
  *  too short for that and the slot's floor, half of it less the edge's 1px line. */
@@ -86,6 +90,11 @@ interface SlotEdgeProps {
   onExpand?: () => void;
   /** The shortcut action that toggles the slot, whose binding the hidden edge's label shows. */
   hotkeyActionId?: string;
+  /** How far the open edge sits back from its place in the flow, over main (a CSS length): a slot
+   *  that opens over main has its edge at its far side. */
+  offset?: string;
+  /** The edge's right-click menu (a `ContextMenuContent`), or none. */
+  menu?: ReactNode;
 }
 
 /**
@@ -225,6 +234,8 @@ export function SlotEdge({
   onToggle,
   onExpand,
   hotkeyActionId,
+  offset,
+  menu,
 }: SlotEdgeProps) {
   const vertical = axis === "vertical";
   const extent = (el: HTMLElement | null) =>
@@ -256,11 +267,13 @@ export function SlotEdge({
     if (!container) return;
     container.style.setProperty(SLOT_FLOOR_VAR, `${snapping ? 0 : floor}px`);
     container.style.setProperty(MAIN_FLOOR_VAR, `${mainFloor}px`);
+    container.style.setProperty(SLOT_COLUMN_VAR, `${measured}px`);
     return () => {
       container.style.removeProperty(SLOT_FLOOR_VAR);
       container.style.removeProperty(MAIN_FLOOR_VAR);
+      container.style.removeProperty(SLOT_COLUMN_VAR);
     };
-  }, [containerRef, floor, mainFloor, snapping]);
+  }, [containerRef, floor, mainFloor, measured, snapping]);
   const max = Math.max(floor, measured - mainFloor);
   const toPx = (ratio: number) => Math.round((1 - ratio) * measured);
   /** Main's share, held between main's floor and the slot's in a column `h` tall. */
@@ -325,7 +338,7 @@ export function SlotEdge({
     },
   };
   const tapExpands = !collapsed && onExpand !== undefined;
-  return (
+  const edge = (
     <PaneCollapseDivider
       edge={vertical ? "top" : "left"}
       collapsed={collapsed}
@@ -337,7 +350,18 @@ export function SlotEdge({
       resize={resize}
       size={size}
       dragHint={snapping ? "Release to collapse" : undefined}
+      offsetStart={collapsed ? undefined : offset}
       data-testid="terminal-drag-handle"
     />
+  );
+  if (!menu) return edge;
+  // A trigger that draws no box, so the edge stays the column's own flex item.
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div className="contents">{edge}</div>
+      </ContextMenuTrigger>
+      {menu}
+    </ContextMenu>
   );
 }

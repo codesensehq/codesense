@@ -283,7 +283,13 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
   await expect(bottom.locator("[data-tile-host-mount]")).toBeVisible();
   await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveCount(0);
 
-  // The Workspaces page's open shows it in main: it leaves the bottom, which is empty again.
+  // The Workspaces page's open shows it in main: it leaves the bottom, which is empty again. With
+  // the bottom pushing main up, so the page's rows aren't under it.
+  await page.evaluate(() =>
+    window.__stores!.useViewerStore.getState().updateSettings({
+      panels: { bottom: { mode: "push" } },
+    }),
+  );
   await page.getByRole("radio", { name: "Workspaces" }).click();
   const row = page.locator(`[data-nav-pane='workspaces'] [data-workspace-row='${w}']`);
   await row.locator("button[aria-current], button:not([aria-label])").first().click();

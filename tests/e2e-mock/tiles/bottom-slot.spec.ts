@@ -63,6 +63,20 @@ async function openSlot(page: Page, query = "") {
   await expect.poll(() => slotOn(page)).toBe(true);
 }
 
+/** Boots with the bottom panel's mode saved: over main, its default, or pushing main up. */
+const savedBottomMode = (page: Page, mode: "over" | "push") =>
+  page.addInitScript((mode) => {
+    const w = window as unknown as { __mockAppState?: (state: string) => string };
+    const before = w.__mockAppState;
+    w.__mockAppState = (text) => {
+      const state = JSON.parse(before ? before(text) : text);
+      state.viewer ??= {};
+      state.viewer.settings = { ...(state.viewer.settings ?? {}), panels: { bottom: { mode } } };
+      return JSON.stringify(state);
+    };
+  }, mode);
+const bottomMode = (page: Page) => section(page).getAttribute("data-panel-mode");
+
 const section = (page: Page) => page.getByTestId("terminal-section");
 const mainFrame = (page: Page) => page.locator("[data-workspace-slot='main']");
 /** Where the foreground's tiles draw: main's slot while it is on, else the bottom. */
@@ -244,7 +258,10 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
 });
 
 test("⌘\\ hides the slot, giving main the column, and shows it again @p0", async ({ page }) => {
+  // Pushing main up, so main gives the slot its place.
+  await savedBottomMode(page, "push");
   await openSlot(page);
+  await expect.poll(() => bottomMode(page)).toBe("push");
   const layoutMode = () =>
     page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode);
   const mainBox = async () =>
@@ -279,6 +296,8 @@ test("⌘\\ hides the slot, giving main the column, and shows it again @p0", asy
 test("its top edge resizes it within both floors, and the size survives a relaunch @p0", async ({
   page,
 }) => {
+  // Pushing main up, so main's height shows its floor.
+  await savedBottomMode(page, "push");
   await openSlot(page);
   // With main as the slot, the empty bottom starts collapsed to its floor; its edge opens it.
   const startsCollapsed = await mainSlotOn(page);
@@ -327,6 +346,91 @@ test("its top edge resizes it within both floors, and the size survives a relaun
   await expect(edge(page)).toHaveAttribute("aria-valuenow", String(SLOT_FLOOR));
   await edge(page).press("End");
   await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+});
+
+test("by default it opens over main: main keeps the column, the slot draws over its foot @p0", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // The column less the edge's 1px line, which stays in the flow.
+  const column = async () => {
+    const main = page.getByTestId("workbench-viewer-region");
+    return (await main.evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
+  };
+  // Main keeps the whole column; the slot sits over its foot, its edge on the slot's top.
+  await expect
+    .poll(async () => height(page, "workbench-viewer-region"))
+    .toBeCloseTo(await column(), 0);
+  const main = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  const slot = (await section(page).boundingBox())!;
+  expect(slot.height).toBeGreaterThanOrEqual(SLOT_FLOOR - 1);
+  // Both end at the column's foot, the slot past main by the edge's line.
+  expect(slot.y + slot.height).toBeCloseTo(main.y + main.height + 1, 0);
+  const edgeBox = (await edge(page).boundingBox())!;
+  expect(Math.abs(edgeBox.y + edgeBox.height / 2 - slot.y)).toBeLessThanOrEqual(1.5);
+  // It paints over main: what draws at its middle is the slot's.
+  const x = slot.x + slot.width / 2;
+  const y = slot.y + slot.height / 2;
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        Boolean(
+          document.elementFromPoint(x, y)?.closest("[data-bottom-slot], [data-tile-area='bottom']"),
+        ),
+      [x, y] as const,
+    ),
+  ).toBe(true);
+
+  // Resized, main still keeps the column.
+  await dragEdgeTo(page, edgeBox.y + edgeBox.height / 2 - 120);
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(slot.height + 115);
+  expect(await height(page, "workbench-viewer-region")).toBeCloseTo(await column(), 0);
+
+  // ⌘\ hides it, as pushing does: main takes the column down to the kept edge, its way back.
+  // Shown again, it is over main at its size.
+  const shown = await height(page, "terminal-section");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(0, 0);
+  const hiddenMain = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  const kept = (await keptEdge(page).boundingBox())!;
+  expect(Math.abs(hiddenMain.y + hiddenMain.height - kept.y)).toBeLessThanOrEqual(1.5);
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(shown, 0);
+  expect(await height(page, "workbench-viewer-region")).toBeCloseTo(await column(), 0);
+});
+
+test("its edge's menu switches it to push main up and back, saved @p1", async ({ page }) => {
+  await openSlot(page);
+  await recordSaves(page);
+  // The column less the edge's 1px line, which stays in the flow.
+  const column =
+    (await page
+      .getByTestId("workbench-viewer-region")
+      .evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
+  await edge(page).click({ button: "right" });
+  const menu = page.getByTestId("panel-mode-menu-bottom");
+  await expect(menu.getByRole("menuitemradio", { name: "Opens over main" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await menu.getByRole("menuitemradio", { name: "Pushes main up" }).click();
+  await expect.poll(() => bottomMode(page)).toBe("push");
+  // Main gives the slot its place.
+  const slot = await height(page, "terminal-section");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(column - slot + 10);
+  await expect
+    .poll(async () => JSON.parse(await savedState(page)).viewer?.settings?.panels)
+    .toEqual({ bottom: { mode: "push" } });
+
+  await edge(page).click({ button: "right" });
+  await page
+    .getByTestId("panel-mode-menu-bottom")
+    .getByRole("menuitemradio", { name: "Opens over main" })
+    .click();
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeCloseTo(column, 0);
 });
 
 /** The tile keys under the bottom slot, and the workspace it is bound to. */
@@ -434,6 +538,7 @@ test("hidden with focus in it, focus goes to main, and shown, back to the slot @
 test("on a window too short for both floors, main keeps its 80px and the slot the rest, neither clipped @p1", async ({
   page,
 }) => {
+  await savedBottomMode(page, "push");
   await openSlot(page);
   // A column a little under the two floors.
   await page.setViewportSize({ width: 1600, height: 270 });

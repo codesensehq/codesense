@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: MIT
+/**
+ * How the window's panels behave, one module for all of them: the nav, the right panel and the
+ * bottom. Every panel has the same four parts: its mode (it opens over main, or pushes main
+ * aside), whether it shows, its size and whether it fills the window. A behaviour a panel gains
+ * goes here, so every panel has it.
+ *
+ * The person's choices are saved in the settings as `panels`, keyed by panel; a panel's unsaved
+ * parts are its defaults (`PANEL_DEFAULTS`). Only the mode is read and written today, and only the
+ * bottom panel reads it; the bottom's visibility and size still live in the CLI's chrome
+ * (`layoutMode`, `terminalSplitRatio`), and no panel fills the window through this module yet.
+ */
+import type { CSSProperties } from "react";
+
+/** The window's panels. */
+export const PANELS = ["nav", "right", "bottom"] as const;
+export type PanelId = (typeof PANELS)[number];
+
+/** Over: the panel draws over main, which keeps its size. Push: main gives the panel its room. */
+export type PanelMode = "over" | "push";
+export const PANEL_MODES: readonly PanelMode[] = ["push", "over"];
+
+export interface PanelBehaviour {
+  mode: PanelMode;
+  visible: boolean;
+  /** Its share of the row or column it shares with main, or null for the panel's own default. */
+  size: number | null;
+  fullscreen: boolean;
+}
+
+/** What the settings save: any part of any panel's behaviour. */
+export type PanelSettings = Partial<Record<PanelId, Partial<PanelBehaviour>>>;
+
+export const PANEL_DEFAULTS: Readonly<Record<PanelId, Readonly<PanelBehaviour>>> = {
+  nav: { mode: "push", visible: true, size: null, fullscreen: false },
+  right: { mode: "push", visible: true, size: null, fullscreen: false },
+  bottom: { mode: "over", visible: true, size: null, fullscreen: false },
+};
+
+/** The side of main each panel sits on. */
+export const PANEL_SIDES: Readonly<Record<PanelId, "left" | "right" | "bottom">> = {
+  nav: "left",
+  right: "right",
+  bottom: "bottom",
+};
+
+/** Each panel's name, as its Settings row and its menus read it. */
+export const PANEL_LABELS: Readonly<Record<PanelId, string>> = {
+  nav: "Sidebar",
+  right: "Right panel",
+  bottom: "Bottom slot",
+};
+
+/** What each mode reads for `panel`: over is the same for all, push names the way main moves. */
+export function panelModeLabel(panel: PanelId, mode: PanelMode): string {
+  if (mode === "over") return "Opens over main";
+  return PANEL_SIDES[panel] === "bottom" ? "Pushes main up" : "Pushes main aside";
+}
+
+const isPanel = (key: string): key is PanelId => (PANELS as readonly string[]).includes(key);
+const isMode = (value: unknown): value is PanelMode =>
+  (PANEL_MODES as readonly unknown[]).includes(value);
+
+/** `raw` as saved settings, keeping only valid parts of known panels: a corrupted save reads as
+ *  the defaults, never a panel with no mode. */
+export function resolvePanelSettings(raw: unknown): PanelSettings {
+  if (!raw || typeof raw !== "object") return {};
+  const out: PanelSettings = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isPanel(key) || !value || typeof value !== "object") continue;
+    const v = value as Record<string, unknown>;
+    const part: Partial<PanelBehaviour> = {};
+    if (isMode(v.mode)) part.mode = v.mode;
+    if (typeof v.visible === "boolean") part.visible = v.visible;
+    if (v.size === null || (typeof v.size === "number" && Number.isFinite(v.size))) {
+      part.size = v.size;
+    }
+    if (typeof v.fullscreen === "boolean") part.fullscreen = v.fullscreen;
+    if (Object.keys(part).length > 0) out[key] = part;
+  }
+  return out;
+}
+
+/** `panel`'s behaviour: what is saved for it over its defaults. */
+export function panelBehaviour(saved: PanelSettings | undefined, panel: PanelId): PanelBehaviour {
+  return { ...PANEL_DEFAULTS[panel], ...resolvePanelSettings(saved)[panel] };
+}
+
+export function panelMode(saved: PanelSettings | undefined, panel: PanelId): PanelMode {
+  return panelBehaviour(saved, panel).mode;
+}
+
+/** `saved` with `panel`'s mode set to `mode`, the rest kept. */
+export function withPanelMode(
+  saved: PanelSettings | undefined,
+  panel: PanelId,
+  mode: PanelMode,
+): PanelSettings {
+  const all = resolvePanelSettings(saved);
+  return { ...all, [panel]: { ...all[panel], mode } };
+}
+
+/** How a shown panel and main share the row or column they are in. */
+export interface PanelLayout {
+  /** The side of main the panel is on. */
+  side: (typeof PANEL_SIDES)[PanelId];
+  /** Main's flex. */
+  main: CSSProperties;
+  /** The panel's own style. */
+  panel: CSSProperties;
+  /** How far the panel's edge sits from its place in the flow, over the panel (a CSS length), or
+   *  null where it stays put. */
+  edgeOffset: string | null;
+}
+
+/**
+ * The one layout of a shown panel beside main, for either mode. `share` is main's share of the
+ * row or column (a CSS number); `size` is the panel's length (a CSS length, its floor included).
+ * Push: main and the panel split the length by `share`. Over: main keeps the whole length and the
+ * panel lies over main's end at `size`, drawn after main so it paints over it; its edge moves out
+ * with it. Hidden, a panel lays out the same in both modes, so its caller keeps its own layout.
+ */
+export function panelLayout(
+  panel: PanelId,
+  mode: PanelMode,
+  { share, size }: { share: string; size: string },
+): PanelLayout {
+  const side = PANEL_SIDES[panel];
+  if (mode === "push") {
+    return { side, main: { flex: share }, panel: { flex: `calc(1 - ${share})` }, edgeOffset: null };
+  }
+  return {
+    side,
+    main: { flex: "1 1 0" },
+    // The edge pulls back over main by the panel's length and the panel follows it in the flow;
+    // positioned, it paints over main.
+    panel: { flex: `0 0 ${size}`, position: "relative" },
+    edgeOffset: size,
+  };
+}
