@@ -286,6 +286,7 @@ import {
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
 import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -3359,7 +3360,7 @@ export interface ViewerState {
     teamKey: string,
     repoPath: string,
     filePath: string,
-    opts?: { keepLayout?: boolean; hash?: string },
+    opts?: { keepLayout?: boolean; hash?: string; by?: LayoutActor },
   ) => void;
   openFilePreview: (
     teamKey: string,
@@ -3378,7 +3379,7 @@ export interface ViewerState {
   openStoryDocForTeam: (
     teamKey: string,
     storyFilePath: string,
-    opts?: { keepLayout?: boolean },
+    opts?: { keepLayout?: boolean; by?: LayoutActor },
   ) => void;
   /**
    * SW-WG-9: which panel is maximized to the in-app full-screen overlay, keyed by
@@ -7272,11 +7273,12 @@ function backgroundSetupEqual(
  * `patchWorkspaceSetupList` this targets a workspace in ANY status — the setup
  * badge outlives the `"creating"` → `"ready"` flip — keyed only by id.
  */
-/** Opens `filePath` somewhere other than the viewer, saying whether it did. */
+/** Opens `filePath` somewhere other than the viewer, saying whether it did. `by` is who asked
+ *  for it: an agent's open never starts a workspace (`main-open-redirect.ts`). */
 export type MainOpenRedirect = (
   teamKey: string,
   filePath: string,
-  opts: { preview: boolean; keepLayout: boolean },
+  opts: { preview: boolean; keepLayout: boolean; by?: LayoutActor },
 ) => boolean;
 
 let mainOpenRedirect: MainOpenRedirect | null = null;
@@ -8089,7 +8091,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   openFile: (teamKey, repoPath, filePath, opts) => {
-    if (mainOpenRedirect?.(teamKey, filePath, { preview: false, keepLayout: !!opts?.keepLayout }))
+    if (
+      mainOpenRedirect?.(teamKey, filePath, {
+        preview: false,
+        keepLayout: !!opts?.keepLayout,
+        by: opts?.by,
+      })
+    )
       return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFile: ${filePath} in ${repoPath} (team ${teamKey})`);

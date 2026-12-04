@@ -42,10 +42,11 @@ function refused(text: string): true {
  * file of another team opens there too, keyed by its own team's content (`doc:`), with no team
  * switch. An anchor is dropped: the file opens at its top. An open the user did not ask for
  * (`keepLayout`) leaves the keyboard where it is, unless main has no workspace to open it in:
- * then it opens one, as the user's own open does. False with main's slot off, so the viewer
- * opens it. With it on, an open the tiles refuse opens nowhere, and the status line says why.
+ * then it opens one, as the user's own open does, but never for an agent's (`by`). False with
+ * main's slot off, so the viewer opens it. With it on, an open the tiles refuse opens nowhere,
+ * and the status line says why.
  */
-export const openInMain: MainOpenRedirect = (teamKey, filePath, { preview, keepLayout }) => {
+export const openInMain: MainOpenRedirect = (teamKey, filePath, { preview, keepLayout, by }) => {
   if (!isMainSlot(useViewerStore.getState())) return false;
   const active = getActiveTeamKey();
   if (!teamKeyHasTeam(active)) return refused(NO_TEAM_OFF);
@@ -53,14 +54,15 @@ export const openInMain: MainOpenRedirect = (teamKey, filePath, { preview, keepL
   if (isVirtualTabPath(filePath)) {
     const key = pageTileKey(filePath);
     if (key === null) return refused(UNKEYED_PAGE_OFF);
-    open = (focus) => openKeyInTiles(active, key, { preview, focus });
+    open = (focus) => openKeyInTiles(active, key, { preview, focus, by });
   } else {
     const keyTeam = teamKey || active;
-    open = (focus) => openFileInTiles(active, filePath, undefined, { preview, focus, keyTeam });
+    open = (focus) => openFileInTiles(active, filePath, undefined, { preview, focus, keyTeam, by });
     if (privateFile(filePath)) return open(!keepLayout) || refused(PRIVATE_FILE_OFF);
     if (fileTileKeyOf(keyTeam, filePath) === null) return refused(UNKEYED_FILE_OFF);
   }
-  // With no workspace in main, only an open that focuses starts one.
-  if (open(!keepLayout) || (keepLayout && open(true))) return true;
+  // With no workspace in main, only an open that focuses starts one, and an agent's never does.
+  const agent = by?.kind === "agent";
+  if (open(!keepLayout) || (keepLayout && !agent && open(true))) return true;
   return refused(NO_TILES_OFF);
 };

@@ -111,6 +111,18 @@ describe("viewer opens with main's slot on", () => {
     expect(useViewerStore.getState().openedTeams).not.toContain("acme:ops");
   });
 
+  it("start no workspace for an agent's open, and say why it opened nowhere", () => {
+    mainSlot(true);
+    h.opened = false;
+    const by = { kind: "agent", id: "dev" } as const;
+    useViewerStore.getState().openFile("acme:core", "", DOC, { keepLayout: true, by });
+    expect(tiles.mock.calls).toEqual([
+      ["acme:core", DOC, undefined, { preview: false, focus: false, keyTeam: "acme:core", by }],
+    ]);
+    expect(getStatusLineState().line?.text).toBe(NO_TILES_OFF);
+    expect(tabs()).toEqual({});
+  });
+
   it("open nowhere a private file the tiles refuse, and say why", () => {
     mainSlot(true);
     h.opened = false;
