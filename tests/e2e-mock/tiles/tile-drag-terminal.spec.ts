@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout, tilesFillWindow, writeLayout } from "./fixtures/app-layout";
+import {
+  activeTeamKey,
+  holdLayout,
+  slotShowsInItsProject,
+  tilesFillWindow,
+  writeLayout,
+} from "./fixtures/app-layout";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+slotShowsInItsProject(test);
 
 /**
  * A terminal dragged into a tile in the app, with tiles on (`?tiles=on`): pressed by its tab

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
+import { slotShowsInItsProject } from "./fixtures/app-layout";
 import {
   STORES,
   TEAM_KEY,
@@ -15,6 +16,8 @@ import {
   tabsOfCell,
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
+
+slotShowsInItsProject(test);
 
 /**
  * A file already open is never copied: opening it again, as the nav, the palette and a related

@@ -729,7 +729,8 @@ describe("Workbench: the bottom slot", () => {
         saved.layoutMode,
       ).not.toBe("none");
       expect(section().style.flex, saved.layoutMode).not.toBe("0 0 0px");
-      expect(section().style.minHeight).toBe("160px");
+      // The 160px floor, which the slot's edge scales down in a column too short for two.
+      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
       const edge = q("[data-testid='terminal-drag-handle']")!;
       expect(edge).toHaveAttribute("role", "separator");
       expect(edge).toHaveAttribute("aria-label", "Resize bottom");

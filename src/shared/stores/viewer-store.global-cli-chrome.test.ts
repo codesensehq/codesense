@@ -42,6 +42,7 @@ vi.mock("@/shared/lib/logger", () => ({
 
 import { useViewerStore, type Workspace } from "./viewer-store";
 import {
+  cyclePanesOf,
   isConsoleLayout,
   isTerminalColumnShown,
   isTerminalSplitShown,
@@ -528,6 +529,31 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         useViewerStore.getState().expandTerminalOnOpen(TEAM_A);
         useViewerStore.getState().revealTerminalInPlace(TEAM_A);
         shown();
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+      }
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
+  });
+
+  it("with the slot over a saved hidden or full-screen CLI, ⌘` cycles viewer and slot and writes no layout", () => {
+    try {
+      for (const layoutMode of ["viewer", "console"] as const) {
+        useViewerStore.setState({ layoutMode, rightPaneOpen: false });
+        // The classic pane: one pane shows, so ⌘` would restore the last terminal layout.
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toHaveLength(1);
+        useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+        const setLayoutMode = vi.spyOn(useViewerStore.getState(), "setLayoutMode");
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual(["file", "terminal"]);
+        useViewerStore.setState({ rightPaneOpen: true });
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual([
+          "file",
+          "terminal",
+          "scratch-note",
+        ]);
+        expect(setLayoutMode).not.toHaveBeenCalled();
+        expect(useViewerStore.getState().layoutMode).toBe(layoutMode);
+        setLayoutMode.mockRestore();
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
       }
     } finally {

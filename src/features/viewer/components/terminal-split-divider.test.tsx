@@ -2,7 +2,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@/test-utils";
 import { useRef, useState } from "react";
-import { SlotEdge, TERM_SPLIT_VAR, TerminalSplitDivider } from "./terminal-split-divider";
+import {
+  SLOT_FLOOR_VAR,
+  SlotEdge,
+  TERM_SPLIT_VAR,
+  TerminalSplitDivider,
+  slotFloorFor,
+} from "./terminal-split-divider";
 
 const { mockSetTerminalSplitRatio, getStoreState } = vi.hoisted(() => {
   const setter = vi.fn();
@@ -498,5 +504,49 @@ describe("the bottom slot's top edge", () => {
     fireEvent.keyDown(edge(), { key: "ArrowUp" });
     fireEvent.keyDown(edge(), { key: "End" });
     expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+  });
+
+  it("sets the full floor on its column when the column holds both", () => {
+    render(<Slot />);
+    expect(screen.getByTestId("column").style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("160px");
+  });
+
+  it("in a column too short for both floors, each side gets half, so main and the slot fit", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 241,
+      width: 500,
+      top: 0,
+      left: 0,
+      right: 500,
+      bottom: 241,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+    render(<Slot viewerRatio={0.95} />);
+    // 120px each, and the edge's 1px line: 241px, nothing over the column.
+    expect(screen.getByTestId("column").style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("120px");
+    expect(edge()).toHaveAttribute("aria-valuemin", "120");
+    expect(edge()).toHaveAttribute("aria-valuemax", "121");
+    expect(edge()).toHaveAttribute("aria-valuenow", "120");
+  });
+
+  it("the floor it unmounts with leaves the column", () => {
+    const view = render(<Slot />);
+    const column = screen.getByTestId("column");
+    view.unmount();
+    expect(column.style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("");
+  });
+});
+
+describe("slotFloorFor", () => {
+  it("is the 160px floor in a column that holds both, and half less the line in one that does not", () => {
+    expect(slotFloorFor(1000)).toBe(160);
+    expect(slotFloorFor(321)).toBe(160);
+    expect(slotFloorFor(320)).toBe(159);
+    expect(slotFloorFor(201)).toBe(100);
+    expect(slotFloorFor(0)).toBe(0);
+    for (const h of [0, 1, 57, 200, 319, 320, 321, 900])
+      expect(slotFloorFor(h) * 2 + 1, String(h)).toBeLessThanOrEqual(Math.max(1, h));
   });
 });

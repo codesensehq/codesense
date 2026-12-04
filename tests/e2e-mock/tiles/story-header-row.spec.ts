@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { holdLayout, writeLayout } from "./fixtures/app-layout";
+import { holdLayout, slotShowsInItsProject, writeLayout } from "./fixtures/app-layout";
 import { leaf, split } from "./fixtures/tile-host";
+
+slotShowsInItsProject(test);
 
 /**
  * A story workspace's header row is held from the first render while the team has a story

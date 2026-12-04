@@ -154,6 +154,8 @@ describe("the new tile keys", () => {
       const order = BOTTOM_SLOT_LANDMARK_ORDER;
       expect(order.indexOf("strip")).toBeLessThan(order.indexOf("tiles"));
       expect(order.indexOf("tiles")).toBeLessThan(order.indexOf("dock"));
+      expect(order).not.toContain("dividers");
+      expect(order).not.toContain("cli");
     } finally {
       useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
     }
@@ -190,7 +192,9 @@ describe("⌘\\", () => {
       for (const id of ["viewer.toggle-terminal", "viewer.toggle-console"]) {
         const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
         expect(action?.available?.(), id).toBe(false);
-        expect(action?.unlisted?.(), id).toMatch(/workspace slot/);
+        expect(action?.unlisted?.(), id).toMatch(
+          /^The bottom slot [^.]*; drag its top edge [^.]*\.$/,
+        );
       }
     } finally {
       useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });

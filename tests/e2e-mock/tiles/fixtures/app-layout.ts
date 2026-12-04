@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
 import type { SavedNode } from "./tile-host";
 
@@ -94,9 +94,35 @@ export const showAgain = (page: Page, teamKey: string, label: string, number: nu
 
 type Invoke = (command: string, args: unknown) => Promise<unknown>;
 
-/** Whether the bottom of the window is the workspace slot (`tilesBottomSlot`, read at boot). */
-export const bottomSlotOn = (page: Page) =>
-  page.evaluate(() => window.__stores?.useViewerStore.getState().terminalLayout.bottomSlot === true);
+/** The project that runs the shared tiles specs again with the bottom slot's setting seeded. */
+export const SLOT_PROJECT = "tiles-bottom-slot-chromium";
+
+/** The bottom slot, once it shows. */
+const slotOf = (page: Page) => page.locator('[data-workspace-slot="bottom"]');
+
+/** Whether the bottom of the window is the workspace slot (`tilesBottomSlot`, read at boot). The
+ *  slot turns on after boot reads the setting, so in the slot's project this waits for it to show
+ *  rather than reading the layout before it lands; elsewhere nothing seeds it. */
+export async function bottomSlotOn(page: Page): Promise<boolean> {
+  if (test.info().project.name === SLOT_PROJECT) {
+    await expect(slotOf(page)).toBeVisible();
+    return true;
+  }
+  return page.evaluate(
+    () => window.__stores?.useViewerStore.getState().terminalLayout.bottomSlot === true,
+  );
+}
+
+/** In the slot's project, each of the spec's tests must have run with the slot showing: a seed
+ *  that stopped working would otherwise pass them in the classic layout. */
+export function slotShowsInItsProject(t: {
+  afterEach(fn: (args: { page: Page }, info: TestInfo) => Promise<void>): void;
+}) {
+  t.afterEach(async ({ page }, info) => {
+    if (info.project.name === SLOT_PROJECT && info.status === "passed")
+      await expect(slotOf(page), "the bottom slot's project ran with the slot on").toBeVisible();
+  });
+}
 
 /** Gives the tiles the window's height: the CLI's Full screen, or, as the bottom slot (which has
  *  no full screen), the slot at main's floor. */

@@ -19,14 +19,16 @@
  * stop.
  */
 import { BookOpen, Layers, PenLine, Plus, Terminal, X } from "lucide-react";
-import { memo, useEffect, useMemo, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   useInboxSessionsStore,
   useWatchInboxSessions,
@@ -407,16 +409,32 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
 /** The strip's + as the bottom slot: a new "Untitled ‹n›" workspace, opened focused in the slot. */
 function NewWorkspaceButton({ teamKey }: { teamKey: string }) {
   const label = newWorkspaceLabel(true);
+  // One workspace per press: a second click while the first is made does nothing.
+  const [making, setMaking] = useState(false);
+  const make = () => {
+    if (making) return;
+    setMaking(true);
+    withErrorToast(
+      newNamedWorkspace(teamKey).finally(() => setMaking(false)),
+      "Couldn't make a workspace: ",
+    );
+  };
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      data-testid="strip-new-workspace"
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      onClick={() => withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ")}
-    >
-      <Plus className="h-3.5 w-3.5" aria-hidden />
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={label}
+          aria-disabled={making || undefined}
+          data-testid="strip-new-workspace"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
+          onClick={make}
+        >
+          <Plus aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
   );
 }
