@@ -431,7 +431,9 @@ export function reopenClosed(
  * as a tab of the focused tile, else the last-focused one, else the first tile with room. With no
  * tree it is the one tile. Another view of a file (`?session=`) is another key, so another thing.
  * A cell in `workspaces` is a workspace and takes no tab, except `join`: the workspace the key
- * joins as a tab after its terminals' tabs when no tile takes it. Null when every tile is full.
+ * joins as a tab after its terminals' tabs when no tile takes it. With `showJoin` false a workspace
+ * keeps the tab it shows: the key joins behind it, and one it already holds stays where it is.
+ * Null when every tile is full.
  */
 export function placeKey(
   layout: TileLayout,
@@ -439,10 +441,12 @@ export function placeKey(
   focus: { focused: string | null; lastFocused?: string | null },
   workspaces: ReadonlySet<string> = new Set(),
   join: string | null = null,
+  { showJoin = true }: { showJoin?: boolean } = {},
 ): { layout: TileLayout; cell: string } | null {
   const leaves = leafWorkspaceIds(layout.tree);
   const holder = leaves.find((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   if (holder) {
+    if (!showJoin && workspaces.has(holder)) return { layout, cell: holder };
     const cells = activateTab(layout.cells, holder, key);
     return { layout: cells === layout.cells ? layout : { ...layout, cells }, cell: holder };
   }
@@ -454,7 +458,8 @@ export function placeKey(
   );
   if (join && leaves.includes(join)) order.push(join);
   for (const into of order) {
-    const cells = openTab(layout.cells, into, key);
+    const activate = into !== join || showJoin;
+    const cells = openTab(layout.cells, into, key, { activate });
     if (cells !== layout.cells) return { layout: { ...layout, cells }, cell: into };
   }
   return null;

@@ -338,6 +338,34 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
     }
   });
 
+  it("an agent's file open records its step as the agent's, and keeps the keyboard", () => {
+    seed(TREE, PLAN);
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
+    focusIn(BOARD);
+    const by = { kind: "agent", id: "dev" } as const;
+    expect(
+      openFileInTiles(TEAM, "/orgs/acme/default/content/spec.md", undefined, { focus: false, by }),
+    ).toBe(true);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES, SPEC]);
+    expect(nextLayoutUndo(KEY)?.by).toEqual(by);
+    expect(domFocus()[0]).toBe(BOARD);
+  });
+
+  it("an open the user did not ask for never joins the workspace a slot area shows", () => {
+    seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] }, "w1");
+    const w2 = ws("w2");
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), w2] },
+      activeWorkspace: { [TEAM]: "w2" },
+      workspaceTileLayout: { [workspaceKey(TEAM, w2)]: leaf("w2") },
+    });
+    useTileCellTabs.setState({ byTeam: {} });
+    expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false })).toBe("opened");
+    expect(tabsOf(cells(), "w2").keys).toEqual(["w2"]);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1", SPEC]);
+    useViewerStore.setState({ workspaceTileLayout: {} });
+  });
+
   describe("an open that would join the Foreman's workspace", () => {
     const UNTITLED = "ws:untitled-1";
     const FOREMAN = FOREMAN_WORKSPACE_ID;
@@ -388,6 +416,44 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
       expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false })).toBe("opened");
       expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN, SPEC]);
       expect(opener).not.toHaveBeenCalled();
+    });
+
+    it("an agent's tile_open with no cell still joins it, as it asks for no on-screen-only", () => {
+      foremanCurrent([FOREMAN, "w2"]);
+      // The options `use-agent-open-events.ts` passes for a joined open with no cell.
+      const by = { kind: "agent", id: "dev" } as const;
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
+      expect(tabsOf(cells(), FOREMAN)).toEqual({ keys: [FOREMAN, SPEC], active: SPEC });
+      expect(nextLayoutUndo(KEY)?.by).toEqual(by);
+    });
+
+    it("an on-screen-only open joins no workspace off screen, and is off", () => {
+      foremanCurrent([FOREMAN, "w2"]);
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, onScreenOnly: true })).toBe("off");
+      expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
+      expect(s().activeWorkspace[TEAM]).not.toBe("w2");
+      expect(opener).not.toHaveBeenCalled();
+      expect(status.post).not.toHaveBeenCalled();
+    });
+
+    it("an on-screen-only open joins another workspace already on screen, behind its shown tab", () => {
+      foremanCurrent([FOREMAN, "w2"]);
+      seed({ ...TREE, children: [leaf(FOREMAN), leaf("w2")], sizes: [50, 50] }, FOREMAN);
+      useViewerStore.setState({
+        workspaces: { [TEAM]: [ws(FOREMAN), ws("w2")] },
+        activeWorkspace: { [TEAM]: FOREMAN },
+      });
+      useTileCellTabs.setState({ byTeam: {} });
+      const by = { kind: "agent", id: "dev" } as const;
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by, onScreenOnly: true })).toBe(
+        "opened",
+      );
+      expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
+      expect(tabsOf(cells(), "w2")).toEqual({ keys: ["w2", SPEC], active: "w2" });
+      expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);
+      expect(focused()).toBe(FOREMAN);
+      expect(opener).not.toHaveBeenCalled();
+      expect(nextLayoutUndo(KEY)?.by).toEqual(by);
     });
 
     it("a tile with tabs of its own still takes it", () => {
@@ -1764,6 +1830,32 @@ describe("a file opened with the tiles on", () => {
       expect([...cells().values()].flatMap((c) => c.keys)).not.toContain(SPEC);
       expect(focusOfTeam(useTileFocus.getState().byTeam, W2).focused).toBe(SPEC);
       expect(leafWorkspaceIds(selectScopeTileRoot(s(), W2))).toEqual(["w2", SPEC]);
+    } finally {
+      useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    }
+  });
+
+  it("an on-screen-only open of a file behind a workspace's shown tab in its own tree leaves it there", () => {
+    seed(TREE, PLAN);
+    const W2 = workspaceKey(TEAM, ws("w2"));
+    const SPEC_KEY = "doc:acme:default/docs/spec.md";
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      workspaceTileLayout: { [W2]: leaf("w2") },
+      boundWorkspaceKeys: [W2],
+    } as never);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([["w2", { keys: ["w2", SPEC_KEY], active: "w2" }]]));
+    const w2Tabs = () => tabsOf(cells(), "w2");
+    try {
+      expect(tryOpenKeyInTiles(TEAM, SPEC_KEY, { focus: false, onScreenOnly: true })).toBe(
+        "opened",
+      );
+      expect(w2Tabs()).toEqual({ keys: ["w2", SPEC_KEY], active: "w2" });
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(tryOpenKeyInTiles(TEAM, SPEC_KEY)).toBe("opened");
+      expect(w2Tabs().active).toBe(SPEC_KEY);
     } finally {
       useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
     }

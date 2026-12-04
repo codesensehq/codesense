@@ -2565,10 +2565,7 @@ impl CodesenseHandler {
                 serde_json::json!({"status":"validation","message":"Use workspace_group tools to edit groups."}),
             );
         }
-        if let Some(message) =
-            super::viewer_tabs::tab_patch_error(&patch, &current, self.tiles_on())
-                .or_else(|| super::viewer_tabs::right_slot_patch_error(&patch, &current))
-        {
+        if let Some(message) = viewer_patch_refusal(&patch, &current, self.tiles_on()) {
             return ok_json(serde_json::json!({"status":"invalid", "message":message}));
         }
         if let Some(nav_lens) = params.nav_lens {
@@ -3934,7 +3931,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Post a progress note to the chat surface bound to your session and to the agent-updates store, available to dashboards through codesense.updates(). Notes do not appear in the native human Inbox. To send the human a report there, use send_message to human with kind update. Fire-and-forget: emits a UI event and returns immediately — for a blocking question, use ask_user instead. Inputs: `sessionId` (your `$CODESENSE_TAB_SESSION_ID`, stamped into your PTY at spawn), `text`. Optional: `role` (default \"agent\"). The render tripwire may route long or artifact-bearing messages to a doc or artifact pane; pass `subclass` (your Weft subclass: `review`/`research`/`impl`/`planning`) and `hasArtifacts: true` after a report_artifact call for better routing. For a DrillDoc target, `openDocPath` is the absolute context-repo path to open in the viewer (absent → DrillDoc rule skipped)."
+        description = "Post a progress note to the chat surface bound to your session and to the agent-updates store, available to dashboards through codesense.updates(). Notes do not appear in the native human Inbox. To send the human a report there, use send_message to human with kind update. Fire-and-forget: emits a UI event and returns immediately — for a blocking question, use ask_user instead. Inputs: `sessionId` (your `$CODESENSE_TAB_SESSION_ID`, stamped into your PTY at spawn), `text`. Optional: `role` (default \"agent\"). The render tripwire may route long or artifact-bearing messages to a doc or artifact pane; pass `subclass` (your Weft subclass: `review`/`research`/`impl`/`planning`) and `hasArtifacts: true` after a report_artifact call for better routing. For a DrillDoc target, `openDocPath` is the absolute context-repo path to open in the viewer (absent → DrillDoc rule skipped); it opens without moving focus. `focus: true`: set only when the person asked to be taken to the doc."
     )]
     async fn post_agent_message(
         &self,
@@ -4088,8 +4085,8 @@ impl CodesenseHandler {
         // in the viewer. Guarded on a sandbox-validated `open_doc_path` AND a
         // resolved team key; either missing → skip the viewer emit and leave the
         // reply as a terminal footnote (the `mcp:agent-message` above already
-        // shipped). Reuses the exact `mcp:set-viewer-state` event + patch shape
-        // the `set_viewer_state` handler emits.
+        // shipped). The emit names the doc (`drill_doc_patch`), and the main
+        // window opens it as a person's open does, without focus unless asked.
         if matches!(
             render_target,
             crate::weft::render_tripwire::RenderTarget::DrillDoc
@@ -4097,36 +4094,9 @@ impl CodesenseHandler {
             match (&params.open_doc_path, &team_key) {
                 (Some(doc_path), Some(tk)) => {
                     let path_str = doc_path.to_string_lossy().to_string();
-                    match commands::files::validate_context_path_owned(&path_str, &self.app_handle)
-                    {
-                        Ok(validated) => {
-                            let basename = validated
-                                .file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_else(|| path_str.clone());
-                            // Build the per-team-keyed patch with explicit maps —
-                            // `teamKey` is a runtime value, not a JSON literal, so it
-                            // can't be a `json!` object key directly.
-                            let mut active_tab = serde_json::Map::new();
-                            active_tab.insert(tk.clone(), serde_json::json!(path_str));
-                            let mut open_tabs = serde_json::Map::new();
-                            open_tabs.insert(
-                                tk.clone(),
-                                serde_json::json!([{ "name": basename, "path": path_str }]),
-                            );
-                            let patch = serde_json::json!({
-                                "activeTab": active_tab,
-                                "openTabs": open_tabs,
-                            });
-                            if let Some(viewer_state) =
-                                self.app_handle.try_state::<McpViewerState>()
-                            {
-                                viewer_state.merge_patch(&patch, deep_merge);
-                            }
-                            self.app_handle
-                                .emit("mcp:set-viewer-state", &patch)
-                                .map_err(emit_err)?;
-                        }
+                    let focus = params.focus.unwrap_or(false);
+                    match emit_drill_doc(&self.app_handle, tk, &path_str, focus) {
+                        Ok(emitted) => emitted.map_err(emit_err)?,
                         Err(e) => {
                             log::debug!(
                                 target: "weft",
@@ -12723,6 +12693,53 @@ fn emit_err(e: impl std::fmt::Display) -> ErrorData {
     ErrorData::internal_error(format!("emit failed: {e}"), None)
 }
 
+/// The `mcp:set-viewer-state` patch a DrillDoc post emits: the doc to open for
+/// `team_key`, never a tab list, so the main window opens it by its own open rule
+/// (a tile tab with tiles on, one more viewer tab with them off) and every other
+/// tab stays. `openDocFocus` is there only when the agent set `focus`. It is an
+/// action, not state: nothing merges it into `McpViewerState`.
+fn drill_doc_patch(team_key: &str, path: &str, focus: bool) -> serde_json::Value {
+    let mut open_doc = serde_json::Map::new();
+    open_doc.insert(team_key.to_owned(), serde_json::json!(path));
+    let mut patch = serde_json::json!({ "openDoc": open_doc });
+    if focus {
+        patch["openDocFocus"] = serde_json::json!(true);
+    }
+    patch
+}
+
+/// Emits a DrillDoc post's open of `path` for `team_key` once the path passes
+/// the context sandbox (it is under the contexts root). `Err` is the sandbox
+/// refusal, with nothing emitted; the inner result is the emit's.
+fn emit_drill_doc<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    team_key: &str,
+    path: &str,
+    focus: bool,
+) -> Result<tauri::Result<()>, String> {
+    commands::files::validate_context_path_owned(path, app)?;
+    Ok(app.emit(
+        "mcp:set-viewer-state",
+        drill_doc_patch(team_key, path, focus),
+    ))
+}
+
+/// Why `set_viewer_state` refuses `patch`, or `None`. `openDoc` and
+/// `openDocFocus` are only a DrillDoc post's (`drill_doc_patch`), whose path the
+/// handler has sandbox-checked.
+fn viewer_patch_refusal(
+    patch: &serde_json::Value,
+    current: &serde_json::Value,
+    tiles: bool,
+) -> Option<String> {
+    ["openDoc", "openDocFocus"]
+        .into_iter()
+        .find(|key| patch.get(key).is_some())
+        .map(|key| format!("{key}: not a viewer state key; post_agent_message opens a doc"))
+        .or_else(|| super::viewer_tabs::tab_patch_error(patch, current, tiles))
+        .or_else(|| super::viewer_tabs::right_slot_patch_error(patch, current))
+}
+
 /// `publish_dashboard` takes the dashboard folder and a visibility.
 #[cfg(feature = "dashboard-publish")]
 #[derive(Debug, serde::Deserialize, JsonSchema)]
@@ -15333,6 +15350,11 @@ pub struct PostAgentMessageParams {
     /// skipped (no blind navigation to an unknown path).
     #[serde(default)]
     pub open_doc_path: Option<PathBuf>,
+    /// Set `true` only when the person asked to be taken to the doc: the
+    /// DrillDoc open then takes focus, as the person's own open does. Absent or
+    /// `false`, the doc opens without moving focus.
+    #[serde(default)]
+    pub focus: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -19765,6 +19787,87 @@ pub(crate) mod tests {
                     "requestId": "req-1", "path": "/ctx/a.excalidraw", "sceneJson": "{}",
                 })
             )]
+        );
+    }
+
+    #[test]
+    fn drill_doc_patch_names_the_doc_not_the_tab_list() {
+        let patch = drill_doc_patch("acme:dev", "/ctx/acme/dev/content/report.md", false);
+        assert_eq!(
+            patch,
+            serde_json::json!({ "openDoc": { "acme:dev": "/ctx/acme/dev/content/report.md" } })
+        );
+        assert!(patch.get("openTabs").is_none());
+        assert!(patch.get("activeTab").is_none());
+    }
+
+    #[test]
+    fn drill_doc_patch_carries_focus_only_when_set() {
+        let path = "/ctx/acme/dev/content/report.md";
+        assert!(drill_doc_patch("acme:dev", path, false)
+            .get("openDocFocus")
+            .is_none());
+        assert_eq!(
+            drill_doc_patch("acme:dev", path, true),
+            serde_json::json!({ "openDoc": { "acme:dev": path }, "openDocFocus": true })
+        );
+    }
+
+    #[test]
+    fn drill_doc_refuses_a_path_outside_the_contexts_root() {
+        use std::sync::{Arc, Mutex};
+        use tauri::Listener;
+        let _env = crate::content_engine::test_support::env_guard();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let received = Arc::new(Mutex::new(Vec::<String>::new()));
+        let captured = received.clone();
+        app.listen("mcp:set-viewer-state", move |event| {
+            captured.lock().unwrap().push(event.payload().to_owned());
+        });
+        let outside = std::env::temp_dir().join("drill-doc-outside.md");
+        let refused = emit_drill_doc(app.handle(), "acme:dev", &outside.to_string_lossy(), true);
+        assert!(
+            refused.is_err(),
+            "a path outside the contexts root is refused"
+        );
+        let root = crate::commands::system::contexts_dir_path(app.handle()).unwrap();
+        let inside = root.join("acme/api/dev/content/report.md");
+        let inside = inside.to_string_lossy();
+        emit_drill_doc(app.handle(), "acme:dev", &inside, false)
+            .expect("a path under the contexts root passes")
+            .unwrap();
+        let payloads: Vec<serde_json::Value> = received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|p| serde_json::from_str(p).unwrap())
+            .collect();
+        assert_eq!(payloads, vec![drill_doc_patch("acme:dev", &inside, false)]);
+    }
+
+    #[test]
+    fn set_viewer_state_refuses_open_doc() {
+        let current = serde_json::json!({});
+        for patch in [
+            serde_json::json!({ "openDoc": { "acme:dev": "/ctx/acme/dev/content/a.md" } }),
+            serde_json::json!({ "openDocFocus": true }),
+            serde_json::json!({ "navCollapsed": { "acme:dev": true }, "openDoc": {} }),
+        ] {
+            for tiles in [false, true] {
+                let message = viewer_patch_refusal(&patch, &current, tiles)
+                    .expect("a patch with openDoc is refused");
+                assert!(message.starts_with("openDoc"), "{message}");
+            }
+        }
+        // The checks it sits beside still run.
+        assert!(
+            viewer_patch_refusal(&serde_json::json!({ "openTabs": {} }), &current, true).is_some()
+        );
+        assert_eq!(
+            viewer_patch_refusal(&serde_json::json!({ "navCollapsed": {} }), &current, true),
+            None
         );
     }
 

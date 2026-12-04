@@ -286,6 +286,7 @@ import {
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
 import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -3359,7 +3360,7 @@ export interface ViewerState {
     teamKey: string,
     repoPath: string,
     filePath: string,
-    opts?: { keepLayout?: boolean; hash?: string },
+    opts?: { keepLayout?: boolean; hash?: string; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   openFilePreview: (
     teamKey: string,
@@ -3378,7 +3379,7 @@ export interface ViewerState {
   openStoryDocForTeam: (
     teamKey: string,
     storyFilePath: string,
-    opts?: { keepLayout?: boolean },
+    opts?: { keepLayout?: boolean; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   /**
    * SW-WG-9: which panel is maximized to the in-app full-screen overlay, keyed by
@@ -7272,11 +7273,12 @@ function backgroundSetupEqual(
  * `patchWorkspaceSetupList` this targets a workspace in ANY status — the setup
  * badge outlives the `"creating"` → `"ready"` flip — keyed only by id.
  */
-/** Opens `filePath` somewhere other than the viewer, saying whether it did. */
+/** Opens `filePath` somewhere other than the viewer, saying whether it did. `by` is who asked
+ *  for it: an agent's open never starts a workspace (`main-open-redirect.ts`). */
 export type MainOpenRedirect = (
   teamKey: string,
   filePath: string,
-  opts: { preview: boolean; keepLayout: boolean },
+  opts: { preview: boolean; keepLayout: boolean; by?: LayoutActor; onScreenOnly?: boolean },
 ) => boolean;
 
 let mainOpenRedirect: MainOpenRedirect | null = null;
@@ -8089,7 +8091,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   openFile: (teamKey, repoPath, filePath, opts) => {
-    if (mainOpenRedirect?.(teamKey, filePath, { preview: false, keepLayout: !!opts?.keepLayout }))
+    if (
+      mainOpenRedirect?.(teamKey, filePath, {
+        preview: false,
+        keepLayout: !!opts?.keepLayout,
+        by: opts?.by,
+        onScreenOnly: opts?.onScreenOnly,
+      })
+    )
       return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFile: ${filePath} in ${repoPath} (team ${teamKey})`);
@@ -8114,8 +8123,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     }));
     // Reveal the opened file in the status nav and reconcile pipeline scope.
     // Runs after the tab state has been committed so selection/auto-center
-    // downstream sees the latest activeTab value.
-    revealOpenedFile(repoPath, teamKey, filePath, set, get);
+    // downstream sees the latest activeTab value. An agent's open nobody asked to see leaves the
+    // person's nav, drill and scope as they are.
+    if (!(opts?.keepLayout && opts.by?.kind === "agent"))
+      revealOpenedFile(repoPath, teamKey, filePath, set, get);
     get().persistState();
   },
 
