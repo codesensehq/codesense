@@ -495,7 +495,7 @@ pub(crate) fn for_main_window_read<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     path: &Path,
 ) -> CallerScope {
-    let real = inheritance::real_path(path).ok();
+    let real = Result::ok(inheritance::real_path(path));
     for spelled in real.as_deref().into_iter().chain([path]) {
         if let Some(CallerScope::Team(view)) = for_content(spelled) {
             if profile_has_org(app, &view) {

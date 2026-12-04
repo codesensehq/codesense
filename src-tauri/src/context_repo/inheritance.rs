@@ -1032,8 +1032,10 @@ fn same_profile(source: &Path, root: &Path) -> bool {
         namespace.map(|(_, principal)| principal).or_else(|| {
             let home = home.as_deref()?;
             std::iter::once(normalize(path))
-                .chain(real_path(path).ok())
-                .find_map(|path| super::context_attachments::location_for_path(home, &path).ok()?)
+                .chain(Result::ok(real_path(path)))
+                .find_map(|path| {
+                    Result::ok(super::context_attachments::location_for_path(home, &path))?
+                })
                 .map(|location| location.principal)
         })
     };

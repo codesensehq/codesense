@@ -687,7 +687,7 @@ fn require_resolved_inside_root<R: tauri::Runtime>(
     if resolves_inside_a_read_root(path, app) {
         return Ok(());
     }
-    warn!(target: "files", "read refused: path resolves outside its root: {}", path.display());
+    warn!(target: "files", "read refused: path resolves outside its root: {}", Path::display(path));
     Err("Access denied: path resolves outside the context repo and any registered worktree".into())
 }
 
@@ -719,7 +719,7 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
     };
     let principal = &profile.principal;
     let own = path_to_user_home(&home, principal);
-    let own_real = inheritance::real_path(&own).ok();
+    let own_real = Result::ok(inheritance::real_path(&own));
     let tree = OwnTree {
         home: &home,
         principal,
@@ -729,7 +729,7 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
     // `path` spelled below the profile's tree, from either spelling of it.
     let inside = std::iter::once(own.as_path())
         .chain(own_real.as_deref())
-        .find_map(|spelled| normalized.strip_prefix(spelled).ok())
+        .find_map(|spelled| Result::ok(normalized.strip_prefix(spelled)))
         .map(|rest| own.join(rest));
     if let Some(inside) = inside {
         let scratch = scratch_space::scratch_root(&home, principal);
@@ -738,24 +738,28 @@ fn resolves_inside_a_read_root<R: tauri::Runtime>(path: &Path, app: &tauri::AppH
             if holds(&scratch) {
                 return true;
             }
-        } else if let Some(workspace) = workspaces.iter().find(|dir| inside.starts_with(dir)) {
+        } else if let Some(workspace) =
+            Iterator::find(&mut workspaces.iter(), |dir| inside.starts_with(dir))
+        {
             if tree.reached_without_a_link(workspace) && holds(workspace) {
                 return true;
             }
-        } else if let Some(org) = inside
-            .ancestors()
-            .take_while(|dir| dir.starts_with(&own))
-            .find(|dir| dir.join("org.yml").is_file())
-            .filter(|org| tree.reached_without_a_link(org))
+        } else if let Some(org) = Iterator::find(
+            &mut inside.ancestors().take_while(|dir| dir.starts_with(&own)),
+            |dir| dir.join("org.yml").is_file(),
+        )
+        .filter(|org| tree.reached_without_a_link(org))
         {
             // The scratch slug comes from where the org sits, never from its org.yml.
             let slug = || {
                 tree.managed_org_slug(org).or_else(|| {
-                    context_records(&home, principal)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .find(|record| inheritance::normalize(&record.root) == org)
-                        .map(|record| record.org)
+                    Iterator::find(
+                        &mut context_records(&home, principal)
+                            .unwrap_or_default()
+                            .into_iter(),
+                        |record| inheritance::normalize(&record.root) == org,
+                    )
+                    .map(|record| record.org)
                 })
             };
             // The profile's managed org roots count as one root: a link from one of its
@@ -822,7 +826,7 @@ impl OwnTree<'_> {
     /// The `<owner>/<repo>` slug of `dir` when it is the profile's managed org root
     /// (`users/<principal>/orgs/<owner>/<repo>`), read from the path alone.
     fn managed_org_slug(&self, dir: &Path) -> Option<String> {
-        let rest = dir.strip_prefix(self.own).ok()?;
+        let rest = Result::ok(dir.strip_prefix(self.own))?;
         let parts: Vec<_> = rest.components().map(|c| c.as_os_str().to_str()).collect();
         let [Some(orgs), Some(owner), Some(repo)] = parts[..] else {
             return None;
@@ -842,7 +846,7 @@ impl OwnTree<'_> {
                 .into_iter()
                 .flatten()
                 .flatten()
-                .map(|entry| entry.path())
+                .map(|entry| fs::DirEntry::path(&entry))
                 .collect::<Vec<_>>()
         };
         dirs(&self.own.join(crate::context_repo::ORGS_DIR))
@@ -866,7 +870,7 @@ impl OwnTree<'_> {
         };
         entries
             .flatten()
-            .map(|entry| entry.path())
+            .map(|entry| fs::DirEntry::path(&entry))
             .filter(|tree| tree != self.own)
             .any(|tree| {
                 real.starts_with(&tree) || real_path(&tree).is_ok_and(|t| real.starts_with(t))
