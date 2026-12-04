@@ -6,6 +6,7 @@ import { isMainWindow } from "@/shared/lib/current-window";
 import { tilesBottomSlotEnabled } from "@/shared/lib/tiles-bottom-slot";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { tilesMainWorkspaceEnabled } from "@/shared/lib/tiles-main-workspace";
+import { tilesRightSlotEnabled } from "@/shared/lib/tiles-right-slot";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 
@@ -37,6 +38,11 @@ export function useTilesFlag(): boolean | null {
       if (enabled && isMainWindow())
         void tilesMainWorkspaceEnabled().then((slot) => {
           if (slot) applyLayout({ kind: "mainSlot", on: true });
+        });
+      // The right slot's setting, the same way; its readers also need the bottom slot.
+      if (enabled && isMainWindow())
+        void tilesRightSlotEnabled().then((slot) => {
+          if (slot) applyLayout({ kind: "rightSlot", on: true });
         });
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();
