@@ -97,6 +97,9 @@ export interface PaneRowsInput {
   /** How many pinned rows show before "+n more pinned". */
   pinnedVisibleMax: number;
   teams: readonly PlannedTeam[];
+  /** False draws no team head or team fold; By manager then lists every team's manager trees, then
+   *  one "No manager" group. Omitted, team heads show. */
+  teamHeads?: boolean;
   arrange: AgentListArrange;
   /** Agents for the status arrangement, sorted by attention, with their rank and team. */
   statusRows: readonly { node: AgentTreeNode; teamKey: string; rank: 0 | 1 | 2 | 3 }[];
@@ -181,6 +184,53 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     return rows;
   }
 
+  /** Pushes one team's manager trees and returns its unmanaged roots, to be pushed by the caller. */
+  const pushManagerTrees = (team: PlannedTeam) => {
+    const roots = groupByManager(team.rows, team.launchers);
+    // The full resolved graph owns manager identity, even when every report is filtered out.
+    const managers = new Set(Object.values(team.launchers));
+    const walk = (
+      node: AgentTreeNode,
+      depth: number,
+      parentHandle: string | null,
+      treeHandle?: string,
+    ) => {
+      const teamKey = team.teamKey;
+      const managerFolded =
+        !input.filtering && input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true;
+      rows.push({
+        kind: "agent",
+        key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
+        teamKey,
+        workspaceId: node.workspace?.id ?? null,
+        node,
+        depth,
+        parentHandle,
+        treeHandle,
+        managerFolded,
+        managerCanFold: managers.has(node.row.handle),
+      });
+      if (!managerFolded)
+        for (const child of node.children) walk(child, depth + 1, node.row.handle, treeHandle);
+    };
+    for (const root of roots.filter((n) => managers.has(n.row.handle)))
+      walk(root, 0, null, root.row.handle);
+    return {
+      unmanaged: roots.filter((n) => !managers.has(n.row.handle)),
+      walk,
+    };
+  };
+
+  if (input.arrange === "manager" && input.teamHeads === false) {
+    const lone: ReturnType<typeof pushManagerTrees>[] = [];
+    for (const team of input.teams) lone.push(pushManagerTrees(team));
+    if (lone.some((t) => t.unmanaged.length > 0)) {
+      rows.push({ kind: "manager-head", key: "unmanaged", label: "No manager" });
+      for (const t of lone) for (const root of t.unmanaged) t.walk(root, 0, null);
+    }
+    return rows;
+  }
+
   for (const team of input.teams) {
     const teamKey = team.teamKey;
     const folded = !input.filtering && input.collapsed?.[teamFoldKey(teamKey)] === true;
@@ -197,35 +247,7 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     });
     if (folded) continue;
     if (input.arrange === "manager") {
-      const roots = groupByManager(team.rows, team.launchers);
-      // The full resolved graph owns manager identity, even when every report is filtered out.
-      const managers = new Set(Object.values(team.launchers));
-      const walk = (
-        node: AgentTreeNode,
-        depth: number,
-        parentHandle: string | null,
-        treeHandle?: string,
-      ) => {
-        const managerFolded =
-          !input.filtering && input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true;
-        rows.push({
-          kind: "agent",
-          key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
-          teamKey,
-          workspaceId: node.workspace?.id ?? null,
-          node,
-          depth,
-          parentHandle,
-          treeHandle,
-          managerFolded,
-          managerCanFold: managers.has(node.row.handle),
-        });
-        if (!managerFolded)
-          for (const child of node.children) walk(child, depth + 1, node.row.handle, treeHandle);
-      };
-      for (const root of roots.filter((n) => managers.has(n.row.handle)))
-        walk(root, 0, null, root.row.handle);
-      const unmanaged = roots.filter((n) => !managers.has(n.row.handle));
+      const { unmanaged, walk } = pushManagerTrees(team);
       if (unmanaged.length) {
         rows.push({ kind: "manager-head", key: `unmanaged:${teamKey}`, label: "No manager" });
         for (const root of unmanaged) walk(root, 0, null);
@@ -328,6 +350,7 @@ function nodeWorkspace(node: AgentTreeNode): string | null {
 /** Every row's screen-reader semantics, in row order. */
 export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
   const setSize = rows.length;
+  const teamHeads = rows.some((row) => row.kind === "team");
   // The card an agent row is listed under: the last card above it, in its team.
   let card: Extract<PaneRow, { kind: "ws" }> | null = null;
   let section: string | null = null;
@@ -352,9 +375,16 @@ export function paneRowSemantics(rows: readonly PaneRow[]): PaneRowSemantics[] {
         card = row;
         return { ...at, headingLevel: PANE_CARD_HEADING_LEVEL, places: [] };
       case "rail-head":
-      case "manager-head":
         card = null;
         return { ...at, headingLevel: PANE_CARD_HEADING_LEVEL, places: [] };
+      case "manager-head":
+        card = null;
+        // With no team head above it, it takes the team head's level.
+        return {
+          ...at,
+          headingLevel: teamHeads ? PANE_CARD_HEADING_LEVEL : PANE_GROUP_HEADING_LEVEL,
+          places: [],
+        };
       case "status-head":
         section = row.label;
         return { ...at, headingLevel: PANE_GROUP_HEADING_LEVEL, places: [] };

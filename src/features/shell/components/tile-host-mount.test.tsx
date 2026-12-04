@@ -820,13 +820,11 @@ describe("the tile host mount", () => {
     ).toBe("menu");
   });
 
-  it("is listed among the tiles flag sites", () => {
+  it("reads the flag from a module listed among the tiles flag sites", () => {
     const sites = JSON.parse(
       readFileSync(resolve(__dirname, "../../../shared/lib/tiles-flag-sites.json"), "utf8"),
     ) as Array<{ file: string }>;
-    expect(sites.map((site) => site.file)).toContain(
-      "src/features/shell/components/tile-host-mount.tsx",
-    );
+    expect(sites.map((site) => site.file)).toContain("src/features/shell/lib/use-tiles-flag.ts");
   });
 });
 

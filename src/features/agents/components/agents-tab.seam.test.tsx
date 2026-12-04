@@ -49,6 +49,12 @@ vi.mock("@/shared/lib/open-management-tab", () => ({
   openManagementTab: (path: string) => openTabs.push(path),
 }));
 
+const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tiles.on,
+}));
+
 const TRIAGE = "acme/backend/triage";
 const SCRIBE = "acme/backend/scribe";
 
@@ -58,6 +64,7 @@ let events: MockEventBus;
 let activeAccounts: Partial<Record<"claude" | "codex", string>>;
 
 beforeEach(() => {
+  tiles.on = false;
   useAgentListProjectionStore.setState({ spend: {} });
   useRoleEditorStore.setState({ teamKey: null, role: null, dirty: false, pendingLeave: null });
   openTabs.length = 0;
@@ -254,6 +261,40 @@ describe("Agents tab", () => {
     } finally {
       stop();
     }
+  });
+
+  it("with tiles on, lists the same agents in one flat list with no Mine or team headings", async () => {
+    await loaded();
+    const grouped = rowKeys();
+    cleanup();
+    tiles.on = true;
+    await loaded();
+    expect(rowKeys()).toEqual(grouped);
+    expect(screen.queryByRole("region", { name: "Mine" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "backend · acme" })).toBeNull();
+    expect(screen.queryByTestId("agent-team-group")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Mine" })).toBeNull();
+    // Today's group order, concatenated: Mine first, then the team's agents by name.
+    expect(grouped.slice(0, 4)).toEqual([
+      "_personal/1/personal/dev",
+      "acme/backend/reviewer",
+      SCRIBE,
+      TRIAGE,
+    ]);
+    expect(screen.getByTestId("agent-list").querySelector(".overflow-y-auto")).toHaveClass(
+      "pt-1.5",
+    );
+    expect(
+      within(rowOf(TRIAGE)).getByRole("button", { name: "Launch Triage" }),
+    ).toBeInTheDocument();
+  });
+
+  it("with tiles on and no agents, still says there are none", async () => {
+    tiles.on = true;
+    await loaded();
+    act(() => useAgentsStore.setState({ rows: [] }));
+    expect(await screen.findByTestId("agent-list-empty")).toHaveTextContent("No agents yet");
+    expect(screen.queryByTestId("agent-team-group")).toBeNull();
   });
 
   it("groups Mine then one group per team, each by name, every row with its facts", async () => {
