@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-03T10:31:59.352Z",
+  "generatedAt": "2026-12-03T21:46:48.762Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 103,
+  "totalCount": 102,
   "groups": [
     {
       "slug": "global",
@@ -56,13 +56,6 @@
           "mac": "⌘⇧P",
           "winLinux": "Ctrl+Shift+P",
           "menu": "(not in menu)"
-        },
-        {
-          "id": "nav.switch-team",
-          "label": "Switch Team",
-          "mac": "⌘⌥⇧T",
-          "winLinux": "Ctrl+Alt+Shift+T",
-          "menu": "Go → Switch Team"
         },
         {
           "id": "nav.context-back",

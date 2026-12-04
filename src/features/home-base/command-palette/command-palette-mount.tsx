@@ -68,7 +68,7 @@ import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashbo
 import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
-import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { openFileInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import { shownGroupIdIn } from "@/features/viewer/lib/group-menu";
 import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/workspace-groups";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -207,6 +207,8 @@ export function CommandPaletteMount() {
   const foremanMailWaiting = useForemanMailWaiting(open);
   const canNewWorkspace = useViewerStore((s) => s.terminalLayout.tiles === true);
   const bottomSlot = useViewerStore(opensInBottom);
+  // With tiles on the context repo is the only switch, so the palette offers no team.
+  const offerTeams = !tileKeysOn();
   // Open in New Window: `main` only, with tiles on, in a team view.
   const inTeam = activeTeamKey !== NO_TEAM_SENTINEL;
   const groups = useViewerStore((s) => (inTeam ? shownGroupsOf(s, activeTeamKey) : NO_GROUPS));
@@ -272,6 +274,7 @@ export function CommandPaletteMount() {
         canNewWorkspace,
         bottomSlot,
         openInNewWindow: openWindowRows,
+        offerTeams,
       }),
     [
       teams,
@@ -288,6 +291,7 @@ export function CommandPaletteMount() {
       canNewWorkspace,
       bottomSlot,
       openWindowRows,
+      offerTeams,
     ],
   );
 
@@ -469,7 +473,11 @@ export function CommandPaletteMount() {
       onSelect={(id) => dispatchSelection(id, handlers, attachTargetTeam)}
       items={items}
       loading={walking}
-      placeholder="Jump to a team, repo, or epic — or run an action…"
+      placeholder={
+        offerTeams
+          ? "Jump to a team, repo, or epic — or run an action…"
+          : "Jump to a repo or epic — or run an action…"
+      }
       emptyLabel="No matches"
       loadingLabel="Indexing…"
     />

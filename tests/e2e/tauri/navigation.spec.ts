@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from "../../support/fixtures/tauri";
 
-const COMMAND_PALETTE_PLACEHOLDER = "Jump to a team, repo, or epic — or run an action…";
+// With tiles on the palette offers no team, and its placeholder names none.
+const COMMAND_PALETTE_PLACEHOLDER = /^Jump to a (team, repo, or|repo or) epic — or run an action…$/;
 
 test.describe("@P1 @E2E @Tauri Navigation", () => {
   test("Cmd+Shift+P opens the global command palette", async ({ tauriApp }) => {

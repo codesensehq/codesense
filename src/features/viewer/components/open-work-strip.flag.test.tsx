@@ -114,7 +114,7 @@ describe("the CLI's one home with tiles on", () => {
       await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
       const toggle = findShortcutAction("viewer.toggle-terminal")!;
       expect(toggle.available?.()).toBe(false);
-      expect(toggle.unlisted?.()).toMatch(/workspace slot, which stays open/);
+      expect(toggle.unlisted?.()).toMatch(/^The bottom slot stays open; drag/);
     } finally {
       act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
     }

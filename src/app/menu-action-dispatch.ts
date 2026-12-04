@@ -75,11 +75,11 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
   const action = findShortcutAction(payload);
   if (!action || editorOwnsShortcut(action.id, document.activeElement)) return;
 
-  // A menu item that does nothing in this layout says why rather than nothing. Its key, which no
+  // A menu item that does nothing in this layout says what to do instead rather than nothing. Its key, which no
   // handler takes then, reaches the menu as its accelerator and says the same, once.
   const unlisted = action.unlisted?.();
   if (unlisted) {
-    toast(`Not yet available: ${unlisted}.`, { id: `unlisted:${action.id}` });
+    toast(unlisted, { id: `unlisted:${action.id}` });
     return;
   }
 

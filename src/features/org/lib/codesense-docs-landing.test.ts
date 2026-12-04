@@ -6,7 +6,11 @@ import { buildTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { openCodesenseDocsLanding, openCodesenseSetup } from "./codesense-docs-landing";
+import {
+  openCodesenseDocs,
+  openCodesenseDocsLanding,
+  openCodesenseSetup,
+} from "./codesense-docs-landing";
 
 const { toastInfo } = vi.hoisted(() => ({ toastInfo: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { info: toastInfo } }));
@@ -100,5 +104,35 @@ describe("openCodesenseDocsLanding", () => {
       `${ROOT}/getting-started/content/README.html`,
     );
     expect(useViewerStore.getState().layoutMode).toBe("console");
+  });
+});
+
+describe("openCodesenseDocs", () => {
+  beforeEach(() => {
+    toastInfo.mockClear();
+    useOrgStore.setState({
+      orgs: [docs] as never,
+      activeOrgSlug: "acme",
+      activeTeamName: "widgets",
+      lastTeamByOrgSlug: {},
+    });
+    useViewerStore.setState({ openedTeams: [], activeTab: {}, openTabs: {}, layoutMode: null });
+  });
+
+  it("opens the docs README in the docs team, switching the window to the docs repo", () => {
+    expect(openCodesenseDocs()).toBe(true);
+    expect(useOrgStore.getState().activeOrgSlug).toBe(CODESENSE_DOCS_SLUG);
+    expect(useViewerStore.getState().activeTab[KEY]).toBe(
+      `${ROOT}/getting-started/content/README.html`,
+    );
+    expect(toastInfo).not.toHaveBeenCalled();
+  });
+
+  it("with no docs placed, opens nothing and says the docs aren't installed", () => {
+    useOrgStore.setState({ orgs: [] });
+    expect(openCodesenseDocs()).toBe(false);
+    expect(useOrgStore.getState().activeOrgSlug).toBe("acme");
+    expect(useViewerStore.getState().activeTab[KEY]).toBeUndefined();
+    expect(toastInfo).toHaveBeenCalledWith("CodeSense docs aren't installed");
   });
 });

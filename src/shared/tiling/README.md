@@ -158,7 +158,8 @@ skipped. Entering a stop focuses where focus last was inside it, else the region
 nest (the CLI workspace holds the tiles while it hosts them): the innermost one holds focus.
 With the bottom a workspace slot, the main window passes `BOTTOM_SLOT_LANDMARK_ORDER` as
 `focusLandmark`'s second argument: the slot's strip comes before its header and tiles, and the
-Agents dock, a stop only there, after them.
+Agents dock, a stop only there, after them. It has no dividers stop and no `cli` stop (the CLI's
+group is the slot's own box, which the tiles stop enters).
 
 ## Drop zones
 

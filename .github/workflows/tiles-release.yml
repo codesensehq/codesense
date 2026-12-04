@@ -87,7 +87,8 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: tiles-p1-report.json
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts
-          --project=tiles-webkit --project=tiles-chromium --grep @p1 --pass-with-no-tests
+          --project=tiles-webkit --project=tiles-chromium --project=tiles-bottom-slot-chromium
+          --grep @p1 --pass-with-no-tests
           --reporter=list,json
       - name: Check the release bar
         run: node scripts/tiles-release-gate.mjs tiles-p1-report.json

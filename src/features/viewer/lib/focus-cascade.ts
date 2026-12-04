@@ -8,7 +8,7 @@ import {
 import { supersedes, type FocusIntent, type Presence } from "./cli-workspace/activation";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { isTerminalPopupFocused } from "@/shared/lib/focus-utils";
-import { queryShown } from "@/shared/lib/warm-scopes";
+import { queryAllShown, queryShown } from "@/shared/lib/warm-scopes";
 import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
@@ -57,8 +57,18 @@ function isHiddenFromFocus(el: HTMLElement): boolean {
  */
 export function focusWorkspaceTerminal(workspaceId: string): boolean {
   if (typeof document === "undefined") return false;
-  for (const frame of cliHostRoot()?.querySelectorAll<HTMLElement>("[data-pane-id]") ?? []) {
-    if (frame.getAttribute("data-pane-id") !== workspaceId) continue;
+  // With tiles on, a workspace's terminals sit in its tile's body, which carries no pane id;
+  // the tile host shows one team's tiles, and a hidden team's body is inert.
+  const bodies = queryAllShown(
+    `[data-tile-body="${CSS.escape(workspaceId)}"][data-tile-shown="true"]`,
+  );
+  const frames = [
+    ...(cliHostRoot()?.querySelectorAll<HTMLElement>("[data-pane-id]") ?? []),
+    ...bodies,
+  ];
+  for (const frame of frames) {
+    if (frame.hasAttribute("data-pane-id") && frame.getAttribute("data-pane-id") !== workspaceId)
+      continue;
     if (isHiddenFromFocus(frame)) continue; // a hidden team's frame (same id) — skip
     // The active tab's terminal first: in a tab grid every cell is visible, so
     // "the first visible terminal" would be the first cell, not the selected one.
@@ -165,6 +175,9 @@ export function shouldFocusTerminalOnReveal(
   );
 }
 
+/** How long a requested focus waits for its terminal to mount, from the request. */
+export const MOUNT_FOCUS_MS = 1500;
+
 /** OC-5: intent for {@link activateAndFocus}. `presence`/`focus` are the OC-4
  *  contract values; `workspaceId` is the explicit target and, when omitted, the
  *  team's active workspace is read after the caller's synchronous store mutation
@@ -194,14 +207,21 @@ export interface ActivateAndFocusRequest {
  *    atomically; the deferred callback re-checks it via the contract `supersedes`
  *    primitive and no-ops if a newer activation has superseded it — so a stale
  *    A-focus can't land after B has won.
- *  - **Observable readiness, no busy-wait (NFR8 / AC7):** work is deferred to a
- *    single animation frame (after the store commit and DOM paint), never a
- *    fixed timeout or spin-loop, so activation never stalls the UI thread.
+ *  - **Observable readiness, no busy-wait (NFR8 / AC7):** work is deferred to an
+ *    animation frame (after the store commit and DOM paint), never a fixed
+ *    timeout or spin-loop, so activation never stalls the UI thread.
+ *  - **Bounded mount retry:** a tile still mounting (a saved workspace just
+ *    reopened, its tabs put back) has no terminal in the DOM that frame, and the
+ *    panel's attach-time focus is unrequested, so it yields to whatever holds
+ *    focus. A requested focus that finds no terminal tries again each frame until
+ *    {@link MOUNT_FOCUS_MS} after the request, then gives up quietly. It stops at
+ *    once on a newer activation, a team switch, a navigation, a hidden terminal,
+ *    or the person's own pointer or key input once the wait begins (the keyboard
+ *    is theirs then). Focus moving is not input: a menu handing focus back to its
+ *    trigger as it closes does not stop it.
  *
  * The `terminalVisible` guard keeps focus off an off-screen (collapsed / viewer-
- * layout) terminal. A nav that RESTORES a minimized workspace remounts its
- * terminal, so the textarea isn't in the DOM this frame and this no-ops for that
- * path — the panel's attach-time focus lands the cursor there instead.
+ * layout) terminal.
  */
 export function activateAndFocus(request: ActivateAndFocusRequest): void {
   const {
@@ -227,19 +247,39 @@ export function activateAndFocus(request: ActivateAndFocusRequest): void {
   }
   if (presence === "background" || focus !== "focus-terminal") return;
   const revision = currentContextNavigationRevision();
-  requestAnimationFrame(() => {
+  const deadline = performance.now() + MOUNT_FOCUS_MS;
+  // Whether the terminal still has to mount: the activation is current and nothing took focus.
+  const focusOrWait = (): boolean => {
     const latest = currentActivationGeneration(teamKey);
     if (
       supersedes(generation, latest) ||
       getActiveTeamKey() !== teamKey ||
       currentContextNavigationRevision() !== revision
     )
-      return; // a newer activation superseded this one
+      return false; // a newer activation superseded this one
     const state = getViewerState();
-    if (!isTerminalVisible(state)) return; // terminal not on screen
-    if (!targetWorkspaceId) return;
-    if (yieldToEditing && isEditingInTile(targetWorkspaceId)) return;
-    focusWorkspaceTerminal(targetWorkspaceId);
+    if (!isTerminalVisible(state)) return false; // terminal not on screen
+    if (!targetWorkspaceId) return false;
+    if (yieldToEditing && isEditingInTile(targetWorkspaceId)) return false;
+    return !focusWorkspaceTerminal(targetWorkspaceId);
+  };
+  requestAnimationFrame(() => {
+    if (!focusOrWait() || performance.now() >= deadline) return;
+    // The terminal is still mounting. Listening starts here, not at the request, so the key
+    // press that asked for this focus is never read as the person moving on.
+    let personActed = false;
+    const onInput = () => {
+      personActed = true;
+    };
+    document.addEventListener("pointerdown", onInput, true);
+    document.addEventListener("keydown", onInput, true);
+    const retry = () =>
+      requestAnimationFrame(() => {
+        if (!personActed && focusOrWait() && performance.now() < deadline) return retry();
+        document.removeEventListener("pointerdown", onInput, true);
+        document.removeEventListener("keydown", onInput, true);
+      });
+    retry();
   });
 }
 
@@ -260,7 +300,7 @@ export function mayTakeUnrequestedFocus(workspaceId: string): boolean {
 }
 
 /** Whether focus sits in an editable control (not xterm's own textarea) inside
- *  the tile frame for `workspaceId`. */
+ *  the tile frame, or tile body, for `workspaceId`. */
 function isEditingInTile(workspaceId: string): boolean {
   const active = document.activeElement;
   if (!(active instanceof HTMLElement)) return false;
@@ -270,7 +310,9 @@ function isEditingInTile(workspaceId: string): boolean {
     (active instanceof HTMLTextAreaElement && !active.closest(".xterm"));
   if (!editable) return false;
   const frame = active.closest("[data-pane-id]:not([data-focus-pane])");
-  return frame?.getAttribute("data-pane-id") === workspaceId;
+  if (frame) return frame.getAttribute("data-pane-id") === workspaceId;
+  // With tiles on, the tile's body holds its tab strip and terminals.
+  return active.closest("[data-tile-body]")?.getAttribute("data-tile-body") === workspaceId;
 }
 
 /**

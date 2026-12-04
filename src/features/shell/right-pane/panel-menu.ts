@@ -58,9 +58,11 @@ export function buildPanelMenuEntries(): PanelMenuEntry[] {
 /** Build the curated nav entries for the native Go submenu: the registry's
  *  authoritative {@link NAV_MENU_ITEMS} with each id's live effective accelerator
  *  resolved at build time, so a rebind/relabel in Settings flows through on the
- *  next rebuild with no Rust change and no duplicated keystroke. */
+ *  next rebuild with no Rust change and no duplicated keystroke. A `hidden` action is left out. */
 export function buildNavMenuEntries(): NavMenuEntry[] {
-  return NAV_MENU_ITEMS.map((item) => ({
+  return NAV_MENU_ITEMS.filter(
+    (item) => !SHORTCUT_ACTIONS.find((action) => action.id === item.id)?.hidden?.(),
+  ).map((item) => ({
     id: item.id,
     label: item.label,
     accelerator: getEffectiveShortcut(item.id),

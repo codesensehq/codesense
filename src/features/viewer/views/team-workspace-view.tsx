@@ -7,6 +7,7 @@ import { frameOf } from "@/features/dashboard/lib/frame-of";
 import { ScratchTreeBadge } from "@/features/viewer/components/scratch-file-badge";
 import { usePrivateNavFiles } from "@/features/scratch-space/lib/use-private-nav-files";
 import { Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { privateFile } from "@/shared/lib/private-file";
 import { resolveFileSource } from "@/shared/lib/file-source";
 import { useNavSource } from "@/shared/hooks/use-nav-source";
@@ -106,7 +107,8 @@ import { buildWorkspacePickerItems, decodePickerId } from "../lib/workspace-pick
 import { NoteSwitcherMount } from "../components/note-switcher-mount";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
-import { getActivePaneType, isRowPopupFocused, type PaneType } from "@/shared/lib/focus-utils";
+import { getActivePaneType, isRowPopupFocused } from "@/shared/lib/focus-utils";
+import { cyclePanesOf } from "../lib/terminal-column";
 import { readFile, type ContextFile } from "@/tauri/commands";
 import { writePipelineStatus } from "@/shared/lib/pipeline-status-writer";
 import { fileContentCache } from "@/shared/lib/file-content-cache";
@@ -731,14 +733,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       if (hasCmd(e) && e.key === "`" && !inPopup) {
         e.preventDefault();
         const state = useViewerStore.getState();
-        const mode = state.layoutMode ?? "shared";
-        const noteOpen = state.rightPaneOpen;
-
-        // Build ordered list of visible panes
-        const visiblePanes: PaneType[] = [];
-        if (mode !== "console") visiblePanes.push("file");
-        if (mode === "console" || mode === "shared") visiblePanes.push("terminal");
-        if (noteOpen) visiblePanes.push("scratch-note");
+        const visiblePanes = cyclePanesOf(state);
 
         // If 0 or 1 visible panes, open terminal as fallback
         if (visiblePanes.length <= 1 && !visiblePanes.includes("terminal")) {
@@ -1075,7 +1070,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     !isPrivate && teamContent.kind === "unavailable" ? teamContent.error : null;
 
   // SW-XS-15: what the nav overlay and its context menu need from the picked agent's
-  // context. Absent on Team (everything): no overlay, no edits.
+  // context. Absent on Everything: no overlay, no edits.
   const {
     agent: contextAgent,
     repo: contextRepo,
@@ -1604,10 +1599,18 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
           )}
           {teamUnavailableError && (
             <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-              <p>{teamUnavailableError}</p>
-              <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
-                Choose a team
-              </button>
+              <p title={teamUnavailableError}>
+                Team {metadataTeamName ?? teamKey} isn&apos;t available in this repo.
+              </p>
+              {/* Opens the identity menu on its context-repo section. */}
+              <Button
+                size="sm"
+                variant="outline"
+                className="mt-2"
+                onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}
+              >
+                Switch context repo
+              </Button>
             </div>
           )}
           <FileNavSlotMount teamKey={teamKey} selected={activeTabPath} native={navViewsOn === true}>

@@ -30,10 +30,14 @@ function shortcutRowSpec(action: ShortcutAction): SettingRowSpec {
   };
 }
 
-/** Row specs for every action in the registry, dashboard commands included. Shared
+/** Whether Settings lists the action: not while it is `hidden`, nor while it does nothing in this
+ *  layout (`unlisted`). */
+const listed = (action: ShortcutAction) => !action.hidden?.() && !action.unlisted?.();
+
+/** Row specs for every listed action in the registry, dashboard commands included. Shared
  *  with the sidebar's `SECTION_ROW_SPECS` map so both filter by the same data. */
 export function shortcutRowSpecs(): SettingRowSpec[] {
-  return allShortcutActions().map(shortcutRowSpec);
+  return allShortcutActions().filter(listed).map(shortcutRowSpec);
 }
 
 const NAV_ID_SET = new Set(NAV_AXES.flatMap((axis) => axis.actionIds));
@@ -188,8 +192,8 @@ export function ShortcutsSection({ query }: ShortcutsSectionProps) {
   // after Settings first renders.
   const bottomSlot = useViewerStore(isBottomSlot);
   const visible = useMemo(() => {
-    const listed = actions.filter((a) => !a.unlisted?.());
-    return query.trim() ? listed.filter((a) => rowMatches(shortcutRowSpec(a), query)) : listed;
+    const rows = actions.filter(listed);
+    return query.trim() ? rows.filter((a) => rowMatches(shortcutRowSpec(a), query)) : rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `unlisted` reads the slot
   }, [actions, query, bottomSlot]);
 

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import type { PaneType } from "@/shared/lib/focus-utils";
+
 /** The slice of viewer state that decides whether the terminal column (the CLI
  *  panel with its agents list) is on screen. One setting for every team (D39). */
 export interface TerminalColumnState {
@@ -81,6 +83,22 @@ export function isTerminalVisible(
  *  main's slot on, a new workspace opens in main. */
 export function opensInBottom(s: BottomSlotState): boolean {
   return isBottomSlot(s) && !isMainSlot(s);
+}
+
+/**
+ * The panes ⌘` cycles through, in order: the viewer unless the CLI is full screen, the terminal
+ * unless the layout is collapsed ("viewer"), then the scratch note while it is open. The bottom
+ * slot shows beside the viewer whatever layout is saved, so the list holds both and the cycle never
+ * has to restore a layout (which would rewrite the saved one).
+ */
+export function cyclePanesOf(
+  s: Pick<TerminalColumnState, "layoutMode" | "terminalLayout"> & { rightPaneOpen: boolean },
+): PaneType[] {
+  const panes: PaneType[] = [];
+  if (!isConsoleLayout(s)) panes.push("file");
+  if (isBottomSlot(s) || s.layoutMode !== "viewer") panes.push("terminal");
+  if (s.rightPaneOpen) panes.push("scratch-note");
+  return panes;
 }
 
 /** What "New workspace" reads: while a new workspace opens in the bottom slot

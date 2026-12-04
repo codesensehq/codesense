@@ -33,6 +33,7 @@ import {
 import { SharedWorkspaceTray } from "@/features/viewer/components/shared-workspace-tray";
 import {
   SLOT_FLOOR_PX,
+  SLOT_FLOOR_VAR,
   SlotEdge,
   TERM_SPLIT_VAR,
   TerminalSplitDivider,
@@ -84,6 +85,10 @@ interface ActiveDrag {
   workspaceId: string;
   teamKey: string;
 }
+
+/** Main's floor above the bottom slot and the slot's own: the slot's edge scales it down in a
+ *  column too short for both, so neither is clipped. */
+const SLOT_FLOOR = `var(${SLOT_FLOOR_VAR}, ${SLOT_FLOOR_PX}px)`;
 
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
@@ -313,7 +318,7 @@ export function Workbench() {
                           ? `var(${TERM_SPLIT_VAR}, ${terminalSplitRatio})`
                           : 1,
                       // Main keeps its floor above the slot whatever the saved ratio.
-                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR_PX } : {}),
+                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR } : {}),
                     }
               }
             >
@@ -441,7 +446,7 @@ export function Workbench() {
                           flex: terminalSplitShown
                             ? `calc(1 - var(${TERM_SPLIT_VAR}, ${terminalSplitRatio}))`
                             : "0 0 0px",
-                          ...(bottomSlot ? { minHeight: SLOT_FLOOR_PX } : {}),
+                          ...(bottomSlot ? { minHeight: SLOT_FLOOR } : {}),
                         }
                 }
               >

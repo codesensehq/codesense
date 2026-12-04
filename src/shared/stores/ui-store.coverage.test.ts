@@ -49,8 +49,8 @@ describe("ui-store", () => {
     const ui = useUiStore.getState();
     ui.setIdentityMenuOpen(true);
     expect(useUiStore.getState().identityMenuOpen).toBe(true);
-    // A switch shortcut while it's open moves the same menu to its section.
-    useUiStore.getState().toggleTeamSwitcher();
+    // A section flag while it's open moves the same menu to its section.
+    useUiStore.getState().setTeamSwitcherOpen(true);
     expect(useUiStore.getState()).toMatchObject({
       identityMenuOpen: false,
       teamSwitcherOpen: true,
@@ -70,9 +70,11 @@ describe("ui-store", () => {
     expect(useUiStore.getState().identityMenuOpen).toBe(false);
   });
 
-  it("toggleTeamSwitcher opens the team flag", () => {
-    useUiStore.getState().toggleTeamSwitcher();
+  it("setTeamSwitcherOpen sets and clears its flag", () => {
+    useUiStore.getState().setTeamSwitcherOpen(true);
     expect(useUiStore.getState().teamSwitcherOpen).toBe(true);
+    useUiStore.getState().setTeamSwitcherOpen(false);
+    expect(useUiStore.getState().teamSwitcherOpen).toBe(false);
   });
 
   it("setWorkspacePaletteOpen sets the flag (SW-EW-33 palette, ⌘K post-SW-FX-49)", () => {
@@ -148,9 +150,9 @@ describe("ui-store", () => {
       expect(s.orgSwitcherOpen).toBe(true);
     });
 
-    it("toggleTeamSwitcher closes Settings", () => {
+    it("setTeamSwitcherOpen closes Settings", () => {
       openSettingsState();
-      useUiStore.getState().toggleTeamSwitcher();
+      useUiStore.getState().setTeamSwitcherOpen(true);
       const s = useUiStore.getState();
       expect(s.settingsPanelOpen).toBe(false);
       expect(s.teamSwitcherOpen).toBe(true);
