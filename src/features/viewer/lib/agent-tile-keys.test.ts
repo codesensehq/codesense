@@ -55,6 +55,7 @@ import {
 import { flipFocusedAgentTile, storyKeyOnFocusedAgentTile } from "./agent-tile-keys";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 
 installTerminalLayoutHarness();
 
@@ -169,6 +170,46 @@ describe("⌘I with tiles on", () => {
   it("a focused workspace is today's flip's", () => {
     seed("w1");
     expect(flipFocusedAgentTile()).toBe(false);
+  });
+});
+
+describe("⌘I in a workspace a slot area shows, its own tree", () => {
+  const OWN = workspaceKey(TEAM, ws("w2"));
+  const run = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-agent-inbox")!.run();
+  /** The foreground shows w1, active, beside a file tile; a slot area shows w2 with its own tree
+   *  `root`. A tile is in one tree. */
+  function seedOwn(root: MosaicNode) {
+    seed("w1");
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: { kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf(PLAN)] },
+        },
+      } as never,
+      workspaceTileLayout: { [OWN]: root },
+    });
+    refetchTestLayout();
+  }
+
+  it("flips the agent tile of that tree that holds the keyboard", () => {
+    seedOwn({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w2"), leaf(DEV)] });
+    focusInto("data-tile-body", DEV);
+    run();
+    expect(shown("sid-dev")).toBe(true);
+    run();
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("flips that workspace's active agent tab, not the active workspace's", () => {
+    seedOwn(leaf("w2"));
+    seedTerminalTabs(TEAM, "w2", ["sid-qa"]);
+    focusInto("data-tile-body", "w2");
+    run();
+    expect(shown("sid-qa")).toBe(true);
+    run();
+    expect(shown("sid-qa")).toBe(false);
   });
 });
 

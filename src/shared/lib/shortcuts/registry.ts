@@ -10,6 +10,7 @@ import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-pr
 import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
 import {
   flipFocusedAgentTile,
+  keyboardWorkspaceOf,
   storyKeyOnFocusedAgentTile,
   toggleStoryInChat,
 } from "@/features/viewer/lib/agent-tile-keys";
@@ -253,15 +254,13 @@ function resolvePaneNav(
   };
 }
 
-/** Whether the main window's bottom is a workspace slot (its pane toggles do nothing). */
+/** Whether the main window's bottom is a workspace slot (its full-screen toggle does nothing). */
 const inBottomSlot = () => isBottomSlot(useViewerStore.getState());
 const notBottomSlot = () => !inBottomSlot();
 /** Whether the right slot has the main window's right edge: the right bar and its toggles are
  *  gone, not disabled. */
 const inRightSlot = () => isRightSlot(useViewerStore.getState());
 const notRightSlot = () => !inRightSlot();
-const slotStaysOpen = () =>
-  inBottomSlot() ? "The bottom slot stays open; drag its top edge to resize it." : undefined;
 const slotHasNoFullScreen = () =>
   inBottomSlot()
     ? "The bottom slot has no full screen; drag its top edge to make it taller."
@@ -300,7 +299,7 @@ export interface ShortcutAction {
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
-  /** Why the action does nothing in this layout (the bottom slot's pane toggles), or undefined
+  /** Why the action does nothing in this layout (the bottom slot's full-screen toggle), or undefined
    *  when it acts: one sentence that says what to do instead. With a reason, Settings → Shortcuts
    *  leaves it out, its chord holds against no other action, and its native menu item, which
    *  stays in the menu, shows the reason when it fires. */
@@ -603,9 +602,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+\\",
     scope: "team",
     windowScope: "main",
-    // The bottom slot is always there: nothing to toggle.
-    available: notBottomSlot,
-    unlisted: slotStaysOpen,
+    // Shows and hides the bottom slot as it did the pane.
+    palette: "View",
     run: () => {
       // The terminal layout is one for every team (D39), so this acts even in the empty
       // state (last workspace closed): it needs a team, not a focused workspace.
@@ -913,7 +911,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     macCmdOnly: true,
     run: () => {
       if (flipFocusedAgentTile()) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
+      // The workspace whose tile holds the keyboard when a slot area shows it, else the active one.
+      const { teamKey, workspace: active } = getActiveWorkspaceContext();
+      const workspace = keyboardWorkspaceOf(teamKey) ?? active;
       if (!workspace) return;
       const activeTabId = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
       if (!activeTabId) return;

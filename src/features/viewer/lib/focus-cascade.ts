@@ -12,12 +12,7 @@ import { queryAllShown, queryShown } from "@/shared/lib/warm-scopes";
 import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
-import {
-  isBottomSlot,
-  isRightSlot,
-  isTerminalColumnShown,
-  isTerminalVisible,
-} from "./terminal-column";
+import { isRightSlot, isTerminalColumnShown, isTerminalVisible } from "./terminal-column";
 import {
   pickMruResumeTarget,
   railsFromOrder,
@@ -489,8 +484,6 @@ export function toggleRightPaneWithFocus(teamKey: string): void {
  */
 export function toggleTerminalWithFocus(teamKey: string): void {
   const state = getViewerState();
-  // The bottom slot is always there: nothing hides it.
-  if (isBottomSlot(state)) return;
   const current = state.layoutMode ?? "shared";
   if (current === "viewer") {
     state.setLayoutMode(state.lastTerminalMode);
@@ -521,8 +514,6 @@ export function toggleTerminalWithFocus(teamKey: string): void {
  * for the keyboard shortcut and the menu item, which share the registry action.
  */
 export function revealOrToggleTerminal(teamKey: string): void {
-  // The bottom slot is always there: nothing hides it.
-  if (isBottomSlot(getViewerState())) return;
   const active = typeof document === "undefined" ? null : document.activeElement;
   const host = cliHostRoot();
   // The Agents pane shares the terminal section: hiding the CLI unmounts it, so focus in it

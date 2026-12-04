@@ -104,8 +104,8 @@ export function useHasFocusedWorkspace(teamKey: string): boolean {
   });
 }
 
-/** Whether the CLI pane is on screen (one setting for every team, D39); the bottom slot always
- *  is. */
+/** Whether the CLI pane is on screen (one setting for every team, D39); the bottom slot is unless
+ *  collapsed. */
 export function useTerminalVisible(): boolean {
   return useViewerStore(isTerminalVisible);
 }

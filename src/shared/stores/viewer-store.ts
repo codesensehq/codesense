@@ -27,6 +27,7 @@ import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
 import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
 import {
+  isBottomSlot,
   isRightSlot,
   isTerminalColumnShown,
   isTerminalVisible,
@@ -951,6 +952,10 @@ export function closeAskedAt(sessionId: string): number | undefined {
  *  leaves and the hide itself. Until its host answers, a hiding tab still shows
  *  on the strip — these count it gone already, and a fold waits on it. */
 const hidingSessions = new Map<string, { key: string; done: Promise<void> }>();
+
+/** A first run settled the pane hidden before the bottom slot's setting landed. The slot starts
+ *  shown, so its arrival shows it, unless a toggle has chosen since. */
+let settledHiddenBeforeSlot = false;
 
 /** Log a refused layout verb. The host's next announcement stays the truth. */
 function logLayoutVerb(verb: string): (e: unknown) => void {
@@ -9271,6 +9276,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   setLayoutMode: (mode) => {
+    settledHiddenBeforeSlot = false;
     beginContextNavigation();
     set({
       layoutMode: mode,
@@ -9361,7 +9367,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   settleInitialLayout: (teamKey) => {
     const s = get();
     if (s.layoutMode !== null) return;
-    const mode = activeForegroundTiles(s, teamKey).length > 0 ? "shared" : "viewer";
+    // The bottom slot starts shown: ⌘\ hides it.
+    const shown = isBottomSlot(s) || activeForegroundTiles(s, teamKey).length > 0;
+    const mode = shown ? "shared" : "viewer";
+    settledHiddenBeforeSlot = !shown;
     set({
       layoutMode: mode,
       terminalVisible: mode !== "viewer",
@@ -9799,6 +9808,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const input = withoutRetiredAuthority(raw);
     if (!input) return outcome;
     const rightSlotBefore = isRightSlot(get());
+    const showSlot = input.kind === "bottomSlot" && input.on && settledHiddenBeforeSlot;
+    if (input.kind === "bottomSlot") settledHiddenBeforeSlot = false;
     set((s) => {
       const applied = applyLayoutInput(s.terminalLayout, input);
       outcome = applied.outcome;
@@ -9810,6 +9821,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         ...(answered ? { terminalHostsUnreachable: false } : {}),
       };
     });
+    if (showSlot && get().layoutMode === "viewer") {
+      set({ layoutMode: "shared", terminalVisible: true, lastTerminalMode: "shared" });
+      get().persistState();
+    }
     // A host push can return focus to This Mac without a viewer selection verb.
     // Save that clearing too, so restart cannot resurrect the old remote choice.
     if (input.kind === "change" && focusChanged && get().stateLoaded) get().persistState();
@@ -13512,6 +13527,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // The saved orders replace the live ones: nothing computed or queued over them survives.
     tileOrderCache.clear();
     provisionalMoves.clear();
+    settledHiddenBeforeSlot = false;
     // The hydrate pull: `main`'s satellite-owned map, fetched alongside the prefs and
     // current before anything below applies, so a tab that moved to another window
     // before `main` saved is dropped by the guard. It never rejects.

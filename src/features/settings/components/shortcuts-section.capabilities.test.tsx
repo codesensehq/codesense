@@ -144,13 +144,15 @@ describe("the Settings sidebar index with PDF export off", () => {
 });
 
 describe("Settings → Shortcuts with the bottom slot", () => {
-  const TOGGLES = ["viewer.toggle-terminal", "viewer.toggle-console"];
+  const TOGGLES = ["viewer.toggle-console"];
   afterEach(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
 
   it("lists no row for the toggles the slot makes do nothing", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     render(<ShortcutsSection query="" />);
     for (const id of TOGGLES) expect(screen.queryByTestId(`shortcut-row-${id}`), id).toBeNull();
+    // ⌘\ shows and hides the slot, so it keeps its row.
+    expect(screen.getByTestId("shortcut-row-viewer.toggle-terminal")).toBeInTheDocument();
     // The rest are untouched.
     expect(screen.getByTestId(EXPORT_ROW)).toBeInTheDocument();
   });

@@ -172,7 +172,9 @@ beforeEach(() => {
 describe("CommandPaletteMount", () => {
   it("indexes ALL teams incl. curated-out ones (G1/AC-2 curation transparency)", () => {
     render(<CommandPaletteMount />);
-    // The curated-out "hidden" team is reachable from the palette.
+    // The curated-out "hidden" team is reachable from the palette. The app's actions lead the
+    // unsearched list, so search for the teams.
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "team" } });
     expect(screen.getByText("hidden")).toBeInTheDocument();
     expect(screen.getByText("shown")).toBeInTheDocument();
   });
@@ -275,6 +277,7 @@ describe("CommandPaletteMount", () => {
     );
     act(() => useUiStore.setState({ commandPaletteOpen: false }));
     act(() => useUiStore.setState({ commandPaletteOpen: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "team" } });
     await waitFor(() => expect(screen.getByText("hidden")).toBeInTheDocument());
     expect(mockListContextFiles).toHaveBeenCalledTimes(2);
   });
@@ -453,6 +456,8 @@ describe("CommandPaletteMount", () => {
       },
       {},
     );
+    // Turning the bottom slot on can change the layout mode too, so the case restores the store.
+    const before = useViewerStore.getState();
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
     try {
@@ -460,8 +465,11 @@ describe("CommandPaletteMount", () => {
       expect(screen.getByText("Open pane: Board")).toBeInTheDocument();
       expect(screen.queryByText("Open pane: Loose")).not.toBeInTheDocument();
     } finally {
-      useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
-      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+      useViewerStore.setState(before, true);
+      // The palette's list is capped: leftover panes would push later cases' rows out of it.
+      usePaneStore
+        .getState()
+        .setListing("acme:shown", { contentRoot: "/ctx", chain: ["shown"], panes: [] }, {});
     }
   });
 
