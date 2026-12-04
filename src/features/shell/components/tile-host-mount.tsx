@@ -115,16 +115,27 @@ import { focusTileCell, restoreTileView, tileNameOf } from "@/features/viewer/li
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
+  selectScopeTileRoot,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { readTileKeysFlag, resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
+import {
+  isWorkspaceScopeId,
+  teamOfScope,
+  type TileScopeId,
+} from "@/features/viewer/lib/tile-scope";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
 import { useViewProblem } from "@/features/viewer/lib/view-problem";
-import { registerLandmark, registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
+import {
+  registerLandmark,
+  registerLandmarkPart,
+  useLandmark,
+  type LandmarkStop,
+} from "@/shared/tiling/landmarks";
 import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
@@ -666,19 +677,48 @@ export function useTilesFlag(): boolean | null {
   return on;
 }
 
-/** `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none, so
- *  no terminal shows twice; the same switch lets a terminal move into a tile
- *  (`terminal-tile-window.ts`). The terminal section mounts it (`global-cli.tsx`). */
+/** One tile host: it draws the tree of `scope` (a team key draws the team's foreground, today's
+ *  every host) and the tile keys act on it. `teamKey` is the same prop by its older name.
+ *
+ *  - `landmark`: its F6 stop; `"tiles"` also registers the dividers stop after it.
+ *  - `role`: `"main"` for the one host a window draws as its main content, else a named region.
+ *  - `bodyLayer`: where its bodies draw; by default the main row's dock layer, null for its own.
+ *  - `edge`: it draws the window's pins and pinned pane; one host per window does.
+ *  - `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none, so
+ *    no terminal shows twice; the same switch lets a terminal move into a tile
+ *    (`terminal-tile-window.ts`).
+ *
+ *  The defaults are the one host the terminal section and a satellite mount
+ *  (`global-cli.tsx`, `satellite-shell.tsx`). */
 export function TileHostMount({
+  scope,
   teamKey,
+  landmark = "tiles",
+  role = "main",
+  bodyLayer,
+  edge = true,
   workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
 }: {
-  teamKey: string | null;
+  scope?: TileScopeId | null;
+  teamKey?: string | null;
+  landmark?: LandmarkStop;
+  role?: "main" | "region";
+  bodyLayer?: HTMLElement | null;
+  edge?: boolean;
   workspaceLeaves?: boolean;
 }) {
   const on = useTilesFlag();
   if (!on) return null;
-  return <ActiveTeamHost teamKey={teamKey} workspaceLeaves={workspaceLeaves} />;
+  return (
+    <ScopeHost
+      scopeId={scope ?? teamKey ?? null}
+      landmark={landmark}
+      role={role}
+      bodyLayer={bodyLayer}
+      edge={edge}
+      workspaceLeaves={workspaceLeaves}
+    />
+  );
 }
 
 /** Returns tiled terminals no tile holds to their tray. Its own component, so a session list
@@ -699,20 +739,33 @@ export function WorkspaceTileCloseRule({ teamKey }: { teamKey: string | null }) 
   return null;
 }
 
-function ActiveTeamHost({
-  teamKey,
+/** The host of one scope. The tree, focus, expand, drags, resizes and the landmark's name are the
+ *  scope's; placement, cell tabs, the width floor and the leaves are its team's. */
+function ScopeHost({
+  scopeId,
+  landmark,
+  role,
+  bodyLayer: ownLayer,
+  edge,
   workspaceLeaves,
 }: {
-  teamKey: string | null;
+  scopeId: TileScopeId | null;
+  landmark: LandmarkStop;
+  role: "main" | "region";
+  bodyLayer: HTMLElement | null | undefined;
+  edge: boolean;
   workspaceLeaves: boolean;
 }) {
-  // Hosting workspace leaves, the host draws the team's whole tree, a preset's included.
+  const teamKey = scopeId ? teamOfScope(scopeId) || null : null;
+  // Hosting workspace leaves, the host draws a team's whole tree, a preset's included.
   const root = useViewerStore((s) =>
-    !teamKey
+    !scopeId
       ? null
-      : workspaceLeaves
-        ? selectForegroundTileRoot(s, teamKey)
-        : (activeForegroundLayout(s, teamKey)?.root ?? null),
+      : isWorkspaceScopeId(scopeId)
+        ? selectScopeTileRoot(s, scopeId)
+        : workspaceLeaves
+          ? selectForegroundTileRoot(s, scopeId)
+          : (activeForegroundLayout(s, scopeId)?.root ?? null),
   );
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
@@ -723,33 +776,44 @@ function ActiveTeamHost({
   const tileHostRef = useTileHostRef();
   // The owner's reports for the tiles another window's claim waits on.
   useEffect(() => startBodyMovable(), []);
-  const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
-  // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
+  const pins = useMemo(
+    () => (edge && orgRoot ? new Set(pinKeys) : NO_PINS),
+    [edge, orgRoot, pinKeys],
+  );
+  // The bar's pin, drawn in its place: the docked column, or over the tiles when folded. Only the
+  // host with the window's edge draws it.
   const docked = useBarDocked();
-  const paneOver = usePinnedEdge((s) => s.folded && s.overlay);
-  const paneKey = usePinnedEdge((s) => (docked || paneOver ? s.open : null));
-  const paneSlot = useRightBarDock((s) => s.slot);
-  const bodyLayer = useRightBarDock((s) => s.layer);
+  const paneOver = usePinnedEdge((s) => edge && s.folded && s.overlay);
+  const paneKey = usePinnedEdge((s) => (edge && (docked || paneOver) ? s.open : null));
+  const dockSlot = useRightBarDock((s) => s.slot);
+  const paneSlot = edge ? dockSlot : null;
+  const dockLayer = useRightBarDock((s) => s.layer);
+  const bodyLayer = ownLayer === undefined ? dockLayer : ownLayer;
   // Halved while the renderer is under memory pressure; keep predicates still win.
   const keepAliveCap = useTileKeepAliveCap();
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
-  useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
-  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
+  useEffect(() => (scopeId ? feedTileFocus(scopeId) : undefined), [scopeId]);
+  const focused = useTileFocus((s) => (scopeId ? focusOfTeam(s.byTeam, scopeId).focused : null));
   const tabs = useMemo(() => ({ ...cellTabs, focused }), [cellTabs, focused]);
-  // The tiles are the window's `main` and an F6 stop, inert under an open sheet.
-  const landmarkRef = useLandmark("tiles");
-  const label = useViewerStore((s) => tilesLandmarkLabel(s, teamKey));
+  // The tiles are the window's `main` (or a named region) and an F6 stop, inert under an open
+  // sheet.
+  const landmarkRef = useLandmark(landmark);
+  const label = useViewerStore((s) => tilesLandmarkLabel(s, scopeId));
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   useEffect(() => (hostEl ? inertUnderSheets(hostEl) : undefined), [hostEl]);
   // The bodies drawn in the main row's layer go inert with the tiles.
   useEffect(() => (bodyLayer ? inertUnderSheets(bodyLayer) : undefined), [bodyLayer]);
   // The bodies are drawn in the layer, outside the tiles' region: F6 still counts them in it.
-  useEffect(() => (bodyLayer ? registerLandmarkPart("tiles", bodyLayer) : undefined), [bodyLayer]);
+  useEffect(
+    () => (bodyLayer ? registerLandmarkPart(landmark, bodyLayer) : undefined),
+    [landmark, bodyLayer],
+  );
   // The dividers are the stop after the tiles: F6 lands on the first, and the arrows move it.
+  // Another stop's dividers are in its own stop.
   useEffect(() => {
-    const host = hostEl?.querySelector<HTMLElement>("[data-tile-host]");
+    const host = landmark === "tiles" && hostEl?.querySelector<HTMLElement>("[data-tile-host]");
     return host ? registerLandmark("dividers", host, { only: "[data-tile-divider]" }) : undefined;
-  }, [hostEl]);
+  }, [landmark, hostEl]);
   const hostRef = useCallback(
     (el: HTMLDivElement | null) => {
       landmarkRef(el);
@@ -774,53 +838,53 @@ function ActiveTeamHost({
     }),
     [teamKey, workspaces, workspaceLeaves],
   );
-  // A drag over one team's tiles ends when another team shows.
-  useEffect(() => cancelTileDrag, [teamKey]);
+  // A drag over one scope's tiles ends when another scope shows.
+  useEffect(() => cancelTileDrag, [scopeId]);
   // A divider's release and its double-click's even-out are each one layout step: saved once,
   // recorded once for undo. Its key steps are saved too, with no undo step recorded here.
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[], cause: SizesCommitCause) => {
       const keyed = cause === "key";
-      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: !keyed, keyed });
+      if (scopeId) resizeTileSplit(scopeId, path, sizes, { record: !keyed, keyed });
     },
-    [teamKey],
+    [scopeId],
   );
   // An expanded tile fills the area, or spans its row or column; the tiles it hides stay
   // mounted (`TileHost`'s zoom path).
-  const view = useTileExpand((s) => (teamKey ? tileViewOf(s.byTeam, teamKey) : null));
+  const view = useTileExpand((s) => (scopeId ? tileViewOf(s.byTeam, scopeId) : null));
   const expandedCell = view?.cell ?? null;
   const zoom = useMemo(
     () => (view && root ? tileViewZoomOf(root, view.cell, view.mode) : null),
     [view, root],
   );
   const expandName =
-    teamKey && zoom && expandedCell
-      ? tileNameOf(teamKey, tabs.cells.get(expandedCell)?.active ?? expandedCell)
+    scopeId && zoom && expandedCell
+      ? tileNameOf(scopeId, tabs.cells.get(expandedCell)?.active ?? expandedCell)
       : null;
   const expandHidden = hiddenLeavesOf(root, zoom).length;
   // A cell that left the tree, or no longer has anything to hide that way, ends its expand.
   useEffect(() => {
-    if (teamKey && view && root && !zoom) useTileExpand.getState().restore(teamKey);
-  }, [teamKey, view, root, zoom]);
+    if (scopeId && view && root && !zoom) useTileExpand.getState().restore(scopeId);
+  }, [scopeId, view, root, zoom]);
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
     <div
       ref={hostRef}
-      role="main"
+      role={role}
       aria-label={label}
       data-tile-host-mount=""
       onKeyDown={(e) => {
-        if (e.key === "Escape" && teamKey && zoom && isExpandEscapeTarget(e.target)) {
-          restoreTileView(teamKey);
-          if (expandedCell) focusTileCell(teamKey, expandedCell);
+        if (e.key === "Escape" && scopeId && zoom && isExpandEscapeTarget(e.target)) {
+          restoreTileView(scopeId);
+          if (expandedCell) focusTileCell(scopeId, expandedCell);
         }
       }}
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
-      {teamKey && (
+      {scopeId && (
         <TileExpandChip
-          teamKey={teamKey}
+          teamKey={scopeId}
           name={expandName}
           hidden={expandHidden}
           cell={expandedCell}

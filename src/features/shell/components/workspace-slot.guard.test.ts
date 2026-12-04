@@ -11,7 +11,10 @@ import { describe, expect, it } from "vitest";
 const src = resolve(__dirname, "../../..");
 /** Main's slot host files. `GlobalCli`, the team foreground it holds, keys its CLIs by team by
  *  design and is not listed. */
-const HOST_FILES = ["features/shell/components/workspace-slot.tsx"];
+const HOST_FILES = [
+  "features/shell/slots/slot-frame.tsx",
+  "features/shell/slots/workspace-slot.tsx",
+];
 
 /** The source with comments blanked, so a mention in prose is not code. */
 const code = (file: string) =>
