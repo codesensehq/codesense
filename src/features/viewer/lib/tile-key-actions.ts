@@ -1185,12 +1185,19 @@ export function placeKeysInTiles(
   if (!scope) return null;
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
   const join = currentWorkspaceOf(scope, recent);
+  const teamKey = teamOfScope(scopeId);
   const placed: string[] = [];
   const held: string[] = [];
   const full: string[] = [];
   let layout = scope.layout;
   for (const key of keys) {
-    if (cellHoldingKey(layout, key) || scopeHoldingKey(scopeId, key)) {
+    // A file another window holds stays there, as `tryOpenKeyInTiles` leaves it, unfocused.
+    const item = itemKeyOfTileTab(teamKey, key);
+    if (
+      cellHoldingKey(layout, key) ||
+      scopeHoldingKey(scopeId, key) ||
+      (item && satelliteHolds(teamKey, item.id))
+    ) {
       held.push(key);
       continue;
     }
@@ -1202,6 +1209,8 @@ export function placeKeysInTiles(
     layout = next.layout;
     placed.push(key);
   }
+  // A key not yet open starts clean, as `tryOpenKeyInTiles` starts it.
+  for (const key of placed) forgetFileTileState(key);
   if (placed.length > 0)
     commit(scope, layout, { gesture: "tile.open" }, undefined, { record: false });
   return { placed, held, full };
