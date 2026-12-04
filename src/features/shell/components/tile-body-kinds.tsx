@@ -51,7 +51,13 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   {
     kind: "notes",
     matches: ofKind("notes"),
-    Body: ({ tileKey }) => <ScratchSlotBody panelId={`tile:${tileKey}`} />,
+    // A column the tile's height, as the right pane's section is: the panel grows into it with
+    // `flex-1 min-h-0`, so its note scrolls inside the tile instead of growing past it.
+    Body: ({ tileKey }) => (
+      <div className="flex h-full min-h-0 flex-col">
+        <ScratchSlotBody panelId={`tile:${tileKey}`} />
+      </div>
+    ),
     skeleton: skeleton("notes"),
   },
   { kind: "inbox", matches: ofKind("inbox"), Body: InboxTileBody, skeleton: skeleton("inbox") },

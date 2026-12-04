@@ -41,7 +41,6 @@ beforeEach(() => {
   resetStatusLineForTests();
   persistState.mockClear();
   backend.pins = ["notes:scratch", "file:usage.md"];
-  localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
   useViewerStore.setState({ rightPaneOpen: true, rightPaneRatio: 0.4, persistState });
   useRightBarDock.setState({ mainRow: 520 });
 });
