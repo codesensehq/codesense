@@ -53,4 +53,20 @@ describe("tileBodyKinds", () => {
     );
     expect(notes.panelId).toBe("tile:notes:scratch");
   });
+
+  it("gives Notes a column the tile's height, so its note scrolls inside the tile", () => {
+    const kind = tileBodyKinds.find((k) => k.kind === "notes")!;
+    const { container } = render(
+      createElement(kind.Body, {
+        tileKey: "notes:scratch",
+        context: { visible: true, reportLoading: () => {} },
+        place: { orgRoot: "/home/me/code", team: null },
+      }),
+    );
+    // The panel's root is `flex-1 min-h-0`: it is bounded only inside a flex column.
+    const column = container.firstElementChild as HTMLElement;
+    expect(column.className.split(" ")).toEqual(
+      expect.arrayContaining(["flex", "flex-col", "h-full", "min-h-0"]),
+    );
+  });
 });

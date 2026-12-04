@@ -15,7 +15,9 @@ import { create } from "zustand";
 
 import { openKeyInTiles, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { currentWindowLabel } from "@/shared/lib/current-window";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
@@ -63,6 +65,27 @@ export const usePinnedEdge = create<PinnedEdgeState>(() => ({
   returnFocus: null,
 }));
 
+/** The pins a window's bar holds until the person empties it: its org's Inbox and the scratch
+ *  Notes. */
+export const defaultPins = (org: string) => [`inbox:${org}`, "notes:scratch"];
+
+/** Where a window records that the person emptied its bar for `org`. Only the person's own write
+ *  of an empty list sets it, so a store that reads empty on its own (a lost or moved file, another
+ *  profile) never counts as emptied, and the defaults come back there. */
+const emptiedKey = (org: string) => `codesense.pinned-edge.emptied:${org}:${currentWindowLabel()}`;
+
+/** Whether the person emptied this window's bar for `org`, so an empty read stays empty. */
+export const emptiedByPerson = (org: string) => localStorage.getItem(emptiedKey(org)) !== null;
+
+/** Records a kept write of `keys` for the active org: an empty list is the person emptying the
+ *  bar, and any pin clears that. */
+function recordEmptied(keys: string[]) {
+  const org = useOrgStore.getState().activeOrgSlug;
+  if (org === null) return;
+  if (keys.length === 0) localStorage.setItem(emptiedKey(org), "1");
+  else localStorage.removeItem(emptiedKey(org));
+}
+
 /** Reads this window's pins into the bar. */
 export async function loadPins(): Promise<string[]> {
   const pins = await readWindowPins();
@@ -91,6 +114,7 @@ export async function replacePins(keys: string[]): Promise<boolean> {
     if (result.refused === "full") postStatusLine({ text: BAR_FULL_LINE, kind: "info" });
     return false;
   }
+  recordEmptied(keys);
   keep(keys);
   return true;
 }
@@ -213,19 +237,27 @@ function isPlaced(teamKey: string, key: string): boolean {
 }
 
 /** ⌘J with the tiles flag on: closes the bar when it shows a pin, else shows the pin it showed
- *  last (the first pin before any is used). A pin that is also placed focuses its tile instead.
+ *  last (the first pin before any is used), and in an empty bar pins the defaults again first. A pin that is also placed focuses its tile instead.
  *  Folded, it opens or closes the overlay and says why the bar is folded. */
 export function openLastPinOverlay(from?: HTMLElement) {
   const { pins, open, lastUsed, folded, overlay } = usePinnedEdge.getState();
   if (folded && overlay) return closePinOverlay();
   if (!folded && barShowing()) return setBarOpen(false);
   const key = [open, lastUsed].find((k) => k !== null && pins.includes(k)) ?? pins[0];
-  if (key === undefined) return;
+  // An empty bar pins the defaults again and shows the first: the toggle is always a way back.
+  if (key === undefined) return void restoreDefaultPins(from);
   const teamKey = getActiveTeamKey();
   if (isPlaced(teamKey, key)) return openKeyInTiles(teamKey, key);
   if (!folded) return showPin(key);
   postBarFolded();
   openPinOverlay(key, from);
+}
+
+/** Pins the active org's defaults into an empty bar and shows the first. */
+async function restoreDefaultPins(from?: HTMLElement) {
+  const org = useOrgStore.getState().activeOrgSlug;
+  if (org === null || usePinnedEdge.getState().pins.length > 0) return;
+  if (await replacePins(defaultPins(org))) openLastPinOverlay(from);
 }
 
 /** ⇧⌘I with the tiles flag on: the Inbox wherever it is. A placed Inbox is focused in its tile,

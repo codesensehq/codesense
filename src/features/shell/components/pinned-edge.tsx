@@ -22,6 +22,8 @@ import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
   BAR_FOLDED_TOGGLE,
   closePinOverlay,
+  defaultPins,
+  emptiedByPerson,
   followPinRewrites,
   loadPins,
   openLastPinOverlay,
@@ -32,7 +34,7 @@ import {
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
 import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
-import { currentWindowLabel, isMainWindow } from "@/shared/lib/current-window";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -42,20 +44,10 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
-/** The defaults a window's first flag-on launch pins: its org's Inbox and the scratch Notes. */
-const defaultPins = (org: string) => [`inbox:${org}`, "notes:scratch"];
-
-/** Where a window records that its org's defaults were seeded. The store reads an absent entry
- *  and an empty one alike, so the record is what keeps an emptied edge empty. */
-const seededKey = (org: string) => `codesense.pinned-edge.seeded:${org}:${currentWindowLabel()}`;
-
-/** Seeds the defaults once, at the first flag-on launch: an existing entry is kept, even an
- *  empty one. */
+/** Pins the defaults into a bar that reads empty, unless the person emptied it themselves. */
 async function seedDefaults(org: string, pins: string[]) {
-  const key = seededKey(org);
-  if (localStorage.getItem(key) !== null) return;
-  if (pins.length === 0 && !(await replacePins(defaultPins(org)))) return;
-  localStorage.setItem(key, "1");
+  if (pins.length > 0 || emptiedByPerson(org)) return;
+  await replacePins(defaultPins(org));
 }
 
 /** Whether this window draws the edge: the main window, with the tiles flag on. Null in the
@@ -162,18 +154,28 @@ interface PinStripProps {
   waiting?: number | null;
 }
 
+/** The toggle's tooltip while the bar holds no pin: a click pins the defaults again. */
+export const EMPTY_BAR_TOGGLE = "Open right bar with Inbox and Notes";
+
 /** The bar's toggle: opens and closes the docked bar, or the folded bar over the tiles. */
 function BarToggle() {
   const docked = useBarDocked();
   const folded = usePinnedEdge((s) => s.folded);
   const over = usePinnedEdge((s) => s.folded && s.overlay);
+  const empty = usePinnedEdge((s) => s.pins.length === 0);
   const expanded = folded ? over : docked;
   const label = folded
     ? over
       ? "Right bar, open over the tiles"
       : "Right bar, opens over the tiles: window too narrow to dock it"
     : "Right bar";
-  const tip = folded && !over ? BAR_FOLDED_TOGGLE : expanded ? "Close right bar" : "Open right bar";
+  const tip = empty
+    ? EMPTY_BAR_TOGGLE
+    : folded && !over
+      ? BAR_FOLDED_TOGGLE
+      : expanded
+        ? "Close right bar"
+        : "Open right bar";
   return (
     <button
       type="button"
@@ -192,7 +194,8 @@ function BarToggle() {
   );
 }
 
-/** The bar's rail: its toggle, then one strip per pin, in order. */
+/** The bar's rail: its toggle, then one strip per pin, in order. The rail draws with no pins too,
+ *  so its toggle is always the way back to an emptied bar. */
 export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   const pins = usePinnedEdge((s) => s.pins);
   const selected = usePinnedEdge((s) => s.open);
@@ -200,8 +203,8 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   const docked = useBarDocked();
   // The pin the bar shows now, docked or over the tiles.
   const open = docked || over ? selected : null;
-  // An F6 stop between the tiles and the strip while the edge holds a pin.
-  const landmarkRef = useLandmark("pinned-edge", pins.length > 0);
+  // An F6 stop between the tiles and the strip.
+  const landmarkRef = useLandmark("pinned-edge");
   const edge = useRef<HTMLElement | null>(null);
   const edgeRef = useCallback(
     (el: HTMLElement | null) => {
@@ -211,7 +214,6 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
     [landmarkRef],
   );
   useOverlayFocus(over ? selected : null, edge);
-  if (pins.length === 0) return null;
   return (
     <aside
       ref={edgeRef}
@@ -221,7 +223,7 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
       className="flex w-8 flex-shrink-0 flex-col items-center gap-1 border-l border-border bg-background py-1.5"
     >
       <BarToggle />
-      <hr role="presentation" className="w-4 flex-shrink-0 border-border" />
+      {pins.length > 0 && <hr role="presentation" className="w-4 flex-shrink-0 border-border" />}
       <div
         data-pin-list=""
         className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto"
