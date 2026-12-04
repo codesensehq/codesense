@@ -49,8 +49,8 @@ import { AgentDetailPane } from "./agent-detail";
  */
 
 const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
-vi.mock("@/features/shell/components/tile-host-mount", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/features/shell/components/tile-host-mount")>()),
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
   useTilesFlag: () => tiles.on,
 }));
 

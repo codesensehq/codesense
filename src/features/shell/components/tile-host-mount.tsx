@@ -101,9 +101,7 @@ import {
   useTileGridDrawn,
 } from "@/features/viewer/lib/tile-arrangement";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import { isMainWindow } from "@/shared/lib/current-window";
-import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { tilesBottomSlotEnabled } from "@/shared/lib/tiles-bottom-slot";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -117,8 +115,7 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
-import { readTileFlag } from "@/shared/tiling/hosted-frame";
-import { readTileKeysFlag, resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
+import { resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
@@ -620,45 +617,7 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   );
 }
 
-/** The boot read a reader settled, and what it found: a reader mounted after it draws at once. */
-let ready: { boot: Promise<boolean>; on: boolean } | null = null;
-
-/**
- * Whether tiles are on this session; null until the boot value is read and, with it on, the
- * frame checks and the store have it. The one read of the flag the tile host and the terminal
- * section share: a remount after the read starts from its value, never from off.
- */
-export function useTilesFlag(): boolean | null {
-  const boot = tilesEnabled();
-  const [on, setOn] = useState<boolean | null>(ready?.boot === boot ? ready.on : null);
-  const applyLayout = useViewerStore((s) => s.applyLayout);
-  useEffect(() => {
-    if (on !== null) return;
-    let live = true;
-    void (async () => {
-      const enabled = await tilesEnabled();
-      // The bottom slot's setting, read beside the checks below; only `main` has a bottom. Its
-      // own chain, so a slow settings read never holds tiles back. It never rejects, and it is the
-      // store's, so it lands even if this host has gone.
-      if (enabled && isMainWindow())
-        void tilesBottomSlotEnabled().then((slot) => {
-          if (slot) applyLayout({ kind: "bottomSlot", on: true });
-        });
-      // The frame checks read the same flag; they have it before any tile frame exists.
-      if (enabled) await readTileFlag();
-      // And the tile keys: no key reaches a tile before they know the flag.
-      if (enabled) await readTileKeysFlag();
-      // A tile's terminals leave the strip and tray only while tiles are on.
-      if (enabled) applyLayout({ kind: "tiles", on: true });
-      ready = { boot, on: enabled };
-      if (live) setOn(enabled);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [on, boot, applyLayout]);
-  return on;
-}
+export { useTilesFlag };
 
 /** `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none, so
  *  no terminal shows twice; the same switch lets a terminal move into a tile

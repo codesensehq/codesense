@@ -184,7 +184,8 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     return rows;
   }
 
-  const managerRows = (team: PlannedTeam) => {
+  /** Pushes one team's manager trees and returns its unmanaged roots, to be pushed by the caller. */
+  const pushManagerTrees = (team: PlannedTeam) => {
     const roots = groupByManager(team.rows, team.launchers);
     // The full resolved graph owns manager identity, even when every report is filtered out.
     const managers = new Set(Object.values(team.launchers));
@@ -221,7 +222,8 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
   };
 
   if (input.arrange === "manager" && input.teamHeads === false) {
-    const lone = input.teams.map((team) => ({ team, ...managerRows(team) }));
+    const lone: ReturnType<typeof pushManagerTrees>[] = [];
+    for (const team of input.teams) lone.push(pushManagerTrees(team));
     if (lone.some((t) => t.unmanaged.length > 0)) {
       rows.push({ kind: "manager-head", key: "unmanaged", label: "No manager" });
       for (const t of lone) for (const root of t.unmanaged) t.walk(root, 0, null);
@@ -245,7 +247,7 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
     });
     if (folded) continue;
     if (input.arrange === "manager") {
-      const { unmanaged, walk } = managerRows(team);
+      const { unmanaged, walk } = pushManagerTrees(team);
       if (unmanaged.length) {
         rows.push({ kind: "manager-head", key: `unmanaged:${teamKey}`, label: "No manager" });
         for (const root of unmanaged) walk(root, 0, null);

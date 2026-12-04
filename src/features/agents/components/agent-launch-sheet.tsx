@@ -139,7 +139,7 @@ import { useAgentsStore, watchAgentList } from "../stores/agents-store";
 import { draftFromDefinition, emptyDraft, formFromDraft } from "../lib/agent-form";
 import { useAgentPreview } from "../lib/use-agent-preview";
 import { FacePicker } from "./face-picker";
-import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import {
   formatKeystrokeDisplay,
   formatModifiersDisplay,

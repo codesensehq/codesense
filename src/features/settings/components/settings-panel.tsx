@@ -20,7 +20,7 @@ import { PhasesSection } from "./phases-section/phases-section";
 import { ProjectionExcludesSection } from "./projection-excludes-section";
 import { RepoSection } from "./repo-section";
 import { ShortcutsSection } from "./shortcuts-section";
-import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { SettingsSidebar, SECTION_NAV_ITEMS, sectionHasContent } from "./settings-sidebar";
 
 /**

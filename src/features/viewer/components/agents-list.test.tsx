@@ -285,8 +285,8 @@ vi.mock("@tanstack/react-virtual", async (importOriginal) => {
 
 // Tiles on is the one flag the list reads: it draws no team control or word.
 let tilesOn: boolean | null = false;
-vi.mock("@/features/shell/components/tile-host-mount", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/features/shell/components/tile-host-mount")>()),
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
   useTilesFlag: () => tilesOn,
 }));
 
@@ -9451,6 +9451,23 @@ describe("with tiles on, the list names no team", () => {
       const options = within(select).getAllByRole("option");
       expect(options.length).toBeGreaterThan(1);
       expect(options.some((o) => (o.textContent ?? "").includes(" · "))).toBe(!on);
+    });
+
+    it("the toast action for an agent a search hides reads as the clear button does", async () => {
+      twoTeams();
+      renderList();
+      await screen.findByRole("button", { name: agentRow(/worker/) });
+      fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "worker" } });
+      const worker = await screen.findByRole("button", { name: agentRow(/worker/) });
+      fireEvent.click(worker.closest(".ag-row")!.querySelector(".ag-via-pill")!);
+      expect(toast).toHaveBeenCalledWith(
+        "lead is hidden by the current search or filter.",
+        expect.objectContaining({
+          action: expect.objectContaining({
+            label: on ? "Clear search and filters" : "Clear search, filters and teams",
+          }),
+        }),
+      );
     });
 
     it("the empty and no-match copy and the clear action", async () => {

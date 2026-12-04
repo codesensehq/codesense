@@ -8,7 +8,7 @@ import { SettingsSidebar, SECTION_NAV_ITEMS, sectionHasContent } from "./setting
 import { GENERAL_ROW_SPEC_LIST } from "./general-section";
 
 let tilesOn: boolean | null = false;
-vi.mock("@/features/shell/components/tile-host-mount", () => ({
+vi.mock("@/features/shell/lib/use-tiles-flag", () => ({
   useTilesFlag: () => tilesOn,
 }));
 

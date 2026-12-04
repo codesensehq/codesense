@@ -94,7 +94,7 @@ import { agentPinId, agentRowKey, type AgentPin } from "@/shared/lib/agent-pins"
 import type { AgentStatus } from "@/shared/lib/agent-status-config";
 import { parseSyntheticRepoKey, workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
-import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { computeTeamGlyphMap, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";

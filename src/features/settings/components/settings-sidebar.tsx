@@ -13,12 +13,12 @@ import {
   MessageSquare,
 } from "lucide-react";
 
-import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { InfoTip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
   WORKSPACE_ROW_SPECS,
-  workspaceRowSpecs,
+  TEAMLESS_WORKSPACE_ROW_SPECS,
 } from "@/features/settings/components/workspace-section/lib/workspace-row-specs";
 import type { SectionKey } from "@/features/settings/lib/types";
 import { rowMatches, type SettingRowSpec } from "@/features/settings/lib/row-matches";
@@ -91,8 +91,8 @@ export function sectionHasContent(
   const specs =
     key === "general"
       ? generalSpecs
-      : key === "workspace"
-        ? workspaceRowSpecs(teamless)
+      : key === "workspace" && teamless
+        ? TEAMLESS_WORKSPACE_ROW_SPECS
         : SECTION_ROW_SPECS[key];
   return specs.some((spec) => rowMatches(spec, query));
 }

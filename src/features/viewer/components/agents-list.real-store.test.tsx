@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@/test-utils";
+import { fireEvent, render, screen, waitFor } from "@/test-utils";
 
 import type { AgentSessionRow } from "@/tauri/commands";
 import { seedAgentListFixture } from "../lib/agent-list-test-fixture";
@@ -16,8 +16,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
  */
 
 let tilesOn: boolean | null = true;
-vi.mock("@/features/shell/components/tile-host-mount", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/features/shell/components/tile-host-mount")>()),
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
   useTilesFlag: () => tilesOn,
 }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -128,6 +128,12 @@ describe("the dock on the real viewer store", () => {
     expect(screen.queryAllByTestId("agents-team-group")).toHaveLength(0);
     expect(container.querySelectorAll(".ag-status-head").length).toBeGreaterThan(0);
     expect(screen.queryByTestId("agents-hidden-teams")).toBeNull();
+    expect(saved()).toEqual(before);
+
+    // The no-match clear action clears the search and filters, not the saved teams.
+    fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "nowhere-at-all" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(screen.getByLabelText("Find agents")).toHaveValue("");
     expect(saved()).toEqual(before);
 
     // Tiles off reads the same saved values again: By team, the other team hidden.

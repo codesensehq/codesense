@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useOrgStore } from "@/shared/stores/org-store";
 import { openManageTeams } from "@/features/shell/manage-teams-virtual-tab";
-import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { SectionHeader } from "../section-header";
 import { ConfigCard } from "./config-card";
 import { MembersCard } from "./members-card";

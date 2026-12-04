@@ -65,7 +65,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 
 // Tiles on is the one flag the section reads: it draws no Teams card.
 let tilesOn: boolean | null = false;
-vi.mock("@/features/shell/components/tile-host-mount", () => ({
+vi.mock("@/features/shell/lib/use-tiles-flag", () => ({
   useTilesFlag: () => tilesOn,
 }));
 

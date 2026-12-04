@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { showAgent } from "./agents-tab-nav";
 import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import {
