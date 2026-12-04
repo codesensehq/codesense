@@ -35,6 +35,7 @@ import {
   formatKeystrokeDisplay,
   hasCtrlAndCmd,
 } from "@/shared/lib/shortcuts/keystroke";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { resolveBindings } from "@/shared/lib/shortcuts/registry";
 import {
   clearStatusLine,
@@ -471,12 +472,17 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
             <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, named.id)}>
               Duplicate
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, named.id)}>
-              {named.saved ? "Close" : "Close…"}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void deleteNamedWorkspaceTile(teamKey, named.id)}>
-              Delete
-            </DropdownMenuItem>
+            {/* The Foreman workspace is never closed or deleted. */}
+            {!isForemanWorkspaceId(named.id) && (
+              <>
+                <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, named.id)}>
+                  {named.saved ? "Close" : "Close…"}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void deleteNamedWorkspaceTile(teamKey, named.id)}>
+                  Delete
+                </DropdownMenuItem>
+              </>
+            )}
           </>
         )}
       </DropdownMenuContent>

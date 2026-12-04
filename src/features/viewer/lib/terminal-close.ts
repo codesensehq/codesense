@@ -7,6 +7,7 @@ import {
   sessionsRunningProcesses,
   type RunningJobs,
 } from "@/features/viewer/lib/cli-workspace/transport/terminal-session-source";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { activeWorkspaceIdForTeam } from "@/shared/lib/team-key";
 import { toast } from "sonner";
 import { restartRequest } from "@/shared/lib/agent-session-launcher";
@@ -415,12 +416,14 @@ export function hideWorkspace(teamKey: string, workspaceId: string): void {
 }
 
 /** End a tile, live or hidden in the tray — asking first if anything is running.
- *  Resolves false when the user cancels that confirmation. */
+ *  Resolves false when the user cancels that confirmation, or for the Foreman workspace, which
+ *  never ends. */
 export async function endWorkspace(
   teamKey: string,
   workspaceId: string,
   probed?: RunningBySession,
 ): Promise<boolean> {
+  if (isForemanWorkspaceId(workspaceId)) return false;
   const s = store();
   const live = s.workspaces[teamKey]?.find((w) => w.id === workspaceId);
   const shadow = s.softClosedWorkspaces[teamKey]?.[workspaceId];

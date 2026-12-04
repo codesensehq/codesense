@@ -12,6 +12,7 @@ import {
   selectArchivedAtMs,
   useWorkspaceArchiveStore,
 } from "@/shared/stores/workspace-archive-store";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { showsStoryStatus } from "@/shared/lib/workspace-kind-capabilities";
 import { openWorkspaceDoc } from "../lib/story-doc-gesture";
 import { useWorkspaceLabel } from "../hooks/use-workspace-label";
@@ -425,7 +426,8 @@ export function WorkspacePill({
       {liveTerminalCount}
     </span>
   );
-  const close = !isRoot && !dimmed && !compact && (
+  // The Foreman workspace stays open, so it has no close either.
+  const close = !isRoot && !isForemanWorkspaceId(ws.id) && !dimmed && !compact && (
     <InfoTip label={closeTooltip(closeVerb)}>
       <CloseControl
         data-testid={`workspace-tab-${ws.id}-close`}

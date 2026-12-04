@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { frozenTabMachineIn, isRemoteMachineId } from "@/features/machines/lib/machine-offline";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { useMachinesStore } from "@/features/machines/stores/machines-store";
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
 import {
@@ -539,6 +540,8 @@ function RowMenu({
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   if (!row.named && !workspace) return null;
   const unsaved = row.named && !row.saved;
+  // The Foreman workspace is never closed or deleted.
+  const stays = isForemanWorkspaceId(row.id);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -555,12 +558,12 @@ function RowMenu({
           <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>Open below</DropdownMenuItem>
         )}
         {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save…</DropdownMenuItem>}
-        {row.open && unsaved && (
+        {row.open && unsaved && !stays && (
           <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, row.id)}>
             Close…
           </DropdownMenuItem>
         )}
-        {row.open && !unsaved && (
+        {row.open && !unsaved && !stays && (
           <DropdownMenuItem
             onSelect={() =>
               row.named
@@ -581,7 +584,7 @@ function RowMenu({
             <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, row.id)}>
               Duplicate
             </DropdownMenuItem>
-            {!unsaved && (
+            {!unsaved && !stays && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => onDelete(row)}>
