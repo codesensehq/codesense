@@ -90,10 +90,11 @@ import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinn
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
+  MAIN_SLOT_LANDMARK_ORDER,
   focusLandmark,
   LANDMARK_ORDER,
 } from "@/shared/tiling/landmarks";
-import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { isBottomSlot, isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
@@ -258,8 +259,14 @@ const slotHasNoFullScreen = () =>
   inBottomSlot()
     ? "The bottom slot has no full screen; drag its top edge to make it taller."
     : undefined;
-/** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops. */
-const landmarkOrder = () => (inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER);
+/** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops; with main
+ *  the slot, main's stops lead, then the right edge, then the bottom's. */
+const landmarkOrder = () =>
+  isMainSlot(useViewerStore.getState())
+    ? MAIN_SLOT_LANDMARK_ORDER
+    : inBottomSlot()
+      ? BOTTOM_SLOT_LANDMARK_ORDER
+      : LANDMARK_ORDER;
 
 export interface ShortcutAction {
   id: string;

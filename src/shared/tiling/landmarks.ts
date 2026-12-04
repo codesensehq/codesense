@@ -54,6 +54,24 @@ export const BOTTOM_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
   "pinned-edge",
 ];
 
+/** Where an order places the second tile hosts' stops; without it they follow the dividers, or the
+ *  tiles in an order with no dividers. */
+export const AREA_STOPS: AreaStop = "area:*";
+
+/** The main window's stops with main a workspace slot beside the bottom (AC: per-area order):
+ *  main's strip, header and tiles, then the right edge, then the bottom's stop and the Agents dock
+ *  beside it. The bottom is an area stop of its own, never a second `tiles`. */
+export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
+  "title-bar",
+  "nav",
+  "strip",
+  "workspace-header",
+  "tiles",
+  "pinned-edge",
+  AREA_STOPS,
+  "dock",
+];
+
 const regions = new Map<LandmarkStop, HTMLElement>();
 const lastFocus = new WeakMap<HTMLElement, Element>();
 const parts = new Map<HTMLElement, LandmarkStop>();
@@ -111,8 +129,11 @@ export function focusLandmark(
   order: readonly LandmarkStop[] = LANDMARK_ORDER,
 ): boolean {
   const areas = [...regions.keys()].filter((stop) => stop.startsWith("area:"));
-  const after = order.includes("dividers") ? "dividers" : "tiles";
-  const stops = order.flatMap((stop) => (stop === after ? [stop, ...areas] : [stop]));
+  const stops = order.includes(AREA_STOPS)
+    ? order.flatMap((stop) => (stop === AREA_STOPS ? areas : [stop]))
+    : order.flatMap((stop) =>
+        stop === (order.includes("dividers") ? "dividers" : "tiles") ? [stop, ...areas] : [stop],
+      );
   const shown = stops.flatMap((stop) => {
     const el = regions.get(stop);
     return el && isShown(el) ? [el] : [];
