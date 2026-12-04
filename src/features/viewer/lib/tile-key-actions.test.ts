@@ -1592,6 +1592,16 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).keys).toContain("doc:acme:default/specs/brief.pdf");
   });
 
+  it("keys another team's file by that team's content with keyTeam, in this scope's tiles", () => {
+    seed(TREE, PLAN);
+    const runbook = "/orgs/acme/ops/content/runbook.md";
+    expect(openFileInTiles(TEAM, runbook, undefined, { keyTeam: "acme:ops" })).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:ops/runbook.md");
+    // Without it, the scope's team keys it by its absolute path.
+    expect(openFileInTiles(TEAM, runbook)).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe(`docpath:acme:default/${runbook}`);
+  });
+
   it("opens a file outside the team's content as a tab keyed by its absolute path", () => {
     seed(TREE, PLAN);
     expect(fileTileKeyOf(TEAM, "/repos/app/src/main.ts")).toBe(
