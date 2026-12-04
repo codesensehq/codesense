@@ -37,6 +37,7 @@ import {
   useViewerStore,
   promptIdentityFromRepoPath,
 } from "@/shared/stores/viewer-store";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import type { WorkspaceLocationChoice } from "@/shared/lib/workspace-location";
 import { OpenCliMenuItem } from "@/features/dashboard/components/status-nav/open-cli-menu-item";
 import {
@@ -59,7 +60,6 @@ import { renderViewer } from "@/shared/lib/render-viewer";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { FileViewerToolbar } from "../components/file-viewer-toolbar";
 import type { TabDiff } from "@/shared/stores/viewer-store";
-import { useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { isWindowClosing } from "@/shared/windows/closing";
 import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 import { isVirtualTabPath } from "@/shared/lib/virtual-viewer-registry";
@@ -248,9 +248,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   // presses).
   const findContainerKey = useTrailingDebounce(activeTabPath, 50);
   const sidebarWidth = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  // The tiles' width floor may hold the nav collapsed, drawn only (`nav-solver-fold`).
-  const navSolverFolded = useNavSolverFolded(teamKey);
-  const navCollapsed = useViewerStore((s) => s.navCollapsed[teamKey] ?? false) || navSolverFolded;
+  const navCollapsed = useViewerStore((s) => navDrawnCollapsed(s, teamKey));
   // SW-EW-33: the left workspace panel (collapse/width state) is retired; its
   // persisted fields are left inert (D4). The tray replaces it.
   const treeFontSize = useViewerStore((s) => s.settings?.treeFontSize) ?? "large";

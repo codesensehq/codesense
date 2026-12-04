@@ -34,8 +34,7 @@ const renderBody = (key: string, context: TileBodyContext) => (
 
 function floor(overrides: Partial<TileWidthFloor> = {}): TileWidthFloor {
   return {
-    space: (width) => ({ width, navWidth: 0 }),
-    onNavFold: vi.fn(),
+    space: (width) => ({ width }),
     renderRail: (key) => <span data-testid={`rail-label-${key}`}>{key}</span>,
     ...overrides,
   };
@@ -78,14 +77,6 @@ afterEach(() => {
 });
 
 describe("the host's floor", () => {
-  it("asks for the nav first, and folds nothing when that is enough", () => {
-    const onNavFold = vi.fn();
-    mount(row("a", "b", "c"), floor({ space: (width) => ({ width, navWidth: 240 }), onNavFold }));
-    fire();
-    expect(onNavFold).toHaveBeenLastCalledWith(true);
-    expect(rail("a")).toBeNull();
-  });
-
   it("folds the smallest tile to a rail with the caller's label, its body mounted and hidden", () => {
     const tree = row("a", "b", "c");
     const before = structuredClone(tree);
@@ -128,19 +119,17 @@ describe("the host's floor", () => {
     expect(onSizesCommit).not.toHaveBeenCalled();
   });
 
-  it("widening restores the arrangement and gives the nav back", () => {
-    const onNavFold = vi.fn();
+  it("widening restores the arrangement", () => {
     // The host spans the nav, so the tiles' width is the host's less the open nav.
-    const space = (width: number) => ({ width: width - 100, navWidth: 100 });
-    mount(row("a", "b", "c"), floor({ space, onNavFold }));
+    const space = (width: number) => ({ width: width - 100 });
+    mount(row("a", "b", "c"), floor({ space }));
     fire();
-    expect(onNavFold).toHaveBeenLastCalledWith(true);
+    expect(rail("a")).not.toBeNull();
     root.width = 1200;
     for (const [i, key] of ["a", "b", "c"].entries())
       boxes.set(key, { x: i * 400, y: 0, width: 400, height: 800 });
     fire();
     expect(rail("a")).toBeNull();
-    expect(onNavFold).toHaveBeenLastCalledWith(false);
   });
 
   it("tells a view beside the host each arrangement, and its unfold opens the rail", () => {
@@ -173,45 +162,6 @@ describe("the host's floor", () => {
     fire();
     expect(rail("a")).not.toBeNull();
     expect(spacer("a")).toBeNull();
-  });
-
-  it("says whether it needs the nav only once it is measured", () => {
-    const onNavFold = vi.fn();
-    root.width = 0;
-    mount(row("a", "b", "c"), floor({ space: (width) => ({ width, navWidth: 240 }), onNavFold }));
-    expect(onNavFold).not.toHaveBeenCalled();
-    root.width = 600;
-    fire();
-    expect(onNavFold.mock.calls).toEqual([[true]]);
-  });
-
-  it("tells a new onNavFold what it needs, and an unchanged need nothing more", () => {
-    const space = (width: number) => ({ width, navWidth: 240 });
-    const first = vi.fn();
-    const { rerender } = mount(row("a", "b", "c"), floor({ space, onNavFold: first }));
-    fire();
-    const next = vi.fn();
-    rerender(floor({ space, onNavFold: next }));
-    expect(next.mock.calls).toEqual([[true]]);
-    rerender(floor({ space: (width) => ({ width: width - 1, navWidth: 240 }), onNavFold: next }));
-    expect(next.mock.calls).toEqual([[true]]);
-  });
-
-  it("tells a new onNavFold only the need solved for its own space and tree", () => {
-    const first = vi.fn();
-    const { rerender } = mount(
-      row("a", "b", "c"),
-      floor({ space: (width) => ({ width, navWidth: 240 }), onNavFold: first }),
-    );
-    fire();
-    expect(first).toHaveBeenLastCalledWith(true);
-    // The next team: a new space and tree whose tiles fit, and a new onNavFold.
-    const next = vi.fn();
-    rerender(
-      floor({ space: (width) => ({ width: width + 2000, navWidth: 240 }), onNavFold: next }),
-      row("d"),
-    );
-    expect(next.mock.calls).toEqual([[false]]);
   });
 
   it("without a floor the host draws no rail, however narrow", () => {

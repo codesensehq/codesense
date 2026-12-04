@@ -55,7 +55,15 @@ import {
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { cellHoldingTab, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
-import { slotAreas, useSlotAreas } from "@/features/shell/slots/slot-areas";
+import {
+  sendWorkspaceToArea,
+  slotAreas,
+  unbindArea,
+  useSlotAreas,
+  workspaceScopeOf,
+} from "@/features/shell/slots/slot-areas";
+import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
+import { showInPrimaryArea } from "@/features/viewer/lib/named-workspaces-app";
 import {
   SLOT_FLOOR_VAR,
   TERM_SPLIT_VAR,
@@ -65,6 +73,7 @@ import { Workbench } from "./workbench";
 const A = `${MOCK_ORG_SLUG}:default`;
 const B = `${MOCK_ORG_SLUG}:other`;
 const ROOT = "/orgs/mock";
+const BOTTOM = "bottom";
 const story = (id: string): Workspace => ({ id, kind: "story", cwd: `/${id}`, status: "ready" });
 
 function seed() {
@@ -205,6 +214,59 @@ describe("Workbench: main's slot", () => {
     expect(section.contains(q("[data-testid='agents-dock']"))).toBe(true);
     // Main takes the rest, above its own floor.
     expect(region().style.flex).toContain(`var(${TERM_SPLIT_VAR}, 1)`);
+  });
+
+  describe("moving the bottom's workspace to main keeps the bottom's height", () => {
+    /** Both slots on, the split saved at 0.6, and the bottom showing a-2. */
+    async function bottomShowsA2() {
+      seed();
+      useViewerStore.setState({ terminalSplitRatio: 0.6 });
+      slotsOn();
+      await mount();
+      act(() => void sendWorkspaceToArea(workspaceScopeOf(A, "a-2")!, BOTTOM));
+      expect(useSlotAreas.getState().bindings).toEqual({ [BOTTOM]: workspaceScopeOf(A, "a-2") });
+      expectBottomOpen();
+    }
+    /** The bottom is drawn at the saved split, not collapsed to its edge. */
+    const expectBottomOpen = () => {
+      const section = q("[data-testid='terminal-section']")!;
+      expect(section.style.flex).toContain(`calc(1 - var(${TERM_SPLIT_VAR}, 0.6))`);
+      expect(region().style.flex).toContain(`var(${TERM_SPLIT_VAR}, 0.6)`);
+    };
+
+    it("by a Workspaces row's click or Open", async () => {
+      await bottomShowsA2();
+      // What a row's click and its Open both do (`openRow`).
+      act(() => {
+        showInPrimaryArea(A, "a-2");
+        activateAndFocusTrayWorkspace(A, "a-2");
+      });
+      expect(useSlotAreas.getState().bindings).toEqual({});
+      expect(useViewerStore.getState().activeWorkspace[A]).toBe("a-2");
+      expectBottomOpen();
+    });
+
+    it("by the bottom's own menu sending it to main", async () => {
+      await bottomShowsA2();
+      act(() => void sendWorkspaceToArea(workspaceScopeOf(A, "a-2")!, "main"));
+      expect(useSlotAreas.getState().bindings).toEqual({});
+      expectBottomOpen();
+    });
+
+    it("by a strip chip or ⌘1–9, which focus the bottom for its own workspace and switch main otherwise", async () => {
+      await bottomShowsA2();
+      act(() => void useViewerStore.getState().activateTrayWorkspace(A, "a-2"));
+      act(() => void useViewerStore.getState().activateTrayWorkspace(A, "a-1"));
+      act(() => useViewerStore.setState({ trayOrderByTeam: { [A]: ["a-1", "a-2"] } }));
+      act(() => void useViewerStore.getState().jumpToTrayIndex(A, 1));
+      act(() => void useViewerStore.getState().jumpToTrayIndex(A, 0));
+      // The bottom kept its workspace throughout: none of these move it.
+      expect(useSlotAreas.getState().bindings).toEqual({ [BOTTOM]: workspaceScopeOf(A, "a-2") });
+      expectBottomOpen();
+      // Emptied afterwards, it still keeps its height.
+      act(() => unbindArea(BOTTOM));
+      expectBottomOpen();
+    });
   });
 
   it("the team views draw their nav only: main's slot is the content area", async () => {

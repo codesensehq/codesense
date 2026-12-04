@@ -8,7 +8,8 @@ import { leaf, mountTileHost, split } from "./fixtures/tile-host";
  * A tile through its narrow and short forms and back, laid out by the engine: its body reads XS
  * at 300 px wide and short at 340 px tall, returns to full on the same body node, and its frame
  * loads once. Its tab bar folds what does not fit into +N and passes axe; past the 250 px floor
- * the smallest tile folds to a rail, stays mounted, and its rail unfolds it.
+ * the smallest tile folds to a rail, stays mounted, and its rail unfolds it. The nav never folds
+ * for the tiles.
  */
 
 const TREE = split("row", [leaf("ws-a"), leaf("ws-b")]);
@@ -65,9 +66,9 @@ test("past the floor the smallest tile folds to a rail, stays mounted and unfold
   const stored = await host.call("tree");
   await host.call("floor", true);
 
-  // 600 px: three tiles fit at 200 px only once the nav folds, and not even then.
+  // 600 px less the 192 px nav: three tiles get 136 px each. The nav stays; tiles fold instead.
   await host.call("width", 600);
-  await expect(page.getByTestId("harness-nav")).toHaveCount(0);
+  await expect(page.getByTestId("harness-nav")).toBeVisible();
   const rail = page.locator('[data-tile-rail="ws-a"]');
   await expect(rail).toBeVisible();
   await expect(rail).toHaveAccessibleName("Unfold docs/plans/ws-a.md");
@@ -87,7 +88,7 @@ test("past the floor the smallest tile folds to a rail, stays mounted and unfold
   // The floor and the unfold are drawn only: the stored tree is never rewritten.
   expect(await host.call("tree")).toEqual(stored);
 
-  // Widening gives everything back, the nav included.
+  // Widening gives every tile back, and the nav was never touched.
   await host.call("width", 1000);
   await expect(page.locator("[data-tile-rail]")).toHaveCount(0);
   await expect(page.getByTestId("harness-nav")).toBeVisible();

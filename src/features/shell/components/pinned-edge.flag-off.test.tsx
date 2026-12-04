@@ -84,7 +84,7 @@ it("draws no right bar, docked or folded, and keeps the right pane as saved", as
   await act(async () => {});
   expect(container.innerHTML).toBe("");
   expect(screen.queryByRole("separator")).toBeNull();
-  expect(useRightBarDock.getState()).toMatchObject({ mainRow: 0, slot: null, solvedPx: null });
+  expect(useRightBarDock.getState()).toMatchObject({ mainRow: 0, slot: null });
   expect(usePinnedEdge.getState()).toMatchObject({ folded: false, overlay: false });
   expect(useViewerStore.getState()).toMatchObject({ rightPaneOpen: true, rightPaneRatio: 0.4 });
   expect(persistState).not.toHaveBeenCalled();

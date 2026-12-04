@@ -27,10 +27,10 @@
  * holds one.
  *
  * Each frame sits in its tile's size provider, so a body and its bar read their tile's size class
- * from the host's rect. The host draws the 250 px floor: the smallest tile folds to a rail. With
- * no team grid drawn the nav collapses first, drawn only (`nav-solver-fold.ts`: widening or the
- * person's own toggle ends it), and the host draws the rails; while the grid is drawn the floor
- * solves over its width and the grid draws the rails under its own dividers.
+ * from the host's rect. The host draws the 250 px floor: the smallest tile folds to a rail, and
+ * the nav stays as the person left it. With no team grid drawn the host draws the rails; while the
+ * grid is drawn the floor solves over its width and the grid draws the rails under its own
+ * dividers.
  */
 import {
   createContext,
@@ -59,13 +59,7 @@ import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktre
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
-import {
-  barRowOf,
-  holdHostedRow,
-  storedBarPx,
-  useBarDocked,
-  useRightBarDock,
-} from "@/features/shell/lib/right-bar-dock";
+import { useBarDocked, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
@@ -104,7 +98,6 @@ import {
 } from "@/features/viewer/lib/tile-arrangement";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
-import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -134,7 +127,6 @@ import {
   useLandmark,
   type LandmarkStop,
 } from "@/shared/tiling/landmarks";
-import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
@@ -556,77 +548,35 @@ function TabFrame({
   );
 }
 
-/** The host's width floor for the team on screen. While the team grid is drawn it solves over
- *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
- *  and leaves the rails to the grid. With no grid drawn it solves over the host's width as if the
- *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
- *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
- *  the stored nav state. */
-function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
-  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const personCollapsed = useViewerStore(
-    (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
-  );
-  const gridDrawn = useTileGridDrawn(teamKey);
-  const navGives = personCollapsed ? 0 : navOpenPx;
-  // The docked bar shares the bar row with the tiles, at its stored width: never the drawn one,
-  // so the solver's own shrink and fold can't feed back.
-  const docked = useBarDocked();
-  const ratio = useViewerStore((s) => s.rightPaneRatio);
-  const barRow = barRowOf(
-    useRightBarDock((s) => s.mainRow),
-    navGives,
-  );
-  const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
+/** The host's width floor for the team on screen. The tiles solve over the width they are drawn
+ *  in, which no nav and no docked bar shares in any layout: the nav heads the viewer above the
+ *  terminal section, or sits beside main's slot, and the bar docks beside the whole left column.
+ *  So the host's own width (the team grid's while it is drawn) already leaves both out, and a nav
+ *  or bar toggle only changes it. Tiles under the floor fold to rails: the nav and the bar are the
+ *  person's, and nothing here writes them. While the team grid is drawn the grid draws the rails;
+ *  otherwise the host does.
+ *
+ *  A host without the window's edge (the bottom area's) publishes nothing for the team's grid. */
+function useTeamWidthFloor(teamKey: string | null, edge: boolean): TileWidthFloor | undefined {
+  const gridDrawn = useTileGridDrawn(teamKey) && edge;
   useEffect(() => {
-    if (!teamKey) return;
-    return () => {
-      publishTileArrangement(teamKey, null);
-      setNavSolverFold(teamKey, false);
-      useRightBarDock.setState({ solvedPx: null });
+    if (!teamKey || !edge) return;
+    return () => publishTileArrangement(teamKey, null);
+  }, [teamKey, edge]);
+  return useMemo<TileWidthFloor | undefined>(() => {
+    if (!teamKey) return undefined;
+    // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
+    const renderRail = (key: string) => <CellRailFace cell={key} />;
+    const renderRailName = (key: string) => <CellRailName cell={key} />;
+    if (!edge) return { space: (hostWidth) => ({ width: hostWidth }), renderRail, renderRailName };
+    return {
+      space: (hostWidth) => ({ width: (gridDrawn ? tileGridWidth(teamKey) : null) ?? hostWidth }),
+      renderRail,
+      renderRailName,
+      onArrangement: (drawn, unfold) => publishTileArrangement(teamKey, { drawn, unfold }),
+      railSpacer: gridDrawn,
     };
-  }, [teamKey]);
-  // The host solves the row, folding the nav before the bar; the grid draws its own widths.
-  useEffect(() => {
-    if (!teamKey || gridDrawn) return;
-    return holdHostedRow();
-  }, [teamKey, gridDrawn]);
-  // One per team, so a resize or the fold itself never tells the floor's need again.
-  const onNavFold = useCallback(
-    (collapse: boolean) => {
-      if (teamKey) setNavSolverFold(teamKey, collapse);
-    },
-    [teamKey],
-  );
-  return useMemo<TileWidthFloor | undefined>(
-    () =>
-      teamKey
-        ? {
-            space: (hostWidth) => {
-              const grid = gridDrawn ? tileGridWidth(teamKey) : null;
-              if (grid !== null) return { width: grid, navWidth: 0 };
-              if (barPx === null) return { width: hostWidth - navGives, navWidth: navGives };
-              return {
-                width: barRow - barPx,
-                navWidth: navGives,
-                pane: { size: barPx, floor: PANE_FLOOR_PX },
-              };
-            },
-            onNavFold,
-            // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
-            renderRail: (key) => <CellRailFace cell={key} />,
-            renderRailName: (key) => <CellRailName cell={key} />,
-            onArrangement: (drawn, unfold) => {
-              publishTileArrangement(teamKey, { drawn, unfold });
-              const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
-              if (useRightBarDock.getState().solvedPx !== solvedPx)
-                useRightBarDock.setState({ solvedPx });
-            },
-            railSpacer: gridDrawn,
-          }
-        : undefined,
-    [teamKey, onNavFold, navGives, gridDrawn, barPx, barRow],
-  );
+  }, [teamKey, edge, gridDrawn]);
 }
 
 export { useTilesFlag };
@@ -777,7 +727,7 @@ function ScopeHost({
     },
     [landmarkRef],
   );
-  const widthFloor = useTeamWidthFloor(teamKey);
+  const widthFloor = useTeamWidthFloor(teamKey, edge);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],

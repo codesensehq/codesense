@@ -30,7 +30,7 @@ import {
   setBarFolded,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
-import { barFoldsAt, holdHostedRow, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
+import { barFoldsAt, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -60,17 +60,17 @@ async function narrow() {
   return rail;
 }
 
-it("folds when the bar row is under 500 px once the nav has folded: a 532 px main row docks", () => {
+it("folds when the bar row is under 500 px: with no nav drawn, a 532 px main row docks", () => {
   expect(barFoldsAt(531)).toBe(true);
   expect(barFoldsAt(532)).toBe(false);
 });
 
-it("with no tile host to fold the nav, counts the nav as drawn: a 240 px nav folds a 771 px row", () => {
+it("counts the nav as drawn, tile host or not: a 240 px nav folds a 771 px row", () => {
   expect(barFoldsAt(771, 240)).toBe(true);
   expect(barFoldsAt(772, 240)).toBe(false);
 });
 
-it("folds the bar in a view with no tile host from the main row and the nav as drawn", async () => {
+it("folds the bar from the main row and the nav as drawn", async () => {
   const row = document.createElement("div");
   row.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
   const ref = { current: row };
@@ -80,46 +80,9 @@ it("folds the bar in a view with no tile host from the main row and the nav as d
   await act(async () => {});
   expect(usePinnedEdge.getState().folded).toBe(true);
   expect(useRightBarDock.getState()).toMatchObject({ mainRow: 700, navPx: 240 });
-  // A tile host folds the nav first, so the same row docks; so does a view whose nav is folded.
-  act(() => useRightBarDock.setState({ hosted: true }));
-  expect(usePinnedEdge.getState().folded).toBe(false);
-  act(() => useRightBarDock.setState({ hosted: false }));
-  expect(usePinnedEdge.getState().folded).toBe(true);
+  // Nothing folds the nav to dock the bar: only a nav the person closed gives the row back.
   rerender({ navPx: 0 });
   expect(usePinnedEdge.getState().folded).toBe(false);
-});
-
-it("with main as the slot, its host's remount at boot keeps the row hosted: a 700 px row docks", async () => {
-  useViewerStore.setState({
-    terminalLayout: {
-      ...useViewerStore.getState().terminalLayout,
-      bottomSlot: true,
-      mainSlot: true,
-    },
-  });
-  const row = document.createElement("div");
-  row.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
-  renderHook(() => useMainRowWidth({ current: row }, true, 240));
-  await act(async () => {});
-  // The host first mounts in the bottom, then in main once the setting lands; the new host's hold
-  // lands before the old one's release.
-  let bottomHost = () => {};
-  let mainHost = () => {};
-  act(() => {
-    bottomHost = holdHostedRow();
-  });
-  act(() => {
-    mainHost = holdHostedRow();
-  });
-  act(() => bottomHost());
-  expect(useRightBarDock.getState().hosted).toBe(true);
-  expect(usePinnedEdge.getState().folded).toBe(false);
-  // A release twice counts once; the last host's release unhosts the row.
-  act(() => bottomHost());
-  expect(useRightBarDock.getState().hosted).toBe(true);
-  act(() => mainHost());
-  expect(useRightBarDock.getState().hosted).toBe(false);
-  expect(usePinnedEdge.getState().folded).toBe(true);
 });
 
 it("folded, a nav toggle or a grid change that keeps it folded leaves the overlay open and says nothing again", async () => {
@@ -134,8 +97,7 @@ it("folded, a nav toggle or a grid change that keeps it folded leaves the overla
   fireEvent.click(within(rail).getByRole("button", { name: /^Right bar/ }));
   expect(usePinnedEdge.getState()).toMatchObject({ folded: true, overlay: true });
   act(() => resetStatusLineForTests());
-  rerender({ navPx: 0 });
-  act(() => useRightBarDock.setState({ hosted: true }));
+  rerender({ navPx: 200 });
   rerender({ navPx: 240 });
   expect(usePinnedEdge.getState()).toMatchObject({ folded: true, overlay: true });
   expect(useRightBarDock.getState()).toMatchObject({ mainRow: 500, navPx: 240 });

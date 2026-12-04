@@ -15,17 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
 import { SheetOpen } from "@/shared/lib/open-sheets";
-import { navSolverFolded, setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { focusLandmark } from "@/shared/tiling/landmarks";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { FakeObserver, stubTileMeasure, type TestBox } from "@/shared/tiling/tile-host.test-util";
-
-// The real store, its writes watched: a team switch must never fold the new team's nav, even
-// for one pass.
-vi.mock("@/shared/stores/nav-solver-fold", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/shared/stores/nav-solver-fold")>();
-  return { ...real, setNavSolverFold: vi.fn(real.setNavSolverFold) };
-});
 
 // A fresh read per call, unless a test holds one boot read (`boot`), as the app does.
 const flag = vi.hoisted(() => ({ on: false, boot: null as Promise<boolean> | null }));
@@ -222,7 +214,7 @@ vi.mock(
 );
 
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
-import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
+import { BAR_RAIL_PX, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
@@ -232,6 +224,7 @@ import {
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { renderHook } from "@testing-library/react";
+import { RightBarColumn } from "./right-bar";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -587,8 +580,6 @@ describe("the tile host mount", () => {
     useRightBarDock.setState({ layer, slot });
     usePinnedEdge.setState({ pins: [PINNED] });
     await mount();
-    // The host solves the row, so the workbench folds the bar with the nav folded first.
-    expect(useRightBarDock.getState().hosted).toBe(true);
     const body = () => layer.querySelector<HTMLElement>(`[data-tile-body="${PINNED}"]`);
     expect(body()?.dataset.tileShown).toBe("false");
     const before = body();
@@ -851,7 +842,7 @@ describe("the tile host mount", () => {
 
 describe("the mount's width floor", () => {
   const boxes = new Map<string, TestBox>();
-  const root = { x: 0, y: 0, width: 400, height: 800 };
+  const root = { x: 0, y: 0, width: 600, height: 800 };
   // The host's own observer, the one watching its root.
   const fire = () =>
     FakeObserver.made
@@ -874,14 +865,12 @@ describe("the mount's width floor", () => {
   afterEach(() => {
     ungrid();
     ungrid = () => {};
-    setNavSolverFold("acme:core", false);
-    setNavSolverFold("acme:ops", false);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it("folds the team's nav drawn only, under StrictMode, and widening ends the fold", async () => {
-    render(
+  it("never folds the team's nav, under StrictMode: a tile folds to a rail, and widening unfolds it", async () => {
+    const { container } = render(
       <StrictMode>
         <TileHostMount teamKey="acme:core" />
       </StrictMode>,
@@ -889,26 +878,25 @@ describe("the mount's width floor", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    // 400 px less a 240 px nav leaves two 80 px tiles: the nav goes first.
-    expect(navSolverFolded("acme:core")).toBe(true);
+    // A 400 px host holds two 200 px tiles: one folds, and the nav stays open.
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
     root.width = 2000;
     fire();
-    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(0);
     expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 
-  it("a team switch ends the old team's fold and solves the new team's", async () => {
+  it("a team switch solves the new team's tiles, folding neither team's nav", async () => {
     store.roots["acme:ops"] = {
       kind: "split",
       axis: "row",
       children: [leaf("ws-2"), leaf("doc:acme:ops/plan.html")],
       sizes: [50, 50],
     };
-    const { rerender } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(true);
+    const { container, rerender } = await mount("acme:core");
     rerender(<TileHostMount teamKey="acme:ops" />);
-    expect(navSolverFolded("acme:core")).toBe(false);
-    expect(navSolverFolded("acme:ops")).toBe(true);
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 
   /** The team grid, registered with `box` as its laid-out area. */
@@ -932,9 +920,8 @@ describe("the mount's width floor", () => {
     container.querySelectorAll("[data-tile-host] [data-tile-rail-spacer]").length;
 
   it("with no team grid drawn, the host draws its own rail", async () => {
-    // 400 px: the nav folds and two 200 px tiles still don't fit.
+    // A 400 px host: two 200 px tiles don't fit.
     const { container } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(true);
     expect(rails(container)).toBe(1);
     expect(spacers(container)).toBe(0);
     // The mount takes no pointer input; the rail opts back in, so a click unfolds it.
@@ -1008,7 +995,6 @@ describe("the mount's width floor", () => {
     addGrid({ x: 240, y: 0, width: 400, height: 800 });
     const { container } = await mount("acme:core");
     // The grid's 400 px holds two 200 px tiles; no nav shares it, so none folds.
-    expect(navSolverFolded("acme:core")).toBe(false);
     expect(spacers(container)).toBe(1);
     expect(rails(container)).toBe(0);
     act(() => ungrid());
@@ -1028,32 +1014,110 @@ describe("the mount's width floor", () => {
     expect(rails(container)).toBe(0);
   });
 
-  it("a grid that keeps its width as the nav folds gives the same arrangement before and after", async () => {
+  it("a grid that keeps its width as the person folds the nav gives the same arrangement before and after", async () => {
     root.width = 1000;
     // 600 px holds two 300 px tiles.
     addGrid({ x: 240, y: 0, width: 600, height: 800 });
-    const { container } = await mount("acme:core");
+    const { container, rerender } = await mount("acme:core");
     expect(spacers(container)).toBe(0);
-    act(() => setNavSolverFold("acme:core", true));
+    store.state.navCollapsed = { "acme:core": true };
+    rerender(<TileHostMount teamKey="acme:core" />);
     fire();
     expect(spacers(container)).toBe(0);
     expect(rails(container)).toBe(0);
   });
 
-  it("a team switch never tells the new team the old team's need", async () => {
-    // The old team needs the nav; the new team has no tree, so it never does.
+  it("a team whose tiles can't keep the floor never asks for the nav, nor does the next team", async () => {
+    // The old team's tiles fold; the new team has no tree.
     const { rerender } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(true);
-    vi.mocked(setNavSolverFold).mockClear();
     rerender(<TileHostMount teamKey="acme:ops" />);
-    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:ops", true]);
-    expect(navSolverFolded("acme:ops")).toBe(false);
-    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
+  });
+
+  it("with tiles under the floor, a nav the person collapsed opens when they open it, and stays open", async () => {
+    store.state.navCollapsed = { "acme:core": true };
+    const { container, rerender } = await mount("acme:core");
+    // The person opens it (the toggle or ⌘B writes the stored state, and the mount re-reads it).
+    store.state.navCollapsed = { "acme:core": false };
+    rerender(<TileHostMount teamKey="acme:core" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fire();
+    expect(setNavCollapsed).not.toHaveBeenCalled();
+    // The tiles make room instead: one folds to a rail.
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
   });
 
   it("asks nothing of a nav the person collapsed", async () => {
     store.state.navCollapsed = { "acme:core": true };
     await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
+  });
+
+  /** Three doc tiles, about 253 px each in a 760 px host. */
+  const three = () => treeOf("doc:acme:core/a.md", "doc:acme:core/b.md", "doc:acme:core/c.md");
+
+  it.each([
+    // Main's slot: the host is the nav's flex sibling, 760 px in a 1000 px window.
+    { layout: "main's slot", terminalLayout: { bottomSlot: true, mainSlot: true } },
+    // Without it: the host is in the terminal section, under the nav's row.
+    { layout: "the terminal section", terminalLayout: undefined },
+  ])(
+    "in $layout the host doesn't count the open nav: three tiles of about 253 px keep the floor",
+    async ({ terminalLayout }) => {
+      store.state.terminalLayout = terminalLayout;
+      store.roots["acme:core"] = three();
+      root.width = 760;
+      const { container } = await mount("acme:core");
+      expect(rails(container)).toBe(0);
+      // Narrower than three floors, one folds.
+      root.width = 700;
+      fire();
+      expect(rails(container)).toBe(1);
+    },
+  );
+
+  it("keeps the docked bar at its stored width when a workspace's tiles are short of room", async () => {
+    // A 700 px bar row beside the 240 px nav, the bar stored at half of it: three tiles in the
+    // 350 px host beside it fold two to rails, and the bar never narrows for them, even once the
+    // person unfolds tiles that can't fit.
+    store.state.rightPaneOpen = true;
+    store.state.rightPaneRatio = 0.5;
+    usePinnedEdge.setState({ open: "file:notes.md", folded: false });
+    useRightBarDock.setState({ mainRow: 700 + BAR_RAIL_PX + 240, navPx: 240 });
+    store.roots["acme:core"] = three();
+    root.width = 350;
+    try {
+      const { container } = await mount("acme:core");
+      render(<RightBarColumn />);
+      const barPx = () => screen.getByTestId("right-bar").style.flex;
+      fire();
+      expect(rails(container)).toBe(2);
+      expect(barPx()).toBe("0 0 350px");
+      // The person unfolds two: their 500 px can't fit beside the bar, and nothing else folds.
+      for (let i = 0; i < 2; i++)
+        act(() =>
+          container.querySelector<HTMLElement>("[data-tile-host] [data-tile-rail]")!.click(),
+        );
+      expect(rails(container)).toBe(1);
+      expect(barPx()).toBe("0 0 350px");
+    } finally {
+      usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+      useRightBarDock.setState(useRightBarDock.getInitialState(), true);
+    }
+  });
+
+  it("the bottom area's host solves over its own width: the nav isn't in its row", async () => {
+    store.state.terminalLayout = { bottomSlot: true, mainSlot: true };
+    store.roots["acme:core"] = three();
+    root.width = 760;
+    const { container } = render(
+      <TileHostMount scope="acme:core" role="region" bodyLayer={null} edge={false} />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(rails(container)).toBe(0);
   });
 });

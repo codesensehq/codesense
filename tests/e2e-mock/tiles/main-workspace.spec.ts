@@ -306,9 +306,10 @@ test("on a narrow window, main's tiles keep the right bar docked as long as the 
 }) => {
   await openMain(page);
   const tooNarrow = page.getByRole("button", { name: /window too narrow/ });
-  // 700 px: the host solves the row, the nav folding first, so the bar still docks.
-  await page.setViewportSize({ width: 700, height: 900 });
-  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
+  // 820 px: the bar row, less the rail and the open nav, is still 500 px or more, so the bar
+  // docks. Nothing folds the nav to make room.
+  await page.setViewportSize({ width: 820, height: 900 });
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(820);
   await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
   await expect(tooNarrow).toHaveCount(0);
   // Under a 500 px bar row the bar folds to its rail and says why.

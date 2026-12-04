@@ -4,54 +4,36 @@
  * function of the tree the view draws, the space and the tiles the person unfolded, so a resize
  * recomputes it and nothing else.
  *
- * When a tile would drop under the floor, the nav collapses first. Past that, a tile under the
- * floor is held at it, taking from its siblings, and when the floor can't hold for every tile the
- * smallest tile folds to a 30 px rail, then the next smallest, until the rest fit or nothing is
- * left to fold. A tile the person unfolded stays open at the floor while others can fold.
+ * The nav and the right bar are not the solver's: the nav changes only when the person changes
+ * it, and the bar keeps its stored width whatever the tiles need. A tile under the floor
+ * is held at it, taking from its siblings, and when the floor can't hold for every tile
+ * the smallest tile folds to a 30 px rail, then the next smallest, until the rest fit or nothing
+ * is left to fold. A tile the person unfolded stays open at the floor while others can fold.
  *
- * A dedicated pane beside the tiles (the right bar) yields last: after the nav and the rails it
- * shrinks to its floor, and it folds to its rail when the row it shares with the tiles is under
- * `PANE_FOLD_BELOW_PX`, with or without a tree. The solver works along one axis (`along`), the
- * pane's edge's: widths for a side pane, heights for a bottom one.
+ * The solver works along one axis (`along`): widths for a row of tiles, heights for a column.
  *
  * The arrangement is drawn only: it never becomes a tree or an op, and the stored tree is never
  * touched. Its drawn sizes are keyed by the split's path in the given tree, whose shape it keeps,
  * so every path stays valid for a commit.
  */
 import { leafId, type Axis, type MosaicNode } from "./mosaic-tree";
-import { PANE_FOLD_BELOW_PX, TILE_FLOOR_PX, TILE_RAIL_PX } from "./size-class";
-
-/** A dedicated pane as drawn: its size in px, 0 while folded to its rail. */
-export interface PaneDrawn {
-  readonly px: number;
-  readonly folded: boolean;
-}
+import { TILE_FLOOR_PX, TILE_RAIL_PX } from "./size-class";
 
 export interface TileArrangement {
-  /** The nav must collapse for the tiles to keep the floor. */
-  readonly collapseNav: boolean;
   /** Leaves drawn as a rail, by leaf id. */
   readonly rails: ReadonlySet<string>;
   /** Drawn percent sizes of each split the floor or a rail changes, by `arrangementPathKey`. */
   readonly sizes: ReadonlyMap<string, readonly number[]>;
-  /** The dedicated pane as drawn, or null when it is drawn as stored (or there is none). */
-  readonly pane: PaneDrawn | null;
 }
 
 export interface TileSpace {
-  /** The tiles' width with the nav as it stands. */
+  /** The width the tiles are drawn in. */
   width: number;
-  /** What collapsing the nav gives back: 0 when it is already collapsed or there is none. */
-  navWidth: number;
-  /** A dedicated pane sharing the row: its stored size (already out of `width`) and its floor. */
-  pane?: { size: number; floor: number };
 }
 
 export const NO_ARRANGEMENT: TileArrangement = Object.freeze({
-  collapseNav: false,
   rails: new Set<string>(),
   sizes: new Map<string, readonly number[]>(),
-  pane: null,
 });
 
 /** A split's key in `TileArrangement.sizes`: its index trail, "" for the root. */
@@ -61,58 +43,17 @@ export function arrangementPathKey(path: readonly number[]): string {
 
 const SAME_PCT = 0.01;
 
-/** A dedicated pane in a row `row` px wide: folded to its rail under `PANE_FOLD_BELOW_PX`,
- *  else at its stored size, never under its floor. Needs no tree, so a view with no tiles folds
- *  the bar too. */
-export function solvePane(row: number, pane: { size: number; floor: number }): PaneDrawn {
-  if (row < PANE_FOLD_BELOW_PX) return { px: 0, folded: true };
-  return { px: Math.max(pane.floor, pane.size), folded: false };
-}
-
 export function solveWidths(
   node: MosaicNode | null,
   space: TileSpace,
   unfolded: ReadonlySet<string>,
   along: Axis = "row",
 ): TileArrangement {
-  const { pane } = space;
-  if (!pane) return solveTiles(node, space, unfolded, along);
-  // The pane's fold comes before any early return, and the nav yields first to keep it open.
-  const row = space.width + pane.size;
-  const navForPane = space.navWidth > 0 && solvePane(row, pane).folded;
-  const shared = row + (navForPane ? space.navWidth : 0);
-  const nav = navForPane ? 0 : space.navWidth;
-  const drawn = solvePane(shared, pane);
-  let tiles = solveTiles(node, { width: shared - drawn.px, navWidth: nav }, unfolded, along);
-  const collapseNav = navForPane || tiles.collapseNav;
-  let px = drawn.px;
-  if (node && !drawn.folded) {
-    // Last, the pane gives up to its floor what the tiles still lack once nothing else folds.
-    const tileRow = shared - drawn.px + (tiles.collapseNav ? nav : 0);
-    const short = minWidth(node, tiles.rails, along) - tileRow;
-    if (short > 0 && px > pane.floor) {
-      px = Math.max(pane.floor, px - short);
-      tiles = solveTiles(node, { width: tileRow + drawn.px - px, navWidth: 0 }, unfolded, along);
-    }
-  }
-  const paneDrawn = drawn.folded ? drawn : px === pane.size ? null : { px, folded: false };
-  if (!collapseNav && !paneDrawn && tiles === NO_ARRANGEMENT) return NO_ARRANGEMENT;
-  return { ...tiles, collapseNav, pane: paneDrawn };
-}
+  const { width } = space;
+  if (!node || !(width > 0)) return NO_ARRANGEMENT;
+  if (!underFloor(node, width, along)) return NO_ARRANGEMENT;
 
-/** The tiles' arrangement in `space`, with no pane. */
-function solveTiles(
-  node: MosaicNode | null,
-  space: TileSpace,
-  unfolded: ReadonlySet<string>,
-  along: Axis,
-): TileArrangement {
-  if (!node || !(space.width > 0)) return NO_ARRANGEMENT;
   const rails = new Set<string>();
-  if (!underFloor(node, space.width, along)) return NO_ARRANGEMENT;
-
-  const collapseNav = space.navWidth > 0;
-  const width = space.width + (collapseNav ? space.navWidth : 0);
   while (minWidth(node, rails, along) > width) {
     const next = smallestOpen(node, width, rails, unfolded, along);
     if (!next) break;
@@ -121,8 +62,8 @@ function solveTiles(
 
   const sizes = new Map<string, readonly number[]>();
   draw(node, [], width, rails, sizes, along);
-  if (!collapseNav && rails.size === 0 && sizes.size === 0) return NO_ARRANGEMENT;
-  return { collapseNav, rails, sizes, pane: null };
+  if (rails.size === 0 && sizes.size === 0) return NO_ARRANGEMENT;
+  return { rails, sizes };
 }
 
 /** Some leaf is under the floor at its stored share of `width`. */

@@ -6,12 +6,13 @@
  * (`useRightBarDock.slot`), so a body never remounts as the bar opens, closes, resizes or folds.
  *
  * The docked bar's open state is `rightPaneOpen` and its width `rightPaneRatio`, both shared with
- * the flag-off right pane; the 220 px floor and the solver's narrower width are drawn only. The
+ * the flag-off right pane; the 220 px floor is drawn only, and the tiles never narrow the bar. The
  * folded bar writes neither.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -48,20 +49,19 @@ export function barDragPill(px: number, atMin: boolean, atMax: boolean): string 
 /** The nav's width as the bar row counts it: as open, or 0 with no team view drawn. */
 export function useBarNavPx(team: string | null, consoleMode: boolean): number {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const personCollapsed = useViewerStore((s) => (team ? (s.navCollapsed[team] ?? false) : true));
+  const personCollapsed = useViewerStore((s) => (team ? navDrawnCollapsed(s, team) : true));
   return consoleMode || personCollapsed ? 0 : navOpenPx;
 }
 
-/** The main row's width, measured for the dock, and the fold it decides: with the nav folded
- *  first under a tile host, or with the nav as drawn in a view with none. With `fold` off (no
- *  bar, under the right slot) the width is still measured but nothing folds or says so. */
+/** The main row's width, measured for the dock, and the fold it decides, with the nav as drawn.
+ *  With `fold` off (no bar, under the right slot) the width is still measured but nothing folds
+ *  or says so. */
 export function useMainRowWidth(
   mainRow: RefObject<HTMLElement | null>,
   on: boolean,
   navPx: number,
   fold = true,
 ) {
-  const hosted = useRightBarDock((s) => s.hosted);
   // The bar is a tiles surface: with the flag off nothing is measured, so it never docks or folds.
   const [flag, setFlag] = useState(false);
   useEffect(() => {
@@ -71,16 +71,14 @@ export function useMainRowWidth(
       live = false;
     };
   }, []);
-  // The nav and the tile host are read at each measure, so a change in either re-decides the
-  // fold in place: only teardown unfolds, and an unchanged fold leaves the overlay and the line.
+  // The nav is read at each measure, so a change in it re-decides the fold in place: only
+  // teardown unfolds, and an unchanged fold leaves the overlay and the line.
   const navRef = useRef(navPx);
-  const hostedRef = useRef(hosted);
   const remeasure = useRef<(() => void) | null>(null);
   useEffect(() => {
     navRef.current = navPx;
-    hostedRef.current = hosted;
     remeasure.current?.();
-  }, [navPx, hosted]);
+  }, [navPx]);
   useEffect(() => {
     const row = mainRow.current;
     if (!on || !flag || !row) return;
@@ -88,7 +86,7 @@ export function useMainRowWidth(
       const width = row.getBoundingClientRect().width;
       const nav = navRef.current;
       useRightBarDock.setState({ mainRow: width, navPx: nav });
-      if (fold) setBarFolded(barFoldsAt(width, hostedRef.current ? 0 : nav));
+      if (fold) setBarFolded(barFoldsAt(width, nav));
     };
     measure();
     remeasure.current = measure;
@@ -120,21 +118,15 @@ function useSlotRef() {
 export function RightBarColumn() {
   const docked = useBarDocked();
   const ratio = useViewerStore((s) => s.rightPaneRatio);
-  const solvedPx = useRightBarDock((s) => s.solvedPx);
   const row = useBarRow();
   const slotRef = useSlotRef();
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   if (!docked || row <= 0) return null;
 
+  // Drawn at its stored width (or the drag's), never narrowed for the tiles beside it.
   const drawn = barWidth(dragRatio ?? ratio, row);
-  // The solver may draw the bar narrower than stored, down to its floor; never wider. A drag
-  // moves the drawn width by its own delta from there, while it commits against the stored one.
-  const delta = dragRatio === null ? 0 : drawn.px - barWidth(ratio, row).px;
-  const px =
-    solvedPx !== null ? Math.max(PANE_FLOOR_PX, Math.min(drawn.px, solvedPx + delta)) : drawn.px;
   const size: PaneSize = {
-    // The stored width as drawn, so at the floor one grow press or a small drag moves the bar,
-    // and with the solver narrowing it a press starts from, and commits against, the stored one.
+    // The stored width as drawn, so at the floor one grow press or a small drag moves the bar.
     now: drawn.ratio * 100,
     min: drawn.min * 100,
     max: drawn.max * 100,
@@ -181,7 +173,7 @@ export function RightBarColumn() {
         data-testid="right-bar"
         aria-hidden="true"
         className="pointer-events-none relative flex-shrink-0"
-        style={{ flex: `0 0 ${px}px` }}
+        style={{ flex: `0 0 ${drawn.px}px` }}
       />
     </>
   );

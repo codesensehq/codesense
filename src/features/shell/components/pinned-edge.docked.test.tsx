@@ -4,7 +4,7 @@
  * column beside the tiles at its share of the bar row; and its handle works on the drawn width,
  * so at the 220 px floor one grow press moves it.
  */
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import { render } from "@/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -122,56 +122,6 @@ describe("the docked column", () => {
     expect(screen.getByRole("separator").getAttribute("aria-valuetext")).toBe(
       "515 px, 50%, maximum",
     );
-  });
-
-  it("draws the solver's narrower width, never under the floor", () => {
-    const column = dock();
-    act(() => useRightBarDock.setState({ solvedPx: 250 }));
-    expect(column.style.flex).toBe("0 0 250px");
-    act(() => useRightBarDock.setState({ solvedPx: 100 }));
-    expect(column.style.flex).toBe("0 0 220px");
-  });
-
-  it("narrowed by the solver, a press or drag starts from the stored width and never lowers it", () => {
-    dock();
-    act(() => useRightBarDock.setState({ solvedPx: 250 }));
-    const handle = screen.getByRole("separator", { name: "Resize the right bar" });
-    expect(handle.getAttribute("aria-valuetext")).toBe("340 px, 33%");
-    fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.35);
-    fireEvent.keyDown(handle, { key: "ArrowRight" });
-    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33);
-    // A short grow drag commits a little over the stored width, not over the solved one.
-    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 500 });
-    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 490 });
-    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 490 });
-    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33 + 10 / 1030);
-    expect(screen.getByTestId("right-bar").style.flex).toBe("0 0 250px");
-  });
-
-  it("narrowed by the solver, a drag draws from the solved width and follows the pointer", () => {
-    dock();
-    act(() => useRightBarDock.setState({ solvedPx: 250 }));
-    const handle = screen.getByRole("separator", { name: "Resize the right bar" });
-    const drawnPx = () => parseFloat(screen.getByTestId("right-bar").style.flex.split(" ")[2]);
-    // Run each move's frame here, so the width drawn mid-drag can be read.
-    const frames: FrameRequestCallback[] = [];
-    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
-    const moveTo = (clientX: number) => {
-      fireEvent.pointerMove(handle, { pointerId: 1, clientX });
-      act(() => frames.splice(0).forEach((cb) => cb(0)));
-      return drawnPx();
-    };
-    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 500 });
-    // The first move draws 10 px wider than solved, not the stored width.
-    expect(moveTo(490)).toBeCloseTo(260, 0);
-    // A shrink drag never draws the bar wider than solved, and stops at the floor.
-    expect(moveTo(520)).toBeCloseTo(230, 0);
-    expect(moveTo(700)).toBe(220);
-    moveTo(520);
-    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 520 });
-    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33 - 20 / 1030);
-    expect(screen.getByTestId("right-bar").style.flex).toBe("0 0 250px");
   });
 
   it("names the drag pill's width, and the floor as min", () => {
