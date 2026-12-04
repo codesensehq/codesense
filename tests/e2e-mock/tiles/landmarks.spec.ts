@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from "node:fs";
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -14,7 +16,7 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * the pinned edge, wrapping at the end, and ⇧F6 goes back; a story workspace's header
  * is the stop after the nav and before the tiles, and the tiles' dividers the stop after them,
  * where the arrows move a divider in 5% steps. Another writer's change to the layout never
- * moves focus. Two tiles pass axe.
+ * moves focus. Two tiles, with the Foreman workspace the start landed on below them, pass axe.
  */
 
 // The agents world's team.
@@ -22,6 +24,10 @@ const TEAM_KEY = "acme/widgets:default";
 // The team's content workspace, which runs a shell.
 const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
 const NOTES = "notes:scratch";
+/** The Foreman workspace a start lands on, which stays open in the bottom slot. */
+const FOREMAN: string = JSON.parse(
+  readFileSync(new URL("../../../src/shared/lib/foreman-workspace.json", import.meta.url), "utf8"),
+).id;
 const INBOX = "inbox:acme/widgets";
 const STORE = "/src/shared/stores/viewer-store.ts";
 const TREE = "/src/shared/tiling/mosaic-tree.ts";
@@ -72,7 +78,8 @@ async function openTwoTiles(page: Page) {
     store.setTerminalVisible(true);
     store.setNavCollapsed(teamKey, false);
   }, TEAM_KEY);
-  // Every other workspace closed, so the tree holds the two tiles alone.
+  // Every other workspace closed, so the tree holds the two tiles alone; the Foreman workspace
+  // the start landed on can't be closed, and stays in the bottom slot.
   await page.evaluate(
     ([teamKey, keep]) => {
       const store = window.__stores!.useViewerStore.getState();
@@ -82,12 +89,17 @@ async function openTwoTiles(page: Page) {
     [TEAM_KEY, CONTENT_WS] as const,
   );
   await holdLayout(page, TEAM_KEY);
-  // The content workspace and a notes tile beside it.
-  await writeLayout(page, TEAM_KEY, split("row", [leaf(CONTENT_WS), leaf(NOTES)]));
+  // The content workspace and a notes tile beside it, then the Foreman workspace the start landed on.
+  await writeLayout(page, TEAM_KEY, split("row", [leaf(CONTENT_WS), leaf(NOTES), leaf(FOREMAN)]));
   await expect(page.locator(`[data-tile-body="${NOTES}"]`)).toHaveCount(1);
-  await expect(
-    page.locator('[data-tile-body-layer] [data-tile-body][data-tile-shown="true"]'),
-  ).toHaveCount(2);
+  const shown = page.locator('[data-tile-body-layer] [data-tile-body][data-tile-shown="true"]');
+  await expect(shown).toHaveCount(3);
+  await expect(page.locator(`[data-tile-body="${FOREMAN}"][data-tile-shown="true"]`)).toHaveCount(
+    1,
+  );
+  // The landing focused the Foreman's terminal, which keeps F6 for itself: the tiles' last focus
+  // is the notes tile's tab instead, so F6 leaves the tiles.
+  await page.locator(`[data-tile-frame="${NOTES}"]`).getByRole("tab").first().focus();
   // The window's default pins are on screen.
   await expect(
     page.getByRole("complementary", { name: "Pinned" }).getByRole("button", { name: /pinned/ }),
@@ -154,11 +166,13 @@ test("F6 lands on the divider, whose arrows move it in 5% steps, and goes on fro
   // Banner, nav, the active workspace's header, the tiles, then their divider.
   for (let i = 0; i < 5; i++) await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("dividers");
+  // The first divider, between the content and notes tiles.
+  const [a, b, c] = (await sizes())!;
   await page.keyboard.press("ArrowRight");
-  await expect.poll(sizes).toEqual([55, 45]);
+  await expect.poll(sizes).toEqual([a + 5, b - 5, c]);
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowLeft");
-  await expect.poll(sizes).toEqual([45, 55]);
+  await expect.poll(sizes).toEqual([a - 5, b + 5, c]);
   // F6 leaves the dividers for the next stop, as from any other.
   await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("pinned");
