@@ -1835,6 +1835,32 @@ describe("a file opened with the tiles on", () => {
     }
   });
 
+  it("an on-screen-only open of a file behind a workspace's shown tab in its own tree leaves it there", () => {
+    seed(TREE, PLAN);
+    const W2 = workspaceKey(TEAM, ws("w2"));
+    const SPEC_KEY = "doc:acme:default/docs/spec.md";
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      workspaceTileLayout: { [W2]: leaf("w2") },
+      boundWorkspaceKeys: [W2],
+    } as never);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([["w2", { keys: ["w2", SPEC_KEY], active: "w2" }]]));
+    const w2Tabs = () => tabsOf(cells(), "w2");
+    try {
+      expect(tryOpenKeyInTiles(TEAM, SPEC_KEY, { focus: false, onScreenOnly: true })).toBe(
+        "opened",
+      );
+      expect(w2Tabs()).toEqual({ keys: ["w2", SPEC_KEY], active: "w2" });
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(tryOpenKeyInTiles(TEAM, SPEC_KEY)).toBe("opened");
+      expect(w2Tabs().active).toBe(SPEC_KEY);
+    } finally {
+      useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    }
+  });
+
   it("opens a file outside the team's content as a tab keyed by its absolute path", () => {
     seed(TREE, PLAN);
     expect(fileTileKeyOf(TEAM, "/repos/app/src/main.ts")).toBe(

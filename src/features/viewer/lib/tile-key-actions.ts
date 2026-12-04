@@ -678,9 +678,12 @@ export function tryOpenKeyInTiles(
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
   // A key another scope of the team holds is shown and focused there: a tile is in one scope.
+  // A workspace there keeps the tab it shows, as a join does, for an open nobody asked to see.
   const held = scopeHoldingKey(scopeId, key);
   if (held && held.scope.id !== scopeId) {
-    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces);
+    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces, null, {
+      showJoin: takeFocus || !onScreenOnly,
+    });
     if (shown)
       commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
     if (!preview) pinTilePreview(key);
