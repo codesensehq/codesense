@@ -473,13 +473,14 @@ export interface NavMenuEntry {
 }
 
 /** `labels`: the name each listed menu item shows in place of its default (⌘J's follows the tiles
- *  flag). */
+ *  flag). `hidden`: the items gone for this session, left out of the menu rather than disabled. */
 export const rebuildMenu = (
   overrides: Record<string, string>,
   panels: PanelMenuEntry[] = [],
   nav: NavMenuEntry[] = [],
   labels: Record<string, string> = {},
-) => invoke<void>("rebuild_menu", { overrides, panels, nav, labels });
+  hidden: string[] = [],
+) => invoke<void>("rebuild_menu", { overrides, panels, nav, labels, hidden });
 
 // === MCP Viewer State ===
 
