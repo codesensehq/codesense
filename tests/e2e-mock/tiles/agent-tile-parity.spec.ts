@@ -27,10 +27,10 @@ const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
 const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
-/** The page's answers, each call's count of runs, and a gate a check may set to hold every run
- *  at its first await until the check opens it. */
+/** The page's answers, each call's runs by id (a retry of a run keeps its id), and a gate a check
+ *  may set to hold every run at its first await until the check opens it. */
 type OpenPage = Answers & {
-  __openRuns?: Record<string, number>;
+  __openRuns?: Record<string, string[]>;
   __openGate?: Promise<void>;
   __openGateOpen?: () => void;
 };
@@ -43,13 +43,14 @@ const openAgent = (
   name: Worker,
   target: Record<string, unknown>,
   call: string = randomUUID(),
+  run: string = randomUUID(),
 ) =>
   evaluateRetried(
     page,
-    ([tiles, sessions, teamKey, org, name, target, call]) => {
+    ([tiles, sessions, teamKey, org, name, target, call, run]) => {
       const w = window as unknown as OpenPage;
-      const runs = (w.__openRuns ??= {});
-      runs[call] = (runs[call] ?? 0) + 1;
+      const runs = ((w.__openRuns ??= {})[call] ??= []);
+      if (!runs.includes(run)) runs.push(run);
       const answers = (w.__openAnswers ??= {});
       return (answers[call] ??= (async () => {
         await w.__openGate;
@@ -60,7 +61,7 @@ const openAgent = (
         return openTerminalInTile(teamKey, ref, target, rows);
       })()) as Promise<{ status: string; key?: string }>;
     },
-    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, call] as const,
+    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, call, run] as const,
   );
 
 const viewerLoaded = (page: Page) =>
@@ -175,10 +176,15 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
     openAgent(page, "scout", target, call),
     openAgent(page, "scout", target, call),
   ]);
+  // Settled here too, so a failed poll below leaves no rejection unhandled at teardown.
+  both.catch(() => {});
   const runs = (call: string) =>
-    page.evaluate((call) => (window as unknown as OpenPage).__openRuns?.[call] ?? 0, call);
-  await expect.poll(() => runs(call)).toBeGreaterThanOrEqual(2);
-  await page.evaluate(() => (window as unknown as OpenPage).__openGateOpen?.());
+    page.evaluate((call) => (window as unknown as OpenPage).__openRuns?.[call]?.length ?? 0, call);
+  try {
+    await expect.poll(() => runs(call)).toBe(2);
+  } finally {
+    await page.evaluate(() => (window as unknown as OpenPage).__openGateOpen?.());
+  }
   expect(await both).toEqual([
     { status: "opened", key: keyOf("scout") },
     { status: "opened", key: keyOf("scout") },
