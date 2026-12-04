@@ -27,6 +27,14 @@ const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
 const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
+/** The page's answers, each call's count of runs, and a gate a check may set to hold every run
+ *  at its first await until the check opens it. */
+type OpenPage = Answers & {
+  __openRuns?: Record<string, number>;
+  __openGate?: Promise<void>;
+  __openGateOpen?: () => void;
+};
+
 /** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. The page
  *  keeps each call's answer by its id, claimed before the first await, so a retried call answers
  *  as its first run did even while that run is still pending. */
@@ -39,8 +47,12 @@ const openAgent = (
   evaluateRetried(
     page,
     ([tiles, sessions, teamKey, org, name, target, call]) => {
-      const answers = ((window as unknown as Answers).__openAnswers ??= {});
+      const w = window as unknown as OpenPage;
+      const runs = (w.__openRuns ??= {});
+      runs[call] = (runs[call] ?? 0) + 1;
+      const answers = (w.__openAnswers ??= {});
       return (answers[call] ??= (async () => {
+        await w.__openGate;
         const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
         const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
         const ref = { kind: "agent", org, team: "default", name };
@@ -151,14 +163,23 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
   test.setTimeout(90_000);
   await openWorld(page, 1, { width: 1600, height: 950 });
   // Two runs of one call that overlap in the page open the agent once: both answer "opened".
+  // The gate holds the first run at its first await until the second has started, so the two
+  // overlap on every run rather than by timing.
   const target = { beside: CONTENT_WS, axis: "row", side: "after" };
   const call = randomUUID();
-  expect(
-    await Promise.all([
-      openAgent(page, "scout", target, call),
-      openAgent(page, "scout", target, call),
-    ]),
-  ).toEqual([
+  await page.evaluate(() => {
+    const w = window as unknown as OpenPage;
+    w.__openGate = new Promise((open) => (w.__openGateOpen = open));
+  });
+  const both = Promise.all([
+    openAgent(page, "scout", target, call),
+    openAgent(page, "scout", target, call),
+  ]);
+  const runs = (call: string) =>
+    page.evaluate((call) => (window as unknown as OpenPage).__openRuns?.[call] ?? 0, call);
+  await expect.poll(() => runs(call)).toBeGreaterThanOrEqual(2);
+  await page.evaluate(() => (window as unknown as OpenPage).__openGateOpen?.());
+  expect(await both).toEqual([
     { status: "opened", key: keyOf("scout") },
     { status: "opened", key: keyOf("scout") },
   ]);
