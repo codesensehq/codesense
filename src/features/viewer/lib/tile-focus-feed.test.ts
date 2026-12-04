@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 
-import { feedTileFocus } from "./tile-focus-feed";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+
+/** Each scope's tree, as the host draws it. */
+const trees = vi.hoisted(() => ({}) as Record<string, MosaicNode | null>);
+vi.mock("@/shared/stores/viewer-store", async (original) => ({
+  ...(await original<typeof import("@/shared/stores/viewer-store")>()),
+  selectScopeTileRoot: (_s: unknown, scopeId: string) => trees[scopeId] ?? null,
+}));
+
+import { feedTileFocus, scopeHoldingCell } from "./tile-focus-feed";
+import type { ViewerState } from "@/shared/stores/viewer-store";
 
 const TEAM = "acme:default";
 const BOARD = "doc:acme:default/board.html";
@@ -75,5 +85,92 @@ describe("the tile focus feed", () => {
     stop();
     press(tile(mount, BOARD));
     expect(focus().focused).toBeNull();
+  });
+});
+
+describe("the tile focus feed with two hosts", () => {
+  const OTHER = "acme:other";
+  const W1 = "w1";
+  const leaf = (id: string): MosaicNode => ({ kind: "leaf", id }) as MosaicNode;
+  const focusOf = (scope: string) => focusOfTeam(useTileFocus.getState().byTeam, scope);
+  let other: HTMLElement;
+  let stopOther: () => void;
+  beforeEach(() => {
+    trees[TEAM] = leaf(BOARD);
+    trees[OTHER] = leaf(W1);
+    other = document.body.appendChild(document.createElement("div"));
+    other.dataset.tileHostMount = "";
+    stopOther = feedTileFocus(OTHER);
+  });
+  afterEach(() => {
+    stopOther();
+    for (const key of Object.keys(trees)) delete trees[key];
+  });
+
+  it("focuses the tile in the scope whose tree holds it, and leaves the other with none", () => {
+    press(tile(mount, BOARD));
+    expect(focus().focused).toBe(BOARD);
+    expect(focusOf(OTHER).focused).toBeNull();
+    const body = other.appendChild(document.createElement("div"));
+    body.dataset.tileBody = W1;
+    press(body);
+    expect(focusOf(OTHER).focused).toBe(W1);
+    expect(focus()).toEqual({ focused: null, last: BOARD, recent: [BOARD] });
+  });
+
+  it("a cell no fed scope holds focuses nothing", () => {
+    press(tile(mount, BOARD));
+    press(tile(other, "doc:acme:other/gone.md"));
+    expect(focus().focused).toBeNull();
+    expect(focusOf(OTHER).focused).toBeNull();
+  });
+
+  it("listens once for the window, and a scope fed twice keeps feeding until both stop", () => {
+    stop();
+    stopOther();
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const stops = [feedTileFocus(TEAM), feedTileFocus(TEAM), feedTileFocus(OTHER)];
+    expect(add.mock.calls.filter(([type]) => type === "focusin")).toHaveLength(1);
+    stops[0]!();
+    stops[0]!();
+    press(tile(mount, BOARD));
+    expect(focus().focused).toBe(BOARD);
+    stops[1]!();
+    stops[2]!();
+    expect(remove.mock.calls.filter(([type]) => type === "focusin")).toHaveLength(1);
+    press(document.body);
+    expect(focus().focused).toBe(BOARD);
+    // The outer hooks stop again; a stop is called once.
+    stop = feedTileFocus(TEAM);
+    stopOther = feedTileFocus(OTHER);
+  });
+});
+
+describe("scopeHoldingCell", () => {
+  const state = {} as ViewerState;
+  const leaf = (id: string): MosaicNode => ({ kind: "leaf", id }) as MosaicNode;
+  beforeEach(() => {
+    trees.a = leaf("x");
+    trees.b = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("y"), leaf("z")],
+      sizes: [50, 50],
+    } as MosaicNode;
+  });
+  afterEach(() => {
+    for (const key of Object.keys(trees)) delete trees[key];
+  });
+
+  it("names the scope whose tree holds the cell", () => {
+    expect(scopeHoldingCell(state, ["a", "b"], "x")).toBe("a");
+    expect(scopeHoldingCell(state, ["a", "b"], "z")).toBe("b");
+  });
+
+  it("is null when no scope holds it, or a scope has no tree", () => {
+    expect(scopeHoldingCell(state, ["a", "b"], "w")).toBeNull();
+    expect(scopeHoldingCell(state, ["none"], "x")).toBeNull();
+    expect(scopeHoldingCell(state, [], "x")).toBeNull();
   });
 });
