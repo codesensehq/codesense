@@ -163,9 +163,12 @@ function navMaxWidthPx(): number {
 
 interface TeamWorkspaceViewProps {
   teamKey: string;
+  /** Whether the view draws its viewer beside the nav. With main's slot on it draws the nav
+   *  alone: files open as tiles in main, and the viewer's keys, history and preload are off. */
+  viewer?: boolean;
 }
 
-export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
+export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewProps) {
   // RF-perf-4 (AC-1): count this mounted team subtree for the gated memory line.
   // RF-perf-10 unmounts hidden teams (active ∨ dirty ∨ retained), so this tracks
   // exactly the kept-mounted team count that gates all the sub-surface counts.
@@ -698,6 +701,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       // team's keystrokes drive viewer-scoped actions; other mounted
       // teams (display:none) are inert.
       if (!isScopeActive(teamKey)) return;
+      // With no viewer drawn, its find, pane cycling and tab cycling have nothing to act on.
+      if (!viewer) return;
       // The full-screen inbox covers the viewer: its keys (find, quick-open, tab and
       // pane cycling) would act out of sight, as the shared shortcut gate rules too.
       // A row popup of the Agents pane (the quick view, the inbox chat) is not the viewer or a CLI
@@ -811,14 +816,15 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `teamKey` is stable for the component lifetime (one mount per team). The handler's `!isScopeActive(teamKey)` early-return keeps non-active-team reads out — only the active team's keystrokes drive viewer actions. Re-registering on workspace switches within the team would churn document listeners for no behavior change.
-  }, [findVisible, quickOpenVisible]);
+  }, [findVisible, quickOpenVisible, viewer]);
 
   // Mouse back/forward button navigation
   // WebKit in Tauri does not emit PointerEvent for auxiliary buttons — use mousedown
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      // T.6 (Task 8): only the active team responds to mouse-back/forward.
-      if (!isScopeActive(teamKey)) return;
+      // T.6 (Task 8): only the active team responds to mouse-back/forward; the viewer's history
+      // only while it is drawn.
+      if (!isScopeActive(teamKey) || !viewer) return;
       if (e.button === 3) {
         e.preventDefault();
         // T.4 Phase 5: navigate(Back|Forward) take (teamKey, repoPath).
@@ -830,7 +836,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     };
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
-  }, [navRepoPath, teamKey]);
+  }, [navRepoPath, teamKey, viewer]);
 
   useEffect(() => {
     const find = (event: Event) => {
@@ -1421,7 +1427,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // for the user's actual click.
   const hasPreloadedViewers = useRef(false);
   useEffect(() => {
-    if (!isActiveView || hasPreloadedViewers.current) return;
+    if (!isActiveView || !viewer || hasPreloadedViewers.current) return;
     hasPreloadedViewers.current = true;
 
     const tabs = useViewerStore.getState().openTabs[teamKey] ?? [];
@@ -1478,7 +1484,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       cancelled = true;
       if (handle !== null) cancelIdle(handle);
     };
-  }, [isActiveView, navRepoPath, teamKey]);
+  }, [isActiveView, navRepoPath, teamKey, viewer]);
 
   // Synchronization guard: inject the current active path if the
   // store LRU hasn't caught up yet, so there's always a viewer for
@@ -1688,274 +1694,276 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
         data-testid="nav-collapse-divider"
       />
 
-      {/* Markdown viewer */}
-      <div
-        className="flex-1 flex flex-col overflow-hidden"
-        style={{ backgroundColor: "var(--cs-viewer-bg, transparent)" }}
-        data-viewer-content
-        tabIndex={-1}
-      >
-        {/* SW-VE-16: the file-viewer top toolbar is ONE band hosting both zones on
-                    one baseline (AC-7). `FileViewerToolbar` owns the shared chrome; this host
-                    just computes which zones have content. SW-OC-4 (folded from SW-OC-1): a
-                    virtual management tab is a synthetic surface — suppress both zones. */}
-        <FileViewerToolbar
-          hasChips={
-            !isVirtualTabPath(activeTabPath) &&
-            (!!relatedDoc || showMetadataChip || showReadOnlyChip || inheritedActive)
-          }
-          hasDiff={
-            activeSourceMatches &&
-            !isVirtualTabPath(activeTabPath) &&
-            !!activeTabPath &&
-            !!orgRoot &&
-            (!!tabDiff?.[activeTabPath] || changeByPath.has(activeTabPath))
-          }
-          teamKey={teamKey}
-          activeTabPath={activeTabPath}
-          change={changeByPath.get(activeTabPath)}
-          diff={tabDiff?.[activeTabPath] ?? null}
-          relatedDoc={relatedDoc}
-          relateDocActions={relateDocActions}
-          inheritedActive={inheritedActive}
-          activeScope={activeScope}
-          copyIntoTeamName={metadataTeamName}
-          onCopyIntoTeam={() => void copyActiveIntoTeam()}
-          showMetadataChip={showMetadataChip && !editingActive}
-          showReadOnlyChip={showReadOnlyChip}
-          canEditActive={canEditActive}
-          editingActive={editingActive}
-          editDirty={activeEditDirty}
-          onEditActive={enterEdit}
-          metadataOpen={metadataOpen}
-          toggleMetadata={toggleMetadata}
-          metadataValid={metadataValidity?.metadataValid}
-          metadataChipRef={metadataChipRef}
-          regionId="metadata-band-region"
-          // A supporting doc opens to keep, in the tiles with tiles on, as a double-click does.
-          onOpenFile={handleFileDoubleClick}
-        />
-
-        {/* SLW-MD-1: the in-file metadata band mounts ABOVE the doc.
-                    As a normal-flow sibling inside the flex-column
-                    `data-viewer-content`, it pushes the flex-1 doc content down
-                    without touching the doc's own scroll container (the per-tab
-                    `h-full` div below), so there's no scroll jump. */}
-        {/* SW-VE-8 (AC-3): raw-source edit is canonical — while a file
-                    is being edited, suppress its editable frontmatter band so it
-                    never co-presents two frontmatter writers. The Metadata chip
-                    is likewise hidden while editing (gated above); it stays a
-                    read-mode convenience otherwise. */}
-        {metadataOpen && showMetadataChip && !editingActive && (
-          <MetadataBand
-            key={`metadata-band-${activeTabPath}`}
-            filePath={activeTabPath}
-            repoPath={navRepoPath}
-            orgRoot={metadataOrgRoot || undefined}
-            orgSlug={metadataOrgSlug || undefined}
-            team={metadataTeamName || undefined}
-            sourceRepoOptions={sourceRepoOptions}
-            knownTeams={knownTeams}
-            readOnly={metadataReadOnly}
-            onClose={closeMetadata}
+      {/* Markdown viewer: not drawn with main's slot on, where files are tiles. */}
+      {viewer && (
+        <div
+          className="flex-1 flex flex-col overflow-hidden"
+          style={{ backgroundColor: "var(--cs-viewer-bg, transparent)" }}
+          data-viewer-content
+          tabIndex={-1}
+        >
+          {/* SW-VE-16: the file-viewer top toolbar is ONE band hosting both zones on
+                      one baseline (AC-7). `FileViewerToolbar` owns the shared chrome; this host
+                      just computes which zones have content. SW-OC-4 (folded from SW-OC-1): a
+                      virtual management tab is a synthetic surface — suppress both zones. */}
+          <FileViewerToolbar
+            hasChips={
+              !isVirtualTabPath(activeTabPath) &&
+              (!!relatedDoc || showMetadataChip || showReadOnlyChip || inheritedActive)
+            }
+            hasDiff={
+              activeSourceMatches &&
+              !isVirtualTabPath(activeTabPath) &&
+              !!activeTabPath &&
+              !!orgRoot &&
+              (!!tabDiff?.[activeTabPath] || changeByPath.has(activeTabPath))
+            }
+            teamKey={teamKey}
+            activeTabPath={activeTabPath}
+            change={changeByPath.get(activeTabPath)}
+            diff={tabDiff?.[activeTabPath] ?? null}
+            relatedDoc={relatedDoc}
+            relateDocActions={relateDocActions}
+            inheritedActive={inheritedActive}
+            activeScope={activeScope}
+            copyIntoTeamName={metadataTeamName}
+            onCopyIntoTeam={() => void copyActiveIntoTeam()}
+            showMetadataChip={showMetadataChip && !editingActive}
+            showReadOnlyChip={showReadOnlyChip}
+            canEditActive={canEditActive}
+            editingActive={editingActive}
+            editDirty={activeEditDirty}
+            onEditActive={enterEdit}
+            metadataOpen={metadataOpen}
+            toggleMetadata={toggleMetadata}
+            metadataValid={metadataValidity?.metadataValid}
+            metadataChipRef={metadataChipRef}
             regionId="metadata-band-region"
+            // A supporting doc opens to keep, in the tiles with tiles on, as a double-click does.
+            onOpenFile={handleFileDoubleClick}
           />
-        )}
-        <div style={{ display: "contents" }}>
-          <FindBar
-            visible={findVisible}
-            onClose={() => setFindVisible(false)}
-            containerRef={viewerContentRef}
-            containerKey={findContainerKey}
-            contentVersion={viewerContentVersion}
-          />
-          <ContextMenu>
-            <ContextMenuTrigger asChild>
-              <div
-                className="flex-1 overflow-hidden relative"
-                data-viewer-text-menu
-                onContextMenuCapture={handleContextMenuCapture}
-              >
-                {/* SW-VE-1/2: a listed file previews unless it is a known
-                            binary (archive/exe/font/media) — text/code/config all
-                            render (code via CodeFileViewer, which is the final
-                            text-vs-binary authority via a content sniff); only true
-                            binaries fall to the "no preview" placeholder. Listing is
-                            not rendering. Sync redline keeps its own path (the
-                            `redline` directive renders the diff regardless). */}
-                {retiringRenderList.map((p) => {
-                  const privatePath = privateFile(p);
-                  const fileSource = resolveFileSource(p, repo, cloneOrgRoot);
-                  const refreshPath = privatePath?.contentRoot ?? navRepoPath;
-                  const contentRefreshKey = contentRefreshKeys[refreshPath] ?? 0;
-                  const lastChangedContextFile = lastChangedContextFiles[refreshPath] ?? null;
-                  const diffOn = showsDiff(p);
-                  const previewable = isPreviewableFilePath(p) || diffOn;
-                  const readOnlyContent = previewable ? (
-                    renderViewer(
-                      {
-                        filePath: p,
-                        hostTeamKey: teamKey,
-                        refreshKey: contentRefreshKey,
-                        teamContentPath: fileSource.contentRoot,
-                        onNavigate: handleFileSelect,
-                      },
-                      {
-                        changedPaths: lastChangedContextFile,
-                        pendingHash: pendingHash?.path === p ? pendingHash.hash : null,
-                        onPendingHashConsumed: handlePendingHashConsumed,
-                        onContentCommitted: bumpViewerContentVersion,
-                        // This file's view-state key: markdown and HTML scroll
-                        // across a tab switch or remount, code scroll across a
-                        // tab switch.
-                        viewStateKey: fileViewKey(teamKey, p),
-                        // SW-DX-5: the already-scanned tree an inline
-                        // `csquery` block first-paints against (reused,
-                        // no second scan — the island stays live via
-                        // onStatus, not via this prop changing).
-                        tree: fullPipelineTree,
-                        // A tab on its Changes renders the file against
-                        // GitHub (once org_root resolves). A renamed doc
-                        // diffs by its old baseline path.
-                        redline:
-                          diffOn && orgRoot
-                            ? redlineFor(tabDiff?.[p], {
-                                orgRoot: fileSource.orgRoot ?? orgRoot,
-                                teamKey,
-                                navRepoPath: privatePath?.contentRoot ?? navRepoPath,
-                                active: p === activeTabPath,
-                              })
-                            : null,
-                      },
-                    )
-                  ) : (
-                    <FileWarningPlaceholder
-                      message="No preview available"
-                      filename={basename(p) || p}
-                      testId="nav-no-preview"
-                    />
-                  );
-                  return (
-                    <div
-                      key={p}
-                      data-viewer-path={p}
-                      ref={p === activeTabPath ? viewerContentRef : undefined}
-                      className="h-full"
-                      style={{ display: p === activeTabPath ? undefined : "none" }}
-                    >
-                      {privatePath && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded bg-muted px-1.5 text-[0.65rem] text-muted-foreground ${privateFiles.get(p)?.replacesTeam ? "ring-1 ring-inset ring-border" : ""}`}
-                        >
-                          <Lock size={10} aria-hidden />
-                          {privateFiles.get(p)?.replacesTeam
-                            ? "Private · replaces team's"
-                            : "Private"}
-                        </span>
-                      )}
-                      {editingPaths.includes(p) ? (
-                        // SW-VE-3: deliberate edit mode replaces the
-                        // read-only viewer for this file. Kept OUT of the
-                        // shared `renderViewer` (read-only-pure so a review
-                        // surface never gains an editable buffer).
-                        // On its Changes the tab must stay read-only, so we
-                        // render the diff and keep the editor MOUNTED+HIDDEN
-                        // (the buffer survives the round-trip, never
-                        // dropped). `active={!diffOn}` makes the hidden
-                        // editor readOnly so the `display:none` blur can't
-                        // fire a blur-save — no write is reachable there.
-                        <>
-                          <div style={{ display: diffOn ? "none" : "contents" }}>
-                            <ContextEditorInset
-                              filePath={p}
-                              scope={editingScopeByPath[p] ?? null}
-                              refreshKey={contentRefreshKey}
-                              changedPaths={lastChangedContextFile}
-                              onExit={() => exitEdit(p)}
-                              onDirtyChange={(d) => setEditDirtyForPath(p, d)}
-                              active={!diffOn}
-                              // RF-perf-12: same key as the read-only
-                              // viewer for this file (they're mutually
-                              // exclusive in pipeline view) — cursor +
-                              // scroll survive an unmount→remount.
-                              viewStateKey={fileViewKey(teamKey, p)}
-                            />
-                          </div>
-                          {diffOn && readOnlyContent}
-                        </>
-                      ) : (
-                        // SW-CP-29: the active read-only tab gains an
-                        // "Authored | Merged preview" toggle for a
-                        // merge-marked config file (self-hiding otherwise).
-                        // Only the active tab is wrapped so hidden tabs
-                        // don't each load merge marks.
-                        <MergeMarkedViewer
-                          absPath={p}
-                          teamContentPath={repo?.teamContentPath ?? ""}
-                          enabled={!diffOn && p === activeTabPath}
-                        >
-                          {readOnlyContent}
-                        </MergeMarkedViewer>
-                      )}
+
+          {/* SLW-MD-1: the in-file metadata band mounts ABOVE the doc.
+                      As a normal-flow sibling inside the flex-column
+                      `data-viewer-content`, it pushes the flex-1 doc content down
+                      without touching the doc's own scroll container (the per-tab
+                      `h-full` div below), so there's no scroll jump. */}
+          {/* SW-VE-8 (AC-3): raw-source edit is canonical — while a file
+                      is being edited, suppress its editable frontmatter band so it
+                      never co-presents two frontmatter writers. The Metadata chip
+                      is likewise hidden while editing (gated above); it stays a
+                      read-mode convenience otherwise. */}
+          {metadataOpen && showMetadataChip && !editingActive && (
+            <MetadataBand
+              key={`metadata-band-${activeTabPath}`}
+              filePath={activeTabPath}
+              repoPath={navRepoPath}
+              orgRoot={metadataOrgRoot || undefined}
+              orgSlug={metadataOrgSlug || undefined}
+              team={metadataTeamName || undefined}
+              sourceRepoOptions={sourceRepoOptions}
+              knownTeams={knownTeams}
+              readOnly={metadataReadOnly}
+              onClose={closeMetadata}
+              regionId="metadata-band-region"
+            />
+          )}
+          <div style={{ display: "contents" }}>
+            <FindBar
+              visible={findVisible}
+              onClose={() => setFindVisible(false)}
+              containerRef={viewerContentRef}
+              containerKey={findContainerKey}
+              contentVersion={viewerContentVersion}
+            />
+            <ContextMenu>
+              <ContextMenuTrigger asChild>
+                <div
+                  className="flex-1 overflow-hidden relative"
+                  data-viewer-text-menu
+                  onContextMenuCapture={handleContextMenuCapture}
+                >
+                  {/* SW-VE-1/2: a listed file previews unless it is a known
+                              binary (archive/exe/font/media) — text/code/config all
+                              render (code via CodeFileViewer, which is the final
+                              text-vs-binary authority via a content sniff); only true
+                              binaries fall to the "no preview" placeholder. Listing is
+                              not rendering. Sync redline keeps its own path (the
+                              `redline` directive renders the diff regardless). */}
+                  {retiringRenderList.map((p) => {
+                    const privatePath = privateFile(p);
+                    const fileSource = resolveFileSource(p, repo, cloneOrgRoot);
+                    const refreshPath = privatePath?.contentRoot ?? navRepoPath;
+                    const contentRefreshKey = contentRefreshKeys[refreshPath] ?? 0;
+                    const lastChangedContextFile = lastChangedContextFiles[refreshPath] ?? null;
+                    const diffOn = showsDiff(p);
+                    const previewable = isPreviewableFilePath(p) || diffOn;
+                    const readOnlyContent = previewable ? (
+                      renderViewer(
+                        {
+                          filePath: p,
+                          hostTeamKey: teamKey,
+                          refreshKey: contentRefreshKey,
+                          teamContentPath: fileSource.contentRoot,
+                          onNavigate: handleFileSelect,
+                        },
+                        {
+                          changedPaths: lastChangedContextFile,
+                          pendingHash: pendingHash?.path === p ? pendingHash.hash : null,
+                          onPendingHashConsumed: handlePendingHashConsumed,
+                          onContentCommitted: bumpViewerContentVersion,
+                          // This file's view-state key: markdown and HTML scroll
+                          // across a tab switch or remount, code scroll across a
+                          // tab switch.
+                          viewStateKey: fileViewKey(teamKey, p),
+                          // SW-DX-5: the already-scanned tree an inline
+                          // `csquery` block first-paints against (reused,
+                          // no second scan — the island stays live via
+                          // onStatus, not via this prop changing).
+                          tree: fullPipelineTree,
+                          // A tab on its Changes renders the file against
+                          // GitHub (once org_root resolves). A renamed doc
+                          // diffs by its old baseline path.
+                          redline:
+                            diffOn && orgRoot
+                              ? redlineFor(tabDiff?.[p], {
+                                  orgRoot: fileSource.orgRoot ?? orgRoot,
+                                  teamKey,
+                                  navRepoPath: privatePath?.contentRoot ?? navRepoPath,
+                                  active: p === activeTabPath,
+                                })
+                              : null,
+                        },
+                      )
+                    ) : (
+                      <FileWarningPlaceholder
+                        message="No preview available"
+                        filename={basename(p) || p}
+                        testId="nav-no-preview"
+                      />
+                    );
+                    return (
+                      <div
+                        key={p}
+                        data-viewer-path={p}
+                        ref={p === activeTabPath ? viewerContentRef : undefined}
+                        className="h-full"
+                        style={{ display: p === activeTabPath ? undefined : "none" }}
+                      >
+                        {privatePath && (
+                          <span
+                            className={`inline-flex items-center gap-1 rounded bg-muted px-1.5 text-[0.65rem] text-muted-foreground ${privateFiles.get(p)?.replacesTeam ? "ring-1 ring-inset ring-border" : ""}`}
+                          >
+                            <Lock size={10} aria-hidden />
+                            {privateFiles.get(p)?.replacesTeam
+                              ? "Private · replaces team's"
+                              : "Private"}
+                          </span>
+                        )}
+                        {editingPaths.includes(p) ? (
+                          // SW-VE-3: deliberate edit mode replaces the
+                          // read-only viewer for this file. Kept OUT of the
+                          // shared `renderViewer` (read-only-pure so a review
+                          // surface never gains an editable buffer).
+                          // On its Changes the tab must stay read-only, so we
+                          // render the diff and keep the editor MOUNTED+HIDDEN
+                          // (the buffer survives the round-trip, never
+                          // dropped). `active={!diffOn}` makes the hidden
+                          // editor readOnly so the `display:none` blur can't
+                          // fire a blur-save — no write is reachable there.
+                          <>
+                            <div style={{ display: diffOn ? "none" : "contents" }}>
+                              <ContextEditorInset
+                                filePath={p}
+                                scope={editingScopeByPath[p] ?? null}
+                                refreshKey={contentRefreshKey}
+                                changedPaths={lastChangedContextFile}
+                                onExit={() => exitEdit(p)}
+                                onDirtyChange={(d) => setEditDirtyForPath(p, d)}
+                                active={!diffOn}
+                                // RF-perf-12: same key as the read-only
+                                // viewer for this file (they're mutually
+                                // exclusive in pipeline view) — cursor +
+                                // scroll survive an unmount→remount.
+                                viewStateKey={fileViewKey(teamKey, p)}
+                              />
+                            </div>
+                            {diffOn && readOnlyContent}
+                          </>
+                        ) : (
+                          // SW-CP-29: the active read-only tab gains an
+                          // "Authored | Merged preview" toggle for a
+                          // merge-marked config file (self-hiding otherwise).
+                          // Only the active tab is wrapped so hidden tabs
+                          // don't each load merge marks.
+                          <MergeMarkedViewer
+                            absPath={p}
+                            teamContentPath={repo?.teamContentPath ?? ""}
+                            enabled={!diffOn && p === activeTabPath}
+                          >
+                            {readOnlyContent}
+                          </MergeMarkedViewer>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!activeTabPath && teamContent.kind !== "no-teams" && (
+                    <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
+                      {(fullTreeLoading && !fullPartialTree) || teamContent.kind === "loading"
+                        ? "Loading team context…"
+                        : (fullTreeError && !fullPartialTree) || teamContent.kind === "unavailable"
+                          ? "Your context is unavailable. See the sidebar for recovery."
+                          : "Open a file from the sidebar, or create a document to build your team context."}
                     </div>
-                  );
-                })}
-                {!activeTabPath && teamContent.kind !== "no-teams" && (
-                  <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
-                    {(fullTreeLoading && !fullPartialTree) || teamContent.kind === "loading"
-                      ? "Loading team context…"
-                      : (fullTreeError && !fullPartialTree) || teamContent.kind === "unavailable"
-                        ? "Your context is unavailable. See the sidebar for recovery."
-                        : "Open a file from the sidebar, or create a document to build your team context."}
-                  </div>
+                  )}
+                  {/* SW-FX-62: the SW-VE-5 read-only explainer + the Related /
+                              Versions / Metadata / SW-VE-2 Read-only chips no longer float
+                              here — they moved into the docked FileViewerToolbar band
+                              above the content region so nothing overlays the doc. */}
+                </div>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                {contextMenuTarget ? (
+                  <>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        if (!contextMenuTarget) return;
+                        if (contextMenuTarget.external) {
+                          void openUrl(contextMenuTarget.path);
+                          return;
+                        }
+                        handleFileSelect(contextMenuTarget.path, {
+                          openInNewTab: true,
+                          ...(contextMenuTarget.hash ? { hash: contextMenuTarget.hash } : {}),
+                        });
+                      }}
+                    >
+                      {contextMenuTarget.external ? "Open link" : "Open in new tab"}
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                      onSelect={() => {
+                        if (!contextMenuTarget) return;
+                        const text = contextMenuTarget.hash
+                          ? `${contextMenuTarget.path}${contextMenuTarget.hash}`
+                          : contextMenuTarget.path;
+                        navigator.clipboard?.writeText(text).catch(() => {
+                          /* clipboard unavailable */
+                        });
+                      }}
+                    >
+                      Copy link
+                    </ContextMenuItem>
+                  </>
+                ) : (
+                  <ContextMenuItem onSelect={() => setFindVisible(true)}>
+                    Find in document
+                  </ContextMenuItem>
                 )}
-                {/* SW-FX-62: the SW-VE-5 read-only explainer + the Related /
-                            Versions / Metadata / SW-VE-2 Read-only chips no longer float
-                            here — they moved into the docked FileViewerToolbar band
-                            above the content region so nothing overlays the doc. */}
-              </div>
-            </ContextMenuTrigger>
-            <ContextMenuContent>
-              {contextMenuTarget ? (
-                <>
-                  <ContextMenuItem
-                    onSelect={() => {
-                      if (!contextMenuTarget) return;
-                      if (contextMenuTarget.external) {
-                        void openUrl(contextMenuTarget.path);
-                        return;
-                      }
-                      handleFileSelect(contextMenuTarget.path, {
-                        openInNewTab: true,
-                        ...(contextMenuTarget.hash ? { hash: contextMenuTarget.hash } : {}),
-                      });
-                    }}
-                  >
-                    {contextMenuTarget.external ? "Open link" : "Open in new tab"}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    onSelect={() => {
-                      if (!contextMenuTarget) return;
-                      const text = contextMenuTarget.hash
-                        ? `${contextMenuTarget.path}${contextMenuTarget.hash}`
-                        : contextMenuTarget.path;
-                      navigator.clipboard?.writeText(text).catch(() => {
-                        /* clipboard unavailable */
-                      });
-                    }}
-                  >
-                    Copy link
-                  </ContextMenuItem>
-                </>
-              ) : (
-                <ContextMenuItem onSelect={() => setFindVisible(true)}>
-                  Find in document
-                </ContextMenuItem>
-              )}
-            </ContextMenuContent>
-          </ContextMenu>
+              </ContextMenuContent>
+            </ContextMenu>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Quick-open file search */}
       <QuickOpenDialog

@@ -50,6 +50,7 @@ import { registerRightPaneHost } from "@/features/viewer/lib/right-pane-host-reg
 import { unwrapDragWorkspaceId } from "@/features/viewer/lib/terminal-drag";
 import {
   isBottomSlot,
+  isMainSlot,
   isConsoleLayout,
   isTerminalColumnShown,
   isTerminalSplitShown,
@@ -161,6 +162,9 @@ export function Workbench() {
   // The bottom slot (`tilesBottomSlot`): always there with a team, sized only by its top edge. The
   // predicates below already say so; the layout reads it for the strip's row and the edge.
   const bottomSlot = useViewerStore(isBottomSlot);
+  // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main hosts the workspace
+  // beside each team's nav, and the bottom draws its frame alone.
+  const mainSlot = useViewerStore(isMainSlot);
   // D39: the CLI's chrome is one setting for every team.
   const terminalVisible = useTerminalVisible();
   const terminalColumnShown = useViewerStore((s) => isTerminalColumnShown(s, cliTeam !== null));
@@ -299,7 +303,7 @@ export function Workbench() {
               CLI shows as a pane. */}
             <div
               data-testid="workbench-viewer-region"
-              className="relative flex flex-col overflow-hidden min-h-0"
+              className={`relative flex ${mainSlot ? "flex-row" : "flex-col"} overflow-hidden min-h-0`}
               style={
                 isConsole
                   ? { display: "none" }
@@ -328,7 +332,11 @@ export function Workbench() {
                 // while another team is active); its view renders only while the gate keeps it.
                 <div
                   key={tk}
-                  className="flex-1 min-h-0 overflow-hidden"
+                  className={
+                    mainSlot
+                      ? "flex-none min-h-0 overflow-hidden"
+                      : "flex-1 min-h-0 overflow-hidden"
+                  }
                   style={{
                     // Settings is a tab inside the team's view, so the view stays visible for it.
                     display: teamPaneVisible({
@@ -355,11 +363,28 @@ export function Workbench() {
                         />
                       }
                     >
-                      <TeamWorkspaceView teamKey={tk} />
+                      <TeamWorkspaceView teamKey={tk} viewer={!mainSlot} />
                     </ErrorBoundary>
                   )}
                 </div>
               ))}
+              {mainSlot && (
+                // Main's slot, beside the nav and outside the team views, so a team switch never
+                // remounts it. Its strip is the workspace tray; the empty-state ladder stands in
+                // for it with no team on screen.
+                <div
+                  className="flex min-w-0 flex-1 overflow-hidden"
+                  style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
+                >
+                  <WorkspaceSlot
+                    place="main"
+                    teamKey={cliTeam}
+                    asSlot
+                    hostTiles={cliTeam !== null}
+                    strip={workspaceTray}
+                  />
+                </div>
+              )}
             </div>
 
             {/* SW-FX-8: the split divider is drawn in the pane layout whether the CLI shows or is
@@ -431,7 +456,8 @@ export function Workbench() {
                   teamKey={cliTeam}
                   asSlot={bottomSlot}
                   hostTiles={terminalSectionShown}
-                  strip={workspaceTray}
+                  strip={mainSlot ? null : workspaceTray}
+                  hosts={!mainSlot}
                 />
               </div>
             </ErrorBoundary>

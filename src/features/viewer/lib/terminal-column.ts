@@ -77,8 +77,14 @@ export function isTerminalVisible(
   return isBottomSlot(s) || s.terminalVisible;
 }
 
-/** What "New workspace" reads: with the bottom slot on it names the place the workspace opens in,
- *  since main shows no workspace yet. */
+/** Whether a new workspace opens in the bottom slot: it is on and main hosts no workspace. With
+ *  main's slot on, a new workspace opens in main. */
+export function opensInBottom(s: BottomSlotState): boolean {
+  return isBottomSlot(s) && !isMainSlot(s);
+}
+
+/** What "New workspace" reads: while a new workspace opens in the bottom slot
+ *  ({@link opensInBottom}) it names the place, since main shows no workspace then. */
 export function newWorkspaceLabel(bottomSlot: boolean): string {
   return bottomSlot ? "New workspace in Bottom" : "New workspace";
 }

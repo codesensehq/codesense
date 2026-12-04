@@ -47,7 +47,7 @@ import {
   openSavedNamedWorkspace,
 } from "@/features/viewer/lib/named-workspaces-app";
 import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
-import { useBottomSlot } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
+import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
@@ -136,7 +136,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     waiting,
     onDelete: setDeleting,
   });
-  const newLabel = newWorkspaceLabel(useBottomSlot());
+  const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
   const loose = agents.get(null) ?? NO_AGENTS;

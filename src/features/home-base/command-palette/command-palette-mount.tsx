@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { declaresSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
-import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { opensInBottom } from "@/features/viewer/lib/terminal-column";
 // SW-HB-6 — the ⌘⇧P command palette mount.
 //
 // The single production seam that feeds the pure index (command-palette-items)
@@ -206,7 +206,7 @@ export function CommandPaletteMount() {
   const routineRunsWaiting = useRoutinesStore((s) => s.runsAwaitingCount);
   const foremanMailWaiting = useForemanMailWaiting(open);
   const canNewWorkspace = useViewerStore((s) => s.terminalLayout.tiles === true);
-  const bottomSlot = useViewerStore(isBottomSlot);
+  const bottomSlot = useViewerStore(opensInBottom);
   // Open in New Window: `main` only, with tiles on, in a team view.
   const inTeam = activeTeamKey !== NO_TEAM_SENTINEL;
   const groups = useViewerStore((s) => (inTeam ? shownGroupsOf(s, activeTeamKey) : NO_GROUPS));

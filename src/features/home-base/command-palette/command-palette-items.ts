@@ -204,7 +204,7 @@ export interface StaticIndexInputs {
   nextWindowChord?: string;
   /** Tiles are on in a team view, so "New workspace" can open one. */
   canNewWorkspace?: boolean;
-  /** The bottom slot is on: "New workspace" names it, where the workspace opens. */
+  /** A new workspace opens in the bottom slot (`opensInBottom`): "New workspace" names it. */
   bottomSlot?: boolean;
   /** With tiles on in a team view: what can open in a new window, the showing item first, then
    *  each group. */

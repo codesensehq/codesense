@@ -56,7 +56,12 @@ export type { Workspace };
 import type { TerminalLayoutProjection } from "@/shared/lib/terminal-layout-projection";
 import { activeWorkspaceIdForTeam, teamLabelAmong, teamKeyHasTeam } from "@/shared/lib/team-key";
 
-import { isBottomSlot, isTerminalColumnShown, isTerminalVisible } from "../../terminal-column";
+import {
+  isBottomSlot,
+  isTerminalColumnShown,
+  isTerminalVisible,
+  opensInBottom,
+} from "../../terminal-column";
 
 /** The shown-team gate for CLI controls, through the reactive store boundary. */
 export function useTerminalColumnShown(teamKey: string): boolean {
@@ -108,6 +113,11 @@ export function useTerminalVisible(): boolean {
 /** Whether the bottom of the window is a workspace slot this session (see `isBottomSlot`). */
 export function useBottomSlot(): boolean {
   return useViewerStore(isBottomSlot);
+}
+
+/** Whether a new workspace opens in the bottom slot this session (see `opensInBottom`). */
+export function useOpensInBottom(): boolean {
+  return useViewerStore(opensInBottom);
 }
 
 /** A team as text names it ({@link teamLabelAmong}): its name, or `org › team` when an open team

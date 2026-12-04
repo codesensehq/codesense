@@ -45,7 +45,11 @@ import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useStoryFacts } from "../hooks/use-story-facts";
 import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
-import { useBottomSlot, useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
+import {
+  useBottomSlot,
+  useOpensInBottom,
+  useTeamTerminalTabs,
+} from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
 import { activateAndFocusTrayWorkspace } from "../lib/focus-cascade";
 import { closeNamedWorkspaceTile, newNamedWorkspace } from "../lib/named-workspaces-app";
@@ -406,7 +410,7 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
 
 /** The strip's + as the bottom slot: a new "Untitled ‹n›" workspace, opened focused in the slot. */
 function NewWorkspaceButton({ teamKey }: { teamKey: string }) {
-  const label = newWorkspaceLabel(true);
+  const label = newWorkspaceLabel(useOpensInBottom());
   return (
     <button
       type="button"

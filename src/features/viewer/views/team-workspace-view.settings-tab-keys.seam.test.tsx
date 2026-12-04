@@ -74,11 +74,11 @@ describe("TeamWorkspaceView keys on the Settings tab", () => {
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  async function mountOnSettingsTab(rootOrder?: "first" | "last") {
+  async function mountOnSettingsTab(rootOrder?: "first" | "last", viewer = true) {
     useUiStore.setState({ settingsPanelOpen: true });
     const view = (
       <TooltipProvider>
-        <TeamWorkspaceView teamKey={teamKey} />
+        <TeamWorkspaceView teamKey={teamKey} viewer={viewer} />
       </TooltipProvider>
     );
     const mounted = render(
@@ -197,6 +197,20 @@ describe("TeamWorkspaceView keys on the Settings tab", () => {
       });
     });
     expect(useViewerStore.getState().activeTab[teamKey]).toBe(NEIGHBOUR);
+  });
+
+  it("with no viewer (main's slot draws the content) it draws none and leaves ⌘⇧] alone", async () => {
+    await mountOnSettingsTab(undefined, false);
+    expect(document.querySelector("[data-viewer-content]")).toBeNull();
+    act(() => {
+      fireEvent.keyDown(document, {
+        key: "}",
+        code: "BracketRight",
+        metaKey: true,
+        shiftKey: true,
+      });
+    });
+    expect(useViewerStore.getState().activeTab[teamKey]).toBe(SETTINGS_VIRTUAL_PATH);
   });
 
   it("⌘` with the CLI closed reopens the terminal in its last mode", async () => {
