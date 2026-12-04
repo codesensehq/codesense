@@ -87,7 +87,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * SW-XS-15: keep only well-formed `{agentKey, repoSlug?}` selections (a hand-edited or partial
- * blob must never crash the nav); anything else reads as Team (everything).
+ * blob must never crash the nav); anything else reads as Everything.
  */
 export function sanitizeAgentContextSelections(
   raw: unknown,
@@ -110,7 +110,7 @@ export function sanitizeAgentContextSelections(
 /**
  * SW-XS-15 v13 → v14: the left-nav pivot maps to an AGENT. The retired install-tier pivot
  * (`selectedSourceRepo` slug filter + `selectedContextId` "‹Team› · ‹Repo›" id) named no agent,
- * so it carries over as Team (everything): both slots are dropped and `selectedAgentContext`
+ * so it carries over as Everything: both slots are dropped and `selectedAgentContext`
  * starts empty (an existing one is kept, sanitized).
  */
 export function migrateAgentContextPivot(viewer: Record<string, unknown>): void {

@@ -1367,7 +1367,7 @@ describe("keyboard shortcuts", () => {
     expect(useUiStore.getState().teamSwitcherOpen).toBe(false);
   });
 
-  it("Cmd+Alt+Shift+T opens team switcher when user is on 2+ teams", async () => {
+  it("Cmd+Alt+Shift+T opens nothing even on 2+ teams: the context repo is the one switch", async () => {
     renderFullyLoaded();
 
     await act(async () => {
@@ -1413,57 +1413,8 @@ describe("keyboard shortcuts", () => {
         shiftKey: true,
       });
     });
-    expect(useUiStore.getState().teamSwitcherOpen).toBe(true);
-  });
-
-  it("Cmd+Alt+Shift+T opens the team switcher even when focus is in an input", async () => {
-    renderFullyLoaded();
-    await act(async () => {
-      render(<App />);
-    });
-    currentUserValue = {
-      github_user_id: 100,
-      github_username: "u",
-      display_name: "U",
-      avatar_url: null,
-    };
-    await act(async () => {
-      useOrgStore.setState({
-        orgs: [
-          {
-            slug: "a",
-            display_name: "A",
-            created_at: "2026-01-01T00:00:00Z",
-            remote_url: null,
-            config_flags: {} as Record<string, never>,
-            people: [],
-            teams: [
-              { name: "t1", source_repos: [] },
-              { name: "t2", source_repos: [] },
-            ],
-            org_root: "",
-          },
-        ],
-        activeOrgSlug: "a",
-        stateLoaded: true,
-      });
-    });
-
-    const input = document.createElement("input");
-    document.body.appendChild(input);
-    input.focus();
-
-    await act(async () => {
-      fireEvent.keyDown(input, {
-        key: "t",
-        code: "KeyT",
-        metaKey: true,
-        altKey: true,
-        shiftKey: true,
-      });
-    });
-    expect(useUiStore.getState().teamSwitcherOpen).toBe(true);
-    document.body.removeChild(input);
+    expect(useUiStore.getState().teamSwitcherOpen).toBe(false);
+    expect(useUiStore.getState().identityMenuOpen).toBe(false);
   });
 });
 

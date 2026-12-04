@@ -132,7 +132,8 @@ describe("LeftNavHeader", () => {
     renderHeader();
     const row = screen.getByTestId("left-nav-scope-row");
     expect(row).not.toHaveTextContent("Acme Widgets");
-    expect(within(row).getByTestId("agent-context-trigger")).toHaveTextContent("Team (everything)");
+    expect(within(row).getByTestId("agent-context-trigger")).toHaveTextContent("For agent");
+    expect(row).not.toHaveTextContent(/team/i);
   });
 
   it("shows no status button until the context repo's status is read", () => {

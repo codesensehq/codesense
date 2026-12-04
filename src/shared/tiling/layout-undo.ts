@@ -20,6 +20,10 @@ export interface LayoutSnapshot {
   tabs: Readonly<Record<string, readonly string[]>>;
   /** The tile shown expanded, full width or full height, when one is. */
   view?: LayoutView | null;
+  /** The workspace active over this layout, set only by a step that moved it (a workspace
+   *  tile's close moves it to the tile beside): undo and redo make it active again. Not part
+   *  of what makes two snapshots the same layout. */
+  active?: string;
 }
 
 /** A tile's view: the cell and how it is expanded, the tiles it hides still in the tree. */
@@ -108,7 +112,8 @@ function copySnapshot(s: LayoutSnapshot): LayoutSnapshot {
   const tabs: Record<string, readonly string[]> = {};
   for (const [tile, list] of Object.entries(s.tabs)) tabs[tile] = [...list];
   const view = s.view ? { view: { cell: s.view.cell, mode: s.view.mode } } : {};
-  return { key: s.key, tree: copyTree(s.tree), tabs, ...view };
+  const active = s.active !== undefined ? { active: s.active } : {};
+  return { key: s.key, tree: copyTree(s.tree), tabs, ...view, ...active };
 }
 
 /**

@@ -221,12 +221,17 @@ function wasAgentTab(tab: TerminalTab): boolean {
 /** End each tab through its host (`kill`), remembering it for Reopen Closed Tab. */
 function endNow(teamKey: string, workspaceId: string, tabs: TerminalTab[]): void {
   const ending = new Set(tabs.map((t) => t.id));
-  const wasLastTab = tabsOf(teamKey, workspaceId).every((t) => ending.has(t.id));
+  // Its tile's last tab, whose end opens a fresh shell in its place: never with tiles on, where
+  // the tile closes instead, so ⇧⌘T reuses no shell of the tile's.
+  const wasLastTab =
+    store().terminalLayout.tiles !== true &&
+    tabsOf(teamKey, workspaceId).every((t) => ending.has(t.id));
   for (const tab of tabs) {
-    // Read before the close prunes the tab's status.
+    // Read before the close prunes the tab's status, and recorded before the host drops the tab:
+    // a workspace tile its last tab leaves closes on that drop, and folds this entry into its own.
     const wasAgent = wasAgentTab(tab);
-    void store().removeTerminalTab(teamKey, tab.id, workspaceId, { kill: true });
     recordClosedTab({ kind: "ended", teamKey, workspaceId, tab, wasAgent, wasLastTab });
+    void store().removeTerminalTab(teamKey, tab.id, workspaceId, { kill: true });
   }
 }
 

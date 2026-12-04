@@ -108,7 +108,7 @@ interface NavContextMenuProps {
   // mark CP-24 would reject.
   mergeMark?: { marked: boolean; onToggle: () => void };
   // SW-XS-15: "Add to / Remove from ‹Agent›'s context" (and "… for ‹Repo› only") for the
-  // right-clicked team-content row. Omitted (Team (everything), a pinned or repo-tier row)
+  // right-clicked team-content row. Omitted (Everything, a pinned or repo-tier row)
   // → no items.
   agentContext?: { context: NavAgentContext; rel: string };
   // Story authoring on an epic row: "New story…". Omitted → no item.

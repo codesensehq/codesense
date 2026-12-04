@@ -675,13 +675,20 @@ export function TileHostMount({
   return <ActiveTeamHost teamKey={teamKey} workspaceLeaves={workspaceLeaves} />;
 }
 
-/** Returns tiled terminals no tile holds to their tray, and closes a workspace tile of `teamKey`
- *  its last tab left. Its own component, so a session list change redraws no tile. Main's
- *  terminal section mounts it while tiles are on, the host shown or not (`global-cli.tsx`): a
- *  closed satellite's terminals return at once with the section hidden. The cell tabs it reads
- *  are in their store, which needs no host. */
-export function TiledTerminalReconcile({ teamKey = null }: { teamKey?: string | null }) {
+/** Returns tiled terminals no tile holds to their tray. Its own component, so a session list
+ *  change redraws no tile. Main's terminal section mounts it while tiles are on, the host shown
+ *  or not (`global-cli.tsx`): a closed satellite's terminals return at once with the section
+ *  hidden. The cell tabs it reads are in their store, which needs no host. */
+export function TiledTerminalReconcile() {
   useTiledTerminalReconcile();
+  return null;
+}
+
+/** Closes a workspace tile of `teamKey` its last tab ended in (`useEmptyWorkspaceTileClose`).
+ *  Its own component, so the rule redraws no tile. Every window that draws workspace tiles mounts
+ *  it while tiles are on: main's terminal section (`global-cli.tsx`) and the satellite shell
+ *  (`satellite-shell.tsx`), each closing the tiles the owner map gives it. */
+export function WorkspaceTileCloseRule({ teamKey }: { teamKey: string | null }) {
   useEmptyWorkspaceTileClose(teamKey);
   return null;
 }

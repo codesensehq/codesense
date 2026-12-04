@@ -131,7 +131,7 @@ describe("useAgentContext (SW-XS-15)", () => {
     expect(result.current.membership?.("_bmad-output")).toEqual({ state: "out" });
   });
 
-  it("an agent that is gone reads as Team (everything), with no write", () => {
+  it("an agent that is gone reads as Everything, with no write", () => {
     viewer.selectedAgentContext = { [TEAM_KEY]: { agentKey: "alderco/default/gone" } };
     const { result } = renderHook(() => useAgentContext(TEAM_KEY));
     expect(result.current.agent).toBeNull();

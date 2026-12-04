@@ -295,6 +295,7 @@ import {
   splitAt,
   moveLeaf,
   replaceLeafWorkspaceId,
+  presetOfTree,
   type LayoutPreset,
 } from "@/shared/tiling";
 import type {
@@ -920,6 +921,18 @@ export interface RespawnTerminalTabOptions {
 /** Sessions with a close in flight — so "close all" still knows which close
  *  empties the workspace before the host announces any of them. */
 const closingSessions = new Set<string>();
+
+/** When this viewer last asked a host to close each session, kept a while past the close's
+ *  answer: the host's announcement of it can come after that answer. */
+const closesAsked = new Map<string, number>();
+const CLOSE_ASKED_MS = 10_000;
+
+/** When this viewer last asked `sessionId`'s host to close it, in the last few seconds: a tab
+ *  gone from every host layout after it ended, not one moving between two of them. */
+export function closeAskedAt(sessionId: string): number | undefined {
+  const at = closesAsked.get(sessionId);
+  return at !== undefined && Date.now() - at < CLOSE_ASKED_MS ? at : undefined;
+}
 
 /** Hides sent to a host and not settled yet, by session: the workspace it
  *  leaves and the hide itself. Until its host answers, a hiding tab still shows
@@ -2096,6 +2109,16 @@ export function effectiveMosaicRoot(
   return reconcileMosaic(base, orderedWorkspaceIds);
 }
 
+/** The preset a foreground layout stores for `tree`, the tree it now shows: the arrangement it is
+ *  laid out as, or `custom` after a drag or a resize since (an Arrange pick reads its preset, an
+ *  even-out reads the preset it evens to). `fallback` stands when there is no tree to read. */
+function storedPresetOf(
+  tree: MosaicNode | null,
+  fallback: ForegroundLayout["preset"],
+): ForegroundLayout["preset"] {
+  return tree ? presetOfTree(tree) : fallback;
+}
+
 /** The tree a store write starts from: the effective tree, keeping the leaves that are tiles
  *  rather than workspaces (a doc, an agent, a terminal moved into a tile), which the team
  *  view's effective tree drops. A bare key is a tile only while its session is tiled, so a gone
@@ -2957,10 +2980,10 @@ export interface ViewerState {
   pipelineScope: Record<string, string>;
   /**
    * SW-XS-15 — per-team left-nav context pivot: whose context the nav shows.
-   * Absent = **Team (everything)** (the raw context repo); otherwise
-   * **Context for ‹Agent›**, `repoSlug` (`owner/repo`) adding **· in ‹Repo›**.
+   * Absent = **Everything** (the raw context repo); otherwise
+   * **For agent: ‹Agent›**, `repoSlug` (`owner/repo`) adding **· in ‹Repo›**.
    * Persisted, team-keyed. A stale agent or repo (archived / removed) reads as
-   * Team (everything) / the team workspace at read time (`useAgentContextPivot`),
+   * Everything / the context repo at read time (`useAgentContextPivot`),
    * so this slot never needs a reconciling write. Replaces the retired
    * install-tier pivot (`selectedSourceRepo` / `selectedContextId`, v14).
    */
@@ -4074,7 +4097,7 @@ export interface ViewerState {
   navigateBack: (teamKey: string, repoPath: string) => void;
   navigateForward: (teamKey: string, repoPath: string) => void;
   setPipelineScope: (teamKey: string, scopePath: string) => void;
-  /** SW-XS-15 — set the per-team context pivot (`null` = Team (everything)). */
+  /** SW-XS-15 — set the per-team context pivot (`null` = Everything). */
   setSelectedAgentContext: (teamKey: string, selection: AgentContextSelection | null) => void;
   setScopeRecoveryComplete: (done: boolean) => void;
   /**
@@ -8420,20 +8443,24 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // verbatim on `sizes` (seedTreeFromFlat honors them) — identical to the
       // pre-EW-17 behavior. `grid` is excluded because buildBalancedGrid ignores
       // `sizes`, so a grid resize must materialize a concrete tree instead.
+      // The stored preset follows the tree the sizes make: a dragged divider reads Custom, a
+      // drag back to even reads the preset again. The flat fast path keeps writing its
+      // root-level sizes on `sizes`, as `seedTreeFromFlat` reads them.
       if (base.root == null && path.length === 0 && base.preset !== "grid") {
-        return slot.write({ ...base, sizes });
+        const flat = { ...base, sizes };
+        const preset = storedPresetOf(effectiveMosaicRoot(flat, slot.tileIds), base.preset);
+        return slot.write({ ...flat, preset });
       }
       // Custom mosaic, or a resize of a DERIVED arrangement (grid / any nested
       // pane): materialize the current effective tree so the commit sticks, then
-      // write the node sizes. A grid that's been resized becomes a concrete root
-      // (still flagged `grid`; re-clicking Grid re-balances via root: null).
+      // write the node sizes. A grid that's been resized becomes a concrete root.
       const root = base.root ?? effectiveMosaicRoot(base, slot.tileIds);
       if (!root) return {};
       const sized = setNodeSizes(root, path, sizes);
       // A no-op commit (bad path / length mismatch) must not freeze a still-derived
       // grid into a concrete root — only materialize when the sizes actually changed.
       if (base.root == null && sized === root) return {};
-      return slot.write({ ...base, root: sized });
+      return slot.write({ ...base, root: sized, preset: storedPresetOf(sized, base.preset) });
     });
     get().persistState();
     saveActiveForeground(get(), teamKey, cause, { op: "resize", path, sizes });
@@ -8865,7 +8892,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const base = defaultForegroundLayout(slot.layout);
       changed = true;
       return {
-        ...slot.write({ ...base, root: tree, preset: "custom" }),
+        ...slot.write({ ...base, root: tree, preset: storedPresetOf(tree, base.preset) }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -9618,6 +9645,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         : Promise.resolve();
     }
     closingSessions.add(tabId);
+    const asked = Date.now();
+    for (const [id, at] of closesAsked) if (asked - at >= CLOSE_ASKED_MS) closesAsked.delete(id);
+    closesAsked.set(tabId, asked);
     // Its cell leaves the saved tab-grid sizes; the others keep theirs.
     const tabGridLayout = withoutTabGridCell(s, teamKey, wsId, tabId);
     if (tabGridLayout !== s.tabGridLayout) set({ tabGridLayout });
@@ -10638,6 +10668,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // to the first root when no eligible neighbor remains or the order isn't
       // published yet (headless/test).
       const survivingIds = new Set(nextWs.map((w) => w.id));
+      // With tiles on, closing goes to a neighbour on screen (tiling basics): a surviving
+      // workspace the tiles draw, never one open off screen, which the switch would pin into
+      // the tree and leave there after the closed one reopens. The strip rule picks among them.
+      // With none drawn it is the first root, pinned when it activates: the only way to show one.
+      const tilesOn = s.terminalLayout.tiles === true;
+      const drawnSurvivors = tilesOn
+        ? leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)).filter((id) =>
+            survivingIds.has(id),
+          )
+        : [];
+      const eligibleIds = tilesOn ? new Set(drawnSurvivors) : survivingIds;
+      const fallbackId = drawnSurvivors[0] ?? firstRootIdForTeam(teamKey, nextWorkspaces);
       const nextActive = wasActive
         ? updateTeamKeyed(
             s.activeWorkspace,
@@ -10645,8 +10687,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             adjacentWorkspaceIdAfterClose(
               s.trayFullOrderByTeam[teamKey],
               workspaceId,
-              (id) => survivingIds.has(id),
-              firstRootIdForTeam(teamKey, nextWorkspaces),
+              (id) => eligibleIds.has(id),
+              fallbackId,
             ),
           )
         : s.activeWorkspace;

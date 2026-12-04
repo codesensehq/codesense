@@ -3,6 +3,7 @@ import { Workflow } from "lucide-react";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -164,6 +165,35 @@ describe("the native menu's names", () => {
     await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(2));
     expect(vi.mocked(rebuildMenu).mock.calls[1][1]).toEqual([]);
     expect(buildPanelMenuEntries()).toEqual([]);
+  });
+});
+
+describe("the Go menu's team entry with tiles on", () => {
+  beforeEach(() => {
+    tiles.on = false;
+    resetTileKeysForTests();
+    vi.mocked(rebuildMenu).mockClear();
+  });
+
+  const teams = SHORTCUT_ACTIONS.find((a) => a.id === "nav.open-teams");
+  /** The Go menu ids the `call`th rebuild pushed. */
+  const navIds = (call: number) =>
+    (vi.mocked(rebuildMenu).mock.calls[call]?.[2] ?? []).map((e) => e.id);
+
+  it("keeps Go ▸ Teams and its chord with the tiles flag off", async () => {
+    renderHook(() => useRightPaneMenuSync());
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(navIds(0)).toContain("nav.open-teams");
+    expect(teams?.available?.()).toBe(true);
+  });
+
+  it("leaves Go ▸ Teams out once the flag reads on, and ⌘⌥T does nothing", async () => {
+    tiles.on = true;
+    renderHook(() => useRightPaneMenuSync());
+    await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(2));
+    expect(navIds(1)).not.toContain("nav.open-teams");
+    expect(buildNavMenuEntries().map((e) => e.id)).not.toContain("nav.open-teams");
+    expect(teams?.available?.()).toBe(false);
   });
 });
 

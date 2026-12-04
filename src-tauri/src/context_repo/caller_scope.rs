@@ -482,6 +482,50 @@ pub(crate) fn for_page<R: tauri::Runtime>(
         .unwrap_or(CallerScope::Human))
 }
 
+/// The read authority of the person's own windows for `path`: the scope of the team that
+/// owns where it resolves, else where it is spelled, when that team's org is one the active
+/// profile has (its clone or one of its context worktrees), in any org. With one team
+/// active the person still reads every team's content (their writes already check as the
+/// person), and a link from one of the profile's orgs into another reads as the target's
+/// team; the read bound decides which links are followed. Any other path, including
+/// another profile's org, keeps the active team's scope. The main window and the pane
+/// windows share these read commands; frames and MCP keep [`for_page`] with their own page
+/// and frame.
+pub(crate) fn for_main_window_read<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    path: &Path,
+) -> CallerScope {
+    let real = Result::ok(inheritance::real_path(path));
+    for spelled in real.as_deref().into_iter().chain([path]) {
+        if let Some(CallerScope::Team(view)) = for_content(spelled) {
+            if profile_has_org(app, &view) {
+                return CallerScope::Team(view);
+            }
+        }
+    }
+    for_page(app, None, None).unwrap_or(CallerScope::Unknown)
+}
+
+fn profile_has_org<R: tauri::Runtime>(app: &tauri::AppHandle<R>, view: &TeamView) -> bool {
+    let (Some(home), Some(profile)) = (
+        crate::commands::paths::codesense_home_dir(),
+        crate::commands::local_profile::peek_active(app),
+    ) else {
+        return false;
+    };
+    let is_root = |root: &Path| {
+        inheritance::normalize(root) == inheritance::normalize(view.root())
+            || root
+                .canonicalize()
+                .is_ok_and(|real| view.root().canonicalize().is_ok_and(|own| own == real))
+    };
+    super::path_to_org_root(&home, &profile.principal, view.org()).is_ok_and(|root| is_root(&root))
+        || crate::install::worktree_index::context_records(&home, &profile.principal)
+            .unwrap_or_default()
+            .iter()
+            .any(|record| record.org == view.org() && is_root(&record.root))
+}
+
 /// Architecture: native host identity is independent of the selected content checkout.
 pub(crate) fn for_host<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,

@@ -520,7 +520,7 @@ describe("NavContextMenu — SW-XS-15 agent context items", () => {
     expect(screen.getByTestId("nav-agent-context-add-repo")).not.toHaveTextContent("explicit");
   });
 
-  it("no agent picked (Team (everything)) → no agent context items", () => {
+  it("no agent picked (Everything) → no agent context items", () => {
     render(<NavContextMenu {...stubProps({ menu: dirMenu, sprint: sprintBundle() })} />);
     expect(screen.queryByTestId("nav-agent-context")).toBeNull();
   });

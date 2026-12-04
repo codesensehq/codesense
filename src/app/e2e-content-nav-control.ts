@@ -52,7 +52,7 @@ export interface ContentNavEnterSnapshot {
   activeTeamName: string | null;
   teamKey: string;
   teamContentPath: string | null;
-  /** SW-XS-15: the left-nav pivot (`null` = Team (everything)). */
+  /** SW-XS-15: the left-nav pivot (`null` = Everything). */
   selectedAgentContext: AgentContextSelection | null;
 }
 
@@ -102,7 +102,7 @@ function snapshotFor(teamKey: string): ContentNavEnterSnapshot {
 function enterTeam(orgSlug: string, teamName: string): ContentNavEnterSnapshot {
   const teamKey = teamKeyOf(orgSlug, teamName);
 
-  // SW-XS-15: browse the team's own content (Team (everything)): no agent overlay.
+  // SW-XS-15: browse the team's own content (Everything): no agent overlay.
   useViewerStore.getState().setSelectedAgentContext(teamKey, null);
 
   // Enter through the same production route App uses to mount TeamWorkspaceView.

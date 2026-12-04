@@ -134,6 +134,25 @@ export class MockTerminalHost {
     this.place(workspace, descriptor, entry, { activate: false });
   }
 
+  /** Puts back the workspaces a kept snapshot holds, as a host that outlived the window does:
+   *  a workspace this host lacks comes back whole, active tab and grid included; one it has
+   *  gains the tabs it lacks, and its active tab when that tab is back. */
+  restore(snapshot: TerminalLayoutSnapshot): void {
+    for (const [key, layout] of Object.entries(snapshot.workspaces)) {
+      const have = this.layouts.get(key);
+      if (!have) {
+        this.layouts.set(key, structuredClone(layout));
+        continue;
+      }
+      for (const tab of layout.tabs) {
+        if (!this.contains(tab.session)) have.tabs.push(structuredClone(tab));
+      }
+      if (layout.lastActive && have.tabs.some((t) => t.session === layout.lastActive)) {
+        have.lastActive = layout.lastActive;
+      }
+    }
+  }
+
   closeTab(session: string, mode: TerminalCloseMode): TerminalCloseOutcome {
     const found = this.require(session);
     const entry = found.layout.tabs[found.index];

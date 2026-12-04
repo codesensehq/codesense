@@ -173,11 +173,6 @@ vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
   useTiledTerminalReconcile: () => void (terminals.reconciles += 1),
 }));
-// The empty-tile close reads the real store's terminal layout, which this file mocks away;
-// `use-empty-workspace-tile-close.test.ts` covers it.
-vi.mock("@/features/viewer/hooks/use-empty-workspace-tile-close", () => ({
-  useEmptyWorkspaceTileClose: () => {},
-}));
 
 /** Each team's foreground tree, by team key, and the store's state. */
 const store = vi.hoisted(() => ({

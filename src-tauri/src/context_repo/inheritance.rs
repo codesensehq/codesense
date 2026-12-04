@@ -77,7 +77,7 @@ thread_local! {
     pub(crate) static CANONICALIZE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn real_path(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn real_path(path: &Path) -> io::Result<PathBuf> {
     let mut at = path.to_path_buf();
     let mut missing_parts = Vec::new();
     loop {
@@ -697,6 +697,10 @@ impl TeamView {
     pub(crate) fn org(&self) -> &str {
         &self.org
     }
+    /// The org repo root this view reads from.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
     /// The team's `teams.yml` row, when `teams.yml` can be read and lists it.
     pub(crate) fn teams_yml_row(&self) -> Option<&RawTeamEntry> {
         self.teams_yml_row.as_ref()
@@ -890,7 +894,9 @@ impl TeamView {
             .find(|p| p.join("teams.yml").is_file() || p.join("org.yml").is_file())
         {
             let slug = org_slug_of(source).ok_or_else(missing)?;
-            return Ok((self.org == slug).then(|| source.to_path_buf()));
+            return Ok(
+                (self.org == slug && same_profile(source, root)).then(|| source.to_path_buf())
+            );
         }
         Ok(None)
     }
@@ -924,7 +930,7 @@ impl TeamView {
             match start.and_then(|d| memo.source_dir(d)) {
                 Some(source) => {
                     let slug = memo.slug(&source).ok_or_else(missing)?;
-                    if self.org == slug {
+                    if self.org == slug && same_profile(&source, &root) {
                         Some(source)
                     } else if is_placed_docs(memo, &source, &slug) {
                         None
@@ -1009,6 +1015,58 @@ impl TeamView {
             implicit_companion,
         })
     }
+}
+
+/// False when `source` and the reader's `root` belong to two different profiles:
+/// another profile's clone or attachment of the reader's org is that profile's, not
+/// the reader's. A side outside `users/` is owned by the profile that attached it or
+/// registered it as a context worktree; when only one side's owner is known, the two
+/// are not the same profile.
+fn same_profile(source: &Path, root: &Path) -> bool {
+    let (source_ns, root_ns) = (profile_namespace(source), profile_namespace(root));
+    let home = source_ns
+        .as_ref()
+        .or(root_ns.as_ref())
+        .map(|(home, _)| home.clone())
+        .or_else(crate::commands::paths::codesense_home_dir);
+    let owner = |path: &Path, namespace: Option<(PathBuf, crate::domain::Principal)>| {
+        namespace.map(|(_, principal)| principal).or_else(|| {
+            let home = home.as_deref()?;
+            let spellings = || std::iter::once(normalize(path)).chain(Result::ok(real_path(path)));
+            spellings()
+                .find_map(|path| {
+                    Result::ok(super::context_attachments::location_for_path(home, &path))?
+                })
+                .map(|location| location.principal)
+                .or_else(|| spellings().find_map(|path| context_worktree_owner(home, &path)))
+        })
+    };
+    match (owner(source, source_ns), owner(root, root_ns)) {
+        (Some(source), Some(root)) => source == root,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// The one profile whose context worktree records hold `path`, by either spelling of a
+/// record's root. When records of two profiles hold it, it has no known owner.
+fn context_worktree_owner(home: &Path, path: &Path) -> Option<crate::domain::Principal> {
+    let users = Result::ok(std::fs::read_dir(home.join(super::USERS_DIR)))?;
+    let mut owners = users.flatten().filter_map(|user| {
+        let name = user.file_name();
+        let principal = Result::ok(crate::domain::Principal::parse_local(name.to_str()?))?;
+        let records = crate::install::worktree_index::context_records(home, &principal);
+        Result::ok(records)?
+            .iter()
+            .any(|record| {
+                path.starts_with(normalize(&record.root))
+                    || Result::ok(real_path(&record.root))
+                        .is_some_and(|root| path.starts_with(root))
+            })
+            .then_some(principal)
+    });
+    let owner = owners.next()?;
+    owners.next().is_none().then_some(owner)
 }
 
 /// The one other org a team caller reads: the bundled docs, at the placed docs
@@ -1725,7 +1783,7 @@ mod checkout_tests {
     #[test]
     fn a_rebased_layer_uses_the_checkouts_sharing_declarations() {
         let (home, root) = test_fixture();
-        let checkout = home.path().join("retained-context");
+        let checkout = home.path().join("users/1/retained-context");
         for entry in walkdir::WalkDir::new(&root)
             .into_iter()
             .filter_map(Result::ok)
@@ -1788,6 +1846,101 @@ mod checkout_tests {
         std::fs::write(checkout.join("parent/config/sharing.yml"), "share: []\n").unwrap();
         assert!(!parent.rebased(&root, &checkout).exists("shared.md"));
         assert!(parent.exists("shared.md"));
+    }
+
+    fn attach(home: &Path, principal: u64, checkout: &Path) {
+        git2::Repository::init(checkout).unwrap();
+        crate::context_repo::context_attachments::attach(home, &principal.into(), checkout)
+            .unwrap();
+    }
+
+    fn copy_of(root: &Path, checkout: &Path) {
+        for entry in walkdir::WalkDir::new(root).into_iter().flatten() {
+            let target = checkout.join(entry.path().strip_prefix(root).unwrap());
+            if entry.file_type().is_dir() {
+                std::fs::create_dir_all(target).unwrap();
+            } else {
+                std::fs::copy(entry.path(), target).unwrap();
+            }
+        }
+    }
+
+    fn register(home: &Path, principal: u64, checkout: &Path) {
+        use crate::install::worktree_index::{self, ContextWorktreeRecord};
+        let row = ContextWorktreeRecord {
+            owner: Some(worktree_index::ContextWorktreeOwner::Person),
+            schema_version: worktree_index::SCHEMA_VERSION,
+            kind: "context".into(),
+            id: format!("cw_{principal}"),
+            org: "acme/ctx".into(),
+            team: "child".into(),
+            name: "checkout".into(),
+            branch: "child/checkout".into(),
+            base_sha: String::new(),
+            root: checkout.to_path_buf(),
+            launch_cwd: checkout.join("child/content"),
+            created_at: 1,
+            last_used_at: 1,
+            work_item: None,
+            extras: Default::default(),
+        };
+        worktree_index::write_context_record(home, &principal.into(), &row).unwrap();
+    }
+
+    #[test]
+    fn another_profiles_attachment_of_the_org_is_not_a_source() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("their-context");
+        copy_of(&root, &checkout);
+        let child = team_view(&root, "acme/ctx", "child");
+        let theirs = checkout.join("grand/content/shared.md");
+        // A checkout outside `users/` that no profile attached is no profile's.
+        assert!(child.read_path(&theirs).is_err());
+        attach(home.path(), 2, &checkout);
+        assert!(child.read_path(&theirs).is_err());
+        assert!(child
+            .read_path(&root.join("grand/content/shared.md"))
+            .is_ok());
+    }
+
+    #[test]
+    fn another_profiles_registered_context_worktree_is_refused() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("their-worktree");
+        copy_of(&root, &checkout);
+        register(home.path(), 2, &checkout);
+        // Profile 1's clone and profile 2's worktree of the org: neither reads the other.
+        let child = team_view(&root, "acme/ctx", "child");
+        assert!(child
+            .read_path(&checkout.join("grand/content/shared.md"))
+            .is_err());
+        let theirs = team_view(&checkout, "acme/ctx", "child");
+        assert!(theirs
+            .read_path(&root.join("grand/content/shared.md"))
+            .is_err());
+    }
+
+    #[test]
+    fn a_context_worktree_two_profiles_register_has_no_owner() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("both-worktree");
+        copy_of(&root, &checkout);
+        register(home.path(), 1, &checkout);
+        register(home.path(), 2, &checkout);
+        let shared = team_view(&checkout, "acme/ctx", "child");
+        assert!(shared
+            .read_path(&root.join("grand/content/shared.md"))
+            .is_err());
+    }
+
+    #[test]
+    fn the_readers_registered_context_worktree_shares_with_its_clone() {
+        let (home, root) = test_fixture();
+        let checkout = home.path().join("own-worktree");
+        copy_of(&root, &checkout);
+        register(home.path(), 1, &checkout);
+        let own = team_view(&checkout, "acme/ctx", "child");
+        assert!(own.read_path(&root.join("grand/content/shared.md")).is_ok());
     }
 }
 
