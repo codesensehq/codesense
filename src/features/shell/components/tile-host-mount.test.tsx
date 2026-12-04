@@ -855,7 +855,7 @@ describe("the mount's width floor", () => {
   beforeEach(() => {
     stubTileMeasure(boxes, () => root);
     boxes.clear();
-    root.width = 600;
+    root.width = 400;
     flag.on = true;
     store.state.navCollapsed = {};
     store.state.setNavCollapsed = setNavCollapsed;
@@ -877,7 +877,7 @@ describe("the mount's width floor", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    // 600 px less a 240 px nav leaves two 180 px tiles: one folds, and the nav stays open.
+    // A 400 px host holds two 200 px tiles: one folds, and the nav stays open.
     expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
     root.width = 2000;
     fire();
@@ -919,7 +919,7 @@ describe("the mount's width floor", () => {
     container.querySelectorAll("[data-tile-host] [data-tile-rail-spacer]").length;
 
   it("with no team grid drawn, the host draws its own rail", async () => {
-    // 600 px beside a 240 px nav: two 180 px tiles don't fit.
+    // A 400 px host: two 200 px tiles don't fit.
     const { container } = await mount("acme:core");
     expect(rails(container)).toBe(1);
     expect(spacers(container)).toBe(0);
@@ -1057,28 +1057,36 @@ describe("the mount's width floor", () => {
   /** Three doc tiles, about 253 px each in a 760 px host. */
   const three = () => treeOf("doc:acme:core/a.md", "doc:acme:core/b.md", "doc:acme:core/c.md");
 
-  it("with main's slot on, the host beside the nav doesn't count the nav again: three tiles of about 253 px keep the floor", async () => {
-    // A 1000 px window less the 240 px open nav: the host is the nav's flex sibling, 760 px.
-    store.state.terminalLayout = { bottomSlot: true, mainSlot: true };
-    store.roots["acme:core"] = three();
-    root.width = 760;
-    const { container } = await mount("acme:core");
-    expect(rails(container)).toBe(0);
-    // Narrower than three floors, one folds.
-    root.width = 700;
-    fire();
-    expect(rails(container)).toBe(1);
-  });
+  it.each([
+    // Main's slot: the host is the nav's flex sibling, 760 px in a 1000 px window.
+    { layout: "main's slot", terminalLayout: { bottomSlot: true, mainSlot: true } },
+    // Without it: the host is in the terminal section, under the nav's row.
+    { layout: "the terminal section", terminalLayout: undefined },
+  ])(
+    "in $layout the host doesn't count the open nav: three tiles of about 253 px keep the floor",
+    async ({ terminalLayout }) => {
+      store.state.terminalLayout = terminalLayout;
+      store.roots["acme:core"] = three();
+      root.width = 760;
+      const { container } = await mount("acme:core");
+      expect(rails(container)).toBe(0);
+      // Narrower than three floors, one folds.
+      root.width = 700;
+      fire();
+      expect(rails(container)).toBe(1);
+    },
+  );
 
   it("keeps the docked bar at its stored width when a workspace's tiles are short of room", async () => {
     // A 700 px bar row beside the 240 px nav, the bar stored at half of it: three tiles in the
-    // other 350 px fold two to rails, and the bar never narrows for them, even once the person
-    // unfolds tiles that can't fit.
+    // 350 px host beside it fold two to rails, and the bar never narrows for them, even once the
+    // person unfolds tiles that can't fit.
     store.state.rightPaneOpen = true;
     store.state.rightPaneRatio = 0.5;
     usePinnedEdge.setState({ open: "file:notes.md", folded: false });
     useRightBarDock.setState({ mainRow: 700 + BAR_RAIL_PX + 240 });
     store.roots["acme:core"] = three();
+    root.width = 350;
     try {
       const { container } = await mount("acme:core");
       fire();

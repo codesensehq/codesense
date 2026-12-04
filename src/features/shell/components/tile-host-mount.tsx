@@ -59,12 +59,7 @@ import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktre
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
-import {
-  barRowOf,
-  storedBarPx,
-  useBarDocked,
-  useRightBarDock,
-} from "@/features/shell/lib/right-bar-dock";
+import { useBarDocked, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
@@ -81,7 +76,7 @@ import {
   isMarkdownFile,
   useTileDocFile,
 } from "@/features/viewer/lib/tile-doc-file";
-import { isMainSlot, isRightSlot } from "@/features/viewer/lib/terminal-column";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { renderViewer } from "@/shared/lib/render-viewer";
@@ -103,7 +98,6 @@ import {
 } from "@/features/viewer/lib/tile-arrangement";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
-import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -133,7 +127,6 @@ import {
   useLandmark,
   type LandmarkStop,
 } from "@/shared/tiling/landmarks";
-import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
@@ -555,38 +548,20 @@ function TabFrame({
   );
 }
 
-/** The host's width floor for the team on screen. While the team grid is drawn it solves over
- *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
- *  and leaves the rails to the grid. With no grid drawn it solves over the host's width less the
- *  nav as the person left it, and draws its own rails; with main's slot on the host is the nav's
- *  flex sibling, so its width already leaves the nav out. The nav never folds for the tiles: only
- *  the person opens or closes it.
+/** The host's width floor for the team on screen. The tiles solve over the width they are drawn
+ *  in, which no nav and no docked bar shares in any layout: the nav heads the viewer above the
+ *  terminal section, or sits beside main's slot, and the bar docks beside the whole left column.
+ *  So the host's own width (the team grid's while it is drawn) already leaves both out, and a nav
+ *  or bar toggle only changes it. Tiles under the floor fold to rails: the nav and the bar are the
+ *  person's, and nothing here writes them. While the team grid is drawn the grid draws the rails;
+ *  otherwise the host does.
  *
- *  A host without the window's edge (the bottom area's) shares its row with neither the nav nor
- *  the bar: it solves over its own width, and publishes nothing for the team's grid or bar. */
+ *  A host without the window's edge (the bottom area's) publishes nothing for the team's grid. */
 function useTeamWidthFloor(teamKey: string | null, edge: boolean): TileWidthFloor | undefined {
-  const mainSlot = useViewerStore(isMainSlot);
-  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const personCollapsed = useViewerStore((s) => (teamKey ? navDrawnCollapsed(s, teamKey) : false));
-  const gridDrawn = useTileGridDrawn(teamKey);
-  const navPx = personCollapsed ? 0 : navOpenPx;
-  // The docked bar shares the bar row with the tiles, at its stored width: never the drawn one,
-  // so the solver's own fold can't feed back.
-  const docked = useBarDocked();
-  const ratio = useViewerStore((s) => s.rightPaneRatio);
-  const barRow = barRowOf(
-    useRightBarDock((s) => s.mainRow),
-    navPx,
-  );
-  const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
-  // The nav the host's own width still holds: none once main's slot sets the host beside it.
-  const hostNavPx = mainSlot ? 0 : navPx;
+  const gridDrawn = useTileGridDrawn(teamKey) && edge;
   useEffect(() => {
     if (!teamKey || !edge) return;
-    return () => {
-      publishTileArrangement(teamKey, null);
-      useRightBarDock.setState({ solvedPx: null });
-    };
+    return () => publishTileArrangement(teamKey, null);
   }, [teamKey, edge]);
   return useMemo<TileWidthFloor | undefined>(() => {
     if (!teamKey) return undefined;
@@ -595,23 +570,13 @@ function useTeamWidthFloor(teamKey: string | null, edge: boolean): TileWidthFloo
     const renderRailName = (key: string) => <CellRailName cell={key} />;
     if (!edge) return { space: (hostWidth) => ({ width: hostWidth }), renderRail, renderRailName };
     return {
-      space: (hostWidth) => {
-        const grid = gridDrawn ? tileGridWidth(teamKey) : null;
-        if (grid !== null) return { width: grid };
-        if (barPx === null) return { width: hostWidth - hostNavPx };
-        return { width: barRow - barPx, pane: { size: barPx, floor: PANE_FLOOR_PX } };
-      },
+      space: (hostWidth) => ({ width: (gridDrawn ? tileGridWidth(teamKey) : null) ?? hostWidth }),
       renderRail,
       renderRailName,
-      onArrangement: (drawn, unfold) => {
-        publishTileArrangement(teamKey, { drawn, unfold });
-        const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
-        if (useRightBarDock.getState().solvedPx !== solvedPx)
-          useRightBarDock.setState({ solvedPx });
-      },
+      onArrangement: (drawn, unfold) => publishTileArrangement(teamKey, { drawn, unfold }),
       railSpacer: gridDrawn,
     };
-  }, [teamKey, edge, hostNavPx, gridDrawn, barPx, barRow]);
+  }, [teamKey, edge, gridDrawn]);
 }
 
 export { useTilesFlag };
