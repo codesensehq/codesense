@@ -34,15 +34,54 @@ const shown = (page: Page) =>
     TEAM_KEY,
   );
 
-/** Every open workspace's terminal sessions, by workspace. */
+const STORE = "/src/shared/stores/viewer-store.ts";
+
+/** Every open workspace's terminal sessions, shown and hidden, by workspace. */
 const sessions = (page: Page) =>
-  page.evaluate((teamKey) => {
-    const s = window.__stores!.useViewerStore.getState();
-    const tabs = (s as { terminalTabs?: Record<string, Record<string, unknown[]>> }).terminalTabs;
-    return Object.fromEntries(
-      Object.entries(tabs?.[teamKey] ?? {}).map(([id, list]) => [id, list.length]),
-    );
-  }, TEAM_KEY);
+  page.evaluate(
+    async ([store, teamKey]) => {
+      const { selectWorkspaceTabs, selectHiddenTerminalTabs } = await import(
+        /* @vite-ignore */ store
+      );
+      const s = window.__stores!.useViewerStore.getState();
+      return Object.fromEntries(
+        (s.workspaces[teamKey] ?? []).map((ws: { id: string }) => [
+          ws.id,
+          [
+            ...selectWorkspaceTabs(s, teamKey, ws.id),
+            ...selectHiddenTerminalTabs(s, teamKey, ws.id),
+          ].map((tab: { sessionId: string }) => tab.sessionId),
+        ]),
+      );
+    },
+    [STORE, TEAM_KEY] as const,
+  );
+
+/** The backend calls that end a session or its process. */
+const ENDING = [
+  "terminal_close_tab",
+  "terminal_close_workspace",
+  "terminal_kill_tab",
+  "kill_session",
+  "end_unowned_terminal_session",
+];
+
+/** Records every backend call from now on into `window.__slotIpc`. */
+const watchIpc = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (cmd: string, ...rest: unknown[]) => unknown };
+      __slotIpc: string[];
+    };
+    w.__slotIpc = [];
+    const invoke = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+    w.__TAURI_INTERNALS__.invoke = (cmd, ...rest) => {
+      w.__slotIpc.push(cmd);
+      return invoke(cmd, ...rest);
+    };
+  });
+const ipc = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __slotIpc: string[] }).__slotIpc);
 
 const listed = (violations: Array<{ id: string; nodes: Array<{ target: unknown }> }>) =>
   violations.map((v) => `${v.id}: ${v.nodes.map((n) => String(n.target)).join(" | ")}`);
@@ -56,6 +95,8 @@ test("▾ lists the strip's workspaces; a pick shows one in the slot, the one be
   const ids = await chips.evaluateAll((els) => els.map((el) => el.getAttribute("data-strip-chip")));
   const before = await shown(page);
   const terminals = await sessions(page);
+  // The one shown before has sessions to keep running.
+  expect(terminals[before!]?.length ?? 0).toBeGreaterThan(0);
   // The label leads the row and names the shown workspace.
   expect(await strip.evaluate((el) => el.firstElementChild?.hasAttribute("data-slot-label"))).toBe(
     true,
@@ -79,6 +120,7 @@ test("▾ lists the strip's workspaces; a pick shows one in the slot, the one be
 
   const target = ids.find((id) => id !== before)!;
   const row = listbox.locator(`[data-slot-picker-row="${target}"]`);
+  await watchIpc(page);
   await row.click();
   await expect(listbox).toHaveCount(0);
   await expect.poll(() => shown(page)).toBe(target);
@@ -86,6 +128,7 @@ test("▾ lists the strip's workspaces; a pick shows one in the slot, the one be
   // The one before stays open in the strip, its terminals running.
   await expect(strip.locator(`[data-strip-chip="${before}"]`)).toHaveCount(1);
   expect(await sessions(page)).toEqual(terminals);
+  expect((await ipc(page)).filter((cmd) => ENDING.includes(cmd))).toEqual([]);
 });
 
 test("from the keyboard: F6 lands on the label, ↓ opens, typing filters, Enter picks, Esc closes @p0", async ({
@@ -103,10 +146,9 @@ test("from the keyboard: F6 lands on the label, ↓ opens, typing filters, Enter
   )
     await page.keyboard.press("F6");
   await expect(label(page)).toBeFocused();
-  // …and again after a chip had focus (the strip's last focus). A chip's click moves focus on into
-  // its terminal, which keeps F6, so start from outside every stop, as `landmarks.spec.ts` does.
-  await chips.first().focus();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  // …and again after a chip's click, which moves focus on into its terminal: F6 leaves it.
+  await chips.first().click();
+  await expect(page.locator(".xterm-helper-textarea:focus")).toHaveCount(1);
   for (
     let i = 0;
     i < 8 && !(await label(page).evaluate((el) => el === document.activeElement));
@@ -127,7 +169,8 @@ test("from the keyboard: F6 lands on the label, ↓ opens, typing filters, Enter
   // Typing filters; Enter picks the active row.
   const before = await shown(page);
   await page.keyboard.press("Enter");
-  const rows = page.getByRole("option");
+  const rows = page.locator("[data-slot-label-picker]").getByRole("option");
+  await expect(rows.first()).toBeVisible();
   const target = await rows.evaluateAll(
     (els, before) =>
       els.map((el) => el.getAttribute("data-slot-picker-row")).find((id) => id && id !== before),
@@ -137,7 +180,11 @@ test("from the keyboard: F6 lands on the label, ↓ opens, typing filters, Enter
     .locator(`[data-slot-picker-row="${target}"] [data-slot-picker-name]`)
     .textContent())!;
   await find.fill(name);
-  await page.keyboard.press("ArrowDown");
+  // Filtering makes the first match active: it is the one picked.
+  await expect(find).toHaveAttribute(
+    "aria-activedescendant",
+    (await page.locator(`[data-slot-picker-row="${target}"]`).getAttribute("id"))!,
+  );
   await page.keyboard.press("Enter");
   await expect.poll(() => shown(page)).toBe(target);
 });

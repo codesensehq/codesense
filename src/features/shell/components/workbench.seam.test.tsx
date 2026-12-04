@@ -244,4 +244,16 @@ describe("Workbench: one right column, one host per team", () => {
     expect(layer.compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(layer.parentElement?.closest('[role="main"], [role="region"], section')).toBeNull();
   });
+
+  it("as the bottom slot, marks the tile layer as the bottom's area, so a terminal tile there takes the terminal keys", async () => {
+    tiles.on = true;
+    window.history.replaceState(null, "", "/?tiles=on");
+    installMockBackend();
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    window.history.replaceState(null, "", "/");
+    const layer = await screen.findByRole("region", { name: "Tiles" });
+    expect(layer).toHaveAttribute("data-tile-area", "bottom");
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+  });
 });

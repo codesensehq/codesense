@@ -211,10 +211,6 @@
     "what": "closes an open-work strip chip's tiles, keeping its agents running"
   },
   {
-    "file": "src/features/viewer/components/slot-label.tsx",
-    "what": "shows the workspace picked in the bottom slot's label picker in the slot"
-  },
-  {
     "file": "src/features/shell/components/empty-workspace-cell.tsx",
     "what": "the empty story workspace cell, whose actions open tiles"
   },

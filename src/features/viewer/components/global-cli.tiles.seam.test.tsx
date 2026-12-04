@@ -33,6 +33,12 @@ const flag = vi.hoisted(() => {
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => flag.read,
 }));
+// Which window this is: null for the real answer, `main`.
+const windowKind = vi.hoisted(() => ({ main: null as boolean | null }));
+vi.mock("@/shared/lib/current-window", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/shared/lib/current-window")>();
+  return { ...real, isMainWindow: () => windowKind.main ?? real.isMainWindow() };
+});
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   readEpicRepos: vi.fn(async () => []),
@@ -387,6 +393,18 @@ describe("the slot label in the strip's row, in each flag state", () => {
     await mountTray();
     expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
     expect(label()).toBeNull();
+  });
+
+  it("a satellite window: its strip, with no label even with the sub-flag on", async () => {
+    windowKind.main = false;
+    try {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+      await mountTray();
+      expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
+      expect(label()).toBeNull();
+    } finally {
+      windowKind.main = null;
+    }
   });
 
   it("tiles off: the classic tray, with no label even with the sub-flag on", async () => {

@@ -16,6 +16,8 @@ import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { showsStoryStatus } from "@/shared/lib/workspace-kind-capabilities";
 import { openWorkspaceDoc } from "../lib/story-doc-gesture";
 import { useWorkspaceLabel } from "../hooks/use-workspace-label";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
+import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { RepoGlyph } from "@/shared/components/repo-glyph";
 import { StatusMark } from "@/shared/components/status-mark";
 import { type DotScope, useScopeMark } from "../hooks/use-active-workspace-terminal-tabs";
@@ -44,6 +46,13 @@ export function needsYouWords(count: number): string {
 export function usePillLabel(ws: Workspace): string {
   const resolvedLabel = useWorkspaceLabel(ws);
   return ws.kind === "root" ? (ws.sourceRepoSlug ?? "~") : resolvedLabel;
+}
+
+/** `usePillLabel` read once, outside a render: the same name, before an epic's title is read. */
+export function pillLabelNow(ws: Workspace): string {
+  if (ws.kind === "root") return ws.sourceRepoSlug ?? "~";
+  if (ws.kind === "named") return namedWorkspaceById(ws.id)?.name ?? ws.id;
+  return workspaceDisplayLabel(ws);
 }
 
 export interface WorkspacePillProps {

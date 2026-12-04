@@ -99,7 +99,6 @@ import {
   focusActiveWorkspaceTerminal,
   activateAndFocus,
   activateAndFocusTrayWorkspace,
-  placeInBottomSlot,
   selectAndResumeEpicRail,
   navigateEpicRail,
   currentActivationGeneration,
@@ -506,32 +505,6 @@ describe("activateAndFocus (OC-5 coordinator)", () => {
     activateAndFocusTrayWorkspace("acme:default", "");
     raf.flush();
     expect(activateTrayWorkspace).not.toHaveBeenCalled();
-  });
-
-  it("placeInBottomSlot shows the workspace in the slot, in the active context repo, focused", () => {
-    state.terminalVisible = true;
-    buildTwoWorkspaces();
-    state.workspaces["acme:default"] = [
-      { id: "ws-a", kind: "generic" },
-      { id: "ws-b", kind: "generic" },
-    ];
-    state.activeWorkspace["acme:default"] = "ws-a";
-    placeInBottomSlot("ws-b");
-    expect(activateTrayWorkspace).toHaveBeenCalledWith("acme:default", "ws-b");
-    raf.flush();
-    expect(document.activeElement?.id).toBe("ta-b");
-    // The workspace it showed before stays open.
-    expect(state.workspaces["acme:default"].map((w) => w.id)).toContain("ws-a");
-  });
-
-  it("placeInBottomSlot does nothing with no context repo open", () => {
-    focusContext.teamKey = "";
-    try {
-      placeInBottomSlot("ws-a");
-      expect(activateTrayWorkspace).not.toHaveBeenCalled();
-    } finally {
-      focusContext.teamKey = "acme:default";
-    }
   });
 });
 

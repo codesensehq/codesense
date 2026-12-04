@@ -9,12 +9,11 @@
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, render, screen, waitFor } from "@/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
 
-vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 const placed = vi.hoisted(() => ({ placeInBottomSlot: vi.fn() }));
-vi.mock("../lib/focus-cascade", async (original) => ({
-  ...(await original<typeof import("../lib/focus-cascade")>()),
+vi.mock("../lib/group-menu", async (original) => ({
+  ...(await original<typeof import("../lib/group-menu")>()),
   placeInBottomSlot: placed.placeInBottomSlot,
 }));
 const agent = vi.hoisted(() => ({ startAgentInTeam: vi.fn() }));
@@ -41,7 +40,9 @@ beforeEach(() => {
 });
 
 const label = () => screen.getByRole("button", { name: /^Bottom slot:/ });
-const options = () => screen.getAllByRole("option").map((o) => o.textContent);
+/** The options' names: a row's own label, else its text. */
+const options = () =>
+  screen.getAllByRole("option").map((o) => o.getAttribute("aria-label") ?? o.textContent);
 
 describe("the slot label", () => {
   it("names the shown workspace as its chip does, and pops up a listbox", () => {
@@ -59,7 +60,7 @@ describe("the slot label", () => {
     seedStrip([named], { active: id });
     render(<SlotLabel teamKey={TEAM} />);
     expect(label()).toHaveAccessibleName("Bottom slot: Bug hunt, unsaved. Change workspace");
-    expect(label().querySelector("[data-slot-label-unsaved]")).not.toBeNull();
+    expect(label().querySelector("[data-strip-unsaved]")).not.toBeNull();
     expect(screen.getByText("Bug hunt")).toHaveClass("italic");
   });
 
@@ -91,9 +92,62 @@ describe("the picker", () => {
         "top",
       );
       expect(screen.getByText("Open now")).toBeInTheDocument();
-      expect(options()).toEqual(["431here", "418⌘2", "notes⌘3"]);
+      expect(options()).toEqual(["431, here", "418, ⌘2", "notes, ⌘3"]);
     },
   );
+
+  it("names an unsaved named workspace's row as its chip does, with the chip's mark", async () => {
+    const id = createNamedWorkspace({ name: "Bug hunt", createdBy: "person" });
+    const named: Workspace = { id, kind: "named", cwd: "/repo", status: "ready" };
+    seedStrip([storyWs("431"), named], { active: "story:431" });
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} />);
+    await user.click(label());
+    const row = screen.getByRole("option", { name: "Bug hunt, unsaved, ⌘2" });
+    expect(row.querySelector("[data-strip-unsaved]")).not.toBeNull();
+    expect(row.querySelector(".italic")).toHaveTextContent("Bug hunt");
+  });
+
+  it("says nothing matches, out loud, only once a query matches nothing", async () => {
+    seedThree();
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} />);
+    await user.click(label());
+    const find = screen.getByRole("combobox");
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(find).toHaveAttribute("aria-expanded", "true");
+    await user.type(find, "zzz");
+    expect(screen.getByRole("status")).toHaveTextContent("No open workspace matches.");
+    expect(find).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps the active row in view as ↑/↓ move it", async () => {
+    seedThree();
+    const scrolled: Element[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      const user = userEvent.setup();
+      render(<SlotLabel teamKey={TEAM} />);
+      await user.click(label());
+      await user.keyboard("{ArrowDown}{ArrowDown}");
+      expect(scrolled.at(-1)).toBe(screen.getByRole("option", { name: /^notes/ }));
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
+  it("doesn't pick on the Enter that confirms an input method's text", async () => {
+    seedThree();
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} />);
+    await user.click(label());
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter", isComposing: true });
+    expect(placed.placeInBottomSlot).not.toHaveBeenCalled();
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+  });
 
   it("marks the shown row here and never picks it", async () => {
     seedThree();
@@ -123,7 +177,7 @@ describe("the picker", () => {
       screen.getByRole("option", { name: /^notes/ }).id,
     );
     await user.type(find, "4");
-    expect(options()).toEqual(["431here", "418⌘2"]);
+    expect(options()).toEqual(["431, here", "418, ⌘2"]);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(placed.placeInBottomSlot).toHaveBeenCalledWith("story:418"));
     expect(screen.queryByRole("listbox")).toBeNull();
@@ -166,6 +220,27 @@ describe("the picker", () => {
     await user.click(screen.getByRole("option", { name: "Start agent…" }));
     expect(agent.startAgentInTeam).toHaveBeenCalledWith(TEAM);
   });
+
+  it("with nothing open, ↑/↓ move over the two actions and Enter runs one, focus back on the label", async () => {
+    seedStrip([]);
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} />);
+    label().focus();
+    await user.keyboard("{ArrowDown}");
+    const listbox = await screen.findByRole("listbox");
+    expect(listbox).toHaveFocus();
+    const activeName = () =>
+      document.getElementById(listbox.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    expect(activeName()).toBe("Open workspace…");
+    await user.keyboard("{ArrowUp}");
+    expect(activeName()).toBe("Start agent…");
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(activeName()).toBe("Start agent…");
+    await user.keyboard("{Enter}");
+    expect(agent.startAgentInTeam).toHaveBeenCalledWith(TEAM);
+    // Starting an agent may move no focus: it goes back to the label, never to the body.
+    await waitFor(() => expect(label()).toHaveFocus());
+  });
 });
 
 describe("slot focus", () => {
@@ -180,6 +255,7 @@ describe("slot focus", () => {
         <div data-testid="nav">
           <button type="button">in the nav</button>
         </div>
+        <button type="button">in no stop</button>
       </>,
     );
     const off = [
@@ -190,7 +266,20 @@ describe("slot focus", () => {
     expect(label()).toHaveAttribute("data-slot-focused", "true");
     act(() => screen.getByRole("button", { name: "in the nav" }).focus());
     expect(label()).not.toHaveAttribute("data-slot-focused");
+    // Out of the slot to an element in no stop (a dialog, a portal): the bar goes too.
+    act(() => screen.getByRole("button", { name: "in a tile" }).focus());
+    act(() => screen.getByRole("button", { name: "in no stop" }).focus());
+    expect(label()).not.toHaveAttribute("data-slot-focused");
     off.forEach((unregister) => unregister());
+  });
+
+  it("draws the bar while its picker is open, which draws outside every stop", async () => {
+    seedStrip([storyWs("431"), storyWs("418")]);
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} />);
+    await user.click(label());
+    expect(screen.getByRole("combobox")).toHaveFocus();
+    expect(label()).toHaveAttribute("data-slot-focused", "true");
   });
 });
 

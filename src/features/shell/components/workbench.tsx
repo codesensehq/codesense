@@ -499,12 +499,13 @@ export function Workbench() {
               // Every tile body, drawn over the main row (this column is not positioned). A
               // labelled region read after the tile host, wherever it mounts, and before the tray.
               // Bodies take pointer input as they did inside the tile host: only a shown tile-ref
-              // body, never a hidden one.
+              // body, never a hidden one. Marked with the area its tiles are, so a terminal tile's
+              // keys (F6 among them) are the terminal area's: main's area, or the bottom slot.
               <section
                 ref={bodyLayerRef}
                 aria-label="Tiles"
                 data-tile-body-layer=""
-                data-tile-area={mainSlot ? primaryArea : undefined}
+                data-tile-area={mainSlot ? primaryArea : bottomSlot ? BOTTOM_AREA : undefined}
                 className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
               />
             )}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { createPortal } from "react-dom";
 
@@ -10,6 +10,7 @@ import { MOCK_ORG_SLUG } from "@/app/mock/fixtures";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { liveInstanceCount } from "@/shared/lib/fe-instance-registry";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import { slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -19,6 +20,14 @@ import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 // (the CLI, the split divider, the terminal section, the tray and the drag context).
 vi.mock("@/features/viewer/views/team-workspace-view", () => ({
   TeamWorkspaceView: ({ teamKey }: { teamKey: string }) => <div data-team-view={teamKey} />,
+}));
+// Tiles off unless a test turns them on. One promise per value, as the real read keeps one.
+const tilesFlag = vi.hoisted(() => ({
+  on: false,
+  reads: { on: Promise.resolve(true), off: Promise.resolve(false) },
+}));
+vi.mock("@/shared/lib/tiles-enabled", () => ({
+  tilesEnabled: () => (tilesFlag.on ? tilesFlag.reads.on : tilesFlag.reads.off),
 }));
 const cliCrash = vi.hoisted(() => ({ active: false }));
 // The tiles say which team they were given.
@@ -765,6 +774,23 @@ describe("Workbench: the bottom slot", () => {
     expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
     expect(q("[data-workspace-bar]")).toBeNull();
     expect(q("[data-xterm-host]")).toBe(host);
+  });
+
+  it("with tiles on draws the slot label, and none once no context repo is open", async () => {
+    tilesFlag.on = true;
+    try {
+      seed({ layoutMode: null });
+      slotOn();
+      await mount();
+      const label = () => document.querySelector("[data-slot-label]");
+      await waitFor(() => expect(label()).not.toBeNull());
+      expect(slotLabelMounted()).toBe(true);
+      act(() => useOrgStore.setState({ activeTeamName: null }));
+      expect(label()).toBeNull();
+      expect(slotLabelMounted()).toBe(false);
+    } finally {
+      tilesFlag.on = false;
+    }
   });
 
   it("draws no slot label with tiles off or with no context repo open", async () => {
