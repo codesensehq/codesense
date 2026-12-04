@@ -827,7 +827,8 @@ export function openChangeInTiles(
  * that replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
- * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. False with the flag
+ * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. `keyTeam` keys the file
+ * by another team's content (its `doc:` ref), opening it in this scope's tiles. False with the flag
  * off, for a private file that replaces none of the team's and for a path no tile key holds, so
  * today's open runs. The override is
  * noted only once the file is in the tiles: when every tile is full nothing is.
@@ -836,13 +837,13 @@ export function openFileInTiles(
   scopeId: TileScopeId,
   filePath: string,
   scratch?: { replacesTeam: boolean },
-  options?: { preview?: boolean; focus?: boolean },
+  options?: { preview?: boolean; focus?: boolean; keyTeam?: string },
 ): boolean {
   if (!tileKeysOn()) return false;
   const mine = privateFile(filePath);
   const contentRoot = scratch?.replacesTeam ? mine?.contentRoot : null;
   if (mine && !contentRoot) return false;
-  const teamKey = teamOfScope(scopeId);
+  const teamKey = options?.keyTeam ?? teamOfScope(scopeId);
   const key = contentRoot
     ? teamFileKeyOfPrivate(teamKey, filePath, contentRoot)
     : fileTileKeyOf(teamKey, filePath);

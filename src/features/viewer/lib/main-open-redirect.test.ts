@@ -2,11 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  active: "acme:core" as string | null,
+  active: "acme:core",
   opened: true,
   switches: [] as string[],
 }));
-vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
+vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
+  fileTileKeyOf: (await importOriginal<typeof import("./tile-key-actions")>()).fileTileKeyOf,
   openFileInTiles: vi.fn(() => h.opened),
   openKeyInTiles: vi.fn(() => h.opened),
 }));
@@ -18,13 +19,25 @@ vi.mock("@/features/viewer/lib/context-switch", () => ({
   switchContext: ({ teamKey }: { teamKey: string }) => h.switches.push(teamKey),
 }));
 
-import { PRIVATE_FILE_OFF, openInMain } from "./main-open-redirect";
-import { openFileInTiles, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import {
+  NO_TEAM_OFF,
+  NO_TILES_OFF,
+  PRIVATE_FILE_OFF,
+  UNKEYED_FILE_OFF,
+  UNKEYED_PAGE_OFF,
+  openInMain,
+} from "./main-open-redirect";
+import {
+  fileTileKeyOf,
+  openFileInTiles,
+  openKeyInTiles,
+} from "@/features/viewer/lib/tile-key-actions";
 import { openManagementTab } from "@/shared/lib/open-management-tab";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { setMainOpenRedirect, useViewerStore } from "@/shared/stores/viewer-store";
+import { pageTileKey } from "@/shared/tiling/tile-kinds";
 
 const DOC = "/orgs/acme/core/content/notes/plan.md";
 const OTHER = "/orgs/acme/ops/content/runbook.md";
@@ -43,7 +56,11 @@ const pages = vi.mocked(openKeyInTiles);
 beforeEach(() => {
   setMainOpenRedirect(openInMain);
   useViewerStore.setState({ openTabs: {}, activeTab: {} });
-  useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "core" });
+  useOrgStore.setState({
+    activeOrgSlug: "acme",
+    activeTeamName: "core",
+    orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never,
+  });
 });
 
 afterEach(() => {
@@ -61,8 +78,8 @@ describe("viewer opens with main's slot on", () => {
     useViewerStore.getState().openFile("acme:core", "", DOC);
     useViewerStore.getState().openFilePreview("acme:core", "", DOC);
     expect(tiles.mock.calls).toEqual([
-      ["acme:core", DOC, undefined, { preview: false, focus: true }],
-      ["acme:core", DOC, undefined, { preview: true, focus: true }],
+      ["acme:core", DOC, undefined, { preview: false, focus: true, keyTeam: "acme:core" }],
+      ["acme:core", DOC, undefined, { preview: true, focus: true, keyTeam: "acme:core" }],
     ]);
     expect(tabs()).toEqual({});
   });
@@ -72,22 +89,24 @@ describe("viewer opens with main's slot on", () => {
     useViewerStore.getState().openFilePreview("acme:core", "", DOC, { hash: "goals" });
     useViewerStore.getState().openFile("acme:core", "", DOC, { keepLayout: true });
     expect(tiles.mock.calls).toEqual([
-      ["acme:core", DOC, undefined, { preview: true, focus: true }],
-      ["acme:core", DOC, undefined, { preview: false, focus: false }],
+      ["acme:core", DOC, undefined, { preview: true, focus: true, keyTeam: "acme:core" }],
+      ["acme:core", DOC, undefined, { preview: false, focus: false, keyTeam: "acme:core" }],
     ]);
     expect(useViewerStore.getState().fileHashRequests ?? {}).not.toHaveProperty("acme:core");
   });
 
-  it("open another team's file in main's team, with no team switch", () => {
+  it("open another team's file in main's team as that team's file ref, with no team switch", () => {
     mainSlot(true);
     openFileInTeam({ org: "acme", team: "ops", path: OTHER });
     openFileInTeam({ org: "acme", team: "ops", path: OTHER }, { newTab: true });
     expect(h.switches).toEqual([]);
     expect(useOrgStore.getState().activeTeamName).toBe("core");
-    expect(tiles.mock.calls.map(([team, path]) => [team, path])).toEqual([
-      ["acme:core", OTHER],
-      ["acme:core", OTHER],
+    expect(tiles.mock.calls.map(([team, path, , opts]) => [team, path, opts?.keyTeam])).toEqual([
+      ["acme:core", OTHER, "acme:ops"],
+      ["acme:core", OTHER, "acme:ops"],
     ]);
+    // Keyed by its own team, it is a shareable `doc:` ref, not a machine path.
+    expect(fileTileKeyOf("acme:ops", OTHER)).toBe("doc:acme:ops/runbook.md");
     expect(tabs()).toEqual({});
     expect(useViewerStore.getState().openedTeams).not.toContain("acme:ops");
   });
@@ -102,16 +121,47 @@ describe("viewer opens with main's slot on", () => {
     expect(getStatusLineState().line?.text).toBe(PRIVATE_FILE_OFF);
   });
 
-  it("leave an open the tiles refuse, and an open with no team, to the viewer", () => {
+  it("open nowhere, and say why, an open the tiles refuse", () => {
     mainSlot(true);
     h.opened = false;
     useViewerStore.getState().openFile("acme:core", "", DOC);
-    expect(tabs()["acme:core"]?.map((t) => t.path)).toEqual([DOC]);
-    h.opened = true;
-    h.active = null;
+    expect(tiles).toHaveBeenCalledTimes(1);
+    expect(getStatusLineState().line?.text).toBe(NO_TILES_OFF);
+    // A path no tile key holds: a relative one, and one whose team hasn't loaded.
     tiles.mockClear();
-    useViewerStore.getState().openFile("acme:core", "", OTHER);
+    resetStatusLineForTests();
+    useViewerStore.getState().openFile("acme:core", "", "notes/plan.md");
+    useViewerStore.getState().openFile("zeta:ops", "", "/orgs/zeta/ops/content/a.md");
     expect(tiles).not.toHaveBeenCalled();
+    expect(getStatusLineState().line?.text).toBe(UNKEYED_FILE_OFF);
+    // A virtual page outside the page grammar.
+    const odd = "virtual://agents/?x";
+    expect(pageTileKey(odd)).toBeNull();
+    resetStatusLineForTests();
+    useViewerStore.getState().openFile("acme:core", "", odd);
+    expect(pages).not.toHaveBeenCalled();
+    expect(getStatusLineState().line?.text).toBe(UNKEYED_PAGE_OFF);
+    // No team shows.
+    resetStatusLineForTests();
+    for (const none of ["_no_team:_none", "acme:_none"]) {
+      resetStatusLineForTests();
+      h.active = none;
+      useViewerStore.getState().openFile("acme:core", "", OTHER);
+      expect(tiles).not.toHaveBeenCalled();
+      expect(getStatusLineState().line?.text).toBe(NO_TEAM_OFF);
+    }
+    expect(tabs()).toEqual({});
+  });
+
+  it("open a workspace for an open the user did not ask for when main has none, as their open does", () => {
+    mainSlot(true);
+    // The tiles take no unfocused open with no workspace in main; a focused one starts one.
+    tiles.mockImplementation((_s, _p, _x, opts) => opts?.focus === true);
+    useViewerStore.getState().openFile("acme:core", "", DOC, { keepLayout: true });
+    expect(tiles.mock.calls.map(([, , , opts]) => opts?.focus)).toEqual([false, true]);
+    expect(getStatusLineState().line).toBeNull();
+    expect(tabs()).toEqual({});
+    tiles.mockImplementation(() => h.opened);
   });
 });
 
