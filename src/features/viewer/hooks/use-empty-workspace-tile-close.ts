@@ -348,7 +348,7 @@ export function useEmptyWorkspaceTileClose(
   doc: Document | undefined = typeof document === "undefined" ? undefined : document,
 ): void {
   const state = useRef<RuleState>({ seen: new Map(), pending: new Map() });
-  // Set when the rule unmounts (tiles off, a window closing), before the effect below cleans up:
+  // Set when the rule unmounts (tiles turned off), before the effect below cleans up:
   // its state goes with it, so a close then finishes the exits it held instead of carrying them.
   const unmounting = useRef(false);
   useLayoutEffect(() => {
