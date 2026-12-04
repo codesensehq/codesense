@@ -3360,7 +3360,7 @@ export interface ViewerState {
     teamKey: string,
     repoPath: string,
     filePath: string,
-    opts?: { keepLayout?: boolean; hash?: string; by?: LayoutActor },
+    opts?: { keepLayout?: boolean; hash?: string; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   openFilePreview: (
     teamKey: string,
@@ -3379,7 +3379,7 @@ export interface ViewerState {
   openStoryDocForTeam: (
     teamKey: string,
     storyFilePath: string,
-    opts?: { keepLayout?: boolean; by?: LayoutActor },
+    opts?: { keepLayout?: boolean; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   /**
    * SW-WG-9: which panel is maximized to the in-app full-screen overlay, keyed by
@@ -7278,7 +7278,7 @@ function backgroundSetupEqual(
 export type MainOpenRedirect = (
   teamKey: string,
   filePath: string,
-  opts: { preview: boolean; keepLayout: boolean; by?: LayoutActor },
+  opts: { preview: boolean; keepLayout: boolean; by?: LayoutActor; onScreenOnly?: boolean },
 ) => boolean;
 
 let mainOpenRedirect: MainOpenRedirect | null = null;
@@ -8096,6 +8096,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         preview: false,
         keepLayout: !!opts?.keepLayout,
         by: opts?.by,
+        onScreenOnly: opts?.onScreenOnly,
       })
     )
       return;

@@ -113,13 +113,23 @@ export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_me
  * it takes no focus, moves no panel and starts no workspace.
  */
 function openAgentDoc(teamKey: string, path: string, focus: boolean): void {
-  if (openFileInTiles(teamKey, path, undefined, { focus, by: AGENT_DOC_OPENER })) return;
+  // Unasked, it never joins the Foreman's workspace, nor brings another on screen for it.
+  const by = AGENT_DOC_OPENER;
+  if (
+    openFileInTiles(
+      teamKey,
+      path,
+      undefined,
+      focus ? { focus, by } : { focus, by, onScreenOnly: true },
+    )
+  )
+    return;
   useViewerStore
     .getState()
     .openStoryDocForTeam(
       teamKey,
       path,
-      focus ? { by: AGENT_DOC_OPENER } : { keepLayout: true, by: AGENT_DOC_OPENER },
+      focus ? { by } : { keepLayout: true, by, onScreenOnly: true },
     );
 }
 

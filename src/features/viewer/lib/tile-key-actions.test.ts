@@ -411,16 +411,32 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
       expect(cells().has(FOREMAN)).toBe(false);
     });
 
-    it("an open the user did not ask for joins no workspace off screen, and is off", () => {
+    it("an agent's open still joins it", () => {
       foremanCurrent([FOREMAN, "w2"]);
-      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false })).toBe("off");
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false })).toBe("opened");
+      expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN, SPEC]);
+      expect(opener).not.toHaveBeenCalled();
+    });
+
+    it("an agent's tile_open with no cell still joins it, as it asks for no on-screen-only", () => {
+      foremanCurrent([FOREMAN, "w2"]);
+      // The options `use-agent-open-events.ts` passes for a joined open with no cell.
+      const by = { kind: "agent", id: "dev" } as const;
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
+      expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN, SPEC]);
+      expect(nextLayoutUndo(KEY)?.by).toEqual(by);
+    });
+
+    it("an on-screen-only open joins no workspace off screen, and is off", () => {
+      foremanCurrent([FOREMAN, "w2"]);
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, onScreenOnly: true })).toBe("off");
       expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
       expect(s().activeWorkspace[TEAM]).not.toBe("w2");
       expect(opener).not.toHaveBeenCalled();
       expect(status.post).not.toHaveBeenCalled();
     });
 
-    it("an open the user did not ask for joins another workspace already on screen", () => {
+    it("an on-screen-only open joins another workspace already on screen", () => {
       foremanCurrent([FOREMAN, "w2"]);
       seed({ ...TREE, children: [leaf(FOREMAN), leaf("w2")], sizes: [50, 50] }, FOREMAN);
       useViewerStore.setState({
@@ -429,7 +445,9 @@ describe("with the tiles flag off, or no tile on screen (no layout flag is read)
       });
       useTileCellTabs.setState({ byTeam: {} });
       const by = { kind: "agent", id: "dev" } as const;
-      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by })).toBe("opened");
+      expect(tryOpenKeyInTiles(TEAM, SPEC, { focus: false, by, onScreenOnly: true })).toBe(
+        "opened",
+      );
       expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
       expect(tabsOf(cells(), "w2").keys).toEqual(["w2", SPEC]);
       expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);

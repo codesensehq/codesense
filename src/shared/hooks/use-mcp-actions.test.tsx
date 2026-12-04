@@ -577,6 +577,21 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);
   });
 
+  it("with only a Foreman workspace on screen, its fallback through main's slot opens nowhere (4 c)", async () => {
+    await tiles(true);
+    seed(leaf(FOREMAN), [ws(FOREMAN), ws("w2")]);
+    mainSlot(true);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: FOREMAN } });
+    useTileFocus.getState().focusTile(TEAM, FOREMAN);
+    const opener = vi.fn();
+    setUntitledOpener(opener);
+    post({ openDoc: { [TEAM]: DOC } });
+    expect(tabsOf(cells(), FOREMAN).keys).toEqual([FOREMAN]);
+    expect(s().activeWorkspace[TEAM]).toBe(FOREMAN);
+    expect(opener).not.toHaveBeenCalled();
+    expect(getStatusLineState().line?.text).toBe(NO_TILES_OFF);
+  });
+
   it("with main's slot on and no workspace in main, starts none and opens nowhere (4 d)", async () => {
     await tiles(true);
     seed(null, []);

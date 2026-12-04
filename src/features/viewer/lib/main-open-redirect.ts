@@ -42,11 +42,16 @@ function refused(text: string): true {
  * file of another team opens there too, keyed by its own team's content (`doc:`), with no team
  * switch. An anchor is dropped: the file opens at its top. An open the user did not ask for
  * (`keepLayout`) leaves the keyboard where it is, unless main has no workspace to open it in:
- * then it opens one, as the user's own open does, but never for an agent's (`by`). False with
+ * then it opens one, as the user's own open does, but never for an agent's (`by`). `onScreenOnly`
+ * as in `tryOpenKeyInTiles`. False with
  * main's slot off, so the viewer opens it. With it on, an open the tiles refuse opens nowhere,
  * and the status line says why.
  */
-export const openInMain: MainOpenRedirect = (teamKey, filePath, { preview, keepLayout, by }) => {
+export const openInMain: MainOpenRedirect = (
+  teamKey,
+  filePath,
+  { preview, keepLayout, by, onScreenOnly },
+) => {
   if (!isMainSlot(useViewerStore.getState())) return false;
   const active = getActiveTeamKey();
   if (!teamKeyHasTeam(active)) return refused(NO_TEAM_OFF);
@@ -57,7 +62,14 @@ export const openInMain: MainOpenRedirect = (teamKey, filePath, { preview, keepL
     open = (focus) => openKeyInTiles(active, key, { preview, focus, by });
   } else {
     const keyTeam = teamKey || active;
-    open = (focus) => openFileInTiles(active, filePath, undefined, { preview, focus, keyTeam, by });
+    open = (focus) =>
+      openFileInTiles(active, filePath, undefined, {
+        preview,
+        focus,
+        keyTeam,
+        by,
+        onScreenOnly,
+      });
     if (privateFile(filePath)) return open(!keepLayout) || refused(PRIVATE_FILE_OFF);
     if (fileTileKeyOf(keyTeam, filePath) === null) return refused(UNKEYED_FILE_OFF);
   }
