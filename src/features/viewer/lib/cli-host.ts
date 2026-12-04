@@ -11,7 +11,7 @@ export const CLI_HOST_SELECTOR = "[data-xterm-host]";
 export const TILE_AREA_ATTR = "data-tile-area";
 
 /** The CLI's terminal area: its host, and every slot area's tiles. */
-export const TERMINAL_AREA_SELECTOR = `${CLI_HOST_SELECTOR}, [${TILE_AREA_ATTR}]`;
+const TERMINAL_AREA_SELECTOR = `${CLI_HOST_SELECTOR}, [${TILE_AREA_ATTR}]`;
 
 /** Where to look for the CLI's terminals: its host, or null before it has mounted. */
 export function cliHostRoot(): ParentNode | null {
