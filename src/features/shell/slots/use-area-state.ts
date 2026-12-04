@@ -5,8 +5,8 @@
  * files (`WorkspaceSlot`, its frame) read the viewer store only through this hook, and nothing
  * here names an area: the id comes from the place that mounts it.
  *
- * A context-repo switch leaves the area: its workspace goes back to the foreground and the area
- * shows its label again, so a workspace never crosses repos.
+ * A context-repo or team switch leaves the area: its workspace goes back to the foreground and the
+ * area shows its label again, so a workspace never crosses repos or teams.
  */
 import { useEffect, useRef } from "react";
 
@@ -29,11 +29,12 @@ export interface AreaState {
 }
 
 /** Area `area`'s state for the team the window shows (`teamKey`, null with no context repo). The
- *  place that mounts the area reads it, once: a context-repo switch unbinds the area from here. */
+ *  place that mounts the area reads it, once: a context-repo or team switch unbinds the area from
+ *  here. */
 export function useAreaState(area: string, teamKey: string | null): AreaState {
   const bound = useBoundWorkspace(area, teamKey);
   const open = useOpenWorkspaces(teamKey);
-  useLeavesOnRepoSwitch(area);
+  useLeavesOnTeamSwitch(area, teamKey);
   return { bound, noRepo: teamKey === null, open };
 }
 
@@ -55,13 +56,15 @@ export function useMainIsSlot(): boolean {
   return useViewerStore(isMainSlot);
 }
 
-/** Unbinds `area` when the context repo changes, so it never shows another repo's workspace. */
-function useLeavesOnRepoSwitch(area: string): void {
+/** Unbinds `area` when the context repo or the team changes, so it never shows another repo's or
+ *  team's workspace. */
+function useLeavesOnTeamSwitch(area: string, teamKey: string | null): void {
   const org = useOrgStore((s) => s.activeOrgSlug);
-  const was = useRef(org);
+  const shows = `${org}\n${teamKey}`;
+  const was = useRef(shows);
   useEffect(() => {
-    if (was.current === org) return;
-    was.current = org;
+    if (was.current === shows) return;
+    was.current = shows;
     unbindArea(area);
-  }, [area, org]);
+  }, [area, shows]);
 }

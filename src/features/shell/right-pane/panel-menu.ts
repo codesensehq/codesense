@@ -184,8 +184,12 @@ export function useRightPaneMenuSync(): void {
     };
     const unsubRegistry = usePanelRegistry.subscribe(onChange);
     const unsubViewer = useViewerStore.subscribe(onChange);
-    // The area focus is in decides which actions can act (`unavailableReason`).
-    const unsubAreas = useSlotAreas.subscribe(onChange);
+    // The area focus is in decides which actions can act (`unavailableReason`): only a change of
+    // it is read, and the signature rebuilds the menu only when what it leaves out flips (focus
+    // moving into or out of right), not on every focus move.
+    const unsubAreas = useSlotAreas.subscribe((s, was) => {
+      if (s.focused !== was.focused) onChange();
+    });
     return () => {
       live = false;
       unsubRegistry();

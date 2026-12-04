@@ -3331,6 +3331,12 @@ export interface ViewerState {
    */
   agentFlipHintSeen: boolean;
   /**
+   * Whether the right slot has shown once (`seedRightArea`): it starts shown the first time it is
+   * on, and from then on `rightPaneOpen` holds the person's choice. Global and persisted
+   * additively, as `cliShortcutsHintSeen`.
+   */
+  rightAreaSeeded: boolean;
+  /**
    * SW-AGR-19: the out-of-date terminal servers the user dismissed the notice
    * for, as `machineId@build` entries. The notice returns only for a server or
    * build not in this list. Persisted additively (no schemaVersion bump).
@@ -3563,6 +3569,9 @@ export interface ViewerState {
   markWorkspaceTrayCoachmarkSeen: () => void;
   /** OC-17: dismiss the one-time CLI shortcuts hint (persisted). */
   markCliShortcutsHintSeen: () => void;
+  /** The right slot's first showing: shows the right area once, the first time the slot is on,
+   *  so a fresh launch (or a person who never hid it) sees its label; a hide after that stands. */
+  seedRightArea: () => void;
   /** Dismiss the one-time agent tile tip (persisted). */
   markAgentFlipHintSeen: () => void;
   /** SW-AGR-19: dismiss the out-of-date notice for these `machineId@build`
@@ -6685,6 +6694,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     workspaceTraySeenCoachmark,
     cliShortcutsHintSeen,
     agentFlipHintSeen,
+    rightAreaSeeded,
     dismissedTerminalServers,
     boundWorkspaceKeys,
     rightPaneSplitRatio,
@@ -6868,6 +6878,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // dismissed across restarts.
     cliShortcutsHintSeen,
     agentFlipHintSeen,
+    // The right slot's first showing is done once.
+    rightAreaSeeded,
     dismissedTerminalServers,
     // The workspaces a slot area shows, whose trees a launch folds back (`flattenSavedTrees`).
     boundWorkspaceKeys,
@@ -8082,6 +8094,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
   agentFlipHintSeen: false,
+  rightAreaSeeded: false,
   dismissedTerminalServers: [],
   openingWorkspaces: {},
   maximizedPanel: {},
@@ -8954,6 +8967,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     get().persistState();
   },
 
+  seedRightArea: () => {
+    if (get().rightAreaSeeded) return;
+    set({ rightAreaSeeded: true });
+    if (get().rightPaneOpen) get().persistState();
+    else get().setRightPaneOpen(true);
+  },
+
   markAgentFlipHintSeen: () => {
     if (get().agentFlipHintSeen) return;
     set({ agentFlipHintSeen: true });
@@ -9671,14 +9691,16 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   toggleRightPane: () => {
-    const open = !get().rightPaneOpen;
-    // Under the right slot it shows or hides the right area: no pane, no notes.
-    if (isRightSlot(get())) return get().setRightPaneOpen(open);
+    // Under the right slot there is no right pane to toggle. The right area folds only by the
+    // person's toggle (⌘J, its edge, an agent asked through MCP): `setRightAreaOpen`.
+    if (isRightSlot(get())) return;
     beginContextNavigation();
-    get().setRightPaneOpen(open, { loadNotes: true });
+    get().setRightPaneOpen(!get().rightPaneOpen, { loadNotes: true });
   },
 
   setRightPaneRatio: (ratio) => {
+    // A ratio from a container with no size is no width: the kept one stands.
+    if (!Number.isFinite(ratio)) return;
     set({ rightPaneRatio: ratio });
     get().persistState();
   },
@@ -13648,6 +13670,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           workspaceTraySeenCoachmark: savedWorkspaceTraySeenCoachmark,
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
           agentFlipHintSeen: savedAgentFlipHintSeen,
+          rightAreaSeeded: savedRightAreaSeeded,
           dismissedTerminalServers: savedDismissedTerminalServers,
           boundWorkspaceKeys: savedBoundWorkspaceKeys,
           rightPaneRatio: savedRightPaneRatio,
@@ -14041,6 +14064,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             typeof savedCliShortcutsHintSeen === "boolean" ? savedCliShortcutsHintSeen : false,
           agentFlipHintSeen:
             typeof savedAgentFlipHintSeen === "boolean" ? savedAgentFlipHintSeen : false,
+          rightAreaSeeded: savedRightAreaSeeded === true,
           dismissedTerminalServers: Array.isArray(savedDismissedTerminalServers)
             ? savedDismissedTerminalServers.filter(
                 (entry): entry is string => typeof entry === "string",

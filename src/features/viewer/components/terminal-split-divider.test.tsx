@@ -764,6 +764,27 @@ describe("the right slot's left edge (horizontal, with the right width's range)"
     expect(mockSetTerminalSplitRatio.mock.calls.map((c) => c[0]).sort()).toEqual([0.35, 0.8]);
   });
 
+  it("in a row with no size (hidden, mid-layout) a key or a drag writes no ratio", () => {
+    vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue({
+      height: 0,
+      width: 0,
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+    render(<Right />);
+    fireEvent.keyDown(edge(), { key: "Home" });
+    const handle = screen.getByTestId("right-slot-edge");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 0 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 10 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 10 });
+    expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+  });
+
   it("hidden, it is the way back: a button named for the right area", () => {
     render(<Right collapsed />);
     expect(screen.getByRole("button", { name: /^Expand right area/ })).toHaveAttribute(

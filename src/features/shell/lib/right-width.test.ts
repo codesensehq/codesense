@@ -13,7 +13,7 @@ vi.mock("@/tauri/commands", () => ({
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { MAIN_KEEP_PX, RIGHT_MIN_PX, rightRange, rightWidth } from "./right-width";
+import { MAIN_KEEP_PX, RIGHT_MIN_PX, rightRange, rightShare, rightWidth } from "./right-width";
 
 describe("rightWidth", () => {
   it("draws the kept share of a wide row", () => {
@@ -46,5 +46,28 @@ describe("rightWidth", () => {
     for (const row of [480, 740, 1400, 2400]) rightWidth(row, 240, 0.42);
     expect(useViewerStore.getState()).toBe(before);
     expect(useViewerStore.getState().rightPaneRatio).toBe(0.42);
+  });
+});
+
+describe("rightShare: what the column and its edge draw", () => {
+  it("is rightWidth over the row, so the drawn width is the one clamp's", () => {
+    for (const [row, nav, ratio] of [
+      [2000, 240, 0.3],
+      [1400, 240, 0.05],
+      [1400, 240, 0.9],
+      [740, 240, 0.5],
+    ] as const) {
+      expect(Math.round(rightShare(row, nav, ratio) * row)).toBe(rightWidth(row, nav, ratio));
+    }
+  });
+
+  it("a narrow row then a wide one draws the kept width again", () => {
+    expect(rightShare(1600, 240, 0.2) * 1600).toBe(320);
+    expect(rightShare(900, 240, 0.2) * 900).toBe(RIGHT_MIN_PX);
+    expect(rightShare(1600, 240, 0.2) * 1600).toBe(320);
+  });
+
+  it("before the row is measured, the kept ratio", () => {
+    expect(rightShare(0, 240, 0.3)).toBe(0.3);
   });
 });

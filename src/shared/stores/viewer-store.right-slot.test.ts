@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-/** Under the right slot there is no right pane: the store's toggle shows and hides the right area,
- *  and the pane's focus toggle does nothing. */
+/** Under the right slot there is no right pane: the store's toggle and the pane's focus toggle
+ *  do nothing. The right area folds only by the person's toggle (`right-area.ts`). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -30,10 +30,8 @@ describe("toggling the right pane", () => {
     expect(s().rightPaneOpen).toBe(true);
   });
 
-  it("shows and hides the right area with the right slot on, from the store", () => {
+  it("does nothing with the right slot on, from the store", () => {
     s().applyLayout({ kind: "rightSlot", on: true });
-    s().toggleRightPane();
-    expect(s().rightPaneOpen).toBe(true);
     s().toggleRightPane();
     expect(s().rightPaneOpen).toBe(false);
   });

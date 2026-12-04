@@ -380,7 +380,7 @@ describe("useMcpActions — rightPaneOpen goes through the one writer", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
   });
 
-  it("under the right slot shows the right area through setRightPaneOpen and keeps the rest of the write", () => {
+  it("under the right slot shows the right area through setRightAreaOpen and keeps the rest of the write", () => {
     useViewerStore.setState({ rightPaneOpen: false, navCollapsed: {} });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });

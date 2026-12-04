@@ -1004,6 +1004,39 @@ describe("viewer persistence round-trip", () => {
     expect(useViewerStore.getState().cliShortcutsHintSeen).toBe(true);
   });
 
+  it("the right area shows at first launch, once: a stored hide stands across a reload", async () => {
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({
+      workspaces: { [TEAM_KEY]: [] },
+      activeWorkspace: {},
+      rightPaneOpen: false,
+      rightAreaSeeded: false,
+    });
+    useViewerStore.getState().seedRightArea();
+    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+    useViewerStore.getState().setRightPaneOpen(false);
+    useViewerStore.getState().seedRightArea();
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+
+    let capturedPayload: string | null = null;
+    saveAppStateMock.mockImplementation(async (payload: string) => {
+      capturedPayload = payload;
+    });
+    useViewerStore.getState().persistState();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(JSON.parse(capturedPayload!).viewer.rightAreaSeeded).toBe(true);
+
+    resetViewer();
+    useViewerStore.setState({ rightPaneOpen: true, rightAreaSeeded: false });
+    seedOrg([SLUG_A]);
+    loadAppStateMock.mockResolvedValue(capturedPayload!);
+    await useViewerStore.getState().loadPersistedState();
+    useViewerStore.getState().seedRightArea();
+
+    expect(useViewerStore.getState().rightAreaSeeded).toBe(true);
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+  });
+
   it("the agent tile's first-run tip stays dismissed across a reload", async () => {
     seedOrg([SLUG_A]);
     useViewerStore.setState({

@@ -78,7 +78,7 @@ import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { RIGHT_AREA, setRightAreaOpen } from "@/features/shell/lib/right-area";
-import { MAIN_KEEP_PX, RIGHT_MIN_PX, rightRange } from "@/features/shell/lib/right-width";
+import { rightRange, rightShare } from "@/features/shell/lib/right-width";
 import { SlotLabel } from "@/features/viewer/components/slot-label";
 
 import { usePanelRegistry } from "../right-pane/panel-registry";
@@ -278,6 +278,14 @@ export function Workbench() {
   const upperRowRef = useRef<HTMLDivElement>(null);
   const setRightPaneRatio = useViewerStore((s) => s.setRightPaneRatio);
   const rightBound = useAreaState(RIGHT_AREA, cliTeam).bound !== null;
+  // Right's share of the upper row, which spans the main row: `rightWidth` of the kept ratio.
+  const rowPx = useRightBarDock((s) => s.mainRow);
+  const rightDrawn = rightShare(rowPx, navPx, rightPaneRatio);
+  // The first time the right slot is on, right shows (its label); a hide after that stands.
+  const stateLoaded = useViewerStore((s) => s.stateLoaded);
+  useEffect(() => {
+    if (rightSlot && stateLoaded) useViewerStore.getState().seedRightArea();
+  }, [rightSlot, stateLoaded]);
   const bodyLayerRef = useCallback((el: HTMLElement | null) => {
     useRightBarDock.setState({ layer: el });
   }, []);
@@ -459,13 +467,14 @@ export function Workbench() {
               >
                 {viewerRegion}
                 {/* Right's left edge: drawn while right shows its workspace, and while it is
-                  hidden, as the way back. At rest it has no band. */}
-                {(rightBound || !rightPaneOpen) && (
+                  hidden, as the way back. At rest it has no band. With no context repo there is
+                  nothing to show and ⌘J does nothing, so there is no edge either. */}
+                {cliTeam && (rightBound || !rightPaneOpen) && (
                   <SlotEdge
                     containerRef={upperRowRef}
                     axis="horizontal"
                     place="right"
-                    mainRatio={1 - rightPaneRatio}
+                    mainRatio={1 - rightDrawn}
                     setMainRatio={(r) => setRightPaneRatio(Math.round((1 - r) * 10000) / 10000)}
                     dragVar={RIGHT_SPLIT_VAR}
                     collapsed={!rightPaneOpen}
@@ -482,8 +491,9 @@ export function Workbench() {
                   data-testid="right-slot-column"
                   className="flex min-h-0 overflow-hidden"
                   style={{
+                    // Drawn at `rightWidth`; while the edge is dragged, at the drag's share.
                     flex: rightBound
-                      ? `0 0 clamp(${RIGHT_MIN_PX}px, calc((1 - var(${RIGHT_SPLIT_VAR}, ${1 - rightPaneRatio})) * 100%), calc(100% - ${navPx + MAIN_KEEP_PX}px))`
+                      ? `0 0 calc((1 - var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})) * 100%)`
                       : `0 0 ${RIGHT_AT_REST_PX}px`,
                     display: rightPaneOpen ? undefined : "none",
                   }}

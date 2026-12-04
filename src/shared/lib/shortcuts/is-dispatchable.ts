@@ -137,8 +137,22 @@ export const ROW_POPUP_ALLOWED: ReadonlySet<string> = new Set([
  *   show that sentence instead of skipping it silently.
  */
 export function isDispatchable(action: ShortcutAction, state: DispatchGateState): boolean {
+  return !action.unavailableReason?.() && passesGate(action, state);
+}
+
+/** Why `action` can't act where focus is, when that alone stops it: every other gate (a row
+ *  popup, the Settings tab, a team, `available`) lets it through, so its key and menu item say
+ *  the reason. Undefined when it can act, or another gate skips it as it would any action. */
+export function unavailableHere(
+  action: ShortcutAction,
+  state: DispatchGateState,
+): string | undefined {
+  const reason = action.unavailableReason?.();
+  return reason && passesGate(action, state) ? reason : undefined;
+}
+
+function passesGate(action: ShortcutAction, state: DispatchGateState): boolean {
   if (action.capability && !capabilityOn(action.capability)) return false;
-  if (action.unavailableReason?.()) return false;
   // A dashboard command's own gate: it is active and its scope matches.
   if (action.available && !action.available()) return false;
   if (!ROW_POPUP_ALLOWED.has(action.id) && state.rowPopupFocused) return false;

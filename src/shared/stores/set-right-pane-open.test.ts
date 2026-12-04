@@ -2,7 +2,9 @@
 /**
  * `rightPaneOpen` has one writer, `setRightPaneOpen(open, opts)`: the store's toggle, the pinned
  * edge's `setBarOpen` and a panel reveal all go through it, with the right slot on and off. (The
- * MCP path is in `use-mcp-actions.test.tsx`.)
+ * MCP path is in `use-mcp-actions.test.tsx`.) Under the right slot the store's toggle writes
+ * nothing: the right area folds only by the person's toggle (`right-area.ts`), so the toggle's
+ * other callers (an agent module's promote, a panel added to the right pane) can't fold it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -63,16 +65,6 @@ describe.each([
 ])("every writer goes through it, right slot %s", (_name, setUp) => {
   beforeEach(() => setUp());
 
-  it("toggleRightPane", () => {
-    useViewerStore.getState().toggleRightPane();
-    expect(writer).toHaveBeenCalledTimes(1);
-    expect(writer.mock.calls[0][0]).toBe(true);
-    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
-    useViewerStore.getState().toggleRightPane();
-    expect(writer.mock.calls[1][0]).toBe(false);
-    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
-  });
-
   it("the pinned edge's setBarOpen", () => {
     setBarOpen(true);
     expect(writer).toHaveBeenCalledWith(true);
@@ -80,11 +72,24 @@ describe.each([
   });
 });
 
-it("under the right slot the toggle leaves the notes alone", () => {
+it("toggleRightPane goes through it with the right slot off", () => {
+  useViewerStore.getState().toggleRightPane();
+  expect(writer).toHaveBeenCalledTimes(1);
+  expect(writer.mock.calls[0][0]).toBe(true);
+  expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+  useViewerStore.getState().toggleRightPane();
+  expect(writer.mock.calls[1][0]).toBe(false);
+  expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+});
+
+it("under the right slot toggleRightPane writes nothing: a fold has one owner", () => {
   rightSlotOn();
   const loadNotes = vi.fn(async () => {});
   useViewerStore.setState({ loadNotes, scratchNoteLoadStatus: "error", scratchNoteContent: "" });
   useViewerStore.getState().toggleRightPane();
-  expect(writer).toHaveBeenCalledWith(true);
+  useViewerStore.setState({ rightPaneOpen: true });
+  useViewerStore.getState().toggleRightPane();
+  expect(writer).not.toHaveBeenCalled();
+  expect(useViewerStore.getState().rightPaneOpen).toBe(true);
   expect(loadNotes).not.toHaveBeenCalled();
 });

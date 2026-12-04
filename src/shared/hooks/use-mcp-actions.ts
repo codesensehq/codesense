@@ -27,6 +27,8 @@ import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/t
 import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
 import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import type { LayoutActor } from "@/shared/tiling/layout-undo";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
+import { setRightAreaOpen } from "@/features/shell/lib/right-area";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
 import {
@@ -284,10 +286,12 @@ export function useMcpActions() {
         const filtered: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(event.payload)) {
           // The right's visibility goes through the one writer the UI's toggles use: the right
-          // pane, the bar, or under the right slot the right area.
+          // pane or the bar, or under the right slot the right area's, which moves focus with it.
           if (key === "rightPaneOpen") {
-            if (typeof value === "boolean") useViewerStore.getState().setRightPaneOpen(value);
-            else logger.warn("mcp", "Dropped rightPaneOpen: not a boolean");
+            if (typeof value !== "boolean")
+              logger.warn("mcp", "Dropped rightPaneOpen: not a boolean");
+            else if (isRightSlot(useViewerStore.getState())) setRightAreaOpen(value);
+            else useViewerStore.getState().setRightPaneOpen(value);
           } else if (ALLOWED_MCP_KEYS.has(key)) {
             filtered[key] = value;
           } else {

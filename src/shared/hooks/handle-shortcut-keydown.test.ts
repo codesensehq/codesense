@@ -63,6 +63,20 @@ describe("handleShortcutKeydown and an action that says why it can't act", () =>
     expect(toast).toHaveBeenCalledWith(ARRANGE_NOT_IN_RIGHT, expect.anything());
   });
 
+  it.each([
+    ["in a row popup", { rowPopupFocused: true }],
+    ["with no team", { hasTeam: false }],
+  ])("%s, where no key like it acts, ⌘⇧L passes through: no reason, no run", (_name, patch) => {
+    rightSlotOn();
+    useSlotAreas.setState({ focused: RIGHT_AREA });
+    const run = vi.fn();
+    const e = arrangeKey();
+    handleShortcutKeydown(e, { shortcuts: {}, gate: () => ({ ...gate(), ...patch }), run });
+    expect(e.defaultPrevented).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   it("with another area focused, ⌘⇧L runs as before", () => {
     rightSlotOn();
     useSlotAreas.setState({ focused: "bottom" });

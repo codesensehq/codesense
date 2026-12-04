@@ -41,6 +41,7 @@ import { ForegroundChrome } from "./foreground-chrome";
 import {
   areaLandmark,
   areaScope,
+  leaveAreaFocus,
   registerSlotArea,
   sendWorkspaceToArea,
   useSlotAreas,
@@ -67,6 +68,10 @@ export function WorkspaceSlot({
   const area = useFrameArea();
   const landmark = areaLandmark(area, primary);
   useLayoutEffect(() => registerSlotArea({ id: area, primary }), [area, primary]);
+  // Hidden, it holds no focus: the tile keys go back to the foreground, whichever path hid it.
+  useLayoutEffect(() => {
+    if (!shown) leaveAreaFocus(area);
+  }, [area, shown]);
   // The primary area's scope is the team's from its first draw; its registration lands after.
   const scope = useSlotAreas((s) => (primary ? teamKey : areaScope(s, area, teamKey)));
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);

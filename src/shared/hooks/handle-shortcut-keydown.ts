@@ -14,7 +14,11 @@ import {
   resolveBindings,
   type ShortcutAction,
 } from "@/shared/lib/shortcuts/registry";
-import { isDispatchable, type DispatchGateState } from "@/shared/lib/shortcuts/is-dispatchable";
+import {
+  isDispatchable,
+  unavailableHere,
+  type DispatchGateState,
+} from "@/shared/lib/shortcuts/is-dispatchable";
 import {
   isTextEditorTarget,
   editorOwnsShortcut,
@@ -101,7 +105,7 @@ export function matchShortcut(
     if (!matchesKeystroke(e, keystroke, { macCmdOnly })) continue;
     // The gate last: a dashboard command's scope check reads frames and the layout. An action
     // that says why it can't act here is still the key's match, so the key says so.
-    if (!isDispatchable(action, gate) && !action.unavailableReason?.()) continue;
+    if (!isDispatchable(action, gate) && !unavailableHere(action, gate)) continue;
 
     return action;
   }

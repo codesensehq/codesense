@@ -60,13 +60,18 @@ import { NUMBERED, UnsavedName, joinName, useUnsaved } from "./open-work-strip";
 import { pillLabelNow, usePillLabel } from "./workspace-pill";
 
 /** What tells one slot's label from the other's: its text, its name, where its picker opens, the
- *  F6 stops whose focus draws its bar, and whether its rows show ⌘n keys. */
+ *  F6 stops whose focus draws its bar, whether its rows show ⌘n keys, the stop whose entry it is
+ *  when drawn outside that stop (`entryOf`), the slot whose workspace its picker marks as taken
+ *  (`other`), and what a pick does (`place`). */
 interface SlotSpec {
   text: string;
   name: string;
   side: "top" | "left";
   stops: ReadonlySet<LandmarkStop>;
   keys: boolean;
+  entryOf?: LandmarkStop;
+  other: LabelledSlot;
+  place: (teamKey: string, workspaceId: string) => void;
 }
 
 /** The bottom slot's area id, as main's slot registers it. */
@@ -79,6 +84,8 @@ const SLOTS: Record<LabelledSlot, SlotSpec> = {
     side: "top",
     stops: new Set(["strip", "workspace-header", "tiles", "dock"]),
     keys: true,
+    other: "right",
+    place: (_teamKey, workspaceId) => placeInBottomSlot(workspaceId),
   },
   right: {
     text: "RIGHT",
@@ -86,6 +93,9 @@ const SLOTS: Record<LabelledSlot, SlotSpec> = {
     side: "left",
     stops: new Set([RIGHT_SLOT_STOP]),
     keys: false,
+    entryOf: RIGHT_SLOT_STOP,
+    other: "bottom",
+    place: (teamKey, workspaceId) => placeInRightSlot(teamKey, workspaceId),
   },
 };
 
@@ -119,12 +129,13 @@ export function SlotLabel({
       }),
     [slot],
   );
-  // The right's label is its slot's F6 entry, drawn above its tiles.
+  // A label drawn outside its slot's stop (the right's, above its tiles) is that stop's F6 entry.
+  const entryOf = spec.entryOf;
   useEffect(() => {
     const el = labelRef.current;
-    if (slot !== "right" || !el) return;
-    return registerLandmarkEntry(RIGHT_SLOT_STOP, el);
-  }, [slot, upright, shown]);
+    if (!entryOf || !el) return;
+    return registerLandmarkEntry(entryOf, el);
+  }, [entryOf, upright, shown]);
 
   const stop = useSyncExternalStore(subscribeLandmarkFocus, focusedLandmarkStop);
   // The open picker is the slot's too, though it draws outside every stop.
@@ -149,8 +160,7 @@ export function SlotLabel({
     upright,
   };
 
-  const pick = (wsId: string) =>
-    slot === "right" ? placeInRightSlot(teamKey, wsId) : placeInBottomSlot(wsId);
+  const pick = (wsId: string) => spec.place(teamKey, wsId);
 
   return (
     <>
@@ -211,11 +221,16 @@ function useShownIds(
   const right = useBoundWorkspace(RIGHT_AREA, teamKey)?.id ?? null;
   // With main a slot too, the bottom is an area of its own and shows its bound workspace.
   const bound = useBoundWorkspace(BOTTOM_AREA, teamKey)?.id ?? null;
-  const bottom = mainSlot ? bound : activeId;
-  const mine = slot === "right" ? right : bottom;
-  const theirs = slot === "right" ? bottom : right;
-  const name = SLOTS[slot === "right" ? "bottom" : "right"].name;
-  return { shownId: mine, other: theirs === null ? null : { id: theirs, name } };
+  const shown: Record<LabelledSlot, string | null> = {
+    bottom: mainSlot ? bound : activeId,
+    right,
+  };
+  const other = SLOTS[slot].other;
+  const theirs = shown[other];
+  return {
+    shownId: shown[slot],
+    other: theirs === null ? null : { id: theirs, name: SLOTS[other].name },
+  };
 }
 
 interface LabelProps {

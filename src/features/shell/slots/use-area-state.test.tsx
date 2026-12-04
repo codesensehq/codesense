@@ -2,7 +2,7 @@
 /**
  * What a slot area's label and empty states read, through the one hook: the bound workspace (null
  * once its record is gone), whether there is a context repo, and the team's open workspaces. A
- * context-repo switch unbinds the area, so its workspace goes back to the foreground and the area
+ * context-repo or team switch unbinds the area, so its workspace goes back to the foreground and the area
  * shows its label again.
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
@@ -82,6 +82,17 @@ describe("useAreaState", () => {
     expect(useSlotAreas.getState().bindings[AREA]).toBeUndefined();
     expect(result.current.bound).toBeNull();
     expect(label.result.current).toBeNull();
+  });
+
+  it("a team switch in the same context repo unbinds the area: no other team's tiles draw there", () => {
+    const { result, rerender } = renderHook(({ team }) => useAreaState(AREA, team), {
+      initialProps: { team: TEAM },
+    });
+    act(() => void sendWorkspaceToArea(workspaceKey(TEAM, ws("w2")), AREA));
+    expect(result.current.bound?.id).toBe("w2");
+    rerender({ team: "acme:beta" });
+    expect(useSlotAreas.getState().bindings[AREA]).toBeUndefined();
+    expect(result.current.bound).toBeNull();
   });
 
   it("a label beside the place reads the binding but never unbinds on a switch", () => {

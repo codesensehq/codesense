@@ -596,3 +596,25 @@ describe("an action that names what it acts on", () => {
     }
   });
 });
+
+describe("an action that can't act where focus is", () => {
+  it("lists no row while it says why (as Arrange does with focus in right), and one again after", () => {
+    const listed = SHORTCUT_ACTIONS.find((a) => a.id === "help.docs")!;
+    let reason: string | undefined = "Not here";
+    listed.unavailableReason = () => reason;
+    try {
+      render(<CommandPaletteMount />);
+      const search = () =>
+        fireEvent.change(screen.getByRole("combobox"), { target: { value: "documentation" } });
+      search();
+      expect(screen.queryByText("CodeSense Documentation")).toBeNull();
+      act(() => useUiStore.setState({ commandPaletteOpen: false }));
+      reason = undefined;
+      act(() => useUiStore.setState({ commandPaletteOpen: true }));
+      search();
+      expect(screen.getByText("CodeSense Documentation")).toBeInTheDocument();
+    } finally {
+      delete listed.unavailableReason;
+    }
+  });
+});

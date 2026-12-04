@@ -22,3 +22,10 @@ export function rightWidth(row: number, nav: number, ratio: number): number {
   const { min, max } = rightRange(row, nav);
   return Math.max(min, Math.min(max, Math.round(ratio * row)));
 }
+
+/** The share of a row `row` px wide that right draws (`rightWidth` over the row): main's share is
+ *  what is left, which right's edge reads and its drag writes until it lets go. With the row not
+ *  yet measured, the kept ratio as it is. */
+export function rightShare(row: number, nav: number, ratio: number): number {
+  return row > 0 ? rightWidth(row, nav, ratio) / row : ratio;
+}

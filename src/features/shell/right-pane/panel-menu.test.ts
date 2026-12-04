@@ -241,6 +241,10 @@ describe("the View menu under the right slot", () => {
     act(() => useSlotAreas.setState({ focused: null }));
     await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(3));
     for (const id of ARRANGE) expect(hiddenIds(2)).not.toContain(id);
+    // Nothing it leaves out flips: no rebuild.
+    act(() => useSlotAreas.setState({ focused: "bottom" }));
+    act(() => useSlotAreas.setState({ focused: null, bindings: {} }));
+    expect(rebuildMenu).toHaveBeenCalledTimes(3);
   });
 });
 
