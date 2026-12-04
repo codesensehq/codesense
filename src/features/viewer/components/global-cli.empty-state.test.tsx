@@ -53,7 +53,7 @@ vi.mock("./agent-run-output-host", () => ({
     <div data-testid="run-review-host" data-shown={String(visible)} />
   ),
 }));
-import { WorkspaceSlot } from "@/features/shell/components/workspace-slot";
+import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { GlobalCli } from "./global-cli";
 import { OpenWorkStrip } from "./open-work-strip";
 
@@ -211,13 +211,9 @@ it("as the bottom slot with no workspace: the strip with no chip, then the empty
   try {
     render(
       <TooltipProvider>
-        <WorkspaceSlot
-          place="bottom"
-          teamKey={TEAM}
-          asSlot
-          hostTiles
-          strip={<OpenWorkStrip teamKey={TEAM} />}
-        />
+        <SlotFrame area="bottom" teamKey={TEAM} asSlot strip={<OpenWorkStrip teamKey={TEAM} />}>
+          <GlobalCli teamKey={TEAM} hostTiles />
+        </SlotFrame>
       </TooltipProvider>,
     );
     await act(async () => new Promise((r) => setTimeout(r)));

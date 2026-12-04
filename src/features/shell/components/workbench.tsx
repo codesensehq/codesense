@@ -2,7 +2,7 @@
 import { FileNavSlotHost } from "../slots/file-nav-slot-host";
 import { DockSlotHost } from "../slots/dock-slot-host";
 import { BottomAgentsDock } from "./bottom-agents-dock";
-import { NO_WORKSPACE_LINE_PX, WorkspaceSlot } from "./workspace-slot";
+import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
 import { createPortal } from "react-dom";
 import {
   markSwitchRevealed,
@@ -30,6 +30,7 @@ import {
   RIGHT_PANE_RATIO_VAR,
   ScratchNoteWidthDivider,
 } from "@/features/viewer/components/scratch-note-width-divider";
+import { GlobalCli } from "@/features/viewer/components/global-cli";
 import { SharedWorkspaceTray } from "@/features/viewer/components/shared-workspace-tray";
 import {
   SLOT_FLOOR_PX,
@@ -431,13 +432,14 @@ export function Workbench() {
                   ) : (
                     <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />
                   ))}
-                <WorkspaceSlot
-                  place="bottom"
+                <SlotFrame
+                  area="bottom"
                   teamKey={cliTeam}
                   asSlot={bottomSlot}
-                  hostTiles={terminalSectionShown}
                   strip={workspaceTray}
-                />
+                >
+                  <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />
+                </SlotFrame>
               </div>
             </ErrorBoundary>
 

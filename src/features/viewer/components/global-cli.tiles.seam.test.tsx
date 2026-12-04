@@ -6,7 +6,7 @@
  * opening overlay and Start agent keep their places; while the section is hidden it mounts no
  * host, and its orphan reconcile stays mounted either way. Off, it renders as it always has. While
  * the flag is read it shows a skeleton and mounts neither, so no terminal ever mounts twice.
- * As the bottom slot (`WorkspaceSlot` with the sub-flag on) the strip comes first, then exactly
+ * As the bottom slot (`SlotFrame` with the sub-flag on) the strip comes first, then exactly
  * one host; with the sub-flag or tiles off the section draws no slot box.
  * The real `GlobalCli`, store, tile host and its mount; the terminal bodies are markers.
  */
@@ -72,7 +72,7 @@ vi.mock(
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
-import { WorkspaceSlot } from "@/features/shell/components/workspace-slot";
+import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { GlobalCli } from "./global-cli";
 
 const TEAM = "acme:alpha";
@@ -166,13 +166,9 @@ describe("the terminal section with tiles on", () => {
     try {
       render(
         <TooltipProvider>
-          <WorkspaceSlot
-            place="bottom"
-            teamKey={TEAM}
-            asSlot
-            hostTiles
-            strip={<div data-testid="strip" />}
-          />
+          <SlotFrame area="bottom" teamKey={TEAM} asSlot strip={<div data-testid="strip" />}>
+            <GlobalCli teamKey={TEAM} hostTiles />
+          </SlotFrame>
         </TooltipProvider>,
       );
       await flush();
@@ -289,7 +285,9 @@ describe("the terminal section as the bottom slot, in each flag state", () => {
     const asSlot = useViewerStore.getState().terminalLayout?.bottomSlot === true;
     render(
       <TooltipProvider>
-        <WorkspaceSlot place="bottom" teamKey={TEAM} asSlot={asSlot} hostTiles strip={STRIP} />
+        <SlotFrame area="bottom" teamKey={TEAM} asSlot={asSlot} strip={STRIP}>
+          <GlobalCli teamKey={TEAM} hostTiles />
+        </SlotFrame>
       </TooltipProvider>,
     );
     await flush();
