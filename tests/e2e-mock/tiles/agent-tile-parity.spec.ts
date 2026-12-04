@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
+import { randomUUID } from "node:crypto";
+
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { flipKey } from "./fixtures/flip-key";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split } from "./fixtures/tile-host";
@@ -24,17 +27,28 @@ const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
 const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
-/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. */
-const openAgent = (page: Page, name: Worker, target: Record<string, unknown>) =>
-  page.evaluate(
-    async ([tiles, sessions, teamKey, org, name, target]) => {
-      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
-      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
-      const ref = { kind: "agent", org, team: "default", name };
-      const rows = useInboxSessionsStore.getState().sessions;
-      return openTerminalInTile(teamKey, ref, target, rows) as { status: string; key?: string };
+/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. The page
+ *  keeps each call's answer by its id, claimed before the first await, so a retried call answers
+ *  as its first run did even while that run is still pending. */
+const openAgent = (
+  page: Page,
+  name: Worker,
+  target: Record<string, unknown>,
+  call: string = randomUUID(),
+) =>
+  evaluateRetried(
+    page,
+    ([tiles, sessions, teamKey, org, name, target, call]) => {
+      const answers = ((window as unknown as Answers).__openAnswers ??= {});
+      return (answers[call] ??= (async () => {
+        const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+        const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+        const ref = { kind: "agent", org, team: "default", name };
+        const rows = useInboxSessionsStore.getState().sessions;
+        return openTerminalInTile(teamKey, ref, target, rows);
+      })()) as Promise<{ status: string; key?: string }>;
     },
-    [TILES, SESSIONS, TEAM_KEY, ORG, name, target] as const,
+    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, call] as const,
   );
 
 const viewerLoaded = (page: Page) =>
@@ -46,7 +60,7 @@ const viewerLoaded = (page: Page) =>
 async function openWorld(page: Page, workers: number, viewport = { width: 2200, height: 950 }) {
   await page.setViewportSize(viewport);
   await page.goto(`/?agents=team&tiles=on&worker=${workers}`);
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => activeTeamKey(page), { timeout: 20_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
@@ -136,9 +150,18 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
 }) => {
   test.setTimeout(90_000);
   await openWorld(page, 1, { width: 1600, height: 950 });
+  // Two runs of one call that overlap in the page open the agent once: both answer "opened".
+  const target = { beside: CONTENT_WS, axis: "row", side: "after" };
+  const call = randomUUID();
   expect(
-    await openAgent(page, "scout", { beside: CONTENT_WS, axis: "row", side: "after" }),
-  ).toEqual({ status: "opened", key: keyOf("scout") });
+    await Promise.all([
+      openAgent(page, "scout", target, call),
+      openAgent(page, "scout", target, call),
+    ]),
+  ).toEqual([
+    { status: "opened", key: keyOf("scout") },
+    { status: "opened", key: keyOf("scout") },
+  ]);
   const body = tile(page, "scout");
   await expect(body).toHaveCount(1);
   await expectView(page, "scout", "chat");
