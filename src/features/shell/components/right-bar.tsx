@@ -171,12 +171,14 @@ export function RightBarColumn() {
         dragHint={pill}
         data-testid="right-bar-handle"
       />
+      {/* Only a place: it comes after the body layer in the row, so it paints over the body the
+        tile host draws here, and takes no pointer input or the body would get none. */}
       <div
         ref={slotRef}
         data-right-bar=""
         data-testid="right-bar"
         aria-hidden="true"
-        className="relative flex-shrink-0"
+        className="pointer-events-none relative flex-shrink-0"
         style={{ flex: `0 0 ${px}px` }}
       />
     </>

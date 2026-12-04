@@ -40,6 +40,17 @@ vi.mock("@/tauri/commands", async (original) => ({
 import { WorkspaceChatCompose, type WorkspaceChatComposeProps } from "./workspace-chat-compose";
 
 const TEAM = { org: "acme", team: "core" };
+const gif: DraftGif = {
+  provider: "giphy",
+  id: "g1",
+  url: "https://media.giphy.com/g1.gif",
+  title: "Ship it",
+  alt: "Ship it",
+  previewData: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+  width: 4,
+  height: 3,
+  team: TEAM,
+};
 
 function Harness({
   initialMedia = null,
@@ -61,6 +72,7 @@ function Harness({
         gifTeam={null}
         {...props}
       />
+      <button type="button" data-testid="harness-stage-gif" onClick={() => setMedia(gif)} />
     </section>
   );
 }
@@ -181,20 +193,25 @@ describe("a dropped or pasted image", () => {
 
   it("replaces a staged GIF: one picture per message", async () => {
     const onSend = vi.fn(async () => {});
-    const gif: DraftGif = {
-      provider: "giphy",
-      id: "g1",
-      url: "https://media.giphy.com/g1.gif",
-      title: "Ship it",
-      alt: "Ship it",
-      previewData: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
-      width: 4,
-      height: 3,
-      team: TEAM,
-    };
     render(<Harness initialMedia={gif} onSend={onSend} />);
     await dropOn(["/cat.png"]);
     await act(async () => fireEvent.click(screen.getByTestId("workspace-chat-send")));
     expect(onSend).toHaveBeenCalledWith("", undefined, "t-cat.png");
+  });
+
+  it("is cleared, with its note, when a GIF is staged", async () => {
+    render(<Harness />);
+    await dropOn(["/b.png", "/c.png"]);
+    expect(screen.getByTestId("workspace-chat-stage-note")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("harness-stage-gif"));
+    expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
+    expect(screen.queryByTestId("workspace-chat-stage-note")).toBeNull();
+  });
+
+  it("clears a refused file when a GIF is staged", async () => {
+    render(<Harness />);
+    await dropOn(["/Users/me/report.pdf"]);
+    fireEvent.click(screen.getByTestId("harness-stage-gif"));
+    expect(screen.queryByTestId("workspace-chat-image-refused")).toBeNull();
   });
 });

@@ -31,6 +31,7 @@ import { usePrefsLive } from "@/features/dashboard/lib/prefs-live";
 import { registerSourceReposTab } from "@/features/dashboard/source-repos-virtual-tab";
 import { registerDashboardsTab } from "@/features/dashboard-publishing/dashboards-virtual-tab";
 import { registerOpenDiffTab } from "@/features/git-sync/lib/open-diff";
+import { registerMachineFileTab } from "@/features/machines/machine-file-tab";
 import { registerWorkspacesTab } from "@/features/org/workspaces-virtual-tab";
 import { registerRoutinesTab } from "@/features/routines/routines-virtual-tab";
 import { registerScratchSpaceTab } from "@/features/scratch-space/scratch-space-virtual-tab";
@@ -93,6 +94,7 @@ export function registerVirtualTabs(): void {
   registerManageTeamsTab();
   registerWorkspacesTab();
   registerMessageTab();
+  registerMachineFileTab();
 }
 
 /** The boot reads: the org session block and shortcut overrides, the platform caps,

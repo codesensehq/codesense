@@ -49,7 +49,6 @@ const titleCount = () => screen.queryByRole("button", { name: /^Inbox, \d+ wait 
 beforeEach(() => {
   resetWorld();
   useOrgStore.setState({ activeTeamName: "delivery" });
-  localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
   openKeyInTiles.mockClear();
   tiles(null);
 });

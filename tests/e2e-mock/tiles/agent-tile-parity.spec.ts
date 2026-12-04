@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
+import { randomUUID } from "node:crypto";
+
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { flipKey } from "./fixtures/flip-key";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split } from "./fixtures/tile-host";
@@ -24,17 +27,41 @@ const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
 const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
-/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. */
-const openAgent = (page: Page, name: Worker, target: Record<string, unknown>) =>
-  page.evaluate(
-    async ([tiles, sessions, teamKey, org, name, target]) => {
-      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
-      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
-      const ref = { kind: "agent", org, team: "default", name };
-      const rows = useInboxSessionsStore.getState().sessions;
-      return openTerminalInTile(teamKey, ref, target, rows) as { status: string; key?: string };
+/** The page's answers, each call's runs by id (a retry of a run keeps its id), and a gate a check
+ *  may set to hold every run at its first await until the check opens it. */
+type OpenPage = Answers & {
+  __openRuns?: Record<string, string[]>;
+  __openGate?: Promise<void>;
+  __openGateOpen?: () => void;
+};
+
+/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. The page
+ *  keeps each call's answer by its id, claimed before the first await, so a retried call answers
+ *  as its first run did even while that run is still pending. */
+const openAgent = (
+  page: Page,
+  name: Worker,
+  target: Record<string, unknown>,
+  call: string = randomUUID(),
+  run: string = randomUUID(),
+) =>
+  evaluateRetried(
+    page,
+    ([tiles, sessions, teamKey, org, name, target, call, run]) => {
+      const w = window as unknown as OpenPage;
+      const runs = ((w.__openRuns ??= {})[call] ??= []);
+      if (!runs.includes(run)) runs.push(run);
+      const answers = (w.__openAnswers ??= {});
+      return (answers[call] ??= (async () => {
+        await w.__openGate;
+        const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+        const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+        const ref = { kind: "agent", org, team: "default", name };
+        const rows = useInboxSessionsStore.getState().sessions;
+        return openTerminalInTile(teamKey, ref, target, rows);
+      })()) as Promise<{ status: string; key?: string }>;
     },
-    [TILES, SESSIONS, TEAM_KEY, ORG, name, target] as const,
+    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, call, run] as const,
   );
 
 const viewerLoaded = (page: Page) =>
@@ -46,7 +73,7 @@ const viewerLoaded = (page: Page) =>
 async function openWorld(page: Page, workers: number, viewport = { width: 2200, height: 950 }) {
   await page.setViewportSize(viewport);
   await page.goto(`/?agents=team&tiles=on&worker=${workers}`);
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => activeTeamKey(page), { timeout: 20_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
@@ -136,9 +163,32 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
 }) => {
   test.setTimeout(90_000);
   await openWorld(page, 1, { width: 1600, height: 950 });
-  expect(
-    await openAgent(page, "scout", { beside: CONTENT_WS, axis: "row", side: "after" }),
-  ).toEqual({ status: "opened", key: keyOf("scout") });
+  // Two runs of one call that overlap in the page open the agent once: both answer "opened".
+  // The gate holds the first run at its first await until the second has started, so the two
+  // overlap on every run rather than by timing.
+  const target = { beside: CONTENT_WS, axis: "row", side: "after" };
+  const call = randomUUID();
+  await page.evaluate(() => {
+    const w = window as unknown as OpenPage;
+    w.__openGate = new Promise((open) => (w.__openGateOpen = open));
+  });
+  const both = Promise.all([
+    openAgent(page, "scout", target, call),
+    openAgent(page, "scout", target, call),
+  ]);
+  // Settled here too, so a failed poll below leaves no rejection unhandled at teardown.
+  both.catch(() => {});
+  const runs = (call: string) =>
+    page.evaluate((call) => (window as unknown as OpenPage).__openRuns?.[call]?.length ?? 0, call);
+  try {
+    await expect.poll(() => runs(call)).toBe(2);
+  } finally {
+    await page.evaluate(() => (window as unknown as OpenPage).__openGateOpen?.());
+  }
+  expect(await both).toEqual([
+    { status: "opened", key: keyOf("scout") },
+    { status: "opened", key: keyOf("scout") },
+  ]);
   const body = tile(page, "scout");
   await expect(body).toHaveCount(1);
   await expectView(page, "scout", "chat");

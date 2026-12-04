@@ -9,6 +9,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import satelliteKeys from "../../../src-tauri/src/windows/app_state_patch_keys.json";
+// Each case re-imports the stores after `vi.resetModules()`. Loading them once here moves the
+// module graph's first transform into collection, so a busy machine doesn't spend a case's
+// timeout on it; the re-imports below still get fresh store instances.
+import "@/shared/stores/shortcuts-store";
+import "@/shared/stores/config-store";
+import "@/shared/stores/org-store";
+import "@/features/dashboard/lib/dashboard-prefs";
 
 const host = vi.hoisted(() => ({ main: false }));
 const invoked = vi.hoisted(() => [] as { command: string; state?: string }[]);

@@ -7,6 +7,10 @@ import { RunDetailViews } from "./run-detail-views";
 import { liveHub, type HubDelta, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { useOrgStore } from "@/shared/stores/org-store";
+// The hub's shared-UI watcher loads the viewer store with a dynamic import. Under load the test
+// runner can hand that import a still-evaluating module (no `useViewerStore` yet), and every
+// subscription fails. Loading it up front means the hub always gets the finished module.
+import "@/shared/stores/viewer-store";
 
 // These envelopes are generated and checked by the Rust tests driving the real writers.
 const transport = vi.hoisted(() => ({
