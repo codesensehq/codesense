@@ -504,7 +504,15 @@ const realAdoptDeps: AdoptDeps = {
  * adopted existing session prepares nothing and records no agent.
  */
 export async function connectNamedAgent(
-  p: { teamKey: string; cwd: string; role: string; workspaceKey: string; title?: string },
+  p: {
+    teamKey: string;
+    cwd: string;
+    role: string;
+    workspaceKey: string;
+    title?: string;
+    /** The args that resume the agent's earlier CLI conversation (a reopened workspace's). */
+    resumeArgs?: (agentPath: string) => string[];
+  },
   agent: AgentLaunchRequest,
   launchDeps: LaunchDeps = makeRealLaunchDeps(async () => {}),
   prepare: typeof agentLaunchPrepare = agentLaunchPrepare,
@@ -534,6 +542,7 @@ export async function connectNamedAgent(
         workspaceKey: p.workspaceKey,
         title: p.title,
         headless: agent.headless,
+        ...(p.resumeArgs ? { resumeArgs: p.resumeArgs } : {}),
         prepare: async (sessionId) => {
           prepared = await prepare({
             agentKey: agent.agent,

@@ -188,7 +188,7 @@ export function useOrgDiscovery() {
           if (launch.slug && launch.slug !== useOrgStore.getState().activeOrgSlug) {
             setActiveOrg(launch.slug);
           }
-          if (docs) openStartLanding(docs.readme_path, launch.firstLaunch);
+          if (docs) void openStartLanding(docs.readme_path, launch.firstLaunch);
         });
       } catch (error) {
         reportTransient(error);

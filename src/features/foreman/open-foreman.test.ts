@@ -3,6 +3,33 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/shared/lib/context-navigation", () => ({ beginContextNavigation: vi.fn() }));
 
+const flags = vi.hoisted(() => ({ tiles: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => flags.tiles }));
+
+const foreman = vi.hoisted(() => ({
+  land: vi.fn(async () => true),
+  show: vi.fn(async () => true),
+}));
+vi.mock("@/features/viewer/lib/named-workspaces-app", () => ({
+  landOnForeman: async () => (flags.tiles ? foreman.land() : false),
+  showForemanWorkspace: foreman.show,
+}));
+
+const toasts = vi.hoisted(() => ({ info: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
+
+const opening = vi.hoisted(() => ({ fails: null as Error | null }));
+vi.mock("@/shared/lib/open-file-in-team", async (actual) => {
+  const real = await actual<typeof import("@/shared/lib/open-file-in-team")>();
+  return {
+    ...real,
+    openFileInTeam: (...args: Parameters<typeof real.openFileInTeam>) => {
+      if (opening.fails) throw opening.fails;
+      return real.openFileInTeam(...args);
+    },
+  };
+});
+
 import {
   CODESENSE_DOCS_README,
   CODESENSE_DOCS_SLUG,
@@ -37,27 +64,33 @@ const paths = (teamKey: string) =>
   (useViewerStore.getState().openTabs[teamKey] ?? []).map((t) => t.path);
 
 beforeEach(() => {
+  flags.tiles = false;
+  foreman.land.mockClear();
+  foreman.show.mockClear();
+  foreman.show.mockImplementation(async () => true);
+  toasts.info.mockClear();
+  opening.fails = null;
   resetStartLanding();
   useViewerStore.setState({ openTabs: {}, activeTab: {}, openedTeams: [] });
   setting(undefined);
 });
 
-describe("start-up routing", () => {
-  it("zero user repos, setting on: opens the Foreman page, not the README", () => {
+describe("start-up routing", async () => {
+  it("zero user repos, setting on: opens the Foreman page, not the README", async () => {
     connect([docsOrg], null, null);
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(paths(DOCS_TEAM_KEY)).toEqual([FOREMAN]);
     expect(useViewerStore.getState().activeTab[DOCS_TEAM_KEY]).toBe(FOREMAN);
   });
 
-  it("zero user repos, setting off: the README, as before", () => {
+  it("zero user repos, setting off: the README, as before", async () => {
     setting(false);
     connect([docsOrg], null, null);
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(paths(DOCS_TEAM_KEY)).toEqual([README]);
   });
 
-  it("one user repo with restored tabs, setting on: the Foreman opens focused, the tabs stay", () => {
+  it("one user repo with restored tabs, setting on: the Foreman opens focused, the tabs stay", async () => {
     connect([docsOrg, acme], "local/acme", "core");
     const acmeKey = buildTeamKey("local/acme", "core");
     const acmeTabs = [{ path: "/home/u/acme/core/content/plan.md", name: "plan.md" }];
@@ -68,7 +101,7 @@ describe("start-up routing", () => {
       },
       activeTab: { [acmeKey]: acmeTabs[0].path },
     });
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(paths(DOCS_TEAM_KEY)).toEqual([`${DOCS_ROOT}/restored.md`, FOREMAN]);
     expect(useViewerStore.getState().activeTab[DOCS_TEAM_KEY]).toBe(FOREMAN);
     // The user's own team keeps its tabs and its active tab.
@@ -76,66 +109,133 @@ describe("start-up routing", () => {
     expect(useViewerStore.getState().activeTab[acmeKey]).toBe(acmeTabs[0].path);
   });
 
-  it("one user repo, setting off: nothing opens", () => {
+  it("one user repo, setting off: nothing opens", async () => {
     setting(false);
     connect([docsOrg, acme], "local/acme", "core");
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
   });
 
-  it("opens no setup tab on start, with the setting on or off", () => {
+  it("opens no setup tab on start, with the setting on or off", async () => {
     for (const on of [true, false]) {
       resetStartLanding();
       setting(on);
       useViewerStore.setState({ openTabs: {}, activeTab: {} });
       connect([docsOrg], null, null);
-      openStartLanding(README);
+      await openStartLanding(README);
       const all = Object.values(useViewerStore.getState().openTabs).flat();
       expect(all.some((t) => t.path.includes("guide/index.html"))).toBe(false);
     }
   });
 
-  it("a first launch opens the setup page instead, with the setting on or off", () => {
+  it("a first launch opens the setup page instead, with the setting on or off", async () => {
     const setup = `${DOCS_ROOT}/getting-started/content/guide/index.html`;
     for (const on of [true, false]) {
       resetStartLanding();
       setting(on);
       useViewerStore.setState({ openTabs: {}, activeTab: {} });
       connect([docsOrg], null, null);
-      openStartLanding(README, true);
+      await openStartLanding(README, true);
       expect(paths(DOCS_TEAM_KEY)).toEqual([setup]);
     }
   });
 
-  it("lands once per start: a later org refresh does not reopen a closed tab", () => {
+  it("lands once per start: a later org refresh does not reopen a closed tab", async () => {
     connect([docsOrg], null, null);
-    openStartLanding(README);
+    await openStartLanding(README);
     useViewerStore.setState({ openTabs: {}, activeTab: {} });
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(paths(DOCS_TEAM_KEY)).toEqual([]);
   });
 
-  it("does nothing until the docs repo is connected, then lands once it is", () => {
+  it("does nothing until the docs repo is connected, then lands once it is", async () => {
     connect([acme], "local/acme", "core");
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
     connect([docsOrg, acme], "local/acme", "core");
-    openStartLanding(README);
+    await openStartLanding(README);
     expect(paths(DOCS_TEAM_KEY)).toEqual([FOREMAN]);
   });
 });
 
-describe("one Foreman tab", () => {
-  it("start, then the menu and the palette entries, focus the one tab", () => {
+describe("one Foreman tab", async () => {
+  it("start, then the menu and the palette entries, focus the one tab", async () => {
     connect([docsOrg, acme], "local/acme", "core");
-    openStartLanding(README);
+    await openStartLanding(README);
     useViewerStore.setState((s) => ({
       activeTab: { ...s.activeTab, [DOCS_TEAM_KEY]: `${DOCS_ROOT}/other.md` },
     }));
-    openForeman();
-    openForeman();
+    await openForeman();
+    await openForeman();
     expect(paths(DOCS_TEAM_KEY).filter((p) => p === FOREMAN)).toHaveLength(1);
     expect(useViewerStore.getState().activeTab[DOCS_TEAM_KEY]).toBe(FOREMAN);
     expect(useOrgStore.getState().activeOrgSlug).toBe(CODESENSE_DOCS_SLUG);
+  });
+});
+
+describe("a Foreman entry that can't open says why", () => {
+  it("while the docs repo is still loading, with tiles on or off", async () => {
+    for (const tiles of [false, true]) {
+      flags.tiles = tiles;
+      toasts.info.mockClear();
+      connect([acme], "local/acme", "core");
+      await openForeman();
+      expect(toasts.info).toHaveBeenCalledWith(
+        "The Foreman isn't ready yet: docs are still loading",
+      );
+      expect(foreman.show).not.toHaveBeenCalled();
+      expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
+    }
+  });
+
+  it("when its page fails to open", async () => {
+    connect([docsOrg, acme], "local/acme", "core");
+    opening.fails = new Error("the docs team isn't loaded");
+    await openForeman();
+    expect(toasts.info).toHaveBeenCalledWith(
+      "Couldn't open the Foreman: the docs team isn't loaded",
+    );
+  });
+});
+
+describe("with tiles on, the Foreman workspace", () => {
+  beforeEach(() => {
+    flags.tiles = true;
+  });
+
+  it("is where a start lands, first launch included, and nothing opens a tab", async () => {
+    for (const first of [false, true]) {
+      resetStartLanding();
+      foreman.land.mockClear();
+      setting(false);
+      connect([docsOrg, acme], "local/acme", "core");
+      await openStartLanding(README, first);
+      expect(foreman.land).toHaveBeenCalledTimes(1);
+      expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
+    }
+  });
+
+  it("waits for the docs repo before landing", async () => {
+    connect([acme], "local/acme", "core");
+    await openStartLanding(README);
+    expect(foreman.land).not.toHaveBeenCalled();
+    connect([docsOrg, acme], "local/acme", "core");
+    await openStartLanding(README);
+    expect(foreman.land).toHaveBeenCalledTimes(1);
+  });
+
+  it("is what the identity menu, the palette and every other way to the Foreman show", async () => {
+    connect([docsOrg, acme], "local/acme", "core");
+    await openForeman();
+    expect(foreman.show).toHaveBeenCalledTimes(1);
+    expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
+    expect(toasts.info).not.toHaveBeenCalled();
+  });
+
+  it("says so when it can't be shown", async () => {
+    foreman.show.mockImplementation(async () => false);
+    connect([docsOrg, acme], "local/acme", "core");
+    await openForeman();
+    expect(toasts.info).toHaveBeenCalledWith("Couldn't open the Foreman workspace");
   });
 });
