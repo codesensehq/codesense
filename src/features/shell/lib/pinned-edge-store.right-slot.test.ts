@@ -115,6 +115,12 @@ function seed(
   useTileFocus.setState({ byTeam: {} });
 }
 
+/** No workspace open: the store adds each open one to the tree, where it takes tabs. */
+function noWorkspaces() {
+  useViewerStore.setState({ workspaces: {}, activeWorkspace: {} });
+  refetchTestLayout();
+}
+
 /** Closes `key`'s tab as a person would have since. */
 function closeTab(key: string) {
   useTileCellTabs.getState().update(TEAM, (all) => {
@@ -187,6 +193,7 @@ describe("returnPinnedTiles", () => {
 
   it("into no tree, the first pin is the one tile and the rest its tabs", async () => {
     seed(null);
+    noWorkspaces();
     pins.byOrg.acme = [PLAN, SPEC];
     await returnPinnedTiles("acme", TEAM);
     expect(leafWorkspaceIds(tree())).toEqual([PLAN]);
@@ -206,6 +213,8 @@ describe("returnPinnedTiles", () => {
       .getState()
       .update(TEAM, () => new Map([[BOARD, { keys: full, active: full[0] }]]));
     seed(leaf(BOARD));
+    // An open workspace would take the pin as a tab.
+    noWorkspaces();
     useTileCellTabs
       .getState()
       .update(TEAM, () => new Map([[BOARD, { keys: full, active: full[0] }]]));
