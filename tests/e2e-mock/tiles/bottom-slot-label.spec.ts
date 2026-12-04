@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
-
 import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
  * The bottom slot's label and its picker (`tilesBottomSlot` on): the label leads the strip's row

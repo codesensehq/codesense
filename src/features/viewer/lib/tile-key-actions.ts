@@ -78,7 +78,11 @@ import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
-import { focusActiveWorkspaceTerminal } from "./focus-cascade";
+import {
+  currentActivationGeneration,
+  focusActiveWorkspaceTerminal,
+  focusWorkspaceTerminal,
+} from "./focus-cascade";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { setTileFileChange } from "./tile-file-change";
 import {
@@ -603,7 +607,7 @@ export function tileNameOf(scopeId: TileScopeId, key: string): string {
 export function openKeyInTiles(
   scopeId: TileScopeId,
   key: string,
-  options?: { preview?: boolean; empty?: boolean; focus?: boolean },
+  options?: { preview?: boolean; empty?: boolean; focus?: boolean; by?: LayoutActor },
 ): boolean {
   return placeKeyInTiles(scopeId, key, options) !== "off";
 }
@@ -612,7 +616,13 @@ export function openKeyInTiles(
 function placeKeyInTiles(
   scopeId: TileScopeId,
   key: string,
-  options?: { preview?: boolean; empty?: boolean; focus?: boolean },
+  options?: {
+    preview?: boolean;
+    empty?: boolean;
+    focus?: boolean;
+    by?: LayoutActor;
+    onScreenOnly?: boolean;
+  },
 ): TileOpen {
   const opened = tryOpenKeyInTiles(scopeId, key, options);
   if (opened === "full") {
@@ -645,7 +655,10 @@ export type TileOpen = "opened" | "held" | "full" | "off";
  *  With `focus` false, keyboard focus stays where it is (an open the user did not ask for).
  *  With no workspace open, an open the user asked for opens a new "Untitled ‹n›" for the key;
  *  one that would join the Foreman's workspace joins the other workspace used most recently
- *  instead, else a new "Untitled ‹n›". */
+ *  instead, else a new "Untitled ‹n›". With `onScreenOnly` (and `focus` false), one that would
+ *  join the Foreman's workspace joins another workspace already on screen instead, else is "off",
+ *  and a workspace it joins keeps the tab it shows. `by` records the layout step as that
+ *  actor's. */
 export function tryOpenKeyInTiles(
   scopeId: TileScopeId,
   key: string,
@@ -654,13 +667,23 @@ export function tryOpenKeyInTiles(
     empty = false,
     focus: takeFocus = true,
     by = PERSON,
-  }: { preview?: boolean; empty?: boolean; focus?: boolean; by?: LayoutActor } = {},
+    onScreenOnly = false,
+  }: {
+    preview?: boolean;
+    empty?: boolean;
+    focus?: boolean;
+    by?: LayoutActor;
+    onScreenOnly?: boolean;
+  } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
   // A key another scope of the team holds is shown and focused there: a tile is in one scope.
+  // A workspace there keeps the tab it shows, as a join does, for an open nobody asked to see.
   const held = scopeHoldingKey(scopeId, key);
   if (held && held.scope.id !== scopeId) {
-    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces);
+    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces, null, {
+      showJoin: takeFocus || !onScreenOnly,
+    });
     if (shown)
       commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
     if (!preview) pinTilePreview(key);
@@ -680,10 +703,17 @@ export function tryOpenKeyInTiles(
   if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
   let join = currentWorkspaceOf(scope, recent);
-  // A person's open that would join the Foreman's workspace goes to another one instead.
-  if (takeFocus && join && isForemanWorkspaceId(join) && !tileTakes(scope, key, recent)) {
-    const away = awayFromForeman(scopeId, join);
-    if (away) ({ scope, join } = away);
+  // A person's open that would join the Foreman's workspace goes to another one instead, which it
+  // brings on screen; one that asks for `onScreenOnly` joins only one already there.
+  let quietlyAway = false;
+  if (join && isForemanWorkspaceId(join) && !tileTakes(scope, key, recent)) {
+    if (takeFocus) {
+      const away = awayFromForeman(scopeId, join);
+      if (away) ({ scope, join } = away);
+    } else if (onScreenOnly) {
+      join = otherWorkspaceOnScreen(scope, recent);
+      quietlyAway = true;
+    }
   }
   const { layout, workspaces } = scope;
   const leaves = leafWorkspaceIds(layout.tree);
@@ -695,8 +725,9 @@ export function tryOpenKeyInTiles(
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
     asPreview && leaves.length > 0
       ? previewPlacement(layout, key, focus, workspaces, join)
-      : placeKey(layout, key, focus, workspaces, join);
-  if (!placed) return "full";
+      : placeKey(layout, key, focus, workspaces, join, { showJoin: takeFocus || !onScreenOnly });
+  // With no other workspace on screen, it has nowhere to go: the caller opens it elsewhere.
+  if (!placed) return quietlyAway && !join ? "off" : "full";
   if (!open) forgetFileTileState(key);
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open, by });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
@@ -747,6 +778,17 @@ function awayFromForeman(
   const scope = scopeOf(scopeId, { workspacesOnly: true });
   if (!join || join === foreman || !scope) return null;
   return leafWorkspaceIds(scope.layout.tree).includes(join) ? { scope, join } : null;
+}
+
+/** For an `onScreenOnly` open that would join the Foreman's workspace: the workspace on
+ *  screen in `scope` it joins instead, by `currentWorkspaceOf`'s order with the Foreman's passed
+ *  over, or null. It brings nothing on screen and starts nothing. */
+function otherWorkspaceOnScreen(scope: KeyScope, recent: readonly string[]): string | null {
+  const others = leafWorkspaceIds(scope.layout.tree).filter(
+    (c) => scope.workspaces.has(c) && !isForemanWorkspaceId(c),
+  );
+  const active = useViewerStore.getState().activeWorkspace[scope.teamKey] ?? null;
+  return [...recent, active, ...others].find((c): c is string => !!c && others.includes(c)) ?? null;
 }
 
 /** How many workspaces `teamKey` has open. */
@@ -833,17 +875,24 @@ export function openChangeInTiles(
  * that replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
- * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. `keyTeam` keys the file
- * by another team's content (its `doc:` ref), opening it in this scope's tiles. False with the flag
- * off, for a private file that replaces none of the team's and for a path no tile key holds, so
- * today's open runs. The override is
- * noted only once the file is in the tiles: when every tile is full nothing is.
+ * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is; `by` records the layout
+ * step as that actor's (the person by default); `onScreenOnly` as in `tryOpenKeyInTiles`.
+ * `keyTeam` keys the file by another team's content (its `doc:` ref), opening it in this scope's
+ * tiles. False with the flag off, for a private file that replaces none of the team's and for a
+ * path no tile key holds, so today's open runs. The override is noted only once the file is in
+ * the tiles: when every tile is full nothing is.
  */
 export function openFileInTiles(
   scopeId: TileScopeId,
   filePath: string,
   scratch?: { replacesTeam: boolean },
-  options?: { preview?: boolean; focus?: boolean; keyTeam?: string },
+  options?: {
+    preview?: boolean;
+    focus?: boolean;
+    keyTeam?: string;
+    by?: LayoutActor;
+    onScreenOnly?: boolean;
+  },
 ): boolean {
   if (!tileKeysOn()) return false;
   const mine = privateFile(filePath);
@@ -899,35 +948,58 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
   if (scope.workspaces.has(cell)) {
     useTileFocus.getState().blurTiles(scope.id);
     switchContext({ teamKey: scope.teamKey, workspaceId: cell }, "nav");
-    if (joined) focusShownTab(cell, FOCUS_FRAMES);
-    else focusActiveWorkspaceTerminal(scope.teamKey);
+    if (joined) {
+      focusAfterRender(() => focusShownTab(cell));
+      return;
+    }
+    focusActiveWorkspaceTerminal(scope.teamKey);
+    // The switch focuses the terminal only while the bottom pane shows, but a workspace drawn as
+    // a tile is on screen either way: its terminal, else its shown tab, unless a newer switch
+    // has made another workspace current or a newer activation (even of this one) has landed.
+    const generation = currentActivationGeneration(scope.teamKey);
+    const current = () =>
+      currentActivationGeneration(scope.teamKey) === generation &&
+      useViewerStore.getState().activeWorkspace[scope.teamKey] === cell;
+    focusAfterRender(
+      (last) => !current() || focusWorkspaceTerminal(cell) || (last && focusShownTab(cell)),
+    );
     return;
   }
   useTileFocus.getState().focusTile(scope.id, cell);
-  focusShownTab(cell, FOCUS_FRAMES);
+  focusAfterRender(() => focusShownTab(cell));
 }
 
-/**
- * Focuses the selected tab of `cell`'s shown body, after the commit renders: every tab body
- * draws a frame of its own and the hidden ones can't take focus, and a tile just opened has no
- * frame until it mounts. A warm team hidden behind this one may hold a tile of the same key, so
- * the lookup skips hidden teams. Tries again each frame, `frames` times, then gives up.
- */
-function focusShownTab(cell: string, frames: number): void {
+/** Runs `land` after the commit renders, then again each frame until it returns true or
+ *  `frames` have passed: a tile just opened has no frame until it mounts. `last` is set on the
+ *  final try. */
+function focusAfterRender(land: (last: boolean) => boolean, frames = FOCUS_FRAMES): void {
   requestAnimationFrame(() => {
-    const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
-    const tab = queryShown(`${frame} [role="tab"][aria-selected="true"]`);
-    if (tab) tab.focus();
-    else if (frames > 1) focusShownTab(cell, frames - 1);
+    if (!land(frames <= 1) && frames > 1) focusAfterRender(land, frames - 1);
   });
 }
 
-/** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. */
+/**
+ * Focuses the selected tab of `cell`'s shown body, if there is one: every tab body draws a
+ * frame of its own and the hidden ones can't take focus. A warm team hidden behind this one may
+ * hold a tile of the same key, so the lookup skips hidden teams. Returns whether it focused.
+ */
+function focusShownTab(cell: string): boolean {
+  const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
+  const tab = queryShown(`${frame} [role="tab"][aria-selected="true"]`);
+  tab?.focus();
+  return !!tab;
+}
+
+/** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. A tree of workspaces
+ *  alone takes it too, but leaves an edge to today's key: a grid's cell nav, else its nudge. */
 export function focusTileToward(direction: TileDirection): boolean {
-  const scope = scopeOf();
+  const scope = scopeOf(getActiveTeamKey(), { workspacesOnly: true });
   if (!scope?.focused) return false;
   const neighbour = tileNeighbour(scope.layout.tree, scope.focused, direction);
   if (neighbour) focusCell(scope, neighbour);
+  else if (leafWorkspaceIds(scope.layout.tree).every((leaf) => scope.workspaces.has(leaf))) {
+    return false;
+  }
   return true;
 }
 

@@ -35,6 +35,9 @@ import {
 import { GlobalCli } from "@/features/viewer/components/global-cli";
 import { SharedWorkspaceTray } from "@/features/viewer/components/shared-workspace-tray";
 import {
+  MAIN_FLOOR_PX,
+  MAIN_FLOOR_VAR,
+  SLOT_COLUMN_VAR,
   SLOT_FLOOR_PX,
   SLOT_FLOOR_VAR,
   SlotEdge,
@@ -53,6 +56,7 @@ import { CliDragStaleContext } from "@/features/viewer/lib/cli-drag-scope";
 import { registerRightPaneHost } from "@/features/viewer/lib/right-pane-host-registry";
 import { unwrapDragWorkspaceId } from "@/features/viewer/lib/terminal-drag";
 import {
+  BOTTOM_AREA,
   isBottomSlot,
   isMainSlot,
   isConsoleLayout,
@@ -65,7 +69,10 @@ import { WorkspaceDragGhost } from "@/features/viewer/components/workspace-drag-
 import { TeamWorkspaceView } from "@/features/viewer/views/team-workspace-view";
 import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { panelLayout } from "@/shared/lib/panel-behaviour";
+import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
@@ -75,6 +82,7 @@ import { selectRenderableLayout } from "../right-pane/right-pane-layout";
 import { isPanelOverlayShown } from "../right-pane/panel-maximize-boundary";
 
 import { NoTeamTabHost } from "./no-team-tab-host";
+import { PanelModeMenu } from "./panel-mode-menu";
 import { PinnedEdge, usePinnedEdgeShown } from "./pinned-edge";
 import { RightBarColumn, RightBarOverlaySlot, useBarNavPx, useMainRowWidth } from "./right-bar";
 import { TeamCrashFallback } from "./root-crash-fallback";
@@ -90,12 +98,10 @@ interface ActiveDrag {
   teamKey: string;
 }
 
-/** Main's floor above the bottom slot and the slot's own: the slot's edge scales it down in a
- *  column too short for both, so neither is clipped. */
+/** The bottom slot's floor and main's above it: the slot's edge scales them down in a column too
+ *  short for both, so neither is clipped. */
 const SLOT_FLOOR = `var(${SLOT_FLOOR_VAR}, ${SLOT_FLOOR_PX}px)`;
-
-/** The bottom slot's area id: its frame registers it, and the collapse reads what it shows. */
-const BOTTOM_AREA = "bottom";
+const MAIN_FLOOR = `var(${MAIN_FLOOR_VAR}, ${MAIN_FLOOR_PX}px)`;
 
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
@@ -195,8 +201,20 @@ export function Workbench() {
   const terminalSplitShown = useViewerStore((s) => isTerminalSplitShown(s, cliTeam !== null));
   const terminalSplitRatio = useTerminalSplitRatio();
   const setTerminalSplitRatio = useViewerStore((s) => s.setTerminalSplitRatio);
-  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves.
-  const splitRatio = bottomCollapsed ? 1 : terminalSplitRatio;
+  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves. The
+  // saved split may be the slot's, past the pane's bounds; the pane holds its own.
+  const splitRatio = bottomCollapsed ? 1 : boundSplitRatio(terminalSplitRatio, bottomSlot);
+  // Shown, the bottom slot opens over main or pushes it up, as its panel mode says; hidden, the
+  // two lay out alike. Over main, it is its share of the column in pixels, never under its floor
+  // and never over main's (a window shrunk after the slot grew leaves main its floor).
+  const bottomMode = usePanelMode("bottom");
+  const splitShare = `var(${TERM_SPLIT_VAR}, ${splitRatio})`;
+  const bottomLayout = panelLayout("bottom", bottomMode, {
+    share: splitShare,
+    size: `min(calc(var(${SLOT_COLUMN_VAR}, 100vh) - ${MAIN_FLOOR} - 1px), max(${SLOT_FLOOR}, calc((1 - ${splitShare}) * var(${SLOT_COLUMN_VAR}, 0px))))`,
+  });
+  const bottomShown = bottomSlot && cliTeam !== null && terminalSplitShown;
+  const bottomOver = bottomShown && bottomLayout.edgeOffset !== null;
   const setSlotRatio = (ratio: number) => {
     setBottomExpanded(true);
     setTerminalSplitRatio(ratio);
@@ -354,12 +372,16 @@ export function Workbench() {
               style={
                 isConsole
                   ? { display: "none" }
-                  : {
-                      flex:
-                        cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1,
-                      // Main keeps its floor above the slot whatever the saved ratio.
-                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR } : {}),
-                    }
+                  : bottomShown
+                    ? // Main keeps its 80px floor above the slot whatever the saved ratio; the
+                      // slot grows up over the rest.
+                      { ...bottomLayout.main, minHeight: MAIN_FLOOR }
+                    : {
+                        flex:
+                          cliTeam && terminalSplitShown
+                            ? `var(${TERM_SPLIT_VAR}, ${splitRatio})`
+                            : 1,
+                      }
               }
             >
               {showTeamEmptyState && (
@@ -440,8 +462,10 @@ export function Workbench() {
             {cliTeam &&
               !isConsole &&
               (bottomSlot ? (
-                // The slot's top edge resizes it. Hidden, it stays as the pane's kept border, the
-                // way back: with main as the team view the tray (the slot's strip) hides with it.
+                // The slot's top edge resizes and collapses it, as the pane's border did. Hidden, it
+                // stays as the pane's kept border, the way back: with main as the team view the
+                // tray (the slot's strip) hides with it. The empty bottom held at its floor beside
+                // main isn't hidden, so a click expands it instead.
                 <SlotEdge
                   containerRef={leftColumnRef}
                   axis="vertical"
@@ -451,12 +475,15 @@ export function Workbench() {
                   dragVar={TERM_SPLIT_VAR}
                   collapsed={!terminalSplitShown}
                   onToggle={() => toggleTerminalWithFocus(cliTeam)}
+                  onExpand={bottomCollapsed ? () => setBottomExpanded(true) : undefined}
                   hotkeyActionId="viewer.toggle-terminal"
+                  offset={bottomOver ? (bottomLayout.edgeOffset ?? undefined) : undefined}
+                  menu={<PanelModeMenu panel="bottom" />}
                 />
               ) : (
                 <TerminalSplitDivider
                   leftColumnRef={leftColumnRef}
-                  viewerRatio={terminalSplitRatio}
+                  viewerRatio={splitRatio}
                   collapsed={!terminalVisible}
                   onToggle={() => toggleTerminalWithFocus(cliTeam)}
                 />
@@ -477,23 +504,29 @@ export function Workbench() {
               inverted), the whole column in full screen, nothing while the CLI is collapsed. As the
               bottom slot it holds the slot (its strip, then its workspace), with the Agents list
               beside it and outside it, never under its floor; with no team, a 28px line rather
-              than nothing. */}
+              than nothing. Opened over main, it keeps its length and draws over main's foot, its
+              edge above it. */}
               <div
                 ref={registerSection}
                 data-testid="terminal-section"
                 data-bottom-slot={bottomSlot || undefined}
-                className="flex overflow-hidden"
+                data-panel-mode={bottomShown ? bottomMode : undefined}
+                className={
+                  bottomOver ? "flex overflow-hidden bg-background" : "flex overflow-hidden"
+                }
                 style={
                   !cliTeam
                     ? { flex: bottomSlot ? `0 0 ${NO_WORKSPACE_LINE_PX}px` : "0 0 0px" }
                     : isConsole
                       ? { flex: 1 }
-                      : {
-                          flex: terminalSplitShown
-                            ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`
-                            : "0 0 0px",
-                          ...(bottomSlot && terminalSplitShown ? { minHeight: SLOT_FLOOR } : {}),
-                        }
+                      : bottomShown
+                        ? { ...bottomLayout.panel, minHeight: SLOT_FLOOR }
+                        : {
+                            flex: terminalSplitShown
+                              ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`
+                              : "0 0 0px",
+                            ...(bottomSlot && terminalSplitShown ? { minHeight: SLOT_FLOOR } : {}),
+                          }
                 }
               >
                 {cliTeam &&
@@ -531,7 +564,10 @@ export function Workbench() {
                 aria-label="Tiles"
                 data-tile-body-layer=""
                 data-tile-area={mainSlot ? primaryArea : bottomSlot ? BOTTOM_AREA : undefined}
-                className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
+                // Holding the bottom's own bodies, it draws with the bottom over main; holding
+                // main's, under it, and tells their scrollers how much of main the bottom covers.
+                style={bottomOver && mainSlot ? bottomLayout.covers : undefined}
+                className={`pointer-events-none absolute inset-0 ${bottomOver && !mainSlot ? "z-[1]" : "z-0"} [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
               />
             )}
 

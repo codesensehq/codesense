@@ -315,6 +315,7 @@ describe("conflicts and take-over", () => {
       expect.anything(),
       expect.anything(),
       expect.anything(),
+      expect.anything(),
     );
 
     // Reset gives the chord back: the built-in wins and the command is a conflict again.

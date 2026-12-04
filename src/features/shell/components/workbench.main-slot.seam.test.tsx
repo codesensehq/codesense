@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { installMockBackend } from "@/app/mock/install";
@@ -65,6 +65,7 @@ import {
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
 import { showInPrimaryArea } from "@/features/viewer/lib/named-workspaces-app";
 import {
+  MAIN_FLOOR_VAR,
   SLOT_FLOOR_VAR,
   TERM_SPLIT_VAR,
 } from "@/features/viewer/components/terminal-split-divider";
@@ -127,7 +128,15 @@ const slotsOn = () =>
 /** The backend's commands, as called: a publish from main's frame would show here. */
 const invoked: string[] = [];
 
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+const bottomMode = (mode: "over" | "push" | undefined) =>
+  useViewerStore.setState((s) => ({
+    settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
+  }));
+
 beforeEach(() => {
+  // The rows read the split main and the bottom share: the bottom pushing main up.
+  bottomMode("push");
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   installMockBackend();
   const internals = (
@@ -167,6 +176,7 @@ afterEach(() => {
     openTabs: {},
     activeTab: {},
   });
+  bottomMode(undefined);
   useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
 });
 
@@ -276,6 +286,74 @@ describe("Workbench: main's slot", () => {
     expect(all("[data-team-view]").length).toBeGreaterThan(0);
     for (const view of all("[data-team-view]"))
       expect(view).toHaveAttribute("data-viewer", "false");
+  });
+
+  it("the empty bottom held at its floor: a click on its edge expands it to the saved split, never hides it", async () => {
+    for (const open of ["click", "Enter"] as const) {
+      seed();
+      useViewerStore.setState({ terminalSplitRatio: 0.6 });
+      slotsOn();
+      await mount();
+      const section = () => q("[data-testid='terminal-section']")!;
+      const edge = () => q("[data-testid='terminal-drag-handle']")!;
+      expect(section().style.flex, open).toContain(`var(${TERM_SPLIT_VAR}, 1)`);
+      expect(edge().getAttribute("aria-describedby"), open).not.toBeNull();
+      expect(
+        document.getElementById(edge().getAttribute("aria-describedby")!),
+        open,
+      ).toHaveTextContent(/^Click to expand · drag to resize/);
+      if (open === "click") fireEvent.click(edge());
+      else fireEvent.keyDown(edge(), { key: "Enter" });
+      expect(useViewerStore.getState().layoutMode, open).not.toBe("viewer");
+      expect(section().style.flex, open).toContain(`var(${TERM_SPLIT_VAR}, 0.6)`);
+      // Expanded, its edge collapses it as the pane's border did.
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode, open).toBe("viewer");
+      cleanup();
+    }
+  });
+
+  it("main keeps an 80px floor over the shown bottom, and none while it is hidden", async () => {
+    seed();
+    slotsOn();
+    await mount();
+    expect(region().style.minHeight).toBe(`var(${MAIN_FLOOR_VAR}, 80px)`);
+    expect(region().getAttribute("style")).not.toContain("160px");
+    act(() => useViewerStore.getState().setLayoutMode("viewer"));
+    expect(region().style.minHeight).toBe("");
+  });
+
+  it("opened over main, its default, the bottom covers main and its tile bodies; pushing, it doesn't", async () => {
+    tiles.on = true;
+    bottomMode(undefined);
+    seed();
+    slotsOn();
+    await mount();
+    const section = () => q("[data-testid='terminal-section']")!;
+    expect(section()).toHaveAttribute("data-panel-mode", "over");
+    const layer = await waitFor(() => {
+      const el = q("[data-tile-body-layer]");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    // Main is its own stacking context, so nothing it layers draws out over the bottom. Main's
+    // tile bodies draw in the main row's layer, which stays under the bottom.
+    expect(region().style.isolation).toBe("isolate");
+    expect(section().style.zIndex).toBe("1");
+    expect(layer).toHaveClass("z-0");
+    // Main's tile bodies draw outside main, so the layer tells their scrollers what main's style
+    // does: how much of main the bottom covers, without main's isolation.
+    const covered = region().style.getPropertyValue("--cs-under-bottom");
+    expect(covered).not.toBe("");
+    expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe(covered);
+    expect(layer.style.isolation).toBe("");
+    expect(region().style.flexGrow).toBe("1");
+    act(() => bottomMode("push"));
+    expect(section()).toHaveAttribute("data-panel-mode", "push");
+    expect(section().style.zIndex).toBe("");
+    expect(section().style.position).toBe("");
+    expect(region().style.isolation).toBe("");
+    expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe("");
   });
 
   it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {

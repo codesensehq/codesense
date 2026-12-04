@@ -21,6 +21,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { VirtualList, type VirtualListHandle } from "@/shared/components/virtual-list";
 import { useMapToggle } from "@/shared/hooks/use-map-toggle";
 import { pruneMapByKeys } from "@/shared/lib/prune-map-by-keys";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { useScrollSnapshot } from "@/shared/hooks/use-scroll-snapshot";
 import { navViewKey } from "@/shared/lib/view-snapshot";
 import { navDropDirPath } from "@/features/dashboard/lib/nav-file-drop";
@@ -1471,7 +1472,7 @@ export function NavFileActionsOwner({
               // SW-VE-7: ring the whole nav when an OS drag is over the root zone
               // (empty space / non-directory row) — the "add to the content root"
               // affordance, distinct from the per-directory-row ring below.
-              className={`@container overflow-y-auto flex-1 p-1 ${highlightRoot ? "cs-sidebar-drop-ring rounded-md" : ""}`}
+              className={`@container overflow-y-auto flex-1 p-1 ${UNDER_PANEL_PAD} ${highlightRoot ? "cs-sidebar-drop-ring rounded-md" : ""}`}
               renderItem={(item) => {
                 // SW-VE-7: directory rows are drop targets — mark them for the OS-drop
                 // hit-test (`data-nav-drop-dir`) and ring the one under an OS drag.

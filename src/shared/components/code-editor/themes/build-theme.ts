@@ -49,6 +49,9 @@ export function buildCodesenseTheme(cm: CmModule, dark: boolean): Extension {
       },
       ".cm-content": {
         caretColor: "var(--foreground)",
+        // Its last line scrolls clear of a panel opened over main (`--cs-under-bottom`, as main's
+        // other scrollers read it); CodeMirror's own 4px otherwise.
+        paddingBottom: "calc(4px + var(--cs-under-bottom, 0px))",
         // Font family + size are inline-styled on the editor root from the
         // component (see Task 5.3); they intentionally do NOT live in the
         // theme so the `fontSize` prop wins.

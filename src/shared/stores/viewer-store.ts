@@ -191,6 +191,7 @@ import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
   DEFAULT_TERMINAL_SPLIT_RATIO,
   applyCliChromePatch,
+  boundSplitRatio,
   sanitizeCliChrome,
   seedCliChrome,
   type CliChrome,
@@ -285,6 +286,7 @@ import {
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
 import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -385,6 +387,7 @@ import {
   resolveWorkspaceBarSize,
   type WorkspaceBarSize,
 } from "@/shared/lib/workspace-bar-size";
+import { resolvePanelSettings, type PanelSettings } from "@/shared/lib/panel-behaviour";
 import {
   isRemoteWorkspace,
   remoteWorkspaceDriver,
@@ -1793,6 +1796,10 @@ export interface ViewerSettings {
   // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. The
   // General "Tiles" row draws it. Optional — missing reads as `true` (on, the default).
   tiles?: boolean;
+  // How each panel behaves, keyed by panel (`panel-behaviour.ts`): only the parts the person
+  // chose; the rest are the panel's defaults. Read with `panelMode`, written with
+  // `setPanelMode`. Optional — missing reads as every panel's defaults.
+  panels?: PanelSettings;
   // Show this instance's terminal server in the macOS menu bar or Linux tray (status,
   // Open, Restart, Stop/Start, Quit; a no-op where the terminal-server-tray
   // capability is off). Pushed to Rust via
@@ -3353,7 +3360,7 @@ export interface ViewerState {
     teamKey: string,
     repoPath: string,
     filePath: string,
-    opts?: { keepLayout?: boolean; hash?: string },
+    opts?: { keepLayout?: boolean; hash?: string; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   openFilePreview: (
     teamKey: string,
@@ -3372,7 +3379,7 @@ export interface ViewerState {
   openStoryDocForTeam: (
     teamKey: string,
     storyFilePath: string,
-    opts?: { keepLayout?: boolean },
+    opts?: { keepLayout?: boolean; by?: LayoutActor; onScreenOnly?: boolean },
   ) => void;
   /**
    * SW-WG-9: which panel is maximized to the in-app full-screen overlay, keyed by
@@ -3752,6 +3759,8 @@ export interface ViewerState {
   requestHeadingJump: (slug: string) => void;
   /** SW-SN-6: clear the pending jump (the panel calls this once it has scrolled). */
   clearHeadingJump: () => void;
+  /** Main's share above the terminal. The pane keeps it within 0.1–0.9; the bottom slot's edge
+   *  holds its own pixel floors, so with it on only 0 and 1 are out. */
   setTerminalSplitRatio: (ratio: number) => void;
   toggleStatusNavExpanded: (teamKey: string, absolutePath: string) => void;
   /** SLW-NC-7: toggle a PERSONAL nav pin (local-only) for `path` under `teamKey`. */
@@ -7264,11 +7273,12 @@ function backgroundSetupEqual(
  * `patchWorkspaceSetupList` this targets a workspace in ANY status — the setup
  * badge outlives the `"creating"` → `"ready"` flip — keyed only by id.
  */
-/** Opens `filePath` somewhere other than the viewer, saying whether it did. */
+/** Opens `filePath` somewhere other than the viewer, saying whether it did. `by` is who asked
+ *  for it: an agent's open never starts a workspace (`main-open-redirect.ts`). */
 export type MainOpenRedirect = (
   teamKey: string,
   filePath: string,
-  opts: { preview: boolean; keepLayout: boolean },
+  opts: { preview: boolean; keepLayout: boolean; by?: LayoutActor; onScreenOnly?: boolean },
 ) => boolean;
 
 let mainOpenRedirect: MainOpenRedirect | null = null;
@@ -8081,7 +8091,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   openFile: (teamKey, repoPath, filePath, opts) => {
-    if (mainOpenRedirect?.(teamKey, filePath, { preview: false, keepLayout: !!opts?.keepLayout }))
+    if (
+      mainOpenRedirect?.(teamKey, filePath, {
+        preview: false,
+        keepLayout: !!opts?.keepLayout,
+        by: opts?.by,
+        onScreenOnly: opts?.onScreenOnly,
+      })
+    )
       return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFile: ${filePath} in ${repoPath} (team ${teamKey})`);
@@ -8106,8 +8123,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     }));
     // Reveal the opened file in the status nav and reconcile pipeline scope.
     // Runs after the tab state has been committed so selection/auto-center
-    // downstream sees the latest activeTab value.
-    revealOpenedFile(repoPath, teamKey, filePath, set, get);
+    // downstream sees the latest activeTab value. An agent's open nobody asked to see leaves the
+    // person's nav, drill and scope as they are.
+    if (!(opts?.keepLayout && opts.by?.kind === "agent"))
+      revealOpenedFile(repoPath, teamKey, filePath, set, get);
     get().persistState();
   },
 
@@ -9787,7 +9806,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTerminalSplitRatio: (ratio) => {
     if (!Number.isFinite(ratio)) return;
     beginContextNavigation();
-    set({ terminalSplitRatio: Math.min(0.9, Math.max(0.1, ratio)) });
+    set({ terminalSplitRatio: boundSplitRatio(ratio, isBottomSlot(get())) });
     get().persistState();
   },
 
@@ -14290,6 +14309,7 @@ function normalizeViewerSettings(settings: unknown): ViewerSettings {
   }
   merged.editorTabSize = coerceTabSize(merged.editorTabSize);
   merged.workspaceBarSize = resolveWorkspaceBarSize(merged.workspaceBarSize);
+  merged.panels = resolvePanelSettings(merged.panels);
   if (typeof merged.editorProseFont !== "boolean") {
     merged.editorProseFont = false;
   }

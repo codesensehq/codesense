@@ -32,6 +32,7 @@ import { showLiveAgents, StateWord } from "./agent-state-word";
 import { StatusMark } from "@/shared/components/status-mark";
 import { PreviewBadge, PreviewNote, previewNoteRef } from "@/shared/components/preview-badge";
 import { isPreviewRuntime } from "@/shared/lib/agent-runtimes";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { AgentRowFace } from "@/features/notes/components/agent-row-face";
 import { cn } from "@/lib/utils";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
@@ -136,7 +137,9 @@ export function AgentList({
             data-testid="agent-list-error"
           />
         )}
-        <div className={cn("min-h-0 flex-1 overflow-y-auto pb-3", flat && "pt-1.5")}>
+        <div
+          className={cn("min-h-0 flex-1 overflow-y-auto pb-3", UNDER_PANEL_PAD, flat && "pt-1.5")}
+        >
           {empty ? (
             <EmptyState
               testId="agent-list-empty"

@@ -4,6 +4,14 @@ import { PreviewBadge } from "@/shared/components/preview-badge";
 import { missingCliRow } from "@/shared/lib/agent-cli-names";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import {
+  PANEL_LABELS,
+  PANEL_MODES,
+  panelModeLabel,
+  type PanelId,
+  type PanelMode,
+} from "@/shared/lib/panel-behaviour";
+import { setPanelMode, usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useFieldDraft } from "../lib/use-field-draft";
 import { commitTextEditOnBlur } from "@/shared/lib/text-menu-focus";
 import { dashboardSelected, resolveSlot, servesSurface } from "@/features/shell/slots/reveal-slot";
@@ -68,6 +76,7 @@ import {
   setSlotDashboard,
 } from "@/features/dashboard/lib/dashboard-profile";
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
 import { dockChoice } from "@/features/shell/slots/dock-slot-host";
 import { dashboardIdentity } from "@/features/shell/slots/slot-fallback-strip";
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
@@ -373,6 +382,11 @@ const GENERAL_ROW_SPECS = {
     label: "Tiles (workspaces with tiles)",
     keywords: ["tiles", "tile", "workspace", "split", "window", "windows", "layout", "grid"],
   },
+  bottomPanelMode: {
+    key: "bottomPanelMode",
+    label: PANEL_LABELS.bottom,
+    keywords: ["bottom", "slot", "panel", "over", "overlay", "push", "main", "terminal", "cli"],
+  },
   openForemanOnStart: {
     key: "openForemanOnStart",
     label: "Open the Foreman when CodeSense starts",
@@ -450,6 +464,7 @@ export function GeneralSection({ query }: { query: string }) {
   );
   const visibleCount = visibleKeys.length;
   const visibleSet = new Set(visibleKeys);
+  const bottomSlot = useViewerStore(isBottomSlot);
   const announcement = query.trim().length > 0 ? `${visibleCount} settings shown` : "";
 
   return (
@@ -514,6 +529,13 @@ export function GeneralSection({ query }: { query: string }) {
           )}
           {visibleSet.has("dockDashboard") && <AgentsListRow />}
           {visibleSet.has("tiles") && <TilesRow />}
+          {visibleSet.has("bottomPanelMode") && (
+            <PanelModeRow
+              panel="bottom"
+              label={GENERAL_ROW_SPECS.bottomPanelMode.label}
+              wired={bottomSlot}
+            />
+          )}
           {visibleSet.has("summaryHeadings") && <SummaryHeadingsRow />}
           {visibleSet.has("focusWorkspaceDoc") && <FocusWorkspaceDocRow />}
           {visibleSet.has("about") && <AboutRow />}
@@ -1849,6 +1871,43 @@ function TilesRow() {
           the next time you open CodeSense.
         </p>
       }
+    />
+  );
+}
+
+// ---------- A panel's mode ----------
+
+const PANEL_MODE_FOOTERS: Record<PanelId, string> = {
+  nav: "Over main, the sidebar leaves main its width; pushing, main narrows beside it.",
+  right: "Over main, the right panel leaves main its width; pushing, main narrows beside it.",
+  bottom:
+    "Over main, the bottom slot opens at its height and main keeps its size; pushing, main shrinks above it.",
+};
+
+/** Why a panel's mode is off while that panel doesn't follow it. */
+const PANEL_MODE_UNWIRED: Record<PanelId, string> = {
+  nav: "The sidebar pushes main aside for now.",
+  right: "The right panel pushes main aside for now.",
+  bottom: "Applies while the bottom is a workspace slot.",
+};
+
+/** One panel's mode, over main or pushing it, set through the panel behaviour module as the
+ *  panel's edge menu and ⌘K set it. Off with its reason while the panel doesn't follow it
+ *  (`wired`), as ⌘K's switch is. */
+function PanelModeRow({ panel, label, wired }: { panel: PanelId; label: string; wired: boolean }) {
+  const mode = usePanelMode(panel);
+  return (
+    <RadioGroupRow<PanelMode>
+      label={label}
+      ariaLabel={label}
+      testId={`settings-panel-mode-${panel}`}
+      value={mode}
+      options={PANEL_MODES.map((m) => ({ value: m, label: panelModeLabel(panel, m) }))}
+      onChange={(m) => setPanelMode(panel, m)}
+      gridClassName="grid-cols-2"
+      buttonPaddingClassName="px-2 py-1.5"
+      footer={<p className="mt-1 text-[10px] text-muted-foreground">{PANEL_MODE_FOOTERS[panel]}</p>}
+      disabledBy={wired ? undefined : { value: mode, reason: PANEL_MODE_UNWIRED[panel] }}
     />
   );
 }

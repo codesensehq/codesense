@@ -10,9 +10,17 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { isTerminalPopupFocused } from "@/shared/lib/focus-utils";
 import { queryAllShown, queryShown } from "@/shared/lib/warm-scopes";
 import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
-import { cliHostRoot } from "./cli-host";
+import { focusLandmarkStop } from "@/shared/tiling/landmarks";
+import { TILE_AREA_ATTR, cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
-import { isRightSlot, isTerminalColumnShown, isTerminalVisible } from "./terminal-column";
+import {
+  BOTTOM_AREA,
+  isBottomSlot,
+  isMainSlot,
+  isRightSlot,
+  isTerminalColumnShown,
+  isTerminalVisible,
+} from "./terminal-column";
 import {
   pickMruResumeTarget,
   railsFromOrder,
@@ -485,6 +493,10 @@ export function toggleRightPaneWithFocus(teamKey: string): void {
 export function toggleTerminalWithFocus(teamKey: string): void {
   const state = getViewerState();
   const current = state.layoutMode ?? "shared";
+  if (isBottomSlot(state)) {
+    toggleBottomSlotWithFocus(teamKey, current === "viewer");
+    return;
+  }
   if (current === "viewer") {
     state.setLayoutMode(state.lastTerminalMode);
     // Restore focus to the workspace the user last worked in (the active-workspace
@@ -504,6 +516,50 @@ export function toggleTerminalWithFocus(teamKey: string): void {
 }
 
 /**
+ * The bottom slot's show and hide, with the focus rules the pane's toggle had, read for the slot.
+ * Hidden with focus in it, focus goes to main: main's workspace with main as a slot, else the
+ * viewer, never the page body; hidden with focus elsewhere (its kept edge, a chat), focus stays.
+ * Shown, focus goes to the slot's workspace.
+ */
+function toggleBottomSlotWithFocus(teamKey: string, hidden: boolean): void {
+  const state = getViewerState();
+  if (hidden) {
+    state.setLayoutMode(state.lastTerminalMode);
+    focusShownBottomSlot(teamKey);
+    return;
+  }
+  const fromSlot = focusInBottomSlot();
+  state.setLayoutMode("viewer");
+  if (!fromSlot) return;
+  requestAnimationFrame(() => {
+    if (isMainSlot(getViewerState())) focusLandmarkStop("tiles");
+    else focusViewerContent();
+  });
+}
+
+/** Whether focus is in the bottom slot: its section (the strip, the Agents list, the CLI), or its
+ *  tiles, whose bodies draw in the main row's layer when the bottom is the primary area. */
+function focusInBottomSlot(): boolean {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  if (!(active instanceof HTMLElement)) return false;
+  return (
+    useTerminalSectionRegistry.getState().section?.contains(active) === true ||
+    active.closest(`[${TILE_AREA_ATTR}="${BOTTOM_AREA}"]`) !== null
+  );
+}
+
+/** Focuses the slot just shown: with main as a slot the bottom is an area of its own, so its stop
+ *  (with no workspace there it has none, and focus stays); else it draws the foreground, whose
+ *  active workspace's terminal takes it. */
+function focusShownBottomSlot(teamKey: string): void {
+  if (isMainSlot(getViewerState())) {
+    requestAnimationFrame(() => void focusLandmarkStop(`area:${BOTTOM_AREA}`));
+    return;
+  }
+  focusActiveWorkspaceTerminal(teamKey);
+}
+
+/**
  * The configured terminal shortcut (Cmd-\) as a plain toggle from any focus.
  * From focus inside the terminal section (the CLI host or the Agents pane, which hide
  * together) it is {@link toggleTerminalWithFocus} (hide, then the focus cascade). From
@@ -514,6 +570,11 @@ export function toggleTerminalWithFocus(teamKey: string): void {
  * for the keyboard shortcut and the menu item, which share the registry action.
  */
 export function revealOrToggleTerminal(teamKey: string): void {
+  // The bottom slot's own toggle tells focus in it from focus elsewhere.
+  if (isBottomSlot(getViewerState())) {
+    toggleTerminalWithFocus(teamKey);
+    return;
+  }
   const active = typeof document === "undefined" ? null : document.activeElement;
   const host = cliHostRoot();
   // The Agents pane shares the terminal section: hiding the CLI unmounts it, so focus in it

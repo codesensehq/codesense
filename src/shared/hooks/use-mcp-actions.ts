@@ -25,6 +25,8 @@ import {
 import { ensureTeamMachines } from "@/features/machines/stores/machines-store";
 import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/tauri/commands";
 import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import type { LayoutActor } from "@/shared/tiling/layout-undo";
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
@@ -96,7 +98,30 @@ const ALLOWED_MCP_KEYS = new Set([
   // arrays wholesale, so partial section patches are not supported).
   "rightPaneLayout",
   "settings",
+  // An agent's DrillDoc post: the doc to open per team, and whether the person asked to be
+  // taken to it. Only `post_agent_message` emits them; `set_viewer_state` refuses them.
+  "openDoc",
+  "openDocFocus",
 ]);
+
+/** Who an agent's DrillDoc open is, for its layout undo step. */
+export const AGENT_DOC_OPENER: LayoutActor = { kind: "agent", id: "post_agent_message" };
+
+/**
+ * Opens an agent's DrillDoc as a person's open of the file does, nothing else lost: as a tile tab
+ * with tiles on, else as one more viewer tab. Unless the person asked to be taken to it (`focus`),
+ * it takes no focus, moves no panel and starts no workspace.
+ */
+function openAgentDoc(teamKey: string, path: string, focus: boolean): void {
+  // Unasked, it never joins the Foreman's workspace, nor brings another on screen for it, and a
+  // workspace it joins keeps the tab it shows.
+  const by = AGENT_DOC_OPENER;
+  const onScreenOnly = !focus;
+  if (openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly })) return;
+  useViewerStore
+    .getState()
+    .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });
+}
 
 /**
  * Listens for MCP state updates emitted from the Rust backend
@@ -279,6 +304,14 @@ export function useMcpActions() {
           }
           delete filtered.navLens;
         }
+        const focusDoc = filtered.openDocFocus === true;
+        delete filtered.openDocFocus;
+        if (filtered.openDoc && typeof filtered.openDoc === "object") {
+          for (const [teamKey, path] of Object.entries(filtered.openDoc)) {
+            if (typeof path === "string" && path) openAgentDoc(teamKey, path, focusDoc);
+          }
+        }
+        delete filtered.openDoc;
         if (filtered.navCollapsed && typeof filtered.navCollapsed === "object") {
           for (const [teamKey, collapsed] of Object.entries(filtered.navCollapsed)) {
             if (typeof collapsed === "boolean")

@@ -8,6 +8,7 @@ import { InfoTip } from "@/components/ui/tooltip";
 import { FileDeletedPlaceholder } from "@/shared/components/file-deleted-placeholder";
 import { resolveViewerLinkPath, type CommonViewerProps } from "@/shared/lib/viewer-file-type";
 import { basename } from "@/shared/lib/path";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { useEffectiveRefreshKey } from "@/shared/hooks/use-effective-refresh-key";
 import ReactMarkdown from "react-markdown";
 import { VIEWER_REMARK_PLUGINS, VIEWER_REHYPE_PLUGINS } from "@/shared/lib/markdown-render-plugins";
@@ -1299,7 +1300,7 @@ export const MarkdownViewer = memo(function MarkdownViewer({
   return (
     <div
       ref={scrollRef}
-      className={`h-full overflow-y-auto ${hasTheme ? "rounded-none" : ""}`}
+      className={`h-full overflow-y-auto ${UNDER_PANEL_PAD} ${hasTheme ? "rounded-none" : ""}`}
       style={SCROLL_CONTAINER_STYLE}
     >
       <div className={`mx-auto px-8 py-6 ${widthClass}`}>

@@ -121,6 +121,8 @@ import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-reques
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
+import { PANEL_LABELS, panelModeLabel, type PanelId } from "@/shared/lib/panel-behaviour";
+import { getPanelMode, togglePanelMode } from "@/shared/stores/panel-behaviour";
 import {
   closeWorkspaceInShell,
   endWorkspaceInShell,
@@ -261,6 +263,24 @@ const notBottomSlot = () => !inBottomSlot();
  *  gone, not disabled. */
 const inRightSlot = () => isRightSlot(useViewerStore.getState());
 const notRightSlot = () => !inRightSlot();
+/** A panel's over/push switch, through the panel behaviour module as its Settings row and edge
+ *  menu: one per panel, offered while `wired` says the panel reads its mode. The palette row names
+ *  the mode it switches to. */
+const panelModeAction = (panel: PanelId, wired: () => boolean): ShortcutAction => ({
+  id: `viewer.panel-mode-${panel}`,
+  label: `${PANEL_LABELS[panel]}: Over Main or Push`,
+  menuPath: ["View", `${PANEL_LABELS[panel]}: Over Main or Push`],
+  paletteLabel: () => {
+    const next = getPanelMode(panel) === "over" ? "push" : "over";
+    return `${PANEL_LABELS[panel]}: ${panelModeLabel(panel, next)}`;
+  },
+  defaultKeystroke: "",
+  scope: "global",
+  palette: "View",
+  available: wired,
+  windowScope: "main",
+  run: () => togglePanelMode(panel),
+});
 const slotHasNoFullScreen = () =>
   inBottomSlot()
     ? "The bottom slot has no full screen; drag its top edge to make it taller."
@@ -614,6 +634,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       revealOrToggleTerminal(teamKey);
     },
   },
+  // Only the bottom panel reads its mode, while the bottom is a workspace slot.
+  panelModeAction("bottom", inBottomSlot),
   {
     id: "viewer.toggle-nav",
     label: "Toggle Sidebar",

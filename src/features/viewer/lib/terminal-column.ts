@@ -13,6 +13,9 @@ export interface TerminalColumnState {
   terminalLayout?: BottomSlotState["terminalLayout"];
 }
 
+/** The bottom slot's area id: its tiles carry it, and so does its F6 stop (`area:bottom`). */
+export const BOTTOM_AREA = "bottom";
+
 /** The slice that says whether the bottom of the window is a workspace slot. */
 export interface BottomSlotState {
   terminalLayout?: { bottomSlot?: boolean; mainSlot?: boolean; rightSlot?: boolean };

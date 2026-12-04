@@ -17,7 +17,8 @@ import { leaf } from "./fixtures/tile-host";
 /**
  * The bottom of the window as a workspace slot (`tilesBottomSlot`, with tiles on): the open-work
  * strip is its top row, the dock and the tiles sit under it, and ⌘\ hides and shows it as it did
- * the pane. Its top edge only resizes it, and the size is the saved split. A file, an agent and a
+ * the pane. Its top edge resizes it up over main to main's 80px floor and collapses it as the pane's
+ * border did, staying as the way back while it is hidden; the size is the saved split. A file, an agent and a
  * terminal open into it and work there, and a running terminal's close asks first. A saved
  * full-screen CLI still shows the slot; a saved hidden one starts it hidden.
  *
@@ -36,6 +37,7 @@ const TILES = "/src/features/viewer/lib/tile-terminals.ts";
 const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
 const STORE = "/src/shared/stores/viewer-store.ts";
 const SLOT_FLOOR = 160;
+const MAIN_FLOOR = 80;
 
 // Every test here runs with the slot's setting on, whatever project runs it.
 test.beforeEach(async ({ page }) => {
@@ -60,6 +62,20 @@ async function openSlot(page: Page, query = "") {
   await expect.poll(() => viewerLoaded(page), { timeout: 30_000 }).toBe(true);
   await expect.poll(() => slotOn(page)).toBe(true);
 }
+
+/** Boots with the bottom panel's mode saved: over main, its default, or pushing main up. */
+const savedBottomMode = (page: Page, mode: "over" | "push") =>
+  page.addInitScript((mode) => {
+    const w = window as unknown as { __mockAppState?: (state: string) => string };
+    const before = w.__mockAppState;
+    w.__mockAppState = (text) => {
+      const state = JSON.parse(before ? before(text) : text);
+      state.viewer ??= {};
+      state.viewer.settings = { ...(state.viewer.settings ?? {}), panels: { bottom: { mode } } };
+      return JSON.stringify(state);
+    };
+  }, mode);
+const bottomMode = (page: Page) => section(page).getAttribute("data-panel-mode");
 
 const section = (page: Page) => page.getByTestId("terminal-section");
 const mainFrame = (page: Page) => page.locator("[data-workspace-slot='main']");
@@ -92,7 +108,7 @@ async function dragEdgeTo(page: Page, y: number) {
   await page.mouse.move(x, box.y + box.height / 2);
   // Pressed once the hover settles, as a hand would: the shared divider's tip, in its first frame,
   // has not been placed yet and can take a press made in that same frame.
-  await expect(page.getByRole("tooltip", { name: "Drag to resize" })).toBeVisible();
+  await expect(page.getByRole("tooltip", { name: /drag to resize/ })).toBeVisible();
   await page.waitForTimeout(150);
   await page.mouse.down();
   await page.mouse.move(x, (box.y + y) / 2, { steps: 4 });
@@ -228,21 +244,24 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
   const sectionBox = (await section(page).boundingBox())!;
   expect(sectionBox.y + sectionBox.height).toBeGreaterThan(950 - 40);
 
-  // No full screen, and the edge is a separator: neither it nor ⌘⇧\ hides the slot.
+  // No full screen, and the edge is a separator: ⌘⇧\ doesn't hide the slot.
   await expect(page.getByRole("button", { name: "Full screen" })).toHaveCount(0);
   await expect(page.getByTestId("cli-chrome-console-toggle")).toHaveCount(0);
   await expect(edge(page)).not.toHaveAttribute("aria-expanded");
   const before = await height(page, "terminal-section");
-  await edge(page).click();
-  await edge(page).press("Enter");
-  await page.locator("body").press("ControlOrMeta+Shift+Backslash");
+  // From outside the slot's terminal, which answers ⌘⇧\ as its ⌘\ off macOS.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
   await expect(section(page)).toBeVisible();
   expect(await height(page, "terminal-section")).toBeCloseTo(before, 0);
   expect(await hostPlaces(page)).toEqual(["slot"]);
 });
 
 test("⌘\\ hides the slot, giving main the column, and shows it again @p0", async ({ page }) => {
+  // Pushing main up, so main gives the slot its place.
+  await savedBottomMode(page, "push");
   await openSlot(page);
+  await expect.poll(() => bottomMode(page)).toBe("push");
   const layoutMode = () =>
     page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode);
   const mainBox = async () =>
@@ -277,6 +296,8 @@ test("⌘\\ hides the slot, giving main the column, and shows it again @p0", asy
 test("its top edge resizes it within both floors, and the size survives a relaunch @p0", async ({
   page,
 }) => {
+  // Pushing main up, so main's height shows its floor.
+  await savedBottomMode(page, "push");
   await openSlot(page);
   // With main as the slot, the empty bottom starts collapsed to its floor; its edge opens it.
   const startsCollapsed = await mainSlotOn(page);
@@ -307,36 +328,244 @@ test("its top edge resizes it within both floors, and the size survives a relaun
     await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(grown, -1);
   }
 
-  // Down past the window's bottom: the slot stops at its floor, and never snaps closed.
-  await dragEdgeTo(page, 945);
+  // Down to 100px, over the snap point: the slot stops at its floor.
+  const bottom = (await section(page).boundingBox())!;
+  await dragEdgeTo(page, bottom.y + bottom.height - 100);
   await expect.poll(() => height(page, "terminal-section")).toBeGreaterThanOrEqual(SLOT_FLOOR - 1);
   expect(await height(page, "terminal-section")).toBeLessThan(SLOT_FLOOR + 20);
   await expect(section(page)).toBeVisible();
 
-  // Up past main's: main keeps its floor.
+  // Up past main's: the slot grows over main, which keeps its 80px floor.
   await dragEdgeTo(page, 5);
-  await expect
-    .poll(() => height(page, "workbench-viewer-region"))
-    .toBeGreaterThanOrEqual(SLOT_FLOOR - 1);
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+  expect(await height(page, "workbench-viewer-region")).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
 
-  // The keyboard: Home is the slot's own floor.
+  // The keyboard: Home is the slot's own floor, End main's.
   await edge(page).focus();
   await edge(page).press("Home");
   await expect(edge(page)).toHaveAttribute("aria-valuenow", String(SLOT_FLOOR));
+  await edge(page).press("End");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
 });
 
-test("on a window too short for both floors, main and the slot share it and neither is clipped @p1", async ({
+test("by default it opens over main: main keeps the column, the slot draws over its foot @p0", async ({
   page,
 }) => {
   await openSlot(page);
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // The column less the edge's 1px line, which stays in the flow.
+  const column = async () => {
+    const main = page.getByTestId("workbench-viewer-region");
+    return (await main.evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
+  };
+  // Main keeps the whole column; the slot sits over its foot, its edge on the slot's top.
+  await expect
+    .poll(async () => height(page, "workbench-viewer-region"))
+    .toBeCloseTo(await column(), 0);
+  const main = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  const slot = (await section(page).boundingBox())!;
+  expect(slot.height).toBeGreaterThanOrEqual(SLOT_FLOOR - 1);
+  // Both end at the column's foot, the slot past main by the edge's line.
+  expect(slot.y + slot.height).toBeCloseTo(main.y + main.height + 1, 0);
+  const edgeBox = (await edge(page).boundingBox())!;
+  expect(Math.abs(edgeBox.y + edgeBox.height / 2 - slot.y)).toBeLessThanOrEqual(1.5);
+  // It paints over main: what draws at its middle is the slot's.
+  const x = slot.x + slot.width / 2;
+  const y = slot.y + slot.height / 2;
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        Boolean(
+          document.elementFromPoint(x, y)?.closest("[data-bottom-slot], [data-tile-area='bottom']"),
+        ),
+      [x, y] as const,
+    ),
+  ).toBe(true);
+
+  // Resized, main still keeps the column.
+  await dragEdgeTo(page, edgeBox.y + edgeBox.height / 2 - 120);
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(slot.height + 115);
+  expect(await height(page, "workbench-viewer-region")).toBeCloseTo(await column(), 0);
+
+  // What it covers stays reachable: with the slot's top over the Workspaces list's last row, the
+  // list scrolls that row clear of the slot.
+  await page.getByRole("radio", { name: "Workspaces" }).click();
+  const tree = page.locator("[data-nav-pane='workspaces'] [role='tree']");
+  const rows = tree.locator("[data-workspace-row]");
+  await expect(rows.first()).toBeVisible();
+  expect(await rows.count()).toBeGreaterThan(1);
+  const last = (await rows.last().boundingBox())!;
+  await dragEdgeTo(page, last.y + last.height / 2);
+  await expect
+    .poll(async () => (await section(page).boundingBox())!.y)
+    .toBeLessThan(last.y + last.height);
+  const covering = (await section(page).boundingBox())!;
+  expect(covering.y).toBeGreaterThan((await rows.first().boundingBox())!.y);
+  await tree.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const scrolled = (await rows.last().boundingBox())!;
+  expect(scrolled.y + scrolled.height).toBeLessThanOrEqual(covering.y + 1);
+
+  // ⌘\ hides it, as pushing does: main takes the column down to the kept edge, its way back.
+  // Shown again, it is over main at its size.
+  const shown = await height(page, "terminal-section");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(0, 0);
+  const hiddenMain = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  const kept = (await keptEdge(page).boundingBox())!;
+  expect(Math.abs(hiddenMain.y + hiddenMain.height - kept.y)).toBeLessThanOrEqual(1.5);
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(shown, 0);
+  expect(await height(page, "workbench-viewer-region")).toBeCloseTo(await column(), 0);
+});
+
+test("its edge's menu switches it to push main up and back, saved @p1", async ({ page }) => {
+  await openSlot(page);
+  await recordSaves(page);
+  // The column less the edge's 1px line, which stays in the flow.
+  const column =
+    (await page
+      .getByTestId("workbench-viewer-region")
+      .evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
+  await edge(page).click({ button: "right" });
+  const menu = page.getByTestId("panel-mode-menu-bottom");
+  await expect(menu.getByRole("menuitemradio", { name: "Opens over main" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await menu.getByRole("menuitemradio", { name: "Pushes main up" }).click();
+  await expect.poll(() => bottomMode(page)).toBe("push");
+  // Main gives the slot its place.
+  const slot = await height(page, "terminal-section");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(column - slot + 10);
+  await expect
+    .poll(async () => JSON.parse(await savedState(page)).viewer?.settings?.panels)
+    .toEqual({ bottom: { mode: "push" } });
+
+  await edge(page).click({ button: "right" });
+  await page
+    .getByTestId("panel-mode-menu-bottom")
+    .getByRole("menuitemradio", { name: "Opens over main" })
+    .click();
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeCloseTo(column, 0);
+});
+
+/** The tile keys under the bottom slot, and the workspace it is bound to. */
+const bottomTiles = (page: Page) =>
+  page.evaluate(async (module) => {
+    const { useSlotAreas } = await import(/* @vite-ignore */ module);
+    const keys = [...document.querySelectorAll("[data-bottom-slot] [data-tile-key]")].map((el) =>
+      el.getAttribute("data-tile-key"),
+    );
+    return { keys: keys.sort(), bound: useSlotAreas.getState().bindings.bottom ?? null };
+  }, "/src/features/shell/slots/slot-areas.ts");
+
+/** Opens the slot to more than its floor: beside main's slot the empty bottom starts held at it. */
+async function openPastFloor(page: Page) {
+  if (!(await mainSlotOn(page))) return;
+  await edge(page).focus();
+  await edge(page).press("PageUp");
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
+}
+
+test("its top edge collapses it and opens it again: a click, Enter, or a drag under 40px @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await openPastFloor(page);
+  const layoutMode = () =>
+    page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode);
+  const shown = await height(page, "terminal-section");
+  const ratio = await splitRatio(page);
+  const tiles = await bottomTiles(page);
+
+  // A click collapses it; its edge stays as the way back, and a click opens it at its height.
+  await edge(page).click();
+  await expect.poll(layoutMode).toBe("viewer");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(0, 0);
+  await expect(keptEdge(page)).toBeVisible();
+  await expect(keptEdge(page)).toHaveAttribute("aria-expanded", "false");
+  await keptEdge(page).click();
+  await expect.poll(layoutMode).not.toBe("viewer");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(shown, 0);
+  expect(await bottomTiles(page)).toEqual(tiles);
+
+  // Enter on the edge, then ⌘\ from outside it: one hidden state.
+  await edge(page).focus();
+  await edge(page).press("Enter");
+  await expect.poll(layoutMode).toBe("viewer");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(layoutMode).not.toBe("viewer");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(shown, 0);
+
+  // Dragged under 40px it previews collapsed, and the release collapses it, keeping its height.
+  const box = (await edge(page).boundingBox())!;
+  const x = box.x + box.width / 2;
+  const sectionBox = (await section(page).boundingBox())!;
+  await page.mouse.move(x, box.y - 40);
+  await page.mouse.move(x, box.y + box.height / 2);
+  await expect(page.getByRole("tooltip", { name: /drag to resize/ })).toBeVisible();
+  await page.waitForTimeout(150);
+  await page.mouse.down();
+  await page.mouse.move(x, sectionBox.y + sectionBox.height - 10, { steps: 8 });
+  await expect(page.getByRole("status").filter({ hasText: "Release to collapse" })).toHaveCount(1);
+  await expect.poll(() => height(page, "terminal-section")).toBeLessThan(5);
+  await page.mouse.up();
+  await expect.poll(layoutMode).toBe("viewer");
+  await expect(keptEdge(page)).toBeVisible();
+  expect(await splitRatio(page)).toBe(ratio);
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(shown, 0);
+  expect(await bottomTiles(page)).toEqual(tiles);
+});
+
+test("hidden with focus in it, focus goes to main, and shown, back to the slot @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  const layoutMode = () =>
+    page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode);
+  const focusIn = (selector: string) =>
+    page.evaluate((sel) => document.activeElement?.closest(sel) != null, selector);
+  const mainSelector = (await mainSlotOn(page))
+    ? "[data-workspace-slot='main']"
+    : "[data-viewer-content]";
+  // From a control in the slot's section (the Agents list), as a terminal keeps ⌘\ in this mock.
+  await section(page).getByTestId("agents-dock").locator("button").first().focus();
+  expect(await focusIn("[data-testid='terminal-section']")).toBe(true);
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(layoutMode).toBe("viewer");
+  await expect.poll(() => focusIn(mainSelector)).toBe(true);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  await expect.poll(layoutMode).not.toBe("viewer");
+  if (await mainSlotOn(page)) {
+    // Beside main's slot the bottom has no workspace, so nothing in it to focus: focus stays.
+    await expect(page.getByTestId("bottom-slot-no-workspace")).toBeVisible();
+    expect(await focusIn(mainSelector)).toBe(true);
+    return;
+  }
+  await expect
+    .poll(() => focusIn("[data-testid='terminal-section'], [data-tile-area='bottom']"))
+    .toBe(true);
+});
+
+test("on a window too short for both floors, main keeps its 80px and the slot the rest, neither clipped @p1", async ({
+  page,
+}) => {
+  await savedBottomMode(page, "push");
+  await openSlot(page);
   // A column a little under the two floors.
-  await page.setViewportSize({ width: 1600, height: 340 });
+  await page.setViewportSize({ width: 1600, height: 270 });
   const boxes = () =>
     page.evaluate(() => {
       const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
       const rect = (el: Element) => el.getBoundingClientRect();
       const column = rect(main.parentElement!);
-      const slot = rect(document.querySelector('[data-workspace-slot="bottom"]')!);
+      const slot = rect(document.querySelector('[data-testid="terminal-section"]')!);
       return {
         column: column.height,
         overflow: Math.round(slot.bottom - column.bottom),
@@ -346,12 +575,100 @@ test("on a window too short for both floors, main and the slot share it and neit
     });
   await expect.poll(async () => (await boxes()).overflow).toBeLessThanOrEqual(0);
   const { column, main, slot } = await boxes();
-  expect(column).toBeLessThan(SLOT_FLOOR * 2);
-  // Each keeps about half the column: the floors gave way together, an empty bottom collapsed to
-  // its floor too.
-  expect(main).toBeGreaterThan(column / 2 - 20);
-  expect(slot).toBeGreaterThan(column / 2 - 20);
+  expect(column).toBeLessThan(SLOT_FLOOR + MAIN_FLOOR);
+  // The slot's floor gives way first: main keeps its 80px, the slot (an empty bottom held at its
+  // floor too) the rest.
+  expect(main).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
+  expect(main).toBeLessThan(MAIN_FLOOR + 3);
+  expect(slot).toBeGreaterThan(column - MAIN_FLOOR - 3);
   await expect(section(page)).toBeVisible();
+});
+
+test("opened over main, it draws over what main layers over its own content @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await openPastFloor(page);
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // A layer of main's own, as an overlay or a corner card is, high in main's stacking order and
+  // reaching past main's foot.
+  await page.getByTestId("workbench-viewer-region").evaluate((main) => {
+    const layer = document.createElement("div");
+    layer.setAttribute("data-testid", "main-layer");
+    layer.style.cssText = "position:fixed;inset:0;z-index:50;background:rgb(200,0,0)";
+    main.appendChild(layer);
+  });
+  const slot = (await section(page).boundingBox())!;
+  const x = slot.x + slot.width / 2;
+  const y = slot.y + slot.height / 2;
+  const at = ([x, y]: readonly [number, number]) => {
+    const el = document.elementFromPoint(x, y);
+    return {
+      slot: Boolean(el?.closest("[data-bottom-slot], [data-tile-area='bottom']")),
+      layer: Boolean(el?.closest("[data-testid='main-layer']")),
+    };
+  };
+  // Over main, the layer covers main; at the slot's middle, the slot draws.
+  const above = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  expect(await page.evaluate(at, [above.x + above.width / 2, above.y + 20] as const)).toMatchObject(
+    { layer: true },
+  );
+  expect(await page.evaluate(at, [x, y] as const)).toEqual({ slot: true, layer: false });
+});
+
+test("a size at main's floor survives a relaunch, main keeping its 80px @p1", async ({ page }) => {
+  // Pushing main up, so main's height shows its floor.
+  await savedBottomMode(page, "push");
+  await openSlot(page);
+  const startsCollapsed = await mainSlotOn(page);
+  await openPastFloor(page);
+  await recordSaves(page);
+  await edge(page).focus();
+  await edge(page).press("End");
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+  const ratio = await splitRatio(page);
+  // Main's floor is under a tenth of this column: the split a pane's bounds would not keep.
+  expect(ratio).toBeLessThan(0.1);
+  await expect
+    .poll(async () => JSON.parse(await savedState(page)).viewer?.cliChrome?.splitRatio)
+    .toBe(ratio);
+
+  await relaunch(page);
+  expect(await splitRatio(page)).toBe(ratio);
+  // Beside main's slot the empty bottom starts held at its floor, the split kept for its edge.
+  if (!startsCollapsed) {
+    await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+    expect(await height(page, "workbench-viewer-region")).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
+  }
+});
+
+test("opened over main and grown to main's floor, a shorter window leaves main its 80px @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await openPastFloor(page);
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // What main shows above the slot, and how far the slot runs past the column's foot.
+  const shown = () =>
+    page.evaluate(() => {
+      const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
+      const column = main.parentElement!.getBoundingClientRect();
+      const slot = document.querySelector('[data-testid="terminal-section"]')!;
+      const top = slot.getBoundingClientRect();
+      return {
+        main: Math.round(top.top - main.getBoundingClientRect().top),
+        overflow: Math.round(top.bottom - column.bottom),
+      };
+    });
+  await edge(page).focus();
+  await edge(page).press("End");
+  await expect.poll(async () => (await shown()).main).toBeLessThan(MAIN_FLOOR + 3);
+
+  await page.setViewportSize({ width: 1600, height: 500 });
+  await expect.poll(async () => (await shown()).overflow).toBeLessThanOrEqual(0);
+  const { main } = await shown();
+  expect(main).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
+  expect(main).toBeLessThan(MAIN_FLOOR + 3);
 });
 
 test("a terminal opens into the slot, echoes, moves with its session and asks before a running close @p0", async ({
@@ -482,6 +799,58 @@ test("a file opens into the slot and scrolls there @p1", async ({ page }) => {
     await page.mouse.wheel(0, 600);
     await expect(far).toBeInViewport({ timeout: 500 });
   }).toPass({ timeout: 15_000 });
+});
+
+test("opened over main's slot, a Markdown tile and a code tile in main scroll their last line clear of it @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const paper = docKey("paper.md");
+  const code = Array.from({ length: 200 }, (_, i) => `const line${i} = ${i};`).join("\n");
+  await openFileTiles(page, leaf(paper), {
+    "paper.md": longMarkdown("Paper", "ribbons", 80),
+    "long.ts": `${code}\n`,
+  });
+  await expect.poll(() => slotOn(page)).toBe(true);
+  // Only with main as a slot do main's tile bodies draw outside main, in the body layer.
+  test.skip(!(await mainSlotOn(page)), "main's tiles draw in main's slot only with it on");
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  await expect(section(page)).toBeVisible();
+  const frame = shownFrame(page, paper);
+
+  /** Scrolls `scroller` to its end; `last` then ends above the slot's top. */
+  const clearsTheSlot = async (scroller: Locator, last: Locator) => {
+    const slotTop = (await section(page).boundingBox())!.y;
+    // The tile runs under the slot, so its foot is covered.
+    expect((await frame.boundingBox())!.y + (await frame.boundingBox())!.height).toBeGreaterThan(
+      slotTop + 40,
+    );
+    await expect(async () => {
+      await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      const box = (await last.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(slotTop + 1);
+    }).toPass({ timeout: 15_000 });
+  };
+
+  await expect(frame.getByText("Paragraph 0 about ribbons.")).toBeVisible({ timeout: 30_000 });
+  await clearsTheSlot(
+    frame.locator(".cs-under-bottom-pad").first(),
+    frame.getByText("Paragraph 79 about ribbons."),
+  );
+
+  expect(
+    await page.evaluate(
+      async ([keys, teamKey, path]) => {
+        const { openFileInTiles } = await import(/* @vite-ignore */ keys);
+        return openFileInTiles(teamKey, path, undefined, { preview: false }) as boolean;
+      },
+      [STORES.keys, DOCS_TEAM_KEY, docPath("long.ts")] as const,
+    ),
+  ).toBe(true);
+  await expect(frame.getByRole("tab", { name: "long.ts", selected: true })).toBeVisible();
+  const scroller = frame.locator(".cm-scroller");
+  await expect(scroller).toBeVisible({ timeout: 30_000 });
+  await clearsTheSlot(scroller, frame.locator(".cm-line", { hasText: "const line199 = 199;" }));
 });
 
 /** Boots with these CLI settings saved. */
