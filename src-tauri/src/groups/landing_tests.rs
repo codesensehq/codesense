@@ -255,6 +255,24 @@ fn an_open_tile_is_existing_and_writes_nothing() {
 }
 
 #[test]
+fn a_page_is_refused_with_the_apps_reason_and_nothing_is_written() {
+    let home = tempdir().unwrap();
+    let host = Recorder::default();
+    let registry = windows(&host);
+    put(&store(home.path()), "focus", leaf("inbox:acme"));
+    let before = store(home.path()).group_head("focus").unwrap();
+    for tile in ["page:settings", "page:inbox-message/acme/mail/7"] {
+        let outcome = open(&registry, home.path(), None, tile);
+        let Reply::Validation { message } = outcome.reply else {
+            panic!("{tile} not refused")
+        };
+        assert_eq!(message, PAGE_REF_REASON);
+        assert_eq!(outcome.opened, None);
+    }
+    assert_eq!(store(home.path()).group_head("focus").unwrap(), before);
+}
+
+#[test]
 fn flag_off_refuses_and_writes_nothing() {
     let home = tempdir().unwrap();
     let host = Recorder::default();
