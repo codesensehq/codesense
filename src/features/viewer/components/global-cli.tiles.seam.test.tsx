@@ -6,6 +6,8 @@
  * opening overlay and Start agent keep their places; while the section is hidden it mounts no
  * host, and its orphan reconcile stays mounted either way. Off, it renders as it always has. While
  * the flag is read it shows a skeleton and mounts neither, so no terminal ever mounts twice.
+ * As the bottom slot (`WorkspaceSlot` with the sub-flag on) the strip comes first, then exactly
+ * one host; with the sub-flag or tiles off the section draws no slot box.
  * The real `GlobalCli`, store, tile host and its mount; the terminal bodies are markers.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -70,6 +72,7 @@ vi.mock(
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
+import { WorkspaceSlot } from "@/features/shell/components/workspace-slot";
 import { GlobalCli } from "./global-cli";
 
 const TEAM = "acme:alpha";
@@ -231,5 +234,52 @@ describe("the terminal section with tiles off", () => {
     expect(host()).toBeNull();
     expect(screen.queryByTestId("global-cli-skeleton")).toBeNull();
     expect(reconcile.mounts).toBe(0);
+  });
+});
+
+describe("the terminal section as the bottom slot, in each flag state", () => {
+  const STRIP = <nav data-testid="strip-marker" />;
+  const mountSlot = async () => {
+    const asSlot = useViewerStore.getState().terminalLayout?.bottomSlot === true;
+    render(
+      <TooltipProvider>
+        <WorkspaceSlot place="bottom" teamKey={TEAM} asSlot={asSlot} hostTiles strip={STRIP} />
+      </TooltipProvider>,
+    );
+    await flush();
+  };
+  const slot = () => document.querySelector('[data-workspace-slot="bottom"]');
+  afterEach(() => {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+  });
+
+  it("tiles and the sub-flag on: the strip, then exactly one tile host, both inside the slot", async () => {
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mountSlot();
+    const box = slot()!;
+    expect(box).not.toBeNull();
+    expect(box.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    const strip = screen.getByTestId("strip-marker");
+    expect(box.firstElementChild).toBe(strip);
+    expect(strip.compareDocumentPosition(host()!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId("panels")).toBeNull();
+    expect(leaves()).toEqual(["w1"]);
+  });
+
+  it("tiles on, the sub-flag off: no slot box and no strip, the host as today", async () => {
+    await mountSlot();
+    expect(slot()).toBeNull();
+    expect(screen.queryByTestId("strip-marker")).toBeNull();
+    expect(document.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
+    expect(screen.queryByTestId("panels")).toBeNull();
+  });
+
+  it("tiles off: no slot box, no host, WorkspaceTerminalPanels as always", async () => {
+    flag.read = Promise.resolve(false);
+    await mountSlot();
+    expect(slot()).toBeNull();
+    expect(host()).toBeNull();
+    expect(screen.getByTestId("panels")).toBeInTheDocument();
   });
 });

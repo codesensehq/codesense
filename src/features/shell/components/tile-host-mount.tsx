@@ -101,7 +101,9 @@ import {
   useTileGridDrawn,
 } from "@/features/viewer/lib/tile-arrangement";
 import { parseTeamKey } from "@/shared/lib/team-key";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { tilesBottomSlotEnabled } from "@/shared/lib/tiles-bottom-slot";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -635,6 +637,13 @@ export function useTilesFlag(): boolean | null {
     let live = true;
     void (async () => {
       const enabled = await tilesEnabled();
+      // The bottom slot's setting, read beside the checks below; only `main` has a bottom. Its
+      // own chain, so a slow settings read never holds tiles back. It never rejects, and it is the
+      // store's, so it lands even if this host has gone.
+      if (enabled && isMainWindow())
+        void tilesBottomSlotEnabled().then((slot) => {
+          if (slot) applyLayout({ kind: "bottomSlot", on: true });
+        });
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();
       // And the tile keys: no key reaches a tile before they know the flag.

@@ -117,7 +117,9 @@ export function createMockBackend(
       () =>
         handlers.agents_list({ includeArchived: true }) as import("@/tauri/commands").AgentRow[],
     ),
-    ...paneHandlers(events, () => JSON.parse(String(handlers.load_app_state({}) ?? "{}"))),
+    ...paneHandlers(events, () =>
+      tiles.prefs(JSON.parse(String(handlers.load_app_state({}) ?? "{}"))),
+    ),
     ...contextQueryHandlers(events),
     ...sessionTimerHandlers(events, search),
     ...sourceDiffHandlers(search),

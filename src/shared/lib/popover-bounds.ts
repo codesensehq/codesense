@@ -8,11 +8,13 @@ export function appPopoverBoundsElements() {
   };
 }
 
-/** The shell's usable content above the workspace bar, in viewport coordinates. */
+/** The shell's usable content above the workspace bar, in viewport coordinates. A bar that is the
+ *  bottom slot's top row is not at the window's bottom: the slot (and its dock) is usable too. */
 export function appPopoverBounds(): PopoverBounds {
   const elements = appPopoverBoundsElements();
   const content = elements.content?.getBoundingClientRect();
-  const bar = elements.bar?.getBoundingClientRect();
+  const atBottom = elements.bar && !elements.bar.closest("[data-bottom-slot]");
+  const bar = atBottom ? elements.bar?.getBoundingClientRect() : undefined;
   return {
     top: content?.top ?? 0,
     left: content?.left ?? 0,

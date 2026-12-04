@@ -88,7 +88,12 @@ import {
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { focusLandmark } from "@/shared/tiling/landmarks";
+import {
+  BOTTOM_SLOT_LANDMARK_ORDER,
+  focusLandmark,
+  LANDMARK_ORDER,
+} from "@/shared/tiling/landmarks";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
@@ -244,6 +249,18 @@ function resolvePaneNav(
   };
 }
 
+/** Whether the main window's bottom is a workspace slot (its pane toggles do nothing). */
+const inBottomSlot = () => isBottomSlot(useViewerStore.getState());
+const notBottomSlot = () => !inBottomSlot();
+const slotStaysOpen = () =>
+  inBottomSlot() ? "The bottom slot stays open; drag its top edge to resize it." : undefined;
+const slotHasNoFullScreen = () =>
+  inBottomSlot()
+    ? "The bottom slot has no full screen; drag its top edge to make it taller."
+    : undefined;
+/** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops. */
+const landmarkOrder = () => (inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER);
+
 export interface ShortcutAction {
   id: string;
   label: string;
@@ -269,6 +286,11 @@ export interface ShortcutAction {
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
+  /** Why the action does nothing in this layout (the bottom slot's pane toggles), or undefined
+   *  when it acts: one sentence that says what to do instead. With a reason, Settings → Shortcuts
+   *  leaves it out, its chord holds against no other action, and its native menu item, which
+   *  stays in the menu, shows the reason when it fires. */
+  unlisted?: () => string | undefined;
   /** Whether the action is gone for this session: true, it has no Go menu item and no Settings
    *  row (its `available` should say false too). Unset, it shows. */
   hidden?: () => boolean;
@@ -567,6 +589,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+\\",
     scope: "team",
     windowScope: "main",
+    // The bottom slot is always there: nothing to toggle.
+    available: notBottomSlot,
+    unlisted: slotStaysOpen,
     run: () => {
       // The terminal layout is one for every team (D39), so this acts even in the empty
       // state (last workspace closed): it needs a team, not a focused workspace.
@@ -645,6 +670,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+\\",
     scope: "team",
     windowScope: "main",
+    // The bottom slot has no full screen.
+    available: notBottomSlot,
+    unlisted: slotHasNoFullScreen,
     run: () => {
       // Console↔shared is a flip of the CLI's layout, one for every team; it works in the
       // empty state, like the terminal toggle above.
@@ -1198,7 +1226,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: runsHere(() => focusLandmark(1)),
     run: () => {
-      focusLandmark(1);
+      focusLandmark(1, landmarkOrder());
     },
   },
   {
@@ -1212,7 +1240,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: runsHere(() => focusLandmark(-1)),
     run: () => {
-      focusLandmark(-1);
+      focusLandmark(-1, landmarkOrder());
     },
   },
   // ⌥⇧⌘, and ⌥⇧⌘.: the focused tile's shown tab one place left or right in its bar.
@@ -1907,6 +1935,8 @@ let resolvedCache: {
   mac: boolean;
   /** An action whose capability is off holds no chord. */
   caps: ReturnType<typeof useConfigStore.getState>["platformCaps"];
+  /** The actions that do nothing in this layout, which hold their chord against no other. */
+  unlisted: string;
   bindings: Map<string, ResolvedBinding>;
 } | null = null;
 
@@ -1921,18 +1951,22 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
   const actions = allShortcutActions();
   const mac = isMac();
   const caps = useConfigStore.getState().platformCaps;
+  const unlistedIds = unlistedActionIds(actions);
+  const unlisted = [...unlistedIds].join(",");
   if (
     resolvedCache?.shortcuts === shortcuts &&
     resolvedCache.actions === actions &&
     resolvedCache.mac === mac &&
-    resolvedCache.caps === caps
+    resolvedCache.caps === caps &&
+    resolvedCache.unlisted === unlisted
   )
     return resolvedCache.bindings;
   const drafts = new Map<string, Omit<ResolvedBinding, "terminalKeystroke">>();
   const owners = new Map<string, string>();
   const bind = (id: string, keystroke: string) => {
     drafts.set(id, { keystroke });
-    if (!owners.has(keystroke)) owners.set(keystroke, id);
+    // An action that does nothing here keeps its chord but takes it from no one.
+    if (!owners.has(keystroke) && !unlistedIds.has(id)) owners.set(keystroke, id);
   };
   const defaults: ShortcutAction[] = [];
   for (const action of actions) {
@@ -1985,7 +2019,7 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
     );
     bindings.set(action.id, { ...draft, terminalKeystroke });
   }
-  resolvedCache = { shortcuts, actions, mac, caps, bindings };
+  resolvedCache = { shortcuts, actions, mac, caps, unlisted, bindings };
   return bindings;
 }
 
@@ -2011,8 +2045,26 @@ export function findConflict(
   shortcuts: Record<string, string>,
   forActionId: string,
 ): string | null {
+  const unlisted = unlistedActionIds(allShortcutActions());
   for (const [id, binding] of resolveBindings(shortcuts)) {
-    if (id !== forActionId && binding.keystroke === keystroke) return id;
+    if (id !== forActionId && !unlisted.has(id) && binding.keystroke === keystroke) return id;
   }
   return null;
+}
+
+/** The actions that do nothing in this layout holding `keystroke`: a chord given to another action
+ *  is released from them, so no hidden row keeps it. */
+export function unlistedHoldersOf(
+  keystroke: string,
+  shortcuts: Record<string, string>,
+  forActionId: string,
+): string[] {
+  const unlisted = unlistedActionIds(allShortcutActions());
+  return [...resolveBindings(shortcuts)]
+    .filter(([id, b]) => id !== forActionId && unlisted.has(id) && b.keystroke === keystroke)
+    .map(([id]) => id);
+}
+
+function unlistedActionIds(actions: readonly ShortcutAction[]): Set<string> {
+  return new Set(actions.filter((a) => a.unlisted?.()).map((a) => a.id));
 }

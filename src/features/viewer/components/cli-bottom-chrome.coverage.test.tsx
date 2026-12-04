@@ -176,6 +176,21 @@ describe("CliBottomChrome — controls", () => {
     expect(screen.getByTestId("cli-chrome-console-toggle")).toBeInTheDocument();
   });
 
+  it("the bottom slot has no full screen: the layout control stays, the console toggle goes", () => {
+    resetStores({ orgs: [makeOrg("solo", "Solo")], activeOrgSlug: "solo" });
+    act(() => {
+      seedSplitTerminal(teamKey);
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    });
+    try {
+      render(<CliBottomChrome />);
+      expect(screen.getByTestId("cli-chrome-layout")).toBeInTheDocument();
+      expect(screen.queryByTestId("cli-chrome-console-toggle")).not.toBeInTheDocument();
+    } finally {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+    }
+  });
+
   it("renders nothing when the terminal is not foreground (terminal hidden)", () => {
     resetStores({ orgs: [makeOrg("solo", "Solo")], activeOrgSlug: "solo" });
     act(() => {

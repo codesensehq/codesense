@@ -171,7 +171,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("useWorkspaceCycleIntercept — every intercepted chord delegates to the registry run()", () => {
+describe("useWorkspaceCycleIntercept — every intercepted chord delegates to the registry run() (it reads no layout flag: the same in the pane and the bottom slot)", () => {
   it("Cmd+Alt+] → cycle-workspace-next run(), pty never sees it", () => {
     const ptyKey = vi.fn();
     const { getByTestId } = render(<Harness ptyKey={ptyKey} />);

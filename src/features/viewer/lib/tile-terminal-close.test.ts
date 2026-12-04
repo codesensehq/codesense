@@ -188,7 +188,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("a shell tile tab's close", () => {
+describe("a shell tile tab's close (it reads no layout flag: the same in the pane and the bottom slot)", () => {
   it("an idle shell closes with no ask: it leaves its cell and its PTY ends", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");

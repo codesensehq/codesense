@@ -11,6 +11,7 @@ import type { PipelineStatus, DerivedPipelineTree } from "@/shared/lib/pipeline-
 import { selectHiddenTerminalTabs, useViewerStore } from "@/shared/stores/viewer-store";
 import { applyPillSelection } from "@/features/viewer/lib/agents-pane-pill";
 import {
+  useBottomSlot,
   useMinimizedTerminalTabIndex,
   useTeamTerminalTabs,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
@@ -860,8 +861,9 @@ export function WorkspaceTray({
   topChrome = false,
   consoleRailSlot = null,
 }: WorkspaceTrayProps) {
-  // Toasts sit above the tray's bottom strips, including the grouped rail.
-  const toastClearanceRef = useToastBottomClearance();
+  // Toasts sit above the tray's bottom strips, including the grouped rail; as the bottom slot's
+  // top row it is not at the window's bottom.
+  const toastClearanceRef = useToastBottomClearance(!useBottomSlot());
   const workspaces = useTeamWorkspaces(teamKey);
   const softClosedForTeam = useViewerStore((s) => s.softClosedWorkspaces[teamKey]);
   const terminalTabsForTeam = useTeamTerminalTabs(teamKey);

@@ -66,6 +66,7 @@ vi.mock("./workspace-tray", () => ({
 import { act } from "@/test-utils";
 import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { SharedWorkspaceTray } from "./shared-workspace-tray";
 import { TEAM, resetStrip, seedStrip, storyWs, strip } from "./test-utils/open-work-strip";
@@ -102,5 +103,20 @@ describe("the CLI's one home with tiles on", () => {
     expect(screen.queryByText(/\\ CLI$/)).toBeNull();
     act(() => findShortcutAction("viewer.toggle-terminal")!.run());
     expect(strip.toggleTerminal).toHaveBeenCalledWith(TEAM);
+  });
+
+  it("as the bottom slot: ⌘\\ is not on offer, and says why", async () => {
+    seedStrip([storyWs("1")]);
+    useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "delivery" });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    try {
+      render(<SharedWorkspaceTray teamKey={TEAM} />);
+      await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
+      const toggle = findShortcutAction("viewer.toggle-terminal")!;
+      expect(toggle.available?.()).toBe(false);
+      expect(toggle.unlisted?.()).toMatch(/^The bottom slot stays open; drag/);
+    } finally {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+    }
   });
 });

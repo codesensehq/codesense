@@ -14,6 +14,8 @@ import {
 } from "@/shared/lib/shortcuts/registry";
 import { rowMatches, type SettingRowSpec } from "@/features/settings/lib/row-matches";
 import { useEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
 
 import { ShortcutRow, showResetAllConfirm, takeChord } from "./shortcut-row";
 import { commandHumanOnly, dashboardHumanOnly, useHumanOnlyPolicy } from "./human-only";
@@ -28,8 +30,9 @@ function shortcutRowSpec(action: ShortcutAction): SettingRowSpec {
   };
 }
 
-/** Whether Settings lists the action: not while it is `hidden`. */
-const listed = (action: ShortcutAction) => !action.hidden?.();
+/** Whether Settings lists the action: not while it is `hidden`, nor while it does nothing in this
+ *  layout (`unlisted`). */
+const listed = (action: ShortcutAction) => !action.hidden?.() && !action.unlisted?.();
 
 /** Row specs for every listed action in the registry, dashboard commands included. Shared
  *  with the sidebar's `SECTION_ROW_SPECS` map so both filter by the same data. */
@@ -185,10 +188,14 @@ export function ShortcutsSection({ query }: ShortcutsSectionProps) {
   const actions = useDynamicShortcutActions((s) => s.all);
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
 
+  // An action that does nothing in this layout has no row; the bottom slot turns on at boot, maybe
+  // after Settings first renders.
+  const bottomSlot = useViewerStore(isBottomSlot);
   const visible = useMemo(() => {
     const rows = actions.filter(listed);
     return query.trim() ? rows.filter((a) => rowMatches(shortcutRowSpec(a), query)) : rows;
-  }, [actions, query]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `unlisted` reads the slot
+  }, [actions, query, bottomSlot]);
 
   const { conflicts, navGroups, rest, dashboards } = useMemo(() => {
     const bindings = resolveBindings(shortcuts);

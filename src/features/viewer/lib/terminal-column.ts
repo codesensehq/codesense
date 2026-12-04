@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import type { PaneType } from "@/shared/lib/focus-utils";
+
 /** The slice of viewer state that decides whether the terminal column (the CLI
  *  panel with its agents list) is on screen. One setting for every team (D39). */
 export interface TerminalColumnState {
@@ -6,16 +8,37 @@ export interface TerminalColumnState {
    *  seam file needs no store import. */
   layoutMode: string | null;
   terminalVisible: boolean;
+  /** The store's terminal layout, for its `bottomSlot` mirror (see {@link isBottomSlot}).
+   *  Optional so a hand-built state reads as the classic pane. */
+  terminalLayout?: BottomSlotState["terminalLayout"];
+}
+
+/** The slice that says whether the bottom of the window is a workspace slot. */
+export interface BottomSlotState {
+  terminalLayout?: { bottomSlot?: boolean };
+}
+
+/**
+ * Whether the bottom of the window is a workspace slot this session (`tilesBottomSlot`, mirrored
+ * once at boot into the store's `terminalLayout.bottomSlot`). The slot is always there: every
+ * reader below ignores the saved `terminalVisible` and `layoutMode` while it is on, and the
+ * writers of those fields keep writing them, so turning it off gives back the pane as they left
+ * it.
+ */
+export function isBottomSlot(s: BottomSlotState): boolean {
+  return s.terminalLayout?.bottomSlot === true;
 }
 
 /**
  * Whether the terminal column is on screen: always in full-screen CLI,
  * never in the collapsed ("viewer") layout, otherwise as `terminalVisible` says.
  * The one predicate behind "the CLI is closed" — the Agents control, the agents
- * list and the bar's reopen all read it, so they can't disagree.
+ * list and the bar's reopen all read it, so they can't disagree. The bottom slot
+ * shows whenever there is a team.
  */
 export function isTerminalColumnShown(s: TerminalColumnState, hasTeam = true): boolean {
   if (!hasTeam) return false;
+  if (isBottomSlot(s)) return true;
   if (s.layoutMode === "console") return true;
   if (s.layoutMode === "viewer") return false;
   return s.terminalVisible;
@@ -31,10 +54,40 @@ export function isTerminalSplitShown(s: TerminalColumnState, hasTeam = true): bo
   return !isConsoleLayout(s, hasTeam) && isTerminalColumnShown(s, hasTeam);
 }
 
-/** Full-screen CLI needs a shown team; saved chrome alone cannot hide the empty-state ladder. */
+/** Full-screen CLI needs a shown team; saved chrome alone cannot hide the empty-state ladder.
+ *  The bottom slot has no full screen. */
 export function isConsoleLayout(
-  s: Pick<TerminalColumnState, "layoutMode">,
+  s: Pick<TerminalColumnState, "layoutMode" | "terminalLayout">,
   hasTeam = true,
 ): boolean {
-  return hasTeam && s.layoutMode === "console";
+  return hasTeam && !isBottomSlot(s) && s.layoutMode === "console";
+}
+
+/** The saved `terminalVisible` as the bottom's readers see it: the slot is always visible. */
+export function isTerminalVisible(
+  s: Pick<TerminalColumnState, "terminalVisible" | "terminalLayout">,
+): boolean {
+  return isBottomSlot(s) || s.terminalVisible;
+}
+
+/**
+ * The panes ⌘` cycles through, in order: the viewer unless the CLI is full screen, the terminal
+ * unless the layout is collapsed ("viewer"), then the scratch note while it is open. The bottom
+ * slot shows beside the viewer whatever layout is saved, so the list holds both and the cycle never
+ * has to restore a layout (which would rewrite the saved one).
+ */
+export function cyclePanesOf(
+  s: Pick<TerminalColumnState, "layoutMode" | "terminalLayout"> & { rightPaneOpen: boolean },
+): PaneType[] {
+  const panes: PaneType[] = [];
+  if (!isConsoleLayout(s)) panes.push("file");
+  if (isBottomSlot(s) || s.layoutMode !== "viewer") panes.push("terminal");
+  if (s.rightPaneOpen) panes.push("scratch-note");
+  return panes;
+}
+
+/** What "New workspace" reads: with the bottom slot on it names the place the workspace opens in,
+ *  since main shows no workspace yet. */
+export function newWorkspaceLabel(bottomSlot: boolean): string {
+  return bottomSlot ? "New workspace in Bottom" : "New workspace";
 }

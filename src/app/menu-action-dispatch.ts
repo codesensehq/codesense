@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { toast } from "sonner";
+
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { handlePanelMenuAction } from "@/features/shell/right-pane/panel-menu";
 import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
@@ -72,6 +74,14 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
   if (handlePanelMenuAction(payload)) return;
   const action = findShortcutAction(payload);
   if (!action || editorOwnsShortcut(action.id, document.activeElement)) return;
+
+  // A menu item that does nothing in this layout says what to do instead rather than nothing. Its key, which no
+  // handler takes then, reaches the menu as its accelerator and says the same, once.
+  const unlisted = action.unlisted?.();
+  if (unlisted) {
+    toast(unlisted, { id: `unlisted:${action.id}` });
+    return;
+  }
 
   // The active team's focused workspace (`focusedWorkspaceOf`), the same read the keyboard
   // handler gates on.

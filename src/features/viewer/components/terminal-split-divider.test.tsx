@@ -2,7 +2,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, act } from "@/test-utils";
 import { useRef, useState } from "react";
-import { TerminalSplitDivider } from "./terminal-split-divider";
+import {
+  SLOT_FLOOR_VAR,
+  SlotEdge,
+  TERM_SPLIT_VAR,
+  TerminalSplitDivider,
+  slotFloorFor,
+} from "./terminal-split-divider";
 
 const { mockSetTerminalSplitRatio, getStoreState } = vi.hoisted(() => {
   const setter = vi.fn();
@@ -381,5 +387,166 @@ describe("TerminalSplitDivider", () => {
       expect(screen.queryByText(/release to close/i)).toBeNull();
       fireEvent.pointerUp(divider, { pointerId: 1, clientY: 700 });
     });
+  });
+});
+
+describe("the bottom slot's top edge", () => {
+  function Slot({ viewerRatio = 0.55 }: { viewerRatio?: number }) {
+    const leftColumnRef = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={leftColumnRef} data-testid="column">
+        <SlotEdge
+          containerRef={leftColumnRef}
+          axis="vertical"
+          place="bottom"
+          mainRatio={viewerRatio}
+          setMainRatio={mockSetTerminalSplitRatio}
+          dragVar={TERM_SPLIT_VAR}
+        />
+      </div>
+    );
+  }
+  const edge = () => screen.getByRole("separator", { name: "Resize bottom" });
+  const lastRatio = () => mockSetTerminalSplitRatio.mock.lastCall?.[0];
+
+  beforeEach(() => {
+    vi.spyOn(window, "innerHeight", "get").mockReturnValue(800);
+  });
+
+  it("is always a separator sized in pixels, with a grip and no collapse in it", () => {
+    render(<Slot />);
+    // 0.55 of the 1000px column is main's; the slot holds 450px.
+    expect(edge()).toHaveAttribute("aria-valuenow", "450");
+    expect(edge()).toHaveAttribute("aria-valuemin", "160");
+    expect(edge()).toHaveAttribute("aria-valuemax", "840");
+    expect(edge()).toHaveAttribute("aria-valuetext", "Bottom 450 pixels");
+    expect(edge()).not.toHaveAttribute("aria-expanded");
+    expect(edge().querySelector("[data-slot-grip]")).not.toBeNull();
+    expect(screen.getByText(/drag to resize/i, { selector: ".sr-only" })).not.toHaveTextContent(
+      /collapse/i,
+    );
+  });
+
+  it("the band is 8px: 4 above the line and 3 below", () => {
+    render(<Slot />);
+    expect(edge().style.paddingTop).toBe("4px");
+    expect(edge().style.paddingBottom).toBe("3px");
+    expect(edge().style.height).toBe("1px");
+  });
+
+  it("↑/↓ move 16px (Shift 64), Page Up/Down a quarter of the window, Home/End the floors", () => {
+    render(<Slot />);
+    fireEvent.keyDown(edge(), { key: "ArrowUp" });
+    expect(lastRatio()).toBe(0.534);
+    fireEvent.keyDown(edge(), { key: "ArrowDown", shiftKey: true });
+    expect(lastRatio()).toBe(0.614);
+    fireEvent.keyDown(edge(), { key: "PageUp" });
+    expect(lastRatio()).toBe(0.35);
+    fireEvent.keyDown(edge(), { key: "PageDown" });
+    expect(lastRatio()).toBe(0.75);
+    fireEvent.keyDown(edge(), { key: "Home" });
+    expect(lastRatio()).toBe(0.84);
+    fireEvent.keyDown(edge(), { key: "End" });
+    expect(lastRatio()).toBe(0.16);
+  });
+
+  it("nothing collapses it: no click, Enter or Space toggle", () => {
+    render(<Slot />);
+    fireEvent.click(edge());
+    fireEvent.keyDown(edge(), { key: "Enter" });
+    fireEvent.keyDown(edge(), { key: " " });
+    expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+    expect(edge()).not.toHaveAttribute("role", "button");
+  });
+
+  it("a drag down stops at the slot's 160px floor, with no snap-closed, written once on release", () => {
+    render(<Slot />);
+    const handle = screen.getByTestId("terminal-drag-handle");
+    // 420px down would leave the slot 30px.
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 550 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 970 });
+    act(() => flushFrame());
+    expect(screen.getByTestId("column").style.getPropertyValue("--cs-term-split")).toBe("0.84");
+    expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+    expect(screen.queryByText(/release to close/i)).toBeNull();
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 970 });
+    expect(mockSetTerminalSplitRatio).toHaveBeenCalledTimes(1);
+    expect(lastRatio()).toBe(0.84);
+  });
+
+  it("a drag up stops where main keeps its 160px", () => {
+    render(<Slot />);
+    const handle = screen.getByTestId("terminal-drag-handle");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 550 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 20 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 20 });
+    expect(lastRatio()).toBe(0.16);
+  });
+
+  it("a saved ratio under either floor reads at the floor", () => {
+    render(<Slot viewerRatio={0.95} />);
+    expect(edge()).toHaveAttribute("aria-valuenow", "160");
+  });
+
+  it("a window too short for both floors leaves the keys nothing to move", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 300,
+      width: 500,
+      top: 0,
+      left: 0,
+      right: 500,
+      bottom: 300,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+    render(<Slot />);
+    fireEvent.keyDown(edge(), { key: "ArrowUp" });
+    fireEvent.keyDown(edge(), { key: "End" });
+    expect(mockSetTerminalSplitRatio).not.toHaveBeenCalled();
+  });
+
+  it("sets the full floor on its column when the column holds both", () => {
+    render(<Slot />);
+    expect(screen.getByTestId("column").style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("160px");
+  });
+
+  it("in a column too short for both floors, each side gets half, so main and the slot fit", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 241,
+      width: 500,
+      top: 0,
+      left: 0,
+      right: 500,
+      bottom: 241,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+    render(<Slot viewerRatio={0.95} />);
+    // 120px each, and the edge's 1px line: 241px, nothing over the column.
+    expect(screen.getByTestId("column").style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("120px");
+    expect(edge()).toHaveAttribute("aria-valuemin", "120");
+    expect(edge()).toHaveAttribute("aria-valuemax", "121");
+    expect(edge()).toHaveAttribute("aria-valuenow", "120");
+  });
+
+  it("the floor it unmounts with leaves the column", () => {
+    const view = render(<Slot />);
+    const column = screen.getByTestId("column");
+    view.unmount();
+    expect(column.style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("");
+  });
+});
+
+describe("slotFloorFor", () => {
+  it("is the 160px floor in a column that holds both, and half less the line in one that does not", () => {
+    expect(slotFloorFor(1000)).toBe(160);
+    expect(slotFloorFor(321)).toBe(160);
+    expect(slotFloorFor(320)).toBe(159);
+    expect(slotFloorFor(201)).toBe(100);
+    expect(slotFloorFor(0)).toBe(0);
+    for (const h of [0, 1, 57, 200, 319, 320, 321, 900])
+      expect(slotFloorFor(h) * 2 + 1, String(h)).toBeLessThanOrEqual(Math.max(1, h));
   });
 });

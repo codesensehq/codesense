@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { computeClampedRatio } from "@/features/viewer/views/drag-resize-utils";
 import type { DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
@@ -17,6 +17,20 @@ const COLLAPSED_RATIO = 1;
 /** Keyboard range for the terminal's share, in percent. */
 const MIN_PCT = 10;
 const MAX_PCT = 90;
+/** The bottom slot's floor, and main's above it (px). */
+export const SLOT_FLOOR_PX = 160;
+/** The floor both sides hold in this column, which the slot's edge sets (see {@link slotFloorFor});
+ *  read as `var(SLOT_FLOOR_VAR, SLOT_FLOOR_PX)`. */
+export const SLOT_FLOOR_VAR = "--cs-slot-floor";
+
+/** The floor each side of a slot's edge keeps in a column `px` tall: {@link SLOT_FLOOR_PX}, or, in
+ *  a column too short for both, half of it less the edge's 1px line, so main and the slot always
+ *  fit and neither is clipped. */
+export function slotFloorFor(px: number): number {
+  return Math.max(0, Math.min(SLOT_FLOOR_PX, Math.floor((px - 1) / 2)));
+}
+/** The bottom slot's arrow-key step (px); Shift moves four. */
+const SLOT_STEP_PX = 16;
 
 interface TerminalSplitDividerProps {
   /** Ref to the flex container whose height is the drag axis and on
@@ -29,6 +43,23 @@ interface TerminalSplitDividerProps {
   collapsed: boolean;
   /** SW-FX-8: toggle the terminal collapsed/expanded. */
   onToggle: () => void;
+}
+
+/** A slot's edge against main: the same split, sized in pixels, that only resizes. */
+interface SlotEdgeProps {
+  /** The container main and the slot split, this edge's parent. */
+  containerRef: RefObject<HTMLDivElement | null>;
+  /** The axis the edge moves on: `vertical` for the bottom slot (its top edge), `horizontal` for
+   *  a slot at the side (its left edge). */
+  axis: "vertical" | "horizontal";
+  /** The slot's name, spoken in the edge's label ("Resize bottom"). */
+  place: string;
+  /** Main's share of the container (0..1), the saved split. */
+  mainRatio: number;
+  /** Saves main's share. */
+  setMainRatio: (ratio: number) => void;
+  /** The CSS variable a drag moves before the release saves it. */
+  dragVar: string;
 }
 
 /**
@@ -60,12 +91,7 @@ export function TerminalSplitDivider({
   // The viewer and terminal split what the column has left above the workspace
   // bar (a direct child at the column's bottom); counting the bar would make
   // the ratio drift away from the pointer.
-  const splitHeight = () => {
-    const column = leftColumnRef.current;
-    if (!column) return 0;
-    const bar = column.querySelector(":scope > [data-workspace-bar]");
-    return column.getBoundingClientRect().height - (bar?.getBoundingClientRect().height ?? 0);
-  };
+  const splitHeight = () => columnSplitHeight(leftColumnRef.current);
   const pct = Math.round((1 - viewerRatio) * 100);
   const size: PaneSize = {
     now: pct,
@@ -135,6 +161,113 @@ export function TerminalSplitDivider({
       resize={resize}
       size={size}
       dragHint={snapping ? "Release to close the terminal" : undefined}
+      data-testid="terminal-drag-handle"
+    />
+  );
+}
+
+/** The height the viewer and the terminal split: the column's, less the workspace bar when it is a
+ *  direct child at the column's bottom; counting the bar would make the ratio drift away from the
+ *  pointer. */
+function columnSplitHeight(column: HTMLElement | null): number {
+  if (!column) return 0;
+  const bar = column.querySelector(":scope > [data-workspace-bar]");
+  return column.getBoundingClientRect().height - (bar?.getBoundingClientRect().height ?? 0);
+}
+
+/**
+ * A slot's edge against main (the bottom slot's top edge). Dragging it resizes the slot (the ratio
+ * is saved once, on release; the drag moves `dragVar`), and nothing collapses it: no snap-closed,
+ * no click, no Enter. Its keyboard steps are pixels: arrows 16px, Page Up/Down a quarter of the
+ * window, Home/End the slot's floor and main's. Neither side goes under {@link SLOT_FLOOR_PX}, or
+ * under half the column when it is shorter than both floors; the edge sets that floor on the column
+ * as {@link SLOT_FLOOR_VAR}, which the workbench holds at render time.
+ */
+export function SlotEdge({
+  containerRef,
+  axis,
+  place,
+  mainRatio,
+  setMainRatio,
+  dragVar,
+}: SlotEdgeProps) {
+  const vertical = axis === "vertical";
+  const extent = (el: HTMLElement | null) =>
+    vertical ? columnSplitHeight(el) : (el?.getBoundingClientRect().width ?? 0);
+  const [measured, setMeasured] = useState(0);
+  // A passive effect: the container is this edge's parent, whose ref attaches after a child's
+  // layout effects have run.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const measure = () =>
+      setMeasured(
+        vertical ? columnSplitHeight(container) : container.getBoundingClientRect().width,
+      );
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [containerRef, vertical]);
+  const total = () => extent(containerRef.current) || measured;
+  // Before the first measure, the full floor, as the workbench's fallback.
+  const floor = measured > 0 ? slotFloorFor(measured) : SLOT_FLOOR_PX;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    container.style.setProperty(SLOT_FLOOR_VAR, `${floor}px`);
+    return () => void container.style.removeProperty(SLOT_FLOOR_VAR);
+  }, [containerRef, floor]);
+  const max = Math.max(floor, measured - floor);
+  const toPx = (ratio: number) => Math.round((1 - ratio) * measured);
+  const windowExtent = vertical ? window.innerHeight : window.innerWidth;
+  const size: PaneSize = {
+    now: Math.min(max, Math.max(floor, toPx(mainRatio))),
+    min: floor,
+    max,
+    step: SLOT_STEP_PX,
+    largeStep: SLOT_STEP_PX * 4,
+    pageStep: Math.max(SLOT_STEP_PX, Math.round(windowExtent / 4)),
+    format: (px) => `${place[0]!.toUpperCase()}${place.slice(1)} ${px} pixels`,
+    fromDrag: toPx,
+    onChange: (px) => {
+      const h = total();
+      // Too short for both floors: there is nothing to move.
+      if (h < SLOT_FLOOR_PX * 2) return;
+      const f = slotFloorFor(h);
+      const clamped = Math.min(h - f, Math.max(f, px));
+      setMainRatio(Math.round((1 - clamped / h) * 10000) / 10000);
+    },
+  };
+  const resize: Omit<DragResizeOptions, "onTap"> = {
+    getContainerSize: total,
+    getStartRatio: () => mainRatio,
+    getPos: (e) => (vertical ? e.clientY : e.clientX),
+    // The floors are the only limits, as for the keys.
+    computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>
+      computeClampedRatio(
+        startRatio,
+        startPos,
+        currentPos,
+        containerSize,
+        slotFloorFor(containerSize),
+      ),
+    onVisualUpdate: (r) => containerRef.current?.style.setProperty(dragVar, String(r)),
+    // Too short for both floors, a drag saves nothing, as the keys change nothing.
+    onCommit: (r) => {
+      if (total() >= SLOT_FLOOR_PX * 2) setMainRatio(r);
+    },
+    onCleanup: () => containerRef.current?.style.removeProperty(dragVar),
+  };
+  return (
+    <PaneCollapseDivider
+      edge={vertical ? "top" : "left"}
+      collapsed={false}
+      slotEdge
+      paneLabel={place}
+      resize={resize}
+      size={size}
       data-testid="terminal-drag-handle"
     />
   );

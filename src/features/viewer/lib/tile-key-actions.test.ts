@@ -4,6 +4,9 @@
  * commits once and records once for undo; with the flag off, or no tile on screen, none of them
  * handles its key and today's action runs. Only the group-file write and the flag read are faked;
  * the fake write keeps the closed list as the store would, so a reopen reads what the close sent.
+ *
+ * The keys read no layout flag: they act the same on tiles in the classic pane and in the bottom
+ * slot, so this one file covers both.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -259,7 +262,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("with the flag off, or no tile on screen", () => {
+describe("with the tiles flag off, or no tile on screen (no layout flag is read)", () => {
   it("no tile key handles its key, so today's action runs", async () => {
     backend.tiles = false;
     resetTilesEnabledForTests();

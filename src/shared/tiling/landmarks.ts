@@ -27,9 +27,25 @@ export const LANDMARK_ORDER = [
   "pinned-edge",
   "strip",
   "cli",
+  "dock",
 ] as const;
 
 export type LandmarkStop = (typeof LANDMARK_ORDER)[number];
+
+/** The main window's stops with its bottom a workspace slot: the slot's strip is its top row, so
+ *  it comes before the slot's header and tiles, and the Agents dock beside the tiles after them.
+ *  Only the slot's dock registers the `dock` stop, so the classic order never meets it. The slot
+ *  has no dividers stop (its dividers take Tab and the arrows) and no `cli` stop: the CLI's group
+ *  is the slot's own box, which the tiles stop already enters, so F6 never lands on it twice. */
+export const BOTTOM_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
+  "title-bar",
+  "nav",
+  "strip",
+  "workspace-header",
+  "tiles",
+  "dock",
+  "pinned-edge",
+];
 
 const regions = new Map<LandmarkStop, HTMLElement>();
 const lastFocus = new WeakMap<HTMLElement, Element>();
@@ -81,10 +97,13 @@ export function useLandmark(stop: LandmarkStop, present = true): (el: HTMLElemen
   return setEl;
 }
 
-/** Moves focus to the next stop (`1`) or the previous one (`-1`) from the one holding focus;
- *  from outside every stop, to the first or the last. False with no stop to go to. */
-export function focusLandmark(step: 1 | -1): boolean {
-  const shown = LANDMARK_ORDER.flatMap((stop) => {
+/** Moves focus to the next stop (`1`) or the previous one (`-1`) in `order` from the one holding
+ *  focus; from outside every stop, to the first or the last. False with no stop to go to. */
+export function focusLandmark(
+  step: 1 | -1,
+  order: readonly LandmarkStop[] = LANDMARK_ORDER,
+): boolean {
+  const shown = order.flatMap((stop) => {
     const el = regions.get(stop);
     return el && isShown(el) ? [el] : [];
   });

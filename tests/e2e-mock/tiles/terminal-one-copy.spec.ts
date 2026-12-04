@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import {
+  activeTeamKey,
+  bottomSlotOn,
+  holdLayout,
+  slotShowsInItsProject,
+  tilesFillWindow,
+  writeLayout,
+} from "./fixtures/app-layout";
 import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-renderer";
 import type { SavedNode } from "./fixtures/tile-host";
+
+slotShowsInItsProject(test);
 
 /**
  * A terminal moved into a tile in the app itself, with tiles on (`?tiles=on`): the same session
@@ -186,10 +195,12 @@ test("one tile host mounts in the terminal section while it shows; hidden, the f
   // A cold dev server still serves the app's modules past the 5 s default, so the boot waits longer.
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
+  // The bottom slot ignores the saved visibility: it always shows.
+  const slot = await bottomSlotOn(page);
   for (const visible of [true, false, true]) {
     await setTerminalVisible(page, visible);
-    await expect.poll(() => hostPlaces(page)).toEqual(visible ? ["section"] : []);
-    if (!visible) {
+    await expect.poll(() => hostPlaces(page)).toEqual(visible || slot ? ["section"] : []);
+    if (!visible && !slot) {
       await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
       await expect(page.locator("[data-tile-frame]")).toHaveCount(0);
     }
@@ -207,7 +218,7 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   // boot waits as long as on a cold dev server.
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
-  await page.getByRole("button", { name: "Full screen" }).click();
+  await tilesFillWindow(page);
   await holdLayout(page, TEAM_KEY);
   await expect(shellDisplays(page)).toHaveCount(1);
   await markDisplay(page);
@@ -328,4 +339,71 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
     .toBe(false);
   await expect(shellDisplays(page)).toHaveCount(0);
   await expect.poll(() => listedIn(page)).toEqual({ strip: false, tray: false, tile: false });
+});
+
+/** What the window wrote to the shell's PTY, joined. */
+const ptyInput = (page: Page) =>
+  page.evaluate(
+    (session) =>
+      (window as unknown as { __mockPtyWrites: [string, string][] }).__mockPtyWrites
+        .filter(([s]) => s === session)
+        .map(([, data]) => data)
+        .join(""),
+    SHELL,
+  );
+
+test("in a tile, typed keys and ⌃C reach its PTY, and ⌘⌥] cycles the workspace once and types nothing @p0", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  await tilesFillWindow(page);
+  await holdLayout(page, TEAM_KEY);
+  expect(await openShell(page, { beside: CONTENT_WS, axis: "row", side: "after" })).toEqual({
+    status: "opened",
+    key: SHELL,
+  });
+  const inTile = page.locator(`[data-tile-body="${SHELL}"] [data-focus-pane="${SHELL}"] .xterm`);
+  await expect(inTile).toHaveCount(1);
+  await inTile.click();
+
+  await page.keyboard.type("echo hi");
+  await page.keyboard.press("Control+c");
+  await expect.poll(() => ptyInput(page)).toContain("echo hi");
+  await expect.poll(() => ptyInput(page)).toContain("\u0003");
+
+  // The cycle key is the app's: one workspace step, and no byte reaches the shell.
+  const typed = (await ptyInput(page)).length;
+  await page.evaluate(() => {
+    const store = window.__stores!.useViewerStore;
+    const cycle = store.getState().cycleWorkspace;
+    const w = window as unknown as { cycles: string[] };
+    w.cycles = [];
+    store.setState({
+      cycleWorkspace: ((teamKey: string, direction: string) => {
+        w.cycles.push(direction);
+        return cycle(teamKey, direction as never);
+      }) as typeof cycle,
+    });
+  });
+  const before = await page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+    TEAM_KEY,
+  );
+  await page.keyboard.press("ControlOrMeta+Alt+BracketRight");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+        TEAM_KEY,
+      ),
+    )
+    .not.toBe(before);
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { cycles: string[] }).cycles)).toEqual([
+    "next",
+  ]);
+  expect((await ptyInput(page)).length).toBe(typed);
 });

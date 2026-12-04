@@ -28,6 +28,20 @@ function isTilesWorld(search: string): boolean {
   return new URLSearchParams(search).get("tiles") === "on";
 }
 
+/** `?tilesBottomSlot=on`, or `localStorage['mock.tilesBottomSlot'] === "on"` (set by the
+ *  `tiles-bottom-slot-chromium` project, so the tiles specs run with it on unchanged): the bottom
+ *  slot's setting reads on, as the local setting would set it. Like the app, it does nothing
+ *  outside the tiles world. */
+function isBottomSlotWorld(search: string): boolean {
+  if (!isTilesWorld(search)) return false;
+  if (new URLSearchParams(search).get("tilesBottomSlot") === "on") return true;
+  try {
+    return globalThis.localStorage?.getItem("mock.tilesBottomSlot") === "on";
+  } catch {
+    return false;
+  }
+}
+
 interface Head {
   rev: number;
   tree: SavedMosaicNode | null;
@@ -205,5 +219,14 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn, agentOpen } });
   }
 
-  return { handlers, subscribe };
+  const bottomSlot = isBottomSlotWorld(search);
+  /** The saved settings the prefs hub serves, with the bottom slot's on in its world. */
+  const prefs = (state: Record<string, unknown>): Record<string, unknown> => {
+    if (!bottomSlot) return state;
+    const viewer = (state.viewer ?? {}) as Record<string, unknown>;
+    const settings = (viewer.settings ?? {}) as Record<string, unknown>;
+    return { ...state, viewer: { ...viewer, settings: { ...settings, tilesBottomSlot: true } } };
+  };
+
+  return { handlers, subscribe, prefs };
 }

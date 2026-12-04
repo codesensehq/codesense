@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { isTerminalColumnShown, isTerminalSplitShown } from "./terminal-column";
+import {
+  isBottomSlot,
+  isConsoleLayout,
+  isTerminalColumnShown,
+  isTerminalSplitShown,
+  isTerminalVisible,
+} from "./terminal-column";
 
 describe("isTerminalColumnShown", () => {
   it("full-screen CLI is always shown", () => {
@@ -38,4 +44,40 @@ it("without a shown team saved console or shared chrome shows no column or split
     expect(isTerminalColumnShown({ layoutMode, terminalVisible: true }, false)).toBe(false);
     expect(isTerminalSplitShown({ layoutMode, terminalVisible: true }, false)).toBe(false);
   }
+});
+
+describe("the bottom slot", () => {
+  const slot = { terminalLayout: { bottomSlot: true } };
+  const SAVED = [
+    { layoutMode: "viewer", terminalVisible: false },
+    { layoutMode: "console", terminalVisible: true },
+    { layoutMode: "shared", terminalVisible: false },
+    { layoutMode: null, terminalVisible: false },
+  ];
+
+  it("shows as a split whatever the saved visibility and layout, and is never full screen", () => {
+    for (const saved of SAVED) {
+      const s = { ...saved, ...slot };
+      expect(isBottomSlot(s), JSON.stringify(saved)).toBe(true);
+      expect(isTerminalColumnShown(s), JSON.stringify(saved)).toBe(true);
+      expect(isTerminalSplitShown(s), JSON.stringify(saved)).toBe(true);
+      expect(isConsoleLayout(s), JSON.stringify(saved)).toBe(false);
+      expect(isTerminalVisible(s), JSON.stringify(saved)).toBe(true);
+    }
+  });
+
+  it("still shows nothing with no team", () => {
+    expect(isTerminalColumnShown({ ...SAVED[2], ...slot }, false)).toBe(false);
+    expect(isTerminalSplitShown({ ...SAVED[2], ...slot }, false)).toBe(false);
+  });
+
+  it("off (or never read) leaves every predicate on the saved fields, as today", () => {
+    for (const terminalLayout of [undefined, {}, { bottomSlot: false }]) {
+      const s = { layoutMode: "console", terminalVisible: false, terminalLayout };
+      expect(isBottomSlot(s)).toBe(false);
+      expect(isConsoleLayout(s)).toBe(true);
+      expect(isTerminalVisible(s)).toBe(false);
+      expect(isTerminalColumnShown({ ...s, layoutMode: "viewer" })).toBe(false);
+    }
+  });
 });

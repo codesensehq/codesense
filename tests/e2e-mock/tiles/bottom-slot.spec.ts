@@ -1,0 +1,474 @@
+// SPDX-License-Identifier: MIT
+import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import {
+  STORES,
+  TEAM_KEY as DOCS_TEAM_KEY,
+  docKey,
+  docPath,
+  longMarkdown,
+  openFileTiles,
+  shownFrame,
+} from "./fixtures/file-tiles";
+import type { Locator } from "@playwright/test";
+
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
+import { leaf } from "./fixtures/tile-host";
+
+/**
+ * The bottom of the window as a workspace slot (`tilesBottomSlot`, with tiles on): the open-work
+ * strip is its top row, the dock and the tiles sit under it, and it is always there. Its top edge
+ * only resizes it, and the size is the saved split. A file, an agent and a terminal open into it
+ * and work there, and a running terminal's close asks first. A saved hidden or full-screen CLI
+ * still shows the slot.
+ */
+
+// The agents world's team, whose content workspace runs a shell, and one worker agent.
+const TEAM_KEY = "acme/widgets:default";
+const ORG = "acme/widgets";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const SHELL = "demo-shell";
+const WORKER = "scout";
+const AGENT_KEY = `agent:${ORG}:default/${WORKER}`;
+const TILES = "/src/features/viewer/lib/tile-terminals.ts";
+const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
+const STORE = "/src/shared/stores/viewer-store.ts";
+const SLOT_FLOOR = 160;
+
+// Every test here runs with the slot's setting on, whatever project runs it.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("mock.tilesBottomSlot", "on"));
+});
+
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
+const slotOn = (page: Page) =>
+  page.evaluate(
+    () => window.__stores?.useViewerStore.getState().terminalLayout.bottomSlot === true,
+  );
+
+async function openSlot(page: Page, query = "") {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto(`/?agents=team&tiles=on${query}`);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => slotOn(page)).toBe(true);
+}
+
+const section = (page: Page) => page.getByTestId("terminal-section");
+const edge = (page: Page) => page.getByRole("separator", { name: "Resize bottom" });
+const height = async (page: Page, testId: string) =>
+  (await page.getByTestId(testId).boundingBox())!.height;
+/** Whether `locator` draws inside the slot (tile bodies draw in a layer over the host, not in it). */
+const inSlot = async (page: Page, locator: Locator) => {
+  const box = (await locator.boundingBox())!;
+  const slot = (await section(page).boundingBox())!;
+  return box.y >= slot.y - 1 && box.y + box.height <= slot.y + slot.height + 1;
+};
+const splitRatio = (page: Page) =>
+  page.evaluate(() => window.__stores!.useViewerStore.getState().terminalSplitRatio);
+
+/** Drags the slot's top edge to `y` in the viewport. */
+async function dragEdgeTo(page: Page, y: number) {
+  const box = (await edge(page).boundingBox())!;
+  const x = box.x + box.width / 2;
+  // From off the edge, so the hover starts even when the last drag left the pointer on it.
+  await page.mouse.move(x, box.y - 40);
+  await page.mouse.move(x, box.y + box.height / 2);
+  // Pressed once the hover settles, as a hand would: the shared divider's tip, in its first frame,
+  // has not been placed yet and can take a press made in that same frame.
+  await expect(page.getByRole("tooltip", { name: "Drag to resize" })).toBeVisible();
+  await page.waitForTimeout(150);
+  await page.mouse.down();
+  await page.mouse.move(x, (box.y + y) / 2, { steps: 4 });
+  await page.mouse.move(x, y, { steps: 4 });
+  await page.mouse.up();
+}
+
+type InvokeWindow = Window & {
+  __TAURI_INTERNALS__: {
+    invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+  };
+  __saves?: Array<{ state: string; patch: boolean }>;
+};
+
+/** Records every save the app makes from now on. (This world serves a fixed saved state, so the
+ *  saves are laid over it, as the backend merges them, to make the next launch's.) */
+const recordSaves = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as InvokeWindow;
+    w.__saves = [];
+    const invoke = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
+    w.__TAURI_INTERNALS__.invoke = (cmd, args) => {
+      if (cmd === "save_app_state" && typeof args?.state === "string")
+        w.__saves!.push({ state: args.state, patch: Boolean(args.patch) });
+      return invoke(cmd, args);
+    };
+  });
+
+/** What the next launch would read: the served state with every recorded save laid over it. */
+const savedState = (page: Page) =>
+  page.evaluate(async (module) => {
+    const { applyFieldPatch } = await import(/* @vite-ignore */ module);
+    const w = window as unknown as InvokeWindow;
+    let state = String(await w.__TAURI_INTERNALS__.invoke("load_app_state", {}));
+    for (const save of w.__saves ?? [])
+      state = save.patch
+        ? JSON.stringify(applyFieldPatch(JSON.parse(state), JSON.parse(save.state)))
+        : save.state;
+    return state;
+  }, "/src/shared/lib/field-patch.ts");
+
+/** Reloads as a restart would: the next launch reads what this one saved. */
+async function relaunch(page: Page) {
+  const saved = await savedState(page);
+  await page.addInitScript((text) => {
+    (window as unknown as { __mockAppState: (state: string) => string }).__mockAppState = () =>
+      text;
+  }, saved);
+  await page.reload();
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  await expect.poll(() => slotOn(page)).toBe(true);
+}
+
+/** `openTerminalInTile`, as the nav's open, a Move to ▸ or a drop calls it. */
+const openInTile = (
+  page: Page,
+  ref: Record<string, unknown>,
+  target: Record<string, unknown>,
+  withSessions = false,
+) =>
+  page.evaluate(
+    async ([tiles, sessions, teamKey, ref, target, withSessions]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+      const rows = withSessions ? useInboxSessionsStore.getState().sessions : null;
+      return openTerminalInTile(teamKey, ref, target, rows) as { status: string; key?: string };
+    },
+    [TILES, SESSIONS, TEAM_KEY, ref, target, withSessions] as const,
+  );
+
+/** Each mounted tile host: in the slot, or anywhere else. */
+const hostPlaces = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("[data-tile-host-mount]")].map((el) =>
+      el.closest("[data-bottom-slot]") ? "slot" : "elsewhere",
+    ),
+  );
+
+test("the bottom is the slot: the strip on top, the tiles under it, and nothing to hide it @p0", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
+  expect(await hostPlaces(page)).toEqual(["slot"]);
+  // One slot component holds the strip and the tile host; the Agents list sits beside it.
+  const slot = page.locator("[data-workspace-slot='bottom']");
+  await expect(slot.locator("[data-tile-host-mount]")).toHaveCount(1);
+  await expect(slot.getByRole("navigation", { name: "Open work" })).toHaveCount(1);
+  await expect(slot.getByTestId("agents-dock")).toHaveCount(0);
+  await expect(section(page).getByTestId("agents-dock")).toHaveCount(1);
+
+  // The strip is the slot's top row, above the tiles, and the window's bottom is the slot's.
+  const strip = page.getByRole("navigation", { name: "Open work" });
+  await expect(strip).toBeVisible();
+  expect(await strip.evaluate((el) => Boolean(el.closest("[data-bottom-slot]")))).toBe(true);
+  const stripBox = (await strip.boundingBox())!;
+  const hostBox = (await page.locator("[data-tile-host-mount]").boundingBox())!;
+  expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(hostBox.y + 1);
+  const sectionBox = (await section(page).boundingBox())!;
+  expect(sectionBox.y + sectionBox.height).toBeGreaterThan(950 - 40);
+
+  // No full screen, no collapse: the edge is a separator, and neither it nor ⌘\ hides the slot.
+  await expect(page.getByRole("button", { name: "Full screen" })).toHaveCount(0);
+  await expect(page.getByTestId("cli-chrome-console-toggle")).toHaveCount(0);
+  await expect(edge(page)).not.toHaveAttribute("aria-expanded");
+  const before = await height(page, "terminal-section");
+  await edge(page).click();
+  await edge(page).press("Enter");
+  await page.locator("body").press("ControlOrMeta+Backslash");
+  await page.locator("body").press("ControlOrMeta+Shift+Backslash");
+  await expect(section(page)).toBeVisible();
+  expect(await height(page, "terminal-section")).toBeCloseTo(before, 0);
+  expect(await hostPlaces(page)).toEqual(["slot"]);
+});
+
+test("its top edge resizes it within both floors, and the size survives a relaunch @p0", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await recordSaves(page);
+  const start = await height(page, "terminal-section");
+  const box = (await edge(page).boundingBox())!;
+
+  // 120px up grows the slot by 120px, written once as the saved split.
+  await dragEdgeTo(page, box.y + box.height / 2 - 120);
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(start + 115);
+  const grown = await height(page, "terminal-section");
+  expect(grown).toBeLessThan(start + 125);
+  const ratio = await splitRatio(page);
+  // The size is the saved split (saves are debounced).
+  await expect
+    .poll(async () => JSON.parse(await savedState(page)).viewer?.cliChrome?.splitRatio)
+    .toBe(ratio);
+
+  await relaunch(page);
+  expect(await splitRatio(page)).toBe(ratio);
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(grown, -1);
+
+  // Down past the window's bottom: the slot stops at its floor, and never snaps closed.
+  await dragEdgeTo(page, 945);
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThanOrEqual(SLOT_FLOOR - 1);
+  expect(await height(page, "terminal-section")).toBeLessThan(SLOT_FLOOR + 20);
+  await expect(section(page)).toBeVisible();
+
+  // Up past main's: main keeps its floor.
+  await dragEdgeTo(page, 5);
+  await expect
+    .poll(() => height(page, "workbench-viewer-region"))
+    .toBeGreaterThanOrEqual(SLOT_FLOOR - 1);
+
+  // The keyboard: Home is the slot's own floor.
+  await edge(page).focus();
+  await edge(page).press("Home");
+  await expect(edge(page)).toHaveAttribute("aria-valuenow", String(SLOT_FLOOR));
+});
+
+test("on a window too short for both floors, main and the slot share it and neither is clipped @p1", async ({
+  page,
+}) => {
+  await openSlot(page);
+  // A column a little under the two floors.
+  await page.setViewportSize({ width: 1600, height: 340 });
+  const boxes = () =>
+    page.evaluate(() => {
+      const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
+      const rect = (el: Element) => el.getBoundingClientRect();
+      const column = rect(main.parentElement!);
+      const slot = rect(document.querySelector('[data-workspace-slot="bottom"]')!);
+      return {
+        column: column.height,
+        overflow: Math.round(slot.bottom - column.bottom),
+        main: rect(main).height,
+        slot: slot.height,
+      };
+    });
+  await expect.poll(async () => (await boxes()).overflow).toBeLessThanOrEqual(0);
+  const { column, main, slot } = await boxes();
+  expect(column).toBeLessThan(SLOT_FLOOR * 2);
+  // Each keeps about half the column: the floors gave way together.
+  expect(main).toBeGreaterThan(column / 2 - 20);
+  expect(slot).toBeGreaterThan(column / 2 - 20);
+  await expect(section(page)).toBeVisible();
+});
+
+test("a terminal opens into the slot, echoes, moves with its session and asks before a running close @p0", async ({
+  page,
+}) => {
+  await openSlot(page);
+  await holdLayout(page, TEAM_KEY);
+  expect(
+    await openInTile(
+      page,
+      { kind: "shell", tabId: SHELL },
+      { beside: CONTENT_WS, axis: "row", side: "after" },
+    ),
+  ).toEqual({ status: "opened", key: SHELL });
+  const tile = page.locator(`[data-tile-body="${SHELL}"]`);
+  const display = tile.locator(`[data-focus-pane="${SHELL}"] .xterm`);
+  await expect(display).toHaveCount(1);
+  expect(await inSlot(page, display)).toBe(true);
+
+  // Typed keys reach its PTY.
+  await display.click();
+  await page.keyboard.type("ls");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (session) =>
+          (window as unknown as { __mockPtyWrites: [string, string][] }).__mockPtyWrites
+            .filter(([s]) => s === session)
+            .map(([, data]) => data)
+            .join(""),
+        SHELL,
+      ),
+    )
+    .toContain("ls");
+
+  // A move keeps the one display and its session.
+  await display.evaluate((el) => {
+    (window as unknown as { shellDisplay: Element }).shellDisplay = el;
+  });
+  await page.evaluate(
+    ([store, teamKey, key, beside]) =>
+      import(/* @vite-ignore */ store).then(({ useViewerStore }) =>
+        useViewerStore.getState().placeWorkspaceTile(teamKey, key, {
+          targetWorkspaceId: beside,
+          axis: "row",
+          side: "before",
+        }),
+      ),
+    [STORE, TEAM_KEY, SHELL, CONTENT_WS] as const,
+  );
+  await expect(display).toHaveCount(1);
+  expect(
+    await display.evaluate(
+      (el) => (window as unknown as { shellDisplay: Element }).shellDisplay === el,
+    ),
+  ).toBe(true);
+
+  // A running job: the close asks; Cancel keeps it, End ends it.
+  await page.evaluate(
+    (session) =>
+      (
+        window as unknown as { __mockTerminalRun(session: string, command: string | null): void }
+      ).__mockTerminalRun(session, "sleep 100"),
+    SHELL,
+  );
+  const close = tile.getByRole("button", { name: /^Close / });
+  const dialog = page.getByTestId("end-confirm-dialog");
+  await close.click();
+  await expect(dialog.getByTestId("end-confirm-running")).toContainText("sleep 100");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(display).toHaveCount(1);
+  await close.click();
+  await dialog.getByRole("button", { name: "End", exact: true }).click();
+  await expect(page.locator(`[data-focus-pane="${SHELL}"] .xterm`)).toHaveCount(0);
+  await expect(section(page)).toBeVisible();
+});
+
+test("an agent opens into the slot with its Chat | CLI switch @p1", async ({ page }) => {
+  await openSlot(page, "&worker=1");
+  await holdLayout(page, TEAM_KEY);
+  await expect
+    .poll(() =>
+      openInTile(
+        page,
+        { kind: "agent", org: ORG, team: "default", name: WORKER },
+        { beside: CONTENT_WS, axis: "row", side: "after" },
+        true,
+      ),
+    )
+    .toMatchObject({ status: "opened", key: AGENT_KEY });
+  const tile = page.locator(`[data-tile-body="${AGENT_KEY}"]`);
+  await expect(tile).toHaveCount(1);
+  expect(await inSlot(page, tile)).toBe(true);
+  const chat = page.getByTestId(`chat-cli-switch-sess-team-${WORKER}-chat`);
+  const cli = page.getByTestId(`chat-cli-switch-sess-team-${WORKER}-cli`);
+  await expect(chat).toBeVisible();
+  await cli.click();
+  await expect(cli).toHaveAttribute("aria-checked", "true");
+});
+
+test("a file opens into the slot and scrolls there @p1", async ({ page }) => {
+  test.setTimeout(120_000);
+  const paper = docKey("paper.md");
+  await openFileTiles(page, leaf(paper), {
+    "guide.md": longMarkdown("Guide", "lanterns", 80),
+    "paper.md": longMarkdown("Paper", "ribbons", 10),
+  });
+  await expect.poll(() => slotOn(page)).toBe(true);
+  expect(
+    await page.evaluate(
+      async ([keys, teamKey, path]) => {
+        const { openFileInTiles } = await import(/* @vite-ignore */ keys);
+        return openFileInTiles(teamKey, path, undefined, { preview: false }) as boolean;
+      },
+      [STORES.keys, DOCS_TEAM_KEY, docPath("guide.md")] as const,
+    ),
+  ).toBe(true);
+  // It opens as a tab in the focused tile, the only one.
+  const frame = shownFrame(page, paper);
+  await expect(frame.getByRole("tab", { name: "guide.md", selected: true })).toBeVisible();
+  await expect(frame.getByText("Paragraph 1 about lanterns.")).toBeVisible({ timeout: 30_000 });
+  expect(await inSlot(page, frame)).toBe(true);
+  const far = frame.getByText("Paragraph 40 about lanterns.");
+  await expect(far).not.toBeInViewport();
+  await frame.getByText("Paragraph 1 about lanterns.").hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, 600);
+    await expect(far).toBeInViewport({ timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+});
+
+for (const [saved, cliChrome] of [
+  ["hidden", { layoutMode: "viewer", visible: false, splitRatio: 0.6 }],
+  ["full screen", { layoutMode: "console", visible: true, splitRatio: 0.6 }],
+] as const) {
+  test(`a saved ${saved} CLI still shows the slot at its saved size, and opens leave it showing @p1`, async ({
+    page,
+  }) => {
+    await page.addInitScript((chrome) => {
+      (window as unknown as { __mockAppState: (state: string) => string }).__mockAppState = (
+        text,
+      ) => {
+        const state = JSON.parse(text);
+        state.viewer ??= {};
+        state.viewer.cliChrome = { ...(state.viewer.cliChrome ?? {}), ...chrome };
+        return JSON.stringify(state);
+      };
+    }, cliChrome);
+    await openSlot(page);
+    const state = () =>
+      page.evaluate(() => {
+        const s = window.__stores!.useViewerStore.getState();
+        return { layoutMode: s.layoutMode, ratio: s.terminalSplitRatio };
+      });
+    expect((await state()).ratio).toBe(0.6);
+    await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
+    await expect(section(page)).toBeVisible();
+    const shown = await height(page, "terminal-section");
+    expect(shown).toBeGreaterThan(SLOT_FLOOR);
+
+    await holdLayout(page, TEAM_KEY);
+    expect(
+      (
+        await openInTile(
+          page,
+          { kind: "shell", tabId: SHELL },
+          { beside: CONTENT_WS, axis: "row", side: "after" },
+        )
+      ).status,
+    ).toBe("opened");
+    await expect(page.locator(`[data-tile-body="${SHELL}"] .xterm`)).toHaveCount(1);
+    await expect(section(page)).toBeVisible();
+    await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
+    expect(await height(page, "terminal-section")).toBeCloseTo(shown, -1);
+    expect(await hostPlaces(page)).toEqual(["slot"]);
+  });
+}
+
+test("the strip's + opens a new workspace in the slot, focused @p1", async ({ page }) => {
+  await openSlot(page);
+  const active = () =>
+    page.evaluate(
+      (team) => window.__stores!.useViewerStore.getState().activeWorkspace[team] ?? null,
+      TEAM_KEY,
+    );
+  const before = await active();
+  await page.getByRole("button", { name: "New workspace in Bottom" }).click();
+  await expect.poll(active).toMatch(/^ws:/);
+  expect(await active()).not.toBe(before);
+  const strip = page.getByRole("navigation", { name: "Open work" });
+  await expect(strip.getByRole("button", { name: /Untitled/ }).first()).toBeVisible();
+  // It shows in the slot's tile host, the only one, and focus is in the slot.
+  expect(await hostPlaces(page)).toEqual(["slot"]);
+  await expect
+    .poll(async () => {
+      const box = await section(page).boundingBox();
+      const focus = await page.evaluate(() => {
+        const el = document.activeElement;
+        if (!el || el === document.body) return null;
+        const r = el.getBoundingClientRect();
+        return { y: r.y, bottom: r.bottom };
+      });
+      return Boolean(
+        box && focus && focus.y >= box.y - 1 && focus.bottom <= box.y + box.height + 1,
+      );
+    })
+    .toBe(true);
+});

@@ -46,6 +46,8 @@ import {
   newNamedWorkspace,
   openSavedNamedWorkspace,
 } from "@/features/viewer/lib/named-workspaces-app";
+import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
+import { useBottomSlot } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
@@ -134,6 +136,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     waiting,
     onDelete: setDeleting,
   });
+  const newLabel = newWorkspaceLabel(useBottomSlot());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
   const loose = agents.get(null) ?? NO_AGENTS;
@@ -188,8 +191,8 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
             <SectionHead label="Open" count={model.open.length}>
               <button
                 type="button"
-                aria-label="New workspace"
-                title="New workspace"
+                aria-label={newLabel}
+                title={newLabel}
                 className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground"
                 onClick={newWorkspace}
               >
