@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/shared/lib/context-navigation", () => ({ beginContextNavigation: vi.fn() }));
 
@@ -34,7 +34,6 @@ vi.mock("@/shared/lib/open-file-in-team", async (actual) => {
   };
 });
 
-import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import {
   CODESENSE_DOCS_README,
   CODESENSE_DOCS_SLUG,
@@ -205,21 +204,12 @@ describe("a Foreman entry that can't open says why", () => {
   });
 });
 
-// The start and every entry point show the Foreman the same way whichever slot is the
-// foreground, the bottom or main, and none of them turns a slot on or off.
-describe.each([
-  { slot: "the bottom slot", main: false },
-  { slot: "main's slot", main: true },
-])("with tiles on, the Foreman workspace, in $slot", ({ main }) => {
+// The show reads no slot: where the Foreman workspace draws, the bottom or main, is the window's
+// primary area's (`foreman-workspace-app.test.ts`), and `foreman-workspace.spec.ts` in each tiles
+// project.
+describe("with tiles on, the Foreman workspace", () => {
   beforeEach(() => {
     flags.tiles = true;
-    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
-    useViewerStore.getState().applyLayout({ kind: "mainSlot", on: main });
-  });
-  afterEach(() => {
-    expect(isMainSlot(useViewerStore.getState())).toBe(main);
-    for (const kind of ["mainSlot", "bottomSlot"] as const)
-      useViewerStore.getState().applyLayout({ kind, on: false });
   });
 
   it("is where a start lands, first launch included, and nothing opens a tab", async () => {
