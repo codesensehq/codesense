@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, mainSlotOn } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, mainSlotOn } from "./fixtures/app-layout";
 import {
   TEAM_KEY,
   cellTabs,
@@ -117,6 +117,56 @@ test("Settings (through its shortcuts row) and Agents from the palette open as p
       .map((tab: { path: string }) => tab.path)
       .filter((path: string) => path.startsWith("virtual://")),
   ).toEqual([]);
+});
+
+// The agents world's team, whose content workspace runs a shell.
+const AGENTS_TEAM = "acme/widgets:default";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const SHELL = "demo-shell";
+
+/** Where keyboard focus is: in main's tiles, or elsewhere. */
+const focusInMainTiles = (page: Page) =>
+  page.evaluate(() => document.activeElement?.closest('[data-tile-area="main"]') != null);
+
+test("in main, a terminal's tile takes the terminal keys, and ⌘` from outside them lands in main's tiles @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(AGENTS_TEAM);
+  await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+  await holdLayout(page, AGENTS_TEAM);
+  // The shell moved into a tile beside its workspace's, as a Move to ▸ does.
+  const opened = await page.evaluate(
+    async ([module, teamKey, tabId, beside]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ module);
+      return openTerminalInTile(
+        teamKey,
+        { kind: "shell", tabId },
+        { beside, axis: "row", side: "after" },
+        null,
+      ) as { status: string };
+    },
+    ["/src/features/viewer/lib/tile-terminals.ts", AGENTS_TEAM, SHELL, CONTENT_WS] as const,
+  );
+  expect(opened.status).toBe("opened");
+  const tile = page.locator(`[data-tile-area="main"] [data-tile-body="${SHELL}"]`);
+  await tile.locator(".xterm").click();
+  await expect.poll(() => focusInMainTiles(page)).toBe(true);
+
+  // Find from the tile's terminal opens that terminal's find, as in the CLI's host: ⌘F on a Mac,
+  // ⌃⇧F elsewhere (⌃F is the shell's).
+  const mac = await page.evaluate(() => navigator.platform.startsWith("Mac"));
+  await page.keyboard.press(mac ? "Meta+f" : "Control+Shift+f");
+  await expect(tile.getByTestId("terminal-find-bar")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // ⌘` from outside the tiles moves focus back into main's.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect.poll(() => focusInMainTiles(page)).toBe(false);
+  await page.keyboard.press("ControlOrMeta+Backquote");
+  await expect.poll(() => focusInMainTiles(page)).toBe(true);
 });
 
 test("main's frame is the same node across a workspace switch and a team switch @p1", async ({

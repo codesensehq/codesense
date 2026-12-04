@@ -175,6 +175,8 @@ export function Workbench() {
   const mainSlot = useViewerStore(isMainSlot);
   // With nothing bound to it, the bottom collapses to its one line: no edge, no Agents list.
   const bottomCollapsed = useSlotAreas((s) => mainSlot && !areaShows(s, "bottom", cliTeam));
+  // The primary area's tile bodies draw in the main row's body layer, which carries its id.
+  const primaryArea = useSlotAreas((s) => s.areas.find((a) => a.primary)?.id);
   // D39: the CLI's chrome is one setting for every team.
   const terminalVisible = useTerminalVisible();
   const terminalColumnShown = useViewerStore((s) => isTerminalColumnShown(s, cliTeam !== null));
@@ -487,6 +489,7 @@ export function Workbench() {
                 ref={bodyLayerRef}
                 aria-label="Tiles"
                 data-tile-body-layer=""
+                data-tile-area={primaryArea}
                 className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
               />
             )}

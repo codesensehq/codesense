@@ -108,7 +108,8 @@ import { NoteSwitcherMount } from "../components/note-switcher-mount";
 import { HeadingJumpMount } from "../components/heading-jump-mount";
 import { openGenericWorkspace } from "../lib/open-generic-workspace";
 import { getActivePaneType, isRowPopupFocused } from "@/shared/lib/focus-utils";
-import { cyclePanesOf } from "../lib/terminal-column";
+import { cyclePanesOf, isMainSlot } from "../lib/terminal-column";
+import { cycleMainSlotPanes } from "../lib/main-slot-cycle";
 import { readFile, type ContextFile } from "@/tauri/commands";
 import { writePipelineStatus } from "@/shared/lib/pipeline-status-writer";
 import { fileContentCache } from "@/shared/lib/file-content-cache";
@@ -703,13 +704,21 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       // team's keystrokes drive viewer-scoped actions; other mounted
       // teams (display:none) are inert.
       if (!isScopeActive(teamKey)) return;
-      // With no viewer drawn, its find, pane cycling and tab cycling have nothing to act on.
-      if (!viewer) return;
       // The full-screen inbox covers the viewer: its keys (find, quick-open, tab and
       // pane cycling) would act out of sight, as the shared shortcut gate rules too.
       // A row popup of the Agents pane (the quick view, the inbox chat) is not the viewer or a CLI
       // tab: find, pane cycling and tab cycling do nothing there.
       const inPopup = isRowPopupFocused();
+      // With no viewer drawn, its find and tab cycling have nothing to act on; under main's slot,
+      // ⌘` cycles main's tiles and the scratch note.
+      if (!viewer) {
+        const state = useViewerStore.getState();
+        if (hasCmd(e) && e.key === "`" && !inPopup && isMainSlot(state)) {
+          e.preventDefault();
+          cycleMainSlotPanes(teamKey, state.rightPaneOpen);
+        }
+        return;
+      }
 
       // ⌘F is `useTileFindEditKeys`'s: a focused file tile's find, else the viewer's.
       // SW-EW-33: ⇧⌘K (open/switch workspace palette) moved to the shortcut

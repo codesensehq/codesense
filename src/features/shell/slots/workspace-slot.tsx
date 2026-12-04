@@ -57,12 +57,14 @@ export function WorkspaceSlot({
   if (primary) {
     return (
       <ForegroundChrome teamKey={teamKey} shown={shown}>
-        {host}
+        <div data-tile-area={area} className="contents">
+          {host}
+        </div>
       </ForegroundChrome>
     );
   }
   return (
-    <div className="relative min-h-0 flex-1">
+    <div data-tile-area={area} className="relative min-h-0 flex-1">
       {host}
       <div
         ref={setBodyLayer}
