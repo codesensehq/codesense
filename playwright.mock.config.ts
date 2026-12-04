@@ -61,7 +61,7 @@ export default defineConfig({
     {
       name: "tiles-bottom-slot-chromium",
       testMatch:
-        /tiles\/(?:bottom-slot-label|strip-a11y|terminal-one-copy|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-bottom-slot)\.spec\.ts$/,
+        /tiles\/(?:bottom-slot-label|strip-a11y|terminal-one-copy|tile-drag-terminal|tile-drag-workspace-tab|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-bottom-slot)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         storageState: {

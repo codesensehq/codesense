@@ -15,6 +15,7 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
+import { dropAt } from "@/shared/tiling/tile-drops";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
@@ -962,6 +963,21 @@ describe("the surface other tile ops build on", () => {
     expect(
       commitTileLayout(TEAM, { tree: tree(), cells: cells() }, { gesture: "tab.reorder" }),
     ).toBe(false);
+  });
+
+  it("commits a tab dragged out of a workspace's tile on a tree of that workspace alone", () => {
+    seed(leaf("w1"), null);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), "w1")).toEqual({ keys: ["w1", SPEC], active: SPEC });
+    const dropped = dropAt(
+      tileLayoutOf(TEAM),
+      { kind: "tab", cell: "w1", key: SPEC },
+      { tileId: "w1", side: "right" },
+    );
+    expect(commitTileLayout(TEAM, dropped!.layout, { gesture: "tile.dragSplit" })).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", SPEC]);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+    expect(nextLayoutUndo(layoutUndoKeyOf(TEAM))).not.toBeNull();
   });
 });
 
