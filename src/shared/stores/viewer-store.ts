@@ -9796,6 +9796,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     let focusChanged = false;
     const input = withoutRetiredAuthority(raw);
     if (!input) return outcome;
+    const rightSlotBefore = isRightSlot(get());
     set((s) => {
       const applied = applyLayoutInput(s.terminalLayout, input);
       outcome = applied.outcome;
@@ -9811,7 +9812,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Save that clearing too, so restart cannot resurrect the old remote choice.
     if (input.kind === "change" && focusChanged && get().stateLoaded) get().persistState();
     // The mirror says whether the right slot is on; it is never saved.
-    if (input.kind === "rightSlot" && outcome === "applied") void syncLiveViewerMirror();
+    if (isRightSlot(get()) !== rightSlotBefore) void syncLiveViewerMirror();
     return outcome;
   },
 
