@@ -15,7 +15,6 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { PANE_FOLD_BELOW_PX } from "@/shared/tiling/size-class";
 
 import { usePinnedEdge } from "./pinned-edge-store";
-import { barWidth } from "./right-bar-width";
 
 /** The rail's width: the toggle and the pins, always drawn beside the bar. */
 export const BAR_RAIL_PX = 32;
@@ -41,10 +40,6 @@ export const useRightBarDock = create<RightBarDockState>(() => ({
 /** The bar row for a main row `mainRow` px wide and a nav that gives `navGives` px. */
 export const barRowOf = (mainRow: number, navGives: number) =>
   Math.max(0, mainRow - BAR_RAIL_PX - navGives);
-
-/** The bar's stored width at a bar row: the saved ratio, clamped as drawn. Never the folded
- *  width, so the fold can't feed back into what measures the row. */
-export const storedBarPx = (ratio: number, row: number) => barWidth(ratio, row).px;
 
 /** Whether the bar folds at this main row: its bar row, less the `navPx` px the nav is drawn at,
  *  under 500 px. */
