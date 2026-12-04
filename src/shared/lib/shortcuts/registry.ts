@@ -91,10 +91,14 @@ import {
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import { RIGHT_AREA, openRightPicker, toggleRightArea } from "@/features/shell/lib/right-area";
+import { focusedSlotArea } from "@/features/shell/slots/slot-areas";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
+  MAIN_RIGHT_SLOT_LANDMARK_ORDER,
   MAIN_SLOT_LANDMARK_ORDER,
+  RIGHT_SLOT_LANDMARK_ORDER,
   focusLandmark,
   LANDMARK_ORDER,
 } from "@/shared/tiling/landmarks";
@@ -287,12 +291,19 @@ const slotHasNoFullScreen = () =>
     : undefined;
 /** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops; with main
  *  the slot, main's stops lead, then the right edge, then the bottom's. */
-const landmarkOrder = () =>
-  isMainSlot(useViewerStore.getState())
-    ? MAIN_SLOT_LANDMARK_ORDER
-    : inBottomSlot()
-      ? BOTTOM_SLOT_LANDMARK_ORDER
-      : LANDMARK_ORDER;
+const landmarkOrder = () => {
+  const right = inRightSlot();
+  if (isMainSlot(useViewerStore.getState()))
+    return right ? MAIN_RIGHT_SLOT_LANDMARK_ORDER : MAIN_SLOT_LANDMARK_ORDER;
+  if (right) return RIGHT_SLOT_LANDMARK_ORDER;
+  return inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER;
+};
+/** While the right slot holds focus, why Arrange and Even sizes do nothing there yet: they act
+ *  on main's tiles only. */
+export const ARRANGE_NOT_IN_RIGHT =
+  "Not yet available: Arrange and Even sizes don't reach the right slot yet.";
+const arrangeNotInRight = () =>
+  inRightSlot() && focusedSlotArea() === RIGHT_AREA ? ARRANGE_NOT_IN_RIGHT : undefined;
 
 export interface ShortcutAction {
   id: string;
@@ -319,6 +330,10 @@ export interface ShortcutAction {
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
+  /** Why the action can't act where focus is now, or undefined when it can: one sentence. While
+   *  it says why, the action is left out of ⌘K and the menus and doesn't run, and its key shows
+   *  the sentence instead of doing nothing. */
+  unavailableReason?: () => string | undefined;
   /** Why the action does nothing in this layout (the bottom slot's full-screen toggle), or undefined
    *  when it acts: one sentence that says what to do instead. With a reason, Settings → Shortcuts
    *  leaves it out, its chord holds against no other action, and its native menu item, which
@@ -366,7 +381,8 @@ export interface DashboardCommandInfo {
 }
 
 /** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
-const rightPaneKeyLabel = () => (tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane");
+const rightPaneKeyLabel = () =>
+  inRightSlot() ? "Toggle Right Area" : tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane";
 
 /** ⌘⇧L's name: Arrange ▾'s cycle with the tiles flag on, else the terminal layout's. */
 const cycleLayoutLabel = () => (tileKeysOn() ? "Cycle Tile Arrangement" : "Cycle Terminal Layout");
@@ -663,18 +679,21 @@ const shortcutActions: readonly ShortcutAction[] = [
     get menuPath() {
       return ["View", rightPaneKeyLabel()] as const;
     },
+    // ⌘K lists it as the right area's toggle under the right slot, as ⌘\ is the bottom's.
+    get palette() {
+      return inRightSlot() ? "View" : undefined;
+    },
     defaultKeystroke: "CmdOrCtrl+J",
     scope: "team",
     windowScope: "main",
-    // Under the right slot there is no bar to toggle: no menu item, no row, no chord.
-    available: notRightSlot,
-    hidden: inRightSlot,
     run: () => {
       // SW-EW-35 / SW-FX-33: the right pane (team-level) renders
       // without a focused workspace, so its toggle must work in the empty state
       // too. `rightPaneOpen` is global; gate only on team presence.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
+      // Under the right slot it shows and hides the right area, as ⌘\ does the bottom.
+      if (inRightSlot()) return toggleRightArea();
       void tilesEnabled().then((on) =>
         on ? openLastPinOverlay() : toggleRightPaneWithFocus(teamKey),
       );
@@ -764,6 +783,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+L",
     scope: "team",
     windowScope: "main",
+    unavailableReason: arrangeNotInRight,
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
@@ -1201,6 +1221,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: shellRunsHere,
     available: tileKeysOn,
+    unavailableReason: arrangeNotInRight,
     run: () => {
       evenOutTiles();
     },
@@ -1628,9 +1649,22 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     scope: "global",
     palette: "Tiles",
-    available: slotLabelMounted,
+    available: () => slotLabelMounted("bottom"),
     windowScope: "main",
-    run: () => void openSlotLabelPicker(),
+    run: () => void openSlotLabelPicker("bottom"),
+  },
+  {
+    // The right slot's label picker, the same way: offered only while right's label is mounted
+    // (the right slot on, a context repo open), at rest or naming its workspace.
+    id: "viewer.change-right-workspace",
+    label: "Right slot: change workspace…",
+    menuPath: ["View", "Change Right Slot Workspace…"],
+    defaultKeystroke: "",
+    scope: "global",
+    palette: "Tiles",
+    available: () => slotLabelMounted("right"),
+    windowScope: "main",
+    run: () => openRightPicker(() => openSlotLabelPicker("right")),
   },
   {
     // ⌥⌘\ with tiles on: the nav's selected file in a new tile right of the focused one, or
@@ -1783,10 +1817,10 @@ const shortcutActions: readonly ShortcutAction[] = [
 // Every registry dispatch is an explicit keyboard/menu command, including
 // rebound keys and native accelerators that never emit a document keydown.
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
-  // A name that reads the tiles flag (⌘J's) stays a getter, and is not read here: a read at
+  // A name or palette row that reads the tiles flag (⌘J's) stays a getter, not read here: a read at
   // import would ask for the flag before the app can answer. Only names stay getters: a default
   // key that is a getter (⌘[ and ⌘]'s) is read once here, as it always was.
-  const named = ["label", "menuPath"] as const;
+  const named = ["label", "menuPath", "palette"] as const;
   const getters = named.filter((key) => Object.getOwnPropertyDescriptor(action, key)?.get);
   const values = Object.fromEntries(
     Object.keys(action)

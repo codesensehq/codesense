@@ -33,6 +33,8 @@ import {
   useInboxSessionsStore,
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
+import { RIGHT_AREA } from "@/features/shell/lib/right-area";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
@@ -40,6 +42,7 @@ import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
@@ -261,9 +264,12 @@ const StripChip = memo(function StripChip({
   const tree = useTeamSurfaceStore((s) => (unlisted ? (s.trees[teamKey] ?? null) : null));
   const facts = useStoryFacts(unlisted, tree);
   const done = isMergedStage(listed !== undefined ? listed : facts.stage);
+  // Shown in the right slot: a mark, not a control; the chip's click focuses right.
+  const inRight = useSlotAreas((s) => s.bindings[RIGHT_AREA] === workspaceKey(teamKey, workspace));
   const name = joinName(
     label,
     unsaved && "unsaved",
+    inRight && "shown in the right slot",
     key,
     needs && "needs you",
     busy && "busy",
@@ -303,6 +309,16 @@ const StripChip = memo(function StripChip({
           </span>
         )}
         <UnsavedName label={label} unsaved={unsaved} />
+        {inRight && (
+          <span
+            aria-hidden
+            data-strip-mark="right"
+            title="Shown in the right slot."
+            className={quiet}
+          >
+            Right
+          </span>
+        )}
         {needs && <StatusMark mark="question" size="sm" />}
         {busy && (
           <span aria-hidden className={quiet}>

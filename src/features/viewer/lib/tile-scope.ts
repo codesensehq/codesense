@@ -8,6 +8,7 @@
  *
  * It sits beside the seam rather than in the tiling kit, which reads no team and no store.
  */
+import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { isWorkspaceKey, parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import type { LayoutTarget } from "@/shared/stores/layout-store-client";
 import { activeRailKey, foregroundTarget, type ViewerState } from "@/shared/stores/viewer-store";
@@ -31,6 +32,21 @@ export interface TileScope {
 
 /** The state a scope is read from. */
 export type ScopeState = Pick<ViewerState, "workspaces"> & Parameters<typeof activeRailKey>[0];
+
+let focusedAreaScope: () => TileScopeId | null = () => null;
+
+/** Sets how the scope of the slot area holding focus is read: the area registry's, once an area
+ *  registers. The seam keeps the tiling code from knowing about areas. */
+export function setFocusedAreaScopeReader(read: () => TileScopeId | null): void {
+  focusedAreaScope = read;
+}
+
+/** The scope the tile keys act on by default: the tree of the slot area focus is in, or was last
+ *  in while it is outside every stop (the command palette, a menu), else the active team's
+ *  foreground (the primary area, or no area focused). */
+export function focusedScopeId(): TileScopeId {
+  return focusedAreaScope() ?? getActiveTeamKey();
+}
 
 /** Whether `id` names a workspace's own tree rather than a team's foreground. */
 export function isWorkspaceScopeId(id: TileScopeId): boolean {

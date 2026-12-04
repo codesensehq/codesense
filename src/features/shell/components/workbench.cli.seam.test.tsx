@@ -1070,10 +1070,10 @@ describe("Workbench: the bottom slot", () => {
       await mount();
       const label = () => document.querySelector("[data-slot-label]");
       await waitFor(() => expect(label()).not.toBeNull());
-      expect(slotLabelMounted()).toBe(true);
+      expect(slotLabelMounted("bottom")).toBe(true);
       act(() => useOrgStore.setState({ activeTeamName: null }));
       expect(label()).toBeNull();
-      expect(slotLabelMounted()).toBe(false);
+      expect(slotLabelMounted("bottom")).toBe(false);
     } finally {
       tilesFlag.on = false;
     }

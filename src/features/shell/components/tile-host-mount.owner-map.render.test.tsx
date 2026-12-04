@@ -177,7 +177,7 @@ describe("a host given a workspace's own tree", () => {
     return [...tile, ...own];
   }
 
-  it("its tile and tab menus draw no row it can't do yet, and Close tile closes in its tree", async () => {
+  it("its tile and tab menus draw no row it can't do yet, its + draws, and Close tile closes in its tree", async () => {
     const off = registerPinEdge({
       row: () => ({ explanation: "Pin it", hint: null, full: false }),
       pin: async () => "pinned",
@@ -191,8 +191,8 @@ describe("a host given a workspace's own tree", () => {
       await settle();
       const rows = await tileAndTabRows(container);
       expect(rows.filter((r) => UNWIRED.test(r))).toEqual([]);
-      expect(container.querySelector("[aria-label='New tab']")).toBeNull();
-      expect(container.querySelector("[aria-label='New tab in this tile']")).toBeNull();
+      // Its + draws: it offers only what opens in its own tree (`tile-new-tab-menu.test.tsx`).
+      expect(container.querySelector("[aria-label='New tab']")).not.toBeNull();
 
       const more = screen.getAllByRole("button", { name: /^More for / })[0]!;
       fireEvent.pointerDown(more, { button: 0, ctrlKey: false });

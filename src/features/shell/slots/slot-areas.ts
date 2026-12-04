@@ -17,8 +17,8 @@ import { create } from "zustand";
 
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import { setBoundWorkspaceShower, useViewerStore } from "@/shared/stores/viewer-store";
-import { focusLandmarkStop, type AreaStop } from "@/shared/tiling/landmarks";
-import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
+import { focusLandmarkStop, focusedLandmarkStop, type AreaStop } from "@/shared/tiling/landmarks";
+import { setFocusedAreaScopeReader, type TileScopeId } from "@/features/viewer/lib/tile-scope";
 
 /** A registered area: exactly these fields. */
 export interface SlotArea {
@@ -33,9 +33,16 @@ interface SlotAreasState {
   areas: readonly SlotArea[];
   /** The workspace each area shows, by area id: a workspace key. */
   bindings: Record<string, TileScopeId>;
+  /** The non-primary area whose stop holds focus, or held it last while focus is outside every
+   *  stop (the command palette, a menu); null for the primary area or any other stop. */
+  focused: string | null;
 }
 
-export const useSlotAreas = create<SlotAreasState>(() => ({ areas: [], bindings: {} }));
+export const useSlotAreas = create<SlotAreasState>(() => ({
+  areas: [],
+  bindings: {},
+  focused: null,
+}));
 
 /** An area's F6 stop, which its id and whether it is primary decide: no two areas share one. */
 export function areaLandmark(id: string, primary: boolean): SlotArea["landmark"] {
@@ -162,6 +169,14 @@ export function unbindArea(areaId: string): void {
 }
 
 let viewerHooked = false;
+/** A popup over the window: focus in one is still the area's it opened from. */
+const POPUP =
+  "[role='dialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]";
+
+/** The area focus is in, or was last in (see `SlotAreasState.focused`). */
+export function focusedSlotArea(): string | null {
+  return useSlotAreas.getState().focused;
+}
 
 /** Hooks the viewer store once, on the first area's registration: until an area registers, no
  *  workspace can be bound, so importing this module reads nothing of the store's. */
@@ -180,6 +195,24 @@ function hookViewer(): void {
         });
       }
     }
+  });
+
+  // The tile keys act on the tree of the area focus is in: a bound area's own tree, else the
+  // foreground. Focus in a popup over the window (the command palette, a menu) keeps the area it
+  // came from, so a command run there acts where focus was.
+  const follow = () => {
+    const active = document.activeElement;
+    if (!active || active === document.body) return;
+    const stop = focusedLandmarkStop();
+    if (stop === null && active.closest(POPUP)) return;
+    const focused =
+      useSlotAreas.getState().areas.find((a) => !a.primary && a.landmark === stop)?.id ?? null;
+    if (focused !== useSlotAreas.getState().focused) useSlotAreas.setState({ focused });
+  };
+  if (typeof document !== "undefined") document.addEventListener("focusin", follow);
+  setFocusedAreaScopeReader(() => {
+    const { focused, bindings } = useSlotAreas.getState();
+    return focused === null ? null : (bindings[focused] ?? null);
   });
 
   // Activating a workspace an area shows focuses that area.

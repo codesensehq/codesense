@@ -27,7 +27,6 @@ import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/t
 import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
 import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import type { LayoutActor } from "@/shared/tiling/layout-undo";
-import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
 import {
@@ -283,11 +282,12 @@ export function useMcpActions() {
         logger.debug("mcp", "set-viewer-state received");
         // Filter to only allowed viewer state keys
         const filtered: Record<string, unknown> = {};
-        // Under the right slot there is no right pane to open.
-        const rightSlot = isRightSlot(useViewerStore.getState());
         for (const [key, value] of Object.entries(event.payload)) {
-          if (rightSlot && key === "rightPaneOpen") {
-            logger.warn("mcp", "Dropped rightPaneOpen: the right slot is on");
+          // The right's visibility goes through the one writer the UI's toggles use: the right
+          // pane, the bar, or under the right slot the right area.
+          if (key === "rightPaneOpen") {
+            if (typeof value === "boolean") useViewerStore.getState().setRightPaneOpen(value);
+            else logger.warn("mcp", "Dropped rightPaneOpen: not a boolean");
           } else if (ALLOWED_MCP_KEYS.has(key)) {
             filtered[key] = value;
           } else {

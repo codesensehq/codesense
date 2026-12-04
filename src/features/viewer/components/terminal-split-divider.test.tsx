@@ -11,6 +11,7 @@ import {
   mainFloorFor,
   slotFloorFor,
 } from "./terminal-split-divider";
+import { rightRange } from "@/features/shell/lib/right-width";
 
 const { mockSetTerminalSplitRatio, getStoreState, saved } = vi.hoisted(() => {
   const setter = vi.fn();
@@ -678,6 +679,97 @@ describe("the bottom slot's top edge", () => {
     view.unmount();
     expect(col.style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("");
     expect(col.style.getPropertyValue(MAIN_FLOOR_VAR)).toBe("");
+  });
+});
+
+describe("the right slot's left edge (horizontal, with the right width's range)", () => {
+  function Right({
+    mainRatio = 0.7,
+    collapsed = false,
+  }: {
+    mainRatio?: number;
+    collapsed?: boolean;
+  }) {
+    const rowRef = useRef<HTMLDivElement>(null);
+    return (
+      <div ref={rowRef} data-testid="row">
+        <SlotEdge
+          containerRef={rowRef}
+          axis="horizontal"
+          place="right"
+          mainRatio={mainRatio}
+          setMainRatio={mockSetTerminalSplitRatio}
+          dragVar="--cs-right-split"
+          collapsed={collapsed}
+          // Only to reopen, as the workbench passes it: open, the edge only resizes.
+          onToggle={collapsed ? () => {} : undefined}
+          range={(row) => rightRange(row, 100)}
+          format={(px, row) => `${px} px, ${Math.round((px / row) * 100)}%`}
+          hiddenName="right area"
+          data-testid="right-slot-edge"
+        />
+      </div>
+    );
+  }
+  const edge = () => screen.getByRole("separator", { name: "Resize right" });
+  const lastRatio = () => mockSetTerminalSplitRatio.mock.lastCall?.[0];
+
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      height: 800,
+      width: 1200,
+      top: 0,
+      left: 0,
+      right: 1200,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => "",
+    });
+  });
+
+  it("reads the right width in px and percent, between 240 and the row less nav and main's 320", () => {
+    render(<Right />);
+    expect(edge()).toHaveAttribute("aria-valuenow", "360");
+    expect(edge()).toHaveAttribute("aria-valuemin", "240");
+    expect(edge()).toHaveAttribute("aria-valuemax", "780");
+    expect(edge()).toHaveAttribute("aria-valuetext", "360 px, 30%");
+  });
+
+  it("sets no slot floor on its row", () => {
+    render(<Right />);
+    expect(screen.getByTestId("row").style.getPropertyValue(SLOT_FLOOR_VAR)).toBe("");
+  });
+
+  it("a drag left stops at main's keep, a drag right at right's 240, each written once", () => {
+    render(<Right />);
+    const handle = screen.getByTestId("right-slot-edge");
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 840 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 10 });
+    act(() => flushFrame());
+    expect(screen.getByTestId("row").style.getPropertyValue("--cs-right-split")).toBe("0.35");
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 10 });
+    expect(mockSetTerminalSplitRatio).toHaveBeenCalledTimes(1);
+    expect(lastRatio()).toBe(0.35);
+    fireEvent.pointerDown(handle, { pointerId: 2, clientX: 840 });
+    fireEvent.pointerMove(handle, { pointerId: 2, clientX: 1190 });
+    fireEvent.pointerUp(handle, { pointerId: 2, clientX: 1190 });
+    expect(lastRatio()).toBe(0.8);
+  });
+
+  it("Home and End go to the range's ends", () => {
+    render(<Right />);
+    fireEvent.keyDown(edge(), { key: "Home" });
+    fireEvent.keyDown(edge(), { key: "End" });
+    expect(mockSetTerminalSplitRatio.mock.calls.map((c) => c[0]).sort()).toEqual([0.35, 0.8]);
+  });
+
+  it("hidden, it is the way back: a button named for the right area", () => {
+    render(<Right collapsed />);
+    expect(screen.getByRole("button", { name: /^Expand right area/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
   });
 });
 

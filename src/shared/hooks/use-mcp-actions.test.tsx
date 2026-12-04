@@ -373,29 +373,41 @@ describe("useMcpActions — an agent's activeTab and openTabs apply per team, as
   });
 });
 
-describe("useMcpActions — with the right slot on there is no right pane to open", () => {
+describe("useMcpActions — rightPaneOpen goes through the one writer", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
   });
 
-  it("drops rightPaneOpen and keeps the rest of the write", () => {
+  it("under the right slot shows the right area through setRightPaneOpen and keeps the rest of the write", () => {
     useViewerStore.setState({ rightPaneOpen: false, navCollapsed: {} });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    const writer = vi.spyOn(useViewerStore.getState(), "setRightPaneOpen");
     renderHook(() => useMcpActions());
     act(() =>
       capturedHandler!({ payload: { rightPaneOpen: true, navCollapsed: { "acme:dev": true } } }),
     );
-    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+    expect(writer).toHaveBeenCalledWith(true);
+    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
     expect(useViewerStore.getState().navCollapsed).toEqual({ "acme:dev": true });
   });
 
-  it("opens the right pane with it off (control)", () => {
+  it("opens the right pane with it off, through the same writer", () => {
     useViewerStore.setState({ rightPaneOpen: false });
+    const writer = vi.spyOn(useViewerStore.getState(), "setRightPaneOpen");
     renderHook(() => useMcpActions());
     act(() => capturedHandler!({ payload: { rightPaneOpen: true } }));
+    expect(writer).toHaveBeenCalledWith(true);
     expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+  });
+
+  it("drops a value that is not a boolean", () => {
+    useViewerStore.setState({ rightPaneOpen: false });
+    renderHook(() => useMcpActions());
+    act(() => capturedHandler!({ payload: { rightPaneOpen: "yes" } }));
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
   });
 });
 

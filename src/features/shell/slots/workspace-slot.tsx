@@ -29,14 +29,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
 import { openSavedInArea } from "@/features/viewer/lib/named-workspaces-app";
-import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { AppButton } from "@/shared/components/app-button";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { ForegroundChrome } from "./foreground-chrome";
@@ -49,6 +47,7 @@ import {
   type SlotArea,
 } from "./slot-areas";
 import { useFrameArea } from "./slot-frame";
+import { useMainIsSlot, useOpenWorkspaces } from "./use-area-state";
 
 export function WorkspaceSlot({
   primary = false,
@@ -73,7 +72,7 @@ export function WorkspaceSlot({
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
   // With main's slot off, the bottom is the one area and draws as it always has: no area tag and
   // no column of its own.
-  const areas = useViewerStore(isMainSlot);
+  const areas = useMainIsSlot();
   if (!primary && !shown) return null;
   if (!primary && !scope)
     return picker === "window" ? (
@@ -113,8 +112,6 @@ export function WorkspaceSlot({
   );
 }
 
-const NO_WORKSPACES: Workspace[] = [];
-
 /** An area with nothing to show, its own F6 stop: it offers the team's open workspaces, and the
  *  one picked opens here. With none open it opens the workspace palette, where one comes from;
  *  with no team there is no palette, so it says where a workspace comes from. */
@@ -128,7 +125,7 @@ function AreaEmptyState({
   teamKey: string | null;
 }) {
   const landmarkRef = useLandmark(landmark);
-  const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
+  const open = useOpenWorkspaces(teamKey);
   const openPalette = useUiStore((s) => s.setWorkspacePaletteOpen);
   return (
     <div

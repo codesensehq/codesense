@@ -3732,6 +3732,13 @@ export interface ViewerState {
   deleteNote: (id: string) => Promise<void>;
   setNotePinned: (id: string, pinned: boolean) => Promise<void>;
   // Right-pane visibility + width (hosts the Inbox, notes and panes).
+  /**
+   * Shows or hides the right of the window (`rightPaneOpen`, saved): the right pane, the right
+   * bar, or under the right slot the right area. Every writer of `rightPaneOpen` comes here: the
+   * toggles, ⌘J, the kept edge and an agent's `set_viewer_state`. `loadNotes`: the flag-off pane's
+   * opening, which retries the notes load once.
+   */
+  setRightPaneOpen: (open: boolean, opts?: { loadNotes?: boolean }) => void;
   toggleRightPane: () => void;
   setRightPaneRatio: (ratio: number) => void;
   setRightPaneSplitRatio: (teamKey: string, ratio: number) => void;
@@ -9646,12 +9653,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   setNotePinned: (id, pinned) => writeNoteMeta(id, "pinned", pinned),
 
-  toggleRightPane: () => {
-    // Under the right slot there is no right pane to toggle.
-    if (isRightSlot(get())) return;
-    beginContextNavigation();
-    const isOpen = get().rightPaneOpen;
-    set({ rightPaneOpen: !isOpen });
+  setRightPaneOpen: (open, { loadNotes = false } = {}) => {
+    if (get().rightPaneOpen === open) return;
+    set({ rightPaneOpen: open });
     // R5B-P2: if startup load never completed successfully AND the user
     // hasn't typed anything yet, retry on first open. Recovers from a
     // transient IPC error during `loadPersistedState`. The content-empty
@@ -9660,10 +9664,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // loaded their content OR typed during the boot-load gap — either way,
     // we don't want to re-fire the load and replace what's in memory).
     const status = get().scratchNoteLoadStatus;
-    if (!isOpen && status !== "loaded" && get().scratchNoteContent === "") {
+    if (open && loadNotes && status !== "loaded" && get().scratchNoteContent === "") {
       void get().loadNotes();
     }
     get().persistState();
+  },
+
+  toggleRightPane: () => {
+    const open = !get().rightPaneOpen;
+    // Under the right slot it shows or hides the right area: no pane, no notes.
+    if (isRightSlot(get())) return get().setRightPaneOpen(open);
+    beginContextNavigation();
+    get().setRightPaneOpen(open, { loadNotes: true });
   },
 
   setRightPaneRatio: (ratio) => {
@@ -9713,7 +9725,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   // delegate here.
   revealPanelById: (panelId) => {
     const nextLayout = revealPanel(get().rightPaneLayout, panelId);
-    set({ rightPaneOpen: true });
+    get().setRightPaneOpen(true);
     get().setRightPaneLayout(nextLayout);
   },
 

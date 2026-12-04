@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * The bottom slot's label: BOTTOM, the shown workspace's name as its strip chip names it (with the
+ * A slot's label (the bottom's, and the right's in `describe.each` below): BOTTOM, the shown workspace's name as its strip chip names it (with the
  * chip's never-saved mark), and ▾. It opens a picker above itself: a Find field over a listbox of
  * the strip's workspaces. Picking one shows it in the slot; Esc closes back to the label. With
  * nothing open the picker offers the empty slot's two actions. Focus anywhere in the slot draws
@@ -16,6 +16,11 @@ vi.mock("../lib/group-menu", async (original) => ({
   ...(await original<typeof import("../lib/group-menu")>()),
   placeInBottomSlot: placed.placeInBottomSlot,
 }));
+const right = vi.hoisted(() => ({ placeInRightSlot: vi.fn() }));
+vi.mock("@/features/shell/lib/right-area", async (original) => ({
+  ...(await original<typeof import("@/features/shell/lib/right-area")>()),
+  placeInRightSlot: right.placeInRightSlot,
+}));
 const agent = vi.hoisted(() => ({ startAgentInTeam: vi.fn() }));
 vi.mock("@/features/weft/lib/open-fresh-agent", () => agent);
 
@@ -25,7 +30,9 @@ import {
 } from "@/shared/stores/named-workspaces";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { type Workspace } from "@/shared/stores/viewer-store";
-import { registerLandmark } from "@/shared/tiling/landmarks";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { focusLandmarkStop, registerLandmark } from "@/shared/tiling/landmarks";
 
 import { openSlotLabelPicker, slotLabelMounted } from "../lib/slot-label-picker";
 import { SlotLabel } from "./slot-label";
@@ -35,6 +42,8 @@ beforeEach(() => {
   resetStrip();
   resetNamedWorkspacesForTests();
   placed.placeInBottomSlot.mockClear();
+  right.placeInRightSlot.mockClear();
+  useSlotAreas.setState({ bindings: {}, focused: null });
   agent.startAgentInTeam.mockClear();
   useUiStore.setState({ workspacePaletteOpen: false });
 });
@@ -134,7 +143,7 @@ describe("the picker", () => {
       const user = userEvent.setup();
       render(<SlotLabel teamKey={TEAM} />);
       await user.click(label());
-      await user.keyboard("{ArrowDown}{ArrowDown}");
+      await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
       expect(scrolled.at(-1)).toBe(screen.getByRole("option", { name: /^notes/ }));
     } finally {
       Element.prototype.scrollIntoView = before;
@@ -164,7 +173,7 @@ describe("the picker", () => {
     expect(placed.placeInBottomSlot).not.toHaveBeenCalled();
   });
 
-  it("filters as you type; ↑/↓ move over the pickable rows; Enter picks into the slot", async () => {
+  it("filters as you type; ↑/↓ move over every row, the shown one too; Enter picks into the slot", async () => {
     seedThree();
     const user = userEvent.setup();
     render(<SlotLabel teamKey={TEAM} />);
@@ -173,9 +182,12 @@ describe("the picker", () => {
     const find = screen.getByRole("combobox");
     expect(find).toHaveAttribute(
       "aria-activedescendant",
-      screen.getByRole("option", { name: /^418/ }).id,
+      screen.getByRole("option", { name: /^431/ }).id,
     );
-    await user.keyboard("{ArrowDown}{ArrowUp}{ArrowDown}");
+    // Enter on the shown row picks nothing.
+    await user.keyboard("{Enter}");
+    expect(placed.placeInBottomSlot).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}{ArrowDown}");
     expect(find).toHaveAttribute(
       "aria-activedescendant",
       screen.getByRole("option", { name: /^notes/ }).id,
@@ -290,13 +302,142 @@ describe("slot focus", () => {
 describe("the ⌘K command's seam", () => {
   it("is there only while a label is mounted, and opens its picker", async () => {
     seedStrip([storyWs("431"), storyWs("418")]);
-    expect(slotLabelMounted()).toBe(false);
+    expect(slotLabelMounted("bottom")).toBe(false);
     const view = render(<SlotLabel teamKey={TEAM} />);
-    expect(slotLabelMounted()).toBe(true);
-    act(() => void openSlotLabelPicker());
+    expect(slotLabelMounted("bottom")).toBe(true);
+    expect(slotLabelMounted("right")).toBe(false);
+    act(() => void openSlotLabelPicker("bottom"));
     expect(await screen.findByRole("listbox")).toBeInTheDocument();
     view.unmount();
-    expect(slotLabelMounted()).toBe(false);
-    expect(openSlotLabelPicker()).toBe(false);
+    expect(slotLabelMounted("bottom")).toBe(false);
+    expect(openSlotLabelPicker("bottom")).toBe(false);
+  });
+});
+
+describe.each(["bottom", "right"] as const)("the %s slot's label", (slot) => {
+  const other = slot === "bottom" ? "right" : "bottom";
+  const Name = slot === "bottom" ? "Bottom" : "Right";
+  const OtherName = slot === "bottom" ? "Right" : "Bottom";
+  const ws = [storyWs("431"), storyWs("418"), shellWs("notes")];
+  /** Seeds the strip with `mine` shown in this slot and `theirs` in the other. */
+  const seed = (mine: Workspace | null, theirs: Workspace | null) => {
+    const bottom = slot === "bottom" ? mine : theirs;
+    const rightWs = slot === "right" ? mine : theirs;
+    // The bottom shows the foreground's active workspace; one that shows none has an empty one.
+    seedStrip(ws, { active: bottom?.id ?? "none" });
+    useSlotAreas.setState({
+      bindings: rightWs ? { right: workspaceKey(TEAM, rightWs) } : {},
+    });
+  };
+  const slotLabel = () => screen.getByRole("button", { name: new RegExp(`^${Name} slot:`) });
+  const placer = () => (slot === "bottom" ? placed.placeInBottomSlot : right.placeInRightSlot);
+
+  it("reads its text and names the slot and its workspace", () => {
+    seed(ws[1]!, null);
+    render(<SlotLabel teamKey={TEAM} slot={slot} />);
+    expect(slotLabel()).toHaveAccessibleName(`${Name} slot: 418. Change workspace`);
+    expect(slotLabel()).toHaveTextContent(new RegExp(`^${Name.toUpperCase()}.*418`));
+  });
+
+  it("opens its picker on its own side, the shown row here and the other slot's said, neither picked", async () => {
+    seed(ws[0]!, ws[1]!);
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} slot={slot} />);
+    await user.click(slotLabel());
+    expect(screen.getByRole("listbox").closest("[data-side]")).toHaveAttribute(
+      "data-side",
+      slot === "bottom" ? "top" : "left",
+    );
+    // The right's rows show no ⌘n keys.
+    expect(options()).toEqual(
+      slot === "bottom"
+        ? ["431, here", `418, In ${OtherName}`, "notes, ⌘3"]
+        : ["431, here", `418, In ${OtherName}`, "notes"],
+    );
+    for (const name of [/^431/, /^418/]) {
+      const row = screen.getByRole("option", { name });
+      expect(row).toHaveAttribute("aria-disabled", "true");
+      await user.click(row);
+    }
+    expect(placer()).not.toHaveBeenCalled();
+    // Both take arrow focus; Enter on them picks nothing, on the pickable one it picks.
+    const find = screen.getByRole("combobox");
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    expect(find).toHaveAttribute(
+      "aria-activedescendant",
+      screen.getByRole("option", { name: /^418/ }).id,
+    );
+    await user.keyboard("{Enter}");
+    expect(placer()).not.toHaveBeenCalled();
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() =>
+      expect(placer()).toHaveBeenCalledWith(
+        ...(slot === "bottom" ? ["generic:/scratch/notes"] : [TEAM, "generic:/scratch/notes"]),
+      ),
+    );
+  });
+
+  it("offers Open workspace… and Start agent… when no row can be picked", async () => {
+    seedStrip([ws[0]!, ws[1]!], { active: slot === "bottom" ? ws[0]!.id : ws[1]!.id });
+    useSlotAreas.setState({
+      bindings: { right: workspaceKey(TEAM, slot === "right" ? ws[0]! : ws[1]!) },
+    });
+    const user = userEvent.setup();
+    render(<SlotLabel teamKey={TEAM} slot={slot} />);
+    await user.click(slotLabel());
+    expect(screen.getByText("No other workspace is open.")).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Open workspace…" }));
+    expect(useUiStore.getState().workspacePaletteOpen).toBe(true);
+  });
+
+  it("registers its own ⌘K opener, not the other slot's", async () => {
+    seed(null, null);
+    const view = render(<SlotLabel teamKey={TEAM} slot={slot} />);
+    expect(slotLabelMounted(slot)).toBe(true);
+    expect(slotLabelMounted(other)).toBe(false);
+    act(() => void openSlotLabelPicker(slot));
+    expect(await screen.findByRole("listbox")).toBeInTheDocument();
+    view.unmount();
+    expect(slotLabelMounted(slot)).toBe(false);
+  });
+});
+
+describe("the right slot's label", () => {
+  it("at rest is the slot's 30px column: its mark and ▾, named in its tooltip, no text sideways", () => {
+    seedStrip([storyWs("431")]);
+    render(<SlotLabel teamKey={TEAM} slot="right" upright />);
+    const rest = screen.getByRole("button", { name: "Right slot: no workspace. Pick a workspace" });
+    expect(rest).toHaveAttribute("data-slot-label-at-rest");
+    expect(rest).toHaveAttribute("title", "Right slot: no workspace. Pick a workspace");
+    expect(rest.querySelector("[data-slot-label-mark]")).not.toBeNull();
+    expect(rest.querySelector("[data-slot-label-chevron]")).not.toBeNull();
+    expect(rest).toHaveTextContent("");
+  });
+
+  it("draws its bar while right's stop holds focus, and is that stop's F6 entry", () => {
+    seedStrip([storyWs("431")]);
+    render(
+      <>
+        <SlotLabel teamKey={TEAM} slot="right" />
+        <div data-testid="right">
+          <button type="button">in right</button>
+        </div>
+        <div data-testid="tiles">
+          <button type="button">in a tile</button>
+        </div>
+      </>,
+    );
+    const off = [
+      registerLandmark("area:right", screen.getByTestId("right")),
+      registerLandmark("tiles", screen.getByTestId("tiles")),
+    ];
+    const rightLabel = screen.getByRole("button", { name: /^Right slot:/ });
+    act(() => screen.getByRole("button", { name: "in right" }).focus());
+    expect(rightLabel).toHaveAttribute("data-slot-focused", "true");
+    act(() => screen.getByRole("button", { name: "in a tile" }).focus());
+    expect(rightLabel).not.toHaveAttribute("data-slot-focused");
+    act(() => void focusLandmarkStop("area:right"));
+    expect(rightLabel).toHaveFocus();
+    off.forEach((unregister) => unregister());
   });
 });

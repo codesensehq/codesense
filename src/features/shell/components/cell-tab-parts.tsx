@@ -147,7 +147,15 @@ export function tileMenuOf(teamKey: string | null, cell: string, active: string)
   );
 }
 
-/** A tile's + New tab menu: what opens as a tab there; a pick calls `close`. None with no team. */
-export function newTabMenuOf(teamKey: string | null, cell: string, close: () => void): ReactNode {
-  return teamKey ? <TileNewTabMenu teamKey={teamKey} cell={cell} onDone={close} /> : null;
+/** A tile's + New tab menu: what opens as a tab there, in the tree of `scopeId` (the team's
+ *  unless a shown workspace's); a pick calls `close`. None with no team. */
+export function newTabMenuOf(
+  teamKey: string | null,
+  cell: string,
+  close: () => void,
+  scopeId: string = teamKey ?? "",
+): ReactNode {
+  return teamKey ? (
+    <TileNewTabMenu teamKey={teamKey} scopeId={scopeId} cell={cell} onDone={close} />
+  ) : null;
 }

@@ -1,27 +1,32 @@
 // SPDX-License-Identifier: MIT
 /**
- * The seam between ⌘K's "Bottom slot: change workspace…" and the slot's label: the mounted label
- * registers how to open its picker, and the command is offered only while one is registered.
+ * The seam between ⌘K's "‹Slot› slot: change workspace…" and that slot's label: each mounted label
+ * registers how to open its picker, and a slot's command is offered only while its label is
+ * registered.
  */
 
-let opener: (() => void) | null = null;
+/** The slots that draw a label: each has its own ⌘K command. */
+export type LabelledSlot = "bottom" | "right";
 
-/** Registers the mounted label's opener until the returned unregister is called. */
-export function registerSlotLabelOpener(open: () => void): () => void {
-  opener = open;
+const openers = new Map<LabelledSlot, () => void>();
+
+/** Registers `slot`'s mounted label opener until the returned unregister is called. */
+export function registerSlotLabelOpener(slot: LabelledSlot, open: () => void): () => void {
+  openers.set(slot, open);
   return () => {
-    if (opener === open) opener = null;
+    if (openers.get(slot) === open) openers.delete(slot);
   };
 }
 
-/** Whether a slot label is mounted to open. */
-export function slotLabelMounted(): boolean {
-  return opener !== null;
+/** Whether `slot`'s label is mounted to open. */
+export function slotLabelMounted(slot: LabelledSlot): boolean {
+  return openers.has(slot);
 }
 
-/** Focuses the mounted label and opens its picker; false with no label mounted. */
-export function openSlotLabelPicker(): boolean {
-  if (!opener) return false;
-  opener();
+/** Focuses `slot`'s mounted label and opens its picker; false with no label mounted. */
+export function openSlotLabelPicker(slot: LabelledSlot): boolean {
+  const open = openers.get(slot);
+  if (!open) return false;
+  open();
   return true;
 }

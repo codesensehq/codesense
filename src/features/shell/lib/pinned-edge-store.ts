@@ -142,10 +142,7 @@ function keep(pins: string[]) {
 /** Opens or closes the docked bar: `rightPaneOpen`, saved, without the flag-off pane's notes
  *  load and navigation. */
 export function setBarOpen(open: boolean) {
-  const viewer = useViewerStore.getState();
-  if (viewer.rightPaneOpen === open) return;
-  useViewerStore.setState({ rightPaneOpen: open });
-  viewer.persistState();
+  useViewerStore.getState().setRightPaneOpen(open);
 }
 
 /** Shows `key` in the docked bar, opening it. */

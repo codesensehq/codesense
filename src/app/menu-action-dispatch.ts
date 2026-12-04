@@ -82,6 +82,12 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
     toast(unlisted, { id: `unlisted:${action.id}` });
     return;
   }
+  // One that can't act where focus is says why, as its key does.
+  const reason = action.unavailableReason?.();
+  if (reason) {
+    toast(reason, { id: `unavailable:${action.id}` });
+    return;
+  }
 
   // The active team's focused workspace (`focusedWorkspaceOf`), the same read the keyboard
   // handler gates on.

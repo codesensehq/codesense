@@ -328,6 +328,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "finds the native file nav by data-file-nav-active=true, which only the shown nav carries.",
   },
+  "src/features/shell/slots/slot-areas.ts": {
+    count: 1,
+    reason:
+      "one focusin listener, added once with the first area, records which slot area holds focus; it reads focus only and writes one store field, for no team.",
+  },
   "src/features/shell/slots/slot-debug.ts": {
     count: 2,
     reason:

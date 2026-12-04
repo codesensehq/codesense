@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { workspaceKey } from "@/shared/lib/workspace-key";
+import { setFocusedAreaScopeReader } from "./tile-scope";
 
 import { leafWorkspaceIds, presetOfTree, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
@@ -2177,5 +2178,45 @@ describe("a file tab closed with the tiles on", () => {
       expect.objectContaining({ text: expect.stringMatching(/^Every tile is full/) }),
     );
     expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+});
+
+describe("the keys act on the focused slot area's tree", () => {
+  const W2 = workspaceKey(TEAM, ws("w2"));
+  /** w2's own tree, shown in a slot area: its workspace, then the spec and agent tiles. */
+  function seedShown() {
+    seed(TREE, PLAN);
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      workspaceTileLayout: {
+        [W2]: {
+          kind: "split",
+          axis: "row",
+          sizes: [40, 30, 30],
+          children: [leaf("w2"), leaf(SPEC), leaf(AGENT)],
+        },
+      },
+      boundWorkspaceKeys: [W2],
+    } as never);
+    useTileFocus.getState().focusTile(W2, SPEC);
+  }
+  afterEach(() => {
+    setFocusedAreaScopeReader(() => null);
+    useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+  });
+
+  it("with no area focused, the team's foreground, as before", () => {
+    seedShown();
+    expect(focusedTileOf()).toBe(PLAN);
+  });
+
+  it("with the area focused, its tree: focus moves there, main's focus and tree unchanged", () => {
+    seedShown();
+    setFocusedAreaScopeReader(() => W2);
+    expect(focusedTileOf()).toBe(SPEC);
+    expect(focusTileToward("right")).toBe(true);
+    expect(focusOfTeam(useTileFocus.getState().byTeam, W2).focused).toBe(AGENT);
+    expect(focused()).toBe(PLAN);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
   });
 });

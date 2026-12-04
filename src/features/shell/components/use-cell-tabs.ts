@@ -70,8 +70,8 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
  *  tab closes as ⌘W does (`closeTabInTiles`): the last tab closes the tile, and ⇧⌘T reopens
  *  it. A terminal's close prunes the tile it empties (`tile-terminal-close.ts`). Closing the
  *  last tab of any other kind leaves the cell as it is: the tree is the team view's to change.
- *  A drag and + New tab are the team's own tree's only: a shown workspace's tiles have neither
- *  yet. */
+ *  A drag is the team's own tree's only; a shown workspace's + New tab offers what opens into its
+ *  own tree. */
 export function useCellTabs(
   teamKey: string | null,
   scopeId: string | null = teamKey,
@@ -114,17 +114,17 @@ export function useCellTabs(
       return next;
     });
   }, []);
-  // A request for a cell's + New tab menu is taken once, by the bar that shows it.
+  // A request for a cell's + New tab menu is taken once, by the bar that shows it, in its tree.
   const onNewTabRequest = useCallback(
     (cell: string, open: () => void) => {
-      if (!teamKey) return () => {};
+      if (!scopeId) return () => {};
       const take = () => {
-        if (takeNewTabMenuRequest(teamKey, cell)) open();
+        if (takeNewTabMenuRequest(scopeId, cell)) open();
       };
       take();
       return useTileNewTabRequest.subscribe(take);
     },
-    [teamKey],
+    [scopeId],
   );
   const view = useMemo<TileTabsView>(() => {
     const describe: TileTabsView["describe"] = (key) => {
@@ -164,14 +164,15 @@ export function useCellTabs(
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
-      // The tile host mounts only with the flag on; + New tab still asks it. Its rows open into
-      // the team's tiles, so a shown workspace's tree has none yet.
-      ...(scopeId === teamKey
+      // The tile host mounts only with the flag on; + New tab still asks it. In a shown
+      // workspace's own tree it offers only the rows that open into that tree.
+      ...(scopeId
         ? {
             onNewTab: (cell: string) => {
-              if (teamKey && tileKeysOn()) requestNewTabMenu(teamKey, cell);
+              if (teamKey && tileKeysOn()) requestNewTabMenu(scopeId, cell);
             },
-            newTabMenuOf: (cell: string, close: () => void) => newTabMenuOf(teamKey, cell, close),
+            newTabMenuOf: (cell: string, close: () => void) =>
+              newTabMenuOf(teamKey, cell, close, scopeId),
             onNewTabRequest,
           }
         : {}),
