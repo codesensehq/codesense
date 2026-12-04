@@ -61,7 +61,6 @@ import { renderShowingElsewhere } from "@/features/viewer/components/showing-els
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import {
   barRowOf,
-  holdHostedRow,
   storedBarPx,
   useBarDocked,
   useRightBarDock,
@@ -558,24 +557,23 @@ function TabFrame({
 
 /** The host's width floor for the team on screen. While the team grid is drawn it solves over
  *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
- *  and leaves the rails to the grid. With no grid drawn it solves over the host's width as if the
- *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
- *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
- *  the stored nav state. */
+ *  and leaves the rails to the grid. With no grid drawn it solves over the host's width less the
+ *  nav as the person left it, and draws its own rails. The nav never folds for the tiles: only
+ *  the person opens or closes it, so the floor offers the solver none of its width. */
 function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
   const personCollapsed = useViewerStore(
     (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
   );
   const gridDrawn = useTileGridDrawn(teamKey);
-  const navGives = personCollapsed ? 0 : navOpenPx;
+  const navPx = personCollapsed ? 0 : navOpenPx;
   // The docked bar shares the bar row with the tiles, at its stored width: never the drawn one,
-  // so the solver's own shrink and fold can't feed back.
+  // so the solver's own fold can't feed back.
   const docked = useBarDocked();
   const ratio = useViewerStore((s) => s.rightPaneRatio);
   const barRow = barRowOf(
     useRightBarDock((s) => s.mainRow),
-    navGives,
+    navPx,
   );
   const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
   useEffect(() => {
@@ -586,12 +584,8 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
       useRightBarDock.setState({ solvedPx: null });
     };
   }, [teamKey]);
-  // The host solves the row, folding the nav before the bar; the grid draws its own widths.
-  useEffect(() => {
-    if (!teamKey || gridDrawn) return;
-    return holdHostedRow();
-  }, [teamKey, gridDrawn]);
-  // One per team, so a resize or the fold itself never tells the floor's need again.
+  // One per team, so a resize never tells the floor's need again. Offered none of the nav's width,
+  // the solver only ever says it isn't needed, which ends a fold left from before.
   const onNavFold = useCallback(
     (collapse: boolean) => {
       if (teamKey) setNavSolverFold(teamKey, collapse);
@@ -605,10 +599,10 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
             space: (hostWidth) => {
               const grid = gridDrawn ? tileGridWidth(teamKey) : null;
               if (grid !== null) return { width: grid, navWidth: 0 };
-              if (barPx === null) return { width: hostWidth - navGives, navWidth: navGives };
+              if (barPx === null) return { width: hostWidth - navPx, navWidth: 0 };
               return {
                 width: barRow - barPx,
-                navWidth: navGives,
+                navWidth: 0,
                 pane: { size: barPx, floor: PANE_FLOOR_PX },
               };
             },
@@ -625,7 +619,7 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
             railSpacer: gridDrawn,
           }
         : undefined,
-    [teamKey, onNavFold, navGives, gridDrawn, barPx, barRow],
+    [teamKey, onNavFold, navPx, gridDrawn, barPx, barRow],
   );
 }
 

@@ -587,8 +587,6 @@ describe("the tile host mount", () => {
     useRightBarDock.setState({ layer, slot });
     usePinnedEdge.setState({ pins: [PINNED] });
     await mount();
-    // The host solves the row, so the workbench folds the bar with the nav folded first.
-    expect(useRightBarDock.getState().hosted).toBe(true);
     const body = () => layer.querySelector<HTMLElement>(`[data-tile-body="${PINNED}"]`);
     expect(body()?.dataset.tileShown).toBe("false");
     const before = body();
@@ -851,7 +849,7 @@ describe("the tile host mount", () => {
 
 describe("the mount's width floor", () => {
   const boxes = new Map<string, TestBox>();
-  const root = { x: 0, y: 0, width: 400, height: 800 };
+  const root = { x: 0, y: 0, width: 600, height: 800 };
   // The host's own observer, the one watching its root.
   const fire = () =>
     FakeObserver.made
@@ -865,11 +863,12 @@ describe("the mount's width floor", () => {
   beforeEach(() => {
     stubTileMeasure(boxes, () => root);
     boxes.clear();
-    root.width = 400;
+    root.width = 600;
     flag.on = true;
     store.state.navCollapsed = {};
     store.state.setNavCollapsed = setNavCollapsed;
     setNavCollapsed.mockClear();
+    vi.mocked(setNavSolverFold).mockClear();
   });
   afterEach(() => {
     ungrid();
@@ -880,8 +879,8 @@ describe("the mount's width floor", () => {
     vi.restoreAllMocks();
   });
 
-  it("folds the team's nav drawn only, under StrictMode, and widening ends the fold", async () => {
-    render(
+  it("never folds the team's nav, under StrictMode: a tile folds to a rail, and widening unfolds it", async () => {
+    const { container } = render(
       <StrictMode>
         <TileHostMount teamKey="acme:core" />
       </StrictMode>,
@@ -889,26 +888,30 @@ describe("the mount's width floor", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    // 400 px less a 240 px nav leaves two 80 px tiles: the nav goes first.
-    expect(navSolverFolded("acme:core")).toBe(true);
+    // 600 px less a 240 px nav leaves two 180 px tiles: one folds, and the nav stays open.
+    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
     root.width = 2000;
     fire();
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(0);
     expect(navSolverFolded("acme:core")).toBe(false);
     expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 
-  it("a team switch ends the old team's fold and solves the new team's", async () => {
+  it("a team switch solves the new team's tiles, folding neither team's nav", async () => {
     store.roots["acme:ops"] = {
       kind: "split",
       axis: "row",
       children: [leaf("ws-2"), leaf("doc:acme:ops/plan.html")],
       sizes: [50, 50],
     };
-    const { rerender } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(true);
+    const { container, rerender } = await mount("acme:core");
     rerender(<TileHostMount teamKey="acme:ops" />);
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
+    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:core", true]);
+    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:ops", true]);
     expect(navSolverFolded("acme:core")).toBe(false);
-    expect(navSolverFolded("acme:ops")).toBe(true);
+    expect(navSolverFolded("acme:ops")).toBe(false);
   });
 
   /** The team grid, registered with `box` as its laid-out area. */
@@ -932,9 +935,9 @@ describe("the mount's width floor", () => {
     container.querySelectorAll("[data-tile-host] [data-tile-rail-spacer]").length;
 
   it("with no team grid drawn, the host draws its own rail", async () => {
-    // 400 px: the nav folds and two 200 px tiles still don't fit.
+    // 600 px beside a 240 px nav: two 180 px tiles don't fit.
     const { container } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(true);
+    expect(navSolverFolded("acme:core")).toBe(false);
     expect(rails(container)).toBe(1);
     expect(spacers(container)).toBe(0);
     // The mount takes no pointer input; the rail opts back in, so a click unfolds it.
@@ -1040,15 +1043,30 @@ describe("the mount's width floor", () => {
     expect(rails(container)).toBe(0);
   });
 
-  it("a team switch never tells the new team the old team's need", async () => {
-    // The old team needs the nav; the new team has no tree, so it never does.
+  it("a team whose tiles can't keep the floor never asks for the nav, nor does the next team", async () => {
+    // The old team's tiles fold; the new team has no tree.
     const { rerender } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(true);
-    vi.mocked(setNavSolverFold).mockClear();
     rerender(<TileHostMount teamKey="acme:ops" />);
+    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:core", true]);
     expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:ops", true]);
     expect(navSolverFolded("acme:ops")).toBe(false);
     expect(navSolverFolded("acme:core")).toBe(false);
+  });
+
+  it("with tiles under the floor, a nav the person collapsed opens when they open it, and stays open", async () => {
+    store.state.navCollapsed = { "acme:core": true };
+    const { container, rerender } = await mount("acme:core");
+    // The person opens it (the toggle or ⌘B writes the stored state, and the mount re-reads it).
+    store.state.navCollapsed = { "acme:core": false };
+    rerender(<TileHostMount teamKey="acme:core" />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fire();
+    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:core", true]);
+    expect(navSolverFolded("acme:core")).toBe(false);
+    // The tiles make room instead: one folds to a rail.
+    expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
   });
 
   it("asks nothing of a nav the person collapsed", async () => {

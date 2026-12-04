@@ -52,16 +52,15 @@ export function useBarNavPx(team: string | null, consoleMode: boolean): number {
   return consoleMode || personCollapsed ? 0 : navOpenPx;
 }
 
-/** The main row's width, measured for the dock, and the fold it decides: with the nav folded
- *  first under a tile host, or with the nav as drawn in a view with none. With `fold` off (no
- *  bar, under the right slot) the width is still measured but nothing folds or says so. */
+/** The main row's width, measured for the dock, and the fold it decides, with the nav as drawn.
+ *  With `fold` off (no bar, under the right slot) the width is still measured but nothing folds
+ *  or says so. */
 export function useMainRowWidth(
   mainRow: RefObject<HTMLElement | null>,
   on: boolean,
   navPx: number,
   fold = true,
 ) {
-  const hosted = useRightBarDock((s) => s.hosted);
   // The bar is a tiles surface: with the flag off nothing is measured, so it never docks or folds.
   const [flag, setFlag] = useState(false);
   useEffect(() => {
@@ -71,16 +70,14 @@ export function useMainRowWidth(
       live = false;
     };
   }, []);
-  // The nav and the tile host are read at each measure, so a change in either re-decides the
-  // fold in place: only teardown unfolds, and an unchanged fold leaves the overlay and the line.
+  // The nav is read at each measure, so a change in it re-decides the fold in place: only
+  // teardown unfolds, and an unchanged fold leaves the overlay and the line.
   const navRef = useRef(navPx);
-  const hostedRef = useRef(hosted);
   const remeasure = useRef<(() => void) | null>(null);
   useEffect(() => {
     navRef.current = navPx;
-    hostedRef.current = hosted;
     remeasure.current?.();
-  }, [navPx, hosted]);
+  }, [navPx]);
   useEffect(() => {
     const row = mainRow.current;
     if (!on || !flag || !row) return;
@@ -88,7 +85,7 @@ export function useMainRowWidth(
       const width = row.getBoundingClientRect().width;
       const nav = navRef.current;
       useRightBarDock.setState({ mainRow: width, navPx: nav });
-      if (fold) setBarFolded(barFoldsAt(width, hostedRef.current ? 0 : nav));
+      if (fold) setBarFolded(barFoldsAt(width, nav));
     };
     measure();
     remeasure.current = measure;

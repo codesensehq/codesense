@@ -97,9 +97,6 @@ const CONTENT = "/mock-ctx/default/content";
 const params = new URLSearchParams(window.location.search);
 const run = params.get("run") ?? "tiles";
 const bars = params.get("bars") === "1";
-/** The harness nav's width (`w-48`). */
-const NAV_PX = 192;
-
 /** The probe pane a tile key's body shows. The spec names it the same way. */
 const paneOf = (key: string) => `${run}-${key.replace(/[^a-z0-9]+/gi, "-")}`;
 
@@ -116,8 +113,6 @@ interface HarnessState {
   modal: boolean;
   dragLayer: boolean;
   floor: boolean;
-  /** The floor collapsed the nav, and has not given it back. */
-  navFolded: boolean;
   /** The bar opens over the right of the tiles, as a window too narrow to dock it does. */
   over: boolean;
 }
@@ -134,7 +129,6 @@ let state: HarnessState = {
   modal: false,
   dragLayer: false,
   floor: false,
-  navFolded: false,
   over: false,
 };
 const listeners = new Set<() => void>();
@@ -289,7 +283,7 @@ const api = {
   tabs: (cell: string, keys: string[], active: string) =>
     set({ tabs: new Map([...state.tabs, [cell, { keys, active }]]) }),
   width: (px: number) => set({ width: px }),
-  nav: (open: boolean) => set({ nav: open, navFolded: false }),
+  nav: (open: boolean) => set({ nav: open }),
   floor: (on: boolean) => set({ floor: on }),
   over: (on: boolean) => set({ over: on }),
   cap: (n: number | undefined) => set({ cap: n }),
@@ -353,25 +347,20 @@ function HarnessFrame({ tileKey, children }: { tileKey: string; children: ReactN
   );
 }
 
-/** The floor over this harness's nav: the host sits beside it, so a nav the floor folded is
- *  given back from the host's width. */
+/** The floor beside this harness's nav: the host sits beside it, and the nav, as the app's, never
+ *  folds for the tiles, so the floor offers none of its width. */
 function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
-  const navGives = s.nav || s.navFolded ? NAV_PX : 0;
-  const folded = s.navFolded;
   return useMemo(
     () =>
       s.floor
         ? {
-            space: (width) => ({ width: width - (folded ? NAV_PX : 0), navWidth: navGives }),
-            onNavFold: (collapse) => {
-              if (collapse && state.nav) set({ nav: false, navFolded: true });
-              else if (!collapse && state.navFolded) set({ nav: true, navFolded: false });
-            },
+            space: (width) => ({ width, navWidth: 0 }),
+            onNavFold: () => {},
             renderRail,
             renderRailName,
           }
         : undefined,
-    [s.floor, folded, navGives],
+    [s.floor],
   );
 }
 
