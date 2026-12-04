@@ -135,3 +135,9 @@ export async function tilesFillWindow(page: Page) {
     await page.evaluate(() => window.__stores!.useViewerStore.getState().setTerminalSplitRatio(0.1));
   else await page.getByRole("button", { name: "Full screen" }).click();
 }
+
+/** Starts the app where a start landed before the Foreman workspace (the docs README, its team
+ *  active), for a spec about something else: the mock's `mock.foremanLanding` knob. The Foreman
+ *  workspace is still made; the Foreman's own specs never set this, so its landing stays tested. */
+export const skipForemanLanding = (page: Page) =>
+  page.addInitScript(() => window.localStorage.setItem("mock.foremanLanding", "off"));

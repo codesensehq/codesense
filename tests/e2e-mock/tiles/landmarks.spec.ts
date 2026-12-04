@@ -2,8 +2,10 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the

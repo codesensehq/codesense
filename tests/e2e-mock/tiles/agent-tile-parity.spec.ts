@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { randomUUID } from "node:crypto";
 
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { flipKey } from "./fixtures/flip-key";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Agents in tiles keep what the agent chat gives: with two or four agent tiles, each tile's

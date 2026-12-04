@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { holdLayout, writeLayout } from "./fixtures/app-layout";
+import { holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { leaf, split } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Opening a story lays out its arrangement in its workspace's region of the app's tiles

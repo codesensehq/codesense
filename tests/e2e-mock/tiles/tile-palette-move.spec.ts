@@ -1,8 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, layoutRev, writeLayout } from "./fixtures/app-layout";
+import {
+  activeTeamKey,
+  holdLayout,
+  layoutRev,
+  skipForemanLanding,
+  writeLayout,
+} from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * The tab menu's moves from the command palette, with tiles on (`?tiles=on`). With the notes tile

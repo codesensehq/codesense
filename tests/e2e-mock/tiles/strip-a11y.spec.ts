@@ -2,7 +2,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey } from "./fixtures/app-layout";
+import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * The open-work strip from the keyboard and a screen reader, with tiles on (`?tiles=on`): chips are

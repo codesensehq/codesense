@@ -2,9 +2,11 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { holdLayout } from "./fixtures/app-layout";
+import { holdLayout, skipForemanLanding } from "./fixtures/app-layout";
 import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * From the app's first paint, through agents opening in tiles and a story's workspace opening,
