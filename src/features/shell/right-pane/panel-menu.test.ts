@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { Workflow } from "lucide-react";
 import { renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
@@ -194,6 +194,37 @@ describe("the Go menu's team entry with tiles on", () => {
     expect(navIds(1)).not.toContain("nav.open-teams");
     expect(buildNavMenuEntries().map((e) => e.id)).not.toContain("nav.open-teams");
     expect(teams?.available?.()).toBe(false);
+  });
+});
+
+describe("the View menu under the right slot", () => {
+  beforeEach(() => {
+    tiles.on = false;
+    resetTileKeysForTests();
+    vi.mocked(rebuildMenu).mockClear();
+  });
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  /** The ids the `call`th rebuild said are gone. */
+  const hiddenIds = (call: number) => vi.mocked(rebuildMenu).mock.calls[call]?.[4] ?? [];
+  const GONE = ["viewer.toggle-right-pane", "viewer.toggle-pane-full-screen"];
+
+  it("hides nothing with the right slot off", () => {
+    renderHook(() => useRightPaneMenuSync());
+    for (const id of GONE) expect(hiddenIds(0)).not.toContain(id);
+  });
+
+  it("leaves Toggle Right Bar and Toggle Pane Full Screen out once the right slot is on, and back when it is off", async () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    renderHook(() => useRightPaneMenuSync());
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    await waitFor(() => expect(hiddenIds(1)).toEqual(expect.arrayContaining(GONE)));
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(3));
+    for (const id of GONE) expect(hiddenIds(2)).not.toContain(id);
   });
 });
 
