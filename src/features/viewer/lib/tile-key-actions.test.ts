@@ -1645,6 +1645,28 @@ describe("a file opened with the tiles on", () => {
     expect(tabsOf(cells(), PLAN).active).toBe(`docpath:acme:default/${runbook}`);
   });
 
+  it("focuses a file a workspace's own tree holds there, the bottom's say, and adds no tab in main", () => {
+    seed(TREE, PLAN);
+    const W2 = workspaceKey(TEAM, ws("w2"));
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      workspaceTileLayout: {
+        [W2]: { kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w2"), leaf(SPEC)] },
+      },
+      boundWorkspaceKeys: [W2],
+    } as never);
+    try {
+      // The nav opens into main's scope, the team's foreground.
+      expect(openFileInTiles(TEAM, `${content}/spec.md`)).toBe(true);
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+      expect([...cells().values()].flatMap((c) => c.keys)).not.toContain(SPEC);
+      expect(focusOfTeam(useTileFocus.getState().byTeam, W2).focused).toBe(SPEC);
+      expect(leafWorkspaceIds(selectScopeTileRoot(s(), W2))).toEqual(["w2", SPEC]);
+    } finally {
+      useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    }
+  });
+
   it("opens a file outside the team's content as a tab keyed by its absolute path", () => {
     seed(TREE, PLAN);
     expect(fileTileKeyOf(TEAM, "/repos/app/src/main.ts")).toBe(
