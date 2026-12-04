@@ -752,7 +752,12 @@ describe("Workbench: the bottom slot", () => {
   it("⌘\\ hides the slot, giving main the column, then shows it again (tiles on)", async () => {
     tilesFlag.on = true;
     try {
-      seed({ layoutMode: "shared", terminalVisible: true, rightPaneOpen: false });
+      seed({
+        layoutMode: "shared",
+        terminalVisible: true,
+        lastTerminalMode: "shared",
+        rightPaneOpen: false,
+      });
       slotOn();
       await mount();
       const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
@@ -765,7 +770,8 @@ describe("Workbench: the bottom slot", () => {
       // Hidden: nothing of the slot keeps height, and main takes the whole column.
       expect(section().style.flex).toBe("0 0 0px");
       expect(section().style.minHeight).toBe("");
-      expect(region().style.flex).toBe("1");
+      // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
+      expect(region().style.flexGrow).toBe("1");
       expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
 
       act(() => toggle.run());

@@ -105,7 +105,7 @@ describe("the CLI's one home with tiles on", () => {
     expect(strip.toggleTerminal).toHaveBeenCalledWith(TEAM);
   });
 
-  it("as the bottom slot: ⌘\\ is not on offer, and says why", async () => {
+  it("as the bottom slot: ⌘\\ shows or hides the slot", async () => {
     seedStrip([storyWs("1")]);
     useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "delivery" });
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
@@ -113,8 +113,10 @@ describe("the CLI's one home with tiles on", () => {
       render(<SharedWorkspaceTray teamKey={TEAM} />);
       await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
       const toggle = findShortcutAction("viewer.toggle-terminal")!;
-      expect(toggle.available?.()).toBe(false);
-      expect(toggle.unlisted?.()).toMatch(/^The bottom slot stays open; drag/);
+      expect(toggle.available?.() ?? true).toBe(true);
+      expect(toggle.unlisted?.()).toBeUndefined();
+      act(() => toggle.run());
+      expect(strip.toggleTerminal).toHaveBeenCalledWith(TEAM);
     } finally {
       act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
     }

@@ -178,9 +178,9 @@ describe("⌘\\", () => {
   it.each([true, false])("shows or hides the CLI workspace as today (tiles %s)", (on) => {
     tile.handles = on;
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal");
-    // Not re-bound, and not behind the flag: only the bottom slot turns it off.
+    // Not re-bound, and not behind the flag.
     expect(action?.defaultKeystroke).toBe("CmdOrCtrl+\\");
-    expect(action?.available?.()).toBe(true);
+    expect(action?.available?.() ?? true).toBe(true);
     expect(action?.unlisted?.()).toBeUndefined();
     run("viewer.toggle-terminal");
     expect(cascade.revealOrToggleTerminal).toHaveBeenCalledWith("acme:default");

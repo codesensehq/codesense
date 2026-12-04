@@ -170,8 +170,8 @@ export function Workbench() {
   // dock and tray around a view that is still being opened. Without any team there is none.
   const cliTeam = activeTeamName !== null ? activeTeamKey : null;
 
-  // The bottom slot (`tilesBottomSlot`): always there with a team, sized only by its top edge. The
-  // predicates below already say so; the layout reads it for the strip's row and the edge.
+  // The bottom slot (`tilesBottomSlot`): there with a team unless ⌘\ hid it, sized only by its top
+  // edge. The predicates below already say so; the layout reads it for the strip's row and the edge.
   const bottomSlot = useViewerStore(isBottomSlot);
   // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main is the primary area,
   // beside each team's nav, and the bottom is an area of its own.
@@ -419,15 +419,17 @@ export function Workbench() {
             {cliTeam &&
               !isConsole &&
               (bottomSlot ? (
-                // The slot's top edge only resizes it.
-                <SlotEdge
-                  containerRef={leftColumnRef}
-                  axis="vertical"
-                  place="bottom"
-                  mainRatio={splitRatio}
-                  setMainRatio={setSlotRatio}
-                  dragVar={TERM_SPLIT_VAR}
-                />
+                // The slot's top edge only resizes it, so a hidden slot has none.
+                terminalSplitShown && (
+                  <SlotEdge
+                    containerRef={leftColumnRef}
+                    axis="vertical"
+                    place="bottom"
+                    mainRatio={splitRatio}
+                    setMainRatio={setSlotRatio}
+                    dragVar={TERM_SPLIT_VAR}
+                  />
+                )
               ) : (
                 <TerminalSplitDivider
                   leftColumnRef={leftColumnRef}
@@ -467,7 +469,7 @@ export function Workbench() {
                           flex: terminalSplitShown
                             ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`
                             : "0 0 0px",
-                          ...(bottomSlot ? { minHeight: SLOT_FLOOR } : {}),
+                          ...(bottomSlot && terminalSplitShown ? { minHeight: SLOT_FLOOR } : {}),
                         }
                 }
               >

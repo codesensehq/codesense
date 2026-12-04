@@ -20,10 +20,10 @@ export interface BottomSlotState {
 
 /**
  * Whether the bottom of the window is a workspace slot this session (`tilesBottomSlot`, mirrored
- * once at boot into the store's `terminalLayout.bottomSlot`). The slot is always there: every
- * reader below ignores the saved `terminalVisible` and `layoutMode` while it is on, and the
- * writers of those fields keep writing them, so turning it off gives back the pane as they left
- * it.
+ * once at boot into the store's `terminalLayout.bottomSlot`). The slot shows unless ⌘\ hid it, as
+ * it hid the pane (the collapsed `viewer` layout); it has no full screen. Its readers below ignore
+ * the saved `terminalVisible` and the full-screen `layoutMode` while it is on, and the writers of
+ * those fields keep writing them, so turning it off gives back the pane as they left it.
  */
 export function isBottomSlot(s: BottomSlotState): boolean {
   return s.terminalLayout?.bottomSlot === true;
@@ -43,11 +43,11 @@ export function isMainSlot(s: BottomSlotState): boolean {
  * never in the collapsed ("viewer") layout, otherwise as `terminalVisible` says.
  * The one predicate behind "the CLI is closed" — the Agents control, the agents
  * list and the bar's reopen all read it, so they can't disagree. The bottom slot
- * shows whenever there is a team.
+ * shows with a team unless it is collapsed.
  */
 export function isTerminalColumnShown(s: TerminalColumnState, hasTeam = true): boolean {
   if (!hasTeam) return false;
-  if (isBottomSlot(s)) return true;
+  if (isBottomSlot(s)) return s.layoutMode !== "viewer";
   if (s.layoutMode === "console") return true;
   if (s.layoutMode === "viewer") return false;
   return s.terminalVisible;
@@ -72,11 +72,12 @@ export function isConsoleLayout(
   return hasTeam && !isBottomSlot(s) && s.layoutMode === "console";
 }
 
-/** The saved `terminalVisible` as the bottom's readers see it: the slot is always visible. */
+/** The saved `terminalVisible` as the bottom's readers see it: the slot is visible unless
+ *  collapsed. */
 export function isTerminalVisible(
-  s: Pick<TerminalColumnState, "terminalVisible" | "terminalLayout">,
+  s: Pick<TerminalColumnState, "layoutMode" | "terminalVisible" | "terminalLayout">,
 ): boolean {
-  return isBottomSlot(s) || s.terminalVisible;
+  return isBottomSlot(s) ? s.layoutMode !== "viewer" : s.terminalVisible;
 }
 
 /** Whether a new workspace opens in the bottom slot: it is on and main hosts no workspace. With
