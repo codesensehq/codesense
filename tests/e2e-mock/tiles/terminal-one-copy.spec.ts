@@ -3,6 +3,7 @@ import {
   activeTeamKey,
   bottomSlotOn,
   holdLayout,
+  mainSlotOn,
   tilesFillWindow,
   writeLayout,
 } from "./fixtures/app-layout";
@@ -174,13 +175,19 @@ const placeBeside = (page: Page, key: string, beside: string, side: "before" | "
     [STORE, TEAM_KEY, key, beside, side] as const,
   );
 
-/** Where each mounted tile host is: in the terminal section, or anywhere else. */
+/** Where each mounted tile host is: in the terminal section, in main's slot, or anywhere else. */
 const hostPlaces = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll("[data-tile-host-mount]")].map((el) =>
-      el.closest('[data-testid="terminal-section"]') ? "section" : "elsewhere",
+      el.closest('[data-testid="terminal-section"]')
+        ? "section"
+        : el.closest('[data-workspace-slot="main"]')
+          ? "main"
+          : "elsewhere",
     ),
   );
+/** Where the one tile host belongs: main's slot with it on, else the terminal section. */
+const hostPlace = async (page: Page) => ((await mainSlotOn(page)) ? "main" : "section");
 
 const setTerminalVisible = (page: Page, visible: boolean) =>
   page.evaluate((v) => window.__stores!.useViewerStore.getState().setTerminalVisible(v), visible);
@@ -193,9 +200,10 @@ test("one tile host mounts in the terminal section while it shows; hidden, the f
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   // The bottom slot ignores the saved visibility: it always shows.
   const slot = await bottomSlotOn(page);
+  const place = await hostPlace(page);
   for (const visible of [true, false, true]) {
     await setTerminalVisible(page, visible);
-    await expect.poll(() => hostPlaces(page)).toEqual(visible || slot ? ["section"] : []);
+    await expect.poll(() => hostPlaces(page)).toEqual(visible || slot ? [place] : []);
     if (!visible && !slot) {
       await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
       await expect(page.locator("[data-tile-frame]")).toHaveCount(0);
@@ -220,7 +228,7 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
 
   // One tile host draws the workspaces: no terminal display mounts outside it.
-  expect(await hostPlaces(page)).toEqual(["section"]);
+  expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
   expect(await displaysOutsideHost(page)).toBe(0);
 
   const beside = { beside: CONTENT_WS, axis: "row", side: "after" };
@@ -309,7 +317,7 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   }
   await write(page, "after the gestures\r\n");
   await expect.poll(() => textOf(page)).toContain("after the gestures");
-  expect(await hostPlaces(page)).toEqual(["section"]);
+  expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
   expect(await displaysOutsideHost(page)).toBe(0);
 
   // Its tile tab's × with a job running asks first, naming the job; Cancel keeps it all.

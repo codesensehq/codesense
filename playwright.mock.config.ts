@@ -75,6 +75,27 @@ export default defineConfig({
         },
       },
     },
+    // Main's content area as the workspace slot (`mock.tilesMainWorkspace`, which needs the bottom
+    // slot): its own spec, and the one-copy terminal spec, whose CLI now draws in main.
+    {
+      name: "tiles-main-workspace-chromium",
+      testMatch: /tiles\/(?:main-workspace|terminal-one-copy)\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(BASE_URL).origin,
+              localStorage: [
+                { name: "mock.tilesBottomSlot", value: "on" },
+                { name: "mock.tilesMainWorkspace", value: "on" },
+              ],
+            },
+          ],
+        },
+      },
+    },
   ],
   webServer: process.env.BASE_URL
     ? undefined

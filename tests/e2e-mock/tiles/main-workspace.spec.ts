@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+import { activeTeamKey, mainSlotOn } from "./fixtures/app-layout";
+import {
+  TEAM_KEY,
+  cellTabs,
+  docKey,
+  docPath,
+  longMarkdown,
+  serveFiles,
+} from "./fixtures/file-tiles";
+
+/**
+ * Main's content area as the workspace slot (`tilesMainWorkspace`, with tiles and the bottom
+ * slot on): the one CLI and its strip sit in main beside the Context nav, the bottom draws its
+ * frame with no workspace, a file open lands as a tile in main with no viewer tab, and main's
+ * frame is the same node across a workspace and a team switch.
+ */
+
+const GUIDE = "guide.md";
+// The mock's second team, with more than one workspace.
+const ORG = "abacus/labs";
+const TEAM = "riverside";
+const RIVERSIDE = `${ORG}:${TEAM}`;
+
+// Every test here runs with both slot settings on, whatever project runs it.
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("mock.tilesBottomSlot", "on");
+    localStorage.setItem("mock.tilesMainWorkspace", "on");
+  });
+});
+
+async function openMain(page: Page) {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+}
+
+const mainFrame = (page: Page) => page.locator("[data-workspace-slot='main']");
+const viewerTabs = (page: Page) =>
+  page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().openTabs[teamKey] ?? [],
+    TEAM_KEY,
+  );
+
+test("main holds the CLI and its strip beside the nav, and the bottom has no workspace @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openMain(page);
+  await expect(mainFrame(page).getByTestId("global-cli")).toBeVisible();
+  // The strip's row tops main; with no workspace open, the foreground's empty state fills it.
+  await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
+    1,
+  );
+  await expect(page.locator("[data-xterm-host]")).toHaveCount(1);
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  // The nav stays on main's left; no team viewer draws.
+  await expect(page.locator("[data-viewer-content]")).toHaveCount(0);
+});
+
+test("a file open lands as a tile in main, never as a viewer tab @p0", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openMain(page);
+  await serveFiles(page, { [GUIDE]: longMarkdown("Guide", "lanterns", 10) });
+  // The viewer's open, the sink every nav, palette and link open calls.
+  await page.evaluate(
+    ([teamKey, path]) => window.__stores!.useViewerStore.getState().openFile(teamKey, "", path),
+    [TEAM_KEY, docPath(GUIDE)] as const,
+  );
+  await expect
+    .poll(async () => Object.values(await cellTabs(page)).flat())
+    .toContain(docKey(GUIDE));
+  expect((await viewerTabs(page)).map((tab: { path: string }) => tab.path)).not.toContain(
+    docPath(GUIDE),
+  );
+  // And the title bar draws no viewer tabs to show it in.
+  await expect(page.getByTestId("title-bar-middle").getByRole("tab")).toHaveCount(0);
+});
+
+test("main's frame is the same node across a workspace switch and a team switch @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=teams&tiles=on");
+  await expect.poll(() => mainSlotOn(page), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).not.toMatch(/undefined|null/);
+  const first = await activeTeamKey(page);
+  expect(first).not.toBe(RIVERSIDE);
+  await page.evaluate(
+    ([org, team]) => {
+      const store = window.__stores!.useOrgStore.getState();
+      store.setActiveOrg(org);
+      store.setActiveTeam(team);
+    },
+    [ORG, TEAM] as const,
+  );
+  await expect.poll(() => activeTeamKey(page), { timeout: 30_000 }).toBe(RIVERSIDE);
+  await expect(mainFrame(page)).toBeVisible();
+  await mainFrame(page).evaluate((el) => el.setAttribute("data-probe", "kept"));
+
+  // Another of the team's workspaces.
+  const other = await page.evaluate((teamKey) => {
+    const s = window.__stores!.useViewerStore.getState();
+    const ids = (s.workspaces[teamKey] ?? []).map((w: { id: string }) => w.id);
+    return ids.find((id: string) => id !== s.activeWorkspace[teamKey]) ?? null;
+  }, RIVERSIDE);
+  expect(other).not.toBeNull();
+  await page.evaluate(
+    ([teamKey, id]) => window.__stores!.useViewerStore.getState().switchWorkspace(teamKey, id),
+    [RIVERSIDE, other!] as const,
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+        RIVERSIDE,
+      ),
+    )
+    .toBe(other);
+  await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
+
+  // Back to the team the window started on.
+  const at = first.lastIndexOf(":");
+  await page.evaluate(
+    ([org, team]) => {
+      const store = window.__stores!.useOrgStore.getState();
+      store.setActiveOrg(org);
+      store.setActiveTeam(team);
+    },
+    [first.slice(0, at), first.slice(at + 1)] as const,
+  );
+  await expect.poll(() => activeTeamKey(page)).toBe(first);
+  await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
+});

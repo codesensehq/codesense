@@ -205,6 +205,7 @@ jobs:
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts
           --project=tiles-webkit --project=tiles-chromium --project=tiles-bottom-slot-chromium
+          --project=tiles-main-workspace-chromium
           --grep @p0
       - name: Upload failure traces
         if: failure()
@@ -222,6 +223,7 @@ jobs:
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts
           --project=tiles-webkit --project=tiles-chromium --project=tiles-bottom-slot-chromium
+          --project=tiles-main-workspace-chromium
           --grep @p1 --pass-with-no-tests
           --reporter=list,json
       - name: Upload the @p1 report

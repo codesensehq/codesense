@@ -107,8 +107,9 @@ export const mainSlotOn = (page: Page) =>
   });
 
 /** Gives the tiles the window's height: the CLI's Full screen, or, as the bottom slot (which has
- *  no full screen), the slot at main's floor. */
+ *  no full screen), the slot at main's floor. In main's slot the tiles already fill main. */
 export async function tilesFillWindow(page: Page) {
+  if (await mainSlotOn(page)) return;
   if (await bottomSlotOn(page))
     await page.evaluate(() => window.__stores!.useViewerStore.getState().setTerminalSplitRatio(0.1));
   else await page.getByRole("button", { name: "Full screen" }).click();
