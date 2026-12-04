@@ -14,7 +14,7 @@ import type { Workspace } from "@/shared/stores/viewer-store";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { leafWorkspaceIds, splitAt } from "@/shared/tiling/mosaic-tree";
 
-import { NO_PARTY_MEMBER, NO_PARTY_ROOM, partyTarget } from "./party-member";
+import { partyReason, partyTarget } from "./party-member";
 import {
   commitTileLayout,
   focusedTileOf,
@@ -48,11 +48,9 @@ export function openPartyTab(teamKey: string, key: string): boolean {
  *  the header ⋯ item both land here. */
 export function openPartyChat(teamKey: string, workspace: Workspace): void {
   const target = partyTarget(workspace, useInboxSessionsStore.getState().sessions);
-  if (target.kind === "open" || target.kind === "loading") {
-    openPartyTab(teamKey, target.key);
-    return;
-  }
-  toast.info(target.kind === "no-room" ? NO_PARTY_ROOM : NO_PARTY_MEMBER, { id: "party-chat" });
+  const reason = partyReason(target);
+  if (reason) toast.info(reason, { id: "party-chat" });
+  else if (target.kind === "open" || target.kind === "loading") openPartyTab(teamKey, target.key);
 }
 
 /** `key` as a tile of its own right of the focused tile (else the first), as Split Right does.

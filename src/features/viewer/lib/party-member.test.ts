@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { Workspace } from "@/shared/stores/viewer-store";
 import type { SessionListRow } from "@/tauri/commands";
 
-import { NO_PARTY_MEMBER, NO_PARTY_ROOM, partyMember, partyTarget } from "./party-member";
+import { partyMember, partyReason, partyTarget } from "./party-member";
 
 const ROOM = "story:431";
 
@@ -127,8 +127,12 @@ describe("partyTarget", () => {
     expect(partyTarget(named, [row({})])).toEqual({ kind: "no-member" });
   });
 
-  it("says why in one sentence each", () => {
-    expect(NO_PARTY_MEMBER).toBe("No agent has joined this workspace's party chat yet.");
-    expect(NO_PARTY_ROOM).toBe("This workspace has no party chat.");
+  it("says why in one sentence each, and nothing when it opens", () => {
+    expect(partyReason({ kind: "no-member" })).toBe(
+      "No agent has joined this workspace's party chat yet.",
+    );
+    expect(partyReason({ kind: "no-room" })).toBe("This workspace has no party chat.");
+    expect(partyReason({ kind: "open" })).toBeNull();
+    expect(partyReason({ kind: "loading" })).toBeNull();
   });
 });

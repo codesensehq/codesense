@@ -60,7 +60,7 @@ import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { AbsentAgentsItem } from "./workspace-header-slot";
-import { NO_PARTY_MEMBER, NO_PARTY_ROOM, partyMember, partyTarget } from "../lib/party-member";
+import { partyMember, partyReason, partyTarget } from "../lib/party-member";
 import { openPartyChat } from "../lib/open-party-tab";
 import { WorkspacePartyButton } from "./workspace-party-button";
 import {
@@ -431,7 +431,7 @@ const NO_STORY_LEAD = "No story lead is running.";
 function PartyChatItem({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const kind = useInboxSessionsStore((s) => partyTarget(workspace, s.sessions).kind);
   const keystroke = formatKeystrokeDisplay(useEffectiveShortcut("viewer.open-group-chat"));
-  const reason = kind === "no-member" ? NO_PARTY_MEMBER : kind === "no-room" ? NO_PARTY_ROOM : null;
+  const reason = partyReason({ kind });
   return (
     <DimmedMenuItem
       reason={reason}

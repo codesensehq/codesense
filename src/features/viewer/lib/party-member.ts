@@ -39,11 +39,6 @@ export function partyMember(
   return row ? { handle: row.handle, sessionId: row.sessionId! } : null;
 }
 
-/** Why a workspace's party chat can't open: no live agent has joined its room yet. */
-export const NO_PARTY_MEMBER = "No agent has joined this workspace's party chat yet.";
-/** Why a workspace's party chat can't open: it has no room (the root workspace). */
-export const NO_PARTY_ROOM = "This workspace has no party chat.";
-
 /** What opening `workspace`'s party chat does: open its room's Party tab (`key`), or say why not.
  *  While the sessions aren't loaded yet it is `loading`, which opens too, so a false "no member"
  *  never shows. */
@@ -66,4 +61,12 @@ export function partyTarget(
     sessions,
   );
   return member ? { kind: "open", key } : { kind: "no-member" };
+}
+
+/** Why `target`'s party chat can't open, one sentence; null when it opens. No live agent has
+ *  joined its room yet, or it has no room (the root workspace). */
+export function partyReason(target: Pick<PartyTarget, "kind">): string | null {
+  if (target.kind === "no-member") return "No agent has joined this workspace's party chat yet.";
+  if (target.kind === "no-room") return "This workspace has no party chat.";
+  return null;
 }
