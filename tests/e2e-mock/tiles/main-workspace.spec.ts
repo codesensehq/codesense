@@ -236,6 +236,71 @@ test("main's frame is the same node across a workspace switch and a team switch 
   await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
 });
 
+test("a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=teams&tiles=on");
+  await expect.poll(() => mainSlotOn(page), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).not.toMatch(/undefined|null/);
+  await page.evaluate(
+    ([org, team]) => {
+      const store = window.__stores!.useOrgStore.getState();
+      store.setActiveOrg(org);
+      store.setActiveTeam(team);
+    },
+    [ORG, TEAM] as const,
+  );
+  await expect.poll(() => activeTeamKey(page), { timeout: 30_000 }).toBe(RIVERSIDE);
+
+  // One of the team's workspaces that main isn't showing, bound to the bottom.
+  const w = await page.evaluate((teamKey) => {
+    const s = window.__stores!.useViewerStore.getState();
+    const id = (s.workspaces[teamKey] ?? [])
+      .map((ws: { id: string }) => ws.id)
+      .find((id: string) => id !== s.activeWorkspace[teamKey]);
+    return id ?? null;
+  }, RIVERSIDE);
+  expect(w).not.toBeNull();
+  await expect.poll(() => page.evaluate(() => window.__slotAreas !== undefined)).toBe(true);
+  const areaOf = () =>
+    page.evaluate(([teamKey, id]) => window.__slotAreas!.areaOfWorkspace(teamKey, id), [
+      RIVERSIDE,
+      w!,
+    ] as const);
+  expect(
+    await page.evaluate(
+      ([teamKey, id]) => {
+        const areas = window.__slotAreas!;
+        return areas.sendWorkspaceToArea(areas.workspaceScopeOf(teamKey, id)!, "bottom");
+      },
+      [RIVERSIDE, w!] as const,
+    ),
+  ).toBe(true);
+  expect(await areaOf()).toBe("bottom");
+  const bottom = page.locator("[data-tile-area='bottom']");
+  await expect(bottom.locator("[data-tile-host-mount]")).toBeVisible();
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveCount(0);
+
+  // The Workspaces page's open shows it in main: it leaves the bottom, which is empty again.
+  await page.getByRole("radio", { name: "Workspaces" }).click();
+  const row = page.locator(`[data-nav-pane='workspaces'] [data-workspace-row='${w}']`);
+  await row.locator("button[aria-current], button:not([aria-label])").first().click();
+  await expect.poll(areaOf).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+        RIVERSIDE,
+      ),
+    )
+    .toBe(w);
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
+  await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
+});
+
 test("on a narrow window, main's tiles keep the right bar docked as long as the tiles do without the slot @p1", async ({
   page,
 }) => {
