@@ -269,15 +269,33 @@ const VIEW_ITEM_IDS: &[&str] = &[
     "viewer.open-story-dashboard",
 ];
 
-/// The View items a rebuild draws: every one but those the frontend says are gone for this
-/// session (`hidden`), so a gone action has no item rather than a dead one.
+/// Whether the View menu lists Toggle Pane Full Screen: not with tiles on, which have no right
+/// pane to maximise. Tiles are fixed for the session, so the startup menu leaves it out before
+/// the frontend's first rebuild.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn visible_menu_ids(hidden: &[String]) -> Vec<&'static str> {
+pub fn pane_full_screen_listed(tiles: bool) -> bool {
+    !tiles
+}
+
+/// The View items a build draws: every one but those the frontend says are gone for this
+/// session (`hidden`) and, with tiles on, the pane full screen, so a gone action has no item
+/// rather than a dead one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn visible_menu_ids(hidden: &[String], tiles: bool) -> Vec<&'static str> {
     VIEW_ITEM_IDS
         .iter()
         .copied()
         .filter(|id| !hidden.iter().any(|h| h == id))
+        .filter(|id| *id != "viewer.toggle-pane-full-screen" || pane_full_screen_listed(tiles))
         .collect()
+}
+
+/// The View items `app`'s menu draws, with the session's tiles flag (off when none is managed).
+#[cfg(target_os = "macos")]
+fn view_item_ids<R: Runtime>(app: &AppHandle<R>, hidden: &[String]) -> Vec<&'static str> {
+    let tiles =
+        tauri::Manager::try_state::<crate::flags::TilesFlag>(app).is_some_and(|flag| flag.is_on());
+    visible_menu_ids(hidden, tiles)
 }
 
 /// Build the full menu tree from `MENU_ITEMS` + the user's overrides and
@@ -333,9 +351,9 @@ fn build_menu_internal<R: Runtime>(
         .select_all()
         .build()?;
 
-    // The View items, less those the frontend says are gone for this session.
+    // The View items, less those gone for this session.
     let mut view_builder = SubmenuBuilder::new(app, "View");
-    for id in visible_menu_ids(hidden) {
+    for id in view_item_ids(app, hidden) {
         view_builder = view_builder.item(&build_item(app, id, items)?);
     }
     // SW-RP-1: append the registry-driven Panels submenu (close/re-open panels)
@@ -522,7 +540,7 @@ mod items {
     #[test]
     fn visible_menu_ids_draws_every_view_item_with_none_hidden() {
         assert_eq!(
-            visible_menu_ids(&[]),
+            visible_menu_ids(&[], false),
             vec![
                 "viewer.toggle-terminal",
                 "viewer.toggle-right-pane",
@@ -541,7 +559,7 @@ mod items {
             "no.such-item".to_string(),
         ];
         assert_eq!(
-            visible_menu_ids(&hidden),
+            visible_menu_ids(&hidden, false),
             vec![
                 "viewer.toggle-terminal",
                 "viewer.toggle-console",
