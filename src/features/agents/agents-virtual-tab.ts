@@ -35,17 +35,18 @@ export function openAgentsTab(opts?: { keepLayout?: boolean }): void {
 }
 
 /** Open (or focus) the Agents tab on its Agents view; with `key`, that agent is selected
- *  (behind the routine page's leave guard, from either view). An archived agent is listed
- *  only with archived ones shown, so opening one shows them. With `addRoutine`, New
- *  routine opens under the agent. */
+ *  (behind the routine page's leave guard, from either view), then `after` runs. An archived
+ *  agent is listed only with archived ones shown, so opening one shows them. With `addRoutine`,
+ *  New routine opens under the agent. */
 export function openAgents(
   key?: string,
   archived = false,
   addRoutine: boolean | RoutineCreateSeed = false,
+  after?: () => void,
 ): void {
   const agents = useAgentsStore.getState();
   if (archived) agents.setIncludeArchived(true);
-  if (key) showAgent(key, addRoutine);
+  if (key) showAgent(key, addRoutine, after);
   else if (addRoutine) chooseRoutineAgent(addRoutine === true ? undefined : addRoutine);
   else switchView("agents");
   openAgentsTab();
@@ -53,8 +54,8 @@ export function openAgents(
 
 /** Open the saved definition's editor, including a definition archived while its session runs. */
 export function openAgentEditor(key: string, archived = false): void {
-  openAgents(key, archived);
-  useAgentsStore.getState().setView("edit");
+  // The editor shows only once the move is allowed: never behind a parked discard prompt.
+  openAgents(key, archived, false, () => useAgentsStore.getState().setView("edit"));
 }
 
 /**
@@ -67,8 +68,10 @@ export async function openAgentRunning(key: string): Promise<void> {
   const store = useAgentsStore.getState();
   if (store.rows === null) await store.loadList();
   const match = matchAgentRow(useAgentsStore.getState().rows ?? [], key);
-  openAgents(match?.key ?? key, match?.archived ?? false);
-  useAgentsStore.getState().showRunning();
+  // Running shows only once the move is allowed: never behind a parked discard prompt.
+  openAgents(match?.key ?? key, match?.archived ?? false, false, () =>
+    useAgentsStore.getState().showRunning(),
+  );
 }
 
 /**
