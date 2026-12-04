@@ -540,7 +540,8 @@ function RowMenu({
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   if (!row.named && !workspace) return null;
   const unsaved = row.named && !row.saved;
-  // The Foreman workspace is never closed or deleted.
+  // The Foreman workspace is never duplicated (a copy would run a second Foreman), closed or
+  // deleted.
   const stays = isForemanWorkspaceId(row.id);
   return (
     <DropdownMenu>
@@ -581,9 +582,11 @@ function RowMenu({
               Rename
               <span className="ml-auto text-xs text-muted-foreground">F2</span>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, row.id)}>
-              Duplicate
-            </DropdownMenuItem>
+            {!stays && (
+              <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, row.id)}>
+                Duplicate
+              </DropdownMenuItem>
+            )}
             {!unsaved && !stays && (
               <>
                 <DropdownMenuSeparator />

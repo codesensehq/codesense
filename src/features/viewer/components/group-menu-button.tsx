@@ -469,12 +469,15 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
               </DropdownMenuItem>
             )}
             <OpenInNewWindowItem target={homeTarget(teamKey)} />
-            <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, named.id)}>
-              Duplicate
-            </DropdownMenuItem>
-            {/* The Foreman workspace is never closed or deleted. */}
+            {/* The Foreman workspace is never duplicated (a copy would run a second Foreman),
+                closed or deleted. */}
             {!isForemanWorkspaceId(named.id) && (
               <>
+                <DropdownMenuItem
+                  onSelect={() => void duplicateNamedWorkspaceTile(teamKey, named.id)}
+                >
+                  Duplicate
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, named.id)}>
                   {named.saved ? "Close" : "Close…"}
                 </DropdownMenuItem>

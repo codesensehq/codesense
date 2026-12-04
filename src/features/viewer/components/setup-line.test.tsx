@@ -334,6 +334,8 @@ describe("SW-XS-10 review r1: a Step 1 phase failure renders Retry", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     });
     expect(retryCreate).toHaveBeenCalledWith(TEAM, WS);
+    // A copy that failed isn't an agent's start: the setup guide isn't offered.
+    expect(screen.queryByRole("button", { name: "Setup guide" })).toBeNull();
   });
 });
 
@@ -371,16 +373,15 @@ describe("SW-XS-10 AC5: one always-mounted status region; each phase once; failu
     for (const b of screen.getAllByRole("button")) expect(b.tagName).toBe("BUTTON");
   });
 
-  it("the Foreman workspace's failed start adds the setup guide; another workspace's doesn't", () => {
+  it("an agent's failed start, the Foreman's or another's, offers the setup guide", () => {
     const failed = { Foreman: { kind: "failed" as const, agent: "Foreman", reason: "no CLI" } };
-    seed({ agentRuns: failed });
-    const { unmount } = render(<Line />);
-    expect(screen.queryByRole("button", { name: "Setup guide" })).toBeNull();
-    unmount();
-    seed({ id: FOREMAN_WORKSPACE_ID, kind: "named", agentRuns: failed });
-    render(<Line />);
-    fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
-    expect(openSetup).toHaveBeenCalledTimes(1);
+    for (const ws of [{}, { id: FOREMAN_WORKSPACE_ID, kind: "named" as const }]) {
+      seed({ ...ws, agentRuns: failed });
+      const { unmount } = render(<Line />);
+      fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
+      unmount();
+    }
+    expect(openSetup).toHaveBeenCalledTimes(2);
   });
 });
 

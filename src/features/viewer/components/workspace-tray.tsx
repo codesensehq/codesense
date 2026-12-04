@@ -1650,8 +1650,10 @@ export function WorkspaceTray({
   // the last of them is restored (here or anywhere) it has nothing left to offer and closes.
   const menuOnRoot = workspaces.find((w) => w.id === chipMenu?.id)?.kind === "root";
   const rootMenuEmpty = !!chipMenu && menuOnRoot && chipHiddenTabs.length === 0;
-  // Nor is the Foreman workspace: its menu keeps everything but Hide, Restore and End.
-  const menuStays = menuOnRoot || isForemanWorkspaceId(chipMenu?.id);
+  // Nor is the Foreman workspace ended or hidden; one minimized by another route still restores.
+  const menuOnForeman = isForemanWorkspaceId(chipMenu?.id);
+  const menuStays = menuOnRoot || menuOnForeman;
+  const menuShows = !menuOnRoot && !(menuOnForeman && !chipMenu?.minimized);
   // Architecture: closing an emptied native menu also settles its host request.
   useEffect(() => {
     // Settle the external host after render, along with this component's menu state.
@@ -1764,10 +1766,10 @@ export function WorkspaceTray({
               />
             ))}
           </div>
-          {!menuStays && <div role="separator" className="my-1 border-t border-border" />}
+          {menuShows && <div role="separator" className="my-1 border-t border-border" />}
         </>
       )}
-      {menuStays ? null : chipMenu.minimized ? (
+      {!menuShows ? null : chipMenu.minimized ? (
         <PositionedMenuItem
           type="button"
           onClick={() => {
