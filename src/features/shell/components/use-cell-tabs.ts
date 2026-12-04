@@ -47,7 +47,7 @@ import {
   type CellTabsMap,
 } from "@/shared/tiling/tile-tabs";
 
-import { closeFailureToast } from "../lib/close-failure-toast";
+import { sayIfCloseFails } from "../lib/close-failure-toast";
 
 import {
   controlsOfTab,
@@ -152,12 +152,12 @@ export function useCellTabs(
       // ends a shell or drops unsaved edits; a file's goes as ⌘W does, so ⇧⌘T reopens it.
       onClose: (cell, key) => {
         const file = tileKindOf(key) === "file";
-        if (scopeId && file && closeTabInTiles(scopeId, cell, key)) return;
-        if (teamKey && (isTerminalTileKey(key) || file)) {
-          const name = describe(key).name;
-          closeTileTab(teamKey, cell, key, { ask: confirmEnd }).then(
-            (result) => closeFailureToast(result, name),
-            (rejected: unknown) => closeFailureToast({ rejected }, name),
+        const inTiles = scopeId && file ? closeTabInTiles(scopeId, cell, key) : null;
+        if (inTiles) sayIfCloseFails(inTiles, describe(key).name);
+        else if (teamKey && (isTerminalTileKey(key) || file)) {
+          sayIfCloseFails(
+            closeTileTab(teamKey, cell, key, { ask: confirmEnd }),
+            describe(key).name,
           );
         } else setCells((c) => closeTab(c, cell, key).cells);
       },

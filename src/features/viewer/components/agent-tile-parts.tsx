@@ -18,7 +18,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { isForemanAgent } from "@/features/foreman/open-foreman";
-import { closeFailureToast } from "@/features/shell/lib/close-failure-toast";
+import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { openAgentFullView, teamAgentPage } from "@/features/inbox/lib/agent-full-view";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
@@ -131,7 +131,6 @@ export function AgentTileStopHost() {
   return dialog;
 }
 
-/** The agent's ⋯ rows, after the tab's own. `teamKey` is the team whose tiles hold the tab. */
 /** The name the agent tab `tileKey` shows: its session's rename, else the agent's name. */
 function agentTabName(tileKey: string): string {
   const sessions = tileTabSessionsOf([tileKey], useInboxSessionsStore.getState().sessions);
@@ -139,6 +138,7 @@ function agentTabName(tileKey: string): string {
   return renamed ?? tabFaceOfKey(tileKey).name;
 }
 
+/** The agent's ⋯ rows, after the tab's own. `teamKey` is the team whose tiles hold the tab. */
 export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
   const ref = tileRefOfKey(tileKey);
   const found = useInboxSessionsStore(
@@ -257,10 +257,9 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           onSelect={() => {
             const cell = cellOfTab();
             if (!cell) return;
-            const name = agentTabName(tileKey);
-            closeTileTab(teamKey, cell, tileKey, { ask: confirmEnd }).then(
-              (result) => closeFailureToast(result, name),
-              (rejected: unknown) => closeFailureToast({ rejected }, name),
+            sayIfCloseFails(
+              closeTileTab(teamKey, cell, tileKey, { ask: confirmEnd }),
+              agentTabName(tileKey),
             );
           }}
         >

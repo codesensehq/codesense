@@ -183,7 +183,9 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
   it("closes a file's tab by its ✕ or its unsaved dot as ⌘W does, so ⇧⌘T can reopen it", () => {
     // The tile keys take the close when the tiles are on screen; the bar's own close is the
     // fallback. The dot is the ✕'s button while the file is dirty: both call onClose.
-    tiles.closeTabInTiles.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    tiles.closeTabInTiles
+      .mockReturnValueOnce(Promise.resolve({ closed: true }))
+      .mockReturnValueOnce(Promise.resolve({ closed: true }));
     const { hook } = mount();
     act(() => hook.result.current.view.onClose(BOARD, NOTES));
     act(() => setTileFileDirty(NOTES, true));
@@ -292,6 +294,34 @@ describe("a tile tab's close that doesn't happen", () => {
       description: "host gone",
     });
     expect(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(BOARD)?.keys).toContain(SHELL);
+  });
+
+  it("a file tab's close whose check failed says so, naming the file", async () => {
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.resolve(refused("checkFailed")));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “notes.md”", {
+      description: "fix for checkFailed",
+    });
+  });
+
+  it("a file tab's rejected close says so", async () => {
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.reject(new Error("host gone")));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “notes.md”", {
+      description: "host gone",
+    });
+  });
+
+  it("a file tab whose discard was declined stays silent", async () => {
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.resolve(refused("unsavedEdits")));
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(toasts.error).not.toHaveBeenCalled();
   });
 
   it.each(["cancelled", "notHeld"])("a %s close stays silent", async (reason) => {
