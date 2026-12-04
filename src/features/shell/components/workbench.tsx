@@ -178,8 +178,11 @@ export function Workbench() {
   // beside each team's nav, and the bottom is an area of its own.
   const mainSlot = useViewerStore(isMainSlot);
   // With nothing bound to it, the bottom starts collapsed to its edge's floor, its Agents list
-  // beside it; its edge expands it to the saved split again, for the rest of the session.
+  // beside it; its edge expands it to the saved split again, for the rest of the session. So does
+  // showing a workspace: once it has, emptying it (its workspace moved to main) keeps its height.
   const [bottomExpanded, setBottomExpanded] = useState(false);
+  const bottomBound = useSlotAreas((s) => s.bindings[BOTTOM_AREA] !== undefined);
+  if (mainSlot && bottomBound && !bottomExpanded) setBottomExpanded(true);
   const bottomCollapsed = useSlotAreas(
     (s) => mainSlot && !bottomExpanded && !areaShows(s, BOTTOM_AREA, cliTeam),
   );
