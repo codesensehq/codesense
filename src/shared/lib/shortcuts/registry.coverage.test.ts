@@ -596,9 +596,12 @@ describe("SHORTCUT_ACTIONS", () => {
     }
   });
 
-  it("every action has menuPath set", () => {
+  it("every action has menuPath set, except those with no native menu item", () => {
+    // Party chat (⌥⌘G) has no item in the native menu, so no path that names one.
+    const notInMenu = new Set(["viewer.open-group-chat"]);
     for (const action of SHORTCUT_ACTIONS) {
-      expect(action.menuPath, action.id).toBeDefined();
+      if (notInMenu.has(action.id)) expect(action.menuPath, action.id).toBeUndefined();
+      else expect(action.menuPath, action.id).toBeDefined();
     }
   });
 

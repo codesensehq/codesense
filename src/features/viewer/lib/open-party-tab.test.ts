@@ -30,6 +30,10 @@ vi.mock("@/shared/stores/status-line-store", async (actual) => ({
   postStatusLine: status.post,
 }));
 
+const toasts = vi.hoisted(() => ({ info: vi.fn() }));
+vi.mock("sonner", () => ({ toast: toasts }));
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
@@ -43,7 +47,9 @@ import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
 
-import { openPartyTab } from "./open-party-tab";
+import type { SessionListRow } from "@/tauri/commands";
+
+import { openPartyChat, openPartyTab } from "./open-party-tab";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
 
 installTerminalLayoutHarness();
@@ -80,6 +86,7 @@ function seed(focus: string) {
   useTileFocus.setState({ byTeam: {} });
   useTileFocus.getState().focusTile(TEAM, focus);
   status.post.mockClear();
+  toasts.info.mockClear();
 }
 
 beforeEach(async () => {
@@ -119,5 +126,50 @@ describe("openPartyTab", () => {
     expect(openPartyTab(TEAM, PARTY)).toBe(true);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PARTY, PLAN]);
     expect(status.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("openPartyChat", () => {
+  const member = {
+    sessionId: "tab-pip",
+    handle: "pip",
+    state: "idle",
+    chatWorkspaceId: "generic:/w1",
+  } as SessionListRow;
+
+  it("opens the room's Party tab once an agent has joined it", () => {
+    seed(PLAN);
+    useInboxSessionsStore.setState({ sessions: [member] });
+    openPartyChat(TEAM, ws("w1"));
+    expect(tabsOf(cells(), PLAN).keys).toContain(PARTY);
+    expect(toasts.info).not.toHaveBeenCalled();
+  });
+
+  it("opens it while the sessions are still loading, never a false no-member", () => {
+    seed(PLAN);
+    useInboxSessionsStore.setState({ sessions: null });
+    openPartyChat(TEAM, ws("w1"));
+    expect(tabsOf(cells(), PLAN).keys).toContain(PARTY);
+    expect(toasts.info).not.toHaveBeenCalled();
+  });
+
+  it("says no agent has joined, and opens nothing, while the room has no member", () => {
+    seed(PLAN);
+    useInboxSessionsStore.setState({ sessions: [{ ...member, state: "exited" }] });
+    openPartyChat(TEAM, ws("w1"));
+    expect(tabsOf(cells(), PLAN).keys).not.toContain(PARTY);
+    expect(toasts.info).toHaveBeenCalledWith(
+      "No agent has joined this workspace's party chat yet.",
+      { id: "party-chat" },
+    );
+  });
+
+  it("says the root workspace has no party chat", () => {
+    seed(PLAN);
+    useInboxSessionsStore.setState({ sessions: [member] });
+    openPartyChat(TEAM, { id: "root", kind: "root", cwd: "/", status: "ready" } as Workspace);
+    expect(toasts.info).toHaveBeenCalledWith("This workspace has no party chat.", {
+      id: "party-chat",
+    });
   });
 });
