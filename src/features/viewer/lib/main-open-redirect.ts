@@ -18,7 +18,7 @@ export const PRIVATE_FILE_OFF =
 
 /**
  * Opens `filePath` as a tile in main, the active team's foreground, and says whether it did. A
- * file of another team opens there too, read-only by its path, with no team switch. An anchor is
+ * file of another team opens there too, keyed by its path, with no team switch. An anchor is
  * dropped: the file opens at its top. An open the user did not ask for (`keepLayout`) leaves the
  * keyboard where it is. False with main's slot off and with no team, so the viewer opens it. A
  * private file the tiles refuse opens nowhere, and the status line says why.
