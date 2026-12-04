@@ -269,6 +269,9 @@ export interface ShortcutAction {
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
+  /** Whether the action is gone for this session: true, it has no Go menu item and no Settings
+   *  row (its `available` should say false too). Unset, it shows. */
+  hidden?: () => boolean;
   /** The OS capability the action needs. With it off the action never fires, holds no chord and
    *  has no Settings row. */
   capability?: CapabilityKey;
@@ -358,8 +361,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "global",
     windowScope: "main",
     // With tiles on the context repo is the only switch: no team entry point, so the chord does
-    // nothing and the Go menu leaves the item out (`panel-menu.ts`).
+    // nothing, and neither the Go menu nor Settings lists it.
     available: () => !tileKeysOn(),
+    hidden: tileKeysOn,
     run: () =>
       void import("@/features/shell/manage-teams-virtual-tab").then((m) => m.openManageTeams()),
   },

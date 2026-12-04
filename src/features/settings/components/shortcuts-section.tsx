@@ -28,10 +28,13 @@ function shortcutRowSpec(action: ShortcutAction): SettingRowSpec {
   };
 }
 
-/** Row specs for every action in the registry, dashboard commands included. Shared
+/** Whether Settings lists the action: not while it is `hidden`. */
+const listed = (action: ShortcutAction) => !action.hidden?.();
+
+/** Row specs for every listed action in the registry, dashboard commands included. Shared
  *  with the sidebar's `SECTION_ROW_SPECS` map so both filter by the same data. */
 export function shortcutRowSpecs(): SettingRowSpec[] {
-  return allShortcutActions().map(shortcutRowSpec);
+  return allShortcutActions().filter(listed).map(shortcutRowSpec);
 }
 
 const NAV_ID_SET = new Set(NAV_AXES.flatMap((axis) => axis.actionIds));
@@ -182,11 +185,10 @@ export function ShortcutsSection({ query }: ShortcutsSectionProps) {
   const actions = useDynamicShortcutActions((s) => s.all);
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
 
-  const visible = useMemo(
-    () =>
-      query.trim() ? actions.filter((a) => rowMatches(shortcutRowSpec(a), query)) : [...actions],
-    [actions, query],
-  );
+  const visible = useMemo(() => {
+    const rows = actions.filter(listed);
+    return query.trim() ? rows.filter((a) => rowMatches(shortcutRowSpec(a), query)) : rows;
+  }, [actions, query]);
 
   const { conflicts, navGroups, rest, dashboards } = useMemo(() => {
     const bindings = resolveBindings(shortcuts);

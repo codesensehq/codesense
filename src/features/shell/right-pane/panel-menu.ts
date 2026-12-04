@@ -55,24 +55,18 @@ export function buildPanelMenuEntries(): PanelMenuEntry[] {
   }));
 }
 
-/** The Go menu items left out with the tiles flag on: the team entry points, since the context
- *  repo is then the only switch. */
-const TEAM_NAV_ITEMS = ["nav.open-teams"];
-
 /** Build the curated nav entries for the native Go submenu: the registry's
  *  authoritative {@link NAV_MENU_ITEMS} with each id's live effective accelerator
  *  resolved at build time, so a rebind/relabel in Settings flows through on the
- *  next rebuild with no Rust change and no duplicated keystroke. With the tiles flag on, the
- *  {@link TEAM_NAV_ITEMS} are left out. */
+ *  next rebuild with no Rust change and no duplicated keystroke. A `hidden` action is left out. */
 export function buildNavMenuEntries(): NavMenuEntry[] {
-  const tiles = tileKeysOn();
-  return NAV_MENU_ITEMS.filter((item) => !(tiles && TEAM_NAV_ITEMS.includes(item.id))).map(
-    (item) => ({
-      id: item.id,
-      label: item.label,
-      accelerator: getEffectiveShortcut(item.id),
-    }),
-  );
+  return NAV_MENU_ITEMS.filter(
+    (item) => !SHORTCUT_ACTIONS.find((action) => action.id === item.id)?.hidden?.(),
+  ).map((item) => ({
+    id: item.id,
+    label: item.label,
+    accelerator: getEffectiveShortcut(item.id),
+  }));
 }
 
 /** The native menu items whose name follows app state, each pushed with the registry's name for
