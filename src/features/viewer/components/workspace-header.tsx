@@ -26,7 +26,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { goToSession, openStory } from "@/features/inbox/actions";
+import { goToSession } from "@/features/inbox/actions";
 import {
   useInboxSessionsStore,
   useWatchInboxSessions,
@@ -49,7 +49,6 @@ import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
 import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useStoryFacts } from "../hooks/use-story-facts";
-import { useWorkspaceLabel } from "../hooks/use-workspace-label";
 import { useStoryDiff } from "../hooks/use-story-diff";
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
@@ -60,7 +59,7 @@ import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { AbsentAgentsItem } from "./workspace-header-slot";
-import { partyMember, partyReason, partyTarget } from "../lib/party-member";
+import { partyReason, partyTarget } from "../lib/party-member";
 import { openPartyChat } from "../lib/open-party-tab";
 import { WorkspacePartyButton } from "./workspace-party-button";
 import {
@@ -75,10 +74,10 @@ import {
 /** The header's row: its height is the one the tiles below are laid out under. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace: a story's, or any other but the Foreman's (a
- *  named one, a folder, an epic or a context worktree), which always draws its row with its name
- *  at least. The row is held while a story workspace is a tile on screen, so the tiles never move
- *  as a click makes it active and its header fills in. */
+/** The header of `teamKey`'s active workspace when it is a story's. Any other workspace has no
+ *  header row: the top row's active pill names it, and its room's Party chat opens with ⌥⌘G, as a
+ *  Party tab in the tiles. The row is held while a story workspace is a tile on screen, so the tiles
+ *  never move as a click makes it active and its header fills in. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
@@ -88,9 +87,6 @@ export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   if (teamKey && workspace?.kind === "story" && workspace.storyId) {
     return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
   }
-  if (teamKey && workspace && workspace.kind !== "root" && workspace.kind !== "story") {
-    return <RoomWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
-  }
   if (!storyTile) return null;
   return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
 }
@@ -99,43 +95,6 @@ export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
 function storyTileOnScreen(s: ViewerState, teamKey: string): boolean {
   const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
   return !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId && leaves.has(w.id));
-}
-
-/** The header of a workspace with no story of its own (a named one, a folder, an epic or a
- *  context worktree): its name, the story a named one is linked to, and its room's Party button
- *  once someone is in the room. The row is always there, so the button joining moves no tile. */
-function RoomWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
-  const landmarkRef = useLandmark("workspace-header");
-  const name = useWorkspaceLabel(workspace);
-  const room = chatIdForWorkspace(workspace);
-  const party = useInboxSessionsStore((s) => !!room && partyMember(room, s.sessions) !== null);
-  const storyId = workspace.kind === "named" ? workspace.storyId : undefined;
-  return (
-    <div
-      ref={landmarkRef}
-      role="toolbar"
-      aria-label="Workspace header"
-      data-testid="workspace-header"
-      className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
-    >
-      <span className="min-w-0 truncate font-medium" data-testid="workspace-header-title">
-        {name}
-      </span>
-      {storyId && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-6 shrink-0 px-1.5 text-xs"
-          data-testid="workspace-header-story"
-          onClick={() => void openStory(storyId)}
-        >
-          {storyId}
-        </Button>
-      )}
-      <span className="ml-auto" />
-      {party && room && <WorkspacePartyButton teamKey={teamKey} storyId={room} room={room} />}
-    </div>
-  );
 }
 
 /** The story's stage pill: a press opens the stage picker, as the CLI area's tile does. A

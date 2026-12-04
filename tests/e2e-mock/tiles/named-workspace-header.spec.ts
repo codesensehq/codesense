@@ -6,9 +6,9 @@ slotShowsInItsProject(test);
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A new named workspace heads its tiles with its name from the start (`?agents=team&tiles=on`),
- * and its Party button joins the header once an agent's room is that workspace. Creating it
- * keeps the page: no reload, so a caller awaiting it in the page gets its id back.
+ * A new named workspace is named by its strip pill from the start (`?agents=team&tiles=on`), and
+ * draws no header row above its tiles, with an agent in its room or not: Party chat opens from
+ * ⌥⌘G. Creating it keeps the page: no reload, so a caller awaiting it in the page gets its id back.
  */
 
 // The agents world's team.
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("a new named workspace shows its name, then Party once an agent is in its room @p0", async ({
+test("a new named workspace is named by its pill and draws no header row, even with an agent in its room @p0", async ({
   page,
 }) => {
   const id = await page.evaluate(async (team) => {
@@ -44,9 +44,9 @@ test("a new named workspace shows its name, then Party once an agent is in its r
     return app.newNamedWorkspace(team, { name: "Release prep" });
   }, TEAM_KEY);
   expect(id).toMatch(/^ws:/);
-  const header = page.getByTestId("workspace-header");
-  await expect(header.getByTestId("workspace-header-title")).toHaveText("Release prep");
-  await expect(header.getByTestId("workspace-header-party")).toHaveCount(0);
+  const pill = page.locator(`[data-strip-chip="${id}"]`);
+  await expect(pill).toHaveAttribute("aria-label", /^Release prep, /);
+  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
 
   // An agent's room becomes the workspace, as the host binds it when its tab sits there.
   await page.evaluate(async (room) => {
@@ -59,5 +59,7 @@ test("a new named workspace shows its name, then Party once an agent is in its r
       sessions: [{ ...first, story: undefined, chatWorkspaceId: room }, ...rest],
     });
   }, id!);
-  await expect(header.getByTestId("workspace-header-party")).toBeVisible();
+  await expect(pill).toBeVisible();
+  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
+  await expect(page.getByTestId("workspace-header-party")).toHaveCount(0);
 });

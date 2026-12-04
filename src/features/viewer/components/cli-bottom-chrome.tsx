@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: MIT
-import { Columns2, Rows2, LayoutGrid, SquareDashed, PanelBottom, FolderGit2 } from "lucide-react";
+import {
+  Columns2,
+  Rows2,
+  LayoutGrid,
+  LayoutPanelTop,
+  SquareDashed,
+  PanelBottom,
+  FolderGit2,
+} from "lucide-react";
 
 import { InfoTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -122,14 +130,13 @@ function useTerminalForeground(teamKey: string): boolean {
 type PickablePreset = "columns" | "rows" | "grid";
 type ForegroundPreset = PickablePreset | "custom";
 
-/** Trigger icon + label for each preset, so the layout control's button
- *  reflects the active arrangement (not a fixed grid glyph). `"custom"` (after a
- *  manual drag-resize) falls back to the generic grid glyph. */
-const PRESET_META: Record<ForegroundPreset, { label: string; Icon: typeof LayoutGrid }> = {
-  columns: { label: "Columns", Icon: Columns2 },
-  rows: { label: "Rows", Icon: Rows2 },
-  grid: { label: "Grid", Icon: LayoutGrid },
-  custom: { label: "Custom", Icon: LayoutGrid },
+/** The name of each preset, so the layout control's button names the active arrangement;
+ *  `"custom"` is a manual drag-resize. Its glyph is one layout glyph for all of them. */
+const PRESET_META: Record<ForegroundPreset, { label: string }> = {
+  columns: { label: "Columns" },
+  rows: { label: "Rows" },
+  grid: { label: "Grid" },
+  custom: { label: "Custom" },
 };
 
 /** The preset picker (columns / rows / grid), aware of what it arranges — the
@@ -161,7 +168,7 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
       ? getViewerState().setTabGridPreset(teamKey, tabGridWorkspaceId, p)
       : getViewerState().setForegroundPreset(teamKey, p);
 
-  const { label: activeLabel, Icon: ActiveIcon } = PRESET_META[preset];
+  const { label: activeLabel } = PRESET_META[preset];
 
   return (
     <Popover>
@@ -175,7 +182,9 @@ function CliLayoutControl({ teamKey, side }: { teamKey: string; side: TipSide })
               aria-label={`Terminal layout: ${activeLabel}`}
               className={CHROME_ICON_BUTTON}
             >
-              <ActiveIcon {...CHROME_ICON} aria-hidden="true" />
+              {/* One layout glyph whatever the layout, so the switch never reads as a panel
+                  toggle (Columns' two panes look like the right pane's); its name says which. */}
+              <LayoutPanelTop {...CHROME_ICON} aria-hidden="true" />
             </button>
           </PopoverTrigger>
         </TooltipTrigger>

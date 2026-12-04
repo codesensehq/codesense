@@ -28,7 +28,8 @@ import { WorkspaceTray } from "./workspace-tray";
  * grouped) into the title bar's slot. Epic grouping reads the team's published pipeline tree.
  *
  * With tiles on the open-work strip takes the tray's place, in the same slot; with tiles off (and
- * until the flag is read) the tray shows as before. With the bottom a slot of its own (and main
+ * until the flag is read) the tray shows as before. With main a slot, the strip is main's
+ * workspace pills, portaled into the title bar's cell over main's column: there is no strip row. With the bottom a slot of its own (and main
  * not one), the slot's label leads the strip, in the main window only.
  */
 export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
@@ -52,14 +53,19 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   const isConsole = useIsConsole();
   // SW-EW-34/38: the title bar's switcher slot, which the tray fills in full screen.
   const consoleSwitcherSlot = useUiStore((s) => s.consoleSwitcherSlot);
+  // With main a slot, the title bar's cell over main's column, which main's pills fill.
+  const topRowSlot = useUiStore((s) => s.topRowWorkspaceSlot);
+  const mainSlot = useViewerStore(isMainSlot);
   const tiles = useTilesFlag();
   // Under main's slot the strip is main's, and the bottom's header names the bottom.
   const labelled = useViewerStore((s) => isBottomSlot(s) && !isMainSlot(s)) && isMainWindow();
 
   if (tiles) {
+    const topRow = mainSlot && !isConsole;
     const strip = (
       <OpenWorkStrip
         teamKey={teamKey}
+        topRow={topRow}
         trailing={isConsole ? undefined : <CliBottomChrome leadingDivider />}
         leading={
           <>
@@ -69,6 +75,7 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
         }
       />
     );
+    if (topRow) return topRowSlot ? createPortal(strip, topRowSlot) : null;
     if (!isConsole) return strip;
     return consoleSwitcherSlot ? createPortal(strip, consoleSwitcherSlot) : null;
   }

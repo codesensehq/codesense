@@ -124,13 +124,12 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     }
     return seen;
   };
-  // From outside every region, F6 starts at the first and wraps after the last; the active
-  // workspace's header comes before the tiles, their dividers after them, then the pinned edge
-  // and the strip.
-  expect(await walk("F6", 9)).toEqual([
+  // From outside every region, F6 starts at the first and wraps after the last; the tiles come
+  // after the nav (the active folder workspace draws no header), their dividers after them, then
+  // the pinned edge and the strip.
+  expect(await walk("F6", 8)).toEqual([
     "banner",
     "navigation",
-    "header",
     "main",
     "dividers",
     "pinned",
@@ -138,13 +137,12 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     "cli",
     "banner",
   ]);
-  expect(await walk("Shift+F6", 8)).toEqual([
+  expect(await walk("Shift+F6", 7)).toEqual([
     "cli",
     "strip",
     "pinned",
     "dividers",
     "main",
-    "header",
     "navigation",
     "banner",
   ]);
@@ -163,8 +161,8 @@ test("F6 lands on the divider, whose arrows move it in 5% steps, and goes on fro
       TEAM_KEY,
     );
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  // Banner, nav, the active workspace's header, the tiles, then their divider.
-  for (let i = 0; i < 5; i++) await page.keyboard.press("F6");
+  // Banner, nav, the tiles, then their divider.
+  for (let i = 0; i < 4; i++) await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("dividers");
   // The first divider, between the content and notes tiles.
   const [a, b, c] = (await sizes())!;
@@ -217,8 +215,8 @@ test("a story workspace's header is the F6 stop after the nav and before the til
 test("another writer's change to the layout never moves focus @p1", async ({ page }) => {
   await openTwoTiles(page);
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  // Banner, nav, the active workspace's header, then the tiles.
-  for (let i = 0; i < 4; i++) await page.keyboard.press("F6");
+  // Banner, nav, then the tiles.
+  for (let i = 0; i < 3; i++) await page.keyboard.press("F6");
   expect(await focusedRegion(page)).toBe("main");
   const before = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200));
 

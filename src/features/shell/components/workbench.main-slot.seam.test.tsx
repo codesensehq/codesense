@@ -7,6 +7,7 @@ import { installMockBackend } from "@/app/mock/install";
 import { MOCK_ORG_SLUG } from "@/app/mock/fixtures";
 import { liveInstanceCount } from "@/shared/lib/fe-instance-registry";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useUiStore } from "@/shared/stores/ui-store";
 import { setMainOpenRedirect, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 // The team views stand in as boxes that say whether they were asked for their viewer: this file is
@@ -180,6 +181,15 @@ afterEach(() => {
   useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
 });
 
+/** The title bar's cell over main's column, which main's pills portal into. */
+let topRowCell: HTMLElement;
+beforeEach(() => {
+  topRowCell = document.createElement("div");
+  document.body.append(topRowCell);
+  useUiStore.setState({ topRowWorkspaceSlot: topRowCell });
+});
+afterEach(() => useUiStore.setState({ topRowWorkspaceSlot: null }));
+
 describe("Workbench: main's slot", () => {
   it("main is the primary area, with the foreground and the strip, beside the team's nav; the empty bottom keeps its split and offers its picker, its Agents list kept", async () => {
     seed();
@@ -199,9 +209,11 @@ describe("Workbench: main's slot", () => {
     // The foreground's grids are main's, once each; the bottom draws none.
     expect([...all("[data-cli-team]")].map((grid) => grid.dataset.cliTeam)).toEqual([A]);
     expect(main.contains(q(`[data-cli-team='${A}']`))).toBe(true);
-    // The strip, with tiles on, is the tray's open work strip: main's top row.
+    // The strip, with tiles on, is the tray's open work strip: main's pills, in the title bar's
+    // cell over main, never a row of main's own.
     expect(all("[data-testid='open-work-strip']")).toHaveLength(1);
-    expect(main.contains(q("[data-testid='open-work-strip']"))).toBe(true);
+    expect(topRowCell.contains(q("[data-testid='open-work-strip']"))).toBe(true);
+    expect(main.contains(q("[data-testid='open-work-strip']"))).toBe(false);
     // The one CLI host stays in the bottom, for the window's terminal keys, holding its empty state.
     expect(all("[data-xterm-host]")).toHaveLength(1);
     expect(liveInstanceCount("cli")).toBe(1);
@@ -344,7 +356,7 @@ describe("Workbench: main's slot", () => {
     expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 0px");
     const kept = q("[data-testid='terminal-drag-handle']")!;
     expect(kept).toHaveAttribute("aria-expanded", "false");
-    expect(mainFrame()!.contains(q("[data-testid='open-work-strip']"))).toBe(true);
+    expect(topRowCell.contains(q("[data-testid='open-work-strip']"))).toBe(true);
     fireEvent.click(kept);
     expect(useViewerStore.getState().layoutMode).not.toBe("viewer");
     expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
