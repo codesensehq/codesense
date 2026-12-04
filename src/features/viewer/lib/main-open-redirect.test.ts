@@ -17,14 +17,16 @@ vi.mock("@/features/viewer/lib/context-switch", () => ({
   switchContext: ({ teamKey }: { teamKey: string }) => h.switches.push(teamKey),
 }));
 
-import { openInMain } from "./main-open-redirect";
+import { PRIVATE_FILE_OFF, openInMain } from "./main-open-redirect";
 import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { setMainOpenRedirect, useViewerStore } from "@/shared/stores/viewer-store";
 
 const DOC = "/orgs/acme/core/content/notes/plan.md";
 const OTHER = "/orgs/acme/ops/content/runbook.md";
+const MINE = "/home/me/.codesense/users/7/scratch/all-orgs/draft.md";
 
 /** Main's slot on (both flags mirrored) or off. */
 function mainSlot(on: boolean, bottom = on) {
@@ -46,6 +48,7 @@ afterEach(() => {
   mainSlot(false);
   tiles.mockClear();
   Object.assign(h, { active: "acme:core", opened: true, switches: [] });
+  resetStatusLineForTests();
 });
 
 describe("viewer opens with main's slot on", () => {
@@ -83,6 +86,16 @@ describe("viewer opens with main's slot on", () => {
     ]);
     expect(tabs()).toEqual({});
     expect(useViewerStore.getState().openedTeams).not.toContain("acme:ops");
+  });
+
+  it("open nowhere a private file the tiles refuse, and say why", () => {
+    mainSlot(true);
+    h.opened = false;
+    useViewerStore.getState().openFile("acme:core", "", MINE);
+    useViewerStore.getState().openFilePreview("acme:core", "", MINE);
+    expect(tiles).toHaveBeenCalledTimes(2);
+    expect(tabs()).toEqual({});
+    expect(getStatusLineState().line?.text).toBe(PRIVATE_FILE_OFF);
   });
 
   it("leave an open the tiles refuse, and an open with no team, to the viewer", () => {
