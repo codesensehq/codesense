@@ -12709,8 +12709,8 @@ fn drill_doc_patch(team_key: &str, path: &str, focus: bool) -> serde_json::Value
 }
 
 /// Emits a DrillDoc post's open of `path` for `team_key` once the path passes
-/// the context sandbox. `Err` is the sandbox refusal, with nothing emitted; the
-/// inner result is the emit's.
+/// the context sandbox (it is under the contexts root). `Err` is the sandbox
+/// refusal, with nothing emitted; the inner result is the emit's.
 fn emit_drill_doc<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     team_key: &str,
@@ -19814,7 +19814,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn drill_doc_refuses_a_path_outside_team_content() {
+    fn drill_doc_refuses_a_path_outside_the_contexts_root() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
         let _env = crate::content_engine::test_support::env_guard();
@@ -19836,7 +19836,7 @@ pub(crate) mod tests {
         let inside = root.join("acme/api/dev/content/report.md");
         let inside = inside.to_string_lossy();
         emit_drill_doc(app.handle(), "acme:dev", &inside, false)
-            .expect("a path in the team's content passes")
+            .expect("a path under the contexts root passes")
             .unwrap();
         let payloads: Vec<serde_json::Value> = received
             .lock()
