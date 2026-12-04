@@ -183,17 +183,24 @@ let heldBy: Element | null = null;
 /** A focus move that left focus on the page waits for it to land (`followFocus`). */
 let landing = false;
 
-/** Focus is on the page: on nothing. */
-const onPage = () => !document.activeElement || document.activeElement === document.body;
+/** Focus is on the page, on nothing: what held it went (an edge that hid, a tile that closed). */
+export const onPage = () => !document.activeElement || document.activeElement === document.body;
+
+/** Focus left the area with what held it: gone, with focus on the page. */
+const heldByGone = () => !!heldBy && !heldBy.isConnected && onPage();
 
 /** The area focus is in, or was last in (see `SlotAreasState.focused`); none once the element that
  *  held it is gone with focus left on the page (its tile closed under it), which no focus event
- *  tells. */
+ *  tells. A read: the store lets that area go after it, so what follows `focused` (the native
+ *  menu) hears of it without a write in the middle of whatever read it. */
 export function focusedSlotArea(): string | null {
   const { focused } = useSlotAreas.getState();
-  if (focused === null || !heldBy || heldBy.isConnected || !onPage()) return focused;
-  heldBy = null;
-  useSlotAreas.setState({ focused: null });
+  if (focused === null || !heldByGone()) return focused;
+  queueMicrotask(() => {
+    if (!heldByGone()) return;
+    heldBy = null;
+    useSlotAreas.setState({ focused: null });
+  });
   return null;
 }
 

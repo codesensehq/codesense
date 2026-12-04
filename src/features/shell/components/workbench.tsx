@@ -281,11 +281,11 @@ export function Workbench() {
   // Right's share of the upper row, which spans the main row: `rightWidth` of the kept ratio.
   const rowPx = useRightBarDock((s) => s.mainRow);
   const rightDrawn = rightShare(rowPx, navPx, rightPaneRatio);
-  // The first time the right slot is on, right shows (its label); a hide after that stands.
-  const stateLoaded = useViewerStore((s) => s.stateLoaded);
+  // The first time the right slot is on, right shows (its label); a hide after that stands. The
+  // saved state is loaded: the app mounts the workbench only once it is.
   useEffect(() => {
-    if (rightSlot && stateLoaded) useViewerStore.getState().seedRightArea();
-  }, [rightSlot, stateLoaded]);
+    if (rightSlot) useViewerStore.getState().seedRightArea();
+  }, [rightSlot]);
   const bodyLayerRef = useCallback((el: HTMLElement | null) => {
     useRightBarDock.setState({ layer: el });
   }, []);

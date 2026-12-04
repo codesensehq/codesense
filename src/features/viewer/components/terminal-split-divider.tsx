@@ -332,7 +332,8 @@ export function SlotEdge({
       const startPx = (1 - startRatio) * containerSize;
       const slotPx = startPx - (currentPos - startPos);
       if (onToggle && startPx >= SNAP_CLOSED_PX && slotPx < SNAP_CLOSED_PX) return COLLAPSED_RATIO;
-      if (range) return clampMain(startRatio + (currentPos - startPos) / containerSize, containerSize);
+      if (range)
+        return clampMain(startRatio + (currentPos - startPos) / containerSize, containerSize);
       return computeClampedRatio(
         startRatio,
         startPos,

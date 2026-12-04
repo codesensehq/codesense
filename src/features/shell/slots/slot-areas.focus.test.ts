@@ -107,6 +107,16 @@ describe("the area focus is in", () => {
     expect(focusedScopeId()).not.toBe(KEY);
   });
 
+  it("reading the area writes nothing; the store lets the gone one go after the read", async () => {
+    side.focus();
+    settle();
+    side.remove();
+    expect(focusedSlotArea()).toBeNull();
+    expect(useSlotAreas.getState().focused).toBe("side");
+    await Promise.resolve();
+    expect(useSlotAreas.getState().focused).toBeNull();
+  });
+
   it("an area hidden or gone holds no focus, whichever path hid it", () => {
     side.focus();
     settle();

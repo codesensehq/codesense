@@ -20,6 +20,7 @@ import { focusLandmarkStop, focusedLandmarkStop } from "@/shared/tiling/landmark
 
 import {
   areaLandmark,
+  onPage,
   sendWorkspaceToArea,
   useSlotAreas,
   workspaceScopeOf,
@@ -79,9 +80,6 @@ function focusArea(area: string): boolean {
   }
   return focusLandmarkStop(areaLandmark(area, false));
 }
-
-/** Focus is on the page: what held it went (an edge that hid, a tile that closed). */
-const onPage = () => !document.activeElement || document.activeElement === document.body;
 
 /** Focuses main: its tiles with main the slot, else the team view's document, else its nav. */
 function focusMain(): void {
