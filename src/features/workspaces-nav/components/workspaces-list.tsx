@@ -61,6 +61,7 @@ import { StatusMark } from "@/shared/components/status-mark";
 import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { questionFor } from "@/shared/lib/managed-session";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { basename } from "@/shared/lib/path";
 import { markOfAgentStatus, markWithAvailability } from "@/shared/lib/status-mark";
 import { agentStatusWord } from "@/shared/lib/terminal-dot-words";
@@ -185,7 +186,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       <div
         role="tree"
         aria-label="Workspaces"
-        className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2"
+        className={`min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 ${UNDER_PANEL_PAD}`}
       >
         {model.noMatch ? (
           <EmptyNote

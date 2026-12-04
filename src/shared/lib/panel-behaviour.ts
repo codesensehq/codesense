@@ -44,6 +44,19 @@ export const PANEL_SIDES: Readonly<Record<PanelId, "left" | "right" | "bottom">>
   bottom: "bottom",
 };
 
+/** How much of main a panel opening over it covers on its side, a CSS length on main's style.
+ *  Main's scrollers read it through {@link UNDER_PANEL_PAD} to scroll their last row clear. */
+export const UNDER_PANEL_VAR: Readonly<Record<(typeof PANEL_SIDES)[PanelId], string>> = {
+  left: "--cs-under-left",
+  right: "--cs-under-right",
+  bottom: "--cs-under-bottom",
+};
+
+/** The class for a scroller at main's foot: it ends in a spacer as tall as what the bottom panel
+ *  covers (`src/index.css`), so its last row scrolls into view above the panel. None while
+ *  nothing covers main. */
+export const UNDER_PANEL_PAD = "cs-under-bottom-pad";
+
 /** Each panel's name, as its Settings row and its menus read it. */
 export const PANEL_LABELS: Readonly<Record<PanelId, string>> = {
   nav: "Sidebar",
@@ -131,7 +144,7 @@ export function panelLayout(
   }
   return {
     side,
-    main: { flex: "1 1 0" },
+    main: { flex: "1 1 0", [UNDER_PANEL_VAR[side]]: size } as CSSProperties,
     // The edge pulls back over main by the panel's length and the panel follows it in the flow;
     // positioned, it paints over main.
     panel: { flex: `0 0 ${size}`, position: "relative" },

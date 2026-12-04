@@ -387,6 +387,24 @@ test("by default it opens over main: main keeps the column, the slot draws over 
   await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(slot.height + 115);
   expect(await height(page, "workbench-viewer-region")).toBeCloseTo(await column(), 0);
 
+  // What it covers stays reachable: with the slot's top over the Workspaces list's last row, the
+  // list scrolls that row clear of the slot.
+  await page.getByRole("radio", { name: "Workspaces" }).click();
+  const tree = page.locator("[data-nav-pane='workspaces'] [role='tree']");
+  const rows = tree.locator("[data-workspace-row]");
+  await expect(rows.first()).toBeVisible();
+  expect(await rows.count()).toBeGreaterThan(1);
+  const last = (await rows.last().boundingBox())!;
+  await dragEdgeTo(page, last.y + last.height / 2);
+  await expect
+    .poll(async () => (await section(page).boundingBox())!.y)
+    .toBeLessThan(last.y + last.height);
+  const covering = (await section(page).boundingBox())!;
+  expect(covering.y).toBeGreaterThan((await rows.first().boundingBox())!.y);
+  await tree.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const scrolled = (await rows.last().boundingBox())!;
+  expect(scrolled.y + scrolled.height).toBeLessThanOrEqual(covering.y + 1);
+
   // ⌘\ hides it, as pushing does: main takes the column down to the kept edge, its way back.
   // Shown again, it is over main at its size.
   const shown = await height(page, "terminal-section");

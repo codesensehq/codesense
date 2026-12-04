@@ -12,7 +12,9 @@ import {
   panelLayout,
   panelMode,
   panelModeLabel,
+  PANEL_SIDES,
   resolvePanelSettings,
+  UNDER_PANEL_VAR,
   withPanelMode,
 } from "./panel-behaviour";
 
@@ -80,10 +82,13 @@ describe("panelLayout: one over/push layout for any panel", () => {
     }
   });
 
-  it("over: main keeps the whole length, the panel keeps its size, positioned over main, its edge out by it", () => {
+  it("over: main keeps the whole length, telling its scrollers how much is covered; the panel keeps its size, positioned over main, its edge out by it", () => {
     for (const panel of PANELS) {
       const layout = panelLayout(panel, "over", { share, size });
-      expect(layout.main, panel).toEqual({ flex: "1 1 0" });
+      expect(layout.main, panel).toEqual({
+        flex: "1 1 0",
+        [UNDER_PANEL_VAR[PANEL_SIDES[panel]]]: size,
+      });
       expect(layout.panel, panel).toEqual({ flex: `0 0 ${size}`, position: "relative" });
       expect(layout.edgeOffset, panel).toBe(size);
     }
