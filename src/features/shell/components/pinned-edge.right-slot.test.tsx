@@ -66,6 +66,17 @@ describe("with the right slot on", () => {
     await waitFor(() => expect(result.current).toBe("slot"));
   });
 
+  it("never reads as the bar on the way, with no other flag reader mounted first", async () => {
+    const seen: unknown[] = [];
+    const { result } = renderHook(() => {
+      const shown = usePinnedEdgeShown();
+      seen.push(shown);
+      return shown;
+    });
+    await waitFor(() => expect(result.current).toBe("slot"));
+    expect(seen).not.toContain(true);
+  });
+
   it("draws no rail, no bar and no overlay, registers no pin edge, and never reads or seeds the pins", async () => {
     backend.pins = [];
     const { container } = render(
