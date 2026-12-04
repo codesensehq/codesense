@@ -65,8 +65,9 @@ export function usePinnedEdgeShown(): boolean | "slot" | null {
     let live = true;
     void (async () => {
       const on = await tilesEnabled();
-      // The one place the right slot's setting is applied: it lands before the edge shows, so the
-      // bar never flashes in, whatever else has read the flags.
+      // The one place the right slot's setting is applied, before the edge shows. `isRightSlot`
+      // also needs the bottom slot, which `useTilesFlag` applies, so until that lands the edge
+      // can still read as the bar.
       if (on && (await tilesRightSlotEnabled())) applyLayout({ kind: "rightSlot", on: true });
       if (live) setShown(on);
     })();
