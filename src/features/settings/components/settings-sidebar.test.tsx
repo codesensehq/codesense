@@ -4,7 +4,13 @@ import { render, screen, fireEvent } from "@/test-utils";
 
 import { resetPlatformCaps, setPlatformCaps } from "@/shared/lib/__test-utils__/platform-caps";
 
-import { SettingsSidebar, SECTION_NAV_ITEMS } from "./settings-sidebar";
+import { SettingsSidebar, SECTION_NAV_ITEMS, sectionHasContent } from "./settings-sidebar";
+import { GENERAL_ROW_SPEC_LIST } from "./general-section";
+
+let tilesOn: boolean | null = false;
+vi.mock("@/features/shell/components/tile-host-mount", () => ({
+  useTilesFlag: () => tilesOn,
+}));
 
 // Stub Tooltip to render children directly — avoids Radix portal issues in happy-dom.
 vi.mock("@/components/ui/tooltip", () => ({
@@ -24,6 +30,7 @@ const defaultProps = {
 };
 
 beforeEach(() => {
+  tilesOn = false;
   defaultProps.onSectionChange.mockReset();
 });
 
@@ -168,5 +175,23 @@ describe("SettingsSidebar — Messaging", () => {
     expect(messaging.className).not.toContain("opacity-40");
     expect(screen.getByTestId("settings-nav-general").className).toContain("opacity-40");
     resetPlatformCaps();
+  });
+});
+
+describe("SettingsSidebar — Teams search", () => {
+  it("a search for teams finds Workspace with tiles off and not with tiles on", () => {
+    expect(sectionHasContent("workspace", "teams", GENERAL_ROW_SPEC_LIST)).toBe(true);
+    expect(sectionHasContent("workspace", "teams", GENERAL_ROW_SPEC_LIST, true)).toBe(false);
+    // Positive control: Members still match with tiles on.
+    expect(sectionHasContent("workspace", "members", GENERAL_ROW_SPEC_LIST, true)).toBe(true);
+  });
+
+  it("dims Workspace for a teams search with tiles on only", () => {
+    const { unmount } = render(<SettingsSidebar {...defaultProps} query="create team" />);
+    expect(screen.getByTestId("settings-nav-workspace")).not.toBeDisabled();
+    unmount();
+    tilesOn = true;
+    render(<SettingsSidebar {...defaultProps} query="create team" />);
+    expect(screen.getByTestId("settings-nav-workspace")).toBeDisabled();
   });
 });

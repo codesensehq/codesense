@@ -283,6 +283,13 @@ vi.mock("@tanstack/react-virtual", async (importOriginal) => {
   };
 });
 
+// Tiles on is the one flag the list reads: it draws no team control or word.
+let tilesOn: boolean | null = false;
+vi.mock("@/features/shell/components/tile-host-mount", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/components/tile-host-mount")>()),
+  useTilesFlag: () => tilesOn,
+}));
+
 // The pane's team scope, arrow filter and explicit navigation live in the store.
 let hiddenPaneTeams: string[] = [];
 const setAgentsPaneTeamHidden = vi.fn((teamKey: string, hidden: boolean) => {
@@ -873,6 +880,7 @@ beforeEach(() => {
   rolesResult = { roles: [] };
   roleConfigs = {};
   useRoleConfigsStore.setState({ byTeam: {}, errors: {} });
+  tilesOn = false;
   hiddenPaneTeams = [];
   teamFocusRestore = null;
   paneSearch = { query: "", status: "all" };
@@ -9377,5 +9385,183 @@ describe("line one with a launch prompt", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("with tiles on, the list names no team", () => {
+  function twoTeams() {
+    workspaces = {
+      "team-1": [{ id: "ws-a", kind: "story", status: "ready", storyTitle: "Auth flow" }],
+      "acme:ops": [{ id: "ws-x" }],
+    };
+    terminalTabIndex = {
+      "team-1": {
+        "ws-a": [
+          { id: "tab-lead", sessionId: "sid-lead", name: "lead" },
+          { id: "tab-w", sessionId: "sid-worker", name: "worker" },
+          { id: "tab-s", sessionId: "sid-solo", name: "solo" },
+        ],
+      },
+      "acme:ops": { "ws-x": [{ id: "tab-x", sessionId: "sid-elsewhere" }] },
+    };
+    listResult = [
+      row({ handle: "lead", sessionId: "sid-lead" }),
+      row({ handle: "worker", sessionId: "sid-worker", launchedBy: "lead" }),
+      row({ handle: "solo", sessionId: "sid-solo" }),
+      row({ handle: "elsewhere", sessionId: "sid-elsewhere" }),
+    ];
+  }
+  const rowsShown = () => document.querySelectorAll("[data-agent-handle]").length;
+
+  describe.each([
+    ["on", true],
+    ["off", false],
+  ])("tiles %s", (_name, on) => {
+    beforeEach(() => {
+      tilesOn = on;
+    });
+
+    it("the Filter and arrange menu, the Agents view switch and the Group select", async () => {
+      twoTeams();
+      renderList();
+      await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+      const menu = filterMenu();
+      const arrange = within(menu).getByRole("radiogroup", { name: "Arrange" });
+      // Positive controls: By status and By manager are always offered.
+      expect(within(arrange).getByRole("radio", { name: "By status" })).toBeInTheDocument();
+      expect(within(arrange).getByRole("radio", { name: "By manager" })).toBeInTheDocument();
+      expect(
+        within(arrange)
+          .getAllByRole("radio")
+          .filter((r) => r.getAttribute("aria-checked") === "true"),
+      ).toHaveLength(1);
+      expect(menu.querySelectorAll(".ag-fm-team").length > 0).toBe(!on);
+      expect(within(arrange).queryByRole("radio", { name: "By team" }) !== null).toBe(!on);
+      expect(screen.queryByRole("group", { name: "Agents view" }) !== null).toBe(!on);
+    });
+
+    it("the Group scope select's options carry a team label only with tiles off", async () => {
+      twoTeams();
+      openedTeamsMock = ["team-1", "acme:ops"];
+      railKeysMock = { "team-1": { "ws-a": "pre-beta-fixes" } };
+      trayModesMock = { "team-1": "grouped" };
+      renderList();
+      await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+      const select = screen.getByRole("combobox", { name: "Workspace group scope" });
+      const options = within(select).getAllByRole("option");
+      expect(options.length).toBeGreaterThan(1);
+      expect(options.some((o) => (o.textContent ?? "").includes(" · "))).toBe(!on);
+    });
+
+    it("the empty and no-match copy and the clear action", async () => {
+      twoTeams();
+      listResult = [];
+      const { unmount } = renderList();
+      await waitFor(() =>
+        expect(screen.getByText(/Agents you or other agents launch show here/)).toBeInTheDocument(),
+      );
+      expect(
+        screen.getByText(
+          on
+            ? "Agents you or other agents launch show here."
+            : "Agents you or other agents launch show here, grouped by team and workspace.",
+        ),
+      ).toBeInTheDocument();
+      unmount();
+      twoTeams();
+      renderList();
+      await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+      fireEvent.change(screen.getByLabelText("Find agents"), {
+        target: { value: "nowhere-at-all" },
+      });
+      expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          on
+            ? "No agent matches the current search and filters."
+            : "No agent in these teams matches the current search and filters.",
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: on ? "Clear search and filters" : "Clear search, filters and teams",
+        }),
+      );
+      expect(screen.getByLabelText("Find agents")).toHaveValue("");
+      expect(setAgentsPaneTeamScope.mock.calls.length > 0).toBe(!on);
+    });
+  });
+
+  it("a saved By team arrange shows as By status and stays saved; tiles off brings By team back", async () => {
+    twoTeams();
+    tilesOn = true;
+    paneArrange = "teams";
+    const { rerender } = renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(screen.queryAllByTestId("agents-team-group")).toHaveLength(0);
+    expect(document.querySelectorAll(".ag-status-head").length).toBeGreaterThan(0);
+    expect(paneArrange).toBe("teams");
+    tilesOn = false;
+    rerender(<DockSlotHost teamKey="team-1" visible />);
+    expect(await screen.findAllByTestId("agents-team-group")).toHaveLength(2);
+  });
+
+  it("By manager draws no team head, one No manager group, and every agent", async () => {
+    twoTeams();
+    tilesOn = true;
+    paneArrange = "manager";
+    renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(screen.queryAllByTestId("agents-team-group")).toHaveLength(0);
+    expect(screen.getAllByText("No manager")).toHaveLength(1);
+    expect(rowsShown()).toBe(4);
+  });
+
+  it("saved hidden teams, a team focus and a team fold are ignored, never cleared", async () => {
+    twoTeams();
+    tilesOn = true;
+    hiddenPaneTeams = ["acme:ops"];
+    teamFocusRestore = { teamKey: "team-1", hidden: [] };
+    paneFolds = { "#team-fold:acme:ops": true };
+    const { rerender } = renderList();
+    await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    expect(rowsShown()).toBe(4);
+    expect(screen.queryByTestId("agents-hidden-teams")).toBeNull();
+    expect(screen.queryByText(/^Team: /)).toBeNull();
+    expect(screen.queryByText(/ hidden$/)).toBeNull();
+    expect(screen.queryByText("By status")).toBeNull();
+    expect(setAgentsPaneTeamHidden).not.toHaveBeenCalled();
+    expect(setAgentsPaneTeamScope).not.toHaveBeenCalled();
+    // The clear action on a no-match state leaves them alone too.
+    fireEvent.change(screen.getByLabelText("Find agents"), { target: { value: "nowhere-at-all" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear search and filters" }));
+    expect(setAgentsPaneTeamScope).not.toHaveBeenCalled();
+    expect(hiddenPaneTeams).toEqual(["acme:ops"]);
+    expect(teamFocusRestore).not.toBeNull();
+    expect(paneFolds).toEqual({ "#team-fold:acme:ops": true });
+    // Tiles off: the saved hidden team is hidden again.
+    tilesOn = false;
+    rerender(<DockSlotHost teamKey="team-1" visible />);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull(),
+    );
+  });
+
+  it("a row shows no team name by status, while tiles off it does", async () => {
+    twoTeams();
+    paneArrange = "status";
+    tilesOn = true;
+    const { rerender } = renderList();
+    const elsewhere = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
+    const teamWord = /\bops\b/;
+    expect(rowOf("elsewhere").textContent).not.toMatch(teamWord);
+    expect(elsewhere.getAttribute("title") ?? "").not.toMatch(teamWord);
+    tilesOn = false;
+    rerender(<DockSlotHost teamKey="team-1" visible />);
+    await waitFor(() =>
+      expect(
+        (rowOf("elsewhere").textContent ?? "") + (rowOf("elsewhere").getAttribute("title") ?? ""),
+      ).toMatch(teamWord),
+    );
   });
 });

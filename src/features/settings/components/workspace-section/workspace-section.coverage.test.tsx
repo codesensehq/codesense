@@ -63,6 +63,12 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: (...args: unknown[]) => mockOpenUrl(...args),
 }));
 
+// Tiles on is the one flag the section reads: it draws no Teams card.
+let tilesOn: boolean | null = false;
+vi.mock("@/features/shell/components/tile-host-mount", () => ({
+  useTilesFlag: () => tilesOn,
+}));
+
 const { toast } = await import("sonner");
 const { WorkspaceSection } = await import("./workspace-section");
 
@@ -96,6 +102,7 @@ beforeEach(() => {
     display_name: "Test",
     avatar_url: null,
   };
+  tilesOn = false;
   vi.mocked(toast.info).mockClear();
   vi.mocked(toast.error).mockClear();
   vi.mocked(toast.success).mockClear();
@@ -123,6 +130,16 @@ describe("WorkspaceSection — 3-card layout (AC1)", () => {
     expect(screen.getByTestId("settings-card-config")).toBeInTheDocument();
     expect(screen.getByTestId("settings-card-members")).toBeInTheDocument();
     expect(screen.getByTestId("settings-card-teams")).toBeInTheDocument();
+  });
+
+  it("with tiles on, renders Config and Members and no Teams card", () => {
+    tilesOn = true;
+    setStore({ stateLoaded: true, activeOrgSlug: "acme", orgs: [makeOrg()] });
+    render(<WorkspaceSection query="" />);
+    expect(screen.getByTestId("settings-card-config")).toBeInTheDocument();
+    expect(screen.getByTestId("settings-card-members")).toBeInTheDocument();
+    expect(screen.queryByTestId("settings-card-teams")).toBeNull();
+    expect(screen.queryByTestId("settings-teams-create-button")).toBeNull();
   });
 
   it("does not render the old placeholder", () => {
