@@ -12718,7 +12718,10 @@ fn emit_drill_doc<R: tauri::Runtime>(
     focus: bool,
 ) -> Result<tauri::Result<()>, String> {
     commands::files::validate_context_path_owned(path, app)?;
-    Ok(app.emit("mcp:set-viewer-state", drill_doc_patch(team_key, path, focus)))
+    Ok(app.emit(
+        "mcp:set-viewer-state",
+        drill_doc_patch(team_key, path, focus),
+    ))
 }
 
 /// Why `set_viewer_state` refuses `patch`, or `None`. `openDoc` and
@@ -19825,7 +19828,10 @@ pub(crate) mod tests {
         });
         let outside = std::env::temp_dir().join("drill-doc-outside.md");
         let refused = emit_drill_doc(app.handle(), "acme:dev", &outside.to_string_lossy(), true);
-        assert!(refused.is_err(), "a path outside the contexts root is refused");
+        assert!(
+            refused.is_err(),
+            "a path outside the contexts root is refused"
+        );
         let root = crate::commands::system::contexts_dir_path(app.handle()).unwrap();
         let inside = root.join("acme/api/dev/content/report.md");
         let inside = inside.to_string_lossy();
@@ -19856,12 +19862,9 @@ pub(crate) mod tests {
             }
         }
         // The checks it sits beside still run.
-        assert!(viewer_patch_refusal(
-            &serde_json::json!({ "openTabs": {} }),
-            &current,
-            true
-        )
-        .is_some());
+        assert!(
+            viewer_patch_refusal(&serde_json::json!({ "openTabs": {} }), &current, true).is_some()
+        );
         assert_eq!(
             viewer_patch_refusal(&serde_json::json!({ "navCollapsed": {} }), &current, true),
             None
