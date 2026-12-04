@@ -7,9 +7,10 @@
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { storyDocOf } from "@/shared/lib/story-doc";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { selectSessionHome, useViewerStore } from "@/shared/stores/viewer-store";
+import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { selectSessionHome, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
@@ -23,6 +24,7 @@ import { flashBlockedNavForWorkspace } from "./blocked-nav-cue";
 import { isRunningAgent } from "./hand-agents";
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { focusedTileOf } from "./tile-key-actions";
+import { scopeHoldingCell, type TileScopeId } from "./tile-scope";
 
 /**
  * Flips the focused tile's agent tab. True when a tile is focused, so the key is the tile's:
@@ -32,7 +34,7 @@ import { focusedTileOf } from "./tile-key-actions";
  * the last focus while the keyboard is elsewhere.
  */
 export function flipFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
-  const cell = focusedTileOf(teamKey);
+  const cell = focusedTileOf(keyboardScopeOf(teamKey));
   if (!cell) return false;
   if (useViewerStore.getState().workspaces[teamKey]?.some((ws) => ws.id === cell)) return false;
   const tabs = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
@@ -101,6 +103,26 @@ export function storyKeyOnFocusedAgentTile(
     override ? null : () => chooseAgentTileView(key, sessionId, "chat", "focus"),
   );
   return true;
+}
+
+/** The scope of `teamKey`'s tiles whose tree holds keyboard focus: the own tree of a workspace a
+ *  slot area shows, else the team's foreground. */
+function keyboardScopeOf(teamKey: string): TileScopeId {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  const frame = active?.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame;
+  const body = active?.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody;
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+  const cell = frame ?? (body === undefined ? null : (cellHoldingTab(cells, body) ?? body));
+  return cell ? scopeHoldingCell(useViewerStore.getState(), teamKey, cell) : teamKey;
+}
+
+/** The workspace a slot area shows whose own tree holds keyboard focus: the one ⌘I flips the
+ *  active tab of, rather than the team's active workspace. Null when focus is anywhere else. */
+export function keyboardWorkspaceOf(teamKey = getActiveTeamKey()): Workspace | null {
+  const scope = keyboardScopeOf(teamKey);
+  if (scope === teamKey) return null;
+  const workspaces = useViewerStore.getState().workspaces[teamKey] ?? [];
+  return workspaces.find((ws) => workspaceKey(teamKey, ws) === scope) ?? null;
 }
 
 /** Whether keyboard focus is in the tile `cell`: its frame, or the body of one of its tabs. */
