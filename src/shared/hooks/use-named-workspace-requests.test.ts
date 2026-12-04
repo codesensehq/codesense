@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/tauri/commands", () => ({ resolveNamedWorkspaceRequest: vi.fn() }));
 
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import {
   createNamedWorkspace,
+  ensureForemanWorkspace,
+  FOREMAN_WORKSPACE_STAYS,
   namedWorkspaceById,
+  openNamedWorkspace,
   resetNamedWorkspacesForTests,
   saveNamedWorkspace,
   setCloseUnsavedPrompt,
@@ -133,6 +137,26 @@ describe("handleNamedWorkspaceRequest", () => {
     await vi.waitFor(() =>
       expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false }),
     );
+  });
+
+  it("a close of the Foreman workspace is refused with the reason, whatever the action", async () => {
+    await ensureForemanWorkspace({ agentKey: "docs/team/foreman", cwd: "/docs" });
+    openNamedWorkspace(FOREMAN_WORKSPACE_ID);
+    const prompt = vi.fn();
+    setCloseUnsavedPrompt(prompt);
+    for (const action of ["ask", "close", "discard"]) {
+      await expect(
+        handleNamedWorkspaceRequest("close", { id: FOREMAN_WORKSPACE_ID, action }),
+      ).rejects.toThrow(FOREMAN_WORKSPACE_STAYS);
+    }
+    expect(prompt).not.toHaveBeenCalled();
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
+    const reply = vi.fn().mockResolvedValue(undefined);
+    await answerNamedWorkspaceRequest(
+      { requestId: "r9", op: "close", args: { id: FOREMAN_WORKSPACE_ID, action: "ask" } },
+      reply,
+    );
+    expect(reply).toHaveBeenCalledWith("r9", null, FOREMAN_WORKSPACE_STAYS);
   });
 
   it("an unknown workspace or op is an error the tool reports", async () => {

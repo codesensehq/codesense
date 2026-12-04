@@ -14,6 +14,7 @@ import {
   reducePrepareProgress,
   type AgentPrepareState,
 } from "@/features/agents/lib/agent-prepare-progress";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import type { AgentPrepareProgressPayload, RemoteWorkspaceProgressPayload } from "@/tauri/events";
 
@@ -36,6 +37,8 @@ vi.mock("@/features/machines/lib/machine-actions", () => ({
 }));
 const openSheet = vi.hoisted(() => vi.fn());
 vi.mock("@/features/agents/lib/launch-sheet", () => ({ openLaunchSheet: openSheet }));
+const openSetup = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/features/org/lib/codesense-docs-landing", () => ({ openCodesenseSetup: openSetup }));
 
 const TEAM = "acme:default";
 const WS = "SW-1";
@@ -331,6 +334,8 @@ describe("SW-XS-10 review r1: a Step 1 phase failure renders Retry", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     });
     expect(retryCreate).toHaveBeenCalledWith(TEAM, WS);
+    // A copy that failed isn't an agent's start: the setup guide isn't offered.
+    expect(screen.queryByRole("button", { name: "Setup guide" })).toBeNull();
   });
 });
 
@@ -366,6 +371,17 @@ describe("SW-XS-10 AC5: one always-mounted status region; each phase once; failu
     expect(screen.getByRole("alert").textContent).toContain("Couldn't prepare Barb — boom");
     expect(screen.getByTestId(`workspace-announcer-${WS}`).textContent).toBe("");
     for (const b of screen.getAllByRole("button")) expect(b.tagName).toBe("BUTTON");
+  });
+
+  it("an agent's failed start, the Foreman's or another's, offers the setup guide", () => {
+    const failed = { Foreman: { kind: "failed" as const, agent: "Foreman", reason: "no CLI" } };
+    for (const ws of [{}, { id: FOREMAN_WORKSPACE_ID, kind: "named" as const }]) {
+      seed({ ...ws, agentRuns: failed });
+      const { unmount } = render(<Line />);
+      fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
+      unmount();
+    }
+    expect(openSetup).toHaveBeenCalledTimes(2);
   });
 });
 

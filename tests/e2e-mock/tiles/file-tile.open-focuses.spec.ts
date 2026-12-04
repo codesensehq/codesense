@@ -16,6 +16,9 @@ import {
   tabsOfCell,
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 slotShowsInItsProject(test);
 

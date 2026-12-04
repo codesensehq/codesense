@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * With tiles on a workspace tile's tab bar shows one terminal at a time, so the terminal layout

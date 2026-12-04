@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 
+import { FOREMAN_AGENT_KEY, FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import {
   createNamedWorkspace,
+  ensureForemanWorkspace,
   namedWorkspaceById,
   resetNamedWorkspacesForTests,
   setNamedWorkspaceAgents,
@@ -20,7 +22,6 @@ import {
   recordAdoption,
 } from "./adopt-agent";
 import { useAgentListProjectionStore } from "./agent-list-projection";
-import { isForemanWorkspace } from "./named-workspaces-app";
 
 const TEAM = "acme:default";
 
@@ -67,8 +68,8 @@ describe("adoptionWorkspace", () => {
   });
 
   it("opens a new Untitled workspace when the current one is the Foreman's", async () => {
-    const id = current("Foreman");
-    setNamedWorkspaceAgents(id, [{ agentKey: "codesense/foreman-claude", cwd: "/team" }]);
+    await ensureForemanWorkspace({ agentKey: FOREMAN_AGENT_KEY, cwd: "/docs" });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: FOREMAN_WORKSPACE_ID } });
     expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
 
@@ -87,13 +88,13 @@ describe("adoptionWorkspace", () => {
     expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
 
-  it("opens a new Untitled workspace when the Foreman made the current one", async () => {
+  it("joins a workspace the Foreman made: only the Foreman workspace is the Foreman's", async () => {
     const id = createNamedWorkspace({ name: "Plan", createdBy: { agentSession: "fs" } });
     useViewerStore.setState({ activeWorkspace: { [TEAM]: id } });
     useAgentListProjectionStore.setState({
       sessions: [agent({ sessionId: "fs", agentRevision: "codesense/foreman-claude@2" })],
     });
-    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
+    expect(await adoptionWorkspace(TEAM)).toBe(id);
   });
 });
 
@@ -155,14 +156,5 @@ describe("adoptedAgent", () => {
       handle: "dev-1",
       launchedHere: false,
     });
-  });
-});
-
-describe("isForemanWorkspace", () => {
-  it("is the Foreman's when the Foreman made it", () => {
-    const id = createNamedWorkspace({ name: "Plan", createdBy: { agentSession: "fs" } });
-    const foreman = agent({ sessionId: "fs", agentRevision: "codesense/foreman-claude@2" });
-    expect(isForemanWorkspace(id, [foreman])).toBe(true);
-    expect(isForemanWorkspace(id, [agent({ sessionId: "fs" })])).toBe(false);
   });
 });

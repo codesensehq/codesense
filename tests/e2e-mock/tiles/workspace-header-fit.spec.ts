@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A story workspace's header in the app with tiles on (`?tiles=on`), at 1100 px: as it narrows,

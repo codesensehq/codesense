@@ -116,3 +116,14 @@ fn joined_tabs_round_trip_and_an_old_record_loads_without_them() {
     .unwrap();
     assert_eq!(old.tabs, None);
 }
+
+#[test]
+fn the_foreman_workspace_is_never_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(foreman_workspace_id(), "ws:foreman--home");
+    put_in(dir.path(), record("ws:foreman--home", "Foreman")).unwrap();
+    put_in(dir.path(), record("ws:foreman", "Foreman")).unwrap();
+    assert!(delete_in(dir.path(), "ws:foreman--home").is_err());
+    delete_in(dir.path(), "ws:foreman").unwrap();
+    assert_eq!(list_in(dir.path()).unwrap(), vec![record("ws:foreman--home", "Foreman")]);
+}

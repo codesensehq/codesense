@@ -29,7 +29,8 @@ import type {
 
 import { runBridgeCommand } from "@/features/dashboard/components/html-bridge";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
-import { FOREMAN_AGENT, isForemanAgent } from "@/features/foreman/open-foreman";
+import { isForemanAgent } from "@/features/foreman/open-foreman";
+import { FOREMAN_AGENT } from "@/shared/lib/foreman-workspace";
 import { FOREMAN_HISTORY } from "@/features/foreman/use-foreman-thread";
 import { useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { capLabel, PIN_CAP } from "../lib/person-pins";
@@ -55,6 +56,13 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("sonner", () => ({ toast: vi.fn() }));
 const openFile = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/open-file-in-team", () => ({ openFileInTeam: openFile }));
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => tiles.on }));
+const showForeman = vi.hoisted(() => vi.fn(async () => ({ shown: true }) as const));
+vi.mock("@/features/viewer/lib/named-workspaces-app", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/named-workspaces-app")>()),
+  showForemanWorkspace: showForeman,
+}));
 
 const api = vi.hoisted(() => ({
   loadSessionInbox: vi.fn(),
@@ -2384,11 +2392,28 @@ describe("ChatOverlay for the Foreman", () => {
     foremanSetup(new Map([[FOREMAN, LIVE_MAIL]]));
     await renderForeman();
     fireEvent.click(screen.getByRole("button", { name: "Full view" }));
-    expect(openFile).toHaveBeenCalledWith(
-      { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
-      { newTab: true },
+    await waitFor(() =>
+      expect(openFile).toHaveBeenCalledWith(
+        { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
+        { newTab: true },
+      ),
     );
     expect(openFullView).not.toHaveBeenCalled();
+  });
+
+  it("with tiles on, Full view shows the Foreman workspace and opens no tab", async () => {
+    tiles.on = true;
+    try {
+      showForeman.mockClear();
+      foremanSetup(new Map([[FOREMAN, LIVE_MAIL]]));
+      await renderForeman();
+      fireEvent.click(screen.getByRole("button", { name: "Full view" }));
+      await waitFor(() => expect(showForeman).toHaveBeenCalledTimes(1));
+      expect(openFile).not.toHaveBeenCalled();
+      expect(openFullView).not.toHaveBeenCalled();
+    } finally {
+      tiles.on = false;
+    }
   });
 
   it("while the page's hosted setup runs, says so with Open full view, which opens the Foreman tab", async () => {
@@ -2400,9 +2425,11 @@ describe("ChatOverlay for the Foreman", () => {
     expect(row).toHaveAttribute("role", "status");
     expect(row).toHaveTextContent("Setup is running");
     fireEvent.click(within(row).getByRole("button", { name: "Open full view" }));
-    expect(openFile).toHaveBeenCalledWith(
-      { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
-      { newTab: true },
+    await waitFor(() =>
+      expect(openFile).toHaveBeenCalledWith(
+        { ...DOCS_TEAM, path: `${DOCS_ROOT}/getting-started/content/foreman/index.html` },
+        { newTab: true },
+      ),
     );
   });
 

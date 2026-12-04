@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding } from "./fixtures/app-layout";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A workspace tile its last terminal left closes, with tiles on (`?tiles=on`), whichever way the

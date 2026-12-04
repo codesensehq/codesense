@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A folder workspace's Party (`?tiles=on`): once a live session's room is the workspace's, the

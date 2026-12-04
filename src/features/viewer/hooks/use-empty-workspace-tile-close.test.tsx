@@ -8,6 +8,7 @@ import {
   USER_HIDDEN_TAG,
   type LayoutInput,
 } from "@/shared/lib/terminal-layout-projection";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import {
@@ -206,6 +207,18 @@ describe("a workspace tile whose last tab ended", () => {
     expect(leaves()).toEqual(["w2"]);
     expect(openIds()).toEqual(["w1", "w2"]);
     expect(s().activeWorkspace[TEAM]).toBe("w2");
+  });
+
+  it("stays open when it is the Foreman workspace's, by an agent's close or the person's End", async () => {
+    const F = FOREMAN_WORKSPACE_ID;
+    seed([F, "w2"], row(leaf(F), leaf("w2")), { [F]: ["a", "c"], w2: ["b"] });
+    renderHook(() => useEmptyWorkspaceTileClose(TEAM));
+    await hostDrops("a");
+    await personEnds("c", F);
+    await pastSettle();
+    expect(tabsOf(F)).toEqual([]);
+    expect(leaves()).toEqual([F, "w2"]);
+    expect(openIds()).toEqual([F, "w2"]);
   });
 
   it("the person's End closes it in the same update that drops the tab, opening no fresh shell", async () => {

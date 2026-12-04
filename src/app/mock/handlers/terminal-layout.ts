@@ -481,6 +481,12 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
       reference(args.sessionId, "session");
       return { submitted: true };
     },
+    // A Claude or Codex launch line, run through the host's activity wrapper: submitted, as a
+    // plain line is.
+    terminal_launch_activity_line: (args) => {
+      if (typeof args.line !== "string" || !args.line.trim()) throw new Error("no launch line");
+      return { submitted: args.submit === true };
+    },
     // Notes' "Send to…": every mock agent runs on this Mac.
     send_prompt_to_agent: (args) => {
       if (typeof args.handle !== "string" || !args.handle.trim()) {

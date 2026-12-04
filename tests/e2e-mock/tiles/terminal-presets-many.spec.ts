@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A workspace with forty terminals in its grid: picking another preset moves every cell, and each

@@ -15,12 +15,11 @@ import {
   type NamedWorkspaceAgent,
 } from "@/shared/stores/named-workspaces";
 import type { AgentSessionRow } from "@/tauri/commands";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 
-import { useAgentListProjectionStore } from "./agent-list-projection";
 import {
   activeNamedWorkspace,
   expectAgentTab,
-  isForemanWorkspace,
   newNamedWorkspace,
   TERMINAL_AGENT,
 } from "./named-workspaces-app";
@@ -87,9 +86,7 @@ export function dropAdoption(id: string, sessionId: string): void {
  */
 export async function adoptionWorkspace(teamKey: string): Promise<string | null> {
   if (!(await tilesEnabled())) return null;
-  const sessions = useAgentListProjectionStore.getState().sessions ?? [];
   const current = activeNamedWorkspace(teamKey);
-  const usable =
-    current && !isForemanWorkspace(current, sessions) && !namedWorkspaceById(current)?.storyId;
+  const usable = current && !isForemanWorkspaceId(current) && !namedWorkspaceById(current)?.storyId;
   return usable ? current : await newNamedWorkspace(teamKey);
 }

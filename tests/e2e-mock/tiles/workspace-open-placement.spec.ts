@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey } from "./fixtures/app-layout";
+import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
 import {
   STORES,
   TEAM_KEY,
@@ -11,6 +11,8 @@ import {
   serveFiles,
   tabsOfCell,
 } from "./fixtures/file-tiles";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Where a person's file open lands with tiles on and no tile of its own to take it: with no

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey } from "./fixtures/app-layout";
+import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
 import {
   CONTENT_ROOT,
   STORES,
@@ -13,6 +13,8 @@ import {
   serveFiles,
   tabsOfCell,
 } from "./fixtures/file-tiles";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A click on a file row in the Context nav. With tiles on, it opens the file as a preview tab in

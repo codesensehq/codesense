@@ -1210,7 +1210,7 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
             first agent, its Step 2, Ready, or a Step 2 failure with Retry. A
             corner chip like the setup badge: it never covers or resizes the
             terminal. (While creating, the init cover carries the line.) */}
-        {ws.status === "ready" && (ws.setupState || ws.keptModified) && (
+        {ws.status === "ready" && (ws.setupState || ws.keptModified || hasAgentRuns(ws)) && (
           <div
             className={`pointer-events-auto absolute left-2 z-10 flex max-w-[min(32rem,calc(100%-1rem))] flex-col items-start gap-1 ${
               ws.backgroundSetup ? "bottom-11" : "bottom-2"
@@ -2092,6 +2092,9 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   );
 });
 
+/** Whether an agent of the workspace is starting or failed to, for its setup line. */
+const hasAgentRuns = (ws: Workspace) => Object.keys(ws.agentRuns ?? {}).length > 0;
+
 /** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
  *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
 export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
@@ -2161,6 +2164,14 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
             />
           </ChatOverlayExtrasContext.Provider>
         </div>
+        {/* With no terminal open, its setup line as the CLI area's corner chip: a saved
+            workspace's agent starting, or why it failed, with Retry. A tab's frame carries it
+            otherwise. */}
+        {tabs.length === 0 && ws.status === "ready" && (ws.setupState || hasAgentRuns(ws)) && (
+          <div className="pointer-events-auto absolute bottom-2 left-2 z-10 flex max-w-[min(32rem,calc(100%-1rem))] flex-col items-start gap-1">
+            <WorkspaceSetupLine ws={ws} teamKey={teamKey} variant="corner" />
+          </div>
+        )}
         {/* The shown tab's diff review and code editor, opened from its tab's ⋯ or ⌘⇧C, as a
             tile of the CLI area mounts them. */}
         <SourceDiffOverlay

@@ -33,6 +33,7 @@ import {
   moveWorkspaceFromTray,
   useTrayMoveRefused,
 } from "../lib/tray-reorder-drag";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { clearTrayMove, useLastTrayMove } from "@/shared/lib/tray-move-announcement";
 import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useTrayReorder } from "../hooks/use-tray-reorder";
@@ -1649,6 +1650,10 @@ export function WorkspaceTray({
   // the last of them is restored (here or anywhere) it has nothing left to offer and closes.
   const menuOnRoot = workspaces.find((w) => w.id === chipMenu?.id)?.kind === "root";
   const rootMenuEmpty = !!chipMenu && menuOnRoot && chipHiddenTabs.length === 0;
+  // Nor is the Foreman workspace ended or hidden; one minimized by another route still restores.
+  const menuOnForeman = isForemanWorkspaceId(chipMenu?.id);
+  const menuStays = menuOnRoot || menuOnForeman;
+  const menuShows = !menuOnRoot && !(menuOnForeman && !chipMenu?.minimized);
   // Architecture: closing an emptied native menu also settles its host request.
   useEffect(() => {
     // Settle the external host after render, along with this component's menu state.
@@ -1761,10 +1766,10 @@ export function WorkspaceTray({
               />
             ))}
           </div>
-          {!menuOnRoot && <div role="separator" className="my-1 border-t border-border" />}
+          {menuShows && <div role="separator" className="my-1 border-t border-border" />}
         </>
       )}
-      {menuOnRoot ? null : chipMenu.minimized ? (
+      {!menuShows ? null : chipMenu.minimized ? (
         <PositionedMenuItem
           type="button"
           onClick={() => {
@@ -1788,7 +1793,7 @@ export function WorkspaceTray({
       )}
       {/* End kills its terminals — the in-app confirmation asks first when
           anything is still running (live or hidden in the tray). */}
-      {!menuOnRoot && (
+      {!menuStays && (
         <PositionedMenuItem
           type="button"
           onClick={() => {
