@@ -119,6 +119,9 @@ describe("viewer opens with main's slot on", () => {
     expect(tiles).toHaveBeenCalledTimes(2);
     expect(tabs()).toEqual({});
     expect(getStatusLineState().line?.text).toBe(PRIVATE_FILE_OFF);
+    expect(PRIVATE_FILE_OFF).toBe(
+      "Not yet available: a private file opens as a tile only when it replaces one of the team's files.",
+    );
   });
 
   it("open nowhere, and say why, an open the tiles refuse", () => {

@@ -19,7 +19,7 @@ import { useViewerStore, type MainOpenRedirect } from "@/shared/stores/viewer-st
 
 /** Said when a private file can't open as a tile: the hidden viewer is no place to open it. */
 export const PRIVATE_FILE_OFF =
-  "Not yet available: this private file can't open as a tile without a scratch folder.";
+  "Not yet available: a private file opens as a tile only when it replaces one of the team's files.";
 /** Said when no tile key holds the path: a relative one, or one whose team hasn't loaded. */
 export const UNKEYED_FILE_OFF =
   "Not yet available: a file opens as a tile only by its full path, once its team has loaded.";
