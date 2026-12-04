@@ -338,7 +338,8 @@ export function PinnedEdge() {
     return followPinRewrites(org);
   }, [shown, org]);
 
-  if (!shown) return null;
+  // With no org there are no pins to read or keep, so there is no rail and no toggle.
+  if (!shown || org === null) return null;
   return (
     <PinStrip
       placed={placed}

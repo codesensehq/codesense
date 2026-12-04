@@ -29,6 +29,9 @@ import { WINDOW_PINS_CHANGED_EVENT, type WindowPinsChangedPayload } from "@/taur
 /** The status line a refused pin posts once the bar holds the most it can. */
 export const BAR_FULL_LINE = `The right bar holds ${WINDOW_PINS_MAX} pins. Unpin one to add another.`;
 
+/** The status line an empty bar's toggle posts when the store refuses the defaults. */
+export const BAR_RESTORE_REFUSED_LINE = "Couldn't pin Inbox and Notes to the right bar.";
+
 /** The status line's key and text while the bar is folded: one key, so a window dragged back and
  *  forth across the fold replaces the line rather than repeating it. */
 export const BAR_FOLD_KEY = "right-bar-fold";
@@ -253,11 +256,14 @@ export function openLastPinOverlay(from?: HTMLElement) {
   openPinOverlay(key, from);
 }
 
-/** Pins the active org's defaults into an empty bar and shows the first. */
+/** Pins the active org's defaults into an empty bar and shows the first. Two pins never fill the
+ *  bar, so a refused write says so on the status line itself. */
 async function restoreDefaultPins(from?: HTMLElement) {
   const org = useOrgStore.getState().activeOrgSlug;
   if (org === null || usePinnedEdge.getState().pins.length > 0) return;
-  if (await replacePins(defaultPins(org))) openLastPinOverlay(from);
+  const kept = await replacePins(defaultPins(org)).catch(() => false);
+  if (kept) openLastPinOverlay(from);
+  else postStatusLine({ text: BAR_RESTORE_REFUSED_LINE, kind: "info" });
 }
 
 /** ⇧⌘I with the tiles flag on: the Inbox wherever it is. A placed Inbox is focused in its tile,

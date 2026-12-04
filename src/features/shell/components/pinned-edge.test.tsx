@@ -23,6 +23,7 @@ vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () 
 import { EMPTY_BAR_TOGGLE, PinnedEdge, pinTile } from "./pinned-edge";
 import {
   BAR_FULL_LINE,
+  BAR_RESTORE_REFUSED_LINE,
   emptiedByPerson,
   pinEdgeRow,
   placedAmong,
@@ -32,6 +33,7 @@ import {
 } from "@/features/shell/lib/pinned-edge-store";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -97,6 +99,29 @@ describe("the default edge", () => {
     expect(usePinnedEdge.getState().open).toBe(INBOX);
     // A pin again clears the record: a later empty read seeds the defaults.
     expect(emptiedByPerson("acme")).toBe(false);
+  });
+
+  it("says so on the status line when the store refuses an empty bar's defaults", async () => {
+    backend.pins = [NOTES];
+    render(<PinnedEdge />);
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toEqual([NOTES]));
+    await act(async () => {
+      await replacePins([]);
+    });
+    backend.refuse = "no-org";
+    fireEvent.click(within(await edge()).getByRole("button", { name: "Right bar" }));
+    await waitFor(() => expect(getStatusLineState().line?.text).toBe(BAR_RESTORE_REFUSED_LINE));
+    expect(usePinnedEdge.getState().pins).toEqual([]);
+    expect(usePinnedEdge.getState().open).toBeNull();
+  });
+
+  it("draws no rail and no toggle with no active org", async () => {
+    useOrgStore.setState({ activeOrgSlug: null });
+    render(<PinnedEdge />);
+    await act(async () => {});
+    expect(screen.queryByRole("complementary", { name: "Pinned" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Right bar" })).toBeNull();
+    expect(commandsMock.windowPinsRead).not.toHaveBeenCalled();
   });
 
   it("draws each pin as a 32 px strip with its icon and no caption, the Inbox with its count", async () => {
