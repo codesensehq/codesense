@@ -914,6 +914,17 @@ describe("keyboard focus", () => {
     expect(domFocus()).toEqual(["w1", SPEC]);
   });
 
+  it("stays put when a newer switch makes another workspace current first", async () => {
+    seed(TREE, BOARD, [ws("w1"), ws("w2")]);
+    useViewerStore.setState({ terminalVisible: false });
+    draw(BOARD);
+    const before = document.activeElement;
+    expect(focusTileToward("left")).toBe(true);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: "w2" } });
+    await frames();
+    expect(document.activeElement).toBe(before);
+  });
+
   it("never lands in a warm team hidden behind this one", async () => {
     seed(TREE, PLAN);
     draw(PLAN);

@@ -78,7 +78,7 @@ import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
-import { focusActiveWorkspaceTerminal } from "./focus-cascade";
+import { focusActiveWorkspaceTerminal, focusWorkspaceTerminal } from "./focus-cascade";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { setTileFileChange } from "./tile-file-change";
 import {
@@ -899,27 +899,43 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
   if (scope.workspaces.has(cell)) {
     useTileFocus.getState().blurTiles(scope.id);
     switchContext({ teamKey: scope.teamKey, workspaceId: cell }, "nav");
-    if (joined) focusShownTab(cell, FOCUS_FRAMES);
-    else focusActiveWorkspaceTerminal(scope.teamKey);
+    if (joined) {
+      focusAfterRender(() => focusShownTab(cell));
+      return;
+    }
+    focusActiveWorkspaceTerminal(scope.teamKey);
+    // The switch focuses the terminal only while the bottom pane shows, but a workspace drawn as
+    // a tile is on screen either way: its terminal, else its shown tab, unless a newer switch
+    // has made another workspace current.
+    const current = () => useViewerStore.getState().activeWorkspace[scope.teamKey] === cell;
+    focusAfterRender(
+      (last) => !current() || focusWorkspaceTerminal(cell) || (last && focusShownTab(cell)),
+    );
     return;
   }
   useTileFocus.getState().focusTile(scope.id, cell);
-  focusShownTab(cell, FOCUS_FRAMES);
+  focusAfterRender(() => focusShownTab(cell));
+}
+
+/** Runs `land` after the commit renders, then again each frame until it returns true or
+ *  `frames` have passed: a tile just opened has no frame until it mounts. `last` is set on the
+ *  final try. */
+function focusAfterRender(land: (last: boolean) => boolean, frames = FOCUS_FRAMES): void {
+  requestAnimationFrame(() => {
+    if (!land(frames <= 1) && frames > 1) focusAfterRender(land, frames - 1);
+  });
 }
 
 /**
- * Focuses the selected tab of `cell`'s shown body, after the commit renders: every tab body
- * draws a frame of its own and the hidden ones can't take focus, and a tile just opened has no
- * frame until it mounts. A warm team hidden behind this one may hold a tile of the same key, so
- * the lookup skips hidden teams. Tries again each frame, `frames` times, then gives up.
+ * Focuses the selected tab of `cell`'s shown body, if there is one: every tab body draws a
+ * frame of its own and the hidden ones can't take focus. A warm team hidden behind this one may
+ * hold a tile of the same key, so the lookup skips hidden teams. Returns whether it focused.
  */
-function focusShownTab(cell: string, frames: number): void {
-  requestAnimationFrame(() => {
-    const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
-    const tab = queryShown(`${frame} [role="tab"][aria-selected="true"]`);
-    if (tab) tab.focus();
-    else if (frames > 1) focusShownTab(cell, frames - 1);
-  });
+function focusShownTab(cell: string): boolean {
+  const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
+  const tab = queryShown(`${frame} [role="tab"][aria-selected="true"]`);
+  tab?.focus();
+  return !!tab;
 }
 
 /** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. A tree of workspaces
