@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render } from "@testing-library/react";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { installMockBackend } from "@/app/mock/install";
+import { MOCK_ORG_SLUG } from "@/app/mock/fixtures";
+import { liveInstanceCount } from "@/shared/lib/fe-instance-registry";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { setMainOpenRedirect, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+
+// The team views stand in as boxes that say whether they were asked for their viewer: this file is
+// about main's slot, which the workbench draws beside them.
+vi.mock("@/features/viewer/views/team-workspace-view", () => ({
+  TeamWorkspaceView: ({ teamKey, viewer = true }: { teamKey: string; viewer?: boolean }) => (
+    <div data-team-view={teamKey} data-viewer={String(viewer)} />
+  ),
+}));
+vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
+  WorkspaceTerminalPanels: ({ teamKey, teamHidden }: { teamKey: string; teamHidden?: boolean }) => (
+    <div data-testid={teamHidden ? "cli-panels-hidden" : "cli-panels"} data-team={teamKey} />
+  ),
+  WorkspaceInitOverlay: () => null,
+}));
+
+import { useTeamSurfaceStore } from "@/features/viewer/lib/team-surface-store";
+import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
+import { INBOX_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
+import { openInMain } from "@/features/viewer/lib/main-open-redirect";
+import { Workbench } from "./workbench";
+
+const A = `${MOCK_ORG_SLUG}:default`;
+const B = `${MOCK_ORG_SLUG}:other`;
+const story = (id: string): Workspace => ({ id, kind: "story", cwd: `/${id}`, status: "ready" });
+
+function seed() {
+  useViewerStore.setState({
+    openedTeams: [A, B],
+    workspaces: { [A]: [story("a-1"), story("a-2")], [B]: [story("b-1")] },
+    activeWorkspace: { [A]: "a-1", [B]: "b-1" },
+    softClosedWorkspaces: {},
+    trayMode: {},
+    selectedEpicDirName: {},
+    trayOrderByTeam: {},
+    rightPaneOpen: true,
+    rightPaneRatio: 0.3,
+    maximizedPanel: {},
+    rightPaneLayout: {
+      sections: [
+        {
+          id: "inbox",
+          group: { panelIds: [INBOX_PANEL_ID], activePanelId: INBOX_PANEL_ID },
+          collapsed: false,
+          size: 1,
+        },
+      ],
+    },
+    layoutMode: "shared",
+    terminalVisible: true,
+    workspaceTraySeenCoachmark: true,
+  });
+}
+
+async function mount() {
+  render(
+    <TooltipProvider>
+      <Workbench />
+    </TooltipProvider>,
+  );
+  await act(async () => {});
+}
+
+const q = (selector: string) => document.querySelector<HTMLElement>(selector);
+const all = (selector: string) => document.querySelectorAll<HTMLElement>(selector);
+const region = () => q("[data-testid='workbench-viewer-region']")!;
+const mainFrame = () => q("[data-workspace-slot='main']");
+
+const slotsOn = () =>
+  act(() => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "mainSlot", on: true });
+  });
+
+/** The backend's commands, as called: a publish from main's frame would show here. */
+const invoked: string[] = [];
+
+beforeEach(() => {
+  delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+  installMockBackend();
+  const internals = (
+    window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (cmd: string, ...rest: unknown[]) => Promise<unknown> };
+    }
+  ).__TAURI_INTERNALS__;
+  const invoke = internals.invoke.bind(internals);
+  invoked.length = 0;
+  internals.invoke = (cmd, ...rest) => {
+    invoked.push(cmd);
+    return invoke(cmd, ...rest);
+  };
+  registerBuiltinPanels();
+  setMainOpenRedirect(openInMain);
+  useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+  useTeamSurfaceStore.setState({ trees: {} });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+  setMainOpenRedirect(null);
+  useViewerStore.getState().applyLayout({ kind: "mainSlot", on: false });
+  useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  useViewerStore.setState({
+    openedTeams: [],
+    layoutMode: null,
+    terminalVisible: false,
+    trayMode: {},
+    workspaces: {},
+    activeWorkspace: {},
+    openTabs: {},
+    activeTab: {},
+  });
+  useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+});
+
+describe("Workbench: main's slot", () => {
+  it("main holds the one CLI and the strip, beside the team's nav; the bottom draws its frame alone", async () => {
+    seed();
+    slotsOn();
+    await mount();
+    const main = mainFrame()!;
+    expect(region().contains(main)).toBe(true);
+    expect(region().className).toContain("flex-row");
+    expect(all("[data-xterm-host]")).toHaveLength(1);
+    expect(main.contains(q("[data-xterm-host]"))).toBe(true);
+    expect(all("[data-workspace-bar]")).toHaveLength(1);
+    expect(main.contains(q("[data-workspace-bar]"))).toBe(true);
+    expect(liveInstanceCount("cli")).toBe(1);
+    const bottom = q("[data-workspace-slot='bottom']")!;
+    expect(bottom.querySelector("[data-xterm-host]")).toBeNull();
+    expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
+      "Bottom · No workspace",
+    );
+  });
+
+  it("the team views draw their nav only: main's slot is the content area", async () => {
+    seed();
+    slotsOn();
+    await mount();
+    expect(all("[data-team-view]").length).toBeGreaterThan(0);
+    for (const view of all("[data-team-view]"))
+      expect(view).toHaveAttribute("data-viewer", "false");
+  });
+
+  it("with no team, main's slot hides and the CLI stays mounted", async () => {
+    seed();
+    slotsOn();
+    await mount();
+    const host = q("[data-xterm-host]");
+    act(() => useOrgStore.setState({ activeTeamName: null }));
+    expect(mainFrame()!.parentElement!.style.display).toBe("none");
+    expect(q("[data-xterm-host]")).toBe(host);
+  });
+
+  it("with only the bottom slot on, the bottom hosts the CLI and each team draws its viewer", async () => {
+    seed();
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    expect(mainFrame()).toBeNull();
+    expect(q("[data-workspace-slot='bottom']")!.contains(q("[data-xterm-host]"))).toBe(true);
+    expect(region().className).toContain("flex-col");
+    for (const view of all("[data-team-view]")) expect(view).toHaveAttribute("data-viewer", "true");
+  });
+});
+
+describe("Workbench: main's slot mounts once", () => {
+  /** Mounts with both slots on and returns main's frame and its CLI host, held by reference. */
+  async function held() {
+    seed();
+    slotsOn();
+    await mount();
+    return { frame: mainFrame()!, host: q("[data-xterm-host]")! };
+  }
+  const same = ({ frame, host }: { frame: HTMLElement; host: HTMLElement }) => {
+    expect(mainFrame()).toBe(frame);
+    expect(q("[data-xterm-host]")).toBe(host);
+    expect(liveInstanceCount("cli")).toBe(1);
+  };
+
+  it("across a workspace switch, with no nav publish", async () => {
+    const nodes = await held();
+    invoked.length = 0;
+    await act(async () => useViewerStore.getState().activateTrayWorkspace(A, "a-2"));
+    expect(useViewerStore.getState().activeWorkspace[A]).toBe("a-2");
+    same(nodes);
+    expect(invoked).not.toContain("nav_model_publish");
+  });
+
+  it("across a team switch", async () => {
+    const nodes = await held();
+    await act(async () => useOrgStore.setState({ activeTeamName: "other" }));
+    same(nodes);
+  });
+
+  it("across a context repo switch", async () => {
+    const nodes = await held();
+    await act(async () => useOrgStore.setState({ activeOrgSlug: "elsewhere" }));
+    await act(async () =>
+      useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" }),
+    );
+    same(nodes);
+  });
+
+  it("across opening a doc of the active team", async () => {
+    const nodes = await held();
+    await act(async () => useViewerStore.getState().openFile(A, "", "/notes/plan.md"));
+    same(nodes);
+  });
+});

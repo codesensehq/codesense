@@ -18,9 +18,7 @@ import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 // The team views stand in as plain boxes: this file is about what the workbench itself owns
 // (the CLI, the split divider, the terminal section, the tray and the drag context).
 vi.mock("@/features/viewer/views/team-workspace-view", () => ({
-  TeamWorkspaceView: ({ teamKey, viewer = true }: { teamKey: string; viewer?: boolean }) => (
-    <div data-team-view={teamKey} data-viewer={String(viewer)} />
-  ),
+  TeamWorkspaceView: ({ teamKey }: { teamKey: string }) => <div data-team-view={teamKey} />,
 }));
 const cliCrash = vi.hoisted(() => ({ active: false }));
 // The tiles say which team they were given.
@@ -775,98 +773,5 @@ describe("Workbench: the bottom slot", () => {
     slotOn();
     expect(q("[data-xterm-host]")).toBe(host);
     expect(liveInstanceCount("cli")).toBe(1);
-  });
-});
-
-describe("Workbench: main's slot", () => {
-  beforeEach(() => {
-    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    installMockBackend();
-    registerBuiltinPanels();
-    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
-    useTeamSurfaceStore.setState({ trees: {} });
-  });
-
-  afterEach(() => {
-    cleanup();
-    vi.restoreAllMocks();
-    document.body.innerHTML = "";
-    useViewerStore.getState().applyLayout({ kind: "mainSlot", on: false });
-    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
-    useViewerStore.setState({
-      openedTeams: [],
-      layoutMode: null,
-      terminalVisible: false,
-      trayMode: {},
-      workspaces: {},
-      activeWorkspace: {},
-    });
-    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
-  });
-
-  const slotsOn = () =>
-    act(() => {
-      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
-      useViewerStore.getState().applyLayout({ kind: "mainSlot", on: true });
-    });
-  const region = () => q("[data-testid='workbench-viewer-region']")!;
-
-  it("main holds the one CLI and the strip, beside the team's nav; the bottom draws its frame alone", async () => {
-    seed();
-    slotsOn();
-    await mount();
-    const main = q("[data-workspace-slot='main']")!;
-    expect(region().contains(main)).toBe(true);
-    expect(region().className).toContain("flex-row");
-    expect(all("[data-xterm-host]")).toHaveLength(1);
-    expect(main.contains(q("[data-xterm-host]"))).toBe(true);
-    expect(all("[data-workspace-bar]")).toHaveLength(1);
-    expect(main.contains(q("[data-workspace-bar]"))).toBe(true);
-    expect(liveInstanceCount("cli")).toBe(1);
-    const bottom = q("[data-workspace-slot='bottom']")!;
-    expect(bottom.querySelector("[data-xterm-host]")).toBeNull();
-    expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
-      "Bottom · No workspace",
-    );
-  });
-
-  it("the team views draw no viewer: main's slot is the content area", async () => {
-    seed();
-    slotsOn();
-    await mount();
-    expect(all("[data-team-view]").length).toBeGreaterThan(0);
-    for (const view of all("[data-team-view]"))
-      expect(view).toHaveAttribute("data-viewer", "false");
-  });
-
-  it("a team switch keeps the same CLI in main", async () => {
-    seed();
-    slotsOn();
-    await mount();
-    const host = q("[data-xterm-host]");
-    await switchTo("other");
-    expect(q("[data-xterm-host]")).toBe(host);
-    expect(q("[data-workspace-slot='main']")!.contains(host)).toBe(true);
-    expect(liveInstanceCount("cli")).toBe(1);
-  });
-
-  it("with no team, main's slot hides and the CLI stays mounted", async () => {
-    seed();
-    slotsOn();
-    await mount();
-    const host = q("[data-xterm-host]");
-    act(() => useOrgStore.setState({ activeTeamName: null }));
-    expect(q("[data-workspace-slot='main']")!.parentElement!.style.display).toBe("none");
-    expect(q("[data-xterm-host]")).toBe(host);
-  });
-
-  it("with only the bottom slot on, the bottom still hosts the CLI and the team draws its viewer", async () => {
-    seed();
-    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
-    await mount();
-    expect(q("[data-workspace-slot='main']")).toBeNull();
-    expect(q("[data-workspace-slot='bottom']")!.contains(q("[data-xterm-host]"))).toBe(true);
-    expect(region().className).toContain("flex-col");
-    for (const view of all("[data-team-view]")) expect(view).toHaveAttribute("data-viewer", "true");
   });
 });
