@@ -233,10 +233,6 @@ export function Workbench() {
   // split divider measures and writes TERM_SPLIT_VAR on (the viewer and the terminal read it).
   const mainRowRef = useRef<HTMLDivElement>(null);
   const leftColumnRef = useRef<HTMLDivElement>(null);
-  // With the tiles flag on, the right bar docks in the main row: the row's width decides its
-  // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
-  // bar keeps its parent.
-  // Under the right slot there is no bar: the row is still measured, and nothing folds.
   // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
   // layouts are restored and the org is known; a second org's when it is first shown.
   useEffect(() => {
@@ -247,6 +243,10 @@ export function Workbench() {
       return returnPinnedTiles(org, getActiveTeamKey());
     });
   }, [edgeShown, activeOrgSlug]);
+  // With the tiles flag on, the right bar docks in the main row: the row's width decides its
+  // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
+  // bar keeps its parent.
+  // Under the right slot there is no bar: the row is still measured, and nothing folds.
   useMainRowWidth(
     mainRowRef,
     edgeShown === true || edgeShown === "slot",
