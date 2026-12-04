@@ -953,11 +953,13 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
-    // Keep the persisted shortcut id while opening the Inbox pane. The item sits in
-    // View's Panels submenu.
+    // Keep the persisted shortcut id while opening the Inbox pane. With tiles off the item sits
+    // in View's Panels submenu; tiles have no Panels submenu, so no menu path.
     id: "viewer.toggle-inbox-rollup",
     label: "Inbox",
-    menuPath: ["View", "Panels → Inbox"],
+    get menuPath() {
+      return tileKeysOn() ? undefined : (["View", "Panels → Inbox"] as const);
+    },
     defaultKeystroke: "CmdOrCtrl+Shift+I",
     scope: "team",
     windowScope: "main",
