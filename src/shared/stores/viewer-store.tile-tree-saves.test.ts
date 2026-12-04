@@ -190,3 +190,55 @@ describe("making a tile's workspace active keeps every tile on screen", () => {
     expect(client.saveLayout).not.toHaveBeenCalled();
   });
 });
+
+describe("closing the active workspace with tiles on", () => {
+  /** w4 is open and next in the strip after w1, but the tree does not draw it. */
+  function seedOffScreenNeighbour() {
+    seed();
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w4"), ws("w2")] },
+      trayFullOrderByTeam: { [TEAM]: ["w1", "w4", "w2"] },
+    });
+  }
+
+  it("goes to a neighbour the tiles draw, never to a workspace open off screen", () => {
+    seedOffScreenNeighbour();
+    s().closeWorkspace(TEAM, "w1");
+    expect(s().activeWorkspace[TEAM]).toBe("w2");
+    // Nothing pinned w4 into the tree: the stored tree still holds only what it drew.
+    expect(storedLeaves()).not.toContain("w4");
+  });
+
+  it("reopened, the closed workspace's tree is the one it closed from", () => {
+    seedOffScreenNeighbour();
+    const before = s().foregroundLayout[TEAM]?.root;
+    s().closeWorkspace(TEAM, "w1");
+    s().openWorkspace({
+      teamKey: TEAM,
+      workspaceId: "w1",
+      kind: "generic",
+      cwd: "/w1",
+      focus: true,
+    });
+    expect(s().activeWorkspace[TEAM]).toBe("w1");
+    expect(s().foregroundLayout[TEAM]?.root).toEqual(before);
+  });
+
+  it("with no drawn survivor, goes to the team's first root", () => {
+    // The tree draws only w1; w4 and w2 are open off screen, w4 first in the strip after it.
+    seed(leaf("w1"));
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w2"), ws("w1"), ws("w4")] },
+      trayFullOrderByTeam: { [TEAM]: ["w1", "w4", "w2"] },
+    });
+    s().closeWorkspace(TEAM, "w1");
+    expect(s().activeWorkspace[TEAM]).toBe("w2");
+  });
+
+  it("with tiles off, keeps the strip rule", () => {
+    seedOffScreenNeighbour();
+    useViewerStore.setState({ terminalLayout: { ...s().terminalLayout, tiles: false } });
+    s().closeWorkspace(TEAM, "w1");
+    expect(s().activeWorkspace[TEAM]).toBe("w4");
+  });
+});

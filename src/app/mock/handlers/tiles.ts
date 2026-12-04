@@ -19,6 +19,7 @@ import { TILES_AGENT_OPENED_EVENT, TILES_PIN_FIRST_EVENT } from "@/tauri/events"
 
 import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
+import { keptInSession } from "../session-kept";
 
 /** `?tiles=on`: the tiles release flag is on for the session, as the local setting would set it.
  *  Without it the mock world is tiles off, the classic layout most mock specs are written for;
@@ -58,7 +59,13 @@ const groupView = (viewKey: string, head: Head | undefined) => ({
  */
 export function tilesHandlers(search: string, events: MockEventBus) {
   const on = isTilesWorld(search);
-  const heads = new Map<string, Head>();
+  // The group files, kept through a reload with `?persist=session`, as the context repo keeps them.
+  const kept = keptInSession<Record<string, Head>>(search, "group-files");
+  const heads = new Map<string, Head>(Object.entries(kept?.read() ?? {}));
+  const setHead = (key: string, head: Head) => {
+    heads.set(key, head);
+    kept?.write(Object.fromEntries(heads));
+  };
   let pins: string[] = [];
   const viewKeyOf = (org: unknown, file: unknown) => `${org}:${(file as { id: string }).id}`;
 
@@ -78,7 +85,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
         if (next === KIT_OP_FAILED) return { conflict: { currentRevision: head.rev } };
         tree = next;
       }
-      heads.set(key, { rev: head.rev + 1, tree: serializeMosaicNode(tree) });
+      setHead(key, { rev: head.rev + 1, tree: serializeMosaicNode(tree) });
       return { rev: head.rev + 1 };
     },
     window_pins_read: () => pins,
@@ -104,7 +111,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       publish(viewKey, head);
     };
     const publish = (viewKey: string, head: Head) => {
-      heads.set(viewKey, head);
+      setHead(viewKey, head);
       const { snapshot } = groupView(viewKey, head);
       events.emit("codesense:delta", {
         topic: "group",
