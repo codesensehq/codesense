@@ -433,6 +433,46 @@ describe("CommandPaletteMount", () => {
     expect(screen.queryByText("Open pane: Agents")).not.toBeInTheDocument();
   });
 
+  it("with the right slot on, offers only the panes a tile shows", () => {
+    useOrgStore.setState({ activeTeamName: "shown" });
+    const pane = (id: string, title: string, withRef: boolean): PaneEntry =>
+      ({
+        id,
+        title,
+        scope: "team",
+        team: "shown",
+        path: `/p/${id}.html`,
+        panesDir: "/p",
+        panelId: `pane:acme:shown/${id}`,
+        declaration: { slots: ["right-pane"], capabilities: [] },
+        ...(withRef ? { dashboardRef: { scope: "team", org: "acme", team: "shown", id } } : {}),
+      }) as PaneEntry;
+    usePaneStore.getState().setListing(
+      "acme:shown",
+      {
+        contentRoot: "/ctx",
+        chain: ["shown"],
+        panes: [pane("board", "Board", true), pane("loose", "Loose", false)],
+      },
+      {},
+    );
+    // Turning the bottom slot on can change the layout mode too, so the case restores the store.
+    const before = useViewerStore.getState();
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    try {
+      render(<CommandPaletteMount />);
+      expect(screen.getByText("Open pane: Board")).toBeInTheDocument();
+      expect(screen.queryByText("Open pane: Loose")).not.toBeInTheDocument();
+    } finally {
+      useViewerStore.setState(before, true);
+      // The palette's list is capped: leftover panes would push later cases' rows out of it.
+      usePaneStore
+        .getState()
+        .setListing("acme:shown", { contentRoot: "/ctx", chain: ["shown"], panes: [] }, {});
+    }
+  });
+
   describe("story dashboard", () => {
     const row = () => {
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "story dashboard" } });

@@ -607,6 +607,26 @@ describe("the tile host mount", () => {
     slot.remove();
   });
 
+  it("with the right slot on mounts none of the window's pins, hidden or shown", async () => {
+    flag.on = true;
+    const PINS = ["doc:acme:core/one.html", "doc:acme:core/two.html", "doc:acme:core/three.html"];
+    const layer = document.body.appendChild(document.createElement("div"));
+    useRightBarDock.setState({ layer });
+    usePinnedEdge.setState({ pins: PINS });
+    store.state.terminalLayout = { bottomSlot: true, rightSlot: true };
+    try {
+      await mount();
+      for (const pin of PINS)
+        expect(document.querySelector(`[data-tile-body="${pin}"]`), pin).toBeNull();
+      expect(viewers.mounts).toEqual([BOARD]);
+    } finally {
+      delete store.state.terminalLayout;
+      usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+      useRightBarDock.setState(useRightBarDock.getInitialState(), true);
+      layer.remove();
+    }
+  });
+
   it("mounts no pin before its org root is known", async () => {
     flag.on = true;
     store.roots["initech:core"] = treeOf("ws-1");

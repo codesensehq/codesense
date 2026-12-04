@@ -82,6 +82,7 @@ import {
   isMarkdownFile,
   useTileDocFile,
 } from "@/features/viewer/lib/tile-doc-file";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { renderViewer } from "@/shared/lib/render-viewer";
@@ -724,14 +725,16 @@ function ScopeHost({
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: cellTabs, reportBadge } = useCellTabs(teamKey, scopeId);
   // The window's pins mount for the right bar only, and none until the org root is known, so a
-  // pinned doc never mounts against an empty root.
+  // pinned doc never mounts against an empty root. Under the right slot there is no bar to mount
+  // them for.
   const pinKeys = usePinnedEdge((s) => s.pins);
+  const rightSlot = useViewerStore(isRightSlot);
   const tileHostRef = useTileHostRef();
   // The owner's reports for the tiles another window's claim waits on.
   useEffect(() => startBodyMovable(), []);
   const pins = useMemo(
-    () => (edge && orgRoot ? new Set(pinKeys) : NO_PINS),
-    [edge, orgRoot, pinKeys],
+    () => (edge && orgRoot && !rightSlot ? new Set(pinKeys) : NO_PINS),
+    [edge, orgRoot, pinKeys, rightSlot],
   );
   // The bar's pin, drawn in its place: the docked column, or over the tiles when folded. Only the
   // host with the window's edge draws it.

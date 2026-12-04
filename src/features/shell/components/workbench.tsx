@@ -64,9 +64,10 @@ import { dropWorkspace, takeTrayReorderIntent } from "@/features/viewer/lib/tray
 import { WorkspaceDragGhost } from "@/features/viewer/components/workspace-drag-ghost";
 import { TeamWorkspaceView } from "@/features/viewer/views/team-workspace-view";
 import { ErrorBoundary } from "@/shared/components/error-boundary";
-import { buildTeamKey } from "@/shared/lib/team-key";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
+import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 
 import { usePanelRegistry } from "../right-pane/panel-registry";
@@ -215,7 +216,8 @@ export function Workbench() {
   const rightPaneOpen = useViewerStore((s) => s.rightPaneOpen);
   const rightPaneRatio = useViewerStore((s) => s.rightPaneRatio);
   // With the tiles flag on, the pinned edge takes the right pane's place in the main window: no
-  // divider, no column and no team's right pane. Neither draws until the flag is read.
+  // divider, no column and no team's right pane. Neither draws until the flag is read. Under the
+  // right slot ("slot") the edge is empty: no right pane and no bar.
   const edgeShown = usePinnedEdgeShown();
   const rightPaneKept = edgeShown === false;
   const rightColumnShown = shownTeam !== null && rightPaneOpen;
@@ -231,10 +233,26 @@ export function Workbench() {
   // split divider measures and writes TERM_SPLIT_VAR on (the viewer and the terminal read it).
   const mainRowRef = useRef<HTMLDivElement>(null);
   const leftColumnRef = useRef<HTMLDivElement>(null);
+  // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
+  // layouts are restored and the org is known; a second org's when it is first shown.
+  useEffect(() => {
+    if (edgeShown !== "slot" || activeOrgSlug === null) return;
+    const org = activeOrgSlug;
+    void whenTileLayoutsRestored().then(() => {
+      if (useOrgStore.getState().activeOrgSlug !== org) return;
+      return returnPinnedTiles(org, getActiveTeamKey());
+    });
+  }, [edgeShown, activeOrgSlug]);
   // With the tiles flag on, the right bar docks in the main row: the row's width decides its
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.
-  useMainRowWidth(mainRowRef, edgeShown === true, useBarNavPx(shownTeam, isConsole));
+  // Under the right slot there is no bar: the row is still measured, and nothing folds.
+  useMainRowWidth(
+    mainRowRef,
+    edgeShown === true || edgeShown === "slot",
+    useBarNavPx(shownTeam, isConsole),
+    edgeShown === true,
+  );
   const bodyLayerRef = useCallback((el: HTMLElement | null) => {
     useRightBarDock.setState({ layer: el });
   }, []);
@@ -559,9 +577,9 @@ export function Workbench() {
             </div>
           )}
           {/* The right bar, docked beside the tiles or folded over them, and its rail: main window
-            only, with the tiles flag on. */}
-          {edgeShown && <RightBarColumn />}
-          {edgeShown && <RightBarOverlaySlot />}
+            only, with the tiles flag on and the right slot off. */}
+          {edgeShown === true && <RightBarColumn />}
+          {edgeShown === true && <RightBarOverlaySlot />}
           <PinnedEdge />
         </div>
         {/* SW-EW-17: a ghost of the dragged workspace, so edge targeting has a clear payload. */}

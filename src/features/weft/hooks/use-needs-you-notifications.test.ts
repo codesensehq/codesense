@@ -23,6 +23,11 @@ vi.mock("@/shared/windows/listen-scoped", () => ({
 // ── The OS boundary: the Tauri notification plugin and window, and the Inbox reveal ──
 const reveal = vi.hoisted(() => ({ revealSlot: vi.fn() }));
 vi.mock("@/features/shell/slots/reveal-slot", () => ({ revealSlot: reveal.revealSlot }));
+const tiles = vi.hoisted(() => ({ open: vi.fn((_scope: string, _key: string) => true) }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
+  ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openKeyInTiles: tiles.open,
+}));
 vi.mock("@tauri-apps/plugin-notification", async () =>
   (await import("@/test/attention-os-fake")).notificationPluginMock(),
 );
@@ -266,6 +271,30 @@ describe("useNeedsYouNotifications: needs-you mail through the one needs-you str
         focusComposer: false,
       },
     });
+  });
+
+  it("with the right slot on, the quick return opens the message in the Inbox tile", async () => {
+    const real = await vi.importActual<typeof import("@/features/shell/slots/reveal-slot")>(
+      "@/features/shell/slots/reveal-slot",
+    );
+    reveal.revealSlot.mockImplementation(real.revealSlot);
+    tiles.open.mockClear();
+    useViewerStore.setState({ rightPaneOpen: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    try {
+      await mount();
+      setFocused(false);
+      await arrive([mail(3)]);
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      act(() => setFocused(true));
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(tiles.open).toHaveBeenCalledWith("acme:a", "inbox:acme");
+      expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
   });
 
   it("after a notification naming several messages, the quick return opens the Inbox", async () => {

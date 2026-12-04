@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { declaresSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
-import { opensInBottom } from "@/features/viewer/lib/terminal-column";
+import { isRightSlot, opensInBottom } from "@/features/viewer/lib/terminal-column";
 // SW-HB-6 — the ⌘⇧P command palette mount.
 //
 // The single production seam that feeds the pure index (command-palette-items)
@@ -118,18 +118,20 @@ export function CommandPaletteMount() {
   // owns the listing and clears it on unmount); opening one reveals the pane.
   const paneListing = usePaneStore((s) => s.listing);
   const paneTeamKey = usePaneStore((s) => s.teamKey);
+  // Under the right slot a pane opens as its dashboard tile, so one with no dashboard is not offered.
+  const rightSlot = useViewerStore(isRightSlot);
   const panes = useMemo<PalettePane[]>(
     () =>
       paneListing && activeTeamName && paneTeamKey === activeTeamKey
         ? paneListing.panes
-            .filter((p) => declaresSlot(p, "right-pane"))
+            .filter((p) => declaresSlot(p, "right-pane") && (!rightSlot || !!p.dashboardRef))
             .map((p) => ({
               panelId: p.panelId,
               title: panePanelTitle(p, activeTeamName),
               layer: p.scope === "private" ? "Private" : (p.team ?? ""),
             }))
         : [],
-    [paneListing, paneTeamKey, activeTeamKey, activeTeamName],
+    [paneListing, paneTeamKey, activeTeamKey, activeTeamName, rightSlot],
   );
 
   // Active slot-dashboard commands, each with its current chord.

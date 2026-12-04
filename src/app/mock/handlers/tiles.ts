@@ -45,8 +45,18 @@ function isMainWorkspaceWorld(search: string): boolean {
   return isSubFlagWorld(search, "tilesMainWorkspace");
 }
 
+/** `?tilesRightSlot=on`, or `localStorage['mock.tilesRightSlot'] === "on"`: the right slot's
+ *  setting reads on, the same way. The app reads it as off unless the bottom slot is on too, so
+ *  this world serves the bottom slot's setting on with it. */
+function isRightSlotWorld(search: string): boolean {
+  return isSubFlagWorld(search, "tilesRightSlot");
+}
+
 /** Whether the tiles sub-flag `key` reads on in this world: from the query or the local key. */
-function isSubFlagWorld(search: string, key: "tilesBottomSlot" | "tilesMainWorkspace"): boolean {
+function isSubFlagWorld(
+  search: string,
+  key: "tilesBottomSlot" | "tilesMainWorkspace" | "tilesRightSlot",
+): boolean {
   if (!isTilesWorld(search)) return false;
   if (new URLSearchParams(search).get(key) === "on") return true;
   try {
@@ -241,7 +251,8 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn, agentOpen } });
   }
 
-  const bottomSlot = isBottomSlotWorld(search);
+  const rightSlot = isRightSlotWorld(search);
+  const bottomSlot = rightSlot || isBottomSlotWorld(search);
   const mainWorkspace = isMainWorkspaceWorld(search);
   /** The saved settings the prefs hub serves, with each slot's setting on in its world. */
   const prefs = (state: Record<string, unknown>): Record<string, unknown> => {
@@ -251,6 +262,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     const on = {
       ...(bottomSlot ? { tilesBottomSlot: true } : {}),
       ...(mainWorkspace ? { tilesMainWorkspace: true } : {}),
+      ...(rightSlot ? { tilesRightSlot: true } : {}),
     };
     return { ...state, viewer: { ...viewer, settings: { ...settings, ...on } } };
   };

@@ -25,6 +25,7 @@ import {
 import { ensureTeamMachines } from "@/features/machines/stores/machines-store";
 import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/tauri/commands";
 import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { clientBootId } from "@/shared/lib/terminal-layout";
 import {
@@ -257,8 +258,12 @@ export function useMcpActions() {
         logger.debug("mcp", "set-viewer-state received");
         // Filter to only allowed viewer state keys
         const filtered: Record<string, unknown> = {};
+        // Under the right slot there is no right pane to open.
+        const rightSlot = isRightSlot(useViewerStore.getState());
         for (const [key, value] of Object.entries(event.payload)) {
-          if (ALLOWED_MCP_KEYS.has(key)) {
+          if (rightSlot && key === "rightPaneOpen") {
+            logger.warn("mcp", "Dropped rightPaneOpen: the right slot is on");
+          } else if (ALLOWED_MCP_KEYS.has(key)) {
             filtered[key] = value;
           } else {
             logger.warn("mcp", `Dropped unsupported viewer state key: ${key}`);

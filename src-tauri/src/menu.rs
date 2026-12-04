@@ -259,6 +259,27 @@ fn build_nav_items<R: Runtime>(
         .collect()
 }
 
+/// The View menu's items above its Panels submenu, in order.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const VIEW_ITEM_IDS: &[&str] = &[
+    "viewer.toggle-terminal",
+    "viewer.toggle-right-pane",
+    "viewer.toggle-pane-full-screen",
+    "viewer.toggle-console",
+    "viewer.open-story-dashboard",
+];
+
+/// The View items a rebuild draws: every one but those the frontend says are gone for this
+/// session (`hidden`), so a gone action has no item rather than a dead one.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn visible_menu_ids(hidden: &[String]) -> Vec<&'static str> {
+    VIEW_ITEM_IDS
+        .iter()
+        .copied()
+        .filter(|id| !hidden.iter().any(|h| h == id))
+        .collect()
+}
+
 /// Build the full menu tree from `MENU_ITEMS` + the user's overrides and
 /// pushed labels + the registry-driven panel and nav lists. Used by both the
 /// startup builder (empty overrides and labels + no panels/nav) and the
@@ -270,6 +291,7 @@ fn build_menu_internal<R: Runtime>(
     labels: &HashMap<String, String>,
     panels: &[PanelMenuEntry],
     nav: &[NavMenuEntry],
+    hidden: &[String],
 ) -> tauri::Result<Menu<R>> {
     let items = ItemSettings { overrides, labels };
     // CodeSense submenu: About, (sep), Settings…, (sep), Services,
@@ -311,12 +333,11 @@ fn build_menu_internal<R: Runtime>(
         .select_all()
         .build()?;
 
-    let mut view_builder = SubmenuBuilder::new(app, "View")
-        .item(&build_item(app, "viewer.toggle-terminal", items)?)
-        .item(&build_item(app, "viewer.toggle-right-pane", items)?)
-        .item(&build_item(app, "viewer.toggle-pane-full-screen", items)?)
-        .item(&build_item(app, "viewer.toggle-console", items)?)
-        .item(&build_item(app, "viewer.open-story-dashboard", items)?);
+    // The View items, less those the frontend says are gone for this session.
+    let mut view_builder = SubmenuBuilder::new(app, "View");
+    for id in visible_menu_ids(hidden) {
+        view_builder = view_builder.item(&build_item(app, id, items)?);
+    }
     // SW-RP-1: append the registry-driven Panels submenu (close/re-open panels)
     // when the frontend has supplied panels. Built wholesale on each rebuild.
     let panels_sub = if panels.is_empty() {
@@ -402,7 +423,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>, menu: Menu<R>) -> tauri::Res
 /// within the first render cycle after startup.
 #[cfg(target_os = "macos")]
 pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    build_menu_internal(app, &HashMap::new(), &HashMap::new(), &[], &[])
+    build_menu_internal(app, &HashMap::new(), &HashMap::new(), &[], &[], &[])
 }
 
 /// Installs the startup menu ([`build_menu`] through [`install_menu`]), from `.setup()`.
@@ -439,7 +460,8 @@ pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 /// Rebuild the macOS menu with the user's current shortcut overrides and the
 /// labels the frontend pushes. Called by the frontend after the shortcuts
 /// store rehydrates, once the tiles flag is read, and on every successful
-/// `setShortcut` / `resetShortcut` / `resetAll`.
+/// `setShortcut` / `resetShortcut` / `resetAll`. `hidden` names the View items gone for this
+/// session (the right bar's toggles under the right slot); they are left out, not disabled.
 ///
 /// Windows/Linux: no-op (macOS-only menu).
 #[tauri::command]
@@ -450,11 +472,13 @@ pub async fn rebuild_menu<R: Runtime>(
     panels: Vec<PanelMenuEntry>,
     nav: Vec<NavMenuEntry>,
     labels: Option<HashMap<String, String>>,
+    hidden: Option<Vec<String>>,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let labels = labels.unwrap_or_default();
-        let menu = build_menu_internal(&app, &overrides, &labels, &panels, &nav)
+        let hidden = hidden.unwrap_or_default();
+        let menu = build_menu_internal(&app, &overrides, &labels, &panels, &nav, &hidden)
             .map_err(|e| format!("{e}"))?;
         install_menu(&app, menu).map_err(|e| format!("{e}"))?;
         log::info!(
@@ -491,6 +515,37 @@ mod items {
                 "nav.switch-org",
                 "window.show-main",
                 "help.docs",
+            ],
+        );
+    }
+
+    #[test]
+    fn visible_menu_ids_draws_every_view_item_with_none_hidden() {
+        assert_eq!(
+            visible_menu_ids(&[]),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-right-pane",
+                "viewer.toggle-pane-full-screen",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+            ],
+        );
+    }
+
+    #[test]
+    fn visible_menu_ids_omits_the_hidden_items_and_ignores_unknown_ids() {
+        let hidden = [
+            "viewer.toggle-right-pane".to_string(),
+            "viewer.toggle-pane-full-screen".to_string(),
+            "no.such-item".to_string(),
+        ];
+        assert_eq!(
+            visible_menu_ids(&hidden),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
             ],
         );
     }

@@ -96,3 +96,23 @@ describe("the viewer's mirror fields", () => {
     }
   });
 });
+
+describe("the mirror under the right slot", () => {
+  beforeEach(() => {
+    pushViewerState.mockClear();
+    useViewerStore.setState({ stateLoaded: true });
+  });
+
+  it("says the right slot is on, pushed when it turns on and off, so MCP can refuse rightPaneOpen", async () => {
+    expect(viewerMirrorFields(useViewerStore.getState())).not.toHaveProperty("rightSlot");
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    expect(viewerMirrorFields(useViewerStore.getState()).rightSlot).toBe(true);
+    await vi.waitFor(() => expect(pushViewerState.mock.lastCall?.[0]?.rightSlot).toBe(true));
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    await vi.waitFor(() =>
+      expect(pushViewerState.mock.lastCall?.[0]).not.toHaveProperty("rightSlot"),
+    );
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+});

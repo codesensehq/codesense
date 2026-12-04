@@ -87,3 +87,26 @@ describe("the mock's main slot switch", () => {
     );
   });
 });
+
+describe("the mock's right slot switch", () => {
+  const setting = (search: string) => servedSetting(search, "tilesRightSlot");
+
+  afterEach(() => {
+    localStorage.removeItem("mock.tilesRightSlot");
+    localStorage.removeItem("mock.tilesBottomSlot");
+  });
+
+  it("serves the setting on from the query or the local key, and not otherwise", async () => {
+    expect(await setting("?tiles=on")).toBeUndefined();
+    expect(await setting("?tilesRightSlot=on")).toBeUndefined();
+    expect(await setting("?tiles=on&tilesRightSlot=on")).toBe(true);
+    localStorage.setItem("mock.tilesRightSlot", "on");
+    expect(await setting("?tiles=on")).toBe(true);
+  });
+
+  it("turns the bottom slot on with it, which it needs", async () => {
+    expect(await servedSetting("?tiles=on&tilesRightSlot=on", "tilesBottomSlot")).toBe(true);
+    localStorage.setItem("mock.tilesRightSlot", "on");
+    expect(await servedSetting("?tiles=on", "tilesBottomSlot")).toBe(true);
+  });
+});

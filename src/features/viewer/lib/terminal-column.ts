@@ -15,7 +15,7 @@ export interface TerminalColumnState {
 
 /** The slice that says whether the bottom of the window is a workspace slot. */
 export interface BottomSlotState {
-  terminalLayout?: { bottomSlot?: boolean; mainSlot?: boolean };
+  terminalLayout?: { bottomSlot?: boolean; mainSlot?: boolean; rightSlot?: boolean };
 }
 
 /**
@@ -36,6 +36,15 @@ export function isBottomSlot(s: BottomSlotState): boolean {
  */
 export function isMainSlot(s: BottomSlotState): boolean {
   return isBottomSlot(s) && s.terminalLayout?.mainSlot === true;
+}
+
+/**
+ * Whether the right bar steps aside for a workspace slot this session (`tilesRightSlot`, mirrored
+ * once at boot into the store's `terminalLayout.rightSlot`). It needs the bottom slot, as
+ * {@link isMainSlot} does.
+ */
+export function isRightSlot(s: BottomSlotState): boolean {
+  return isBottomSlot(s) && s.terminalLayout?.rightSlot === true;
 }
 
 /**

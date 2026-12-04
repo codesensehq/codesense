@@ -9,6 +9,7 @@
 import { useEffect } from "react";
 
 import { logger } from "@/shared/lib/logger";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { readTileKeysFlag, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
@@ -83,17 +84,28 @@ export function buildMenuLabels(): Record<string, string> {
   );
 }
 
-/** Rebuild the native menu with the current shortcut overrides + panels + nav + names.
+/** The registry actions gone for this session (`hidden`), so their native items are left out:
+ *  the right bar's toggles under the right slot. */
+function buildMenuHidden(): string[] {
+  return SHORTCUT_ACTIONS.filter((action) => action.hidden?.()).map((action) => action.id);
+}
+
+/** Rebuild the native menu with the current shortcut overrides + panels + nav + names + the
+ *  items left out.
  *  The single caller of the raw command — the shortcut rebind path, the
  *  panel-sync hook, and the nav section all route through here so none wipes the
  *  others' items. */
 export function rebuildNativeMenu(): void {
   const overrides = useShortcutsStore.getState().shortcuts;
-  rebuildMenu(overrides, buildPanelMenuEntries(), buildNavMenuEntries(), buildMenuLabels()).catch(
-    (e) => {
-      logger.warn("panel-menu", `rebuildNativeMenu failed — ${e}`);
-    },
-  );
+  rebuildMenu(
+    overrides,
+    buildPanelMenuEntries(),
+    buildNavMenuEntries(),
+    buildMenuLabels(),
+    buildMenuHidden(),
+  ).catch((e) => {
+    logger.warn("panel-menu", `rebuildNativeMenu failed — ${e}`);
+  });
 }
 
 /** Handle a `menu:action` whose id is a panel toggle. Returns false if the id
@@ -112,8 +124,9 @@ export function handlePanelMenuAction(menuId: string): boolean {
 }
 
 /** Signature of what the menu depends on: the registered panel set + which of
- *  them are present in the layout. Excludes sizes/collapse/active tab so the
- *  menu isn't rebuilt on every resize/collapse/tab switch. */
+ *  them are present in the layout + whether the right slot has the right edge.
+ *  Excludes sizes/collapse/active tab so the menu isn't rebuilt on every
+ *  resize/collapse/tab switch. */
 function menuMembershipSignature(): string {
   const layout = useViewerStore.getState().rightPaneLayout;
   // The same `listedPanels` basis the menu is built from.
@@ -125,7 +138,8 @@ function menuMembershipSignature(): string {
   const present = available
     .filter((p) => findPanelLocation(layout, p.id) !== null)
     .map((p) => p.id);
-  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}`;
+  const slot = isRightSlot(useViewerStore.getState()) ? "right-slot" : "";
+  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}|${slot}`;
 }
 
 /** Keep the native Panels submenu in sync with the registry + layout

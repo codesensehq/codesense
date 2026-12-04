@@ -13,16 +13,23 @@
  */
 import { create } from "zustand";
 
-import { openKeyInTiles, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
+import { orgOfTileKey } from "@/features/groups/landing";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
+import {
+  isKeyInTiles,
+  openKeyInTiles,
+  placeKeysInTiles,
+  tileNameOf,
+} from "@/features/viewer/lib/tile-key-actions";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { currentWindowLabel } from "@/shared/lib/current-window";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { flushGroupCommits } from "@/shared/stores/layout-store-client";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { readWindowPins, WINDOW_PINS_MAX, writeWindowPins } from "@/shared/stores/window-pins";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { WINDOW_PINS_CHANGED_EVENT, type WindowPinsChangedPayload } from "@/tauri/events";
 
@@ -228,17 +235,6 @@ export function placedAmong(
   );
 }
 
-/** Whether a team's tiles show `key`, now. */
-function isPlaced(teamKey: string, key: string): boolean {
-  const leaves = new Set(
-    leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
-  );
-  const held = [...cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey)].flatMap(
-    ([cell, tabs]) => tabs.keys.map((key) => [cell, key] as const),
-  );
-  return placedAmong([key], leaves, held).length > 0;
-}
-
 /** ⌘J with the tiles flag on: closes the bar when it shows a pin, else shows the pin it showed
  *  last (the first pin before any is used), and in an empty bar pins the defaults again first. A pin that is also placed focuses its tile instead.
  *  Folded, it opens or closes the overlay and says why the bar is folded. */
@@ -250,7 +246,7 @@ export function openLastPinOverlay(from?: HTMLElement) {
   // An empty bar pins the defaults again and shows the first: the toggle is always a way back.
   if (key === undefined) return void restoreDefaultPins(from);
   const teamKey = getActiveTeamKey();
-  if (isPlaced(teamKey, key)) return openKeyInTiles(teamKey, key);
+  if (isKeyInTiles(teamKey, key)) return openKeyInTiles(teamKey, key);
   if (!folded) return showPin(key);
   postBarFolded();
   openPinOverlay(key, from);
@@ -268,13 +264,66 @@ async function restoreDefaultPins(from?: HTMLElement) {
 
 /** ⇧⌘I with the tiles flag on: the Inbox wherever it is. A placed Inbox is focused in its tile,
  *  a pinned one shows in the bar, and one in neither place (its count is in the title bar)
- *  opens in the tiles. */
+ *  opens in the tiles. Under the right slot it is always a tile. */
 export function openInboxWherever(teamKey: string) {
   const { orgSlug } = parseTeamKey(teamKey);
   if (!orgSlug) return;
   const inbox = `inbox:${orgSlug}`;
-  if (isPlaced(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
+  // Under the right slot there is no bar: the Inbox opens, or is focused, in the tiles.
+  if (isRightSlot(useViewerStore.getState())) openKeyInTiles(teamKey, inbox);
+  else if (isKeyInTiles(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
   else if (!usePinnedEdge.getState().pins.includes(inbox)) openKeyInTiles(teamKey, inbox);
   else if (usePinnedEdge.getState().folded) openPinOverlay(inbox);
   else showPin(inbox);
+}
+
+/** Where a window records the pins for `org` that came back into the tiles under the right slot,
+ *  beside the emptied marker: a JSON list of keys, so each comes back once. */
+const returnedKey = (org: string) =>
+  `codesense.pinned-edge.returned:${org}:${currentWindowLabel()}`;
+
+function readReturned(org: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(returnedKey(org)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The status line for pins no tile had room for: they come back at the next launch. */
+const returnFullLine = (names: readonly string[]) =>
+  `No tile has room for ${names.join(", ")} from the right bar. Close a tab, and it comes back at the next launch.`;
+
+/**
+ * With the right slot on, brings this window's pins for `org` back into `teamKey`'s tiles, once
+ * each: a pin that was a tile and is not placed anywhere is placed, all in one commit that is no
+ * undo step, and each placed or already placed pin is recorded so it never comes back again. The
+ * default seeds and a key that names no tile are skipped, and so is a ref from another org unless
+ * it is already open. A pin no tile has room for is named on the status line and not recorded,
+ * so the next launch tries again. The pins themselves are read, never written.
+ */
+export async function returnPinnedTiles(org: string, teamKey: string): Promise<void> {
+  const keys = await readWindowPins().catch(() => null);
+  if (!keys) return;
+  const returned = readReturned(org);
+  const seeds = defaultPins(org);
+  const due = keys.filter(
+    (key) => !returned.includes(key) && !seeds.includes(key) && tileKindOf(key) !== null,
+  );
+  const own = due.filter((key) => (orgOfTileKey(key) ?? org) === org);
+  const result = placeKeysInTiles(teamKey, own);
+  if (!result) return;
+  // The record follows the layout's commit, so a pin is never marked returned before it is saved;
+  // a launch cut short in between finds the pin placed and records it then.
+  if (result.placed.length > 0) await flushGroupCommits();
+  const open = due.filter((key) => !own.includes(key) && isKeyInTiles(teamKey, key));
+  const done = [...result.placed, ...result.held, ...open];
+  if (done.length > 0)
+    localStorage.setItem(returnedKey(org), JSON.stringify([...returned, ...done]));
+  if (result.full.length > 0)
+    postStatusLine({
+      text: returnFullLine(result.full.map((key) => tileNameOf(teamKey, key))),
+      kind: "info",
+    });
 }

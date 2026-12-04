@@ -53,11 +53,13 @@ export function useBarNavPx(team: string | null, consoleMode: boolean): number {
 }
 
 /** The main row's width, measured for the dock, and the fold it decides: with the nav folded
- *  first under a tile host, or with the nav as drawn in a view with none. */
+ *  first under a tile host, or with the nav as drawn in a view with none. With `fold` off (no
+ *  bar, under the right slot) the width is still measured but nothing folds or says so. */
 export function useMainRowWidth(
   mainRow: RefObject<HTMLElement | null>,
   on: boolean,
   navPx: number,
+  fold = true,
 ) {
   const hosted = useRightBarDock((s) => s.hosted);
   // The bar is a tiles surface: with the flag off nothing is measured, so it never docks or folds.
@@ -86,7 +88,7 @@ export function useMainRowWidth(
       const width = row.getBoundingClientRect().width;
       const nav = navRef.current;
       useRightBarDock.setState({ mainRow: width, navPx: nav });
-      setBarFolded(barFoldsAt(width, hostedRef.current ? 0 : nav));
+      if (fold) setBarFolded(barFoldsAt(width, hostedRef.current ? 0 : nav));
     };
     measure();
     remeasure.current = measure;
@@ -96,9 +98,9 @@ export function useMainRowWidth(
       remeasure.current = null;
       observer.disconnect();
       useRightBarDock.setState({ mainRow: 0 });
-      setBarFolded(false);
+      if (fold) setBarFolded(false);
     };
-  }, [mainRow, on, flag]);
+  }, [mainRow, on, flag, fold]);
 }
 
 /** The bar row as the dock sees it now: the main row less the rail and the nav as if open. */
