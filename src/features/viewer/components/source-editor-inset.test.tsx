@@ -408,9 +408,14 @@ describe("SourceEditorInset — edit + save (SLW-WDE-2)", () => {
     // ⌘S starts the (pending) write, then the button fires again mid-flight.
     fireEvent.click(screen.getByTestId("editor-cmd-s"));
     fireEvent.click(screen.getByTestId("source-editor-save-w1"));
-    release();
-    // Same buffer both times → coalesced to ONE write, no trailing flush.
+    // The write goes out once its lock (the base's SHA-256) is computed: release it only then.
     await waitFor(() => expect(writeWorktreeFileMock).toHaveBeenCalledTimes(1));
+    await act(async () => release());
+    // Same buffer both times → coalesced to ONE write, no trailing flush.
+    await waitFor(() => expect(screen.queryByTestId("worktree-dirty-dot")).not.toBeInTheDocument());
+    // A stray second save would hash its lock before writing: let one hash's worth of work pass.
+    await act(async () => void (await sha256Hex("edit\n")));
+    expect(writeWorktreeFileMock).toHaveBeenCalledTimes(1);
   });
 
   it("AC-4 (§C): an edit made DURING an in-flight save is flushed when the write completes (trailing coalesce)", async () => {
@@ -1148,9 +1153,12 @@ describe("SourceEditorInset — two-writers reconciliation (SLW-WDE-4)", () => {
     // Two resolution triggers back-to-back while the first write is in flight.
     fireEvent.click(screen.getByTestId("worktree-reconcile-keep-mine"));
     fireEvent.click(screen.getByTestId("merge-cmd-s"));
-    release();
-
+    // The write goes out once its lock is computed: release it only then.
     await waitFor(() => expect(writeWorktreeFileMock).toHaveBeenCalledTimes(1));
+    await act(async () => release());
+
+    await waitFor(() => expect(screen.queryByTestId("mock-merge-view")).not.toBeInTheDocument());
+    expect(writeWorktreeFileMock).toHaveBeenCalledTimes(1);
   });
 
   it("Cancel preserves an in-progress hand-merge into the buffer (never silently dropped)", async () => {
