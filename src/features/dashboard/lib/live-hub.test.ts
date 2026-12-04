@@ -311,6 +311,31 @@ it("tags a scoped read with its frame's id", async () => {
   );
   frame.dispose();
 });
+it("keeps delivering when the shared UI state watcher cannot start", async () => {
+  hub.dispose();
+  events = new Map();
+  hub = new LiveHub({
+    read,
+    listen: async (event, cb) => {
+      events.set(event, cb);
+      return () => {};
+    },
+    readUi: async () => ({}),
+    writeUi: async (_key, state) => state,
+    watchUi: async () => {
+      throw new Error("watch failed");
+    },
+  });
+  const post = vi.fn();
+  const frame = hub.attach("a", "all", post, true);
+  await expect(frame.subscribe("sessions")).resolves.toMatchObject({ rev: 0 });
+  events.get("codesense:delta")!({
+    payload: { topic: "sessions", viewKey: "all", rev: 1, upserts: [{ id: "b" }], removes: [] },
+  });
+  await vi.advanceTimersByTimeAsync(50);
+  expect(post.mock.calls.some(([m]) => m.type === "codesense:delta" && m.rev === 1)).toBe(true);
+  frame.dispose();
+});
 it("releases machineStats when hidden or disposed and catches up on show", async () => {
   hub.dispose();
   const unsubscribe = vi.fn(async () => {});
