@@ -40,7 +40,7 @@ describe("one slot host", () => {
     const frames = elements(workbench, "SlotFrame");
     expect(frames).toHaveLength(2);
     expect(frames[0]).toMatch(/\sarea="main"/);
-    expect(frames[1]).toMatch(/\sarea="bottom"/);
+    expect(frames[1]).toMatch(/\sarea=\{BOTTOM_AREA\}/);
     expect(elements(workbench, "GlobalCli")).toHaveLength(1);
     expect(workbench).toMatch(/<SlotFrame\b[^>]*>\s*<GlobalCli\b[^>]*\/>\s*<\/SlotFrame>/);
     // Main's frame holds its area's WorkspaceSlot, the primary one; no tile host of its own.
@@ -50,9 +50,12 @@ describe("one slot host", () => {
     expect(workbench).toMatch(
       /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
     );
-    // Each area's id is written once, on its frame; WorkspaceSlot reads it from there.
+    // Each area's id is written once: main's on its frame, the bottom's in one constant that its
+    // frame and the collapse both read. WorkspaceSlot reads the id from its frame.
     expect(workbench.match(/\barea="main"/g)).toHaveLength(1);
-    expect(workbench.match(/\barea="bottom"/g)).toHaveLength(1);
+    expect(workbench.match(/\bBOTTOM_AREA = "bottom"/g)).toHaveLength(1);
+    expect(workbench).not.toMatch(/\barea="bottom"/);
+    expect(workbench).toMatch(/\bareaShows\(s, BOTTOM_AREA,/);
     expect(workbench).not.toMatch(/<(?:TileHostMount|TileHost)\b/);
   });
 
