@@ -178,10 +178,13 @@ test("the bottom is the slot: the strip on top, the tiles under it, and nothing 
   await openSlot(page);
   await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
   if (await mainSlotOn(page)) {
-    // Main holds the one tile host and the strip above it; the bottom is its line, and nothing
-    // hides main.
+    // Main holds the one tile host and the strip above it; the bottom starts collapsed to its
+    // floor, with its edge and its Agents list, and nothing hides main.
     expect(await hostPlaces(page)).toEqual(["main"]);
     await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+    await expect(section(page).getByTestId("agents-dock")).toBeVisible();
+    await expect(edge(page)).toBeVisible();
+    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(SLOT_FLOOR, 0);
     await expect(section(page).getByRole("navigation", { name: "Open work" })).toHaveCount(0);
     const strip = mainFrame(page).getByRole("navigation", { name: "Open work" });
     await expect(strip).toBeVisible();
@@ -234,10 +237,8 @@ test("its top edge resizes it within both floors, and the size survives a relaun
   page,
 }) => {
   await openSlot(page);
-  test.skip(
-    await mainSlotOn(page),
-    "Not yet available: with main as the slot, the bottom is its line, with no edge, until it can show a workspace",
-  );
+  // With main as the slot, the empty bottom starts collapsed to its floor; its edge opens it.
+  const startsCollapsed = await mainSlotOn(page);
   await recordSaves(page);
   const start = await height(page, "terminal-section");
   const box = (await edge(page).boundingBox())!;
@@ -255,7 +256,15 @@ test("its top edge resizes it within both floors, and the size survives a relaun
 
   await relaunch(page);
   expect(await splitRatio(page)).toBe(ratio);
-  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(grown, -1);
+  if (startsCollapsed) {
+    // A relaunch starts it collapsed again, with the saved split kept for its edge.
+    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(SLOT_FLOOR, 0);
+    await edge(page).focus();
+    await edge(page).press("PageUp");
+    await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
+  } else {
+    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(grown, -1);
+  }
 
   // Down past the window's bottom: the slot stops at its floor, and never snaps closed.
   await dragEdgeTo(page, 945);
@@ -297,14 +306,8 @@ test("on a window too short for both floors, main and the slot share it and neit
   await expect.poll(async () => (await boxes()).overflow).toBeLessThanOrEqual(0);
   const { column, main, slot } = await boxes();
   expect(column).toBeLessThan(SLOT_FLOOR * 2);
-  if (await mainSlotOn(page)) {
-    // The bottom keeps its line; main has the rest.
-    expect(slot).toBeCloseTo(28, 0);
-    expect(main).toBeGreaterThan(column - slot - 2);
-    await expect(page.getByTestId("bottom-slot-no-workspace")).toBeVisible();
-    return;
-  }
-  // Each keeps about half the column: the floors gave way together.
+  // Each keeps about half the column: the floors gave way together, an empty bottom collapsed to
+  // its floor too.
   expect(main).toBeGreaterThan(column / 2 - 20);
   expect(slot).toBeGreaterThan(column / 2 - 20);
   await expect(section(page)).toBeVisible();

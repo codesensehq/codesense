@@ -23,6 +23,8 @@ const GUIDE = "guide.md";
 const ORG = "abacus/labs";
 const TEAM = "riverside";
 const RIVERSIDE = `${ORG}:${TEAM}`;
+/** The bottom slot's floor (`SLOT_FLOOR_PX`), its height while collapsed. */
+const SLOT_FLOOR = 160;
 
 // Every test here runs with both slot settings on, whatever project runs it.
 test.beforeEach(async ({ page }) => {
@@ -46,7 +48,7 @@ const viewerTabs = (page: Page) =>
     TEAM_KEY,
   );
 
-test("main holds the tiles and the strip beside the nav, and the bottom collapses to its line @p0", async ({
+test("main holds the tiles and the strip beside the nav, and the empty bottom starts collapsed to its edge @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -60,12 +62,18 @@ test("main holds the tiles and the strip beside the nav, and the bottom collapse
   await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
     1,
   );
-  // The bottom: its line, at its line's height, with no edge and no Agents list; the one CLI host
-  // stays mounted there, hidden.
+  // The bottom: collapsed to its edge's floor, its Agents list beside it; the one CLI host stays
+  // mounted there, hidden. Its edge opens it again.
   await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
   const section = page.getByTestId("terminal-section");
-  await expect.poll(async () => (await section.boundingBox())?.height).toBe(28);
-  await expect(page.getByTestId("terminal-drag-handle")).toHaveCount(0);
+  await expect.poll(async () => (await section.boundingBox())?.height).toBe(SLOT_FLOOR);
+  await expect(section.getByTestId("agents-dock")).toBeVisible();
+  const edge = page.getByTestId("terminal-drag-handle");
+  await edge.focus();
+  await edge.press("ArrowUp");
+  await expect
+    .poll(async () => (await section.boundingBox())?.height)
+    .toBeGreaterThan(SLOT_FLOOR + 10);
   await expect(page.locator("[data-xterm-host]")).toHaveCount(1);
   await expect(page.locator("[data-xterm-host]")).toBeHidden();
   // The nav stays on main's left; no team viewer draws.

@@ -173,8 +173,12 @@ export function Workbench() {
   // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main is the primary area,
   // beside each team's nav, and the bottom is an area of its own.
   const mainSlot = useViewerStore(isMainSlot);
-  // With nothing bound to it, the bottom collapses to its one line: no edge, no Agents list.
-  const bottomCollapsed = useSlotAreas((s) => mainSlot && !areaShows(s, "bottom", cliTeam));
+  // With nothing bound to it, the bottom starts collapsed to its edge's floor, its Agents list
+  // beside it; its edge expands it to the saved split again, for the rest of the session.
+  const [bottomExpanded, setBottomExpanded] = useState(false);
+  const bottomCollapsed = useSlotAreas(
+    (s) => mainSlot && !bottomExpanded && !areaShows(s, "bottom", cliTeam),
+  );
   // The primary area's tile bodies draw in the main row's body layer, which carries its id.
   const primaryArea = useSlotAreas((s) => s.areas.find((a) => a.primary)?.id);
   // D39: the CLI's chrome is one setting for every team.
@@ -183,6 +187,12 @@ export function Workbench() {
   const terminalSplitShown = useViewerStore((s) => isTerminalSplitShown(s, cliTeam !== null));
   const terminalSplitRatio = useTerminalSplitRatio();
   const setTerminalSplitRatio = useViewerStore((s) => s.setTerminalSplitRatio);
+  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves.
+  const splitRatio = bottomCollapsed ? 1 : terminalSplitRatio;
+  const setSlotRatio = (ratio: number) => {
+    setBottomExpanded(true);
+    setTerminalSplitRatio(ratio);
+  };
   // Full screen needs a view to give way to: with the active team not (yet) open, the empty-state
   // ladder stays reachable beside the CLI.
   const isConsole = useViewerStore((s) => isConsoleLayout(s, shownTeam !== null));
@@ -321,13 +331,9 @@ export function Workbench() {
                   ? { display: "none" }
                   : {
                       flex:
-                        cliTeam && terminalSplitShown && !bottomCollapsed
-                          ? `var(${TERM_SPLIT_VAR}, ${terminalSplitRatio})`
-                          : 1,
+                        cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1,
                       // Main keeps its floor above the slot whatever the saved ratio.
-                      ...(bottomSlot && cliTeam && !bottomCollapsed
-                        ? { minHeight: SLOT_FLOOR }
-                        : {}),
+                      ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR } : {}),
                     }
               }
             >
@@ -408,15 +414,14 @@ export function Workbench() {
               has no viewer to split from. */}
             {cliTeam &&
               !isConsole &&
-              !bottomCollapsed &&
               (bottomSlot ? (
                 // The slot's top edge only resizes it.
                 <SlotEdge
                   containerRef={leftColumnRef}
                   axis="vertical"
                   place="bottom"
-                  mainRatio={terminalSplitRatio}
-                  setMainRatio={setTerminalSplitRatio}
+                  mainRatio={splitRatio}
+                  setMainRatio={setSlotRatio}
                   dragVar={TERM_SPLIT_VAR}
                 />
               ) : (
@@ -450,20 +455,19 @@ export function Workbench() {
                 data-bottom-slot={bottomSlot || undefined}
                 className="flex overflow-hidden"
                 style={
-                  !cliTeam || bottomCollapsed
+                  !cliTeam
                     ? { flex: bottomSlot ? `0 0 ${NO_WORKSPACE_LINE_PX}px` : "0 0 0px" }
                     : isConsole
                       ? { flex: 1 }
                       : {
                           flex: terminalSplitShown
-                            ? `calc(1 - var(${TERM_SPLIT_VAR}, ${terminalSplitRatio}))`
+                            ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`
                             : "0 0 0px",
                           ...(bottomSlot ? { minHeight: SLOT_FLOOR } : {}),
                         }
                 }
               >
                 {cliTeam &&
-                  !bottomCollapsed &&
                   (bottomSlot ? (
                     <BottomAgentsDock teamKey={cliTeam} />
                   ) : (

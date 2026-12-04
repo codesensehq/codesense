@@ -39,6 +39,10 @@ import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panel
 import { INBOX_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 import { openInMain } from "@/features/viewer/lib/main-open-redirect";
 import { slotAreas } from "@/features/shell/slots/slot-areas";
+import {
+  SLOT_FLOOR_VAR,
+  TERM_SPLIT_VAR,
+} from "@/features/viewer/components/terminal-split-divider";
 import { Workbench } from "./workbench";
 
 const A = `${MOCK_ORG_SLUG}:default`;
@@ -137,7 +141,7 @@ afterEach(() => {
 });
 
 describe("Workbench: main's slot", () => {
-  it("main is the primary area, with the foreground and the strip, beside the team's nav; the bottom collapses to its line", async () => {
+  it("main is the primary area, with the foreground and the strip, beside the team's nav; the bottom starts collapsed to its edge, its Agents list kept", async () => {
     seed();
     slotsOn();
     await mount();
@@ -167,12 +171,15 @@ describe("Workbench: main's slot", () => {
     expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
       "Bottom · No workspace",
     );
-    // Collapsed: its line's height, no edge to drag and no Agents list.
-    expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 28px");
-    expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
-    // Main takes the column: no split ratio, no floor (jsdom keeps a stale \`flex\` shorthand).
-    expect(region().style.flexGrow).toBe("1");
-    expect(region().style.minHeight).toBe("");
+    // Collapsed to its edge: the split reads as all main, so the bottom holds its floor, with its
+    // edge to drag it open again and its Agents list beside it.
+    const section = q("[data-testid='terminal-section']")!;
+    expect(section.style.flex).toContain(`calc(1 - var(${TERM_SPLIT_VAR}, 1))`);
+    expect(section.style.minHeight).toContain(SLOT_FLOOR_VAR);
+    expect(q("[data-testid='terminal-drag-handle']")).not.toBeNull();
+    expect(section.contains(q("[data-testid='agents-dock']"))).toBe(true);
+    // Main takes the rest, above its own floor.
+    expect(region().style.flex).toContain(`var(${TERM_SPLIT_VAR}, 1)`);
   });
 
   it("the team views draw their nav only: main's slot is the content area", async () => {
