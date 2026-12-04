@@ -569,6 +569,25 @@ mod items {
     }
 
     #[test]
+    fn pane_full_screen_is_listed_only_with_tiles_off() {
+        assert!(pane_full_screen_listed(false));
+        assert!(!pane_full_screen_listed(true));
+    }
+
+    #[test]
+    fn visible_menu_ids_leaves_out_the_pane_full_screen_with_tiles_on() {
+        assert_eq!(
+            visible_menu_ids(&[], true),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-right-pane",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+            ],
+        );
+    }
+
+    #[test]
     fn window_menu_items_are_minimize_zoom_and_bring_all_to_front() {
         let labels: Vec<&str> = WINDOW_MENU_ITEMS.iter().map(|i| i.menu_text()).collect();
         assert_eq!(labels, vec!["Minimize", "Zoom", "Bring All to Front"]);
@@ -650,6 +669,29 @@ mod tests {
         for (id, _, _) in MENU_ITEMS {
             assert!(seen.insert(*id), "duplicate id: {id}");
         }
+    }
+
+    /// The View items an app's menu draws, with its tiles flag managed `on` (or none managed).
+    fn view_items_with(tiles: Option<bool>) -> Vec<&'static str> {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        if let Some(on) = tiles {
+            tauri::Manager::manage(&app, crate::flags::TilesFlag::fixed(on));
+        }
+        view_item_ids(app.handle(), &[])
+    }
+
+    #[test]
+    fn the_view_menu_leaves_out_the_pane_full_screen_with_tiles_on() {
+        assert!(!view_items_with(Some(true)).contains(&"viewer.toggle-pane-full-screen"));
+        assert!(view_items_with(Some(true)).contains(&"viewer.toggle-console"));
+    }
+
+    #[test]
+    fn the_view_menu_lists_the_pane_full_screen_with_tiles_off_or_unread() {
+        assert!(view_items_with(Some(false)).contains(&"viewer.toggle-pane-full-screen"));
+        assert!(view_items_with(None).contains(&"viewer.toggle-pane-full-screen"));
     }
 
     #[test]
