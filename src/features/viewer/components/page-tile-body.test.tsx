@@ -8,14 +8,23 @@ import {
   registerVirtualTab,
 } from "@/shared/lib/virtual-viewer-registry";
 
+import { registerVirtualTabs } from "@/shared/windows/boot-inventory";
+
 import { PageTileBody } from "./page-tile-body";
+import { tabFaceOfKey } from "./tile-tab-faces";
 
 const publishing = vi.hoisted(() => ({ on: true }));
 vi.mock("@/features/dashboard-publishing/dashboards-virtual-tab", () => ({
+  registerDashboardsTab: () => {},
   dashboardPublishingFallback: (path: string) =>
     path === "virtual://dashboards" && !publishing.on
       ? () => createElement("p", null, "Dashboards are off")
       : null,
+}));
+
+vi.mock("@/features/machines/components/remote-file-viewer", () => ({
+  RemoteFileViewer: ({ file }: { file: { machineId: string; absPath: string } }) =>
+    createElement("p", null, `Remote ${file.machineId}:${file.absPath}`),
 }));
 
 const context = { visible: true, reportLoading: () => {} };
@@ -51,6 +60,14 @@ describe("PageTileBody", () => {
     publishing.on = false;
     render(createElement(PageTileBody, { tileKey: "page:dashboards", context, place }));
     expect(screen.getByText("Dashboards are off")).toBeTruthy();
+  });
+
+  it("draws a restored machine file from the boot registrations alone", () => {
+    registerVirtualTabs();
+    const tileKey = "page:machine-file/devbox/srv/app/server.rs";
+    render(createElement(PageTileBody, { tileKey, context, place }));
+    expect(screen.getByText("Remote devbox:/srv/app/server.rs")).toBeTruthy();
+    expect(tabFaceOfKey(tileKey)).toMatchObject({ kind: "page", name: "🖥 devbox · server.rs" });
   });
 
   it("says so when no page is registered at the path", () => {
