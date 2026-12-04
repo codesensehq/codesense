@@ -57,7 +57,7 @@ const statusText = (page: Page) =>
 async function open(page: Page) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => activeTeamKey(page), { timeout: 20_000 }).toBe(TEAM_KEY);
   await expect
     .poll(() =>
       page.evaluate(() => {

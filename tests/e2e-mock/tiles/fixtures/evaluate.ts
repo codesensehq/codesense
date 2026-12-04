@@ -12,8 +12,9 @@ import { test, type Page } from "@playwright/test";
  * page holds a new document afterwards. A document is told by its `performance.timeOrigin`, read
  * before the call and again after the load state, so a reload or navigation that replaced the
  * page during the call is rethrown on both engines, whichever order the engine reports the lost
- * answer and the navigation in. A navigation that only starts after that second read can still
- * be retried into; its retry then fails and goes to the test.
+ * answer and the navigation in. A navigation that only starts after that second read is not
+ * caught: the retry runs in whichever document the page holds by then, so it may fail and go to
+ * the test, or, if the new document has already committed, answer from it.
  *
  * The call may have run in the page before its answer was lost, so a body passed here must be
  * safe to run twice: a second run leaves the page as the first did and answers the same.
