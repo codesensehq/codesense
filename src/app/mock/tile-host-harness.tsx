@@ -354,8 +354,7 @@ function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
     () =>
       s.floor
         ? {
-            space: (width) => ({ width, navWidth: 0 }),
-            onNavFold: () => {},
+            space: (width) => ({ width }),
             renderRail,
             renderRailName,
           }

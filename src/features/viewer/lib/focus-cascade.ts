@@ -9,7 +9,7 @@ import { supersedes, type FocusIntent, type Presence } from "./cli-workspace/act
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { isTerminalPopupFocused } from "@/shared/lib/focus-utils";
 import { queryAllShown, queryShown } from "@/shared/lib/warm-scopes";
-import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { cliHostRoot } from "./cli-host";
 import { useTerminalSectionRegistry } from "./terminal-section-registry";
 import { isRightSlot, isTerminalColumnShown, isTerminalVisible } from "./terminal-column";
@@ -544,9 +544,7 @@ export function revealOrToggleTerminal(teamKey: string): void {
  */
 export function toggleNavCollapsed(teamKey: string): void {
   const state = getViewerState();
-  // Flips the nav as drawn: one the tiles' floor holds collapsed opens.
-  const drawn = (state.navCollapsed[teamKey] ?? false) || navSolverFolded(teamKey);
-  state.setNavCollapsed(teamKey, !drawn);
+  state.setNavCollapsed(teamKey, !navDrawnCollapsed(state, teamKey));
 }
 
 // SW-EW-33: `toggleWorkspacePanelCollapsed` removed with the left

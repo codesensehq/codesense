@@ -4,9 +4,8 @@
  * function of the tree the view draws, the space and the tiles the person unfolded, so a resize
  * recomputes it and nothing else.
  *
- * When a tile would drop under the floor, a nav the caller offers (`navWidth`) collapses first;
- * the app offers none, so its nav changes only when the person changes it. Past that, a tile under
- * the floor is held at it, taking from its siblings, and when the floor can't hold for every tile
+ * The nav is not the solver's: it changes only when the person changes it. A tile under the floor
+ * is held at it, taking from its siblings, and when the floor can't hold for every tile
  * the smallest tile folds to a 30 px rail, then the next smallest, until the rest fit or nothing
  * is left to fold. A tile the person unfolded stays open at the floor while others can fold.
  *
@@ -29,8 +28,6 @@ export interface PaneDrawn {
 }
 
 export interface TileArrangement {
-  /** The nav must collapse for the tiles to keep the floor. */
-  readonly collapseNav: boolean;
   /** Leaves drawn as a rail, by leaf id. */
   readonly rails: ReadonlySet<string>;
   /** Drawn percent sizes of each split the floor or a rail changes, by `arrangementPathKey`. */
@@ -40,16 +37,13 @@ export interface TileArrangement {
 }
 
 export interface TileSpace {
-  /** The tiles' width with the nav as it stands. */
+  /** The tiles' width with the nav as the person left it. */
   width: number;
-  /** What collapsing the nav gives back: 0 when it is already collapsed or there is none. */
-  navWidth: number;
   /** A dedicated pane sharing the row: its stored size (already out of `width`) and its floor. */
   pane?: { size: number; floor: number };
 }
 
 export const NO_ARRANGEMENT: TileArrangement = Object.freeze({
-  collapseNav: false,
   rails: new Set<string>(),
   sizes: new Map<string, readonly number[]>(),
   pane: null,
@@ -78,18 +72,14 @@ export function solveWidths(
 ): TileArrangement {
   const { pane } = space;
   if (!pane) return solveTiles(node, space, unfolded, along);
-  // The pane's fold comes before any early return, and the nav yields first to keep it open.
+  // The pane's fold comes before any early return.
   const row = space.width + pane.size;
-  const navForPane = space.navWidth > 0 && solvePane(row, pane).folded;
-  const shared = row + (navForPane ? space.navWidth : 0);
-  const nav = navForPane ? 0 : space.navWidth;
-  const drawn = solvePane(shared, pane);
+  const drawn = solvePane(row, pane);
   // The tiles fold to rails in what the pane leaves them: the pane never narrows for them.
-  const tiles = solveTiles(node, { width: shared - drawn.px, navWidth: nav }, unfolded, along);
-  const collapseNav = navForPane || tiles.collapseNav;
+  const tiles = solveTiles(node, { width: row - drawn.px }, unfolded, along);
   const paneDrawn = drawn.folded || drawn.px !== pane.size ? drawn : null;
-  if (!collapseNav && !paneDrawn && tiles === NO_ARRANGEMENT) return NO_ARRANGEMENT;
-  return { ...tiles, collapseNav, pane: paneDrawn };
+  if (!paneDrawn && tiles === NO_ARRANGEMENT) return NO_ARRANGEMENT;
+  return { ...tiles, pane: paneDrawn };
 }
 
 /** The tiles' arrangement in `space`, with no pane. */
@@ -103,8 +93,7 @@ function solveTiles(
   const rails = new Set<string>();
   if (!underFloor(node, space.width, along)) return NO_ARRANGEMENT;
 
-  const collapseNav = space.navWidth > 0;
-  const width = space.width + (collapseNav ? space.navWidth : 0);
+  const { width } = space;
   while (minWidth(node, rails, along) > width) {
     const next = smallestOpen(node, width, rails, unfolded, along);
     if (!next) break;
@@ -113,8 +102,8 @@ function solveTiles(
 
   const sizes = new Map<string, readonly number[]>();
   draw(node, [], width, rails, sizes, along);
-  if (!collapseNav && rails.size === 0 && sizes.size === 0) return NO_ARRANGEMENT;
-  return { collapseNav, rails, sizes, pane: null };
+  if (rails.size === 0 && sizes.size === 0) return NO_ARRANGEMENT;
+  return { rails, sizes, pane: null };
 }
 
 /** Some leaf is under the floor at its stored share of `width`. */

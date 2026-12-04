@@ -25,8 +25,8 @@ import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible"
 import { useDashboardProfileStore } from "@/features/dashboard/lib/dashboard-profile";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { NativeSlotProvider } from "./native-slot-context";
 import { selectedRefs } from "./reveal-slot";
@@ -167,10 +167,7 @@ export function FileNavSlotHost() {
     [],
   );
   const mount = useMount((s) => s.mount);
-  const solverFolded = useNavSolverFolded(mount?.teamKey ?? null);
-  const collapsed =
-    useViewerStore((s) => (mount ? (s.navCollapsed[mount.teamKey] ?? false) : true)) ||
-    solverFolded;
+  const collapsed = useViewerStore((s) => (mount ? navDrawnCollapsed(s, mount.teamKey) : true));
   const visible = !!mount && !collapsed && mount.rect.width > 0 && mount.rect.height > 0;
   const documentVisible = useDocumentVisible();
   const current = useSingleSlotDashboard("file-nav", visible && documentVisible);

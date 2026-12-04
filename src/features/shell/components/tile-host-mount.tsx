@@ -27,10 +27,10 @@
  * holds one.
  *
  * Each frame sits in its tile's size provider, so a body and its bar read their tile's size class
- * from the host's rect. The host draws the 250 px floor: the smallest tile folds to a rail. With
- * no team grid drawn the nav collapses first, drawn only (`nav-solver-fold.ts`: widening or the
- * person's own toggle ends it), and the host draws the rails; while the grid is drawn the floor
- * solves over its width and the grid draws the rails under its own dividers.
+ * from the host's rect. The host draws the 250 px floor: the smallest tile folds to a rail, and
+ * the nav stays as the person left it. With no team grid drawn the host draws the rails; while the
+ * grid is drawn the floor solves over its width and the grid draws the rails under its own
+ * dividers.
  */
 import {
   createContext,
@@ -103,7 +103,7 @@ import {
 } from "@/features/viewer/lib/tile-arrangement";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
-import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -559,12 +559,10 @@ function TabFrame({
  *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
  *  and leaves the rails to the grid. With no grid drawn it solves over the host's width less the
  *  nav as the person left it, and draws its own rails. The nav never folds for the tiles: only
- *  the person opens or closes it, so the floor offers the solver none of its width. */
+ *  the person opens or closes it. */
 function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const personCollapsed = useViewerStore(
-    (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
-  );
+  const personCollapsed = useViewerStore((s) => (teamKey ? navDrawnCollapsed(s, teamKey) : false));
   const gridDrawn = useTileGridDrawn(teamKey);
   const navPx = personCollapsed ? 0 : navOpenPx;
   // The docked bar shares the bar row with the tiles, at its stored width: never the drawn one,
@@ -580,33 +578,19 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
     if (!teamKey) return;
     return () => {
       publishTileArrangement(teamKey, null);
-      setNavSolverFold(teamKey, false);
       useRightBarDock.setState({ solvedPx: null });
     };
   }, [teamKey]);
-  // One per team, so a resize never tells the floor's need again. Offered none of the nav's width,
-  // the solver only ever says it isn't needed, which ends a fold left from before.
-  const onNavFold = useCallback(
-    (collapse: boolean) => {
-      if (teamKey) setNavSolverFold(teamKey, collapse);
-    },
-    [teamKey],
-  );
   return useMemo<TileWidthFloor | undefined>(
     () =>
       teamKey
         ? {
             space: (hostWidth) => {
               const grid = gridDrawn ? tileGridWidth(teamKey) : null;
-              if (grid !== null) return { width: grid, navWidth: 0 };
-              if (barPx === null) return { width: hostWidth - navPx, navWidth: 0 };
-              return {
-                width: barRow - barPx,
-                navWidth: 0,
-                pane: { size: barPx, floor: PANE_FLOOR_PX },
-              };
+              if (grid !== null) return { width: grid };
+              if (barPx === null) return { width: hostWidth - navPx };
+              return { width: barRow - barPx, pane: { size: barPx, floor: PANE_FLOOR_PX } };
             },
-            onNavFold,
             // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
             renderRail: (key) => <CellRailFace cell={key} />,
             renderRailName: (key) => <CellRailName cell={key} />,
@@ -619,7 +603,7 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
             railSpacer: gridDrawn,
           }
         : undefined,
-    [teamKey, onNavFold, navPx, gridDrawn, barPx, barRow],
+    [teamKey, navPx, gridDrawn, barPx, barRow],
   );
 }
 

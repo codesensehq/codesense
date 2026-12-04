@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -48,7 +49,7 @@ export function barDragPill(px: number, atMin: boolean, atMax: boolean): string 
 /** The nav's width as the bar row counts it: as open, or 0 with no team view drawn. */
 export function useBarNavPx(team: string | null, consoleMode: boolean): number {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const personCollapsed = useViewerStore((s) => (team ? (s.navCollapsed[team] ?? false) : true));
+  const personCollapsed = useViewerStore((s) => (team ? navDrawnCollapsed(s, team) : true));
   return consoleMode || personCollapsed ? 0 : navOpenPx;
 }
 

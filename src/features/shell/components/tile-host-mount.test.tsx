@@ -15,17 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
 import { SheetOpen } from "@/shared/lib/open-sheets";
-import { navSolverFolded, setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { focusLandmark } from "@/shared/tiling/landmarks";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { FakeObserver, stubTileMeasure, type TestBox } from "@/shared/tiling/tile-host.test-util";
-
-// The real store, its writes watched: a team switch must never fold the new team's nav, even
-// for one pass.
-vi.mock("@/shared/stores/nav-solver-fold", async (importOriginal) => {
-  const real = await importOriginal<typeof import("@/shared/stores/nav-solver-fold")>();
-  return { ...real, setNavSolverFold: vi.fn(real.setNavSolverFold) };
-});
 
 // A fresh read per call, unless a test holds one boot read (`boot`), as the app does.
 const flag = vi.hoisted(() => ({ on: false, boot: null as Promise<boolean> | null }));
@@ -868,13 +860,10 @@ describe("the mount's width floor", () => {
     store.state.navCollapsed = {};
     store.state.setNavCollapsed = setNavCollapsed;
     setNavCollapsed.mockClear();
-    vi.mocked(setNavSolverFold).mockClear();
   });
   afterEach(() => {
     ungrid();
     ungrid = () => {};
-    setNavSolverFold("acme:core", false);
-    setNavSolverFold("acme:ops", false);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -889,12 +878,10 @@ describe("the mount's width floor", () => {
       await Promise.resolve();
     });
     // 600 px less a 240 px nav leaves two 180 px tiles: one folds, and the nav stays open.
-    expect(navSolverFolded("acme:core")).toBe(false);
     expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
     root.width = 2000;
     fire();
     expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(0);
-    expect(navSolverFolded("acme:core")).toBe(false);
     expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 
@@ -908,10 +895,7 @@ describe("the mount's width floor", () => {
     const { container, rerender } = await mount("acme:core");
     rerender(<TileHostMount teamKey="acme:ops" />);
     expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
-    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:core", true]);
-    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:ops", true]);
-    expect(navSolverFolded("acme:core")).toBe(false);
-    expect(navSolverFolded("acme:ops")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 
   /** The team grid, registered with `box` as its laid-out area. */
@@ -937,7 +921,6 @@ describe("the mount's width floor", () => {
   it("with no team grid drawn, the host draws its own rail", async () => {
     // 600 px beside a 240 px nav: two 180 px tiles don't fit.
     const { container } = await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(false);
     expect(rails(container)).toBe(1);
     expect(spacers(container)).toBe(0);
     // The mount takes no pointer input; the rail opts back in, so a click unfolds it.
@@ -1011,7 +994,6 @@ describe("the mount's width floor", () => {
     addGrid({ x: 240, y: 0, width: 400, height: 800 });
     const { container } = await mount("acme:core");
     // The grid's 400 px holds two 200 px tiles; no nav shares it, so none folds.
-    expect(navSolverFolded("acme:core")).toBe(false);
     expect(spacers(container)).toBe(1);
     expect(rails(container)).toBe(0);
     act(() => ungrid());
@@ -1031,13 +1013,14 @@ describe("the mount's width floor", () => {
     expect(rails(container)).toBe(0);
   });
 
-  it("a grid that keeps its width as the nav folds gives the same arrangement before and after", async () => {
+  it("a grid that keeps its width as the person folds the nav gives the same arrangement before and after", async () => {
     root.width = 1000;
     // 600 px holds two 300 px tiles.
     addGrid({ x: 240, y: 0, width: 600, height: 800 });
-    const { container } = await mount("acme:core");
+    const { container, rerender } = await mount("acme:core");
     expect(spacers(container)).toBe(0);
-    act(() => setNavSolverFold("acme:core", true));
+    store.state.navCollapsed = { "acme:core": true };
+    rerender(<TileHostMount teamKey="acme:core" />);
     fire();
     expect(spacers(container)).toBe(0);
     expect(rails(container)).toBe(0);
@@ -1047,10 +1030,7 @@ describe("the mount's width floor", () => {
     // The old team's tiles fold; the new team has no tree.
     const { rerender } = await mount("acme:core");
     rerender(<TileHostMount teamKey="acme:ops" />);
-    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:core", true]);
-    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:ops", true]);
-    expect(navSolverFolded("acme:ops")).toBe(false);
-    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 
   it("with tiles under the floor, a nav the person collapsed opens when they open it, and stays open", async () => {
@@ -1063,8 +1043,7 @@ describe("the mount's width floor", () => {
       await Promise.resolve();
     });
     fire();
-    expect(vi.mocked(setNavSolverFold).mock.calls).not.toContainEqual(["acme:core", true]);
-    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
     // The tiles make room instead: one folds to a rail.
     expect(container.querySelectorAll("[data-tile-host] [data-tile-rail]")).toHaveLength(1);
   });
@@ -1072,6 +1051,6 @@ describe("the mount's width floor", () => {
   it("asks nothing of a nav the person collapsed", async () => {
     store.state.navCollapsed = { "acme:core": true };
     await mount("acme:core");
-    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
   });
 });
