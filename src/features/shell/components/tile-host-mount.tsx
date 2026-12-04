@@ -81,7 +81,7 @@ import {
   isMarkdownFile,
   useTileDocFile,
 } from "@/features/viewer/lib/tile-doc-file";
-import { isRightSlot } from "@/features/viewer/lib/terminal-column";
+import { isMainSlot, isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { renderViewer } from "@/shared/lib/render-viewer";
@@ -558,9 +558,14 @@ function TabFrame({
 /** The host's width floor for the team on screen. While the team grid is drawn it solves over
  *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
  *  and leaves the rails to the grid. With no grid drawn it solves over the host's width less the
- *  nav as the person left it, and draws its own rails. The nav never folds for the tiles: only
- *  the person opens or closes it. */
-function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
+ *  nav as the person left it, and draws its own rails; with main's slot on the host is the nav's
+ *  flex sibling, so its width already leaves the nav out. The nav never folds for the tiles: only
+ *  the person opens or closes it.
+ *
+ *  A host without the window's edge (the bottom area's) shares its row with neither the nav nor
+ *  the bar: it solves over its own width, and publishes nothing for the team's grid or bar. */
+function useTeamWidthFloor(teamKey: string | null, edge: boolean): TileWidthFloor | undefined {
+  const mainSlot = useViewerStore(isMainSlot);
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
   const personCollapsed = useViewerStore((s) => (teamKey ? navDrawnCollapsed(s, teamKey) : false));
   const gridDrawn = useTileGridDrawn(teamKey);
@@ -574,37 +579,39 @@ function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
     navPx,
   );
   const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
+  // The nav the host's own width still holds: none once main's slot sets the host beside it.
+  const hostNavPx = mainSlot ? 0 : navPx;
   useEffect(() => {
-    if (!teamKey) return;
+    if (!teamKey || !edge) return;
     return () => {
       publishTileArrangement(teamKey, null);
       useRightBarDock.setState({ solvedPx: null });
     };
-  }, [teamKey]);
-  return useMemo<TileWidthFloor | undefined>(
-    () =>
-      teamKey
-        ? {
-            space: (hostWidth) => {
-              const grid = gridDrawn ? tileGridWidth(teamKey) : null;
-              if (grid !== null) return { width: grid };
-              if (barPx === null) return { width: hostWidth - navPx };
-              return { width: barRow - barPx, pane: { size: barPx, floor: PANE_FLOOR_PX } };
-            },
-            // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
-            renderRail: (key) => <CellRailFace cell={key} />,
-            renderRailName: (key) => <CellRailName cell={key} />,
-            onArrangement: (drawn, unfold) => {
-              publishTileArrangement(teamKey, { drawn, unfold });
-              const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
-              if (useRightBarDock.getState().solvedPx !== solvedPx)
-                useRightBarDock.setState({ solvedPx });
-            },
-            railSpacer: gridDrawn,
-          }
-        : undefined,
-    [teamKey, navPx, gridDrawn, barPx, barRow],
-  );
+  }, [teamKey, edge]);
+  return useMemo<TileWidthFloor | undefined>(() => {
+    if (!teamKey) return undefined;
+    // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
+    const renderRail = (key: string) => <CellRailFace cell={key} />;
+    const renderRailName = (key: string) => <CellRailName cell={key} />;
+    if (!edge) return { space: (hostWidth) => ({ width: hostWidth }), renderRail, renderRailName };
+    return {
+      space: (hostWidth) => {
+        const grid = gridDrawn ? tileGridWidth(teamKey) : null;
+        if (grid !== null) return { width: grid };
+        if (barPx === null) return { width: hostWidth - hostNavPx };
+        return { width: barRow - barPx, pane: { size: barPx, floor: PANE_FLOOR_PX } };
+      },
+      renderRail,
+      renderRailName,
+      onArrangement: (drawn, unfold) => {
+        publishTileArrangement(teamKey, { drawn, unfold });
+        const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
+        if (useRightBarDock.getState().solvedPx !== solvedPx)
+          useRightBarDock.setState({ solvedPx });
+      },
+      railSpacer: gridDrawn,
+    };
+  }, [teamKey, edge, hostNavPx, gridDrawn, barPx, barRow]);
 }
 
 export { useTilesFlag };
@@ -755,7 +762,7 @@ function ScopeHost({
     },
     [landmarkRef],
   );
-  const widthFloor = useTeamWidthFloor(teamKey);
+  const widthFloor = useTeamWidthFloor(teamKey, edge);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],

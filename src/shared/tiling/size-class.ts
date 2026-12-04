@@ -13,7 +13,7 @@
 export const TILE_XS_BELOW_PX = 320;
 /** Under this height a tile is `short`. */
 export const TILE_SHORT_BELOW_PX = 360;
-/** No tile is drawn narrower: past it the nav collapses, then the smallest tile folds to a rail. */
+/** No tile is drawn narrower: past it the smallest tile folds to a rail. The nav never yields. */
 export const TILE_FLOOR_PX = 250;
 /** A folded tile's width. */
 export const TILE_RAIL_PX = 30;
