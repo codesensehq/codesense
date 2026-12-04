@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
- * Every window area is the same code: `WorkspaceSlot` and the area registry (`slot-areas.ts`)
- * name no area, an area's id appears only where it mounts, a registration carries only its
- * declared fields, and the tiling code knows nothing of areas. The checks run on fixtures first,
- * so a guard that stops catching a lookup table, a switch, an `.includes` or an undeclared field
- * fails here.
+ * Every window area is the same code: `WorkspaceSlot`, its frame (`slot-frame.tsx`) and the area
+ * registry (`slot-areas.ts`) name no area, an area's id appears only where it mounts, a
+ * registration carries only its declared fields, and the tiling code knows nothing of areas. The
+ * checks run on fixtures first, so a guard that stops catching a lookup table, a switch, an
+ * `.includes` or an undeclared field fails here.
  */
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { join, resolve } from "path";
@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = resolve(__dirname, "../../..");
 const SLOT = "src/features/shell/slots/workspace-slot.tsx";
 const AREAS = "src/features/shell/slots/slot-areas.ts";
+const FRAME = "src/features/shell/slots/slot-frame.tsx";
 const AREAS_TEST = "src/features/shell/slots/workspace-slot.areas.test.tsx";
 const FIELDS = ["id", "landmark", "primary"];
 
@@ -92,13 +93,14 @@ describe("every area is the same code", () => {
   it("finds the area files", () => {
     expect(existsSync(join(ROOT, SLOT))).toBe(true);
     expect(existsSync(join(ROOT, AREAS))).toBe(true);
+    expect(existsSync(join(ROOT, FRAME))).toBe(true);
     expect(read(SLOT)).toMatch(/export function WorkspaceSlot\b/);
   });
 
-  it("WorkspaceSlot and the area registry name no area", () => {
+  it("WorkspaceSlot, its frame and the area registry name no area", () => {
     const ids = areaIds();
     expect(ids).toContain("bottom");
-    expect([SLOT, AREAS].flatMap((file) => areaNames(read(file), ids))).toEqual([]);
+    expect([SLOT, FRAME, AREAS].flatMap((file) => areaNames(read(file), ids))).toEqual([]);
   });
 
   it("an area is registered with only its declared fields", () => {
