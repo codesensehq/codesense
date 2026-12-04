@@ -7,21 +7,31 @@
  *   region, the `tiles` stop, the pinned edge and the main row's body layer, inside the
  *   foreground's chrome (`ForegroundChrome`). With no team it still mounts the host, empty, as
  *   the window always has.
- * - Any other area draws its bound workspace in its own region and stop, with its own body layer
- *   and no edge, or, with nothing bound, the slot's empty state under its own stop. Nothing can
- *   bind one yet, so that empty state offers nothing.
+ * - Any other area draws its bound workspace's own tree in its own region and stop, with its own
+ *   body layer and no edge, or, with nothing bound, its empty state under its own stop, which
+ *   offers the team's open workspaces to show here.
  *
  * The code is the same for every area: nothing here names one, and every place that shows a
  * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s,
  * which gives it its area's id: it draws only inside one. Its F6 stop follows from that id and
  * whether it is primary (`areaLandmark`).
  */
+import { ChevronDown } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
-import { TerminalEmptyState } from "@/features/viewer/components/terminal-empty-state";
 import { isMainSlot } from "@/features/viewer/lib/terminal-column";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { AppButton } from "@/shared/components/app-button";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { workspaceDisplayLabel } from "@/shared/lib/worktree";
+import { useUiStore } from "@/shared/stores/ui-store";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { ForegroundChrome } from "./foreground-chrome";
@@ -29,6 +39,7 @@ import {
   areaLandmark,
   areaScope,
   registerSlotArea,
+  sendWorkspaceToArea,
   useSlotAreas,
   type SlotArea,
 } from "./slot-areas";
@@ -55,7 +66,8 @@ export function WorkspaceSlot({
   // no column of its own.
   const areas = useViewerStore(isMainSlot);
   if (!primary && !shown) return null;
-  if (!primary && !scope) return <AreaEmptyState landmark={landmark} />;
+  if (!primary && !scope)
+    return <AreaEmptyState area={area} landmark={landmark} teamKey={teamKey} />;
   const host = (
     <TileHostMount
       scope={scope}
@@ -88,13 +100,64 @@ export function WorkspaceSlot({
   );
 }
 
-/** An area with nothing to show: the slot's empty state, its own F6 stop. It offers no action:
- *  the workspace picker opens into the primary area, never this one. */
-function AreaEmptyState({ landmark }: { landmark: SlotArea["landmark"] }) {
+const NO_WORKSPACES: Workspace[] = [];
+
+/** An area with nothing to show, its own F6 stop: it offers the team's open workspaces, and the
+ *  one picked opens here. With none open it opens the workspace palette, where one comes from;
+ *  with no team there is no palette, so it says where a workspace comes from. */
+function AreaEmptyState({
+  area,
+  landmark,
+  teamKey,
+}: {
+  area: SlotArea["id"];
+  landmark: SlotArea["landmark"];
+  teamKey: string | null;
+}) {
   const landmarkRef = useLandmark(landmark);
+  const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
+  const openPalette = useUiStore((s) => s.setWorkspacePaletteOpen);
   return (
-    <div ref={landmarkRef} data-slot-area-empty="" className="min-h-0 flex-1">
-      <TerminalEmptyState />
+    <div
+      ref={landmarkRef}
+      data-slot-area-empty=""
+      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
+    >
+      <div className="max-w-xs">
+        <p className="text-sm text-foreground">No workspace here</p>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {!teamKey
+            ? "Open a context repo, then open a workspace to show it here."
+            : open.length > 0
+              ? "Pick an open workspace to show it here."
+              : "Open a workspace first, then show it here."}
+        </p>
+      </div>
+      {teamKey && open.length === 0 && (
+        <AppButton size="sm" data-testid="slot-area-open-palette" onClick={() => openPalette(true)}>
+          Open a workspace
+        </AppButton>
+      )}
+      {teamKey && open.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <AppButton size="sm" data-testid="slot-area-open-workspace">
+              Open workspace here
+              <ChevronDown size={12} aria-hidden />
+            </AppButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center">
+            {open.map((ws) => (
+              <DropdownMenuItem
+                key={ws.id}
+                onSelect={() => sendWorkspaceToArea(workspaceKey(teamKey, ws), area)}
+              >
+                {workspaceDisplayLabel(ws)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

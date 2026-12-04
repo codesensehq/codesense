@@ -24,6 +24,7 @@ import { frameOf } from "@/features/dashboard/lib/frame-of";
 import {
   holdsTileTab,
   letTileTabGo,
+  type LetGoTab,
   takeTileTabBack,
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -34,7 +35,6 @@ import {
   useViewerStore,
   type TabState,
 } from "@/shared/stores/viewer-store";
-import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 
 import { canonicalItemKey, LAYOUT_ITEM_KIND, TILE_ITEM_KIND, type ItemKey } from "./item-key";
 import { openItemTab, openWhenTeamReady, repoPathForItem } from "./items-returned";
@@ -179,7 +179,7 @@ interface TabPlace {
   /** The tab was the preview tab. */
   preview: boolean;
   /** With tiles on, the tile tab the item is held by, and once let go what puts it back. */
-  tile?: { key: string; entry: ClosedEntry | null };
+  tile?: { key: string; entry: LetGoTab | null };
 }
 
 /** Marks `key`'s tab as the preview tab again. */
@@ -234,7 +234,7 @@ export function mainTabSide(): HandOffSide<TabPlace> {
     takeBack(key, place) {
       if (place?.tile) {
         const { entry } = place.tile;
-        if (entry && takeTileTabBack(key.team, entry)) return;
+        if (entry && takeTileTabBack(entry)) return;
         // Its place is gone: it opens where a tab opens now.
         const repoPath = place.repoPath ?? repoPathForItem(key);
         if (repoPath === null) openWhenTeamReady(key, place.preview);

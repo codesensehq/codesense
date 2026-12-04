@@ -69,12 +69,14 @@ import {
   buildOps,
   closedOf,
   flushGroupCommits,
+  heldElsewhere,
   hydrateLayouts,
   layoutFileRef,
   resetLayoutClientForTests,
   savedRoot,
   saveLayout,
   whenPlaced,
+  workspaceTreeOfHead,
   type LayoutSlices,
   type LayoutTarget,
 } from "./layout-store-client";
@@ -138,6 +140,7 @@ function emptyState(): LayoutSlices {
     foregroundLayout: {},
     foregroundLayoutByRail: {},
     tabGridLayout: {},
+    workspaceTileLayout: {},
   } as unknown as LayoutSlices;
 }
 
@@ -174,6 +177,51 @@ describe("the group file a layout lives in", () => {
     const ungrouped = await layoutFileRef({ ...FG, railKey: "" });
     expect(flat.file.id).toMatch(/^fg-[0-9a-f]{32}$/);
     expect(flat.file.id).not.toBe(ungrouped.file.id);
+  });
+});
+
+describe("a workspace's own tree", () => {
+  const OWN: LayoutTarget = { kind: "workspace", workspaceKey: `${TEAM}|ws-b` };
+
+  it("lives in a file of its own, apart from the foreground's and the tab grid's", async () => {
+    const own = await layoutFileRef(OWN);
+    expect(own.file.id).toMatch(/^wt-[0-9a-f]{32}$/);
+    expect(own.file.id).not.toBe((await layoutFileRef(FG)).file.id);
+    expect(own.file.id).not.toBe(
+      (await layoutFileRef({ ...GRID, workspaceKey: OWN.workspaceKey })).file.id,
+    );
+    expect(own.file.id).not.toBe(
+      (await layoutFileRef({ ...OWN, workspaceKey: `${TEAM}|ws-c` })).file.id,
+    );
+  });
+
+  it("is taken from a head only with its own leaf, less the tiles another tree holds", () => {
+    const head = split("row", [leaf("ws-b"), leaf("doc:x"), leaf("doc:y")], [40, 30, 30]);
+    expect(workspaceTreeOfHead(null, "ws-b", new Set())).toBeNull();
+    expect(workspaceTreeOfHead(head, "ws-c", new Set())).toBeNull();
+    expect(workspaceTreeOfHead(head, "ws-b", new Set())).toBe(head);
+    const kept = workspaceTreeOfHead(head, "ws-b", new Set(["doc:x", "ws-b"]));
+    expect(saved(kept)).not.toContain("doc:x");
+    expect(saved(kept)).toContain("doc:y");
+    expect(saved(kept)).toContain("ws-b");
+  });
+
+  it("counts as held elsewhere what its team's foregrounds and other workspace trees hold", () => {
+    const state = {
+      ...emptyState(),
+      foregroundLayout: { [TEAM]: { root: leaf("ws-a") } },
+      foregroundLayoutByRail: { [TEAM]: { rail: { root: leaf("doc:rail") } } },
+      workspaceTileLayout: {
+        [OWN.workspaceKey]: leaf("doc:own"),
+        [`${TEAM}|ws-c`]: leaf("doc:other"),
+        ["acme:else|ws-c"]: leaf("doc:another-team"),
+      },
+    } as unknown as LayoutSlices;
+    expect([...heldElsewhere(state, OWN.workspaceKey)].sort()).toEqual([
+      "doc:other",
+      "doc:rail",
+      "ws-a",
+    ]);
   });
 });
 

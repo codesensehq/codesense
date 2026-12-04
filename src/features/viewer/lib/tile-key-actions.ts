@@ -330,6 +330,8 @@ function commit(
   if (next.tree !== layout.tree) {
     if (target.kind === "foreground") {
       store.commitForegroundTileTree(target.teamKey, next.tree, cause, gesture, closes);
+    } else if (target.kind === "workspace") {
+      store.commitWorkspaceTileTree(target.workspaceKey, next.tree, cause, gesture, closes);
     }
   } else if (closes.length > 0) {
     saveLayout(target, layout.tree, cause, undefined, closes);
@@ -388,8 +390,11 @@ export function resizeTileSplit(
   const cause: LayoutCause = { gesture: keyed ? "sizes.divider" : "tile.resize" };
   const store = useViewerStore.getState();
   const target = targetOfScope(store, scopeId);
-  if (target.kind !== "foreground") return false;
-  store.setForegroundNodeSizes(target.teamKey, path, sizes, cause);
+  if (target.kind === "foreground") {
+    store.setForegroundNodeSizes(target.teamKey, path, sizes, cause);
+  } else if (target.kind === "workspace") {
+    store.setWorkspaceNodeSizes(target.workspaceKey, path, sizes, cause);
+  } else return false;
   const recorded = record && recordTileLayoutChange(scopeId, before);
   if (recorded) offerLayoutUndo(scopeId);
   return recorded;
@@ -651,6 +656,16 @@ export function tryOpenKeyInTiles(
   }: { preview?: boolean; empty?: boolean; focus?: boolean; by?: LayoutActor } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
+  // A key another scope of the team holds is shown and focused there: a tile is in one scope.
+  const held = scopeHoldingKey(scopeId, key);
+  if (held && held.scope.id !== scopeId) {
+    const shown = placeKey(held.scope.layout, key, { focused: null }, held.scope.workspaces);
+    if (shown)
+      commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
+    if (!preview) pinTilePreview(key);
+    if (takeFocus) focusCell(held.scope, held.cell);
+    return "opened";
+  }
   let scope = scopeOf(scopeId, { empty, workspacesOnly: true });
   const teamKey = teamOfScope(scopeId);
   // With no workspace open, a person's open opens a new "Untitled ‹n›" and joins it.
@@ -1122,23 +1137,40 @@ export async function closeTileIn(scopeId: TileScopeId, cell: string): Promise<b
   return closed;
 }
 
-/** Whether `key` is open in a tile of scope `scopeId`'s tiles. */
-export function isKeyInTiles(scopeId: TileScopeId, key: string): boolean {
-  const scope = scopeOf(scopeId, { anyTree: true });
-  if (!scope) return false;
-  const { tree, cells } = scope.layout;
-  return leafWorkspaceIds(tree).some((leaf) => tabsOf(cells, leaf).keys.includes(key));
+/** The scopes of `teamKey`'s tiles: its foreground, then the own tree of each of its workspaces
+ *  a slot area shows. */
+function scopesOfTeam(teamKey: string): TileScopeId[] {
+  const trees = Object.keys(useViewerStore.getState().workspaceTileLayout);
+  return [teamKey, ...trees.filter((id) => teamOfScope(id) === teamKey)];
 }
 
-/** Closes `key` wherever it is in scope `scopeId`'s tiles, after the same close checks as ⌘W. False
- *  when no tile holds it. */
+/** The scope of `scopeId`'s team whose tiles hold `key` as a tab, `scopeId` itself first, and
+ *  the cell that holds it. A tile is in one scope of a team at most. Null when none holds it. */
+function scopeHoldingKey(
+  scopeId: TileScopeId,
+  key: string,
+  { anyTree = true } = {},
+): { scope: KeyScope; cell: string } | null {
+  const others = scopesOfTeam(teamOfScope(scopeId)).filter((id) => id !== scopeId);
+  for (const id of [scopeId, ...others]) {
+    const scope = scopeOf(id, { anyTree });
+    const cell = scope && cellHoldingKey(scope.layout, key);
+    if (scope && cell) return { scope, cell };
+  }
+  return null;
+}
+
+/** Whether `key` is open in a tile of scope `scopeId`'s team, in any of its scopes. */
+export function isKeyInTiles(scopeId: TileScopeId, key: string): boolean {
+  return scopeHoldingKey(scopeId, key) !== null;
+}
+
+/** Closes `key` wherever it is in the tiles of scope `scopeId`'s team, after the same close checks
+ *  as ⌘W. False when no tile holds it. */
 export function closeKeyInTiles(scopeId: TileScopeId, key: string): boolean {
-  const scope = scopeOf(scopeId, { anyTree: true });
-  if (!scope) return false;
-  const { tree, cells } = scope.layout;
-  const cell = leafWorkspaceIds(tree).find((leaf) => tabsOf(cells, leaf).keys.includes(key));
-  if (!cell) return false;
-  void closeTabOf(scope, cell, key);
+  const held = scopeHoldingKey(scopeId, key);
+  if (!held) return false;
+  void closeTabOf(held.scope, held.cell, key);
   return true;
 }
 
@@ -1192,32 +1224,38 @@ async function closeTabOf(
   return true;
 }
 
-/** Whether a tile of scope `scopeId`'s tiles holds `key` as a tab, with tiles on. */
+/** Whether a tile of scope `scopeId`'s team, in any of its scopes, holds `key` as a tab, with
+ *  tiles on. */
 export function holdsTileTab(scopeId: TileScopeId, key: string): boolean {
-  const scope = scopeOf(scopeId);
-  return scope !== null && cellHoldingKey(scope.layout, key) !== null;
+  return scopeHoldingKey(scopeId, key, { anyTree: false }) !== null;
+}
+
+/** A tab `letTileTabGo` let go: the scope whose tiles held it, and what puts it back there. */
+export interface LetGoTab {
+  scopeId: TileScopeId;
+  entry: ClosedEntry;
 }
 
 /**
- * Lets the tab `key` go from scope `scopeId`'s tiles as it moves to another window: closed with no
- * ask (the move refused an unsaved edit before it got here), and neither recorded for undo nor
- * remembered for ⇧⌘T (it moved; it did not close). Returns what puts it back where it was, or
- * null when no tile holds it.
+ * Lets the tab `key` go from the tiles of scope `scopeId`'s team that hold it, in any of its
+ * scopes, as it moves to another window: closed with no ask (the move refused an unsaved edit
+ * before it got here), and neither recorded for undo nor remembered for ⇧⌘T (it moved; it did not
+ * close). Returns what puts it back where it was, or null when no tile holds it.
  */
-export function letTileTabGo(scopeId: TileScopeId, key: string): ClosedEntry | null {
-  const scope = scopeOf(scopeId);
-  const cell = scope && cellHoldingKey(scope.layout, key);
-  const closed = cell ? closeKey(scope.layout, cell, key) : null;
-  if (!scope || !cell || !closed) return null;
+export function letTileTabGo(scopeId: TileScopeId, key: string): LetGoTab | null {
+  const held = scopeHoldingKey(scopeId, key, { anyTree: false });
+  const closed = held ? closeKey(held.scope.layout, held.cell, key) : null;
+  if (!held || !closed) return null;
   const gesture: KitOp | undefined =
-    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
-  commit(scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
-  return closed.entry;
+    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: held.cell } : undefined;
+  commit(held.scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
+  return { scopeId: held.scope.id, entry: closed.entry };
 }
 
-/** Puts back a tab `letTileTabGo` let go, where it was when it fits, with focus left as it is.
- *  False when it can't come back (it is open again, or the tiles are off). */
-export function takeTileTabBack(scopeId: TileScopeId, entry: ClosedEntry): boolean {
+/** Puts back a tab `letTileTabGo` let go, in the scope it left and where it was when it fits,
+ *  with focus left as it is. False when it can't come back (it is open again, its scope is gone,
+ *  or the tiles are off). */
+export function takeTileTabBack({ scopeId, entry }: LetGoTab): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
   const reopened = scope && reopenClosed(scope.layout, entry, null, scope.workspaces);
   if (!scope || !reopened) return false;

@@ -722,7 +722,7 @@ function ScopeHost({
   );
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
-  const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  const { view: cellTabs, reportBadge } = useCellTabs(teamKey, scopeId);
   // The window's pins mount for the right bar only, and none until the org root is known, so a
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);

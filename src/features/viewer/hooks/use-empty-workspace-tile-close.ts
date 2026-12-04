@@ -11,7 +11,7 @@ import { foldClosedTab } from "../lib/closed-tab-history";
 import {
   closeAskedAt,
   getViewerState,
-  selectForegroundTileRoot,
+  selectScopeTileRoot,
   selectSessionHome,
   selectTiledTerminalTabs,
   selectWorkspaceTabs,
@@ -97,11 +97,13 @@ interface TeamSeen {
   running: Set<string>;
 }
 
-/** The workspace tiles this window draws and closes for `teamKey`: open workspaces only. */
+/** The workspace tiles this window draws and closes for `teamKey`: open workspaces only, in the
+ *  team's foreground scope. A workspace a slot area shows is the one workspace of its own tree,
+ *  which the rule never closes: it leaves its area instead. */
 function ownLeaves(s: ViewerState, teamKey: string): string[] {
   const open = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
   const here = currentWindowLabel();
-  return leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)).filter(
+  return leafWorkspaceIds(selectScopeTileRoot(s, teamKey)).filter(
     (id) => open.has(id) && ownerOfLeaf(id) === here,
   );
 }
@@ -388,7 +390,7 @@ export function useEmptyWorkspaceTileClose(
       // Only a change to what the rule reads: the tab lists, the trees, the open workspaces.
       const next = {
         layout: s.terminalLayout,
-        tree: selectForegroundTileRoot(s, teamKey),
+        tree: selectScopeTileRoot(s, teamKey),
         workspaces: s.workspaces,
       };
       if (

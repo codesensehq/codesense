@@ -1,39 +1,82 @@
 // SPDX-License-Identifier: MIT
 /**
  * A place beyond the window's own registers and mounts through the same component: a test-only
- * fourth area, beside the bottom, shows the slot's empty state under its own F6 stop and is listed
- * with the others, while the bottom's host draws as before. Nothing binds it a workspace yet.
+ * fourth area, beside the bottom, is listed with the others while the bottom's host draws as before.
+ * With nothing bound it shows its own empty state under its own F6 stop, which offers the team's
+ * open workspaces; the one picked is bound to it, and the area then draws that workspace's own tree
+ * through a host of its own, which activating that workspace focuses, until it is unbound.
  */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("@/features/shell/components/tile-host-mount", () => ({
-  TileHostMount: (props: { scope: string | null; landmark: string; role?: string }) => (
-    <div
-      data-tile-host-mount=""
-      data-scope={props.scope ?? ""}
-      data-landmark={props.landmark}
-      data-role={props.role ?? "main"}
-    />
-  ),
-}));
+// The host as its F6 stop: it registers its landmark, as the real host does.
+vi.mock("@/features/shell/components/tile-host-mount", async () => {
+  const { useLandmark } = await import("@/shared/tiling/landmarks");
+  return {
+    TileHostMount: (props: {
+      scope: string | null;
+      landmark: Parameters<typeof useLandmark>[0];
+      role?: string;
+    }) => (
+      <div
+        ref={useLandmark(props.landmark)}
+        data-tile-host-mount=""
+        data-scope={props.scope ?? ""}
+        data-landmark={props.landmark}
+        data-role={props.role ?? "main"}
+      />
+    ),
+  };
+});
 
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { useUiStore } from "@/shared/stores/ui-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
   focusLandmark,
   registerLandmark,
 } from "@/shared/tiling/landmarks";
 
-import { slotAreas, useSlotAreas } from "./slot-areas";
+import { slotAreas, unbindArea, useSlotAreas } from "./slot-areas";
 import { SlotFrame } from "./slot-frame";
 import { WorkspaceSlot } from "./workspace-slot";
 
 const TEAM = "acme:alpha";
+const WS = {
+  id: "generic:/repo",
+  kind: "generic" as const,
+  cwd: "/repo",
+  status: "ready" as const,
+};
+const KEY = workspaceKey(TEAM, WS);
 
 afterEach(() => {
   cleanup();
   useSlotAreas.setState({ areas: [], bindings: {} });
+  useUiStore.getState().setWorkspacePaletteOpen(false);
+  useViewerStore.setState({
+    workspaces: {},
+    workspaceTileLayout: {},
+    boundWorkspaceKeys: [],
+  } as never);
 });
+
+function withWorkspace() {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [WS] },
+    activeWorkspace: { [TEAM]: WS.id },
+    workspaceTileLayout: {},
+    boundWorkspaceKeys: [],
+  } as never);
+}
+
+async function pick(fourth: HTMLElement) {
+  const trigger = fourth.querySelector<HTMLElement>("[data-testid=slot-area-open-workspace]")!;
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  const item = await screen.findByRole("menuitem");
+  act(() => void fireEvent.click(item));
+}
 
 function mountBoth() {
   return render(
@@ -77,13 +120,69 @@ it("only the primary area draws the foreground's chrome: the team's grid over it
   expect(screen.getByTestId("bottom")).toContainElement(grids[0]!);
 });
 
-it("with nothing bound, the fourth area shows the slot's empty state, with no action", () => {
+it("with nothing open, the fourth area's empty state opens the workspace palette", () => {
   mountBoth();
   const fourth = screen.getByTestId("fourth");
-  expect(fourth.querySelector("[data-testid=terminal-empty-state]")).not.toBeNull();
-  // Nothing can bind it a workspace, and the picker opens into the primary area: no action.
-  expect(fourth.querySelector("[data-testid=terminal-empty-state-start-agent]")).toBeNull();
-  expect(fourth.querySelector("[data-testid=terminal-empty-state-open]")).toBeNull();
+  expect(fourth.querySelector("[data-slot-area-empty]")).not.toBeNull();
+  expect(fourth).toHaveTextContent("No workspace here");
+  expect(fourth).toHaveTextContent("Open a workspace first, then show it here.");
+  expect(fourth.querySelector("[data-testid=slot-area-open-workspace]")).toBeNull();
+  const open = fourth.querySelector<HTMLElement>("[data-testid=slot-area-open-palette]")!;
+  expect(open).toHaveTextContent("Open a workspace");
+  act(() => void fireEvent.click(open));
+  expect(useUiStore.getState().workspacePaletteOpen).toBe(true);
+});
+
+it("with no team, the fourth area's empty state says where a workspace comes from, with no button", () => {
+  render(
+    <SlotFrame area="test-fourth" label="Fourth" teamKey={null} asSlot={false} strip={null}>
+      <WorkspaceSlot teamKey={null} />
+    </SlotFrame>,
+  );
+  const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
+  expect(empty).toHaveTextContent("Open a context repo, then open a workspace to show it here.");
+  expect(empty.querySelector("[data-testid=slot-area-open-palette]")).toBeNull();
+  expect(empty.querySelector("[data-testid=slot-area-open-workspace]")).toBeNull();
+});
+
+it("its empty state opens a picked workspace in this area, which draws its own tree until unbound", async () => {
+  withWorkspace();
+  mountBoth();
+  const fourth = screen.getByTestId("fourth");
+  expect(fourth).toHaveTextContent("Pick an open workspace to show it here.");
+  expect(fourth.querySelector("[data-testid=slot-area-open-workspace]")).toHaveTextContent(
+    "Open workspace here",
+  );
+  await pick(fourth);
+  expect(useSlotAreas.getState().bindings).toEqual({ "test-fourth": KEY });
+  expect(useViewerStore.getState().workspaceTileLayout[KEY]).toEqual({ kind: "leaf", id: WS.id });
+  const host = fourth.querySelector<HTMLElement>("[data-tile-host-mount]")!;
+  expect(host.dataset).toMatchObject({ scope: KEY, landmark: "area:test-fourth", role: "region" });
+  expect(fourth.querySelector("[data-tile-body-layer]")).not.toBeNull();
+  // The bottom's host still draws the team.
+  const bottom = screen.getByTestId("bottom").querySelector<HTMLElement>("[data-tile-host-mount]")!;
+  expect(bottom.dataset.scope).toBe(TEAM);
+
+  // Activating the workspace it shows goes to it, and draws it nowhere else.
+  act(() => void useViewerStore.getState().activateTrayWorkspace(TEAM, WS.id));
+  expect(document.activeElement).toBe(host);
+  expect(document.querySelectorAll(`[data-scope="${KEY}"]`)).toHaveLength(1);
+
+  act(() => unbindArea("test-fourth"));
+  expect(fourth.querySelector("[data-tile-host-mount]")).toBeNull();
+  expect(fourth.querySelector("[data-slot-area-empty]")).not.toBeNull();
+  expect(useViewerStore.getState().workspaceTileLayout).toEqual({});
+});
+
+it("an area going away gives its workspace back to the foreground", async () => {
+  withWorkspace();
+  const { unmount } = mountBoth();
+  await pick(screen.getByTestId("fourth"));
+  expect(useViewerStore.getState().boundWorkspaceKeys).toEqual([KEY]);
+  unmount();
+  expect(useSlotAreas.getState().bindings).toEqual({});
+  expect(useViewerStore.getState().workspaceTileLayout).toEqual({});
+  expect(useViewerStore.getState().boundWorkspaceKeys).toEqual([]);
 });
 
 it("the fourth area's empty state is its own F6 stop, after the tiles", () => {

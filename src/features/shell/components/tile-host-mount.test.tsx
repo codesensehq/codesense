@@ -267,6 +267,7 @@ beforeEach(() => {
   store.roots = { "acme:core": TREE };
   store.state = {
     workspaces: { "acme:core": [{ id: "ws-1" }] },
+    workspaceTileLayout: {},
     applyLayout: vi.fn(),
     setForegroundNodeSizes: vi.fn(),
     navCollapsed: {},

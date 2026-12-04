@@ -20,6 +20,8 @@ import {
   type Workspace,
 } from "./viewer-store";
 import { useOrgStore } from "./org-store";
+import { cellsOfTeam, useTileCellTabs } from "./tile-cell-tabs";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { serializeMosaicNode, type MosaicNode } from "@/shared/tiling";
 import {
   CROWDED_TAB_COUNT,
@@ -1935,5 +1937,73 @@ describe("a launch over a long-used install's layouts", () => {
     expect(leafCount(s.tabGridLayout[gridKey].root)).toBe(CROWDED_TAB_COUNT);
     expect(s.gridsAsTabs).toEqual({});
     expect(commands.groupRead).toHaveBeenCalledTimes(reads);
+  });
+});
+
+describe("a workspace a slot area showed at quit", () => {
+  const ws = (id: string): Workspace => ({
+    id,
+    kind: "generic",
+    cwd: `/wt/${id}`,
+    status: "ready",
+  });
+  const SHOWN = `${TEAM_KEY}|S-2`;
+  const GONE = `${TEAM_KEY}|S-9`;
+  const ownTree: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    children: [
+      { kind: "leaf", id: "S-2" },
+      { kind: "leaf", id: "notes:n1" },
+    ],
+    sizes: [50, 50],
+  };
+
+  it("is saved as bound, then folds back into its leaf at the next launch, its tiles as tabs", async () => {
+    resetViewer();
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({
+      workspaces: { [TEAM_KEY]: [ws("S-1"), ws("S-2")] },
+      activeWorkspace: { [TEAM_KEY]: "S-1" },
+      workspaceTileLayout: { [SHOWN]: ownTree },
+      boundWorkspaceKeys: [SHOWN, GONE],
+    } as never);
+    const parsed = await persisted();
+    expect(parsed.viewer.boundWorkspaceKeys).toEqual([SHOWN, GONE]);
+    // The tree itself is the group file's, never the viewer's.
+    expect(JSON.stringify(parsed.viewer)).not.toContain("notes:n1");
+
+    resetViewer();
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    useTileCellTabs.setState({ byTeam: {} });
+    tiles.on = true;
+    vi.mocked(commands.groupRead).mockImplementation((async (
+      _org: unknown,
+      file: { id: string },
+    ) =>
+      file.id.startsWith("wt-") ? { rev: 2, tree: serializeMosaicNode(ownTree) } : null) as never);
+    try {
+      loadAppStateMock.mockResolvedValue(JSON.stringify(parsed));
+      await useViewerStore.getState().loadPersistedState();
+      await vi.waitFor(() => expect(useViewerStore.getState().boundWorkspaceKeys).toEqual([]));
+      await flushGroupCommits();
+      const s = useViewerStore.getState();
+      expect(s.workspaceTileLayout).toEqual({});
+      expect(tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM_KEY), "S-2").keys).toEqual([
+        "S-2",
+        "notes:n1",
+      ]);
+      // Its own file is read and emptied; the gone workspace's is never read.
+      const reads = vi
+        .mocked(commands.groupRead)
+        .mock.calls.map(([, file]) => (file as { id: string }).id);
+      expect(new Set(reads.filter((id) => id.startsWith("wt-"))).size).toBe(1);
+      expect(commands.groupCommit).toHaveBeenCalled();
+    } finally {
+      tiles.on = false;
+      vi.mocked(commands.groupRead).mockReset().mockResolvedValue(null);
+      resetLayoutClientForTests();
+    }
   });
 });

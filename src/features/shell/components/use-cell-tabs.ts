@@ -65,11 +65,17 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
   () => {},
 );
 
-/** The window's tabs per cell and the bar's actions on them, for the team on screen. A file's
+/** The window's tabs per cell and the bar's actions on them, for the team on screen, in the tree
+ *  of scope `scopeId` (the team's, or the own tree of a workspace a slot area shows). A file's
  *  tab closes as ⌘W does (`closeTabInTiles`): the last tab closes the tile, and ⇧⌘T reopens
  *  it. A terminal's close prunes the tile it empties (`tile-terminal-close.ts`). Closing the
- *  last tab of any other kind leaves the cell as it is: the tree is the team view's to change. */
-export function useCellTabs(teamKey: string | null): {
+ *  last tab of any other kind leaves the cell as it is: the tree is the team view's to change.
+ *  A drag and + New tab are the team's own tree's only: a shown workspace's tiles have neither
+ *  yet. */
+export function useCellTabs(
+  teamKey: string | null,
+  scopeId: string | null = teamKey,
+): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
 } {
@@ -145,7 +151,7 @@ export function useCellTabs(teamKey: string | null): {
       // ends a shell or drops unsaved edits; a file's goes as ⌘W does, so ⇧⌘T reopens it.
       onClose: (cell, key) => {
         const file = tileKindOf(key) === "file";
-        if (teamKey && file && closeTabInTiles(teamKey, cell, key)) return;
+        if (scopeId && file && closeTabInTiles(scopeId, cell, key)) return;
         if (teamKey && (isTerminalTileKey(key) || file)) {
           closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
             logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
@@ -155,12 +161,17 @@ export function useCellTabs(teamKey: string | null): {
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
-      // The tile host mounts only with the flag on; + New tab still asks it.
-      onNewTab: (cell) => {
-        if (teamKey && tileKeysOn()) requestNewTabMenu(teamKey, cell);
-      },
-      newTabMenuOf: (cell, close) => newTabMenuOf(teamKey, cell, close),
-      onNewTabRequest,
+      // The tile host mounts only with the flag on; + New tab still asks it. Its rows open into
+      // the team's tiles, so a shown workspace's tree has none yet.
+      ...(scopeId === teamKey
+        ? {
+            onNewTab: (cell: string) => {
+              if (teamKey && tileKeysOn()) requestNewTabMenu(teamKey, cell);
+            },
+            newTabMenuOf: (cell: string, close: () => void) => newTabMenuOf(teamKey, cell, close),
+            onNewTabRequest,
+          }
+        : {}),
       menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
       canRename: canRenameTileTab,
@@ -169,7 +180,7 @@ export function useCellTabs(teamKey: string | null): {
       },
       // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
       onDragPress: (cell, key, e) => {
-        if (!teamKey) return;
+        if (!teamKey || scopeId !== teamKey) return;
         void startTileDrag({
           teamKey,
           source: key === null ? { kind: "tile", cell } : { kind: "tab", cell, key },
@@ -192,6 +203,7 @@ export function useCellTabs(teamKey: string | null): {
       orgSlug,
       teamName,
       teamKey,
+      scopeId,
       onNewTabRequest,
     ],
   );
