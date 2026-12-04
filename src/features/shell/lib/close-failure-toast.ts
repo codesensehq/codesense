@@ -10,10 +10,10 @@ const SILENT = new Set(["cancelled", "notHeld", "unsavedEdits"]);
 
 /**
  * Says when the close of tab `label` didn't happen: an error toast naming the tab, with why and
- * what would let it through, or, when the close rejected, its reason and that the tab is still open. Silent when it closed, when
- * the person declined the ask (an End or a discard of unsaved edits) and when the tab had
- * already left its tile. A shell that couldn't be ended has left the tile anyway, so its toast
- * says where it went.
+ * what would let it through, or, when the close rejected, its reason and that the tab is still
+ * open. Silent when it closed, when the person declined the ask (an End or a discard of unsaved
+ * edits) and when the tab had already left its tile. A shell that couldn't be ended has left the
+ * tile anyway, so its toast says where it went.
  */
 export function sayIfCloseFails(close: Promise<CloseResult>, label: string): void {
   const title = `Couldn’t close “${label}”`;
