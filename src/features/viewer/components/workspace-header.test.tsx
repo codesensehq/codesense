@@ -44,8 +44,14 @@ vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", () => ({
   useRoomUnreadForYou: () => 0,
 }));
 // Every agent has a tile, so ⋯ holds no "not in this workspace" row.
-vi.mock("../lib/tile-key-actions", () => ({ openKeyInTiles: acts.open, isKeyInTiles: () => true }));
+vi.mock("../lib/tile-key-actions", async (orig) => ({
+  ...(await orig<typeof import("../lib/tile-key-actions")>()),
+  openKeyInTiles: acts.open,
+  isKeyInTiles: () => true,
+}));
 vi.mock("../lib/story-workspace-app", () => ({ closeAndKeepInApp: acts.close }));
+const party = vi.hoisted(() => ({ chat: vi.fn() }));
+vi.mock("../lib/open-party-tab", () => ({ openPartyChat: party.chat }));
 vi.mock("@/tauri/commands", async (orig) => ({
   ...(await orig<typeof import("@/tauri/commands")>()),
   readFile: async () => file.text,
@@ -316,16 +322,75 @@ describe("WorkspaceHeader", () => {
     expect(openGroup).toHaveBeenCalledWith(lead.sessionId, { show: true });
   });
 
-  it("dims Story threads while no live lead holds the room", async () => {
-    useInboxSessionsStore.setState({ sessions: [] });
-    await renderHeader();
+  /** Opens ⋯ and returns its menu. */
+  async function openMore() {
     fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), {
       button: 0,
       pointerType: "mouse",
     });
     await act(async () => {});
+    return screen.findByRole("menu");
+  }
+
+  /** A dimmed item: still in the arrow keys' order (no Radix `data-disabled`), `aria-disabled`,
+   *  named by its label, its reason as visible text that also describes it. */
+  function expectDimmed(item: HTMLElement, label: RegExp, reason: string) {
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(item.hasAttribute("data-disabled")).toBe(false);
+    expect(item.textContent).toContain(reason);
+    const described = document.getElementById(item.getAttribute("aria-describedby")!);
+    expect(described?.textContent).toBe(reason);
+    const labelled = document.getElementById(item.getAttribute("aria-labelledby")!);
+    expect(labelled?.textContent).toMatch(label);
+  }
+
+  it("dims Story threads with its reason while no story lead is running, and selecting it does nothing", async () => {
+    const openGroup = vi.spyOn(useAgentInboxRailStore.getState(), "openGroup");
+    useInboxSessionsStore.setState({ sessions: [] });
+    await renderHeader();
+    await openMore();
     const item = await screen.findByTestId("workspace-header-threads");
-    expect(item.getAttribute("data-disabled")).not.toBeNull();
+    expectDimmed(item, /^Story threads \(\d+\)$/, "No story lead is running.");
+    fireEvent.click(item);
+    await act(async () => {});
+    expect(openGroup).not.toHaveBeenCalled();
+    expect(acts.open).not.toHaveBeenCalled();
+    // The menu stays open on it.
+    expect(screen.getByTestId("workspace-header-threads")).toBeTruthy();
+  });
+
+  it("offers Party chat under ⋯ once an agent has joined, opening the room as ⌥⌘G does", async () => {
+    useInboxSessionsStore.setState({
+      sessions: sampleDayRows().map((r) =>
+        r.handle === "_worker/acme/delivery/story-431" ? { ...r, chatWorkspaceId: "story:431" } : r,
+      ),
+    });
+    await renderHeader();
+    await openMore();
+    const item = await screen.findByTestId("workspace-header-party-chat");
+    expect(item.getAttribute("aria-disabled")).toBeNull();
+    expect(item.textContent).toMatch(/^Party chat/);
+    fireEvent.click(item);
+    await act(async () => {});
+    expect(party.chat).toHaveBeenCalledWith(TEAM, WS);
+    expect(screen.queryByTestId("workspace-header-party-chat")).toBeNull();
+  });
+
+  it("dims Party chat with its reason while no agent has joined, and the arrow keys still reach it", async () => {
+    useInboxSessionsStore.setState({ sessions: [] });
+    await renderHeader();
+    await openMore();
+    const item = await screen.findByTestId("workspace-header-party-chat");
+    expectDimmed(item, /^Party chat/, "No agent has joined this workspace's party chat yet.");
+    // Arrow keys move through both dimmed items.
+    const threads = screen.getByTestId("workspace-header-threads");
+    threads.focus();
+    fireEvent.keyDown(threads, { key: "ArrowDown" });
+    await vi.waitFor(() => expect(document.activeElement).toBe(item));
+    fireEvent.click(item);
+    await act(async () => {});
+    expect(party.chat).not.toHaveBeenCalled();
+    expect(screen.getByTestId("workspace-header-party-chat")).toBeTruthy();
   });
 
   it("holds no Party button until an agent joins the room", async () => {

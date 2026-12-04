@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuShortcut,
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -34,7 +34,10 @@ import {
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
 import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { StatusSelectorPopover } from "@/shared/components/status-selector-popover";
+import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { parseTeamKey } from "@/shared/lib/team-key";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import {
   selectForegroundTileRoot,
   useViewerStore,
@@ -57,7 +60,8 @@ import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { AbsentAgentsItem } from "./workspace-header-slot";
-import { partyMember } from "../lib/party-member";
+import { NO_PARTY_MEMBER, NO_PARTY_ROOM, partyMember, partyTarget } from "../lib/party-member";
+import { openPartyChat } from "../lib/open-party-tab";
 import { WorkspacePartyButton } from "./workspace-party-button";
 import {
   leadChain,
@@ -218,7 +222,7 @@ export function WorkspaceHeader({
       <span className="ml-auto" />
       {room && <WorkspacePartyButton teamKey={teamKey} storyId={storyId} room={room} />}
       <DiffButton teamKey={teamKey} storyId={storyId} merged={merged} />
-      <HeaderMenu teamKey={teamKey} storyId={storyId} workspaceId={workspace.id} />
+      <HeaderMenu teamKey={teamKey} storyId={storyId} workspace={workspace} />
       {merged && (
         <MergedClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} pr={facts.pr} />
       )}
@@ -344,15 +348,15 @@ const DiffButton = memo(function DiffButton({
   );
 });
 
-/** ⋯: "Team: ‹team›" (the story's own team) and "Story threads (N)". */
+/** ⋯: "Team: ‹team›" (the story's own team), "Story threads (N)" and "Party chat". */
 function HeaderMenu({
   teamKey,
   storyId,
-  workspaceId,
+  workspace,
 }: {
   teamKey: string;
   storyId: string;
-  workspaceId: string;
+  workspace: Workspace;
 }) {
   const [open, setOpen] = useState(false);
   const { teamName } = parseTeamKey(teamKey);
@@ -372,7 +376,10 @@ function HeaderMenu({
         <DropdownMenuLabel data-testid="workspace-header-team">
           Team: {teamName ?? "none"}
         </DropdownMenuLabel>
-        {open && <StoryThreadsItem teamKey={teamKey} storyId={storyId} workspaceId={workspaceId} />}
+        {open && (
+          <StoryThreadsItem teamKey={teamKey} storyId={storyId} workspaceId={workspace.id} />
+        )}
+        {open && <PartyChatItem teamKey={teamKey} workspace={workspace} />}
         {open && <AbsentAgentsItem teamKey={teamKey} storyId={storyId} />}
       </DropdownMenuContent>
     </DropdownMenu>
@@ -381,7 +388,7 @@ function HeaderMenu({
 
 /** "Story threads (N)": the story's own thread, read only while ⋯ is open. It shows the story
  *  lead's tile and opens the room it shares with the story's workspace there, in its chat's
- *  group pane. Dimmed while no live lead holds the room. */
+ *  group pane. Dimmed, saying why, while no story lead is running. */
 function StoryThreadsItem({
   teamKey,
   storyId,
@@ -407,9 +414,33 @@ function StoryThreadsItem({
     useAgentInboxRailStore.getState().openGroup(lead.sessionId, { show: true });
   };
   return (
-    <DropdownMenuItem disabled={!lead} onSelect={open} data-testid="workspace-header-threads">
+    <DimmedMenuItem
+      reason={lead ? null : NO_STORY_LEAD}
+      onSelect={open}
+      data-testid="workspace-header-threads"
+    >
       Story threads ({chat.messages?.length ?? 0})
-    </DropdownMenuItem>
+    </DimmedMenuItem>
+  );
+}
+
+const NO_STORY_LEAD = "No story lead is running.";
+
+/** "Party chat": the workspace's room as a Party tab, as the header's Party button and ⌥⌘G open
+ *  it (`partyTarget`). Dimmed, saying why, while no agent has joined the room. */
+function PartyChatItem({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+  const kind = useInboxSessionsStore((s) => partyTarget(workspace, s.sessions).kind);
+  const keystroke = formatKeystrokeDisplay(useEffectiveShortcut("viewer.open-group-chat"));
+  const reason = kind === "no-member" ? NO_PARTY_MEMBER : kind === "no-room" ? NO_PARTY_ROOM : null;
+  return (
+    <DimmedMenuItem
+      reason={reason}
+      onSelect={() => openPartyChat(teamKey, workspace)}
+      data-testid="workspace-header-party-chat"
+    >
+      Party chat
+      {keystroke && <DropdownMenuShortcut>{keystroke}</DropdownMenuShortcut>}
+    </DimmedMenuItem>
   );
 }
 

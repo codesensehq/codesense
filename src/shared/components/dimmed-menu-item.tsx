@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: MIT
+import { useId, type ReactNode } from "react";
+
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
+
+/**
+ * A dropdown menu item that can't act right now and says why. With a `reason` it stays in the
+ * menu's arrow-key order (never Radix `disabled`, which skips it and hides the why), its label is
+ * dimmed and its reason shows under it at full ink, selecting it does nothing and the menu stays
+ * open. It is named by its label and described by its reason. With no reason it is a plain item
+ * that runs `onSelect`.
+ */
+export function DimmedMenuItem({
+  reason,
+  onSelect,
+  className,
+  children,
+  ...rest
+}: {
+  reason: string | null;
+  onSelect: () => void;
+  className?: string;
+  children: ReactNode;
+  "data-testid"?: string;
+}) {
+  const labelId = useId();
+  const reasonId = useId();
+  if (!reason)
+    return (
+      <DropdownMenuItem className={className} onSelect={onSelect} {...rest}>
+        {children}
+      </DropdownMenuItem>
+    );
+  return (
+    <DropdownMenuItem
+      {...rest}
+      className={cn(
+        className,
+        "group flex-col items-start gap-0.5 hover:bg-transparent hover:text-current",
+      )}
+      aria-disabled="true"
+      aria-labelledby={labelId}
+      aria-describedby={reasonId}
+      // Inert: the menu stays open on the item, so its reason can still be read.
+      onSelect={(e) => e.preventDefault()}
+    >
+      <span id={labelId} className="flex w-full items-center gap-1.5 opacity-50">
+        {children}
+      </span>
+      {/* On keyboard focus the item takes the accent background; the reason follows its ink. */}
+      <span
+        id={reasonId}
+        className="block max-w-64 text-xs text-muted-foreground group-focus:text-accent-foreground"
+      >
+        {reason}
+      </span>
+    </DropdownMenuItem>
+  );
+}
