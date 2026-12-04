@@ -80,8 +80,8 @@
     "what": "creates the group folder and its .gitignore"
   },
   {
-    "file": "src/features/shell/components/tile-host-mount.tsx",
-    "what": "mounts the tile host, in the terminal section while it shows and over the content area while it is hidden, each tile kind's body in its tab frame; its flag read is the terminal section's too"
+    "file": "src/features/shell/lib/use-tiles-flag.ts",
+    "what": "the one read of the flag the tile host mounts on (in the terminal section while it shows and over the content area while it is hidden, each tile kind's body in its tab frame); the terminal section reads it too"
   },
   {
     "file": "src/shared/lib/tiles-bottom-slot.ts",
