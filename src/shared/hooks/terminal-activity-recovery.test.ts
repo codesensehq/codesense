@@ -147,6 +147,44 @@ describe("activity recovery admission", () => {
     h.recovery.dispose();
   });
 
+  it("updates a host's tabs in place and re-reads it only when its target changes", async () => {
+    const h = setup();
+    h.recovery.reconcile();
+    h.requests[0]({ target, snapshots: [snap(2, "idle")] });
+    await Promise.resolve();
+    h.unavailable.mockClear();
+    const layout = h.getLayout();
+    const member = layout.members["local/sidecar"];
+    const ws = member.workspaces.w;
+    const withTabs = (tabs: typeof ws.tabs, t = target): TerminalLayoutProjection => ({
+      ...layout,
+      members: { "local/sidecar": { ...member, target: t, workspaces: { w: { ...ws, tabs } } } },
+    });
+    // A tab added: only the new session is read and marked recovering.
+    h.setLayout(withTabs([...ws.tabs, { ...ws.tabs[0], session: "second" }]));
+    h.recovery.reconcile();
+    expect(h.unavailable).toHaveBeenCalledWith(["second"], "recovering");
+    expect(h.unavailable).not.toHaveBeenCalledWith(expect.arrayContaining(["s"]), "recovering");
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+    h.requests[1]({ target, snapshots: [snap(2, "idle")] });
+    await Promise.resolve();
+    h.unavailable.mockClear();
+    // A tab's state changed and a tab removed: nothing is re-read.
+    h.setLayout(
+      withTabs([{ ...ws.tabs[0], state: { kind: "exited", exitCode: 0, signal: null } }]),
+    );
+    h.recovery.reconcile();
+    expect(h.unavailable).not.toHaveBeenCalledWith(expect.anything(), "recovering");
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+    // A new target re-reads the whole host.
+    const moved = { ...target, admissionRevision: "2" };
+    h.setLayout(withTabs(ws.tabs, moved));
+    h.recovery.reconcile();
+    expect(h.unavailable).toHaveBeenCalledWith(["s"], "recovering");
+    expect(h.fetch).toHaveBeenCalledTimes(3);
+    h.recovery.dispose();
+  });
+
   it("uses a positive process probe on a connected uninstrumented host, never a recovering or disconnected host", () => {
     const h = setup();
     const state = {
