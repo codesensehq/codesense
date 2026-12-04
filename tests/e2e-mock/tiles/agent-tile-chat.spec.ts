@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { flipKey } from "./fixtures/flip-key";
 import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-renderer";
 import type { SavedNode, TileHostPage } from "./fixtures/tile-host";
 import { T1_ACTIONS } from "./t1-actions";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * An agent moved into a tile in the app, with tiles on: its chat covers its parked terminal, the

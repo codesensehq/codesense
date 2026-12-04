@@ -58,6 +58,7 @@ vi.mock("../lib/terminal-close", async (importOriginal) => ({
 import { useLaunchSheetStore } from "@/features/agents/lib/launch-sheet";
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 import * as commands from "@/tauri/commands";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { toast } from "sonner";
 import { WorkspaceTray, selectionBarStyle } from "./workspace-tray";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
@@ -248,6 +249,30 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     expect(selectWorkspaceTabs(useViewerStore.getState(), TEAM, M).map((t) => t.id)).toEqual([
       `sess-${M}`,
     ]);
+  });
+
+  it("the Foreman workspace's chip offers no Hide or End; minimized by another route, it restores", () => {
+    const F = FOREMAN_WORKSPACE_ID;
+    useViewerStore.setState({ workspaces: { [TEAM]: [story(A), story(F)] } });
+    seedTabs(F);
+    renderTray();
+    const chip = () => document.querySelector(`[data-tray-chip="${F}"] button`) as HTMLElement;
+    fireEvent.contextMenu(chip());
+    expect(screen.queryByText("Hide")).not.toBeInTheDocument();
+    expect(screen.queryByText("End")).not.toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    act(() =>
+      useViewerStore.setState({
+        workspaces: { [TEAM]: [story(A)] },
+        softClosedWorkspaces: { [TEAM]: { [M]: shadow(M), [F]: shadow(F) } },
+      }),
+    );
+    fireEvent.contextMenu(chip());
+    expect(screen.queryByText("End")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Restore"));
+    expect(useViewerStore.getState().softClosedWorkspaces[TEAM]?.[F]).toBeUndefined();
+    expect(mockEnd).not.toHaveBeenCalled();
+    expect(mockHide).not.toHaveBeenCalled();
   });
 
   it("never vanishes — zero workspaces still shows the launcher", () => {

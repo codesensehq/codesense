@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout, mainSlotOn } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
 import {
   STORES,
   TEAM_KEY as DOCS_TEAM_KEY,
@@ -41,6 +41,7 @@ const SLOT_FLOOR = 160;
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("mock.tilesBottomSlot", "on"));
 });
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 const viewerLoaded = (page: Page) =>
   page.evaluate(() => {

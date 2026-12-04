@@ -35,6 +35,7 @@ import {
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -247,8 +248,10 @@ const StripChip = memo(function StripChip({
     .join(", ");
   // The selected chip's fill is too dark for muted text, so its hints keep the chip's colour.
   const quiet = active ? "" : "text-muted-foreground";
+  // The Foreman workspace stays open: its chip has no close.
+  const stays = isForemanWorkspaceId(workspace.id);
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Delete" && event.key !== "Backspace") return;
+    if (stays || (event.key !== "Delete" && event.key !== "Backspace")) return;
     event.preventDefault();
     void closeChip(teamKey, workspace);
   };
@@ -297,16 +300,18 @@ const StripChip = memo(function StripChip({
           </span>
         )}
       </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        aria-label={`Close ${label}`}
-        title={`Close ${label}: its agents keep running`}
-        className="rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-        onClick={() => void closeChip(teamKey, workspace)}
-      >
-        <X size={10} aria-hidden />
-      </button>
+      {!stays && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`Close ${label}`}
+          title={`Close ${label}: its agents keep running`}
+          className="rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+          onClick={() => void closeChip(teamKey, workspace)}
+        >
+          <X size={10} aria-hidden />
+        </button>
+      )}
     </span>
   );
 });

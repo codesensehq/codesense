@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { holdLayout } from "./fixtures/app-layout";
@@ -7,7 +9,8 @@ import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 /**
- * From the app's first paint, through agents opening in tiles and a story's workspace opening,
+ * From the app's first paint, through the start's landing on the Foreman workspace, agents opening
+ * in tiles beside it and a story's workspace opening,
  * every frame shows something: each shown tile's body area its content, its last frame, its
  * skeleton or an agent's "Reconnecting…" or "Resuming", and never an empty window. A story lead
  * the session list has no row for yet says "Resuming" on every frame. Frames are
@@ -17,7 +20,10 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 const TEAM_KEY = "acme/widgets:default";
 const ORG = "acme/widgets";
-const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+/** The Foreman workspace a start lands on, from the file the app reads its id from. */
+const FOREMAN: string = JSON.parse(
+  readFileSync(new URL("../../../src/shared/lib/foreman-workspace.json", import.meta.url), "utf8"),
+).id;
 const NOTES = "notes:scratch";
 const WORKERS = ["scout", "lark"] as const;
 const keyOf = (name: string) => `agent:${ORG}:default/${name}`;
@@ -141,10 +147,19 @@ test("app start and agents opening in tiles: no frame with an empty window or a 
 }) => {
   test.setTimeout(60_000);
   await start(page, "/?agents=team&tiles=on&worker=2", split("row", [leaf(NOTES)]));
+  // The start lands on the Foreman workspace; full screen, the agents open beside it.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+        TEAM_KEY,
+      ),
+    )
+    .toBe(FOREMAN);
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
   const [a, b] = WORKERS;
-  expect(await openAgent(page, a, { beside: CONTENT_WS, axis: "row", side: "after" })).toEqual(
+  expect(await openAgent(page, a, { beside: FOREMAN, axis: "row", side: "after" })).toEqual(
     expect.objectContaining({ status: "opened" }),
   );
   expect(await openAgent(page, b, { beside: keyOf(a), axis: "row", side: "after" })).toEqual(

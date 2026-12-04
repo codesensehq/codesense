@@ -6,6 +6,7 @@ import {
   activeTeamKey,
   agentOpen,
   holdLayout,
+  skipForemanLanding,
   slotShowsInItsProject,
   writeLayout,
 } from "./fixtures/app-layout";
@@ -13,6 +14,7 @@ import { watchProbeLoads, writeProbe } from "./fixtures/probe";
 import { leaf } from "./fixtures/tile-host";
 
 slotShowsInItsProject(test);
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * An agent's tile_open adds a tile without touching the person's focus. The new tab reads "added

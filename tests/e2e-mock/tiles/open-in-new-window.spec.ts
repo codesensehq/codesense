@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey } from "./fixtures/app-layout";
+import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Open in New Window from the webview's side, with tiles on (`?tiles=on`). The mock has no window

@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Frame, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { evaluateRetried } from "./fixtures/evaluate";
 import {
   STORES,
@@ -16,6 +16,8 @@ import {
 } from "./fixtures/file-tiles";
 import { probeCounts, watchProbeLoads, writeProbe } from "./fixtures/probe";
 import { leaf, split } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Live dashboards in tiles, in the app with tiles on (`?tiles=on`). Each is the probe page

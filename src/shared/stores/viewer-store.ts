@@ -22,6 +22,7 @@ import {
 } from "@/shared/lib/context-navigation";
 import { patchAppState, serializeAppStateWrite } from "@/shared/lib/app-state-write";
 import { fieldPatch, applyFieldPatch } from "@/shared/lib/field-patch";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
 import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
@@ -10625,6 +10626,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // id match against ROOT_WORKSPACE_ID). The bypass flag is only set by
     // `ensureRootWorkspaces` when removing a root whose source repo dropped
     // from `workspaceRepos`; user-facing callers never set it.
+    // The Foreman workspace stays open: nothing closes it, an internal teardown included.
+    if (isForemanWorkspaceId(workspaceId)) {
+      logger.debug("viewer", "closeWorkspace: ignored (the Foreman workspace stays open)");
+      return;
+    }
     const wsHandle = get().workspaces[teamKey]?.find((w) => w.id === workspaceId);
     if (wsHandle && !getKindCapabilities(wsHandle.kind).closableByUser && !opts?.bypassRootGuard) {
       logger.debug("viewer", "closeWorkspace: ignored (kind is not user-closable)");
@@ -12998,6 +13004,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   killTerminalsForSoftClosedWorkspace: (teamKey, workspaceId, opts) => {
+    if (isForemanWorkspaceId(workspaceId)) return;
     const s = get();
     if (!s.softClosedWorkspaces[teamKey]?.[workspaceId]) return;
     // Its tabs, and the tabs Hidden from it.

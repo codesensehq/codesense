@@ -2,9 +2,11 @@
 import { randomUUID } from "node:crypto";
 import { devices, expect, test, type Page } from "@playwright/test";
 
-import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding } from "./fixtures/app-layout";
 import { hostLoads, probeCounts, watchProbeLoads, writeProbe } from "./fixtures/probe";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * Two named groups that share a tile, in the app with tiles on (`?tiles=on`): ⌃⌘2 shows the

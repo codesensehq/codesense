@@ -13,6 +13,7 @@ import {
   storyKeyOnFocusedAgentTile,
   toggleStoryInChat,
 } from "@/features/viewer/lib/agent-tile-keys";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { storyDocOf } from "@/shared/lib/story-doc";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
@@ -1306,8 +1307,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
-      // Cannot hide a root workspace — only stories close via this path.
-      if (parseRootWorkspaceId(workspace.id) !== null) return;
+      // Cannot hide a root workspace — only stories close via this path — nor the Foreman's.
+      if (parseRootWorkspaceId(workspace.id) !== null || isForemanWorkspaceId(workspace.id)) return;
       hideWorkspace(teamKey, workspace.id);
     },
   },
@@ -1324,8 +1325,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
-      // Roots can't be ended (parity with Hide above).
-      if (parseRootWorkspaceId(workspace.id) !== null) return;
+      // Roots and the Foreman workspace can't be ended (parity with Hide above).
+      if (parseRootWorkspaceId(workspace.id) !== null || isForemanWorkspaceId(workspace.id)) return;
       void endWorkspace(teamKey, workspace.id);
     },
   },

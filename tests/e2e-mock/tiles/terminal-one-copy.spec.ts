@@ -4,6 +4,7 @@ import {
   bottomSlotOn,
   holdLayout,
   mainSlotOn,
+  skipForemanLanding,
   slotShowsInItsProject,
   tilesFillWindow,
   writeLayout,
@@ -12,6 +13,7 @@ import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-re
 import type { SavedNode } from "./fixtures/tile-host";
 
 slotShowsInItsProject(test);
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A terminal moved into a tile in the app itself, with tiles on (`?tiles=on`): the same session

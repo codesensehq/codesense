@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The Foreman's ids the app keeps its own copies of (the overlay's agent, role, team and history,
-// the launch grant's agents) checked against the pack's config, the one source of them.
+// the launch grant's agents, the Foreman workspace's agent key) checked against the pack's
+// config, the one source of them.
 // `foreman-page.mjs --check` (`check:foreman-page`) runs it.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,12 +9,13 @@ import { parse } from "yaml";
 
 const PACK = "codesense-docs/packs/codesense-foreman";
 const OPEN = "src/features/foreman/open-foreman.ts";
+const AGENT = "src/shared/lib/foreman-workspace.ts";
 const THREAD = "src/features/foreman/use-foreman-thread.ts";
 const DOCS = "src/shared/lib/codesense-docs.ts";
 const LAUNCH = "src-tauri/src/verbs/foreman_launch.rs";
 const CONFIG = `${PACK}/story-view.yml`;
 const PACK_YML = `${PACK}/pack.yml`;
-export const CONSTANT_FILES = [OPEN, THREAD, DOCS, LAUNCH, CONFIG, PACK_YML];
+export const CONSTANT_FILES = [OPEN, AGENT, THREAD, DOCS, LAUNCH, CONFIG, PACK_YML];
 
 /** The string or number a `NAME = <value>` (TS) or `NAME: &str = <value>` (Rust) line holds. */
 function constant(text, name) {
@@ -29,7 +31,7 @@ export function constantProblems(root) {
   const foreman = parse(read(CONFIG))?.foreman ?? {};
   const out = [];
   const open = read(OPEN);
-  const agent = constant(open, "FOREMAN_AGENT");
+  const agent = constant(read(AGENT), "FOREMAN_AGENT");
   const role = constant(open, "FOREMAN_ROLE");
   if (role !== foreman.role)
     out.push(
@@ -48,7 +50,9 @@ export function constantProblems(root) {
     .filter((p) => p.kind === "agent")
     .map((p) => p.id);
   if (!parts.includes(agent))
-    out.push(`${OPEN}: FOREMAN_AGENT ${JSON.stringify(agent)} is not an agent part of ${PACK_YML}`);
+    out.push(
+      `${AGENT}: FOREMAN_AGENT ${JSON.stringify(agent)} is not an agent part of ${PACK_YML}`,
+    );
   const history = constant(read(THREAD), "FOREMAN_HISTORY");
   if (history !== foreman.history)
     out.push(
@@ -75,6 +79,18 @@ export function constantProblems(root) {
   if (key !== foreman.agents?.[0])
     out.push(
       `${LAUNCH}: FOREMAN_KEY ${JSON.stringify(key)} is not the pack's foreman.agents[0] ${JSON.stringify(foreman.agents?.[0])}`,
+    );
+  // The Foreman workspace runs FOREMAN_AGENT_KEY, which must be the key the launch grant allows.
+  const leaf = read(AGENT);
+  if (
+    !/FOREMAN_AGENT_KEY = `\$\{CODESENSE_DOCS_SLUG\}\/\$\{CODESENSE_DOCS_TEAM\}\/\$\{FOREMAN_AGENT\}`/.test(
+      leaf,
+    )
+  )
+    out.push(`${AGENT}: FOREMAN_AGENT_KEY is no longer <docs org>/<docs team>/FOREMAN_AGENT`);
+  else if (`${team.org}/${team.team}/${agent}` !== key)
+    out.push(
+      `${AGENT}: FOREMAN_AGENT_KEY ${JSON.stringify(`${team.org}/${team.team}/${agent}`)} is not ${LAUNCH}'s FOREMAN_KEY ${JSON.stringify(key)}`,
     );
   if (!/pub const AGENTS: &\[&str\] = &\[FOREMAN_KEY\b/.test(launch))
     out.push(`${LAUNCH}: AGENTS does not start with FOREMAN_KEY, the Foreman the pack launches`);

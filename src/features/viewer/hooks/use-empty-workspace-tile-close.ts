@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef } from "react";
 
 import { currentWindowLabel, MAIN_WINDOW_LABEL } from "@/shared/lib/current-window";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { satelliteTileIds } from "@/shared/windows/owner-map";
@@ -280,6 +281,8 @@ function check(state: RuleState, teamKey: string, doc: Document | undefined): vo
       cancel(state, key);
       continue;
     }
+    // The Foreman workspace stays open with no tab left, on its own empty state.
+    if (isForemanWorkspaceId(leaf)) continue;
     const before = prev.live.get(leaf);
     if (!before || before.size === 0 || state.pending.has(key)) continue;
     const fates = [...before].map(([session, seen]) =>
@@ -337,7 +340,8 @@ function check(state: RuleState, teamKey: string, doc: Document | undefined): vo
  * own) has not ended, nor has one whose host went away or came back. A workspace whose agent runs
  * in a tile of its own keeps its tile while that agent runs. The only tile on screen stays: a
  * whole empty workspace shows its own empty state, a tile never does. A workspace opened with no
- * terminal yet (a story before its lead starts) is not one whose tab ended, and stays. Focus,
+ * terminal yet (a story before its lead starts) is not one whose tab ended, and stays, and so
+ * does the Foreman workspace, which never closes. Focus,
  * when the person was in the closing tile, goes to the tile beside it.
  *
  * Each window that draws workspace tiles mounts it, and each closes only the tiles the owner map

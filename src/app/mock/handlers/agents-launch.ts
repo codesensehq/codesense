@@ -127,6 +127,17 @@ const AGENTS = [
     builtin: true,
   },
   {
+    // The docs repo's Foreman, which the Foreman workspace runs.
+    id: "foreman-claude",
+    name: "Foreman",
+    runtime: "claude",
+    args: [],
+    revision: 1,
+    commands: [],
+    defaultPrompt: null,
+    mcpAllow: [],
+  },
+  {
     id: "reviewer",
     name: "Reviewer",
     runtime: "codex",

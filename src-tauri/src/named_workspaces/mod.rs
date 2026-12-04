@@ -6,7 +6,7 @@
 //! (temp file plus rename) under one lock so two puts never lose each other's entry.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -15,6 +15,24 @@ use crate::commands::async_helpers::await_blocking;
 use crate::shared::json_io::{read_json, write_json_atomic, JsonIoError};
 
 const FILE_NAME: &str = "named-workspaces.json";
+
+/// The Foreman workspace's id, shared with the window (`src/shared/lib/foreman-workspace.json`).
+const FOREMAN_WORKSPACE_JSON: &str = include_str!("../../../src/shared/lib/foreman-workspace.json");
+
+#[derive(Deserialize)]
+struct ForemanWorkspace {
+    id: String,
+}
+
+/// The id of the Foreman workspace, which can't be deleted.
+fn foreman_workspace_id() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    OnceLock::get_or_init(&ID, || {
+        let parsed: ForemanWorkspace = serde_json::from_str(FOREMAN_WORKSPACE_JSON)
+            .expect("foreman-workspace.json holds the Foreman workspace's id");
+        parsed.id
+    })
+}
 
 /// Serialises each read-modify-write of the file.
 static FILE_LOCK: Mutex<()> = Mutex::new(());
@@ -112,8 +130,12 @@ pub fn put_in(dir: &Path, record: SavedWorkspace) -> Result<(), String> {
     write(dir, workspaces)
 }
 
-/// Deletes the entry with `id` from `dir`'s file; a missing one is no change.
+/// Deletes the entry with `id` from `dir`'s file; a missing one is no change. The Foreman
+/// workspace is refused: it can't be deleted.
 pub fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
+    if id == foreman_workspace_id() {
+        return Err(String::from("The Foreman workspace can't be deleted"));
+    }
     let _guard = Mutex::lock(&FILE_LOCK).unwrap_or_else(PoisonError::into_inner);
     let mut workspaces = list_in(dir)?;
     let before = Vec::len(&workspaces);

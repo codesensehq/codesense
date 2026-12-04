@@ -2,11 +2,13 @@
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { logger } from "@/shared/lib/logger";
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
+  FOREMAN_WORKSPACE_STAYS,
   namedWorkspaceById,
   namedWorkspaceByName,
   namedWorkspaceRows,
@@ -42,7 +44,8 @@ function text(value: unknown): string | undefined {
  * Run one MCP named-workspace request against the store and return its reply. The close
  * rule (who may discard unprompted) was decided in Rust; `action` says what to do:
  * `discard` throws it away, `close` closes a saved one, `ask` shows the person Save /
- * Discard / Cancel and answers `asked` at once, without waiting for the choice.
+ * Discard / Cancel and answers `asked` at once, without waiting for the choice. The Foreman
+ * workspace's close is refused with the reason.
  */
 export async function handleNamedWorkspaceRequest(
   op: string,
@@ -97,6 +100,8 @@ export async function handleNamedWorkspaceRequest(
     }
     case "close": {
       const row = rowOf(args.id);
+      // Refused whatever the action, so the tool hears why rather than "asked" or "cancelled".
+      if (isForemanWorkspaceId(row.id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
       if (args.action === "ask") {
         closeNamedWorkspace(row.id, { interactive: true }).catch((e: unknown) =>
           logger.warn("mcp", `workspace_close of ${row.id} failed: ${String(e)}`),

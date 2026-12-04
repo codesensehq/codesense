@@ -11,6 +11,7 @@
  * the flag is off, or the active team shows no tile, or focus is on a workspace's own tabs. Its
  * caller then runs today's action, so with the flag off every key does what it did before.
  */
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { privateFile } from "@/shared/lib/private-file";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
@@ -664,7 +665,7 @@ export function tryOpenKeyInTiles(
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
   let join = currentWorkspaceOf(scope, recent);
   // A person's open that would join the Foreman's workspace goes to another one instead.
-  if (takeFocus && join && foremanCheck?.(join) && !tileTakes(scope, key, recent)) {
+  if (takeFocus && join && isForemanWorkspaceId(join) && !tileTakes(scope, key, recent)) {
     const away = awayFromForeman(scopeId, join);
     if (away) ({ scope, join } = away);
   }
@@ -702,17 +703,6 @@ export function setUntitledOpener(opener: UntitledOpener | null): void {
   untitledOpener = opener;
 }
 
-/** Whether a named workspace is the Foreman's. */
-type ForemanWorkspaceCheck = (id: string) => boolean;
-
-let foremanCheck: ForemanWorkspaceCheck | null = null;
-
-/** Installs what tells the Foreman's workspace (`named-workspaces-app.ts`, once the named
- *  workspaces boot); null removes it, so an open joins the Foreman's workspace as any other. */
-export function setForemanWorkspaceCheck(check: ForemanWorkspaceCheck | null): void {
-  foremanCheck = check;
-}
-
 /** Whether `key` is open in `scope`'s tiles, or a tile with tabs of its own takes it. */
 function tileTakes(scope: KeyScope, key: string, recent: readonly string[]): boolean {
   const leaves = leafWorkspaceIds(scope.layout.tree);
@@ -732,7 +722,7 @@ function awayFromForeman(
   const s = useViewerStore.getState();
   const open = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
   const other = (s.mruWorkspaceStack[teamKey] ?? []).find(
-    (id) => id !== foreman && open.has(id) && !foremanCheck?.(id),
+    (id) => id !== foreman && open.has(id) && !isForemanWorkspaceId(id),
   );
   if (other) s.activateTrayWorkspace(teamKey, other);
   else if (untitledOpener) untitledOpener(teamKey);

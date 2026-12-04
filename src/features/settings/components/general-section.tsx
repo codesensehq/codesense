@@ -3,6 +3,7 @@ import { AGENT_RUNTIMES, registeredCliOfBinary } from "@/shared/lib/agent-runtim
 import { PreviewBadge } from "@/shared/components/preview-badge";
 import { missingCliRow } from "@/shared/lib/agent-cli-names";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useFieldDraft } from "../lib/use-field-draft";
 import { commitTextEditOnBlur } from "@/shared/lib/text-menu-focus";
 import { dashboardSelected, resolveSlot, servesSurface } from "@/features/shell/slots/reveal-slot";
@@ -1793,6 +1794,18 @@ function OpenForemanOnStartRow() {
   const raw = useViewerStore((s) => s.settings.openForemanOnStart);
   const active = raw ?? true;
   const updateSettings = useViewerStore((s) => s.updateSettings);
+  // With tiles on every start opens the Foreman workspace, so the choice has nothing to set.
+  const [tiles, setTiles] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void tilesEnabled().then((on) => {
+      if (live) setTiles(on);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  if (tiles !== false) return null;
   return (
     <RadioGroupRow
       label={GENERAL_ROW_SPECS.openForemanOnStart.label}

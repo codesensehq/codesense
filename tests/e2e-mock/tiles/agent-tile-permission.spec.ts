@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding } from "./fixtures/app-layout";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * An agent in a tile asks for permission: its chat shows a card with the runtime's own choices,

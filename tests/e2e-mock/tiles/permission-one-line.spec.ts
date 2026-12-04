@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
-import { activeTeamKey, holdLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A permission ask in a small agent tile is one line: a 300×220 tile shows a long-path ask one

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { writeLayout } from "./fixtures/app-layout";
+import { skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import {
   STORES,
   TEAM_KEY,
@@ -14,6 +14,8 @@ import {
   tabsOfCell,
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * An edit typed into a Markdown file tile survives what the tiles do around it and to it: another

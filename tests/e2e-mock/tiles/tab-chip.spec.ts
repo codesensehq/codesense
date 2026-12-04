@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Locator } from "@playwright/test";
 
-import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, skipForemanLanding, writeLayout } from "./fixtures/app-layout";
 import { leaf, split } from "./fixtures/tile-host";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A tab's team chip in a narrow tile, laid out by the engine: a long name truncates and the

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from "node:fs";
+
 import { expect, test, type Page } from "@playwright/test";
 
 import {
@@ -10,13 +12,18 @@ import {
 /**
  * A first launch with tiles on (`?tiles=on`) and no group file, over saved state a long-used
  * flag-off build left: a custom foreground tree of 34 leaves, most naming long-gone workspaces,
- * and a workspace whose host grids 42 open terminals. The foreground draws no leaf of the old
- * tree, and the workspace shows its terminals as tabs of one tile, never a column each.
+ * and a workspace whose host grids 42 open terminals. The start lands on the Foreman workspace,
+ * below the saved active workspace's one tile; the foreground draws no leaf of the old tree, and
+ * the workspace shows its terminals as tabs of one tile, never a column each.
  */
 
 const PINS = "/src/features/shell/lib/pinned-edge-store.ts";
 /** Stands in for the active workspace's id in the saved tree, filled in at load. */
 const ACTIVE = "__active__";
+/** The Foreman workspace a start lands on, from the file the app reads its id from. */
+const FOREMAN: string = JSON.parse(
+  readFileSync(new URL("../../../src/shared/lib/foreman-workspace.json", import.meta.url), "utf8"),
+).id;
 
 type Launch = { onlyActive: boolean; crowded: boolean };
 
@@ -32,6 +39,9 @@ async function boot(page: Page, url: string, launch: Launch) {
         grid: { paned: string[]; collapsed: boolean };
       };
       const activeIds = new Set<string>();
+      // Each team's saved active workspace, before the start lands on the Foreman's.
+      const saved: Record<string, string> = {};
+      (window as unknown as { __savedActive: typeof saved }).__savedActive = saved;
       // Every team holds the stale tree, its active workspace its one live leaf.
       (window as unknown as { __mockAppState: (text: string) => string }).__mockAppState = (
         text,
@@ -44,6 +54,7 @@ async function boot(page: Page, url: string, launch: Launch) {
         // Every team holds the stale tree, its active workspace its one live leaf.
         for (const [teamKey, id] of Object.entries(viewer.activeWorkspace ?? {})) {
           activeIds.add(`${teamKey}|${id}`);
+          saved[teamKey] = String(id);
           viewer.foregroundLayout[teamKey] = JSON.parse(
             JSON.stringify(layout).replaceAll(active, String(id)),
           );
@@ -118,44 +129,61 @@ const frameKeys = (page: Page) =>
       .filter((key) => !pins.has(key));
   }, PINS);
 
-/** The active team's open workspaces and its active one. */
+/** The active team's open workspaces, its active one and the one its saved state had active. */
 const workspaces = (page: Page) =>
   page.evaluate(() => {
     const { activeOrgSlug, activeTeamName } = window.__stores!.useOrgStore.getState();
     const teamKey = `${activeOrgSlug}:${activeTeamName}`;
     const s = window.__stores!.useViewerStore.getState();
+    const saved = (window as unknown as { __savedActive: Record<string, string> }).__savedActive;
     return {
+      teamKey,
       open: (s.workspaces[teamKey] ?? []).map((w: { id: string }) => w.id) as string[],
       active: s.activeWorkspace[teamKey] as string,
+      saved: saved[teamKey],
     };
   });
 
-test("one open workspace: the foreground is one tile, the active workspace, and no stale leaf @p0", async ({
+/** Shows the saved active workspace from its strip chip, as a person returns to it. */
+async function showSaved(page: Page, saved: string) {
+  await page.locator(`[data-strip-chip="${saved}"]`).click();
+  await expect.poll(async () => (await workspaces(page)).active).toBe(saved);
+}
+
+/** The start has landed on the Foreman workspace. */
+const landed = async (page: Page) =>
+  expect.poll(async () => (await workspaces(page)).active, { timeout: 20_000 }).toBe(FOREMAN);
+
+test("one open workspace: the foreground is its one tile over the Foreman's, and no stale leaf @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
-  const { open, active } = await workspaces(page);
-  expect(open).toEqual([active]);
-  await expect.poll(() => frameKeys(page)).toEqual([active]);
+  await landed(page);
+  const { open, saved } = await workspaces(page);
+  expect(open).toEqual([saved, FOREMAN]);
+  await expect.poll(() => frameKeys(page)).toEqual([saved, FOREMAN]);
 });
 
-test("several open workspaces: one tile, the active one, and no stale leaf @p0", async ({
+test("several open workspaces: one tile, the saved active one, over the Foreman's, and no stale leaf @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: false, crowded: false });
-  const { open, active } = await workspaces(page);
-  expect(open.length).toBeGreaterThan(1);
+  await landed(page);
+  const { open, saved } = await workspaces(page);
+  expect(open.length).toBeGreaterThan(2);
   // The other open workspaces stay in the strip, never a tile each.
-  await expect.poll(() => frameKeys(page)).toEqual([active]);
+  await expect.poll(() => frameKeys(page)).toEqual([saved, FOREMAN]);
 });
 
 test("42 open terminals the host grids: one tile holds them all as tabs, the active one shown @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: true });
-  const { active } = await workspaces(page);
-  await expect.poll(() => frameKeys(page)).toEqual([active]);
-  const tile = page.locator(`[data-tile-frame="${active}"]`);
+  await landed(page);
+  const { saved } = await workspaces(page);
+  await expect.poll(() => frameKeys(page)).toEqual([saved, FOREMAN]);
+  await showSaved(page, saved);
+  const tile = page.locator(`[data-tile-frame="${saved}"]`);
   // One body, the active terminal's, where the host's grid drew a cell per terminal.
   const shown = tile.locator("[data-focus-pane]:visible");
   await expect(shown).toHaveCount(1);
@@ -220,20 +248,22 @@ test("every body draws within its tile's frame, at full width and narrower @p0",
 
 test("a terminal shown as a tab is reached with the tab-cycle key @p0", async ({ page }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
-  const { active } = await workspaces(page);
-  const tile = page.locator(`[data-tile-frame="${active}"]`);
+  await landed(page);
+  const { teamKey, saved } = await workspaces(page);
+  await showSaved(page, saved);
+  const tile = page.locator(`[data-tile-frame="${saved}"]`);
   const shown = tile.locator("[data-focus-pane]:visible");
   await expect(shown).toHaveCount(1);
   // The terminal after the shown one in the workspace's tab order.
   const next = await page.evaluate(
-    ([shownId]) => {
-      const layouts = Object.values(
-        window.__stores!.useViewerStore.getState().terminalLayout.byKey,
-      ) as { tabs: { id: string }[] }[];
-      const ids = layouts.flatMap((l) => l.tabs.map((t) => t.id));
+    ([shownId, key]) => {
+      const layout = window.__stores!.useViewerStore.getState().terminalLayout.byKey[key] as {
+        tabs: { id: string }[];
+      };
+      const ids = layout.tabs.map((t) => t.id);
       return ids[(ids.indexOf(shownId) + 1) % ids.length];
     },
-    [(await shown.getAttribute("data-focus-pane"))!],
+    [(await shown.getAttribute("data-focus-pane"))!, `${teamKey}|${saved}`] as const,
   );
   await tile.click({ position: { x: 200, y: 150 } });
   await page.keyboard.press("ControlOrMeta+Shift+BracketRight");

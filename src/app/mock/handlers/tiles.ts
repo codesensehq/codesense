@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { landTile, orgOfTileKey } from "@/features/groups/landing";
+import { FOREMAN_AGENT } from "@/shared/lib/foreman-workspace";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
 import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
@@ -20,6 +21,7 @@ import { TILES_AGENT_OPENED_EVENT, TILES_PIN_FIRST_EVENT } from "@/tauri/events"
 import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
 import { keptInSession } from "../session-kept";
+import { prepareAgentLaunch } from "./agents-launch";
 
 /** `?tiles=on`: the tiles release flag is on for the session, as the local setting would set it.
  *  Without it the mock world is tiles off, the classic layout most mock specs are written for;
@@ -130,6 +132,14 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       : undefined;
 
   if (on) {
+    // `?foreman=fails`: the Foreman's launch fails, as it does on a Mac without Claude.
+    if (new URLSearchParams(search).get("foreman") === "fails") {
+      handlers.agent_launch_prepare = (args) => {
+        const reference = String(args.agentKey ?? "");
+        if (reference.endsWith(`/${FOREMAN_AGENT}`)) throw new Error("Claude isn't installed");
+        return prepareAgentLaunch(args);
+      };
+    }
     const write = async (teamKey: string, root: SavedMosaicNode | null) => {
       const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
       const viewKey = viewKeyOf(org, file);

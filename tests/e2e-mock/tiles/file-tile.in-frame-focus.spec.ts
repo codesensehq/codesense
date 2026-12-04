@@ -11,6 +11,9 @@ import {
   shownFrame,
 } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A click anywhere in a file tile focuses it: inside an HTML file's frame the frame reports its

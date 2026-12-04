@@ -57,11 +57,11 @@ export default defineConfig({
     },
     // The tiles specs that the bottom slot must not change, run again with its setting on: the
     // mock reads `mock.tilesBottomSlot`, so their `/?tiles=on` URLs stay as they are. (The bottom
-    // slot's own spec turns it on itself, in the two projects above.)
+    // slot's own spec, and the Foreman's landing in it, turn it on themselves in the projects above.)
     {
       name: "tiles-bottom-slot-chromium",
       testMatch:
-        /tiles\/(?:terminal-one-copy|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses)\.spec\.ts$/,
+        /tiles\/(?:terminal-one-copy|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-bottom-slot)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         storageState: {

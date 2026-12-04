@@ -12,6 +12,9 @@ import {
   tabsOfCell,
 } from "./fixtures/file-tiles";
 import { leaf } from "./fixtures/tile-host";
+import { skipForemanLanding } from "./fixtures/app-layout";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * With the tiles on, a plain open of a file of any type in the team's content (not only HTML,

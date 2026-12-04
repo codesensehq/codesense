@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
-import { slotShowsInItsProject } from "./fixtures/app-layout";
+import { skipForemanLanding, slotShowsInItsProject } from "./fixtures/app-layout";
 
 slotShowsInItsProject(test);
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A new named workspace heads its tiles with its name from the start (`?agents=team&tiles=on`),

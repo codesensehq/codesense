@@ -2,6 +2,7 @@
 import {
   activeTeamKey,
   holdLayout,
+  skipForemanLanding,
   slotShowsInItsProject,
   tilesFillWindow,
   writeLayout,
@@ -10,6 +11,7 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 slotShowsInItsProject(test);
+test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A terminal dragged into a tile in the app, with tiles on (`?tiles=on`): pressed by its tab
