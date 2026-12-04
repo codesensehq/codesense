@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { toast } from "sonner";
 
-import { getErrorMessage } from "@/shared/lib/error-message";
+import { getErrorMessage, userFacingErrorMessage } from "@/shared/lib/error-message";
 import { logger } from "@/shared/lib/logger";
 import type { CloseResult } from "@/shared/tiling/tile-before-close";
 
@@ -10,7 +10,7 @@ const SILENT = new Set(["cancelled", "notHeld", "unsavedEdits"]);
 
 /**
  * Says when the close of tab `label` didn't happen: an error toast naming the tab, with why and
- * what would let it through, or the error when the close rejected. Silent when it closed, when
+ * what would let it through, or, when the close rejected, its reason and that the tab is still open. Silent when it closed, when
  * the person declined the ask (an End or a discard of unsaved edits) and when the tab had
  * already left its tile. A shell that couldn't be ended has left the tile anyway, so its toast
  * says where it went.
@@ -29,7 +29,7 @@ export function sayIfCloseFails(close: Promise<CloseResult>, label: string): voi
     },
     (err: unknown) => {
       logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(err)}`);
-      toast.error(title, { description: getErrorMessage(err) });
+      toast.error(title, { description: `${userFacingErrorMessage(err)} The tab is still open.` });
     },
   );
 }

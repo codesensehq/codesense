@@ -584,10 +584,10 @@ describe("an agent tile's Close tile that doesn't close", () => {
   });
 
   it("a rejected close says so", async () => {
-    closes.closeTileTab.mockRejectedValueOnce(new Error("host gone"));
+    closes.closeTileTab.mockRejectedValueOnce(new Error("The host has gone."));
     await closeTile();
     expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “dev”", {
-      description: "host gone",
+      description: "The host has gone. The tab is still open.",
     });
   });
 

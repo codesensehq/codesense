@@ -286,12 +286,12 @@ describe("a tile tab's close that doesn't happen", () => {
   });
 
   it("a rejected close says so, and the tab stays", async () => {
-    closes.closeTileTab.mockRejectedValueOnce(new Error("host gone"));
+    closes.closeTileTab.mockRejectedValueOnce(new Error("The host has gone."));
     const { hook } = mount();
     act(() => hook.result.current.view.onClose(BOARD, SHELL));
     await settle();
     expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Terminal 2”", {
-      description: "host gone",
+      description: "The host has gone. The tab is still open.",
     });
     expect(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(BOARD)?.keys).toContain(SHELL);
   });
@@ -307,12 +307,12 @@ describe("a tile tab's close that doesn't happen", () => {
   });
 
   it("a file tab's rejected close says so", async () => {
-    tiles.closeTabInTiles.mockReturnValueOnce(Promise.reject(new Error("host gone")));
+    tiles.closeTabInTiles.mockReturnValueOnce(Promise.reject(new Error("The host has gone.")));
     const { hook } = mount();
     act(() => hook.result.current.view.onClose(BOARD, NOTES));
     await settle();
     expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “notes.md”", {
-      description: "host gone",
+      description: "The host has gone. The tab is still open.",
     });
   });
 

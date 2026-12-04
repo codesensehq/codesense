@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
 
+import { SAFE_ERROR_REASON } from "@/shared/lib/error-message";
 import { CLOSED, type CloseResult } from "@/shared/tiling/tile-before-close";
 
 import { sayIfCloseFails } from "./close-failure-toast";
@@ -38,9 +39,19 @@ describe("sayIfCloseFails", () => {
   });
 
   it("a rejected close says it couldn't close the tab, with the error", async () => {
-    await say(new Error("host gone"), "Triage");
+    await say(new Error("The host has gone."), "Triage");
     expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Triage”", {
-      description: "host gone",
+      description: "The host has gone. The tab is still open.",
+    });
+  });
+
+  it.each([
+    ["a Debug-shaped", 'Io(Custom { kind: NotFound, error: "gone" })'],
+    ["a JSON-shaped", '{"code":"HOST_GONE","detail":"socket closed"}'],
+  ])("a rejection with %s error shows no raw text", async (_, raw) => {
+    await say(new Error(raw), "Triage");
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Triage”", {
+      description: `${SAFE_ERROR_REASON} The tab is still open.`,
     });
   });
 
