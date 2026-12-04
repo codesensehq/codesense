@@ -10,6 +10,7 @@ import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-pr
 import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
 import {
   flipFocusedAgentTile,
+  keyboardWorkspaceOf,
   storyKeyOnFocusedAgentTile,
   toggleStoryInChat,
 } from "@/features/viewer/lib/agent-tile-keys";
@@ -904,7 +905,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     macCmdOnly: true,
     run: () => {
       if (flipFocusedAgentTile()) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
+      // The workspace whose tile holds the keyboard when a slot area shows it, else the active one.
+      const { teamKey, workspace: active } = getActiveWorkspaceContext();
+      const workspace = keyboardWorkspaceOf(teamKey) ?? active;
       if (!workspace) return;
       const activeTabId = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
       if (!activeTabId) return;
