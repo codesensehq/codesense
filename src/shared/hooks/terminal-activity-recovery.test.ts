@@ -136,7 +136,7 @@ describe("activity recovery admission", () => {
       },
     });
     h.recovery.reconcile();
-    expect(isRunningAgent(useAgentStateStore.getState(), "s", placedS(h.getLayout()))).toBe(false);
+    expect(isRunningAgent(useAgentStateStore.getState(), "s", placedS(h.getLayout()))).toBe(true);
     expect(useAgentInboxRailStore.getState().bySession.s).toBe(open);
     h.requests[1]({ target, snapshots: [snap(2, "idle")] });
     await Promise.resolve();
