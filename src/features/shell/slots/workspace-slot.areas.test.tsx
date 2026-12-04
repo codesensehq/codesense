@@ -348,6 +348,25 @@ it.each([
   },
 );
 
+it("as a slot with a pick at rest and nothing bound, it draws the pick, not the empty state", () => {
+  render(
+    <SlotFrame
+      area="test-beside"
+      label="Beside"
+      teamKey={TEAM}
+      asSlot
+      strip={null}
+      rest={<button type="button">Pick</button>}
+    >
+      <WorkspaceSlot teamKey={TEAM} picker="window" />
+    </SlotFrame>,
+  );
+  expect(screen.getByRole("button", { name: "Pick" })).toBeInTheDocument();
+  expect(screen.queryByTestId("test-beside-slot-no-workspace")).toBeNull();
+  const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
+  expect(empty.parentElement!.style.display).toBe("none");
+});
+
 it("hidden, the area lets focus go, though what held it is still in the page", () => {
   withWorkspace();
   const area = (shown: boolean) => (

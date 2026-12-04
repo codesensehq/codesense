@@ -51,6 +51,12 @@ export function useOpenWorkspaces(teamKey: string | null): readonly Workspace[] 
   return useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
 }
 
+/** The workspace main shows (the team's foreground), or none; what a picker beside main leaves
+ *  out. */
+export function useMainWorkspaceId(teamKey: string | null): string | undefined {
+  return useViewerStore((s) => (teamKey ? s.activeWorkspace[teamKey] : undefined));
+}
+
 /** Whether main is a slot area too (`tilesMainWorkspace`): areas then draw as columns. */
 export function useMainIsSlot(): boolean {
   return useViewerStore(isMainSlot);

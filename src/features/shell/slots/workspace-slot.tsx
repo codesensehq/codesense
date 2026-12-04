@@ -48,7 +48,7 @@ import {
   type SlotArea,
 } from "./slot-areas";
 import { useFrameArea } from "./slot-frame";
-import { useMainIsSlot, useOpenWorkspaces } from "./use-area-state";
+import { useMainIsSlot, useMainWorkspaceId, useOpenWorkspaces } from "./use-area-state";
 
 export function WorkspaceSlot({
   primary = false,
@@ -196,8 +196,8 @@ function WindowPickerEmptyState({
   teamKey: string | null;
 }) {
   const landmarkRef = useLandmark(landmark);
-  const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
-  const inMain = useViewerStore((s) => (teamKey ? s.activeWorkspace[teamKey] : undefined));
+  const open = useOpenWorkspaces(teamKey);
+  const inMain = useMainWorkspaceId(teamKey);
   const saved = useNamedWorkspaces();
   const openHere = open.filter((ws) => ws.id !== inMain);
   const savedHere = saved.filter((row) => !row.open && !open.some((ws) => ws.id === row.id));
