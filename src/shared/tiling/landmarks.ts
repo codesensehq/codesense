@@ -17,7 +17,12 @@
  *
  * A window place that draws a second tile host takes its own stop (`area:‹name›`): F6 visits those
  * after the dividers, or after the tiles in an order without dividers, in the order they
- * registered.
+ * registered. An order that names the area stops' place (`AREA_STOPS`) puts them there instead.
+ *
+ * Three orders: the classic window's (`LANDMARK_ORDER`), the bottom slot's
+ * (`BOTTOM_SLOT_LANDMARK_ORDER`), and main as the slot's (`MAIN_SLOT_LANDMARK_ORDER`): main's
+ * strip, header, tiles and dividers, then the right edge, then each area's stop (the bottom), then
+ * the Agents dock beside the bottom.
  */
 import { useEffect, useState } from "react";
 
@@ -58,15 +63,17 @@ export const BOTTOM_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
  *  tiles in an order with no dividers. */
 const AREA_STOPS: AreaStop = "area:*";
 
-/** The main window's stops with main a workspace slot beside the bottom (AC: per-area order):
- *  main's strip, header and tiles, then the right edge, then the bottom's stop and the Agents dock
- *  beside it. The bottom is an area stop of its own, never a second `tiles`. */
+/** The main window's stops with main a workspace slot beside the bottom: main's strip, header,
+ *  tiles and their dividers, then the right edge, then the area stops (the bottom's) and the
+ *  Agents dock beside the bottom. The bottom is an area stop of its own, never a second `tiles`,
+ *  and its dividers are inside its stop. */
 export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
   "title-bar",
   "nav",
   "strip",
   "workspace-header",
   "tiles",
+  "dividers",
   "pinned-edge",
   AREA_STOPS,
   "dock",

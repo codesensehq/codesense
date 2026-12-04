@@ -46,15 +46,16 @@ describe("the F6 landmarks", () => {
     expect([1, 2, 3].map(() => (focusLandmark(1), at()))).toEqual(["tiles", "dividers", "strip"]);
   });
 
-  it("with main as the slot, visits main's strip and tiles, then the right edge, then the bottom and its dock", () => {
+  it("with main as the slot, visits main's strip, tiles and dividers, then the right edge, then the bottom and its dock", () => {
     region("dock");
     region("area:bottom");
     region("pinned-edge");
+    region("dividers");
     region("tiles");
     region("strip");
     region("nav");
     region("title-bar");
-    const seen = [1, 2, 3, 4, 5, 6, 7, 8].map(
+    const seen = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
       () => (focusLandmark(1, MAIN_SLOT_LANDMARK_ORDER), at()),
     );
     expect(seen).toEqual([
@@ -62,6 +63,7 @@ describe("the F6 landmarks", () => {
       "nav",
       "strip",
       "tiles",
+      "dividers",
       "pinned-edge",
       "area:bottom",
       "dock",

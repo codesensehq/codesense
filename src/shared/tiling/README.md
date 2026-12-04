@@ -160,6 +160,12 @@ With the bottom a workspace slot, the main window passes `BOTTOM_SLOT_LANDMARK_O
 `focusLandmark`'s second argument: the slot's strip comes before its header and tiles, and the
 Agents dock, a stop only there, after them. It has no dividers stop and no `cli` stop (the CLI's
 group is the slot's own box, which the tiles stop enters).
+With main as the slot, it passes `MAIN_SLOT_LANDMARK_ORDER`: main's strip, header, tiles and
+dividers, then the pinned edge, then the area stops, then the Agents dock beside the bottom. A
+place that draws a second tile host (the bottom, beside main) registers its own stop,
+`area:‹name›`, which holds its dividers too. An order without the area stops' place visits them
+after the dividers, or after the tiles in an order with no dividers; the main-slot order names
+their place (`AREA_STOPS`, `area:*`), after the pinned edge.
 
 ## Drop zones
 
