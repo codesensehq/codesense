@@ -141,6 +141,20 @@ describe("dispatchMenuAction", () => {
       expect(h.runGlobal).not.toHaveBeenCalled();
     });
 
+    it("one that can't act where focus is passes through, as every other action does: no reason, no run", () => {
+      focusPopup();
+      h.toast.mockClear();
+      h.runUnavailable.mockClear();
+      h.unavailable = "Not here yet.";
+      try {
+        dispatchMenuAction("act.unavailable");
+        expect(h.runUnavailable).not.toHaveBeenCalled();
+        expect(h.toast).not.toHaveBeenCalled();
+      } finally {
+        h.unavailable = null;
+      }
+    });
+
     it("the Toggle Terminal accelerator still toggles the CLI", () => {
       focusPopup();
       dispatchMenuAction("viewer.toggle-terminal");
