@@ -413,6 +413,8 @@ describe("SourceEditorInset — edit + save (SLW-WDE-2)", () => {
     await act(async () => release());
     // Same buffer both times → coalesced to ONE write, no trailing flush.
     await waitFor(() => expect(screen.queryByTestId("worktree-dirty-dot")).not.toBeInTheDocument());
+    // A stray second save would hash its lock before writing: let one hash's worth of work pass.
+    await act(async () => void (await sha256Hex("edit\n")));
     expect(writeWorktreeFileMock).toHaveBeenCalledTimes(1);
   });
 
