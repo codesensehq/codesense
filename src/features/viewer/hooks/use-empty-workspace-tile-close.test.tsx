@@ -673,6 +673,40 @@ describe("host lifetimes, switches and hydration", () => {
     expect(popClosedTab(TEAM)?.tab.sessionId).toBe("c");
   });
 
+  /** `c` exits cleanly in the same update as `a`, w1's last live tab, going: the rule holds `c`'s
+   *  exit while w1's close waits out the settle window. */
+  async function exitInsideSettle() {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), { w1: ["a", "c"], w2: ["b"] });
+    const hook = renderHook(({ team }) => useEmptyWorkspaceTileClose(team), {
+      initialProps: { team: TEAM },
+    });
+    const held = holdLayouts(() => {
+      terminalHost().exit("c", 0);
+      void terminalHost().closeTab("a", "kill");
+    });
+    await applyHeld(held[held.length - 1]);
+    expect(tabsOf("w1")).toEqual(["c"]);
+    return hook;
+  }
+
+  it("an unmount inside the settle window closes the clean exit it held", async () => {
+    const hook = await exitInsideSettle();
+    hook.unmount();
+    await pastSettle();
+    expect(tabsOf("w1")).toEqual([]);
+    expect(popClosedTab(TEAM)?.tab.sessionId).toBe("c");
+  });
+
+  it("a team switch inside the settle window carries the clean exit it held, for its team's return", async () => {
+    const hook = await exitInsideSettle();
+    hook.rerender({ team: OTHER_TEAM });
+    await pastSettle();
+    expect(tabsOf("w1")).toEqual(["c"]);
+    hook.rerender({ team: TEAM });
+    await pastSettle();
+    expect(leaves()).toEqual(["w2"]);
+  });
+
   it("hydration closes no tile, and keeps a tab that ended while the app was closed", async () => {
     useViewerStore.setState({ terminalLayout: EMPTY_TERMINAL_LAYOUT });
     s().applyLayout({ kind: "tiles", on: true });
