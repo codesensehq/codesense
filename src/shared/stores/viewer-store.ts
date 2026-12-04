@@ -191,6 +191,7 @@ import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
   DEFAULT_TERMINAL_SPLIT_RATIO,
   applyCliChromePatch,
+  boundSplitRatio,
   sanitizeCliChrome,
   seedCliChrome,
   type CliChrome,
@@ -385,6 +386,7 @@ import {
   resolveWorkspaceBarSize,
   type WorkspaceBarSize,
 } from "@/shared/lib/workspace-bar-size";
+import { resolvePanelSettings, type PanelSettings } from "@/shared/lib/panel-behaviour";
 import {
   isRemoteWorkspace,
   remoteWorkspaceDriver,
@@ -1793,6 +1795,10 @@ export interface ViewerSettings {
   // kill, so a change acts at the next launch; `tilesEnabled()` is the session's value. The
   // General "Tiles" row draws it. Optional — missing reads as `true` (on, the default).
   tiles?: boolean;
+  // How each panel behaves, keyed by panel (`panel-behaviour.ts`): only the parts the person
+  // chose; the rest are the panel's defaults. Read with `panelMode`, written with
+  // `setPanelMode`. Optional — missing reads as every panel's defaults.
+  panels?: PanelSettings;
   // Show this instance's terminal server in the macOS menu bar or Linux tray (status,
   // Open, Restart, Stop/Start, Quit; a no-op where the terminal-server-tray
   // capability is off). Pushed to Rust via
@@ -3752,6 +3758,8 @@ export interface ViewerState {
   requestHeadingJump: (slug: string) => void;
   /** SW-SN-6: clear the pending jump (the panel calls this once it has scrolled). */
   clearHeadingJump: () => void;
+  /** Main's share above the terminal. The pane keeps it within 0.1–0.9; the bottom slot's edge
+   *  holds its own pixel floors, so with it on only 0 and 1 are out. */
   setTerminalSplitRatio: (ratio: number) => void;
   toggleStatusNavExpanded: (teamKey: string, absolutePath: string) => void;
   /** SLW-NC-7: toggle a PERSONAL nav pin (local-only) for `path` under `teamKey`. */
@@ -9787,7 +9795,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTerminalSplitRatio: (ratio) => {
     if (!Number.isFinite(ratio)) return;
     beginContextNavigation();
-    set({ terminalSplitRatio: Math.min(0.9, Math.max(0.1, ratio)) });
+    set({ terminalSplitRatio: boundSplitRatio(ratio, isBottomSlot(get())) });
     get().persistState();
   },
 
@@ -14290,6 +14298,7 @@ function normalizeViewerSettings(settings: unknown): ViewerSettings {
   }
   merged.editorTabSize = coerceTabSize(merged.editorTabSize);
   merged.workspaceBarSize = resolveWorkspaceBarSize(merged.workspaceBarSize);
+  merged.panels = resolvePanelSettings(merged.panels);
   if (typeof merged.editorProseFont !== "boolean") {
     merged.editorProseFont = false;
   }

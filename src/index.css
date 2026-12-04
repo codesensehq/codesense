@@ -952,6 +952,17 @@
   text-rendering: optimizeLegibility;
 }
 
+/* A scroller at main's foot ends in a spacer as tall as the part of main a
+   panel opening over it covers (`--cs-under-bottom`, set on main while the
+   bottom slot opens over it), so its last row scrolls into view above the
+   panel. Nothing covers main: no spacer. See `UNDER_PANEL_PAD`. */
+.cs-under-bottom-pad::after {
+  content: "";
+  display: block;
+  flex: none;
+  height: var(--cs-under-bottom, 0px);
+}
+
 /* The terminal tile's tab-bar row. `--cs-tile-terminal-bg` is set inline from
    the active terminal theme. Base: `--cs-terminal-tabbar-base` when the app theme
    sets one (dark: the title bar's `--background`), else the terminal background;

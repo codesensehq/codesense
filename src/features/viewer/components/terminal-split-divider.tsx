@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState, type ReactNode, type RefObject } from "react";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { computeClampedRatio } from "@/features/viewer/views/drag-resize-utils";
 import type { DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
+import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { PaneCollapseDivider, type PaneSize } from "./pane-collapse-divider";
 
 export const TERM_SPLIT_VAR = "--cs-term-split";
@@ -17,17 +19,34 @@ const COLLAPSED_RATIO = 1;
 /** Keyboard range for the terminal's share, in percent. */
 const MIN_PCT = 10;
 const MAX_PCT = 90;
-/** The bottom slot's floor, and main's above it (px). */
+/** The bottom slot's own floor (px). */
 export const SLOT_FLOOR_PX = 160;
-/** The floor both sides hold in this column, which the slot's edge sets (see {@link slotFloorFor});
- *  read as `var(SLOT_FLOOR_VAR, SLOT_FLOOR_PX)`. */
+/** Main's floor above a slot (px): the pane's {@link FLOOR_PX}, so the slot grows up over main. */
+export const MAIN_FLOOR_PX = FLOOR_PX;
+/** The slot's floor in this column, which the slot's edge sets (see {@link slotFloorFor}); read as
+ *  `var(SLOT_FLOOR_VAR, SLOT_FLOOR_PX)`. */
 export const SLOT_FLOOR_VAR = "--cs-slot-floor";
+/** Main's floor in this column, which the slot's edge sets (see {@link mainFloorFor}); read as
+ *  `var(MAIN_FLOOR_VAR, MAIN_FLOOR_PX)`. */
+export const MAIN_FLOOR_VAR = "--cs-main-floor";
+/** The column's length, which the slot's edge sets (px), for a slot over main to size itself in
+ *  pixels (a margin's percentage is of the width, not the column's height). */
+export const SLOT_COLUMN_VAR = "--cs-slot-column";
 
-/** The floor each side of a slot's edge keeps in a column `px` tall: {@link SLOT_FLOOR_PX}, or, in
- *  a column too short for both, half of it less the edge's 1px line, so main and the slot always
- *  fit and neither is clipped. */
+/** Main's floor beside a slot's edge in a column `px` tall: {@link MAIN_FLOOR_PX}, or, in a column
+ *  too short for that and the slot's floor, half of it less the edge's 1px line. */
+export function mainFloorFor(px: number): number {
+  return Math.max(0, Math.min(MAIN_FLOOR_PX, Math.floor((px - 1) / 2)));
+}
+/** The slot's floor in a column `px` tall: {@link SLOT_FLOOR_PX}, or, in a column too short for
+ *  both floors, what main's floor ({@link mainFloorFor}) and the edge's line leave, so main and the
+ *  slot always fit and neither is clipped. */
 export function slotFloorFor(px: number): number {
-  return Math.max(0, Math.min(SLOT_FLOOR_PX, Math.floor((px - 1) / 2)));
+  return Math.max(0, Math.min(SLOT_FLOOR_PX, px - 1 - mainFloorFor(px)));
+}
+/** Whether a column `px` tall holds both floors, so the edge has something to move. */
+function holdsBothFloors(px: number): boolean {
+  return px >= SLOT_FLOOR_PX + MAIN_FLOOR_PX;
 }
 /** The bottom slot's arrow-key step (px); Shift moves four. */
 const SLOT_STEP_PX = 16;
@@ -45,7 +64,8 @@ interface TerminalSplitDividerProps {
   onToggle: () => void;
 }
 
-/** A slot's edge against main: the same split, sized in pixels, that only resizes. */
+/** A slot's edge against main: the same split, sized in pixels. With `onToggle` it collapses as
+ *  the pane's border did; without, it only resizes. */
 interface SlotEdgeProps {
   /** The container main and the slot split, this edge's parent. */
   containerRef: RefObject<HTMLDivElement | null>;
@@ -61,11 +81,21 @@ interface SlotEdgeProps {
   /** The CSS variable a drag moves before the release saves it. */
   dragVar: string;
   /** Hidden: the edge stays as the pane's kept border, a button that opens the slot again
-   *  through `onToggle`. Omitted ⇒ always open, only resizing. */
+   *  through `onToggle`. */
   collapsed?: boolean;
+  /** Collapses and opens the slot: a click, Enter or Space on the edge, and a drag released under
+   *  the snap point. Omitted ⇒ always open, only resizing (no click, no snap). */
   onToggle?: () => void;
+  /** A slot held at its floor that a click expands rather than collapses (a drag under the snap
+   *  point still collapses it through `onToggle`). */
+  onExpand?: () => void;
   /** The shortcut action that toggles the slot, whose binding the hidden edge's label shows. */
   hotkeyActionId?: string;
+  /** How far the open edge sits back from its place in the flow, over main (a CSS length): a slot
+   *  that opens over main has its edge at its far side. */
+  offset?: string;
+  /** The edge's right-click menu (a `ContextMenuContent`), or none. */
+  menu?: ReactNode;
 }
 
 /**
@@ -121,7 +151,8 @@ export function TerminalSplitDivider({
   };
   const resize: Omit<DragResizeOptions, "onTap"> = {
     getContainerSize: splitHeight,
-    getStartRatio: () => getViewerState().terminalSplitRatio,
+    // The saved split may be the bottom slot's, past the pane's bounds.
+    getStartRatio: () => boundSplitRatio(getViewerState().terminalSplitRatio, false),
     getPos: (e) => e.clientY,
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) => {
       const startPx = (1 - startRatio) * containerSize;
@@ -183,13 +214,16 @@ function columnSplitHeight(column: HTMLElement | null): number {
 
 /**
  * A slot's edge against main (the bottom slot's top edge). Dragging it resizes the slot (the ratio
- * is saved once, on release; the drag moves `dragVar`), and nothing collapses it: no snap-closed,
- * no click, no Enter. Its keyboard steps are pixels: arrows 16px, Page Up/Down a quarter of the
- * window, Home/End the slot's floor and main's. Neither side goes under {@link SLOT_FLOOR_PX}, or
- * under half the column when it is shorter than both floors; the edge sets that floor on the column
- * as {@link SLOT_FLOOR_VAR}, which the workbench holds at render time.
+ * is saved once, on release; the drag moves `dragVar`). Its keyboard steps are pixels: arrows 16px,
+ * Page Up/Down a quarter of the window, Home the slot's floor and End main's. The slot keeps
+ * {@link SLOT_FLOOR_PX} and main {@link MAIN_FLOOR_PX}, both scaled down in a column too short for
+ * the two; the edge sets them on the column as {@link SLOT_FLOOR_VAR} and {@link MAIN_FLOOR_VAR},
+ * which the workbench holds at render time.
  *
- * Hidden (`collapsed`), it is the pane's kept border: a click, Enter or Space opens the slot.
+ * With `onToggle` it collapses as the pane's border ({@link TerminalSplitDivider}) did: a click,
+ * Enter or Space, or a drag released under the snap point, which previews the slot collapsed ("Release
+ * to collapse") and keeps the saved height. Hidden (`collapsed`), it is the pane's kept border: a
+ * click, Enter or Space opens the slot. Without `onToggle` nothing collapses it.
  */
 export function SlotEdge({
   containerRef,
@@ -200,12 +234,17 @@ export function SlotEdge({
   dragVar,
   collapsed = false,
   onToggle,
+  onExpand,
   hotkeyActionId,
+  offset,
+  menu,
 }: SlotEdgeProps) {
   const vertical = axis === "vertical";
   const extent = (el: HTMLElement | null) =>
     vertical ? columnSplitHeight(el) : (el?.getBoundingClientRect().width ?? 0);
   const [measured, setMeasured] = useState(0);
+  // True while a drag sits in the snap zone: the slot previews collapsed, its floor given way.
+  const [snapping, setSnapping] = useState(false);
   // A passive effect: the container is this edge's parent, whose ref attaches after a child's
   // layout effects have run.
   useEffect(() => {
@@ -222,16 +261,26 @@ export function SlotEdge({
     return () => observer.disconnect();
   }, [containerRef, vertical]);
   const total = () => extent(containerRef.current) || measured;
-  // Before the first measure, the full floor, as the workbench's fallback.
+  // Before the first measure, the full floors, as the workbench's fallbacks.
   const floor = measured > 0 ? slotFloorFor(measured) : SLOT_FLOOR_PX;
+  const mainFloor = measured > 0 ? mainFloorFor(measured) : MAIN_FLOOR_PX;
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    container.style.setProperty(SLOT_FLOOR_VAR, `${floor}px`);
-    return () => void container.style.removeProperty(SLOT_FLOOR_VAR);
-  }, [containerRef, floor]);
-  const max = Math.max(floor, measured - floor);
+    container.style.setProperty(SLOT_FLOOR_VAR, `${snapping ? 0 : floor}px`);
+    container.style.setProperty(MAIN_FLOOR_VAR, `${mainFloor}px`);
+    container.style.setProperty(SLOT_COLUMN_VAR, `${measured}px`);
+    return () => {
+      container.style.removeProperty(SLOT_FLOOR_VAR);
+      container.style.removeProperty(MAIN_FLOOR_VAR);
+      container.style.removeProperty(SLOT_COLUMN_VAR);
+    };
+  }, [containerRef, floor, mainFloor, measured, snapping]);
+  const max = Math.max(floor, measured - mainFloor);
   const toPx = (ratio: number) => Math.round((1 - ratio) * measured);
+  /** Main's share, held between main's floor and the slot's in a column `h` tall. */
+  const clampRatio = (ratio: number, h: number) =>
+    Math.min(1 - slotFloorFor(h) / h, Math.max(mainFloorFor(h) / h, ratio));
   const windowExtent = vertical ? window.innerHeight : window.innerWidth;
   const size: PaneSize = {
     now: Math.min(max, Math.max(floor, toPx(mainRatio))),
@@ -245,9 +294,8 @@ export function SlotEdge({
     onChange: (px) => {
       const h = total();
       // Too short for both floors: there is nothing to move.
-      if (h < SLOT_FLOOR_PX * 2) return;
-      const f = slotFloorFor(h);
-      const clamped = Math.min(h - f, Math.max(f, px));
+      if (!holdsBothFloors(h)) return;
+      const clamped = Math.min(h - mainFloorFor(h), Math.max(slotFloorFor(h), px));
       setMainRatio(Math.round((1 - clamped / h) * 10000) / 10000);
     },
   };
@@ -256,38 +304,66 @@ export function SlotEdge({
     // From the size the floors draw, not the saved ratio: a slot held at its floor drags from there.
     getStartRatio: () => {
       const h = total();
-      if (h <= 0) return mainRatio;
-      const f = slotFloorFor(h) / h;
-      return Math.min(1 - f, Math.max(f, mainRatio));
+      return h > 0 ? clampRatio(mainRatio, h) : mainRatio;
     },
     getPos: (e) => (vertical ? e.clientY : e.clientX),
-    // The floors are the only limits, as for the keys.
-    computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>
-      computeClampedRatio(
+    // The floors are the only limits, as for the keys; a collapsible slot that started above the
+    // snap point and is dragged under it previews collapsed.
+    computeRatio: ({ startRatio, startPos, currentPos, containerSize }) => {
+      const startPx = (1 - startRatio) * containerSize;
+      const slotPx = startPx - (currentPos - startPos);
+      if (onToggle && startPx >= SNAP_CLOSED_PX && slotPx < SNAP_CLOSED_PX) return COLLAPSED_RATIO;
+      return computeClampedRatio(
         startRatio,
         startPos,
         currentPos,
         containerSize,
-        slotFloorFor(containerSize),
-      ),
-    onVisualUpdate: (r) => containerRef.current?.style.setProperty(dragVar, String(r)),
-    // Too short for both floors, a drag saves nothing, as the keys change nothing.
-    onCommit: (r) => {
-      if (total() >= SLOT_FLOOR_PX * 2) setMainRatio(r);
+        mainFloorFor(containerSize),
+        false,
+        1 - slotFloorFor(containerSize) / containerSize,
+      );
     },
-    onCleanup: () => containerRef.current?.style.removeProperty(dragVar),
+    onVisualUpdate: (r) => {
+      containerRef.current?.style.setProperty(dragVar, String(r));
+      setSnapping(r >= COLLAPSED_RATIO);
+    },
+    // Released in the snap zone, it collapses (the saved height is kept); an aborted drag there
+    // springs back. Too short for both floors, a drag saves nothing, as the keys change nothing.
+    onCommit: (r, { viaPointerUp }) => {
+      if (r >= COLLAPSED_RATIO) {
+        if (viaPointerUp) onToggle?.();
+      } else if (holdsBothFloors(total())) setMainRatio(r);
+    },
+    onCleanup: () => {
+      containerRef.current?.style.removeProperty(dragVar);
+      setSnapping(false);
+    },
   };
-  return (
+  const tapExpands = !collapsed && onExpand !== undefined;
+  const edge = (
     <PaneCollapseDivider
       edge={vertical ? "top" : "left"}
       collapsed={collapsed}
       slotEdge={!collapsed}
-      onToggle={onToggle}
+      onToggle={tapExpands ? onExpand : onToggle}
+      tapVerb={tapExpands ? "expand" : "collapse"}
       hotkeyActionId={hotkeyActionId}
       paneLabel={collapsed ? `${place} slot` : place}
       resize={resize}
       size={size}
+      dragHint={snapping ? "Release to collapse" : undefined}
+      offsetStart={collapsed ? undefined : offset}
       data-testid="terminal-drag-handle"
     />
+  );
+  if (!menu) return edge;
+  // A trigger that draws no box, so the edge stays the column's own flex item.
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div className="contents">{edge}</div>
+      </ContextMenuTrigger>
+      {menu}
+    </ContextMenu>
   );
 }

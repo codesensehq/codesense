@@ -15,6 +15,16 @@ vi.mock("./context-switch", () => ({
   },
 }));
 
+// Entering an F6 stop: recorded, and stands in for the landmark registry.
+const landmarks = vi.hoisted(() => ({ entered: [] as string[] }));
+vi.mock("@/shared/tiling/landmarks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/tiling/landmarks")>()),
+  focusLandmarkStop: (stop: string) => {
+    landmarks.entered.push(stop);
+    return true;
+  },
+}));
+
 // Controllable fake viewer-store: setters mutate the backing state so the
 // helpers' read-then-write logic is exercised end-to-end, and we can assert
 // the resulting layout/collapse transitions.
@@ -871,6 +881,81 @@ describe("the terminal toggles with the bottom slot", () => {
     } finally {
       delete slotted.terminalLayout;
     }
+  });
+});
+
+describe("the bottom slot's focus as it hides and shows", () => {
+  const raf = installControllableRaf();
+  type Slotted = typeof state & { terminalLayout?: { bottomSlot: boolean; mainSlot?: boolean } };
+  const slotted = state as Slotted;
+  let unregister: (() => void) | undefined;
+  beforeEach(() => {
+    landmarks.entered = [];
+    document.body.innerHTML = `
+      <div data-viewer-content tabindex="-1" id="viewer"></div>
+      <div id="section"><button id="in-section">Agents</button></div>
+      <div data-tile-area="bottom"><textarea id="in-bottom-tile"></textarea></div>
+      <textarea id="elsewhere"></textarea>`;
+    unregister = registerTerminalSection(document.getElementById("section") as HTMLDivElement);
+  });
+  afterEach(() => {
+    unregister?.();
+    delete slotted.terminalLayout;
+  });
+  const focus = (id: string) => document.getElementById(id)!.focus();
+
+  for (const where of ["in-section", "in-bottom-tile"])
+    it(`hidden with focus in the slot (${where}), main as the team view: the viewer`, () => {
+      slotted.terminalLayout = { bottomSlot: true };
+      state.layoutMode = "shared";
+      focus(where);
+      toggleTerminalWithFocus("acme:default");
+      raf.flush();
+      expect(setLayoutMode).toHaveBeenLastCalledWith("viewer");
+      expect(document.activeElement?.id).toBe("viewer");
+      expect(landmarks.entered).toEqual([]);
+    });
+
+  it("hidden with focus in the slot, main as a slot: main's workspace, not the viewer", () => {
+    slotted.terminalLayout = { bottomSlot: true, mainSlot: true };
+    state.layoutMode = "shared";
+    focus("in-bottom-tile");
+    revealOrToggleTerminal("acme:default");
+    raf.flush();
+    expect(setLayoutMode).toHaveBeenLastCalledWith("viewer");
+    expect(landmarks.entered).toEqual(["tiles"]);
+  });
+
+  it("hidden with focus elsewhere (its edge, a chat), focus stays", () => {
+    slotted.terminalLayout = { bottomSlot: true, mainSlot: true };
+    state.layoutMode = "shared";
+    focus("elsewhere");
+    toggleTerminalWithFocus("acme:default");
+    raf.flush();
+    expect(setLayoutMode).toHaveBeenLastCalledWith("viewer");
+    expect(document.activeElement?.id).toBe("elsewhere");
+    expect(landmarks.entered).toEqual([]);
+  });
+
+  it("shown with main as a slot, the bottom's own area takes focus, not main's active workspace", () => {
+    slotted.terminalLayout = { bottomSlot: true, mainSlot: true };
+    state.layoutMode = "viewer";
+    state.activeWorkspace["acme:default"] = "ws-b";
+    toggleTerminalWithFocus("acme:default");
+    raf.flush();
+    expect(setLayoutMode).toHaveBeenLastCalledWith("shared");
+    expect(landmarks.entered).toEqual(["area:bottom"]);
+  });
+
+  it("shown with main as the team view, the active workspace's terminal takes focus", () => {
+    slotted.terminalLayout = { bottomSlot: true };
+    state.layoutMode = "viewer";
+    state.activeWorkspace["acme:default"] = "ws-b";
+    buildTwoWorkspaces();
+    revealOrToggleTerminal("acme:default");
+    for (let i = 0; i < 3; i++) raf.flush();
+    expect(setLayoutMode).toHaveBeenLastCalledWith("shared");
+    expect(document.activeElement?.id).toBe("ta-b");
   });
 });
 

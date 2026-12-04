@@ -292,6 +292,16 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     expect(q("[data-testid='workbench-viewer-region']")!.style.display).not.toBe("none");
   });
 
+  it("the pane's divider steps from its bound when the saved split is past it (the bottom slot's)", async () => {
+    seed({ layoutMode: "shared", lastTerminalMode: "shared", terminalSplitRatio: 0.97 });
+    await mount();
+    const handle = q("[data-testid='terminal-drag-handle']")!;
+    expect(handle).toHaveAttribute("aria-valuenow", "10");
+    // One step up from the pane's 10%, not from the slot's 3%.
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(useViewerStore.getState().terminalSplitRatio).toBe(0.88);
+  });
+
   it("a CLI render failure leaves the shell and team view available and retries locally", async () => {
     seed({ layoutMode: "console" });
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -698,8 +708,17 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
   });
 });
 
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+const bottomMode = (mode: "over" | "push" | undefined) =>
+  useViewerStore.setState((s) => ({
+    settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
+  }));
+
 describe("Workbench: the bottom slot", () => {
   beforeEach(() => {
+    // These rows read the split main and the slot share: the slot pushing main up. Opened over
+    // main, below, main keeps the column.
+    bottomMode("push");
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     installMockBackend();
     registerBuiltinPanels();
@@ -720,6 +739,7 @@ describe("Workbench: the bottom slot", () => {
       workspaces: {},
       activeWorkspace: {},
     });
+    bottomMode(undefined);
     useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
   });
 
@@ -837,15 +857,194 @@ describe("Workbench: the bottom slot", () => {
     }
   });
 
-  it("its edge never collapses it", async () => {
+  it("a click, Enter or Space on its edge collapses it, as ⌘\\ does: one hidden state", async () => {
+    const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+    const edge = () => q("[data-testid='terminal-drag-handle']")!;
+    for (const collapse of ["click", "Enter", " "] as const) {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      expect(edge(), collapse).toHaveAttribute("role", "separator");
+      if (collapse === "click") fireEvent.click(edge());
+      else fireEvent.keyDown(edge(), { key: collapse });
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("viewer");
+      expect(section().style.flex, collapse).toBe("0 0 0px");
+      expect(edge(), collapse).toHaveAttribute("aria-expanded", "false");
+      // ⌘\ opens what the edge collapsed, at the saved height.
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("shared");
+      expect(useViewerStore.getState().terminalSplitRatio, collapse).toBe(0.6);
+      expect(edge(), collapse).toHaveAttribute("role", "separator");
+      // And the edge opens what ⌘\ collapsed.
+      act(() => toggle.run());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("viewer");
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode, collapse).toBe("shared");
+      expect(section().style.flex, collapse).toContain("0.6");
+      cleanup();
+    }
+  });
+
+  describe("opened over main, its default", () => {
+    beforeEach(() => bottomMode(undefined));
+    afterEach(() => {
+      tilesFlag.on = false;
+    });
+    const region = () => q("[data-testid='workbench-viewer-region']")!;
+    const edge = () => q("[data-testid='terminal-drag-handle']")!;
+
+    it("main keeps the whole column and the slot draws over its foot; hidden, as pushing", async () => {
+      tilesFlag.on = true;
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      expect(section()).toHaveAttribute("data-panel-mode", "over");
+      expect(region().style.flex).toBe("1 1 0px");
+      expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
+      // Main is its own stacking context, so nothing it layers draws out over the slot; the slot,
+      // positioned and opaque on a layer above main's, paints over its foot.
+      expect(region().style.isolation).toBe("isolate");
+      expect(section().style.position).toBe("relative");
+      expect(section().style.zIndex).toBe("1");
+      expect(section()).toHaveClass("bg-background");
+      // The bottom's own tile bodies, in the main row's layer, draw with it.
+      const layer = await waitFor(() => {
+        const el = q("[data-tile-body-layer]");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      expect(layer).toHaveClass("z-[1]");
+      // They are the bottom's, not main's: nothing of them is under the bottom.
+      expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe("");
+      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+      expect(edge()).toHaveAttribute("role", "separator");
+      // Hidden, nothing of it keeps height, its kept edge at the column's foot, as pushing.
+      fireEvent.click(edge());
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(section()).not.toHaveAttribute("data-panel-mode");
+      expect(section().style.flex).toBe("0 0 0px");
+      expect(section().style.position).toBe("");
+      expect(section().style.zIndex).toBe("");
+      expect(region().style.isolation).toBe("");
+      expect(edge()).toHaveAttribute("aria-expanded", "false");
+      expect(edge().style.marginTop).toBe("0px");
+    });
+
+    it("its edge's right-click menu switches it to pushing main up and back, as Settings does", async () => {
+      seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+      slotOn();
+      await mount();
+      fireEvent.contextMenu(edge());
+      const push = await waitFor(() => {
+        const item = [...document.querySelectorAll("[role='menuitemradio']")].find(
+          (el) => el.textContent === "Pushes main up",
+        );
+        expect(item).toBeDefined();
+        return item as HTMLElement;
+      });
+      const over = [...document.querySelectorAll("[role='menuitemradio']")].find(
+        (el) => el.textContent === "Opens over main",
+      )!;
+      expect(over).toHaveAttribute("aria-checked", "true");
+      fireEvent.click(push);
+      expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "push" } });
+      expect(section()).toHaveAttribute("data-panel-mode", "push");
+      expect(section().style.flex).toContain("calc(1 - var(--cs-term-split, 0.6))");
+      expect(region().getAttribute("style")).toContain("flex: var(--cs-term-split, 0.6)");
+      expect(section()).not.toHaveClass("bg-background");
+      // ⌘K's switch takes it back over main.
+      const palette = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.panel-mode-bottom")!;
+      expect(palette.available?.()).toBe(true);
+      expect(palette.paletteLabel?.()).toBe("Bottom slot: Opens over main");
+      act(() => palette.run());
+      expect(section()).toHaveAttribute("data-panel-mode", "over");
+      // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
+      expect(region().style.flexGrow).toBe("1");
+    });
+  });
+
+  it("main keeps an 80px floor while the slot shows, and none while it is hidden", async () => {
     seed();
     slotOn();
     await mount();
-    const edge = q("[data-testid='terminal-drag-handle']")!;
-    fireEvent.click(edge);
-    fireEvent.keyDown(edge, { key: "Enter" });
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
-    expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
+    const region = () => q("[data-testid='workbench-viewer-region']")!;
+    expect(region().style.minHeight).toBe("var(--cs-main-floor, 80px)");
+    expect(region().getAttribute("style")).not.toContain("160px");
+    expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+    act(() => useViewerStore.getState().setLayoutMode("viewer"));
+    expect(region().style.minHeight).toBe("");
+  });
+
+  it("hidden by its edge, the slot keeps its workspace, and its CLI stays mounted without tiles", async () => {
+    seed();
+    slotOn();
+    await mount();
+    const host = q("[data-xterm-host]");
+    const before = {
+      active: useViewerStore.getState().activeWorkspace,
+      tiles: useViewerStore.getState().workspaceTileLayout,
+    };
+    fireEvent.click(q("[data-testid='terminal-drag-handle']")!);
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(q("[data-xterm-host]")).toBe(host);
+    expect(useViewerStore.getState().activeWorkspace).toEqual(before.active);
+    expect(useViewerStore.getState().workspaceTileLayout).toEqual(before.tiles);
+  });
+
+  describe("focus as it hides and shows", () => {
+    const toggle = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal")!;
+    const frame = () =>
+      act(async () => {
+        await new Promise((r) => requestAnimationFrame(r));
+      });
+    /** The team views are stand-ins here: the viewer the hide lands in. */
+    const viewerContent = () => {
+      const viewer = document.createElement("div");
+      viewer.setAttribute("data-viewer-content", "");
+      viewer.tabIndex = -1;
+      document.body.append(viewer);
+      return viewer;
+    };
+
+    it("hidden with focus in the slot, focus goes to the viewer, not the page body", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      const viewer = viewerContent();
+      const inSlot = q("[data-testid='agents-launch']")!;
+      act(() => inSlot.focus());
+      act(() => toggle.run());
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(viewer);
+    });
+
+    it("hidden by its edge, focus stays on the edge, the way back", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      viewerContent();
+      const edge = q("[data-testid='terminal-drag-handle']")!;
+      act(() => edge.focus());
+      fireEvent.keyDown(edge, { key: "Enter" });
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(q("[data-testid='terminal-drag-handle']"));
+    });
+
+    it("hidden with focus elsewhere, focus stays there", async () => {
+      seed({ rightPaneOpen: false });
+      slotOn();
+      await mount();
+      viewerContent();
+      const elsewhere = document.createElement("textarea");
+      document.body.append(elsewhere);
+      act(() => elsewhere.focus());
+      act(() => toggle.run());
+      await frame();
+      expect(useViewerStore.getState().layoutMode).toBe("viewer");
+      expect(document.activeElement).toBe(elsewhere);
+    });
   });
 
   it("with no team it is a 28px line, with the CLI kept mounted and no edge", async () => {

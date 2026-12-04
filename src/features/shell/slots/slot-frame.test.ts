@@ -50,10 +50,14 @@ describe("one slot host", () => {
     expect(workbench).toMatch(
       /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
     );
-    // Each area's id is written once: main's on its frame, the bottom's in one constant that its
-    // frame and the collapse both read. WorkspaceSlot reads the id from its frame.
+    // Each area's id is written once: main's on its frame, the bottom's in one constant, beside the
+    // column it names, that its frame and the collapse both read. WorkspaceSlot reads the id from
+    // its frame.
     expect(workbench.match(/\barea="main"/g)).toHaveLength(1);
-    expect(workbench.match(/\bBOTTOM_AREA = "bottom"/g)).toHaveLength(1);
+    expect(code("src/features/viewer/lib/terminal-column.ts")).toMatch(
+      /\bexport const BOTTOM_AREA = "bottom";/,
+    );
+    expect(workbench).not.toMatch(/\bBOTTOM_AREA = /);
     expect(workbench).not.toMatch(/\barea="bottom"/);
     expect(workbench).toMatch(/\bareaShows\(s, BOTTOM_AREA,/);
     expect(workbench).not.toMatch(/<(?:TileHostMount|TileHost)\b/);
