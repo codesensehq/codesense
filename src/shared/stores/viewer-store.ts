@@ -396,6 +396,11 @@ import {
   type WorkspaceLocationChoice,
 } from "@/shared/lib/workspace-location";
 import { localMachineLabel } from "@/shared/lib/local-machine";
+import {
+  EMPTY_FILE_AREA,
+  sanitizeFileArea,
+  type FileAreaState,
+} from "@/shared/stores/file-area-state";
 
 export interface TabState {
   path: string;
@@ -3336,6 +3341,11 @@ export interface ViewerState {
    * additively, as `cliShortcutsHintSeen`.
    */
   rightAreaSeeded: boolean;
+  /**
+   * The file area beside main's workspace: its tabs, the one it shows and its dragged width.
+   * Window state, saved with the window and outside every workspace (`file-area-state.ts`).
+   */
+  fileArea: FileAreaState;
   /**
    * SW-AGR-19: the out-of-date terminal servers the user dismissed the notice
    * for, as `machineId@build` entries. The notice returns only for a server or
@@ -6695,6 +6705,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     cliShortcutsHintSeen,
     agentFlipHintSeen,
     rightAreaSeeded,
+    fileArea,
     dismissedTerminalServers,
     boundWorkspaceKeys,
     rightPaneSplitRatio,
@@ -6880,6 +6891,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     agentFlipHintSeen,
     // The right slot's first showing is done once.
     rightAreaSeeded,
+    // The file area's tabs and width: the window's, outside every workspace.
+    fileArea,
     dismissedTerminalServers,
     // The workspaces a slot area shows, whose trees a launch folds back (`flattenSavedTrees`).
     boundWorkspaceKeys,
@@ -8095,6 +8108,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   cliShortcutsHintSeen: false,
   agentFlipHintSeen: false,
   rightAreaSeeded: false,
+  fileArea: EMPTY_FILE_AREA,
   dismissedTerminalServers: [],
   openingWorkspaces: {},
   maximizedPanel: {},
@@ -13671,6 +13685,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
           agentFlipHintSeen: savedAgentFlipHintSeen,
           rightAreaSeeded: savedRightAreaSeeded,
+          fileArea: savedFileArea,
           dismissedTerminalServers: savedDismissedTerminalServers,
           boundWorkspaceKeys: savedBoundWorkspaceKeys,
           rightPaneRatio: savedRightPaneRatio,
@@ -14065,6 +14080,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           agentFlipHintSeen:
             typeof savedAgentFlipHintSeen === "boolean" ? savedAgentFlipHintSeen : false,
           rightAreaSeeded: savedRightAreaSeeded === true,
+          fileArea: sanitizeFileArea(savedFileArea),
           dismissedTerminalServers: Array.isArray(savedDismissedTerminalServers)
             ? savedDismissedTerminalServers.filter(
                 (entry): entry is string => typeof entry === "string",
@@ -14516,7 +14532,8 @@ export function applyOwnedViewerPrefs(viewer: Record<string, unknown>, reset = f
           return team in (value as object) || restored.length ? [[team, restored]] : [];
         }),
       );
-    } else if (key in state) patch[key] = value;
+    } else if (key === "fileArea") patch.fileArea = sanitizeFileArea(value);
+    else if (key in state) patch[key] = value;
   }
   if ("openTabs" in patch || "activeTab" in patch) {
     const tabs = (patch.openTabs ?? viewerState.openTabs) as Record<string, TabState[]>;

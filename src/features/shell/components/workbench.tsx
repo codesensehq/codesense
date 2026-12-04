@@ -5,6 +5,9 @@ import { BottomAgentsDock } from "./bottom-agents-dock";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
 import { useSlotAreas } from "../slots/slot-areas";
 import { WorkspaceSlot } from "../slots/workspace-slot";
+import { setFileAreaSplit } from "../file-area/file-area";
+import { FileAreaRegion } from "../file-area/file-area-region";
+import { useTilesFlag } from "../lib/use-tiles-flag";
 import { useAreaState } from "../slots/use-area-state";
 import { createPortal } from "react-dom";
 import {
@@ -75,6 +78,7 @@ import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
+import { FILE_AREA_DEFAULT_SPLIT, isFileAreaOpen } from "@/shared/stores/file-area-state";
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { RIGHT_AREA, setRightAreaOpen } from "@/features/shell/lib/right-area";
@@ -111,6 +115,8 @@ const MAIN_FLOOR = `var(${MAIN_FLOOR_VAR}, ${MAIN_FLOOR_PX}px)`;
 const RIGHT_SPLIT_VAR = "--cs-right-split";
 /** The right slot at rest (nothing bound, or no context repo): its upright label's column. */
 const RIGHT_AT_REST_PX = 30;
+/** Main's share of its row with the file area while the divider between them is dragged. */
+const FILE_AREA_SPLIT_VAR = "--cs-file-area-split";
 
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
@@ -249,6 +255,16 @@ export function Workbench() {
   // split divider measures and writes TERM_SPLIT_VAR on (the viewer and the terminal read it).
   const mainRowRef = useRef<HTMLDivElement>(null);
   const leftColumnRef = useRef<HTMLDivElement>(null);
+  // The file area, beside main's slot while it holds a tab and the tiles draw: main's share of
+  // their row is the divider's last drag, else half each.
+  const fileAreaRowRef = useRef<HTMLDivElement>(null);
+  const tilesOn = useTilesFlag();
+  const fileAreaShown = useViewerStore(
+    (s) => tilesOn === true && mainSlot && isFileAreaOpen(s.fileArea),
+  );
+  const fileAreaSplit = useViewerStore((s) => s.fileArea.split ?? FILE_AREA_DEFAULT_SPLIT);
+  // With no team on screen, main's slot and the file area beside it hide.
+  const mainHidden = cliTeam && !showTeamEmptyState ? {} : { display: "none" };
   // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
   // layouts are restored and the org is known; a second org's when it is first shown.
   useEffect(() => {
@@ -426,14 +442,43 @@ export function Workbench() {
       {mainSlot && (
         // Main's slot, beside the nav and outside the team views, so a team switch never
         // remounts it. Its strip is the workspace tray; the empty-state ladder stands in
-        // for it with no team on screen.
+        // for it with no team on screen. The file area opens to its right, past their divider,
+        // in the same row: main keeps its place in it, so opening or closing the area never
+        // remounts main's slot.
         <div
+          ref={fileAreaRowRef}
+          data-testid="main-file-area-row"
           className="flex min-w-0 flex-1 overflow-hidden"
-          style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
+          style={mainHidden}
         >
-          <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
-            <WorkspaceSlot primary teamKey={cliTeam} />
-          </SlotFrame>
+          <div
+            className="flex min-w-0 overflow-hidden"
+            style={{
+              flex: fileAreaShown ? `var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit}) 1 0%` : "1 1 0%",
+              ...mainHidden,
+            }}
+          >
+            <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
+              <WorkspaceSlot primary teamKey={cliTeam} />
+            </SlotFrame>
+          </div>
+          {fileAreaShown && (
+            <SlotEdge
+              containerRef={fileAreaRowRef}
+              axis="horizontal"
+              place="file area"
+              mainRatio={fileAreaSplit}
+              setMainRatio={setFileAreaSplit}
+              dragVar={FILE_AREA_SPLIT_VAR}
+              data-testid="file-area-edge"
+            />
+          )}
+          {fileAreaShown && (
+            <FileAreaRegion
+              teamKey={cliTeam}
+              style={{ flex: `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%` }}
+            />
+          )}
         </div>
       )}
     </div>

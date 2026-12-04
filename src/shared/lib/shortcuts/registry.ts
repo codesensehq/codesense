@@ -83,6 +83,7 @@ import {
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
+import { reopenFileAreaTab } from "@/features/shell/file-area/file-area";
 import { openSlotLabelPicker, slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import {
   focusActiveWorkspaceTerminal,
@@ -1714,8 +1715,9 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
-      // With tiles on, what closed last in this workspace or group comes back where it was.
-      if (reopenLastClosed()) return;
+      // With tiles on, what closed last comes back where it was: a file area tab in the area,
+      // else what closed in this workspace or group.
+      if (reopenFileAreaTab() || reopenLastClosed()) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       if (!reopenClosedTab(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");

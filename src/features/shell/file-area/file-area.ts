@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The file area's actions: a nav file click opens its file here, to the right of main's
+ * workspace, a tab closes by the area's rules, ⌘W closes the shown tab while focus is in the
+ * area, and ⇧⌘T brings back a tab the area closed when that is what closed last. Each writes the
+ * window's `fileArea` (`file-area-state.ts`) and saves it with the window; none touches a layout
+ * tree, a group file or layout undo, so a workspace never holds the area.
+ *
+ * The area is drawn by `file-area-region.tsx`, one tile of the existing file viewer and its tab
+ * bar.
+ */
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
+import { confirmEnd } from "@/features/viewer/lib/terminal-close";
+import { isTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
+import {
+  fileTileKeyOf,
+  forgetFileTileState,
+  isKeyInTiles,
+  refocusTileCell,
+  teamFileKeyOfPrivate,
+  tileKeysOn,
+} from "@/features/viewer/lib/tile-key-actions";
+import {
+  setTilePrivateOverride,
+  showTilePrivateVersion,
+} from "@/features/viewer/lib/tile-private-override";
+import { targetOfScope } from "@/features/viewer/lib/tile-scope";
+import { privateFile } from "@/shared/lib/private-file";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import {
+  activateInFileArea,
+  closeInFileArea,
+  isFileAreaOpen,
+  openInFileArea,
+  restoreInFileArea,
+  type FileAreaState,
+} from "@/shared/stores/file-area-state";
+import { closedOf } from "@/shared/stores/layout-store-client";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { focusSatelliteHolding, useViewerStore } from "@/shared/stores/viewer-store";
+import { beforeClose, type CloseResult } from "@/shared/tiling/tile-before-close";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
+
+/** The area's one tile: the cell its tabs are kept under in the tile host it draws. */
+export const FILE_AREA_CELL = "file-area";
+
+/** The attribute the area's region carries, so focus inside it is found. */
+export const FILE_AREA_ATTR = "data-file-area";
+
+/** How many frames a focus move waits for the area's tab to mount. */
+const FOCUS_FRAMES = 3;
+
+const areaNow = (): FileAreaState => useViewerStore.getState().fileArea;
+
+/** Writes `next` as the window's file area and saves it with the window. */
+function write(next: FileAreaState): void {
+  if (next === areaNow()) return;
+  useViewerStore.setState({ fileArea: next });
+  useViewerStore.getState().persistState();
+}
+
+/** Whether keyboard focus is inside the file area. */
+export function isFocusInFileArea(): boolean {
+  const active = document.activeElement;
+  return active instanceof Element && active.closest(`[${FILE_AREA_ATTR}]`) !== null;
+}
+
+/** Focuses the area's shown tab once it has mounted, trying a few frames. */
+function focusFileArea(frames = FOCUS_FRAMES): void {
+  requestAnimationFrame(() => {
+    const tab = document.querySelector<HTMLElement>(
+      `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-tile-frame="${FILE_AREA_CELL}"] [role="tab"][aria-selected="true"]`,
+    );
+    if (tab) tab.focus();
+    else if (frames > 1) focusFileArea(frames - 1);
+  });
+}
+
+/**
+ * A nav file click: opens `filePath` of `teamKey` in the file area and focuses it. The area
+ * opens with its first tab; with it open, the file becomes a new tab after the shown one, or the
+ * tab it already is shows. A file another window holds is focused there, as every open does.
+ * False when the area doesn't take nav opens (the tiles keys or main's slot are off, or no
+ * workspace is open) or the file has no tile key, so the caller opens it as today.
+ */
+export function openNavFileInFileArea(
+  teamKey: string,
+  filePath: string,
+  scratch?: { replacesTeam: boolean },
+): boolean {
+  if (!tileKeysOn()) return false;
+  const state = useViewerStore.getState();
+  if (!isMainSlot(state) || (state.workspaces[teamKey]?.length ?? 0) === 0) return false;
+  const mine = privateFile(filePath);
+  const contentRoot = scratch?.replacesTeam ? mine?.contentRoot : null;
+  if (mine && !contentRoot) return false;
+  const key = contentRoot
+    ? teamFileKeyOfPrivate(teamKey, filePath, contentRoot)
+    : fileTileKeyOf(teamKey, filePath);
+  if (key === null) return false;
+  const item = itemKeyOfTileTab(teamKey, key);
+  if (item && focusSatelliteHolding(teamKey, item.id)) return true;
+  // A file not open anywhere starts clean, as a tile's open does.
+  if (!areaNow().tabs.includes(key) && !isKeyInTiles(teamKey, key)) forgetFileTileState(key);
+  if (!isTileFileEditing(key)) {
+    if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
+    else showTilePrivateVersion(key, false);
+  }
+  write(openInFileArea(areaNow(), key));
+  focusFileArea();
+  return true;
+}
+
+/** Shows `key`, one of the area's tabs. */
+export function activateFileAreaTab(key: string): void {
+  write(activateInFileArea(areaNow(), key));
+}
+
+/** Keeps main's share of the row main and the area split, as the divider was dragged. */
+export function setFileAreaSplit(split: number): void {
+  const area = areaNow();
+  if (area.split !== split) write({ ...area, split });
+}
+
+/** Where main's closed list stood when a tab of the area closed: its group file, and the entry
+ *  last in it then. */
+interface MainMark {
+  target: string;
+  last: string;
+}
+
+/** A tab the area closed, for ⇧⌘T: its key, its place, and main's list then. */
+interface ClosedTab {
+  key: string;
+  index: number;
+  main: MainMark;
+}
+
+/** What the area closed, newest last. Window-local and never saved. */
+let closedTabs: ClosedTab[] = [];
+
+/** Main's closed list as it stands now, for the active team's foreground. */
+function mainMark(): MainMark {
+  const teamKey = getActiveTeamKey();
+  const target = teamKey ? targetOfScope(useViewerStore.getState(), teamKey) : null;
+  const list = target ? closedOf(target) : [];
+  return { target: JSON.stringify(target), last: JSON.stringify(list.at(-1) ?? null) };
+}
+
+/**
+ * Closes `key`'s tab after the close checks (unsaved edits ask first). A shown tab hands over to
+ * its left neighbour, else its right. The last tab closes the area: main takes its whole width
+ * again and focus goes back to the workspace tile focused before the area took it. Remembered
+ * for ⇧⌘T. Resolves the close's result.
+ */
+export async function closeFileAreaTab(key: string): Promise<CloseResult> {
+  const asked = await beforeClose([key], { ask: confirmEnd });
+  if (!asked.closed) return asked;
+  const area = areaNow();
+  const index = area.tabs.indexOf(key);
+  if (index < 0) return asked;
+  const hadFocus = isFocusInFileArea();
+  closedTabs.push({ key, index, main: mainMark() });
+  const next = closeInFileArea(area, key);
+  write(next);
+  if (!isKeyInTiles(getActiveTeamKey(), key)) forgetFileTileState(key);
+  if (!isFileAreaOpen(next)) refocusMain();
+  else if (hadFocus) focusFileArea();
+  return asked;
+}
+
+/** Focus back on main's workspace tile focused before the area took it. */
+function refocusMain(): void {
+  const teamKey = getActiveTeamKey();
+  if (!teamKey) return;
+  const { focused, last } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
+  const cell = focused ?? last;
+  if (cell) refocusTileCell(teamKey, cell);
+}
+
+/** ⌘W with focus in the file area: closes its shown tab. False with focus elsewhere. */
+export function closeFocusedFileAreaTab(): boolean {
+  const { active } = areaNow();
+  if (!active || !isFocusInFileArea()) return false;
+  void closeFileAreaTab(active);
+  return true;
+}
+
+/**
+ * ⇧⌘T: reopens the tab the area closed last, at its place, opening the area if it closed with
+ * it, and focuses it, when that is what closed last: main's foreground has closed nothing since.
+ * False otherwise, so main's reopen runs.
+ */
+export function reopenFileAreaTab(): boolean {
+  const last = closedTabs.at(-1);
+  if (!last) return false;
+  const now = mainMark();
+  if (now.target === last.main.target && now.last !== last.main.last) return false;
+  closedTabs = closedTabs.slice(0, -1);
+  write(restoreInFileArea(areaNow(), last.key, last.index));
+  focusFileArea();
+  return true;
+}
+
+/** The key of the file the area shows while focus is in it, or null: ⌘F, ⌘E and ⌘⇧E act on it. */
+export function focusedFileAreaKey(): string | null {
+  const { active } = areaNow();
+  return active && isFocusInFileArea() && tileKindOf(active) === "file" ? active : null;
+}
+
+/** Forgets what the area closed, so each test starts with nothing to reopen. */
+export function resetFileAreaForTests(): void {
+  closedTabs = [];
+}
