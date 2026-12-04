@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The Foreman's ids the app keeps its own copies of (the overlay's agent, role, team and history,
-// the launch grant's agents) checked against the pack's config, the one source of them.
+// the launch grant's agents, the Foreman workspace's agent key) checked against the pack's
+// config, the one source of them.
 // `foreman-page.mjs --check` (`check:foreman-page`) runs it.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -78,6 +79,18 @@ export function constantProblems(root) {
   if (key !== foreman.agents?.[0])
     out.push(
       `${LAUNCH}: FOREMAN_KEY ${JSON.stringify(key)} is not the pack's foreman.agents[0] ${JSON.stringify(foreman.agents?.[0])}`,
+    );
+  // The Foreman workspace runs FOREMAN_AGENT_KEY, which must be the key the launch grant allows.
+  const leaf = read(AGENT);
+  if (
+    !/FOREMAN_AGENT_KEY = `\$\{CODESENSE_DOCS_SLUG\}\/\$\{CODESENSE_DOCS_TEAM\}\/\$\{FOREMAN_AGENT\}`/.test(
+      leaf,
+    )
+  )
+    out.push(`${AGENT}: FOREMAN_AGENT_KEY is no longer <docs org>/<docs team>/FOREMAN_AGENT`);
+  else if (`${team.org}/${team.team}/${agent}` !== key)
+    out.push(
+      `${AGENT}: FOREMAN_AGENT_KEY ${JSON.stringify(`${team.org}/${team.team}/${agent}`)} is not ${LAUNCH}'s FOREMAN_KEY ${JSON.stringify(key)}`,
     );
   if (!/pub const AGENTS: &\[&str\] = &\[FOREMAN_KEY\b/.test(launch))
     out.push(`${LAUNCH}: AGENTS does not start with FOREMAN_KEY, the Foreman the pack launches`);

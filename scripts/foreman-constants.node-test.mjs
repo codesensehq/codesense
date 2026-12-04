@@ -35,6 +35,11 @@ const one = (found, text) => {
   assert.equal(found.length, 1, found.join("\n"));
   assert.match(found[0], text);
 };
+const has = (found, text) =>
+  assert.ok(
+    found.some((line) => text.test(line)),
+    found.join("\n"),
+  );
 
 test("the app's Foreman constants and the launch grant agree with the pack", () => {
   assert.deepEqual(constantProblems(ROOT), []);
@@ -61,7 +66,7 @@ test("a history, role, agent or docs team that drifts from the pack fails", () =
     ),
     /FOREMAN_ROLE "foreman" is not the pack's foreman\.role/,
   );
-  one(
+  has(
     scratch((change) =>
       change(
         "src/shared/lib/codesense-docs.ts",
@@ -71,7 +76,7 @@ test("a history, role, agent or docs team that drifts from the pack fails", () =
     ),
     /FOREMAN_TEAM .* is not the pack's foreman\.docs/,
   );
-  one(
+  has(
     scratch((change) =>
       change(
         "src-tauri/src/verbs/foreman_launch.rs",
@@ -104,5 +109,33 @@ test("a pack agent isForemanAgent would not match, or a matcher without the suff
       /isForemanAgent no longer matches a key ending in \/FOREMAN_AGENT/.test(line),
     ),
     found.join("\n"),
+  );
+});
+
+// The Foreman workspace's record names FOREMAN_AGENT_KEY; the launch grant allows FOREMAN_KEY. If
+// they part, the workspace would launch an agent the grant doesn't know.
+test("a Foreman workspace agent key that drifts from the launch grant's fails", () => {
+  const leaf = "src/shared/lib/foreman-workspace.ts";
+  has(
+    scratch((change) =>
+      change(
+        "src-tauri/src/verbs/foreman_launch.rs",
+        'FOREMAN_KEY: &str = "codesense/docs/getting-started/foreman-claude"',
+        'FOREMAN_KEY: &str = "codesense/docs/getting-started/foreman-codex"',
+      ),
+    ),
+    /FOREMAN_AGENT_KEY "codesense\/docs\/getting-started\/foreman-claude" is not .*FOREMAN_KEY "codesense\/docs\/getting-started\/foreman-codex"/,
+  );
+  has(
+    scratch((change) =>
+      change(leaf, 'FOREMAN_AGENT = "foreman-claude"', 'FOREMAN_AGENT = "foreman-codex"'),
+    ),
+    /FOREMAN_AGENT_KEY "codesense\/docs\/getting-started\/foreman-codex" is not/,
+  );
+  one(
+    scratch((change) =>
+      change(leaf, "${CODESENSE_DOCS_TEAM}/${FOREMAN_AGENT}`", "${CODESENSE_DOCS_TEAM}/foreman`"),
+    ),
+    /FOREMAN_AGENT_KEY is no longer <docs org>\/<docs team>\/FOREMAN_AGENT/,
   );
 });
