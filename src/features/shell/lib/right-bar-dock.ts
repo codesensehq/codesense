@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 /**
  * Where the right bar docks, as the workbench draws it: the main row's width, the one body layer
- * the tiles and the bar share, the bar's measured place, and the width the solver drew it at.
- * All drawn only; nothing here is saved.
+ * the tiles and the bar share, and the bar's measured place. All drawn only; nothing here is
+ * saved.
  *
  * The **bar row** is the main row less the rail and the nav as the person left it: the width the
  * tiles and the bar share. The bar's ratio is a share of it, and the bar folds when the row is
- * under 500 px. Nothing folds the nav to keep the bar docked.
+ * under 500 px. The bar is drawn at its stored width, never narrowed for the tiles, and nothing
+ * folds the nav to keep it docked.
  */
 import { create } from "zustand";
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
-import { solvePane } from "@/shared/tiling/width-solver";
+import { PANE_FOLD_BELOW_PX } from "@/shared/tiling/size-class";
 
 import { usePinnedEdge } from "./pinned-edge-store";
 import { barWidth } from "./right-bar-width";
@@ -27,8 +27,6 @@ interface RightBarDockState {
   layer: HTMLElement | null;
   /** The bar body's place: the docked column, or the folded bar's place over the tiles. */
   slot: HTMLElement | null;
-  /** The width the solver drew the bar at, when narrower than stored; null draws it as stored. */
-  solvedPx: number | null;
   /** The nav's width as open, or 0 with no nav drawn: what the bar row leaves out. */
   navPx: number;
 }
@@ -37,7 +35,6 @@ export const useRightBarDock = create<RightBarDockState>(() => ({
   mainRow: 0,
   layer: null,
   slot: null,
-  solvedPx: null,
   navPx: 0,
 }));
 
@@ -45,14 +42,14 @@ export const useRightBarDock = create<RightBarDockState>(() => ({
 export const barRowOf = (mainRow: number, navGives: number) =>
   Math.max(0, mainRow - BAR_RAIL_PX - navGives);
 
-/** The bar's stored width at a bar row: the saved ratio, clamped as drawn. Never the folded or
- *  solved width, so the fold can't feed back into the solver's input. */
+/** The bar's stored width at a bar row: the saved ratio, clamped as drawn. Never the folded
+ *  width, so the fold can't feed back into what measures the row. */
 export const storedBarPx = (ratio: number, row: number) => barWidth(ratio, row).px;
 
 /** Whether the bar folds at this main row: its bar row, less the `navPx` px the nav is drawn at,
  *  under 500 px. */
 export const barFoldsAt = (mainRow: number, navPx = 0) =>
-  mainRow > 0 && solvePane(barRowOf(mainRow, navPx), { size: 0, floor: PANE_FLOOR_PX }).folded;
+  mainRow > 0 && barRowOf(mainRow, navPx) < PANE_FOLD_BELOW_PX;
 
 /** Whether the docked bar shows a pin: open, a pin chosen, and the window wide enough. */
 export function useBarDocked(): boolean {

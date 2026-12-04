@@ -7,9 +7,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { MosaicNode } from "./mosaic-tree";
-import { PANE_FLOOR_PX, PANE_FOLD_BELOW_PX, TILE_FLOOR_PX, TILE_RAIL_PX } from "./size-class";
+import { TILE_FLOOR_PX, TILE_RAIL_PX } from "./size-class";
 import { fixtureRefs, leaf } from "./tile-host.test-util";
-import { NO_ARRANGEMENT, arrangementPathKey, solvePane, solveWidths } from "./width-solver";
+import { NO_ARRANGEMENT, arrangementPathKey, solveWidths } from "./width-solver";
 
 // Leaf ids from the leaf-key fixture, so the arrangement is keyed by real leaf ids.
 const [A, B] = fixtureRefs("agent:");
@@ -35,7 +35,7 @@ describe("solveWidths", () => {
     const tree = split("row", [50, 50], [leaf(A), leaf(B)]);
     const got = solveWidths(tree, { width: 400 }, NONE);
     expect([...got.rails]).toEqual([A]);
-    expect(Object.keys(got).sort()).toEqual(["pane", "rails", "sizes"]);
+    expect(Object.keys(got).sort()).toEqual(["rails", "sizes"]);
   });
 
   it("holds a tile under the floor at the floor, taking from its siblings", () => {
@@ -110,97 +110,5 @@ describe("solveWidths", () => {
     const tree = split("row", [20, 40, 40], [leaf(A), leaf(B), leaf(C)]);
     const space = { width: 600 };
     expect(solveWidths(tree, space, NONE)).toEqual(solveWidths(tree, space, NONE));
-  });
-});
-
-/** A dedicated pane beside the tiles: its stored size and the 220 px floor. */
-const pane = (size: number) => ({ size, floor: PANE_FLOOR_PX });
-/** The space of a bar row `row` px wide with the bar at its stored `size`. */
-const barRow = (row: number, size: number) => ({ width: row - size, pane: pane(size) });
-const two = () => split("row", [50, 50], [leaf(A), leaf(B)]);
-const three = () => split("row", [34, 33, 33], [leaf(A), leaf(B), leaf(C)]);
-
-describe("solveWidths with a dedicated pane", () => {
-  it.each([
-    // row, stored bar, tree, rails, bar drawn
-    { row: 1030, size: 340, tree: two, rails: 0, bar: 340 },
-    { row: 1030, size: 340, tree: three, rails: 1, bar: 340 },
-    { row: 620, size: 220, tree: two, rails: 1, bar: 220 },
-    { row: 460, size: 220, tree: two, rails: 1, bar: 0 },
-  ])(
-    "yields tile rails, then the bar: a $row px row, $rails rails",
-    ({ row, size, tree, rails, bar }) => {
-      const got = solveWidths(tree(), barRow(row, size), NONE);
-      expect(got.rails.size).toBe(rails);
-      expect(got.pane?.px ?? size).toBe(bar);
-      expect(got.pane?.folded ?? false).toBe(bar === 0);
-    },
-  );
-
-  it("folds the bar under a 500 px row and not at 500", () => {
-    expect(PANE_FOLD_BELOW_PX).toBe(500);
-    expect(solveWidths(two(), barRow(499, 220), NONE).pane).toEqual({ px: 0, folded: true });
-    expect(solveWidths(two(), barRow(500, 220), NONE).pane).toBeNull();
-  });
-
-  it("folds the bar with no tree, and with one tile that fits", () => {
-    expect(solveWidths(null, barRow(499, 220), NONE).pane).toEqual({ px: 0, folded: true });
-    expect(solveWidths(null, barRow(500, 220), NONE)).toBe(NO_ARRANGEMENT);
-    const one = solveWidths(leaf(A), barRow(499, 220), NONE);
-    expect(one.pane).toEqual({ px: 0, folded: true });
-    expect(one.rails.size).toBe(0);
-  });
-
-  it("gives a folded bar's width to the tiles", () => {
-    const got = solveWidths(two(), barRow(499, 220), NONE);
-    expect(got.rails.size).toBe(1);
-    const sizes = got.sizes.get(arrangementPathKey([]))!;
-    expect(px(sizes[0], 499) + px(sizes[1], 499)).toBeCloseTo(499);
-  });
-
-  it("keeps the bar at its stored width when a selected workspace's tiles are short of room", () => {
-    // Three tiles in the 350 px the bar leaves: two fold to rails, and the bar stays at 350.
-    const short = solveWidths(three(), barRow(700, 350), NONE);
-    expect(short.rails.size).toBe(2);
-    expect(short.pane).toBeNull();
-    // Nothing left to fold (both unfolded): the bar still never narrows for them.
-    const unfolded = solveWidths(two(), barRow(700, 350), new Set([A, B]));
-    expect(unfolded.rails.size).toBe(0);
-    expect(unfolded.pane).toBeNull();
-    expect(solveWidths(two(), barRow(560, 280), new Set([A, B])).pane).toBeNull();
-  });
-
-  it("keeps a tile the person unfolded at the floor beside the bar", () => {
-    const got = solveWidths(two(), barRow(620, 220), new Set([A]));
-    expect([...got.rails]).toEqual([B]);
-    expect(got.pane).toBeNull();
-    const sizes = got.sizes.get(arrangementPathKey([]))!;
-    expect(px(sizes[0], 400)).toBeGreaterThanOrEqual(TILE_FLOOR_PX);
-  });
-
-  it("yields in the same order on heights along a column", () => {
-    const column = split("column", [50, 50], [leaf(A), leaf(B)]);
-    const rowWise = solveWidths(two(), barRow(620, 220), NONE);
-    const got = solveWidths(column, barRow(620, 220), NONE, "column");
-    expect(got.rails.size).toBe(rowWise.rails.size);
-    expect(got.pane).toEqual(rowWise.pane);
-    expect(solveWidths(column, barRow(460, 220), NONE, "column").pane).toEqual({
-      px: 0,
-      folded: true,
-    });
-  });
-
-  it("draws as today with no pane", () => {
-    expect(solveWidths(two(), { width: 600 }, NONE).pane ?? null).toBeNull();
-    expect(solveWidths(three(), { width: 600 }, NONE).pane).toBeNull();
-  });
-});
-
-describe("solvePane", () => {
-  it("folds under 500 px and otherwise keeps the stored size, never under the floor", () => {
-    expect(solvePane(499, pane(220))).toEqual({ px: 0, folded: true });
-    expect(solvePane(500, pane(220))).toEqual({ px: 220, folded: false });
-    expect(solvePane(1030, pane(340))).toEqual({ px: 340, folded: false });
-    expect(solvePane(1030, pane(100))).toEqual({ px: PANE_FLOOR_PX, folded: false });
   });
 });

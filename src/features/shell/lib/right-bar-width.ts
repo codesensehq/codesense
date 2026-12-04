@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The right bar's width: the one clamp for the bar, so its handle, its keys and the solver's
- * input agree. The stored ratio (`rightPaneRatio`, shared with the flag-off right pane) is a share
+ * The right bar's width: the one clamp for the bar, so its handle, its keys and its drawn width
+ * agree. The stored ratio (`rightPaneRatio`, shared with the flag-off right pane) is a share
  * of the bar row, the width the tiles and the bar share. It is drawn between max(0.15, 220 px)
  * and half the row; the 220 px floor is applied when drawn, never stored.
  */

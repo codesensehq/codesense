@@ -6,7 +6,7 @@
  * (`useRightBarDock.slot`), so a body never remounts as the bar opens, closes, resizes or folds.
  *
  * The docked bar's open state is `rightPaneOpen` and its width `rightPaneRatio`, both shared with
- * the flag-off right pane; the 220 px floor and the solver's narrower width are drawn only. The
+ * the flag-off right pane; the 220 px floor is drawn only, and the tiles never narrow the bar. The
  * folded bar writes neither.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
@@ -118,21 +118,15 @@ function useSlotRef() {
 export function RightBarColumn() {
   const docked = useBarDocked();
   const ratio = useViewerStore((s) => s.rightPaneRatio);
-  const solvedPx = useRightBarDock((s) => s.solvedPx);
   const row = useBarRow();
   const slotRef = useSlotRef();
   const [dragRatio, setDragRatio] = useState<number | null>(null);
   if (!docked || row <= 0) return null;
 
+  // Drawn at its stored width (or the drag's), never narrowed for the tiles beside it.
   const drawn = barWidth(dragRatio ?? ratio, row);
-  // The solver may draw the bar narrower than stored, down to its floor; never wider. A drag
-  // moves the drawn width by its own delta from there, while it commits against the stored one.
-  const delta = dragRatio === null ? 0 : drawn.px - barWidth(ratio, row).px;
-  const px =
-    solvedPx !== null ? Math.max(PANE_FLOOR_PX, Math.min(drawn.px, solvedPx + delta)) : drawn.px;
   const size: PaneSize = {
-    // The stored width as drawn, so at the floor one grow press or a small drag moves the bar,
-    // and with the solver narrowing it a press starts from, and commits against, the stored one.
+    // The stored width as drawn, so at the floor one grow press or a small drag moves the bar.
     now: drawn.ratio * 100,
     min: drawn.min * 100,
     max: drawn.max * 100,
@@ -179,7 +173,7 @@ export function RightBarColumn() {
         data-testid="right-bar"
         aria-hidden="true"
         className="pointer-events-none relative flex-shrink-0"
-        style={{ flex: `0 0 ${px}px` }}
+        style={{ flex: `0 0 ${drawn.px}px` }}
       />
     </>
   );

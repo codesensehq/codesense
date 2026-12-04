@@ -630,9 +630,7 @@ const NONE_UNFOLDED: ReadonlySet<string> = new Set();
 
 const sameArrangement = (a: TileArrangement, b: TileArrangement) =>
   a === b ||
-  (a.pane?.px === b.pane?.px &&
-    a.pane?.folded === b.pane?.folded &&
-    a.rails.size === b.rails.size &&
+  (a.rails.size === b.rails.size &&
     [...a.rails].every((id) => b.rails.has(id)) &&
     a.sizes.size === b.sizes.size &&
     [...a.sizes].every(([key, sizes]) => {

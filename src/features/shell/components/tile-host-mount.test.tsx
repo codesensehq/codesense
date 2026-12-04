@@ -214,7 +214,7 @@ vi.mock(
 );
 
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
-import { BAR_RAIL_PX, storedBarPx, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
+import { BAR_RAIL_PX, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
@@ -224,6 +224,7 @@ import {
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { renderHook } from "@testing-library/react";
+import { RightBarColumn } from "./right-bar";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -1084,21 +1085,23 @@ describe("the mount's width floor", () => {
     store.state.rightPaneOpen = true;
     store.state.rightPaneRatio = 0.5;
     usePinnedEdge.setState({ open: "file:notes.md", folded: false });
-    useRightBarDock.setState({ mainRow: 700 + BAR_RAIL_PX + 240 });
+    useRightBarDock.setState({ mainRow: 700 + BAR_RAIL_PX + 240, navPx: 240 });
     store.roots["acme:core"] = three();
     root.width = 350;
     try {
       const { container } = await mount("acme:core");
+      render(<RightBarColumn />);
+      const barPx = () => screen.getByTestId("right-bar").style.flex;
       fire();
       expect(rails(container)).toBe(2);
+      expect(barPx()).toBe("0 0 350px");
       // The person unfolds two: their 500 px can't fit beside the bar, and nothing else folds.
       for (let i = 0; i < 2; i++)
         act(() =>
           container.querySelector<HTMLElement>("[data-tile-host] [data-tile-rail]")!.click(),
         );
       expect(rails(container)).toBe(1);
-      const drawn = useRightBarDock.getState().solvedPx ?? storedBarPx(0.5, 700);
-      expect(drawn).toBe(storedBarPx(0.5, 700));
+      expect(barPx()).toBe("0 0 350px");
     } finally {
       usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
       useRightBarDock.setState(useRightBarDock.getInitialState(), true);
