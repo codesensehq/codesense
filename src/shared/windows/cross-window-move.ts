@@ -16,7 +16,8 @@ import { toast } from "sonner";
 
 import { tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import { logger } from "@/shared/lib/logger";
-import { terminalTabMirrorRows, useViewerStore, activeRailKey } from "@/shared/stores/viewer-store";
+import { scopeHoldingCell, targetOfScope } from "@/features/viewer/lib/tile-scope";
+import { terminalTabMirrorRows, useViewerStore } from "@/shared/stores/viewer-store";
 import { layoutHead, reloadLayout, type LayoutTarget } from "@/shared/stores/layout-store-client";
 import { windowFocus, windowMoveTile, type GroupFileRef } from "@/tauri/commands";
 
@@ -56,13 +57,11 @@ function tileItemKey(tile: string): ItemKey | null {
   return itemKeyForTile(tile, new Map(rows.map((row) => [row.id, row.team])));
 }
 
-/** The layout the tile menu in this window shows `teamKey`'s tiles from. */
-function sourceTargetOf(teamKey: string): LayoutTarget {
-  return {
-    kind: "foreground",
-    teamKey,
-    railKey: activeRailKey(useViewerStore.getState(), teamKey),
-  };
+/** The layout `tile` moves out of: the tree of `teamKey`'s scope that holds it, its foreground
+ *  (on the active rail) or the own tree of a workspace a slot area shows. */
+function sourceTargetOf(teamKey: string, tile: string): LayoutTarget {
+  const s = useViewerStore.getState();
+  return targetOfScope(s, scopeHoldingCell(s, teamKey, tile));
 }
 
 /**
@@ -106,7 +105,7 @@ export async function moveTileToWindow(
   dest: MoveDest,
 ): Promise<MoveOutcome> {
   if (!(await checkTile(tile, label))) return "refused";
-  const source = sourceTargetOf(tile.teamKey);
+  const source = sourceTargetOf(tile.teamKey, tile.id);
   let toRev = dest.rev;
   for (let replay = 0; ; replay++) {
     const head = await layoutHead(source);

@@ -57,6 +57,7 @@ import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   parseMosaicNode,
+  pruneLeaf,
   serializeMosaicNode,
   type MosaicNode,
   type SavedMosaicNode,
@@ -73,10 +74,12 @@ import { resetNotFoundForTests, setNotFound, type NotFoundRow } from "./not-foun
 import { setUnreadableGroupFiles } from "./unreadable-group-files";
 
 /** The layout a group file holds: a team's foreground (`railKey` null when flat, else the
- *  rail's key) or the tab grid of the workspace with that store key. */
+ *  rail's key), the tab grid of the workspace with that store key, or that workspace's own tile
+ *  tree while a slot area shows it. */
 export type LayoutTarget =
   | { kind: "foreground"; teamKey: string; railKey: string | null }
-  | { kind: "tabGrid"; workspaceKey: string };
+  | { kind: "tabGrid"; workspaceKey: string }
+  | { kind: "workspace"; workspaceKey: string };
 
 /** The window store's slices this client reads and seeds. */
 export type LayoutSlices = Pick<
@@ -87,6 +90,7 @@ export type LayoutSlices = Pick<
   | "foregroundLayoutByRail"
   | "tabGridLayout"
   | "gridsAsTabs"
+  | "workspaceTileLayout"
 >;
 
 /** Applies a seed to the window store. */
@@ -123,7 +127,38 @@ export async function layoutFileRef(
   }
   const teamKey = parseWorkspaceKey(target.workspaceKey)?.teamKey ?? target.workspaceKey;
   const id = await digest(target.workspaceKey);
-  return { org: parseTeamKey(teamKey).orgSlug, file: { owner: "workspace", id: `ws-${id}` } };
+  const prefix = target.kind === "workspace" ? "wt" : "ws";
+  return {
+    org: parseTeamKey(teamKey).orgSlug,
+    file: { owner: "workspace", id: `${prefix}-${id}` },
+  };
+}
+
+/** The team whose cells hold `target`'s tiles' tabs: a foreground's, or a workspace tree's
+ *  workspace's team. None for a tab grid, whose tabs are its workspace's own. */
+function teamOfTarget(target: LayoutTarget): string | null {
+  if (target.kind === "foreground") return target.teamKey;
+  if (target.kind === "tabGrid") return null;
+  return parseWorkspaceKey(target.workspaceKey)?.teamKey ?? null;
+}
+
+/**
+ * The tree a workspace's own file holds, as the window takes it for workspace `workspaceId`:
+ * null unless it holds the workspace's own leaf, and without the leaves `held` names (tiles a
+ * foreground or another workspace's tree already holds), since a head holding them is stale. A
+ * crash between a flatten's two writes leaves such a head.
+ */
+export function workspaceTreeOfHead(
+  head: MosaicNode | null,
+  workspaceId: string,
+  held: ReadonlySet<string>,
+): MosaicNode | null {
+  if (!head || !leafIds(head).includes(workspaceId)) return null;
+  let tree: MosaicNode | null = head;
+  for (const leaf of leafIds(head)) {
+    if (leaf !== workspaceId && held.has(leaf) && tree) tree = pruneLeaf(tree, leaf);
+  }
+  return tree;
 }
 
 function firstLeaf(node: MosaicNode): string {
@@ -268,8 +303,9 @@ const sameTabs = (a: SavedTabs, b: SavedTabs) =>
  *  team's cells. Cells the file's tabs were never put back in save nothing: each tile keeps the
  *  tabs the file held, so a rebuild's closes drop none. None for a tab grid. */
 function tabsOps(f: LayoutFile, root: MosaicNode | null, held: ReadonlyMap<string, SavedTabs>) {
-  if (f.target.kind !== "foreground" || !root) return [];
-  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, f.target.teamKey);
+  const teamKey = teamOfTarget(f.target);
+  if (teamKey === null || !root) return [];
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   const leaves = leafIds(root);
   const claimed = new Set(leaves);
   const ops: KitOp[] = [];
@@ -294,11 +330,12 @@ async function sendTabs(f: LayoutFile): Promise<void> {
 /** Puts back the tabs `f`'s file holds in the cells of its team, in a window that hydrated its
  *  layouts; from then on its cells are what the file saves. */
 function restoreTabs(f: LayoutFile): void {
-  if (seed === null || f.target.kind !== "foreground") return;
+  const teamKey = teamOfTarget(f.target);
+  if (seed === null || teamKey === null) return;
   f.restored = true;
   if (!f.tree || f.tabs.size === 0) return;
   const shown = new Set(leafIds(f.tree));
-  useTileCellTabs.getState().update(f.target.teamKey, (cells) => {
+  useTileCellTabs.getState().update(teamKey, (cells) => {
     let next = cells;
     for (const [leaf, saved] of f.tabs) {
       if (!shown.has(leaf)) continue;
@@ -410,7 +447,9 @@ function inLane<T>(step: () => Promise<T>): Promise<T | undefined> {
 }
 
 const targetKey = (t: LayoutTarget) =>
-  t.kind === "foreground" ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}` : `ws\n${t.workspaceKey}`;
+  t.kind === "foreground"
+    ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}`
+    : `${t.kind === "workspace" ? "wt" : "ws"}\n${t.workspaceKey}`;
 
 /** The key `f`'s not-found rows are kept by. */
 function fileKey(f: LayoutFile): string {
@@ -622,6 +661,19 @@ function seeded(
     if (!saved || root?.kind !== "split") return {};
     return { tabGridLayout: { ...s.tabGridLayout, [target.workspaceKey]: { ...saved, root } } };
   }
+  if (target.kind === "workspace") {
+    // Only a workspace a slot area shows has a tree on screen: a head for one that left it, or
+    // one that doesn't hold the workspace, shows nothing.
+    const key = target.workspaceKey;
+    const parsed = parseWorkspaceKey(key);
+    const ws =
+      parsed &&
+      (s.workspaces[parsed.teamKey] ?? []).find((w) => workspaceKey(parsed.teamKey, w) === key);
+    if (!ws || !Object.hasOwn(s.workspaceTileLayout, key)) return {};
+    const tree = workspaceTreeOfHead(root, ws.id, heldElsewhere(s, key));
+    if (!tree || sameTree(tree, s.workspaceTileLayout[key])) return {};
+    return { workspaceTileLayout: { ...s.workspaceTileLayout, [key]: tree } };
+  }
   const { teamKey, railKey } = target;
   const layout = (prior: ViewerState["foregroundLayout"][string] | undefined) => ({
     sizes: prior?.sizes ?? [],
@@ -801,6 +853,20 @@ function leafIds(node: MosaicNode): string[] {
   return node.kind === "leaf" ? [node.id] : node.children.flatMap(leafIds);
 }
 
+/** The leaves of every tree but workspace `key`'s own that its team's stored layouts hold: each
+ *  foreground (flat and per rail) and each other workspace's tree. */
+export function heldElsewhere(s: LayoutSlices, key: string): Set<string> {
+  const teamKey = parseWorkspaceKey(key)?.teamKey ?? "";
+  const roots = [
+    s.foregroundLayout[teamKey]?.root,
+    ...Object.values(s.foregroundLayoutByRail[teamKey] ?? {}).map((l) => l?.root),
+    ...Object.entries(s.workspaceTileLayout)
+      .filter(([other]) => other !== key && parseWorkspaceKey(other)?.teamKey === teamKey)
+      .map(([, root]) => root),
+  ];
+  return new Set(roots.flatMap((root) => (root ? leafIds(root) : [])));
+}
+
 /**
  * Sends every pending coalesced commit now (of every file, or of `target`'s) and resolves when
  * each reply has come back, a conflict's after its reload and replay. With nothing pending it
@@ -833,7 +899,8 @@ function watchTabs(): void {
       tabTeams = new Set();
       void inLane(async () => {
         for (const f of files.values()) {
-          if (f.target.kind === "foreground" && teams.has(f.target.teamKey)) await sendTabs(f);
+          const teamKey = teamOfTarget(f.target);
+          if (teamKey !== null && teams.has(teamKey)) await sendTabs(f);
         }
       });
     }, TABS_SETTLE_MS);
@@ -874,7 +941,10 @@ function targetsOf(state: LayoutSlices): LayoutTarget[] {
       Object.keys(rails).map((railKey): LayoutTarget => ({ kind: "foreground", teamKey, railKey })),
     ),
     ...Object.keys(state.tabGridLayout).map(
-      (workspaceKey): LayoutTarget => ({ kind: "tabGrid", workspaceKey }),
+      (workspaceKey): LayoutTarget => ({
+        kind: "tabGrid",
+        workspaceKey,
+      }),
     ),
   ];
 }

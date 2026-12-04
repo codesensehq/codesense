@@ -236,3 +236,15 @@ describe("a file tab's preview in the cell tabs", () => {
     expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
   });
 });
+
+describe("+ New tab in the cell tabs", () => {
+  it("is the team's own tree's: a shown workspace's tree has no + New tab", () => {
+    const team = renderHook(() => useCellTabs(TEAM)).result.current.view;
+    expect(team.onNewTab).toBeTypeOf("function");
+    expect(team.newTabMenuOf).toBeTypeOf("function");
+    const shown = renderHook(() => useCellTabs(TEAM, `${TEAM}|w1`)).result.current.view;
+    expect(shown.onNewTab).toBeUndefined();
+    expect(shown.newTabMenuOf).toBeUndefined();
+    expect(shown.onNewTabRequest).toBeUndefined();
+  });
+});

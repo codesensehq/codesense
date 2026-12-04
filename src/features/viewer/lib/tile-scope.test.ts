@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * `resolveScope` is the one place a tile scope id is read: a team key is the team's foreground,
- * on its active rail; a workspace key is that workspace's own tree. A workspace scope's three
- * reads (its tree, its group file, the commit through it) have nothing to work on yet.
+ * on its active rail; a workspace key is that workspace's own tree, which it has while a slot area
+ * shows it, and which folds back into its own leaf as tabs when it leaves (`flattenedCells`).
  */
 import "@/test/prefs-state-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,11 +10,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 
 import { workspaceKey } from "@/shared/lib/workspace-key";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectScopeTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { tabsOf, withCell } from "@/shared/tiling/tile-tabs";
 
 import { tilesLandmarkLabel } from "./tiles-landmark-label";
-import { readTileKeysFlag, resetTileKeysForTests, tryOpenKeyInTiles } from "./tile-key-actions";
-import { resolveScope, targetOfScope, teamOfScope, undoKeyOf } from "./tile-scope";
+import {
+  isKeyInTiles,
+  readTileKeysFlag,
+  resetTileKeysForTests,
+  tryOpenKeyInTiles,
+} from "./tile-key-actions";
+import { flattenedCells, resolveScope, targetOfScope, teamOfScope, undoKeyOf } from "./tile-scope";
 
 const TEAM = "acme:default";
 const ws = (id: string, extra: Record<string, unknown> = {}) => ({
@@ -118,27 +126,88 @@ describe("targetOfScope and undoKeyOf", () => {
   });
 });
 
-describe("a workspace scope, which nothing draws yet", () => {
+describe("a workspace scope", () => {
   const id = () => workspaceKey(TEAM, ws("w1"));
+  const DOC = "doc:acme/default/a.md";
 
-  it("has no tree", () => {
+  beforeEach(() => {
+    useViewerStore.setState({
+      foregroundLayout: {},
+      activeWorkspace: { [TEAM]: "w1" },
+      workspaceTileLayout: {},
+      boundWorkspaceKeys: [],
+    } as never);
+    useTileCellTabs.setState({ byTeam: {} });
+  });
+
+  it("has no tree until a slot area shows its workspace, then its own leaf", () => {
     expect(selectScopeTileRoot(state(), id())).toBeNull();
+    expect(state().openWorkspaceScope(id())).toBe(true);
+    expect(selectScopeTileRoot(state(), id())).toEqual({ kind: "leaf", id: "w1" });
   });
 
-  it("has no group file", () => {
-    expect(() => targetOfScope(state(), id())).toThrow("a workspace scope has no tree to save yet");
+  it("saves to the workspace's own group file", () => {
+    expect(targetOfScope(state(), id())).toEqual({ kind: "workspace", workspaceKey: id() });
   });
 
-  it("takes no commit: an open into it stops at its group file", async () => {
+  it("takes an open into its own tree, and the team's scope finds it there rather than open it twice", async () => {
     resetTileKeysForTests();
     expect(await readTileKeysFlag()).toBe(true);
-    expect(() => tryOpenKeyInTiles(id(), "doc:acme/default/a.md", { empty: true })).toThrow(
-      "a workspace scope has no tree to save yet",
-    );
-    // The team's own scope takes the same open.
-    useViewerStore.setState({ foregroundLayout: {}, activeWorkspace: { [TEAM]: "w1" } } as never);
-    expect(tryOpenKeyInTiles(TEAM, "doc:acme/default/a.md", { empty: true, focus: false })).toBe(
-      "opened",
-    );
+    state().openWorkspaceScope(id());
+    expect(tryOpenKeyInTiles(id(), DOC, { focus: false })).toBe("opened");
+    const cells = useTileCellTabs.getState().byTeam[TEAM]!;
+    expect(tabsOf(cells, "w1").keys).toEqual(["w1", DOC]);
+    expect(isKeyInTiles(TEAM, DOC)).toBe(true);
+    const before = useTileCellTabs.getState().byTeam;
+    expect(tryOpenKeyInTiles(TEAM, DOC, { focus: false })).toBe("opened");
+    // Shown where it is: no second tab, and the foreground took nothing.
+    expect(tabsOf(useTileCellTabs.getState().byTeam[TEAM]!, "w1").keys).toEqual(["w1", DOC]);
+    expect(useTileCellTabs.getState().byTeam).toBe(before);
+    expect(leafWorkspaceIds(selectScopeTileRoot(state(), TEAM))).not.toContain(DOC);
+  });
+});
+
+describe("flattenedCells", () => {
+  const leaf = (id: string) => ({ kind: "leaf" as const, id });
+  const tree = {
+    kind: "split" as const,
+    axis: "row" as const,
+    children: [
+      leaf("doc:a"),
+      leaf("w1"),
+      {
+        kind: "split" as const,
+        axis: "column" as const,
+        children: [leaf("doc:c"), leaf("doc:d")],
+        sizes: [50, 50],
+      },
+    ],
+    sizes: [30, 40, 30],
+  };
+
+  it("folds every other tile's tabs into the workspace's cell, in tree order, after its own, not shown", () => {
+    let cells = withCell(new Map(), "w1", { keys: ["w1", "doc:own"], active: "w1" });
+    cells = withCell(cells, "doc:a", { keys: ["doc:a", "doc:b"], active: "doc:b" });
+    const next = flattenedCells(cells, tree, "w1", new Set());
+    expect(tabsOf(next, "w1")).toEqual({
+      keys: ["w1", "doc:own", "doc:a", "doc:b", "doc:c", "doc:d"],
+      active: "w1",
+    });
+    expect(next.has("doc:a")).toBe(false);
+  });
+
+  it("adds no key twice: one another tree shows, one another cell holds, or one it holds already", () => {
+    let cells = withCell(new Map(), "w1", { keys: ["w1", "doc:d"], active: "w1" });
+    cells = withCell(cells, "elsewhere", { keys: ["elsewhere", "doc:a"], active: "elsewhere" });
+    const next = flattenedCells(cells, tree, "w1", new Set(["doc:c"]));
+    expect(tabsOf(next, "w1").keys).toEqual(["w1", "doc:d"]);
+    expect(tabsOf(next, "elsewhere").keys).toEqual(["elsewhere", "doc:a"]);
+  });
+
+  it("leaves out what `keep` refuses, and with no tree changes nothing", () => {
+    const cells = new Map();
+    const next = flattenedCells(cells, tree, "w1", new Set(), (key) => key !== "doc:c");
+    expect(tabsOf(next, "w1").keys).toEqual(["w1", "doc:a", "doc:d"]);
+    expect(flattenedCells(cells, null, "w1", new Set())).toBe(cells);
   });
 });

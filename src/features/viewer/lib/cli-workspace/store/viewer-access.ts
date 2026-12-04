@@ -59,8 +59,8 @@ export {
   selectSessionHome,
   selectTerminalPlace,
   selectWorkspaceKey,
-  // The tree a team's tiles draw, and a workspace's tabs moved into tiles of their own.
-  selectForegroundTileRoot,
+  // The tree a scope's tiles draw, and a workspace's tabs moved into tiles of their own.
+  selectScopeTileRoot,
   selectTiledTerminalTabs,
   // A tab this viewer closed, which its host's next layout drops.
   closeAskedAt,

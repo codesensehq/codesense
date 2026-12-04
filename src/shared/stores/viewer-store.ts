@@ -270,17 +270,22 @@ import type { Heading } from "@/features/viewer/lib/note-headings";
 import {
   groupFilesOwnRoots,
   heldTabGrids,
+  heldElsewhere,
   hydrateLayouts,
+  readLayout,
   savedRoot,
   saveLayout,
+  workspaceTreeOfHead,
   type LayoutTarget,
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
-import { cellsOfTeam, useTileCellTabs } from "./tile-cell-tabs";
+import { cellsOfTeam, keepsTab, useTileCellTabs } from "./tile-cell-tabs";
+import { flattenedCells } from "@/features/viewer/lib/tile-scope";
 import {
   type MosaicNode,
   type SavedPresetTree,
@@ -293,6 +298,8 @@ import {
   leafWorkspaceIds,
   pruneLeaf,
   appendLeaf,
+  leafPlace,
+  restoreLeaf,
   setNodeSizes,
   splitAt,
   moveLeaf,
@@ -1380,7 +1387,8 @@ function setWorkspaceGrid(
  *  background entries, in order and keeping each placement — to `toKey` in its
  *  host, describing the target with `describe` applied to the source's
  *  descriptor; its tab-grid sizes move with it. For a workspace whose key changed: a renamed team, an agent
- *  following the active team, a story whose frontmatter id arrived. */
+ *  following the active team, a story whose frontmatter id arrived. A slot area showing it lets
+ *  it go first, its tiles folded into its own leaf, so no tree stays on the old key. */
 function moveWorkspaceTerminals(
   s: ViewerState,
   fromKey: string,
@@ -1388,6 +1396,7 @@ function moveWorkspaceTerminals(
   describe: (d: TerminalWorkspaceDescriptor) => TerminalWorkspaceDescriptor = (d) => d,
 ): void {
   if (fromKey === toKey) return;
+  useViewerStore.getState().closeWorkspaceScope(fromKey);
   const gridSizes = s.tabGridLayout[fromKey];
   if (gridSizes) {
     useViewerStore.setState((st) => {
@@ -2131,12 +2140,92 @@ function tileMosaicRoot(
   layout: ForegroundLayout,
   orderedWorkspaceIds: string[],
 ): MosaicNode | null {
+  const bound = boundWorkspaceIds(s, teamKey);
+  const live =
+    bound.size === 0 ? orderedWorkspaceIds : orderedWorkspaceIds.filter((id) => !bound.has(id));
   const ids =
-    s.terminalLayout.tiles === true
-      ? drawnWorkspaceIds(s, teamKey, layout.root, orderedWorkspaceIds)
-      : orderedWorkspaceIds;
+    s.terminalLayout.tiles === true ? drawnWorkspaceIds(s, teamKey, layout.root, live) : live;
   if (layout.root == null) return effectiveMosaicRoot(layout, ids);
   return reconcileMosaic(layout.root, [...ids, ...tileLeavesOf(s, layout.root)]);
+}
+
+const NO_BOUND: ReadonlySet<string> = new Set();
+
+/** The ids of `teamKey`'s workspaces a slot area shows (`workspaceTileLayout`), which its
+ *  foreground doesn't draw. */
+export function boundWorkspaceIds(
+  s: Pick<ViewerState, "workspaces"> & Partial<Pick<ViewerState, "workspaceTileLayout">>,
+  teamKey: string,
+): ReadonlySet<string> {
+  const trees = s.workspaceTileLayout;
+  if (!trees || Object.keys(trees).length === 0) return NO_BOUND;
+  const ids = new Set<string>();
+  for (const w of s.workspaces[teamKey] ?? []) {
+    if (Object.hasOwn(trees, workspaceKey(teamKey, w))) ids.add(w.id);
+  }
+  return ids.size === 0 ? NO_BOUND : ids;
+}
+
+/**
+ * At launch, folds the tree of each workspace a slot area showed at quit back into its own leaf,
+ * as `closeWorkspaceScope` does, from its group file: each tile's kept tabs (`keepsTab`) become
+ * tabs of the workspace's cell and the file is saved empty. A workspace shown again since keeps
+ * its tree; one no longer open is dropped from the list. With the tiles flag off the list waits.
+ */
+async function flattenSavedTrees(
+  get: () => ViewerState,
+  set: (partial: Partial<ViewerState>) => void,
+): Promise<void> {
+  if (!(await tilesEnabled())) return;
+  for (const key of get().boundWorkspaceKeys) {
+    const s = get();
+    if (Object.hasOwn(s.workspaceTileLayout, key)) continue;
+    const ws = workspaceOfKey(s, key);
+    if (ws) {
+      const target: LayoutTarget = { kind: "workspace", workspaceKey: key };
+      const head = (await readLayout(target)) ?? null;
+      if (head) {
+        const teamKey = parseWorkspaceKey(key)?.teamKey ?? "";
+        const held = heldElsewhere(get(), key);
+        useTileCellTabs
+          .getState()
+          .update(teamKey, (cells) => flattenedCells(cells, head, ws.id, held, keepsTab));
+        saveLayout(target, null, { system: "workspace.flatten" });
+      }
+    }
+    set({ boundWorkspaceKeys: get().boundWorkspaceKeys.filter((k) => k !== key) });
+  }
+  get().persistState();
+}
+
+/** The key of `teamKey`'s workspace `workspaceId` while a slot area shows it, else null. */
+function boundKeyOf(s: ViewerState, teamKey: string, workspaceId: string): string | null {
+  const ws = s.workspaces[teamKey]?.find((w) => w.id === workspaceId);
+  const key = ws ? workspaceKey(teamKey, ws) : null;
+  return key && Object.hasOwn(s.workspaceTileLayout, key) ? key : null;
+}
+
+/** What brings the slot area showing a workspace to the person (focus), by workspace key. */
+let boundWorkspaceShower: ((workspaceKey: string) => void) | null = null;
+
+/** Installs what focuses the slot area showing a workspace (`slot-areas.ts`): activating a
+ *  workspace an area shows goes there rather than drawing it twice. */
+export function setBoundWorkspaceShower(show: ((workspaceKey: string) => void) | null): void {
+  boundWorkspaceShower = show;
+}
+
+/** The open workspace workspace key `key` names, or undefined. */
+function workspaceOfKey(s: Pick<ViewerState, "workspaces">, key: string): Workspace | undefined {
+  const teamKey = parseWorkspaceKey(key)?.teamKey;
+  if (!teamKey) return undefined;
+  return (s.workspaces[teamKey] ?? []).find((w) => workspaceKey(teamKey, w) === key);
+}
+
+/** Lets every workspace of `teamKey` that a slot area shows go, as `closeWorkspaceScope` does. */
+function flattenBoundOfTeam(s: ViewerState, teamKey: string): void {
+  for (const key of Object.keys(s.workspaceTileLayout)) {
+    if (parseWorkspaceKey(key)?.teamKey === teamKey) s.closeWorkspaceScope(key);
+  }
 }
 
 /** With tiles on, the open workspaces a foreground draws: those its tree places and the active
@@ -2199,6 +2288,7 @@ const tileRootMemo = new Map<
     byKey: unknown;
     active: string | undefined;
     tiles: boolean | undefined;
+    bound: string;
     root: MosaicNode | null;
   }
 >();
@@ -2212,6 +2302,7 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
   const byKey = s.terminalLayout.byKey;
   const active = s.activeWorkspace[teamKey];
   const tiles = s.terminalLayout.tiles;
+  const bound = [...boundWorkspaceIds(s, teamKey)].join("\u0000");
   const hit = tileRootMemo.get(teamKey);
   if (
     hit &&
@@ -2219,19 +2310,20 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
     hit.ids === ids &&
     hit.byKey === byKey &&
     hit.active === active &&
-    hit.tiles === tiles
+    hit.tiles === tiles &&
+    hit.bound === bound
   )
     return hit.root;
   const root = tileMosaicRoot(s, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
-  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, active, tiles, root });
+  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, active, tiles, bound, root });
   return root;
 }
 
 /** The tree the tile host draws for tile scope `scopeId` (`tile-scope.ts`): a team key's is its
- *  foreground's (`selectForegroundTileRoot`, the same reference); a workspace key names a
- *  workspace's own tree, which nothing draws yet, so it has none. */
+ *  foreground's (`selectForegroundTileRoot`, the same reference); a workspace key's is the
+ *  workspace's own tree while a slot area shows it, else none. */
 export function selectScopeTileRoot(s: ViewerState, scopeId: string): MosaicNode | null {
-  if (isWorkspaceKey(scopeId)) return null;
+  if (isWorkspaceKey(scopeId)) return s.workspaceTileLayout[scopeId] ?? null;
   return selectForegroundTileRoot(s, scopeId);
 }
 
@@ -2261,7 +2353,8 @@ type ForegroundSlotState = Pick<
   | "trayBaseOrderByTeam"
   | "softClosedWorkspaces"
   | "workspaceOrderByTeam"
->;
+> &
+  Partial<Pick<ViewerState, "workspaceTileLayout">>;
 
 /** Per team, the moves made before the team's computed order was known (its tree never synced
  *  and no base was saved), with the stored order they started from. Each was applied to the
@@ -2400,7 +2493,11 @@ function foregroundSlotForRail(
       layout: state.foregroundLayout[teamKey],
       tileIds: foregroundTilesFor(workspaces, teamTileOrder(state, teamKey)).map((w) => w.id),
       write: (next) => ({
-        foregroundLayout: updateTeamKeyed(state.foregroundLayout, teamKey, next),
+        foregroundLayout: updateTeamKeyed(
+          state.foregroundLayout,
+          teamKey,
+          keepBoundLeaves(state, teamKey, state.foregroundLayout[teamKey]?.root, next),
+        ),
       }),
     };
   }
@@ -2415,10 +2512,39 @@ function foregroundSlotForRail(
     write: (next) => ({
       foregroundLayoutByRail: {
         ...state.foregroundLayoutByRail,
-        [teamKey]: { ...readTeamKeyed(state.foregroundLayoutByRail, teamKey, {}), [railKey]: next },
+        [teamKey]: {
+          ...readTeamKeyed(state.foregroundLayoutByRail, teamKey, {}),
+          [railKey]: keepBoundLeaves(
+            state,
+            teamKey,
+            state.foregroundLayoutByRail[teamKey]?.[railKey]?.root,
+            next,
+          ),
+        },
       },
     }),
   };
+}
+
+/** `next` with the leaves of the workspaces a slot area shows that `before` held and its drawn
+ *  edit dropped put back where they were: the foreground draws without them, and a save of what
+ *  it draws must not lose them. */
+function keepBoundLeaves(
+  state: ForegroundSlotState,
+  teamKey: string,
+  before: MosaicNode | null | undefined,
+  next: ForegroundLayout,
+): ForegroundLayout {
+  if (!before || next.root == null) return next;
+  const bound = boundWorkspaceIds(state, teamKey);
+  if (bound.size === 0) return next;
+  let root: MosaicNode = next.root;
+  for (const id of leafWorkspaceIds(before)) {
+    if (!bound.has(id) || leafWorkspaceIds(root).includes(id)) continue;
+    const place = leafPlace(before, id);
+    root = (place && restoreLeaf(root, place, id)?.tree) ?? appendLeaf(root, id);
+  }
+  return root === next.root ? next : { ...next, root };
 }
 
 /** The active foreground slot for the current mode + selected rail — the seam
@@ -2443,7 +2569,32 @@ function saveActiveForeground(
     root !== undefined
       ? root
       : tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
-  saveLayout(target, tree, cause, gesture, closes);
+  saveLayout(
+    target,
+    withBoundLeaves(state, teamKey, slot.layout?.root, tree),
+    cause,
+    gesture,
+    closes,
+  );
+}
+
+/** The tree to save for a foreground that draws `drawn` and stores `stored`: `drawn` with the
+ *  leaves of the workspaces a slot area shows put back, so the file keeps them as the store does.
+ *  `drawn` itself with none shown. */
+function withBoundLeaves(
+  state: ViewerState,
+  teamKey: string,
+  stored: MosaicNode | null | undefined,
+  drawn: MosaicNode | null,
+): MosaicNode | null {
+  const bound = boundWorkspaceIds(state, teamKey);
+  if (bound.size === 0 || !stored) return drawn;
+  if (drawn)
+    return keepBoundLeaves(state, teamKey, stored, defaultForegroundLayout({ root: drawn })).root;
+  return leafWorkspaceIds(stored).reduce<MosaicNode | null>(
+    (tree, id) => (bound.has(id) ? tree : pruneLeaf(tree, id)),
+    stored,
+  );
 }
 
 /** The group file `teamKey`'s active foreground is saved to: its rail's when a rail is active. */
@@ -2806,6 +2957,14 @@ export interface ViewerState {
    *  flag on, a launch with no saved tab grid shows every tab in one body. A workspace leaves it
    *  once its grid is set again. Runtime-only. */
   gridsAsTabs: Record<string, true>;
+  /** Per workspace key, the tile tree of a workspace a slot area shows, its own leaf among its
+   *  tiles; an entry is there exactly while an area shows the workspace. The team's foreground
+   *  keeps the workspace's leaf in its stored tree and skips drawing it meanwhile. The trees live
+   *  in their group files (`wt-`), so the slice is runtime-only. */
+  workspaceTileLayout: Record<string, MosaicNode | null>;
+  /** The workspace keys a slot area showed when last saved: a launch puts each one's tree back
+   *  into its own leaf as tabs (`flattenWorkspaceTree`). Persisted. */
+  boundWorkspaceKeys: string[];
   /** SW-RT-6d: per workspace key, how many new terminals an incompatible
    *  terminal server refused and are held — no tab, no pane, nothing typed —
    *  until it restarts, when they open. Runtime-only; drives the pane's held
@@ -3418,9 +3577,10 @@ export interface ViewerState {
   expandWorkspace: (teamKey: string, workspaceId: string) => void;
   /** SW-EW-4 AC-2: set the layout-switcher preset (syncs `direction`, leaves expanded). */
   setForegroundPreset: (teamKey: string, preset: LayoutPreset) => void;
-  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from
-   *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
-   *  close is `closeWorkspace`'s, so this leaves it. */
+  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from the
+   *  tree of `teamKey`'s that holds it, its active foreground or the own tree of a workspace a
+   *  slot area shows, and saves the close to that tree's file. A workspace's leaf is not a tile:
+   *  its close is `closeWorkspace`'s, so this leaves it. */
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
   /** Takes back the tile leaf `leafId` its caller has just placed in `teamKey`'s active
    *  foreground: the layout goes back to `before`, preset and all, `cliExpanded` too, and the
@@ -3441,6 +3601,32 @@ export interface ViewerState {
     gesture?: KitOp,
     closes?: readonly KitOp[],
   ) => boolean;
+  /** Commits `tree` as the tree of the workspace with key `workspaceKey` that a slot area shows,
+   *  made by a tile key, and saves it to the workspace's own group file for `cause`, by `gesture`
+   *  when one op makes it. False, changing nothing, for a workspace no area shows or the tree it
+   *  already has. */
+  commitWorkspaceTileTree: (
+    workspaceKey: string,
+    tree: MosaicNode | null,
+    cause: LayoutCause,
+    gesture?: KitOp,
+    closes?: readonly KitOp[],
+  ) => boolean;
+  /** Commits sizes for one split of a shown workspace's own tree, addressed by index `path`. */
+  setWorkspaceNodeSizes: (
+    workspaceKey: string,
+    path: number[],
+    sizes: number[],
+    cause?: LayoutCause,
+  ) => void;
+  /** Gives the workspace with key `workspaceKey` its own tile tree, as a slot area starts to show
+   *  it: its own leaf at once, then the tree its group file holds when that holds the workspace.
+   *  The team's foreground stops drawing it. False for a key that names no open workspace. */
+  openWorkspaceScope: (workspaceKey: string) => boolean;
+  /** Takes the workspace with key `workspaceKey` out of its slot area: its tree folds into its
+   *  own leaf in the foreground as tabs (`flattenedCells`), the foreground draws it again, and its
+   *  group file is saved empty. No undo step: no tile is lost. */
+  closeWorkspaceScope: (workspaceKey: string) => void;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
    *  direction-sync / custom-root reset / zoom-clear / persist logic stays in one
@@ -6476,6 +6662,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     cliShortcutsHintSeen,
     agentFlipHintSeen,
     dismissedTerminalServers,
+    boundWorkspaceKeys,
     rightPaneSplitRatio,
     rightPaneLayout,
     statusNavExpandedPaths,
@@ -6658,6 +6845,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     cliShortcutsHintSeen,
     agentFlipHintSeen,
     dismissedTerminalServers,
+    // The workspaces a slot area shows, whose trees a launch folds back (`flattenSavedTrees`).
+    boundWorkspaceKeys,
     rightPaneSplitRatio,
     // SW-RP-1: persist the structured layout alongside the legacy scalars
     // (kept for back-compat read on older builds).
@@ -7844,6 +8033,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   selectedEpicDirName: {},
   railKeyByWorkspaceId: {},
   gridsAsTabs: {},
+  workspaceTileLayout: {},
+  boundWorkspaceKeys: [],
   openFileLifecycleByPath: {},
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
@@ -8464,7 +8655,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Custom mosaic, or a resize of a DERIVED arrangement (grid / any nested
       // pane): materialize the current effective tree so the commit sticks, then
       // write the node sizes. A grid that's been resized becomes a concrete root.
-      const root = base.root ?? effectiveMosaicRoot(base, slot.tileIds);
+      // While a slot area shows one of its workspaces, `path` is a path in the drawn tree.
+      const drawn = boundWorkspaceIds(s, teamKey).size > 0;
+      const root = drawn
+        ? tileMosaicRoot(s, teamKey, base, slot.tileIds)
+        : (base.root ?? effectiveMosaicRoot(base, slot.tileIds));
       if (!root) return {};
       const sized = setNodeSizes(root, path, sizes);
       // A no-op commit (bad path / length mismatch) must not freeze a still-derived
@@ -8630,6 +8825,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   activateTrayWorkspace: (teamKey, workspaceId, opts) => {
     const s = get();
+    // A workspace a slot area shows is drawn there alone: activating it focuses that area.
+    if (boundKeyOf(s, teamKey, workspaceId)) {
+      get().switchWorkspace(teamKey, workspaceId);
+      return true;
+    }
     // Shared tray state-rule (chip click, Cmd+1..9, flip-to-last all route here).
     if (s.softClosedWorkspaces[teamKey]?.[workspaceId]) {
       get().replaceFocusedLeafWorkspace(teamKey, workspaceId, opts); // minimized → replace
@@ -8912,7 +9112,92 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     return true;
   },
 
+  commitWorkspaceTileTree: (key, tree, cause, gesture, closes) => {
+    let changed = false;
+    set((s) => {
+      if (!Object.hasOwn(s.workspaceTileLayout, key) || s.workspaceTileLayout[key] === tree)
+        return {};
+      changed = true;
+      return { workspaceTileLayout: { ...s.workspaceTileLayout, [key]: tree } };
+    });
+    if (!changed) return false;
+    saveLayout({ kind: "workspace", workspaceKey: key }, tree, cause, gesture, closes);
+    return true;
+  },
+
+  setWorkspaceNodeSizes: (key, path, sizes, cause = { gesture: "tile.resize" }) => {
+    const root = get().workspaceTileLayout[key];
+    if (!root) return;
+    const sized = setNodeSizes(root, path, sizes);
+    if (sized === root) return;
+    get().commitWorkspaceTileTree(key, sized, cause, { op: "resize", path, sizes });
+  },
+
+  openWorkspaceScope: (key) => {
+    const s = get();
+    const ws = workspaceOfKey(s, key);
+    if (!ws) return false;
+    if (Object.hasOwn(s.workspaceTileLayout, key)) return true;
+    const own: MosaicNode = { kind: "leaf", id: ws.id };
+    set((st) => ({
+      workspaceTileLayout: { ...st.workspaceTileLayout, [key]: own },
+      boundWorkspaceKeys: [...st.boundWorkspaceKeys.filter((k) => k !== key), key],
+    }));
+    get().persistState();
+    void readLayout({ kind: "workspace", workspaceKey: key }).then((head) => {
+      set((st) => {
+        if (st.workspaceTileLayout[key] !== own) return {};
+        const tree = workspaceTreeOfHead(head ?? null, ws.id, heldElsewhere(st, key));
+        return tree ? { workspaceTileLayout: { ...st.workspaceTileLayout, [key]: tree } } : {};
+      });
+    });
+    return true;
+  },
+
+  closeWorkspaceScope: (key) => {
+    const s = get();
+    if (!Object.hasOwn(s.workspaceTileLayout, key)) return;
+    const ws = workspaceOfKey(s, key);
+    const teamKey = parseWorkspaceKey(key)?.teamKey ?? "";
+    const tree = s.workspaceTileLayout[key];
+    const { [key]: _left, ...rest } = s.workspaceTileLayout;
+    set((st) => ({
+      workspaceTileLayout: rest,
+      boundWorkspaceKeys: st.boundWorkspaceKeys.filter((k) => k !== key),
+    }));
+    if (ws) {
+      const held = heldElsewhere(get(), key);
+      useTileCellTabs
+        .getState()
+        .update(teamKey, (cells) => flattenedCells(cells, tree, ws.id, held));
+      // Its leaf stayed in the stored tree; one the foreground doesn't draw (it only drew the
+      // active one then) joins it, so the tabs it took are on screen.
+      let drawn = null as MosaicNode | null;
+      set((st) => {
+        const slot = activeForegroundSlot(st, teamKey);
+        if (!slot.tileIds.includes(ws.id)) return {};
+        const root = selectForegroundTileRoot(st, teamKey);
+        if (leafWorkspaceIds(root).includes(ws.id)) return {};
+        const base = defaultForegroundLayout(slot.layout);
+        drawn = appendLeaf(root, ws.id);
+        return slot.write({ ...base, root: drawn, preset: storedPresetOf(drawn, base.preset) });
+      });
+      if (drawn)
+        saveActiveForeground(get(), teamKey, { system: "workspace.flatten" }, undefined, drawn);
+    }
+    get().persistState();
+    saveLayout({ kind: "workspace", workspaceKey: key }, null, { system: "workspace.flatten" });
+  },
+
   closeForegroundTile: (teamKey, leafId, cause) => {
+    const s0 = get();
+    for (const w of s0.workspaces[teamKey] ?? []) {
+      const key = workspaceKey(teamKey, w);
+      const tree = s0.workspaceTileLayout[key];
+      if (!tree || leafId === w.id || !leafWorkspaceIds(tree).includes(leafId)) continue;
+      s0.commitWorkspaceTileTree(key, pruneLeaf(tree, leafId), cause, { op: "close", leafId });
+      return;
+    }
     let closed = false;
     set((s) => {
       const slot = activeForegroundSlot(s, teamKey);
@@ -10064,6 +10349,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   switchWorkspace: (teamKey, workspaceId) => {
+    const bound = boundKeyOf(get(), teamKey, workspaceId);
+    if (bound) {
+      boundWorkspaceShower?.(bound);
+      return;
+    }
     let activated = false;
     let pinned: MosaicNode | undefined;
     set((s) => {
@@ -10614,6 +10904,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       logger.debug("viewer", "closeWorkspace: ignored (kind is not user-closable)");
       return;
     }
+    // A workspace a slot area shows leaves it first, its tiles folded into its own leaf.
+    const bound = boundKeyOf(get(), teamKey, workspaceId);
+    if (bound) get().closeWorkspaceScope(bound);
     // Abort any in-flight worktree setup for this workspace BEFORE
     // tearing down state — otherwise the success branch races against
     // the deletion and writes phantom terminal tabs to a workspace
@@ -10820,6 +11113,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
     // A move made from the team's tray is not repeated when it opens again.
     clearTrayMove(teamKey);
+    // Its workspaces slot areas show leave them, their tiles folded into their own leaves.
+    flattenBoundOfTeam(get(), teamKey);
 
     // SW-WL-3 AC-1 / F-5: team-switch detaches every open watch for the team
     // we're leaving — "cold launch / team-switch are free until I open
@@ -11012,6 +11307,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const newKey = buildTeamKey(orgSlug, newName);
     teamCloseEpoch.set(oldKey, teamLifecycleVersion(oldKey) + 1);
     teamCloseEpoch.set(newKey, teamLifecycleVersion(newKey) + 1);
+    // Its workspaces slot areas show leave them first, their tiles folded into their own leaves.
+    flattenBoundOfTeam(get(), oldKey);
     // The team's terminals follow it: every host key carries the team.
     const before = get();
     for (const key of Object.keys(before.terminalLayout.byKey)) {
@@ -13277,6 +13574,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
           agentFlipHintSeen: savedAgentFlipHintSeen,
           dismissedTerminalServers: savedDismissedTerminalServers,
+          boundWorkspaceKeys: savedBoundWorkspaceKeys,
           rightPaneRatio: savedRightPaneRatio,
           scratchNoteWidth: savedScratchNoteWidth,
           rightPaneSplitRatio: savedRightPaneSplitRatio,
@@ -13673,6 +13971,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
                 (entry): entry is string => typeof entry === "string",
               )
             : [],
+          boundWorkspaceKeys: Array.isArray(savedBoundWorkspaceKeys)
+            ? savedBoundWorkspaceKeys.filter((key): key is string => typeof key === "string")
+            : [],
           rightPaneRatio: migrateScratchNoteRatio(
             savedRightPaneRatio ?? savedScratchNoteWidth ?? data.viewer?.scratchNoteRatio,
             typeof window !== "undefined" ? window.innerWidth : 1200,
@@ -13713,7 +14014,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         // Tab-grid sizes only for workspaces that came back, open or minimized.
         set((st) => ({ tabGridLayout: tabGridsOfLiveWorkspaces(st) }));
         // With the tiles flag on, each layout's group file wins over what was restored.
-        void hydrateLayouts(get(), set, data.viewer);
+        void hydrateLayouts(get(), set, data.viewer).then(() => flattenSavedTrees(get, set));
 
         // SW-WL-3 T1.3 / F-7: rebuild the (runtime-only) open-set from the
         // restored surfaces. Story workspaces were explicit user surfaces, so

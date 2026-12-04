@@ -128,6 +128,13 @@ export function focusLandmark(
   return false;
 }
 
+/** Moves focus into `stop`, as F6 entering it would. False when no shown region is that stop or
+ *  it took no focus. */
+export function focusLandmarkStop(stop: LandmarkStop): boolean {
+  const el = regions.get(stop);
+  return !!el && isShown(el) && enter(el);
+}
+
 /** The innermost shown stop holding `el`, or null; in a part, the stop that draws it. */
 function innermostOf(el: Element): HTMLElement | null {
   const inner = innermostRegionOf(el);

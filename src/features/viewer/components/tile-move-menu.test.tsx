@@ -30,6 +30,7 @@ const moves = vi.hoisted(() => ({
   moveTile: vi.fn(),
   /** The tile's one tab, as `pinKeyOf` reads it; null for a tile of more tabs. */
   pinKey: (cell: string): string | null => cell,
+  windowRows: [] as Array<{ label: string; windowLabel: string; fileId: string }>,
 }));
 const windows = vi.hoisted(() => ({ move: vi.fn(async () => null) }));
 vi.mock("@/shared/windows/move-commands", async (actual) => ({
@@ -45,6 +46,7 @@ vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   moveTileTab: moves.move,
   splitTileTab: moves.split,
   moveWholeTile: moves.moveTile,
+  windowMoveRowsOf: async () => moves.windowRows,
 }));
 
 const keys = vi.hoisted(() => ({
@@ -101,6 +103,7 @@ afterEach(() => {
   resetPinEdgeForTests();
   moves.swapRows = [];
   moves.pinKey = (cell) => cell;
+  moves.windowRows = [];
   vi.clearAllMocks();
 });
 
@@ -149,6 +152,39 @@ describe("the tab menu's Expand, Full width and Full height", () => {
     expect(screen.getByRole("menuitem", { name: "Full width" })).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: "Restore the layout" }));
     expect(keys.view).toHaveBeenCalledWith(TEAM, PLAN, "height");
+  });
+});
+
+describe("the Expand rows of a tile a slot area's workspace holds", () => {
+  const OWN = `${TEAM}|w1`;
+
+  afterEach(() => {
+    useTileExpand.setState({ byTeam: {} });
+    useViewerStore.setState({ workspaceTileLayout: {} } as never);
+  });
+
+  it("read and toggle that workspace's own tree, not the team's", () => {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: "w1", kind: "generic", cwd: "/w1", status: "ready" }] },
+      workspaceTileLayout: {
+        [OWN]: {
+          kind: "split",
+          axis: "row",
+          children: [
+            { kind: "leaf", id: "w1" },
+            { kind: "leaf", id: PLAN },
+          ],
+          sizes: [50, 50],
+        },
+      },
+    } as never);
+    useTileExpand.setState({
+      byTeam: { [TEAM]: { cell: PLAN, mode: "width" }, [OWN]: { cell: PLAN, mode: "height" } },
+    });
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(screen.getByRole("menuitem", { name: "Full width" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Restore the layout" }));
+    expect(keys.view).toHaveBeenCalledWith(OWN, PLAN, "height");
   });
 });
 
@@ -369,5 +405,63 @@ describe("the tab menu's Move to New Window", () => {
   it("is not on a dashboard's tab", () => {
     menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey="dashboard:team:acme:default/board" />);
     expect(screen.queryByRole("menuitem", { name: "Move to New Window" })).toBeNull();
+  });
+});
+
+describe("the rows a slot area's workspace tree can't do yet", () => {
+  const OWN = `${TEAM}|w1`;
+  const workspaceTree = {
+    [OWN]: {
+      kind: "split",
+      axis: "row",
+      children: [
+        { kind: "leaf", id: "w1" },
+        { kind: "leaf", id: PLAN },
+      ],
+      sizes: [50, 50],
+    },
+  };
+
+  beforeEach(() => {
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", org_root: "/home/me/work/acme", teams: [] }] as never,
+    });
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: "w1", kind: "generic", cwd: "/w1", status: "ready" }] },
+      workspaceTileLayout: {},
+    } as never);
+    registerPinEdge({
+      row: () => ({ explanation: "Keeps plan.md one click away", hint: null, full: false }),
+      pin: async () => "pinned",
+    });
+    moves.windowRows = [{ label: "Window 2: Alpha", windowLabel: "sat-1", fileId: "default" }];
+  });
+  afterEach(() => {
+    useOrgStore.setState({ orgs: [] });
+    useViewerStore.setState({ workspaceTileLayout: {} } as never);
+  });
+
+  /** Opens the menu's Move to ▸ and waits for its window rows to be read. */
+  async function openMoveTo() {
+    const moveTo = screen.getByRole("menuitem", { name: "Move to" });
+    moveTo.focus();
+    fireEvent.keyDown(moveTo, { key: "ArrowRight" });
+    await screen.findByRole("menu", { name: "Move to" }).catch(() => null);
+    await new Promise((r) => setTimeout(r));
+  }
+
+  it.each([
+    ["the team's own tree draws them", false],
+    ["a workspace's own tree draws none", true],
+  ])("%s: Move to New Window, a tile's window rows and Pinned edge", async (_, shown) => {
+    if (shown) useViewerStore.setState({ workspaceTileLayout: workspaceTree } as never);
+    const tab = menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(!!screen.queryByRole("menuitem", { name: "Move to New Window" })).toBe(!shown);
+    tab.unmount();
+
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(!!screen.queryByRole("menuitem", { name: "Pinned edge" })).toBe(!shown);
+    await openMoveTo();
+    expect(!!screen.queryByRole("menuitem", { name: "Window 2: Alpha" })).toBe(!shown);
   });
 });

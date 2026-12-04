@@ -28,6 +28,12 @@ pub fn tab_grid_file_id(workspace_key: &str) -> String {
     format!("ws-{}", digest(workspace_key))
 }
 
+/// The id of the file holding the own tile tree of the workspace with store key `workspace_key`,
+/// while a slot area shows it.
+pub fn workspace_tree_file_id(workspace_key: &str) -> String {
+    format!("wt-{}", digest(workspace_key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -38,7 +44,7 @@ mod tests {
         let rows: Vec<Value> =
             serde_json::from_str(include_str!("../../../tests/fixtures/group-file-ids.json"))
                 .unwrap();
-        assert!(rows.len() >= 4);
+        assert!(rows.len() >= 5);
         for row in rows {
             let target = &row["target"];
             let (owner, id) = match Value::as_str(&target["kind"]) {
@@ -53,6 +59,10 @@ mod tests {
                     "workspace",
                     tab_grid_file_id(Value::as_str(&target["workspaceKey"]).unwrap()),
                 ),
+                Some("workspace") => (
+                    "workspace",
+                    workspace_tree_file_id(Value::as_str(&target["workspaceKey"]).unwrap()),
+                ),
                 other => panic!("no target kind {other:?}"),
             };
             assert_eq!(row["file"]["owner"], owner, "{target}");
@@ -66,5 +76,18 @@ mod tests {
             foreground_file_id("acme:app", None),
             foreground_file_id("acme:app", Some(""))
         );
+    }
+
+    #[test]
+    fn a_workspace_tree_a_tab_grid_and_a_foreground_of_one_key_are_three_files() {
+        let key = "acme:app|ws-1";
+        let ids = [
+            workspace_tree_file_id(key),
+            tab_grid_file_id(key),
+            foreground_file_id(key, None),
+        ];
+        assert_ne!(ids[0], ids[1]);
+        assert_ne!(ids[0], ids[2]);
+        assert_ne!(ids[1], ids[2]);
     }
 }
