@@ -341,12 +341,19 @@ describe("Workbench: main's slot", () => {
     expect(region().style.isolation).toBe("isolate");
     expect(section().style.zIndex).toBe("1");
     expect(layer).toHaveClass("z-0");
+    // Main's tile bodies draw outside main, so the layer tells their scrollers what main's style
+    // does: how much of main the bottom covers, without main's isolation.
+    const covered = region().style.getPropertyValue("--cs-under-bottom");
+    expect(covered).not.toBe("");
+    expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe(covered);
+    expect(layer.style.isolation).toBe("");
     expect(region().style.flexGrow).toBe("1");
     act(() => bottomMode("push"));
     expect(section()).toHaveAttribute("data-panel-mode", "push");
     expect(section().style.zIndex).toBe("");
     expect(section().style.position).toBe("");
     expect(region().style.isolation).toBe("");
+    expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe("");
   });
 
   it("hidden, the bottom keeps its edge as the way back, and main keeps its strip", async () => {

@@ -292,6 +292,16 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     expect(q("[data-testid='workbench-viewer-region']")!.style.display).not.toBe("none");
   });
 
+  it("the pane's divider steps from its bound when the saved split is past it (the bottom slot's)", async () => {
+    seed({ layoutMode: "shared", lastTerminalMode: "shared", terminalSplitRatio: 0.97 });
+    await mount();
+    const handle = q("[data-testid='terminal-drag-handle']")!;
+    expect(handle).toHaveAttribute("aria-valuenow", "10");
+    // One step up from the pane's 10%, not from the slot's 3%.
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    expect(useViewerStore.getState().terminalSplitRatio).toBe(0.88);
+  });
+
   it("a CLI render failure leaves the shell and team view available and retries locally", async () => {
     seed({ layoutMode: "console" });
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -904,6 +914,8 @@ describe("Workbench: the bottom slot", () => {
         return el!;
       });
       expect(layer).toHaveClass("z-[1]");
+      // They are the bottom's, not main's: nothing of them is under the bottom.
+      expect(layer.style.getPropertyValue("--cs-under-bottom")).toBe("");
       expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
       expect(edge()).toHaveAttribute("role", "separator");
       // Hidden, nothing of it keeps height, its kept edge at the column's foot, as pushing.

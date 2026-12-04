@@ -74,12 +74,13 @@ describe("panelLayout: one over/push layout for any panel", () => {
       expect(panelLayout(panel, "push", { share, size }), panel).toEqual({
         main: { flex: share },
         panel: { flex: `calc(1 - ${share})` },
+        covers: {},
         edgeOffset: null,
       });
     }
   });
 
-  it("over: main keeps the whole length, isolated, telling its scrollers how much its side has covered; the panel keeps its size on a layer above, its edge out by it", () => {
+  it("over: main keeps the whole length, isolated, telling its scrollers (and any layer of its content) how much its side has covered; the panel keeps its size on a layer above, its edge out by it", () => {
     const sides = { nav: "left", right: "right", bottom: "bottom" } as const;
     for (const panel of PANELS) {
       const layout = panelLayout(panel, "over", { share, size });
@@ -89,6 +90,8 @@ describe("panelLayout: one over/push layout for any panel", () => {
         [`--cs-under-${sides[panel]}`]: size,
       });
       expect(layout.panel, panel).toEqual({ flex: `0 0 ${size}`, position: "relative", zIndex: 1 });
+      // The same cover, without the isolation, for a layer drawing main's content outside main.
+      expect(layout.covers, panel).toEqual({ [`--cs-under-${sides[panel]}`]: size });
       expect(layout.edgeOffset, panel).toBe(size);
     }
   });

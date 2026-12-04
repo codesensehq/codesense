@@ -4,6 +4,7 @@ import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { computeClampedRatio } from "@/features/viewer/views/drag-resize-utils";
 import type { DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
+import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { PaneCollapseDivider, type PaneSize } from "./pane-collapse-divider";
 
 export const TERM_SPLIT_VAR = "--cs-term-split";
@@ -150,7 +151,8 @@ export function TerminalSplitDivider({
   };
   const resize: Omit<DragResizeOptions, "onTap"> = {
     getContainerSize: splitHeight,
-    getStartRatio: () => getViewerState().terminalSplitRatio,
+    // The saved split may be the bottom slot's, past the pane's bounds.
+    getStartRatio: () => boundSplitRatio(getViewerState().terminalSplitRatio, false),
     getPos: (e) => e.clientY,
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) => {
       const startPx = (1 - startRatio) * containerSize;

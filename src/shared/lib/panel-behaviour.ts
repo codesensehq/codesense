@@ -115,6 +115,10 @@ export interface PanelLayout {
   main: CSSProperties;
   /** The panel's own style. */
   panel: CSSProperties;
+  /** How much of main the panel covers, for main's scrollers (see {@link UNDER_PANEL_PAD}): on
+   *  main's style, and on any layer that draws main's content outside main. Empty while the panel
+   *  covers nothing. */
+  covers: CSSProperties;
   /** How far the panel's edge sits from its place in the flow, over the panel (a CSS length), or
    *  null where it stays put. */
   edgeOffset: string | null;
@@ -135,13 +139,20 @@ export function panelLayout(
   { share, size }: { share: string; size: string },
 ): PanelLayout {
   if (mode === "push") {
-    return { main: { flex: share }, panel: { flex: `calc(1 - ${share})` }, edgeOffset: null };
+    return {
+      main: { flex: share },
+      panel: { flex: `calc(1 - ${share})` },
+      covers: {},
+      edgeOffset: null,
+    };
   }
+  const covers = { [underPanelVar(panel)]: size } as CSSProperties;
   return {
-    main: { flex: "1 1 0", isolation: "isolate", [underPanelVar(panel)]: size } as CSSProperties,
+    main: { flex: "1 1 0", isolation: "isolate", ...covers },
     // The edge pulls back over main by the panel's length and the panel follows it in the flow, on
     // a layer above main's.
     panel: { flex: `0 0 ${size}`, position: "relative", zIndex: 1 },
+    covers,
     edgeOffset: size,
   };
 }

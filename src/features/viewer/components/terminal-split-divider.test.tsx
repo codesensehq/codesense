@@ -12,12 +12,14 @@ import {
   slotFloorFor,
 } from "./terminal-split-divider";
 
-const { mockSetTerminalSplitRatio, getStoreState } = vi.hoisted(() => {
+const { mockSetTerminalSplitRatio, getStoreState, saved } = vi.hoisted(() => {
   const setter = vi.fn();
+  const saved = { ratio: 0.55 };
   return {
     mockSetTerminalSplitRatio: setter,
+    saved,
     getStoreState: () => ({
-      terminalSplitRatio: 0.55,
+      terminalSplitRatio: saved.ratio,
       setTerminalSplitRatio: setter,
     }),
   };
@@ -58,6 +60,7 @@ const originalReleasePointerCapture = Element.prototype.releasePointerCapture;
 
 beforeEach(() => {
   mockSetTerminalSplitRatio.mockReset();
+  saved.ratio = 0.55;
   rafQueue = [];
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
     rafQueue.push(() => cb(performance.now()));
@@ -134,6 +137,17 @@ describe("TerminalSplitDivider", () => {
 
     expect(mockSetTerminalSplitRatio).toHaveBeenCalledTimes(1);
     expect(mockSetTerminalSplitRatio).toHaveBeenCalledWith(0.65);
+  });
+
+  it("drags from the pane's bounds when the saved split is the bottom slot's, past them", () => {
+    // The slot's saved split: main 97% of the column. The pane reads it as its 0.9 bound.
+    saved.ratio = 0.97;
+    render(<Harness />);
+    const divider = screen.getByTestId("terminal-drag-handle");
+    fireEvent.pointerDown(divider, { pointerId: 1, clientY: 500 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientY: 450 });
+    fireEvent.pointerUp(divider, { pointerId: 1, clientY: 450 });
+    expect(mockSetTerminalSplitRatio).toHaveBeenCalledWith(0.85);
   });
 
   it("zero-movement pointerup does not call setTerminalSplitRatio", () => {

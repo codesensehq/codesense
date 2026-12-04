@@ -802,6 +802,58 @@ test("a file opens into the slot and scrolls there @p1", async ({ page }) => {
 });
 
 /** Boots with these CLI settings saved. */
+test("opened over main's slot, a Markdown tile and a code tile in main scroll their last line clear of it @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const paper = docKey("paper.md");
+  const code = Array.from({ length: 200 }, (_, i) => `const line${i} = ${i};`).join("\n");
+  await openFileTiles(page, leaf(paper), {
+    "paper.md": longMarkdown("Paper", "ribbons", 80),
+    "long.ts": `${code}\n`,
+  });
+  await expect.poll(() => slotOn(page)).toBe(true);
+  // Only with main as a slot do main's tile bodies draw outside main, in the body layer.
+  test.skip(!(await mainSlotOn(page)), "main's tiles draw in main's slot only with it on");
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  await expect(section(page)).toBeVisible();
+  const frame = shownFrame(page, paper);
+
+  /** Scrolls `scroller` to its end; `last` then ends above the slot's top. */
+  const clearsTheSlot = async (scroller: Locator, last: Locator) => {
+    const slotTop = (await section(page).boundingBox())!.y;
+    // The tile runs under the slot, so its foot is covered.
+    expect((await frame.boundingBox())!.y + (await frame.boundingBox())!.height).toBeGreaterThan(
+      slotTop + 40,
+    );
+    await expect(async () => {
+      await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      const box = (await last.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(slotTop + 1);
+    }).toPass({ timeout: 15_000 });
+  };
+
+  await expect(frame.getByText("Paragraph 0 about ribbons.")).toBeVisible({ timeout: 30_000 });
+  await clearsTheSlot(
+    frame.locator(".cs-under-bottom-pad").first(),
+    frame.getByText("Paragraph 79 about ribbons."),
+  );
+
+  expect(
+    await page.evaluate(
+      async ([keys, teamKey, path]) => {
+        const { openFileInTiles } = await import(/* @vite-ignore */ keys);
+        return openFileInTiles(teamKey, path, undefined, { preview: false }) as boolean;
+      },
+      [STORES.keys, DOCS_TEAM_KEY, docPath("long.ts")] as const,
+    ),
+  ).toBe(true);
+  await expect(frame.getByRole("tab", { name: "long.ts", selected: true })).toBeVisible();
+  const scroller = frame.locator(".cm-scroller");
+  await expect(scroller).toBeVisible({ timeout: 30_000 });
+  await clearsTheSlot(scroller, frame.locator(".cm-line", { hasText: "const line199 = 199;" }));
+});
+
 const savedCliChrome = (page: Page, cliChrome: Record<string, unknown>) =>
   page.addInitScript((chrome) => {
     (window as unknown as { __mockAppState: (state: string) => string }).__mockAppState = (

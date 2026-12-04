@@ -483,7 +483,7 @@ export function Workbench() {
               ) : (
                 <TerminalSplitDivider
                   leftColumnRef={leftColumnRef}
-                  viewerRatio={terminalSplitRatio}
+                  viewerRatio={splitRatio}
                   collapsed={!terminalVisible}
                   onToggle={() => toggleTerminalWithFocus(cliTeam)}
                 />
@@ -565,7 +565,8 @@ export function Workbench() {
                 data-tile-body-layer=""
                 data-tile-area={mainSlot ? primaryArea : bottomSlot ? BOTTOM_AREA : undefined}
                 // Holding the bottom's own bodies, it draws with the bottom over main; holding
-                // main's, under it.
+                // main's, under it, and tells their scrollers how much of main the bottom covers.
+                style={bottomOver && mainSlot ? bottomLayout.covers : undefined}
                 className={`pointer-events-none absolute inset-0 ${bottomOver && !mainSlot ? "z-[1]" : "z-0"} [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
               />
             )}
