@@ -86,7 +86,7 @@ export function buildMenuLabels(): Record<string, string> {
 
 /** The registry actions gone for this session (`hidden`), so their native items are left out:
  *  the right bar's toggles under the right slot. */
-export function buildMenuHidden(): string[] {
+function buildMenuHidden(): string[] {
   return SHORTCUT_ACTIONS.filter((action) => action.hidden?.()).map((action) => action.id);
 }
 
