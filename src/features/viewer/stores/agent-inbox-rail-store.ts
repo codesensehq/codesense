@@ -153,10 +153,11 @@ function watchEligibility(): void {
       // A chat shown after its agent ended stays, until a new CLI starts in the tab.
       if (bySession[id]?.ended) return isRunningAgent(agent, id);
       if (!bySession[id]?.shown || isRunningAgent(agent, id)) return false;
-      // A layout refresh or reconnect temporarily hides live controls. Remember
-      // the open rail until current lifecycle evidence confirms the agent ended.
+      // With no host activity (never read, or pruned with its tab), the agent's hooks and
+      // process say it ended. A host's re-read is never enough: even one that lands with no
+      // agent keeps the open rail until its process or its agent reports an exit.
       const activity = agent.activityBySession[id];
-      return !activity || activity.freshness === "current" || !!agent.exitBySession[id];
+      return !activity || !!agent.exitBySession[id] || !!activity.snapshot?.exit;
     });
     if (!opened.length && !dropped.length && !ended.length && !covered.length) return;
     const next = { ...bySession };
