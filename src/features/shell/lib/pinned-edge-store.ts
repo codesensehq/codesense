@@ -234,11 +234,6 @@ export function placedAmong(
   );
 }
 
-/** Whether a team's tiles show `key`, now, in any of its scopes. */
-function isPlaced(teamKey: string, key: string): boolean {
-  return isKeyInTiles(teamKey, key);
-}
-
 /** ⌘J with the tiles flag on: closes the bar when it shows a pin, else shows the pin it showed
  *  last (the first pin before any is used), and in an empty bar pins the defaults again first. A pin that is also placed focuses its tile instead.
  *  Folded, it opens or closes the overlay and says why the bar is folded. */
@@ -250,7 +245,7 @@ export function openLastPinOverlay(from?: HTMLElement) {
   // An empty bar pins the defaults again and shows the first: the toggle is always a way back.
   if (key === undefined) return void restoreDefaultPins(from);
   const teamKey = getActiveTeamKey();
-  if (isPlaced(teamKey, key)) return openKeyInTiles(teamKey, key);
+  if (isKeyInTiles(teamKey, key)) return openKeyInTiles(teamKey, key);
   if (!folded) return showPin(key);
   postBarFolded();
   openPinOverlay(key, from);
@@ -275,7 +270,7 @@ export function openInboxWherever(teamKey: string) {
   const inbox = `inbox:${orgSlug}`;
   // Under the right slot there is no bar: the Inbox opens, or is focused, in the tiles.
   if (isRightSlot(useViewerStore.getState())) openKeyInTiles(teamKey, inbox);
-  else if (isPlaced(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
+  else if (isKeyInTiles(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
   else if (!usePinnedEdge.getState().pins.includes(inbox)) openKeyInTiles(teamKey, inbox);
   else if (usePinnedEdge.getState().folded) openPinOverlay(inbox);
   else showPin(inbox);
