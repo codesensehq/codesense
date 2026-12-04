@@ -3,18 +3,22 @@ import { useMemo } from "react";
 import { createPortal } from "react-dom";
 
 import { parseSyntheticRepoKey, workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { computeTeamGlyphMap } from "@/shared/lib/team-key";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useWorkspaceBarCallbacks } from "../hooks/use-workspace-bar-callbacks";
 import { useTeamTree } from "../lib/team-surface-store";
+import { isBottomSlot, isMainSlot } from "../lib/terminal-column";
 import { AgentsDockToggle } from "./agents-dock-toggle";
 import { CliBottomChrome } from "./cli-bottom-chrome";
 import { OpenWorkStrip } from "./open-work-strip";
+import { SlotLabel } from "./slot-label";
 import { WorkspaceTray } from "./workspace-tray";
 
 /**
@@ -24,7 +28,8 @@ import { WorkspaceTray } from "./workspace-tray";
  * grouped) into the title bar's slot. Epic grouping reads the team's published pipeline tree.
  *
  * With tiles on the open-work strip takes the tray's place, in the same slot; with tiles off (and
- * until the flag is read) the tray shows as before.
+ * until the flag is read) the tray shows as before. With the bottom a slot of its own (and main
+ * not one), the slot's label leads the strip, in the main window only.
  */
 export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   const tree = useTeamTree(teamKey);
@@ -48,13 +53,20 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   // SW-EW-34/38: the title bar's switcher slot, which the tray fills in full screen.
   const consoleSwitcherSlot = useUiStore((s) => s.consoleSwitcherSlot);
   const tiles = useTilesFlag();
+  // Under main's slot the strip is main's, and the bottom's header names the bottom.
+  const labelled = useViewerStore((s) => isBottomSlot(s) && !isMainSlot(s)) && isMainWindow();
 
   if (tiles) {
     const strip = (
       <OpenWorkStrip
         teamKey={teamKey}
         trailing={isConsole ? undefined : <CliBottomChrome leadingDivider />}
-        leading={<AgentsDockToggle teamKey={teamKey} />}
+        leading={
+          <>
+            {labelled && <SlotLabel teamKey={teamKey} />}
+            <AgentsDockToggle teamKey={teamKey} />
+          </>
+        }
       />
     );
     if (!isConsole) return strip;

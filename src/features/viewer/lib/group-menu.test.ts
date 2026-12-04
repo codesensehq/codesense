@@ -10,7 +10,13 @@ const seam = vi.hoisted(() => ({
   focusTileCell: vi.fn(),
   edit: vi.fn(),
   groupEdit: vi.fn(),
+  teamKey: null as string | null,
 }));
+
+vi.mock("@/shared/lib/team-key", async (actual) => {
+  const real = await actual<typeof import("@/shared/lib/team-key")>();
+  return { ...real, getActiveTeamKey: () => seam.teamKey ?? real.getActiveTeamKey() };
+});
 
 vi.mock("@/tauri/commands", async (actual) => ({
   ...(await actual<typeof import("@/tauri/commands")>()),
@@ -29,6 +35,10 @@ vi.mock("@/shared/stores/status-line-store", async (actual) => ({
     return seam.posted.length;
   },
 }));
+vi.mock("./focus-cascade", async (actual) => {
+  const real = await actual<typeof import("./focus-cascade")>();
+  return { ...real, activateAndFocusTrayWorkspace: vi.fn(real.activateAndFocusTrayWorkspace) };
+});
 vi.mock("./story-workspace-app", () => ({ closeAndKeepInApp: seam.closeAndKeep }));
 vi.mock("./tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("./tile-key-actions")>()),
@@ -52,6 +62,7 @@ import {
   groupNameProblem,
   leaveGroupFor,
   leaveShown,
+  placeInBottomSlot,
   nextFreeGroupKey,
   ONLY_GROUP,
   renameGroup,
@@ -62,6 +73,7 @@ import {
   switchToGroupKey,
   tilesText,
 } from "./group-menu";
+import { activateAndFocusTrayWorkspace } from "./focus-cascade";
 import { customRailKey, type WorkspaceGroup } from "./workspace-groups";
 
 const TEAM = "acme:delivery";
@@ -235,6 +247,45 @@ describe("switching", () => {
     leaveGroupFor(TEAM, "ws-1");
     expect(shownGroupId(TEAM)).toBeNull();
     expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
+  });
+
+  it("places a workspace outside the group in the bottom slot by leaving the group first", async () => {
+    seed([TRIAGE], [{ id: "ws-1", kind: "generic", cwd: "/repo", status: "ready" }]);
+    seam.teamKey = TEAM;
+    const shown = useViewerStore.getState();
+    useViewerStore.setState({ terminalVisible: true, layoutMode: null });
+    // The workspace's terminal, in its shown tile body.
+    document.body.innerHTML = `<div data-xterm-host></div><div data-tile-body="ws-1" data-tile-shown="true"><div class="xterm"><textarea id="ws-1-terminal"></textarea></div></div>`;
+    try {
+      await switchToGroup(TEAM, "triage");
+      placeInBottomSlot("ws-1");
+      expect(shownGroupId(TEAM)).toBeNull();
+      expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("ws-1");
+      // Focus moves into the slot, to the workspace's terminal (AC 3).
+      await vi.waitFor(() => expect(document.activeElement?.id).toBe("ws-1-terminal"));
+    } finally {
+      seam.teamKey = null;
+      document.body.innerHTML = "";
+      useViewerStore.setState({
+        terminalVisible: shown.terminalVisible,
+        layoutMode: shown.layoutMode,
+      });
+    }
+  });
+
+  it("places nothing with no context repo open", async () => {
+    seed([TRIAGE], [{ id: "ws-1", kind: "generic", cwd: "/repo", status: "ready" }]);
+    await switchToGroup(TEAM, "triage");
+    vi.mocked(activateAndFocusTrayWorkspace).mockClear();
+    // The active key with an org and no context repo: never "".
+    seam.teamKey = "acme:_none";
+    try {
+      placeInBottomSlot("ws-1");
+      expect(shownGroupId(TEAM)).toBe("triage");
+      expect(activateAndFocusTrayWorkspace).not.toHaveBeenCalled();
+    } finally {
+      seam.teamKey = null;
+    }
   });
 
   it("leaves a group that opened in a window of its own, for the view it left", async () => {

@@ -18,6 +18,7 @@
  * never write today's groups (`workspace_group_edit`, `save_workspace_groups`). A group's tiles
  * are saved to its group file through `group_commit`.
  */
+import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { layoutFileRef, saveLayout } from "@/shared/stores/layout-store-client";
 import { CANT_BE_READ, isUnreadableGroupFile } from "@/shared/stores/unreadable-group-files";
@@ -200,6 +201,19 @@ export function leaveGroupFor(teamKey: string, workspaceId: string): void {
   )
     return;
   leaveGroup(teamKey);
+}
+
+/**
+ * Shows `workspaceId` in the bottom slot and focuses it, as a strip click does: the slot label's
+ * pick, and any later route that puts a workspace there. The slot shows the active context repo's
+ * active workspace, so a group shown without it is left first; the workspace shown before stays
+ * open. No context repo open, nothing happens.
+ */
+export function placeInBottomSlot(workspaceId: string): void {
+  const teamKey = getActiveTeamKey();
+  if (!teamKeyHasTeam(teamKey)) return;
+  leaveGroupFor(teamKey, workspaceId);
+  activateAndFocusTrayWorkspace(teamKey, workspaceId);
 }
 
 /** Goes back to the view the first switch left when group `groupId` shows: it opened in a

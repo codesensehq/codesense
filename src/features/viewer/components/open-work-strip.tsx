@@ -69,7 +69,9 @@ import { GroupMenuButton, useGroupKeyText } from "./group-menu-button";
 import { usePillLabel } from "./workspace-pill";
 
 /** How many slots carry a ⌘ number, one per `viewer.jump-workspace-N`; the rest fold into "+N". */
-const NUMBERED = SHORTCUT_ACTIONS.filter((a) => /^viewer\.jump-workspace-\d+$/.test(a.id)).length;
+export const NUMBERED = SHORTCUT_ACTIONS.filter((a) =>
+  /^viewer\.jump-workspace-\d+$/.test(a.id),
+).length;
 
 /** Whether any agent inside is working, whatever the crew's roll-up mark shows. */
 const anyWorking = (counts: MarkCounts | undefined) =>
@@ -99,9 +101,31 @@ export async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
 }
 
 /** Whether `ws` is a named workspace that was never saved: its chip marks it. */
-function useUnsaved(ws: Workspace): boolean {
+export function useUnsaved(ws: Workspace): boolean {
   const rows = useNamedWorkspaces();
   return ws.kind === "named" && rows.find((r) => r.id === ws.id)?.saved === false;
+}
+
+/** An accessible name as a chip builds it: its words joined with ", ", the false ones left out. */
+export function joinName(...words: Array<string | false | null | undefined>): string {
+  return words.filter(Boolean).join(", ");
+}
+
+/** A workspace's name as its chip draws it: a never-saved one gets a pen and italics. */
+export function UnsavedName({ label, unsaved }: { label: string; unsaved: boolean }) {
+  return (
+    <>
+      {unsaved && (
+        <PenLine
+          aria-hidden
+          size={10}
+          className="shrink-0 text-warning-ink"
+          data-strip-unsaved=""
+        />
+      )}
+      <span className={unsaved ? "truncate italic" : "truncate"}>{label}</span>
+    </>
+  );
 }
 
 /** ⌘N's key text for slot `n` (1-based), or "" with no slot. */
@@ -129,7 +153,8 @@ export function OpenWorkStrip({
   leading,
   trailing,
 }: OpenWorkStripProps) {
-  const landmarkRef = useLandmark("strip");
+  // F6 enters the strip at the bottom slot's label, when it leads the row.
+  const landmarkRef = useLandmark("strip", true, "[data-slot-label]");
   const bottomSlot = useBottomSlot();
   const workspaces = useTeamWorkspaces(teamKey);
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
@@ -236,16 +261,14 @@ const StripChip = memo(function StripChip({
   const tree = useTeamSurfaceStore((s) => (unlisted ? (s.trees[teamKey] ?? null) : null));
   const facts = useStoryFacts(unlisted, tree);
   const done = isMergedStage(listed !== undefined ? listed : facts.stage);
-  const name = [
+  const name = joinName(
     label,
     unsaved && "unsaved",
     key,
     needs && "needs you",
     busy && "busy",
     done && "done",
-  ]
-    .filter(Boolean)
-    .join(", ");
+  );
   // The selected chip's fill is too dark for muted text, so its hints keep the chip's colour.
   const quiet = active ? "" : "text-muted-foreground";
   // The Foreman workspace stays open: its chip has no close.
@@ -279,15 +302,7 @@ const StripChip = memo(function StripChip({
             {key}
           </span>
         )}
-        {unsaved && (
-          <PenLine
-            aria-hidden
-            size={10}
-            className="shrink-0 text-warning-ink"
-            data-strip-unsaved=""
-          />
-        )}
-        <span className={unsaved ? "truncate italic" : "truncate"}>{label}</span>
+        <UnsavedName label={label} unsaved={unsaved} />
         {needs && <StatusMark mark="question" size="sm" />}
         {busy && (
           <span aria-hidden className={quiet}>
