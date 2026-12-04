@@ -78,7 +78,11 @@ import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
-import { focusActiveWorkspaceTerminal, focusWorkspaceTerminal } from "./focus-cascade";
+import {
+  currentActivationGeneration,
+  focusActiveWorkspaceTerminal,
+  focusWorkspaceTerminal,
+} from "./focus-cascade";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { setTileFileChange } from "./tile-file-change";
 import {
@@ -906,8 +910,11 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
     focusActiveWorkspaceTerminal(scope.teamKey);
     // The switch focuses the terminal only while the bottom pane shows, but a workspace drawn as
     // a tile is on screen either way: its terminal, else its shown tab, unless a newer switch
-    // has made another workspace current.
-    const current = () => useViewerStore.getState().activeWorkspace[scope.teamKey] === cell;
+    // has made another workspace current or a newer activation (even of this one) has landed.
+    const generation = currentActivationGeneration(scope.teamKey);
+    const current = () =>
+      currentActivationGeneration(scope.teamKey) === generation &&
+      useViewerStore.getState().activeWorkspace[scope.teamKey] === cell;
     focusAfterRender(
       (last) => !current() || focusWorkspaceTerminal(cell) || (last && focusShownTab(cell)),
     );

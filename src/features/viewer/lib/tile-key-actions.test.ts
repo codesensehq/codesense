@@ -92,6 +92,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileExpand } from "@/shared/stores/tile-expand";
+import { activateAndFocus } from "./focus-cascade";
 import { resetTileFileChangeForTests, useTileFileChange } from "./tile-file-change";
 
 import { act, renderHook } from "@testing-library/react";
@@ -925,6 +926,18 @@ describe("keyboard focus", () => {
     expect(document.activeElement).toBe(before);
   });
 
+  it("stays put when a newer activation of the same workspace lands first", async () => {
+    seed(TREE, BOARD);
+    useViewerStore.setState({ terminalVisible: false });
+    draw(BOARD);
+    const before = document.activeElement;
+    expect(focusTileToward("left")).toBe(true);
+    // w1 stays current, but a newer activation asks to leave focus where it is.
+    activateAndFocus({ teamKey: TEAM, workspaceId: "w1", focus: "preserve-focus" });
+    await frames();
+    expect(document.activeElement).toBe(before);
+  });
+
   it("never lands in a warm team hidden behind this one", async () => {
     seed(TREE, PLAN);
     draw(PLAN);
@@ -1433,7 +1446,7 @@ describe("close and reopen", () => {
     expect(closeFocusedTab()).toBe(true);
     await settle();
     expect(tree()).toEqual(leaf("w1"));
-    // A tree of workspaces alone keeps today's keys, all but this one.
+    // A lone workspace tile has no tile to move to, so the key falls through to today's.
     expect(focusTileToward("left")).toBe(false);
     expect(reopenLastClosed()).toBe(true);
     expect(tree()).toEqual(one);
