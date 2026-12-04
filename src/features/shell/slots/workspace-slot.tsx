@@ -12,7 +12,9 @@
  *   bind one yet, so that empty state offers nothing.
  *
  * The code is the same for every area: nothing here names one, and every place that shows a
- * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s.
+ * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s,
+ * which gives it its area's id: it draws only inside one. Its F6 stop follows from that id and
+ * whether it is primary (`areaLandmark`).
  */
 import { useLayoutEffect, useState } from "react";
 
@@ -21,27 +23,29 @@ import { TerminalEmptyState } from "@/features/viewer/components/terminal-empty-
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { ForegroundChrome } from "./foreground-chrome";
-import { areaScope, registerSlotArea, useSlotAreas, type SlotArea } from "./slot-areas";
+import {
+  areaLandmark,
+  areaScope,
+  registerSlotArea,
+  useSlotAreas,
+  type SlotArea,
+} from "./slot-areas";
+import { useFrameArea } from "./slot-frame";
 
 export function WorkspaceSlot({
-  area,
   primary = false,
-  landmark,
   teamKey,
   shown = true,
 }: {
-  area: SlotArea["id"];
   primary?: boolean;
-  landmark: SlotArea["landmark"];
   /** The team the window shows: the primary area draws its foreground. */
   teamKey: string | null;
   /** Whether its tile host mounts: while its place shows. */
   shown?: boolean;
 }) {
-  useLayoutEffect(
-    () => registerSlotArea({ id: area, primary, landmark }),
-    [area, primary, landmark],
-  );
+  const area = useFrameArea();
+  const landmark = areaLandmark(area, primary);
+  useLayoutEffect(() => registerSlotArea({ id: area, primary }), [area, primary]);
   // The primary area's scope is the team's from its first draw; its registration lands after.
   const scope = useSlotAreas((s) => (primary ? teamKey : areaScope(s, area, teamKey)));
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);

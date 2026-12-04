@@ -25,6 +25,7 @@ import {
 } from "@/shared/tiling/landmarks";
 
 import { slotAreas, useSlotAreas } from "./slot-areas";
+import { SlotFrame } from "./slot-frame";
 import { WorkspaceSlot } from "./workspace-slot";
 
 const TEAM = "acme:alpha";
@@ -38,10 +39,14 @@ function mountBoth() {
   return render(
     <>
       <div data-testid="bottom">
-        <WorkspaceSlot area="bottom" primary landmark="tiles" teamKey={TEAM} />
+        <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+          <WorkspaceSlot primary teamKey={TEAM} />
+        </SlotFrame>
       </div>
       <div data-testid="fourth">
-        <WorkspaceSlot area="test-fourth" landmark="area:test-fourth" teamKey={TEAM} />
+        <SlotFrame area="test-fourth" label="Fourth" teamKey={TEAM} asSlot={false} strip={null}>
+          <WorkspaceSlot teamKey={TEAM} />
+        </SlotFrame>
       </div>
     </>,
   );
@@ -95,4 +100,14 @@ it("the fourth area's empty state is its own F6 stop, after the tiles", () => {
     unregister();
     tiles.remove();
   }
+});
+
+it("draws only inside a SlotFrame, which names its area: outside one it throws", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => render(<WorkspaceSlot teamKey={TEAM} />)).toThrow(/inside a SlotFrame/);
+  } finally {
+    error.mockRestore();
+  }
+  expect(slotAreas()).toEqual([]);
 });

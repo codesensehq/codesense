@@ -29,16 +29,22 @@ interface SlotAreasState {
 
 export const useSlotAreas = create<SlotAreasState>(() => ({ areas: [], bindings: {} }));
 
+/** An area's F6 stop, which its id and whether it is primary decide: no two areas share one. */
+export function areaLandmark(id: string, primary: boolean): SlotArea["landmark"] {
+  return primary ? "tiles" : `area:${id}`;
+}
+
 /**
- * Registers `area` until the returned unregister is called. A second area with the same id, or a
- * second primary area, is a programming error and throws.
+ * Registers the area `id` until the returned unregister is called; its stop is derived
+ * (`areaLandmark`). A second area with the same id, or a second primary area, is a programming
+ * error and throws.
  */
-export function registerSlotArea({ id, primary, landmark }: SlotArea): () => void {
+export function registerSlotArea({ id, primary }: Omit<SlotArea, "landmark">): () => void {
   const { areas } = useSlotAreas.getState();
   if (areas.some((a) => a.id === id)) throw new Error(`slot area ${id} is already registered`);
   const first = areas.find((a) => a.primary);
   if (primary && first) throw new Error(`slot area ${id}: ${first.id} is already the primary area`);
-  const area: SlotArea = { id, primary, landmark };
+  const area: SlotArea = { id, primary, landmark: areaLandmark(id, primary) };
   useSlotAreas.setState((s) => ({ areas: [...s.areas, area] }));
   return () => useSlotAreas.setState((s) => ({ areas: s.areas.filter((a) => a !== area) }));
 }

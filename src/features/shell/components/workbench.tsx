@@ -390,8 +390,14 @@ export function Workbench() {
                   className="flex min-w-0 flex-1 overflow-hidden"
                   style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
                 >
-                  <SlotFrame area="main" teamKey={cliTeam} asSlot strip={workspaceTray}>
-                    <WorkspaceSlot area="main" primary landmark="tiles" teamKey={cliTeam} />
+                  <SlotFrame
+                    area="main"
+                    label="Main"
+                    teamKey={cliTeam}
+                    asSlot
+                    strip={workspaceTray}
+                  >
+                    <WorkspaceSlot primary teamKey={cliTeam} />
                   </SlotFrame>
                 </div>
               )}
@@ -467,6 +473,7 @@ export function Workbench() {
                   bottom's own area, not the foreground. */}
                 <SlotFrame
                   area="bottom"
+                  label="Bottom"
                   teamKey={cliTeam}
                   asSlot={bottomSlot}
                   strip={mainSlot ? null : workspaceTray}

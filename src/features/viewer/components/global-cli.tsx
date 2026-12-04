@@ -73,13 +73,7 @@ export function GlobalCli({
         <>
           <TiledTerminalReconcile />
           <WorkspaceTileCloseRule teamKey={teamKey} />
-          <WorkspaceSlot
-            area="bottom"
-            primary={primary}
-            landmark={primary ? "tiles" : "area:bottom"}
-            teamKey={teamKey}
-            shown={hostTiles}
-          />
+          <WorkspaceSlot primary={primary} teamKey={teamKey} shown={hostTiles} />
         </>
       ) : (
         teams.map((tk) => <CliTeam key={tk} teamKey={tk} active={tk === teamKey} />)

@@ -46,10 +46,13 @@ describe("one slot host", () => {
     // Main's frame holds its area's WorkspaceSlot, the primary one; no tile host of its own.
     const slots = elements(workbench, "WorkspaceSlot");
     expect(slots).toHaveLength(1);
-    expect(slots[0]).toMatch(/\sarea="main"\s+primary\s+landmark="tiles"/);
+    expect(slots[0]).toMatch(/^<WorkspaceSlot\s+primary\s/);
     expect(workbench).toMatch(
-      /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\s+area="main"[^>]*\/>\s*<\/SlotFrame>/,
+      /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
     );
+    // Each area's id is written once, on its frame; WorkspaceSlot reads it from there.
+    expect(workbench.match(/\barea="main"/g)).toHaveLength(1);
+    expect(workbench.match(/\barea="bottom"/g)).toHaveLength(1);
     expect(workbench).not.toMatch(/<(?:TileHostMount|TileHost)\b/);
   });
 
@@ -57,10 +60,9 @@ describe("one slot host", () => {
     const cli = code("src/features/viewer/components/global-cli.tsx");
     const slots = elements(cli, "WorkspaceSlot");
     expect(slots).toHaveLength(1);
-    // The bottom's area: the primary one, with the tiles stop, unless main's slot holds that.
-    expect(slots[0]).toMatch(
-      /\sarea="bottom"\s+primary=\{primary\}\s+landmark=\{primary \? "tiles" : "area:bottom"\}/,
-    );
+    // The primary area unless main's slot holds that; its frame names it, so the CLI names none.
+    expect(slots[0]).toMatch(/\sprimary=\{primary\}/);
+    expect(cli).not.toMatch(/\barea=|\blandmark=|"area:/);
     expect(cli).not.toMatch(/<TileHostMount\b/);
     expect(elements(code(SLOT), "TileHostMount")).toHaveLength(1);
     // A satellite window is its own window: its one host is TileHostMount with the defaults.
@@ -87,9 +89,15 @@ describe("one slot host", () => {
 
   it("no other component draws a slot's frame or registers an area: main and right reuse these", () => {
     const frames = sources("src").filter((file) =>
-      /data-workspace-slot=|· No workspace/.test(code(file)),
+      /data-workspace-slot=|· No workspace|<HostBoundary\b/.test(code(file)),
     );
     expect(frames).toEqual([FRAME]);
+    // Structurally, too: an area's id reaches WorkspaceSlot only through the frame's context,
+    // which the frame keeps to itself, so a forked frame, whatever it marks, can host no area.
+    expect(code(FRAME)).toMatch(/^const FrameArea = createContext\b/m);
+    expect(code(FRAME)).not.toMatch(/export\s+const\s+FrameArea\b|export\s*\{[^}]*\bFrameArea\b/);
+    const providers = sources("src").filter((file) => /\bFrameArea\b/.test(code(file)));
+    expect(providers).toEqual([FRAME]);
     const slots = sources("src").filter((file) => /\bregisterSlotArea\(/.test(code(file)));
     expect(slots.sort()).toEqual([SLOT, "src/features/shell/slots/slot-areas.ts"].sort());
   });

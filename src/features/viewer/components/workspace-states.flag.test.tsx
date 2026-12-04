@@ -38,6 +38,7 @@ vi.mock(
 );
 
 import { GlobalCli } from "./global-cli";
+import { SlotFrame } from "@/features/shell/slots/slot-frame";
 
 const TEAM = "acme:alpha";
 const story = {
@@ -52,7 +53,9 @@ const story = {
 const mount = () =>
   render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+        <GlobalCli teamKey={TEAM} />
+      </SlotFrame>
     </TooltipProvider>,
   );
 const flush = () => act(async () => new Promise((r) => setTimeout(r)));

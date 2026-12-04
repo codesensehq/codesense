@@ -56,6 +56,7 @@ vi.mock(
 );
 
 import { GlobalCli } from "./global-cli";
+import { SlotFrame } from "@/features/shell/slots/slot-frame";
 
 installTerminalLayoutHarness();
 
@@ -98,7 +99,9 @@ function seed(root: MosaicNode, layoutMode: "console" | "shared") {
 const mount = () =>
   render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+        <GlobalCli teamKey={TEAM} />
+      </SlotFrame>
     </TooltipProvider>,
   );
 
