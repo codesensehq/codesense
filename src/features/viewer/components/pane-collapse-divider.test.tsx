@@ -199,6 +199,14 @@ describe("PaneCollapseDivider", () => {
       fireEvent.click(screen.getByTestId("pcd"));
       expect(onToggle).toHaveBeenCalledTimes(1);
     });
+
+    it("its tooltip takes no pointer, so a press that opens it still releases on the border", async () => {
+      renderDivider({ edge: "top", collapsed: true, onToggle: vi.fn() });
+      await userEvent.hover(screen.getByTestId("pcd"));
+      await screen.findByRole("tooltip");
+      const bubble = document.querySelector("[data-slot='tooltip-content']")!;
+      expect(bubble).toHaveClass("pointer-events-none");
+    });
   });
 
   describe("keyboard a11y", () => {

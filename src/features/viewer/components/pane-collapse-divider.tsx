@@ -305,7 +305,14 @@ export function PaneCollapseDivider({
     // The tip is held shut for the drag: it would otherwise hang mid-viewport
     // where the drag began.
     <>
-      <InfoTip label={tooltip} open={tipOpen && !dragging} onOpenChange={setTipOpen}>
+      {/* The bubble opens at once over the line, and its arrow reaches into the hit band: it
+      takes no pointer, so a press that opened it still lands its release on the border. */}
+      <InfoTip
+        label={tooltip}
+        open={tipOpen && !dragging}
+        onOpenChange={setTipOpen}
+        contentClassName="pointer-events-none"
+      >
         <div
           tabIndex={0}
           {...(collapsed
