@@ -349,8 +349,9 @@ function commit(
  * Commits `next` as scope `scopeId`'s tiles, the cells and the tree in one step, and records it
  * once for layout undo under `layoutUndoKeyOf(teamKey)`. `gesture` is the one kit op the change is,
  * when it is one; the group file then gets that op, not a rebuild. Every tile op outside these
- * keys (a drop, a menu) commits through here. False with the flag off, no tile on screen, or
- * nothing changed.
+ * keys (a drop, a menu) commits through here. A tree of workspaces alone counts: an open joins a
+ * workspace's tile as a tab there, and a drop or a menu moves it out. False with the flag off, no
+ * tree, or nothing changed.
  */
 export function commitTileLayout(
   scopeId: TileScopeId,
@@ -358,7 +359,7 @@ export function commitTileLayout(
   cause: LayoutCause,
   gesture?: KitOp,
 ): boolean {
-  const scope = scopeOf(scopeId);
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
   return !!scope && commit(scope, next, cause, gesture);
 }
 
