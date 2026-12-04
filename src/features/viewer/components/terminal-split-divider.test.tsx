@@ -483,6 +483,18 @@ describe("the bottom slot's top edge", () => {
     expect(lastRatio()).toBe(0.16);
   });
 
+  it("from a slot collapsed to its floor (ratio 1), a drag up starts at 1 − floor, not 1", () => {
+    render(<Slot viewerRatio={1} />);
+    const handle = screen.getByTestId("terminal-drag-handle");
+    // 100px up from the floor's 0.84: 0.74. From 1 it would be 0.9, still clamped to 0.84.
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 840 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 740 });
+    act(() => flushFrame());
+    expect(screen.getByTestId("column").style.getPropertyValue("--cs-term-split")).toBe("0.74");
+    fireEvent.pointerUp(handle, { pointerId: 1, clientY: 740 });
+    expect(lastRatio()).toBe(0.74);
+  });
+
   it("a saved ratio under either floor reads at the floor", () => {
     render(<Slot viewerRatio={0.95} />);
     expect(edge()).toHaveAttribute("aria-valuenow", "160");

@@ -592,7 +592,7 @@ export function tileNameOf(scopeId: TileScopeId, key: string): string {
  * tile, else of the tile focused last (focus is outside the tiles, or in a workspace), else of the
  * first with room; when no tile takes it, it joins the current workspace as a tab after its
  * terminals' tabs (`currentWorkspaceOf`). It records once for layout undo. Keyboard focus goes to
- * it. A file another window holds focuses that window instead. When every tile is full the status
+ * it, unless `focus` is false. A file another window holds focuses that window instead. When every tile is full the status
  * line says so. False with the flag off or no tile on screen, so today's open runs.
  *
  * A `preview` open of a thing not yet open opens it as the cell's preview tab, in place of the
@@ -602,7 +602,7 @@ export function tileNameOf(scopeId: TileScopeId, key: string): string {
 export function openKeyInTiles(
   scopeId: TileScopeId,
   key: string,
-  options?: { preview?: boolean; empty?: boolean },
+  options?: { preview?: boolean; empty?: boolean; focus?: boolean },
 ): boolean {
   return placeKeyInTiles(scopeId, key, options) !== "off";
 }
@@ -832,7 +832,8 @@ export function openChangeInTiles(
  * that replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
- * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. False with the flag
+ * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. `keyTeam` keys the file
+ * by another team's content (its `doc:` ref), opening it in this scope's tiles. False with the flag
  * off, for a private file that replaces none of the team's and for a path no tile key holds, so
  * today's open runs. The override is
  * noted only once the file is in the tiles: when every tile is full nothing is.
@@ -841,13 +842,13 @@ export function openFileInTiles(
   scopeId: TileScopeId,
   filePath: string,
   scratch?: { replacesTeam: boolean },
-  options?: { preview?: boolean; focus?: boolean },
+  options?: { preview?: boolean; focus?: boolean; keyTeam?: string },
 ): boolean {
   if (!tileKeysOn()) return false;
   const mine = privateFile(filePath);
   const contentRoot = scratch?.replacesTeam ? mine?.contentRoot : null;
   if (mine && !contentRoot) return false;
-  const teamKey = teamOfScope(scopeId);
+  const teamKey = options?.keyTeam ?? teamOfScope(scopeId);
   const key = contentRoot
     ? teamFileKeyOfPrivate(teamKey, filePath, contentRoot)
     : fileTileKeyOf(teamKey, filePath);

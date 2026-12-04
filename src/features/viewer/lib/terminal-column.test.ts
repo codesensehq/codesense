@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   isBottomSlot,
   isConsoleLayout,
+  isMainSlot,
   isTerminalColumnShown,
   isTerminalSplitShown,
   isTerminalVisible,
+  openWorkspaceLabel,
 } from "./terminal-column";
 
 describe("isTerminalColumnShown", () => {
@@ -79,5 +81,38 @@ describe("the bottom slot", () => {
       expect(isTerminalVisible(s)).toBe(false);
       expect(isTerminalColumnShown({ ...s, layoutMode: "viewer" })).toBe(false);
     }
+  });
+});
+
+describe("a closed workspace's Open", () => {
+  it.each([
+    ["main's slot on", { bottomSlot: true, mainSlot: true }, "Open"],
+    ["the bottom slot alone", { bottomSlot: true }, "Open below"],
+    ["the classic layout", {}, "Open below"],
+  ])("reads its place with %s", (_, terminalLayout, label) => {
+    expect(openWorkspaceLabel(isMainSlot({ terminalLayout }))).toBe(label);
+  });
+});
+
+describe("main's slot", () => {
+  it("is on only with the bottom slot on too", () => {
+    const cells: [{ bottomSlot?: boolean; mainSlot?: boolean } | undefined, boolean][] = [
+      [{ bottomSlot: true, mainSlot: true }, true],
+      [{ bottomSlot: false, mainSlot: true }, false],
+      [{ mainSlot: true }, false],
+      [{ bottomSlot: true, mainSlot: false }, false],
+      [{ bottomSlot: true }, false],
+      [{}, false],
+      [undefined, false],
+    ];
+    for (const [terminalLayout, on] of cells) {
+      expect(isMainSlot({ terminalLayout }), JSON.stringify(terminalLayout)).toBe(on);
+    }
+  });
+
+  it("with the bottom slot off, leaves the saved console layout as today", () => {
+    const s = { layoutMode: "console", terminalVisible: false, terminalLayout: { mainSlot: true } };
+    expect(isConsoleLayout(s)).toBe(true);
+    expect(isTerminalVisible(s)).toBe(false);
   });
 });

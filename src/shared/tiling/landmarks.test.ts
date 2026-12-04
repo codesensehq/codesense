@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
+  MAIN_SLOT_LANDMARK_ORDER,
   focusLandmark,
   registerLandmark,
   registerLandmarkPart,
@@ -43,6 +44,34 @@ describe("the F6 landmarks", () => {
     expect(seen).toEqual(["nav", "strip", "tiles", "dock", "nav"]);
     // The classic order is unchanged: the tiles, their dividers, then the strip.
     expect([1, 2, 3].map(() => (focusLandmark(1), at()))).toEqual(["tiles", "dividers", "strip"]);
+  });
+
+  it("with main as the slot, visits main's strip, tiles and dividers, then the right edge, then the bottom and its dock", () => {
+    region("dock");
+    region("area:bottom");
+    region("pinned-edge");
+    region("dividers");
+    region("tiles");
+    region("strip");
+    region("nav");
+    region("title-bar");
+    const seen = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+      () => (focusLandmark(1, MAIN_SLOT_LANDMARK_ORDER), at()),
+    );
+    expect(seen).toEqual([
+      "title-bar",
+      "nav",
+      "strip",
+      "tiles",
+      "dividers",
+      "pinned-edge",
+      "area:bottom",
+      "dock",
+      "title-bar",
+    ]);
+    // Back again, the bottom before the right edge.
+    const back = [1, 2, 3].map(() => (focusLandmark(-1, MAIN_SLOT_LANDMARK_ORDER), at()));
+    expect(back).toEqual(["dock", "area:bottom", "pinned-edge"]);
   });
 
   it("visits an area's own stop after the dividers, or after the tiles in an order without them", () => {

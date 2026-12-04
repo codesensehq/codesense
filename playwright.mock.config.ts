@@ -75,6 +75,30 @@ export default defineConfig({
         },
       },
     },
+    // Main's content area as the workspace slot (`mock.tilesMainWorkspace`, which needs the bottom
+    // slot): its own spec, the bottom slot's (whose foreground is now main's), and the shared specs
+    // the bottom slot's project runs, whose tiles, header and strip now draw in main; and the
+    // Foreman's landing, which lands in main.
+    {
+      name: "tiles-main-workspace-chromium",
+      testMatch:
+        /tiles\/(?:main-workspace|terminal-one-copy|bottom-slot|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-workspace)\.spec\.ts$/,
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: {
+          cookies: [],
+          origins: [
+            {
+              origin: new URL(BASE_URL).origin,
+              localStorage: [
+                { name: "mock.tilesBottomSlot", value: "on" },
+                { name: "mock.tilesMainWorkspace", value: "on" },
+              ],
+            },
+          ],
+        },
+      },
+    },
   ],
   webServer: process.env.BASE_URL
     ? undefined

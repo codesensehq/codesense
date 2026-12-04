@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey } from "./fixtures/app-layout";
 

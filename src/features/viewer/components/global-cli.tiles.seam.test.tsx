@@ -98,7 +98,9 @@ const TWO_TILES = {
 const mount = (hostTiles?: boolean) =>
   render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+        <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+      </SlotFrame>
     </TooltipProvider>,
   );
 const flush = () => act(async () => new Promise((r) => setTimeout(r)));
@@ -166,7 +168,13 @@ describe("the terminal section with tiles on", () => {
     try {
       render(
         <TooltipProvider>
-          <SlotFrame area="bottom" teamKey={TEAM} asSlot strip={<div data-testid="strip" />}>
+          <SlotFrame
+            area="bottom"
+            label="Bottom"
+            teamKey={TEAM}
+            asSlot
+            strip={<div data-testid="strip" />}
+          >
             <GlobalCli teamKey={TEAM} hostTiles />
           </SlotFrame>
         </TooltipProvider>,
@@ -239,7 +247,9 @@ describe("the terminal section while it is hidden", () => {
     const at = (hostTiles: boolean) =>
       view.rerender(
         <TooltipProvider>
-          <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+          <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+            <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
+          </SlotFrame>
         </TooltipProvider>,
       );
     at(true);
@@ -285,7 +295,7 @@ describe("the terminal section as the bottom slot, in each flag state", () => {
     const asSlot = useViewerStore.getState().terminalLayout?.bottomSlot === true;
     render(
       <TooltipProvider>
-        <SlotFrame area="bottom" teamKey={TEAM} asSlot={asSlot} strip={STRIP}>
+        <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={asSlot} strip={STRIP}>
           <GlobalCli teamKey={TEAM} hostTiles />
         </SlotFrame>
       </TooltipProvider>,

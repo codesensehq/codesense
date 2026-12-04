@@ -17,7 +17,12 @@
  *
  * A window place that draws a second tile host takes its own stop (`area:‹name›`): F6 visits those
  * after the dividers, or after the tiles in an order without dividers, in the order they
- * registered.
+ * registered. An order that names the area stops' place (`AREA_STOPS`) puts them there instead.
+ *
+ * Three orders: the classic window's (`LANDMARK_ORDER`), the bottom slot's
+ * (`BOTTOM_SLOT_LANDMARK_ORDER`), and main as the slot's (`MAIN_SLOT_LANDMARK_ORDER`): main's
+ * strip, header, tiles and dividers, then the right edge, then each area's stop (the bottom), then
+ * the Agents dock beside the bottom.
  */
 import { useEffect, useState } from "react";
 
@@ -52,6 +57,26 @@ export const BOTTOM_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
   "tiles",
   "dock",
   "pinned-edge",
+];
+
+/** Where an order places the second tile hosts' stops; without it they follow the dividers, or the
+ *  tiles in an order with no dividers. */
+const AREA_STOPS: AreaStop = "area:*";
+
+/** The main window's stops with main a workspace slot beside the bottom: main's strip, header,
+ *  tiles and their dividers, then the right edge, then the area stops (the bottom's) and the
+ *  Agents dock beside the bottom. The bottom is an area stop of its own, never a second `tiles`,
+ *  and its dividers are inside its stop. */
+export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
+  "title-bar",
+  "nav",
+  "strip",
+  "workspace-header",
+  "tiles",
+  "dividers",
+  "pinned-edge",
+  AREA_STOPS,
+  "dock",
 ];
 
 const regions = new Map<LandmarkStop, HTMLElement>();
@@ -111,8 +136,11 @@ export function focusLandmark(
   order: readonly LandmarkStop[] = LANDMARK_ORDER,
 ): boolean {
   const areas = [...regions.keys()].filter((stop) => stop.startsWith("area:"));
-  const after = order.includes("dividers") ? "dividers" : "tiles";
-  const stops = order.flatMap((stop) => (stop === after ? [stop, ...areas] : [stop]));
+  const stops = order.includes(AREA_STOPS)
+    ? order.flatMap((stop) => (stop === AREA_STOPS ? areas : [stop]))
+    : order.flatMap((stop) =>
+        stop === (order.includes("dividers") ? "dividers" : "tiles") ? [stop, ...areas] : [stop],
+      );
   const shown = stops.flatMap((stop) => {
     const el = regions.get(stop);
     return el && isShown(el) ? [el] : [];

@@ -2,7 +2,7 @@
 /**
  * The left nav's Workspaces view: what's open, saved and unsaved. Open rows come first, then
  * saved ones by last use, each group's members under its header. A green dot means open in the
- * bottom pane, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save…
+ * window, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save…
  * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
  */
 import { ArrowRight, BookOpen, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
@@ -46,9 +46,14 @@ import {
   nameNamedWorkspace,
   newNamedWorkspace,
   openSavedNamedWorkspace,
+  showInPrimaryArea,
 } from "@/features/viewer/lib/named-workspaces-app";
-import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
-import { useBottomSlot } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
+import {
+  isMainSlot,
+  newWorkspaceLabel,
+  openWorkspaceLabel,
+} from "@/features/viewer/lib/terminal-column";
+import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
@@ -137,7 +142,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     waiting,
     onDelete: setDeleting,
   });
-  const newLabel = newWorkspaceLabel(useBottomSlot());
+  const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
   const loose = agents.get(null) ?? NO_AGENTS;
@@ -352,13 +357,15 @@ interface WorkspaceRowProps {
   inGroup?: boolean;
 }
 
-/** Shows a row's workspace in the bottom pane, opening a saved one first. */
+/** Shows a row's workspace in the window's primary area, opening a saved one first; an open one
+ *  another area shows moves there. */
 function openRow(teamKey: string, row: WorkspaceListRow): void {
   if (row.named && !row.open) {
     withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
     return;
   }
   leaveGroupFor(teamKey, row.id);
+  showInPrimaryArea(teamKey, row.id);
   activateAndFocusTrayWorkspace(teamKey, row.id);
 }
 
@@ -538,6 +545,7 @@ function RowMenu({
   onDelete: (row: WorkspaceListRow) => void;
 }) {
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
+  const openLabel = openWorkspaceLabel(useViewerStore(isMainSlot));
   if (!row.named && !workspace) return null;
   const unsaved = row.named && !row.saved;
   // The Foreman workspace is never duplicated (a copy would run a second Foreman), closed or
@@ -556,7 +564,7 @@ function RowMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
         {!row.open && (
-          <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>Open below</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>{openLabel}</DropdownMenuItem>
         )}
         {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save…</DropdownMenuItem>}
         {row.open && unsaved && !stays && (

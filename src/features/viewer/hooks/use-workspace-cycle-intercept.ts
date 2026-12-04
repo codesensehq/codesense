@@ -16,7 +16,7 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 
-import { CLI_HOST_SELECTOR } from "../lib/cli-host";
+import { CLI_HOST_SELECTOR, inTerminalArea } from "../lib/cli-host";
 
 /**
  * Document-level capture-phase keydown intercept for the navigation shortcuts
@@ -126,10 +126,12 @@ export function useWorkspaceCycleIntercept(
       if (event.isComposing) return;
       // Ctrl+[ is Escape for terminal programs; user overrides must preserve it too.
       if (isTerminalBracketKey(event)) return;
-      // Only intercept inside terminal host elements belonging to this repo.
+      // Only intercept inside this repo's terminal host, or a terminal's tile: the window's
+      // tiles show the team on screen, whose repo this is.
       const target = event.target as Element | null;
-      const host = target?.closest?.(CLI_HOST_SELECTOR);
-      if (!host || host.getAttribute("data-repo-path") !== repoPath) return;
+      if (!(target instanceof Element) || !inTerminalArea(target)) return;
+      const host = target.closest(CLI_HOST_SELECTOR);
+      if (host && host.getAttribute("data-repo-path") !== repoPath) return;
 
       const gate = deps.gate();
       const bindings = resolveBindings(useShortcutsStore.getState().shortcuts);

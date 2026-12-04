@@ -4,14 +4,17 @@
  * scope the registry gives it through the one tile host every window uses (`TileHostMount`).
  *
  * - The primary area draws the team's foreground with the host's defaults: the window's `main`
- *   region, the `tiles` stop, the pinned edge and the main row's body layer. With no team it
- *   still mounts the host, empty, as the window always has.
+ *   region, the `tiles` stop, the pinned edge and the main row's body layer, inside the
+ *   foreground's chrome (`ForegroundChrome`). With no team it still mounts the host, empty, as
+ *   the window always has.
  * - Any other area draws its bound workspace's own tree in its own region and stop, with its own
  *   body layer and no edge, or, with nothing bound, its empty state under its own stop, which
  *   offers the team's open workspaces to show here.
  *
  * The code is the same for every area: nothing here names one, and every place that shows a
- * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s.
+ * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s,
+ * which gives it its area's id: it draws only inside one. Its F6 stop follows from that id and
+ * whether it is primary (`areaLandmark`).
  */
 import { ChevronDown } from "lucide-react";
 import { useLayoutEffect, useState } from "react";
@@ -23,6 +26,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { AppButton } from "@/shared/components/app-button";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
@@ -30,33 +34,38 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
+import { ForegroundChrome } from "./foreground-chrome";
 import {
+  areaLandmark,
   areaScope,
   registerSlotArea,
   sendWorkspaceToArea,
   useSlotAreas,
   type SlotArea,
 } from "./slot-areas";
+import { useFrameArea } from "./slot-frame";
 
 export function WorkspaceSlot({
-  area,
   primary = false,
-  landmark,
   teamKey,
+  shown = true,
 }: {
-  area: SlotArea["id"];
   primary?: boolean;
-  landmark: SlotArea["landmark"];
   /** The team the window shows: the primary area draws its foreground. */
   teamKey: string | null;
+  /** Whether its tile host mounts: while its place shows. */
+  shown?: boolean;
 }) {
-  useLayoutEffect(
-    () => registerSlotArea({ id: area, primary, landmark }),
-    [area, primary, landmark],
-  );
+  const area = useFrameArea();
+  const landmark = areaLandmark(area, primary);
+  useLayoutEffect(() => registerSlotArea({ id: area, primary }), [area, primary]);
   // The primary area's scope is the team's from its first draw; its registration lands after.
   const scope = useSlotAreas((s) => (primary ? teamKey : areaScope(s, area, teamKey)));
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
+  // With main's slot off, the bottom is the one area and draws as it always has: no area tag and
+  // no column of its own.
+  const areas = useViewerStore(isMainSlot);
+  if (!primary && !shown) return null;
   if (!primary && !scope)
     return <AreaEmptyState area={area} landmark={landmark} teamKey={teamKey} />;
   const host = (
@@ -66,9 +75,21 @@ export function WorkspaceSlot({
       {...(primary ? {} : { role: "region" as const, bodyLayer, edge: false })}
     />
   );
-  if (primary) return host;
+  if (primary) {
+    return (
+      <ForegroundChrome teamKey={teamKey} shown={shown} column={areas}>
+        {areas ? (
+          <div data-tile-area={area} className="contents">
+            {host}
+          </div>
+        ) : (
+          host
+        )}
+      </ForegroundChrome>
+    );
+  }
   return (
-    <div className="relative min-h-0 flex-1">
+    <div data-tile-area={area} className="relative min-h-0 flex-1">
       {host}
       <div
         ref={setBodyLayer}

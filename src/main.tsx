@@ -27,6 +27,10 @@ if (import.meta.env.MODE === "mock") {
   // statically replaced, so this branch is dead in prod/webdriver builds and the
   // whole mock module graph tree-shakes out (proven by verify-mock-absence.ts).
   installMockBackend();
+  // The e2e specs bind a slot area to a workspace, as an area's own picker does.
+  void import("@/features/shell/slots/slot-areas").then((areas) => {
+    window.__slotAreas = areas;
+  });
 }
 
 if (import.meta.env.MODE === "webdriver") {
@@ -56,6 +60,8 @@ declare global {
       useUiStore: typeof useUiStore;
       useConfigStore: typeof useConfigStore;
     };
+    /** Mock builds only: the slot areas' registry (`slot-areas.ts`). */
+    __slotAreas?: typeof import("@/features/shell/slots/slot-areas");
   }
 }
 

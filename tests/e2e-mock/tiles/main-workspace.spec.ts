@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
+
+import { activeTeamKey, holdLayout, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
+import {
+  TEAM_KEY,
+  cellTabs,
+  docKey,
+  docPath,
+  longMarkdown,
+  serveFiles,
+} from "./fixtures/file-tiles";
+
+/**
+ * Main's content area as the workspace slot (`tilesMainWorkspace`, with tiles and the bottom
+ * slot on): main is the primary area, its tiles and strip beside the Context nav; the bottom,
+ * bound to nothing, collapses to its one line; a file open lands as a tile in main with no viewer tab, and main's
+ * frame is the same node across a workspace and a team switch.
+ */
+
+const GUIDE = "guide.md";
+// The mock's second team, with more than one workspace.
+const ORG = "abacus/labs";
+const TEAM = "riverside";
+const RIVERSIDE = `${ORG}:${TEAM}`;
+/** The bottom slot's floor (`SLOT_FLOOR_PX`), its height while collapsed. */
+const SLOT_FLOOR = 160;
+
+// Every test here runs with both slot settings on, whatever project runs it, and starts on the
+// team, not on the Foreman's landing.
+test.beforeEach(async ({ page }) => {
+  await skipForemanLanding(page);
+  await page.addInitScript(() => {
+    localStorage.setItem("mock.tilesBottomSlot", "on");
+    localStorage.setItem("mock.tilesMainWorkspace", "on");
+  });
+});
+
+async function openMain(page: Page) {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+}
+
+const mainFrame = (page: Page) => page.locator("[data-workspace-slot='main']");
+const viewerTabs = (page: Page) =>
+  page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().openTabs[teamKey] ?? [],
+    TEAM_KEY,
+  );
+
+test("main holds the tiles and the strip beside the nav, and the empty bottom starts collapsed to its edge @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openMain(page);
+  // The one tile host is main's, the window's `main` landmark.
+  await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
+  await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
+  await expect(mainFrame(page).getByRole("main")).toBeVisible();
+  // The strip's row tops main; with no workspace open, the foreground's empty state fills it.
+  await expect(mainFrame(page).getByTestId("open-work-strip")).toBeVisible();
+  await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
+    1,
+  );
+  // The bottom: collapsed to its edge's floor, its Agents list beside it; the one CLI host stays
+  // mounted there, hidden. Its edge opens it again.
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  const section = page.getByTestId("terminal-section");
+  await expect.poll(async () => (await section.boundingBox())?.height).toBe(SLOT_FLOOR);
+  await expect(section.getByTestId("agents-dock")).toBeVisible();
+  const edge = page.getByTestId("terminal-drag-handle");
+  await edge.focus();
+  await edge.press("ArrowUp");
+  await expect
+    .poll(async () => (await section.boundingBox())?.height)
+    .toBeGreaterThan(SLOT_FLOOR + 10);
+  await expect(page.locator("[data-xterm-host]")).toHaveCount(1);
+  await expect(page.locator("[data-xterm-host]")).toBeHidden();
+  // The nav stays on main's left; no team viewer draws.
+  await expect(page.locator("[data-viewer-content]")).toHaveCount(0);
+});
+
+test("a file open lands as a tile in main, never as a viewer tab @p0", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openMain(page);
+  await serveFiles(page, { [GUIDE]: longMarkdown("Guide", "lanterns", 10) });
+  // The viewer's open, the sink every nav, palette and link open calls.
+  await page.evaluate(
+    ([teamKey, path]) => window.__stores!.useViewerStore.getState().openFile(teamKey, "", path),
+    [TEAM_KEY, docPath(GUIDE)] as const,
+  );
+  await expect
+    .poll(async () => Object.values(await cellTabs(page)).flat())
+    .toContain(docKey(GUIDE));
+  expect((await viewerTabs(page)).map((tab: { path: string }) => tab.path)).not.toContain(
+    docPath(GUIDE),
+  );
+  // And the title bar draws no viewer tabs to show it in.
+  await expect(page.getByTestId("title-bar-middle").getByRole("tab")).toHaveCount(0);
+});
+
+test("Settings (through its shortcuts row) and Agents from the palette open as page tiles in main @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openMain(page);
+  for (const [query, option, key] of [
+    ["View keyboard shortcuts", /^View keyboard shortcuts/, "page:settings"],
+    ["Agents", /^Agents\b/, "page:agents"],
+  ] as const) {
+    await page.evaluate(() => window.__stores!.useUiStore.setState({ commandPaletteOpen: true }));
+    // Typed first, as a person does: unfiltered, the action rows sit past the list's visible cap.
+    await page.getByRole("combobox", { name: /run an action/ }).fill(query);
+    await page.getByRole("option", { name: option }).first().click();
+    // The page's key, with any argument (Settings opens on its Shortcuts section).
+    const opened = async () =>
+      Object.values(await cellTabs(page))
+        .flat()
+        .find((k) => k === key || k.startsWith(`${key}/`));
+    await expect.poll(opened).toBeTruthy();
+    await expect(page.locator(`[data-tile-body="${await opened()}"]`).first()).toBeVisible();
+  }
+  expect(
+    (await viewerTabs(page))
+      .map((tab: { path: string }) => tab.path)
+      .filter((path: string) => path.startsWith("virtual://")),
+  ).toEqual([]);
+});
+
+// The agents world's team, whose content workspace runs a shell.
+const AGENTS_TEAM = "acme/widgets:default";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const SHELL = "demo-shell";
+
+/** Where keyboard focus is: in main's tiles, or elsewhere. */
+const focusInMainTiles = (page: Page) =>
+  page.evaluate(() => document.activeElement?.closest('[data-tile-area="main"]') != null);
+
+test("in main, a terminal's tile takes the terminal keys, and ⌘` from outside them lands in main's tiles @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(AGENTS_TEAM);
+  await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+  await holdLayout(page, AGENTS_TEAM);
+  // The shell moved into a tile beside its workspace's, as a Move to ▸ does.
+  const opened = await page.evaluate(
+    async ([module, teamKey, tabId, beside]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ module);
+      return openTerminalInTile(
+        teamKey,
+        { kind: "shell", tabId },
+        { beside, axis: "row", side: "after" },
+        null,
+      ) as { status: string };
+    },
+    ["/src/features/viewer/lib/tile-terminals.ts", AGENTS_TEAM, SHELL, CONTENT_WS] as const,
+  );
+  expect(opened.status).toBe("opened");
+  const tile = page.locator(`[data-tile-area="main"] [data-tile-body="${SHELL}"]`);
+  await tile.locator(".xterm").click();
+  await expect.poll(() => focusInMainTiles(page)).toBe(true);
+
+  // Find from the tile's terminal opens that terminal's find, as in the CLI's host: ⌘F on a Mac,
+  // ⌃⇧F elsewhere (⌃F is the shell's).
+  const mac = await page.evaluate(() => navigator.platform.startsWith("Mac"));
+  await page.keyboard.press(mac ? "Meta+f" : "Control+Shift+f");
+  await expect(tile.getByTestId("terminal-find-bar")).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // ⌘` from outside the tiles moves focus back into main's.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect.poll(() => focusInMainTiles(page)).toBe(false);
+  await page.keyboard.press("ControlOrMeta+Backquote");
+  await expect.poll(() => focusInMainTiles(page)).toBe(true);
+});
+
+test("main's frame is the same node across a workspace switch and a team switch @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=teams&tiles=on");
+  await expect.poll(() => mainSlotOn(page), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).not.toMatch(/undefined|null/);
+  const first = await activeTeamKey(page);
+  expect(first).not.toBe(RIVERSIDE);
+  await page.evaluate(
+    ([org, team]) => {
+      const store = window.__stores!.useOrgStore.getState();
+      store.setActiveOrg(org);
+      store.setActiveTeam(team);
+    },
+    [ORG, TEAM] as const,
+  );
+  await expect.poll(() => activeTeamKey(page), { timeout: 30_000 }).toBe(RIVERSIDE);
+  await expect(mainFrame(page)).toBeVisible();
+  await mainFrame(page).evaluate((el) => el.setAttribute("data-probe", "kept"));
+
+  // Another of the team's workspaces.
+  const other = await page.evaluate((teamKey) => {
+    const s = window.__stores!.useViewerStore.getState();
+    const ids = (s.workspaces[teamKey] ?? []).map((w: { id: string }) => w.id);
+    return ids.find((id: string) => id !== s.activeWorkspace[teamKey]) ?? null;
+  }, RIVERSIDE);
+  expect(other).not.toBeNull();
+  await page.evaluate(
+    ([teamKey, id]) => window.__stores!.useViewerStore.getState().switchWorkspace(teamKey, id),
+    [RIVERSIDE, other!] as const,
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+        RIVERSIDE,
+      ),
+    )
+    .toBe(other);
+  await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
+
+  // Back to the team the window started on.
+  const at = first.lastIndexOf(":");
+  await page.evaluate(
+    ([org, team]) => {
+      const store = window.__stores!.useOrgStore.getState();
+      store.setActiveOrg(org);
+      store.setActiveTeam(team);
+    },
+    [first.slice(0, at), first.slice(at + 1)] as const,
+  );
+  await expect.poll(() => activeTeamKey(page)).toBe(first);
+  await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
+});
+
+test("a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=teams&tiles=on");
+  await expect.poll(() => mainSlotOn(page), { timeout: 60_000 }).toBe(true);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).not.toMatch(/undefined|null/);
+  await page.evaluate(
+    ([org, team]) => {
+      const store = window.__stores!.useOrgStore.getState();
+      store.setActiveOrg(org);
+      store.setActiveTeam(team);
+    },
+    [ORG, TEAM] as const,
+  );
+  await expect.poll(() => activeTeamKey(page), { timeout: 30_000 }).toBe(RIVERSIDE);
+
+  // One of the team's workspaces that main isn't showing, bound to the bottom.
+  const w = await page.evaluate((teamKey) => {
+    const s = window.__stores!.useViewerStore.getState();
+    const id = (s.workspaces[teamKey] ?? [])
+      .map((ws: { id: string }) => ws.id)
+      .find((id: string) => id !== s.activeWorkspace[teamKey]);
+    return id ?? null;
+  }, RIVERSIDE);
+  expect(w).not.toBeNull();
+  await expect.poll(() => page.evaluate(() => window.__slotAreas !== undefined)).toBe(true);
+  const areaOf = () =>
+    page.evaluate(([teamKey, id]) => window.__slotAreas!.areaOfWorkspace(teamKey, id), [
+      RIVERSIDE,
+      w!,
+    ] as const);
+  expect(
+    await page.evaluate(
+      ([teamKey, id]) => {
+        const areas = window.__slotAreas!;
+        return areas.sendWorkspaceToArea(areas.workspaceScopeOf(teamKey, id)!, "bottom");
+      },
+      [RIVERSIDE, w!] as const,
+    ),
+  ).toBe(true);
+  expect(await areaOf()).toBe("bottom");
+  const bottom = page.locator("[data-tile-area='bottom']");
+  await expect(bottom.locator("[data-tile-host-mount]")).toBeVisible();
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveCount(0);
+
+  // The Workspaces page's open shows it in main: it leaves the bottom, which is empty again.
+  await page.getByRole("radio", { name: "Workspaces" }).click();
+  const row = page.locator(`[data-nav-pane='workspaces'] [data-workspace-row='${w}']`);
+  await row.locator("button[aria-current], button:not([aria-label])").first().click();
+  await expect.poll(areaOf).toBeNull();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+        RIVERSIDE,
+      ),
+    )
+    .toBe(w);
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
+  await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
+});
+
+test("on a narrow window, main's tiles keep the right bar docked as long as the tiles do without the slot @p1", async ({
+  page,
+}) => {
+  await openMain(page);
+  const tooNarrow = page.getByRole("button", { name: /window too narrow/ });
+  // 700 px: the host solves the row, the nav folding first, so the bar still docks.
+  await page.setViewportSize({ width: 700, height: 900 });
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
+  await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
+  await expect(tooNarrow).toHaveCount(0);
+  // Under a 500 px bar row the bar folds to its rail and says why.
+  await page.setViewportSize({ width: 520, height: 900 });
+  await expect(tooNarrow).toBeVisible();
+});

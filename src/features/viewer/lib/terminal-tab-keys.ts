@@ -3,7 +3,7 @@ import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { create } from "zustand";
 import { toast } from "sonner";
 
-import { CLI_HOST_SELECTOR } from "./cli-host";
+import { inTerminalArea } from "./cli-host";
 import { recordContextChange } from "./context-switch";
 
 import {
@@ -67,8 +67,6 @@ import { queryShown } from "@/shared/lib/warm-scopes";
 export const TERMINAL_TAB_ID_ATTR = "data-terminal-tab-id";
 /** Marks a terminal body with its session id, for the same reason. */
 export const TERMINAL_SESSION_ID_ATTR = "data-terminal-session-id";
-/** The CLI's terminal area (tile chrome, tab bars and terminal bodies). */
-const TERMINAL_AREA_SELECTOR = CLI_HOST_SELECTOR;
 
 // ---------------------------------------------------------------------------
 // Targets
@@ -96,7 +94,7 @@ function focusedElement(): Element | null {
 
 /** Keyboard focus is somewhere in the terminal area (a terminal, a tab pill, a find bar). */
 export function isFocusInTerminalArea(): boolean {
-  return focusedElement()?.closest(TERMINAL_AREA_SELECTOR) != null;
+  return inTerminalArea(focusedElement());
 }
 
 /** The tab whose pill holds keyboard focus. */

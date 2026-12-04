@@ -74,7 +74,9 @@ const workspace = {
 const mount = async () => {
   const view = render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+        <GlobalCli teamKey={TEAM} />
+      </SlotFrame>
     </TooltipProvider>,
   );
   await act(async () => {});
@@ -169,7 +171,9 @@ it("keeps the CLI host while isolating repo-card state across teams with collidi
   act(() => useOrgStore.setState({ activeTeamName: "beta" }));
   rerender(
     <TooltipProvider>
-      <GlobalCli teamKey={other} />
+      <SlotFrame area="bottom" label="Bottom" teamKey={other} asSlot={false} strip={null}>
+        <GlobalCli teamKey={other} />
+      </SlotFrame>
     </TooltipProvider>,
   );
   expect(screen.getByTestId("global-cli")).toBe(host);
@@ -211,7 +215,13 @@ it("as the bottom slot with no workspace: the strip with no chip, then the empty
   try {
     render(
       <TooltipProvider>
-        <SlotFrame area="bottom" teamKey={TEAM} asSlot strip={<OpenWorkStrip teamKey={TEAM} />}>
+        <SlotFrame
+          area="bottom"
+          label="Bottom"
+          teamKey={TEAM}
+          asSlot
+          strip={<OpenWorkStrip teamKey={TEAM} />}
+        >
           <GlobalCli teamKey={TEAM} hostTiles />
         </SlotFrame>
       </TooltipProvider>,

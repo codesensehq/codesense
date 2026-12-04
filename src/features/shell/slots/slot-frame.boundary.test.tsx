@@ -26,7 +26,13 @@ afterEach(() => {
 
 it("keeps the strip when the workspace crashes, and its retry brings the workspace back", () => {
   render(
-    <SlotFrame area="bottom" teamKey="acme:alpha" asSlot strip={<nav data-testid="strip" />}>
+    <SlotFrame
+      area="bottom"
+      label="Bottom"
+      teamKey="acme:alpha"
+      asSlot
+      strip={<nav data-testid="strip" />}
+    >
       <Cli />
     </SlotFrame>,
   );

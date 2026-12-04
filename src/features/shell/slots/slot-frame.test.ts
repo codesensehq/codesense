@@ -35,21 +35,37 @@ const elements = (source: string, tag: string) =>
   source.match(new RegExp(`<${tag}\\b[^>]*>`, "g")) ?? [];
 
 describe("one slot host", () => {
-  it("the bottom slot is one SlotFrame around the CLI, and the workbench mounts no tile host", () => {
+  it("main's and the bottom's slots are SlotFrames: main's around the primary area, the bottom's around the CLI", () => {
     const workbench = code("src/features/shell/components/workbench.tsx");
     const frames = elements(workbench, "SlotFrame");
-    expect(frames).toHaveLength(1);
-    expect(frames[0]).toMatch(/\sarea="bottom"/);
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toMatch(/\sarea="main"/);
+    expect(frames[1]).toMatch(/\sarea=\{BOTTOM_AREA\}/);
     expect(elements(workbench, "GlobalCli")).toHaveLength(1);
     expect(workbench).toMatch(/<SlotFrame\b[^>]*>\s*<GlobalCli\b[^>]*\/>\s*<\/SlotFrame>/);
-    expect(workbench).not.toMatch(/<(?:WorkspaceSlot|TileHostMount|TileHost)\b/);
+    // Main's frame holds its area's WorkspaceSlot, the primary one; no tile host of its own.
+    const slots = elements(workbench, "WorkspaceSlot");
+    expect(slots).toHaveLength(1);
+    expect(slots[0]).toMatch(/^<WorkspaceSlot\s+primary\s/);
+    expect(workbench).toMatch(
+      /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
+    );
+    // Each area's id is written once: main's on its frame, the bottom's in one constant that its
+    // frame and the collapse both read. WorkspaceSlot reads the id from its frame.
+    expect(workbench.match(/\barea="main"/g)).toHaveLength(1);
+    expect(workbench.match(/\bBOTTOM_AREA = "bottom"/g)).toHaveLength(1);
+    expect(workbench).not.toMatch(/\barea="bottom"/);
+    expect(workbench).toMatch(/\bareaShows\(s, BOTTOM_AREA,/);
+    expect(workbench).not.toMatch(/<(?:TileHostMount|TileHost)\b/);
   });
 
   it("the CLI draws its tiles through one WorkspaceSlot, the one place TileHostMount mounts", () => {
     const cli = code("src/features/viewer/components/global-cli.tsx");
     const slots = elements(cli, "WorkspaceSlot");
     expect(slots).toHaveLength(1);
-    expect(slots[0]).toMatch(/\sarea="bottom"\s+primary\s+landmark="tiles"/);
+    // The primary area unless main's slot holds that; its frame names it, so the CLI names none.
+    expect(slots[0]).toMatch(/\sprimary=\{primary\}/);
+    expect(cli).not.toMatch(/\barea=|\blandmark=|"area:/);
     expect(cli).not.toMatch(/<TileHostMount\b/);
     expect(elements(code(SLOT), "TileHostMount")).toHaveLength(1);
     // A satellite window is its own window: its one host is TileHostMount with the defaults.
@@ -76,14 +92,20 @@ describe("one slot host", () => {
 
   it("no other component draws a slot's frame or registers an area: main and right reuse these", () => {
     const frames = sources("src").filter((file) =>
-      /data-workspace-slot=|· No workspace/.test(code(file)),
+      /data-workspace-slot=|· No workspace|<HostBoundary\b/.test(code(file)),
     );
     expect(frames).toEqual([FRAME]);
+    // Structurally, too: an area's id reaches WorkspaceSlot only through the frame's context,
+    // which the frame keeps to itself, so a forked frame, whatever it marks, can host no area.
+    expect(code(FRAME)).toMatch(/^const FrameArea = createContext\b/m);
+    expect(code(FRAME)).not.toMatch(/export\s+const\s+FrameArea\b|export\s*\{[^}]*\bFrameArea\b/);
+    const providers = sources("src").filter((file) => /\bFrameArea\b/.test(code(file)));
+    expect(providers).toEqual([FRAME]);
     const slots = sources("src").filter((file) => /\bregisterSlotArea\(/.test(code(file)));
     expect(slots.sort()).toEqual([SLOT, "src/features/shell/slots/slot-areas.ts"].sort());
   });
 
-  it("nothing offers to open a workspace in main, which has no tile host yet", () => {
+  it("nothing offers to open a workspace in main by name: main is where every open lands", () => {
     const offers = sources("src").filter((file) =>
       /\b(?:Open|Move|Show|New workspace) (?:in|to) (?:▸ )?Main\b|Open in ▸|"Main ·/.test(
         code(file),

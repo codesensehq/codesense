@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { mainSlotOn } from "./fixtures/app-layout";
+
 /**
- * The Foreman workspace, with tiles on (`?tiles=on`): a start lands on it, focused in the bottom
- * pane and running the Foreman; no menu offers to close, end, delete or duplicate it; the
- * identity menu's Foreman item shows it, from another team too, and brings its Foreman back once
- * its tab has closed; and a Foreman that can't start (`?foreman=fails`) says why on the
- * workspace's setup line, with Retry and the setup guide.
+ * The Foreman workspace, with tiles on (`?tiles=on`): a start lands on it, focused in the
+ * foreground (the bottom pane, or main when main is the slot) and running the Foreman; no menu
+ * offers to close, end, delete or duplicate it; the identity menu's Foreman item shows it, from
+ * another team too, and brings its Foreman back once its tab has closed; and a Foreman that can't
+ * start (`?foreman=fails`) says why on the workspace's setup line, with Retry and the setup guide.
  */
 
 /** The Foreman workspace's id, from the file the app and the backend read it from. */
@@ -45,15 +47,18 @@ async function start(page: Page, search = "") {
   await expect.poll(async () => (await viewer(page)).active, { timeout: 60_000 }).toBe(FOREMAN);
 }
 
-test("a start lands on the Foreman workspace, focused and shown in the bottom pane @p0", async ({
+test("a start lands on the Foreman workspace, focused and shown in the foreground @p0", async ({
   page,
 }) => {
   await start(page);
   const v = await viewer(page);
   expect(v.open).toContain(FOREMAN);
-  // The bottom pane is shown, its tile drawn.
+  // The foreground is shown, its tile drawn: the bottom pane, or main when main is the slot.
   expect(v.terminalVisible).toBe(true);
-  await expect(page.locator(`[data-tile-body="${FOREMAN}"][data-tile-shown="true"]`)).toBeVisible();
+  const tile = page.locator(`[data-tile-body="${FOREMAN}"][data-tile-shown="true"]`);
+  await expect(tile).toBeVisible();
+  if (await mainSlotOn(page))
+    await expect(page.locator('[data-tile-area="main"]').locator(tile)).toBeVisible();
   const chip = page.locator(`[data-strip-chip="${FOREMAN}"]`);
   await expect(chip).toBeVisible();
   // Its tab runs the Foreman.

@@ -39,6 +39,7 @@ import {
 } from "@/shared/tiling/landmarks";
 
 import { slotAreas, unbindArea, useSlotAreas } from "./slot-areas";
+import { SlotFrame } from "./slot-frame";
 import { WorkspaceSlot } from "./workspace-slot";
 
 const TEAM = "acme:alpha";
@@ -81,10 +82,14 @@ function mountBoth() {
   return render(
     <>
       <div data-testid="bottom">
-        <WorkspaceSlot area="bottom" primary landmark="tiles" teamKey={TEAM} />
+        <SlotFrame area="bottom" label="Bottom" teamKey={TEAM} asSlot={false} strip={null}>
+          <WorkspaceSlot primary teamKey={TEAM} />
+        </SlotFrame>
       </div>
       <div data-testid="fourth">
-        <WorkspaceSlot area="test-fourth" landmark="area:test-fourth" teamKey={TEAM} />
+        <SlotFrame area="test-fourth" label="Fourth" teamKey={TEAM} asSlot={false} strip={null}>
+          <WorkspaceSlot teamKey={TEAM} />
+        </SlotFrame>
       </div>
     </>,
   );
@@ -108,6 +113,13 @@ it("the bottom's host draws the team as before, and the fourth area draws no sec
   expect(hosts[0]!.dataset).toMatchObject({ scope: TEAM, landmark: "tiles", role: "main" });
 });
 
+it("only the primary area draws the foreground's chrome: the team's grid over its host", () => {
+  mountBoth();
+  const grids = document.querySelectorAll<HTMLElement>("[data-cli-team]");
+  expect([...grids].map((grid) => grid.dataset.cliTeam)).toEqual([TEAM]);
+  expect(screen.getByTestId("bottom")).toContainElement(grids[0]!);
+});
+
 it("with nothing open, the fourth area's empty state opens the workspace palette", () => {
   mountBoth();
   const fourth = screen.getByTestId("fourth");
@@ -122,7 +134,11 @@ it("with nothing open, the fourth area's empty state opens the workspace palette
 });
 
 it("with no team, the fourth area's empty state says where a workspace comes from, with no button", () => {
-  render(<WorkspaceSlot area="test-fourth" landmark="area:test-fourth" teamKey={null} />);
+  render(
+    <SlotFrame area="test-fourth" label="Fourth" teamKey={null} asSlot={false} strip={null}>
+      <WorkspaceSlot teamKey={null} />
+    </SlotFrame>,
+  );
   const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
   expect(empty).toHaveTextContent("Open a context repo, then open a workspace to show it here.");
   expect(empty.querySelector("[data-testid=slot-area-open-palette]")).toBeNull();
@@ -183,4 +199,14 @@ it("the fourth area's empty state is its own F6 stop, after the tiles", () => {
     unregister();
     tiles.remove();
   }
+});
+
+it("draws only inside a SlotFrame, which names its area: outside one it throws", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(() => render(<WorkspaceSlot teamKey={TEAM} />)).toThrow(/inside a SlotFrame/);
+  } finally {
+    error.mockRestore();
+  }
+  expect(slotAreas()).toEqual([]);
 });

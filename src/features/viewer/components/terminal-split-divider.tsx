@@ -242,7 +242,13 @@ export function SlotEdge({
   };
   const resize: Omit<DragResizeOptions, "onTap"> = {
     getContainerSize: total,
-    getStartRatio: () => mainRatio,
+    // From the size the floors draw, not the saved ratio: a slot held at its floor drags from there.
+    getStartRatio: () => {
+      const h = total();
+      if (h <= 0) return mainRatio;
+      const f = slotFloorFor(h) / h;
+      return Math.min(1 - f, Math.max(f, mainRatio));
+    },
     getPos: (e) => (vertical ? e.clientY : e.clientX),
     // The floors are the only limits, as for the keys.
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>

@@ -204,6 +204,9 @@ describe("a Foreman entry that can't open says why", () => {
   });
 });
 
+// The show reads no slot: where the Foreman workspace draws, the bottom or main, is the window's
+// primary area's (`foreman-workspace-app.test.ts`), and `foreman-workspace.spec.ts` in each tiles
+// project.
 describe("with tiles on, the Foreman workspace", () => {
   beforeEach(() => {
     flags.tiles = true;

@@ -3,6 +3,8 @@ import { FileNavSlotHost } from "../slots/file-nav-slot-host";
 import { DockSlotHost } from "../slots/dock-slot-host";
 import { BottomAgentsDock } from "./bottom-agents-dock";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
+import { areaShows, useSlotAreas } from "../slots/slot-areas";
+import { WorkspaceSlot } from "../slots/workspace-slot";
 import { createPortal } from "react-dom";
 import {
   markSwitchRevealed,
@@ -52,6 +54,7 @@ import { registerRightPaneHost } from "@/features/viewer/lib/right-pane-host-reg
 import { unwrapDragWorkspaceId } from "@/features/viewer/lib/terminal-drag";
 import {
   isBottomSlot,
+  isMainSlot,
   isConsoleLayout,
   isTerminalColumnShown,
   isTerminalSplitShown,
@@ -89,6 +92,9 @@ interface ActiveDrag {
 /** Main's floor above the bottom slot and the slot's own: the slot's edge scales it down in a
  *  column too short for both, so neither is clipped. */
 const SLOT_FLOOR = `var(${SLOT_FLOOR_VAR}, ${SLOT_FLOOR_PX}px)`;
+
+/** The bottom slot's area id: its frame registers it, and the collapse reads what it shows. */
+const BOTTOM_AREA = "bottom";
 
 /**
  * The window's main row, owned by the shell. Its left column stacks the team views (each opened
@@ -167,12 +173,30 @@ export function Workbench() {
   // The bottom slot (`tilesBottomSlot`): always there with a team, sized only by its top edge. The
   // predicates below already say so; the layout reads it for the strip's row and the edge.
   const bottomSlot = useViewerStore(isBottomSlot);
+  // Main's slot (`tilesMainWorkspace`, which needs the bottom slot): main is the primary area,
+  // beside each team's nav, and the bottom is an area of its own.
+  const mainSlot = useViewerStore(isMainSlot);
+  // With nothing bound to it, the bottom starts collapsed to its edge's floor, its Agents list
+  // beside it; its edge expands it to the saved split again, for the rest of the session.
+  const [bottomExpanded, setBottomExpanded] = useState(false);
+  const bottomCollapsed = useSlotAreas(
+    (s) => mainSlot && !bottomExpanded && !areaShows(s, BOTTOM_AREA, cliTeam),
+  );
+  // The primary area's tile bodies draw in the main row's body layer, which carries its id with
+  // main's slot on.
+  const primaryArea = useSlotAreas((s) => s.areas.find((a) => a.primary)?.id);
   // D39: the CLI's chrome is one setting for every team.
   const terminalVisible = useTerminalVisible();
   const terminalColumnShown = useViewerStore((s) => isTerminalColumnShown(s, cliTeam !== null));
   const terminalSplitShown = useViewerStore((s) => isTerminalSplitShown(s, cliTeam !== null));
   const terminalSplitRatio = useTerminalSplitRatio();
   const setTerminalSplitRatio = useViewerStore((s) => s.setTerminalSplitRatio);
+  // Collapsed, the split reads as all main: the bottom holds its floor until its edge moves.
+  const splitRatio = bottomCollapsed ? 1 : terminalSplitRatio;
+  const setSlotRatio = (ratio: number) => {
+    setBottomExpanded(true);
+    setTerminalSplitRatio(ratio);
+  };
   // Full screen needs a view to give way to: with the active team not (yet) open, the empty-state
   // ladder stays reachable beside the CLI.
   const isConsole = useViewerStore((s) => isConsoleLayout(s, shownTeam !== null));
@@ -305,15 +329,13 @@ export function Workbench() {
               CLI shows as a pane. */}
             <div
               data-testid="workbench-viewer-region"
-              className="relative flex flex-col overflow-hidden min-h-0"
+              className={`relative flex ${mainSlot ? "flex-row" : "flex-col"} overflow-hidden min-h-0`}
               style={
                 isConsole
                   ? { display: "none" }
                   : {
                       flex:
-                        cliTeam && terminalSplitShown
-                          ? `var(${TERM_SPLIT_VAR}, ${terminalSplitRatio})`
-                          : 1,
+                        cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1,
                       // Main keeps its floor above the slot whatever the saved ratio.
                       ...(bottomSlot && cliTeam ? { minHeight: SLOT_FLOOR } : {}),
                     }
@@ -334,7 +356,11 @@ export function Workbench() {
                 // while another team is active); its view renders only while the gate keeps it.
                 <div
                   key={tk}
-                  className="flex-1 min-h-0 overflow-hidden"
+                  className={
+                    mainSlot
+                      ? "flex-none min-h-0 overflow-hidden"
+                      : "flex-1 min-h-0 overflow-hidden"
+                  }
                   style={{
                     // Settings is a tab inside the team's view, so the view stays visible for it.
                     display: teamPaneVisible({
@@ -361,11 +387,30 @@ export function Workbench() {
                         />
                       }
                     >
-                      <TeamWorkspaceView teamKey={tk} />
+                      <TeamWorkspaceView teamKey={tk} viewer={!mainSlot} />
                     </ErrorBoundary>
                   )}
                 </div>
               ))}
+              {mainSlot && (
+                // Main's slot, beside the nav and outside the team views, so a team switch never
+                // remounts it. Its strip is the workspace tray; the empty-state ladder stands in
+                // for it with no team on screen.
+                <div
+                  className="flex min-w-0 flex-1 overflow-hidden"
+                  style={cliTeam && !showTeamEmptyState ? undefined : { display: "none" }}
+                >
+                  <SlotFrame
+                    area="main"
+                    label="Main"
+                    teamKey={cliTeam}
+                    asSlot
+                    strip={workspaceTray}
+                  >
+                    <WorkspaceSlot primary teamKey={cliTeam} />
+                  </SlotFrame>
+                </div>
+              )}
             </div>
 
             {/* SW-FX-8: the split divider is drawn in the pane layout whether the CLI shows or is
@@ -379,8 +424,8 @@ export function Workbench() {
                   containerRef={leftColumnRef}
                   axis="vertical"
                   place="bottom"
-                  mainRatio={terminalSplitRatio}
-                  setMainRatio={setTerminalSplitRatio}
+                  mainRatio={splitRatio}
+                  setMainRatio={setSlotRatio}
                   dragVar={TERM_SPLIT_VAR}
                 />
               ) : (
@@ -420,7 +465,7 @@ export function Workbench() {
                       ? { flex: 1 }
                       : {
                           flex: terminalSplitShown
-                            ? `calc(1 - var(${TERM_SPLIT_VAR}, ${terminalSplitRatio}))`
+                            ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`
                             : "0 0 0px",
                           ...(bottomSlot ? { minHeight: SLOT_FLOOR } : {}),
                         }
@@ -432,13 +477,20 @@ export function Workbench() {
                   ) : (
                     <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />
                   ))}
+                {/* With main's slot on, the tray is main's strip, and the bottom's CLI draws the
+                  bottom's own area, not the foreground. */}
                 <SlotFrame
-                  area="bottom"
+                  area={BOTTOM_AREA}
+                  label="Bottom"
                   teamKey={cliTeam}
                   asSlot={bottomSlot}
-                  strip={workspaceTray}
+                  strip={mainSlot ? null : workspaceTray}
                 >
-                  <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />
+                  <GlobalCli
+                    teamKey={cliTeam}
+                    hostTiles={terminalSectionShown}
+                    primary={!mainSlot}
+                  />
                 </SlotFrame>
               </div>
             </ErrorBoundary>
@@ -452,6 +504,7 @@ export function Workbench() {
                 ref={bodyLayerRef}
                 aria-label="Tiles"
                 data-tile-body-layer=""
+                data-tile-area={mainSlot ? primaryArea : undefined}
                 className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
               />
             )}

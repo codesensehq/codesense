@@ -149,6 +149,36 @@ function HarnessNoHost({ ptyKey }: { ptyKey: (e: KeyboardEvent) => void }) {
   );
 }
 
+/** A tile of a slot area, outside the CLI's host: a terminal's (with a session) or a file's. */
+function HarnessTile({
+  ptyKey,
+  terminal,
+}: {
+  ptyKey: (e: KeyboardEvent) => void;
+  terminal: boolean;
+}) {
+  const ptyRef = useRef<HTMLDivElement>(null);
+  useWorkspaceCycleIntercept("/repo");
+  useEffect(() => {
+    const node = ptyRef.current;
+    if (!node) return;
+    const handler = (e: KeyboardEvent) => ptyKey(e);
+    node.addEventListener("keydown", handler);
+    return () => node.removeEventListener("keydown", handler);
+  }, [ptyKey]);
+  return (
+    <section data-tile-area="main">
+      <div data-tile-frame="ws-1">
+        <div data-terminal-session-id={terminal ? "s1" : undefined}>
+          <div ref={ptyRef} data-testid="pty-mock" tabIndex={-1}>
+            pty
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function press(pty: Element, init: KeyboardEventInit): KeyboardEvent {
   const event = keydown(init as KeyboardEventInit & { key: string });
   pty.dispatchEvent(event);
@@ -306,6 +336,22 @@ describe("useWorkspaceCycleIntercept — every intercepted chord delegates to th
   it("does NOT intercept cycle keystrokes outside [data-xterm-host] — falls through to bubble", () => {
     const ptyKey = vi.fn();
     const { getByTestId } = render(<HarnessNoHost ptyKey={ptyKey} />);
+    press(getByTestId("pty-mock"), { key: "]", metaKey: true, altKey: true });
+    expect(runFor("viewer.cycle-workspace-next")).not.toHaveBeenCalled();
+    expect(ptyKey).toHaveBeenCalledTimes(1);
+  });
+
+  it("intercepts in a terminal's tile of a slot area, outside the CLI's host", () => {
+    const ptyKey = vi.fn();
+    const { getByTestId } = render(<HarnessTile ptyKey={ptyKey} terminal />);
+    press(getByTestId("pty-mock"), { key: "]", metaKey: true, altKey: true });
+    expect(runFor("viewer.cycle-workspace-next")).toHaveBeenCalledTimes(1);
+    expect(ptyKey).not.toHaveBeenCalled();
+  });
+
+  it("does NOT intercept in a file's tile of a slot area", () => {
+    const ptyKey = vi.fn();
+    const { getByTestId } = render(<HarnessTile ptyKey={ptyKey} terminal={false} />);
     press(getByTestId("pty-mock"), { key: "]", metaKey: true, altKey: true });
     expect(runFor("viewer.cycle-workspace-next")).not.toHaveBeenCalled();
     expect(ptyKey).toHaveBeenCalledTimes(1);

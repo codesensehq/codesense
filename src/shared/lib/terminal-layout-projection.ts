@@ -106,6 +106,9 @@ export interface TerminalLayoutProjection {
    *  readers ignore the saved terminal visibility and layout mode. Unset until read, which is
    *  off. Never persisted. */
   bottomSlot?: boolean;
+  /** Whether main's content area is a workspace slot this session (`tilesMainWorkspace`). Unset
+   *  until read, which is off. Never persisted. */
+  mainSlot?: boolean;
 }
 
 /** The viewer-held part of a workspace's grid: its paned remote tabs, each
@@ -158,7 +161,9 @@ export type LayoutInput =
   /** Tiles are on (or off) this session. */
   | { kind: "tiles"; on: boolean }
   /** The bottom of the window is a workspace slot (or not) this session. */
-  | { kind: "bottomSlot"; on: boolean };
+  | { kind: "bottomSlot"; on: boolean }
+  /** Main's content area is a workspace slot (or not) this session. */
+  | { kind: "mainSlot"; on: boolean };
 
 /** `applied` — the projection moved; `stale` — an old or duplicate input,
  *  dropped; `resync` — the viewer missed changes (an unknown member, a new
@@ -685,6 +690,10 @@ export function applyLayoutInput(
     if ((prev.bottomSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
     return { next: { ...prev, bottomSlot: input.on }, outcome: "applied" };
   }
+  if (input.kind === "mainSlot") {
+    if ((prev.mainSlot ?? false) === input.on) return { next: prev, outcome: "stale" };
+    return { next: { ...prev, mainSlot: input.on }, outcome: "applied" };
+  }
   const current = prev.grids ?? {};
   if (input.kind === "viewer-grid" || input.kind === "viewer-grids") {
     let grids: Record<string, ViewerGrid>;
@@ -737,7 +746,11 @@ function applyMemberInput(
   prev: TerminalLayoutProjection,
   input: Exclude<
     LayoutInput,
-    { kind: "viewer-grid" } | { kind: "viewer-grids" } | { kind: "tiles" } | { kind: "bottomSlot" }
+    | { kind: "viewer-grid" }
+    | { kind: "viewer-grids" }
+    | { kind: "tiles" }
+    | { kind: "bottomSlot" }
+    | { kind: "mainSlot" }
   >,
   now: number,
 ): { next: TerminalLayoutProjection; outcome: LayoutApplyOutcome } {
@@ -862,6 +875,7 @@ function applyMemberInput(
         grids: prev.grids ?? {},
         ...(prev.tiles ? { tiles: true } : {}),
         ...(prev.bottomSlot ? { bottomSlot: true } : {}),
+        ...(prev.mainSlot ? { mainSlot: true } : {}),
       },
       outcome: incomplete ? "resync" : "applied",
     };

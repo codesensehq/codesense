@@ -7256,6 +7256,24 @@ function backgroundSetupEqual(
  * `patchWorkspaceSetupList` this targets a workspace in ANY status — the setup
  * badge outlives the `"creating"` → `"ready"` flip — keyed only by id.
  */
+/** Opens `filePath` somewhere other than the viewer, saying whether it did. */
+export type MainOpenRedirect = (
+  teamKey: string,
+  filePath: string,
+  opts: { preview: boolean; keepLayout: boolean },
+) => boolean;
+
+let mainOpenRedirect: MainOpenRedirect | null = null;
+
+/**
+ * Installs what a viewer open (`openFile`, `openFilePreview`) asks first: with main's slot on, the
+ * open becomes a tile in main and the viewer adds no tab (`main-open-redirect.ts`, installed at
+ * boot). Null, the default, leaves every open to the viewer. The store imports no tile code.
+ */
+export function setMainOpenRedirect(redirect: MainOpenRedirect | null): void {
+  mainOpenRedirect = redirect;
+}
+
 export function setWorkspaceBackgroundSetup(
   list: Workspace[] | undefined,
   workspaceId: string,
@@ -8055,6 +8073,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   openFile: (teamKey, repoPath, filePath, opts) => {
+    if (mainOpenRedirect?.(teamKey, filePath, { preview: false, keepLayout: !!opts?.keepLayout }))
+      return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFile: ${filePath} in ${repoPath} (team ${teamKey})`);
     set((s) => ({
@@ -8109,6 +8129,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   openFilePreview: (teamKey, repoPath, filePath, opts) => {
     // Browsing onto a tab a satellite holds changes nothing: `main`'s preview tab stays.
     if (heldBySatellite(get(), teamKey, filePath)) return;
+    if (mainOpenRedirect?.(teamKey, filePath, { preview: true, keepLayout: !!opts?.keepLayout }))
+      return;
     if (!opts?.keepLayout && teamKey === getActiveTeamKey()) beginContextNavigation();
     logger.debug("viewer", `openFilePreview: ${filePath} in ${repoPath} (team ${teamKey})`);
     set((s) => ({

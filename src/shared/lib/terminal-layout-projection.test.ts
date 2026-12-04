@@ -235,6 +235,26 @@ describe("applyLayoutInput — the projection's one way in", () => {
       ).toBe("stale");
     });
 
+    it("main's slot mirror is its own input, kept across a snapshot, and stale twice", () => {
+      const base = tilesOn(hydrate(tiled()));
+      const on = applyLayoutInput(base, { kind: "mainSlot", on: true });
+      expect(on.outcome).toBe("applied");
+      expect(on.next.mainSlot).toBe(true);
+      expect(on.next.bottomSlot).toBeUndefined();
+      expect(on.next.byKey).toBe(base.byKey);
+      const again = applyLayoutInput(on.next, { kind: "mainSlot", on: true });
+      expect(again.outcome).toBe("stale");
+      expect(again.next).toBe(on.next);
+      const later = applyLayoutInput(on.next, {
+        kind: "snapshot",
+        replies: [live(snapshot("e1", 2, tiled().workspaces))],
+      }).next;
+      expect(later.mainSlot).toBe(true);
+      expect(applyLayoutInput(EMPTY_TERMINAL_LAYOUT, { kind: "mainSlot", on: false }).outcome).toBe(
+        "stale",
+      );
+    });
+
     it("the same flag twice is stale and keeps every object", () => {
       const on = tilesOn(hydrate(tiled()));
       const again = applyLayoutInput(on, { kind: "tiles", on: true });

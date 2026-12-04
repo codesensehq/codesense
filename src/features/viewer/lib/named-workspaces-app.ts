@@ -17,6 +17,11 @@
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
 import {
+  sendWorkspaceToArea,
+  slotAreas,
+  workspaceScopeOf,
+} from "@/features/shell/slots/slot-areas";
+import {
   agentBasename,
   connectAgentSession,
   makeRealLaunchDeps,
@@ -61,6 +66,7 @@ import {
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
   selectRunningTerminalTabIndex,
+  setMainOpenRedirect,
   useViewerStore,
   type TerminalTab,
 } from "@/shared/stores/viewer-store";
@@ -70,6 +76,7 @@ import { useAgentListProjectionStore } from "./agent-list-projection";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
 import { rememberAgentLaunch } from "./agent-launch-retry";
+import { openInMain } from "./main-open-redirect";
 import { setUntitledOpener } from "./tile-key-actions";
 
 /** The `agentKey` a plain terminal tab records. */
@@ -102,6 +109,17 @@ function showInViewer(
     focus,
     ...(spawn === false ? { spawn } : {}),
   });
+}
+
+/**
+ * Shows `teamKey`'s open workspace `id` in the window's primary area, whatever its id: one another
+ * area shows moves to it (`sendWorkspaceToArea`), so it is never drawn twice. Nothing when it isn't
+ * open, or before the primary area registers.
+ */
+export function showInPrimaryArea(teamKey: string, id: string): void {
+  const primary = slotAreas().find((a) => a.primary);
+  const key = workspaceScopeOf(teamKey, id);
+  if (primary && key) sendWorkspaceToArea(key, primary.id);
 }
 
 /**
@@ -505,8 +523,8 @@ function foremanTeamKey(): string {
 export type ForemanShow = { shown: true } | { shown: false; reason: string };
 
 /**
- * Shows the Foreman workspace, focused, in the slot it opens in (the bottom one, made visible
- * at its saved size), starting or resuming its agent as any saved workspace does; an open one
+ * Shows the Foreman workspace, focused, in the window's primary area (main with its slot on, else
+ * the bottom), moved there from any area that shows it, starting or resuming its agent as any saved workspace does; an open one
  * whose Foreman has stopped (its tab closed, its CLI exited) gets it back. Not shown with tiles
  * off, or when it doesn't exist (its saved workspaces could not be read).
  */
@@ -521,6 +539,7 @@ export async function showForemanWorkspace(): Promise<ForemanShow> {
   if (!(await showNamedWorkspace(teamKey, FOREMAN_WORKSPACE_ID))) {
     return { shown: false, reason: "it has no saved record" };
   }
+  showInPrimaryArea(teamKey, FOREMAN_WORKSPACE_ID);
   const row = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
   if (wasOpen && row) await relaunchStopped(teamKey, FOREMAN_WORKSPACE_ID, row.agents);
   return { shown: true };
@@ -571,6 +590,7 @@ export function bootNamedWorkspaces(): Promise<void> {
     setDiscardedAgentsStopper(stopDiscarded);
     setDiscardedTabsDropper(dropJoinedTabs);
     setUntitledOpener(openUntitledForOpen);
+    setMainOpenRedirect(openInMain);
     try {
       await loadNamedWorkspaces();
       // Only over a load that worked: a write now could replace a record it failed to read.

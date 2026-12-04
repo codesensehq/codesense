@@ -45,6 +45,22 @@ export const useRightBarDock = create<RightBarDockState>(() => ({
   hosted: false,
 }));
 
+let hostHolds = 0;
+
+/** Marks the row as solved by a tile host until the returned release. The row stays hosted while
+ *  any host holds it, so a remount whose new host lands before the old one leaves keeps it. */
+export function holdHostedRow(): () => void {
+  hostHolds += 1;
+  useRightBarDock.setState({ hosted: true });
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    hostHolds -= 1;
+    if (hostHolds === 0) useRightBarDock.setState({ hosted: false });
+  };
+}
+
 /** The bar row for a main row `mainRow` px wide and a nav that gives `navGives` px. */
 export const barRowOf = (mainRow: number, navGives: number) =>
   Math.max(0, mainRow - BAR_RAIL_PX - navGives);

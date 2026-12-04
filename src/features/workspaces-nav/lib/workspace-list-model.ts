@@ -15,7 +15,7 @@ export type WorkspaceKind = "story" | "named" | "scratch";
 export interface WorkspaceListRow {
   id: string;
   name: string;
-  /** Open in the bottom pane. */
+  /** Open in the window: in main's slot or below it. */
   open: boolean;
   /** Saved at least once. A story's workspace counts as saved: it always comes back. */
   saved: boolean;

@@ -15,7 +15,7 @@ export interface TerminalColumnState {
 
 /** The slice that says whether the bottom of the window is a workspace slot. */
 export interface BottomSlotState {
-  terminalLayout?: { bottomSlot?: boolean };
+  terminalLayout?: { bottomSlot?: boolean; mainSlot?: boolean };
 }
 
 /**
@@ -27,6 +27,15 @@ export interface BottomSlotState {
  */
 export function isBottomSlot(s: BottomSlotState): boolean {
   return s.terminalLayout?.bottomSlot === true;
+}
+
+/**
+ * Whether main's content area is a workspace slot this session (`tilesMainWorkspace`, mirrored
+ * once at boot into the store's `terminalLayout.mainSlot`). It needs the bottom slot: with that
+ * off it reads as off, so the window is the bottom slot's alone.
+ */
+export function isMainSlot(s: BottomSlotState): boolean {
+  return isBottomSlot(s) && s.terminalLayout?.mainSlot === true;
 }
 
 /**
@@ -70,6 +79,12 @@ export function isTerminalVisible(
   return isBottomSlot(s) || s.terminalVisible;
 }
 
+/** Whether a new workspace opens in the bottom slot: it is on and main hosts no workspace. With
+ *  main's slot on, a new workspace opens in main. */
+export function opensInBottom(s: BottomSlotState): boolean {
+  return isBottomSlot(s) && !isMainSlot(s);
+}
+
 /**
  * The panes ⌘` cycles through, in order: the viewer unless the CLI is full screen, the terminal
  * unless the layout is collapsed ("viewer"), then the scratch note while it is open. The bottom
@@ -86,8 +101,14 @@ export function cyclePanesOf(
   return panes;
 }
 
-/** What "New workspace" reads: with the bottom slot on it names the place the workspace opens in,
- *  since main shows no workspace yet. */
+/** What "New workspace" reads: while a new workspace opens in the bottom slot
+ *  ({@link opensInBottom}) it names the place, since main shows no workspace then. */
 export function newWorkspaceLabel(bottomSlot: boolean): string {
   return bottomSlot ? "New workspace in Bottom" : "New workspace";
+}
+
+/** What a closed workspace's Open reads: "Open below" while workspaces open below main, and
+ *  "Open" while main's slot ({@link isMainSlot}), the primary area, shows them. */
+export function openWorkspaceLabel(mainSlot: boolean): string {
+  return mainSlot ? "Open" : "Open below";
 }
