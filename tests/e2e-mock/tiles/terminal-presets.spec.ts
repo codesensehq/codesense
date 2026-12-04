@@ -54,6 +54,10 @@ test("the picker shows for a workspace's terminals, and each preset draws them a
   await expect(picker).toHaveAttribute("data-target", "tabs");
   for (const preset of ["rows", "grid", "columns"] as const) {
     await picker.click();
+    // The pointer rests on the picker after the click, so its shortcut tooltip opens over the
+    // menu: move it off and let the tooltip close before choosing.
+    await page.mouse.move(0, 0);
+    await expect(page.locator('[data-slot="tooltip-content"]')).toHaveCount(0);
     await page.getByTestId(`cli-chrome-layout-${preset}`).click();
     await expect.poll(async () => (await activeGrid(page)).preset).toBe(preset);
     expect((await activeGrid(page)).paned).toEqual(tabs);

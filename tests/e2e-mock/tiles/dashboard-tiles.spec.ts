@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Frame, type Page } from "@playwright/test";
 
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { evaluateRetried } from "./fixtures/evaluate";
 import {
   STORES,
   docKey,
@@ -107,15 +108,18 @@ const askSessions = (page: Page, id: string) =>
 const receivedTypes = async (page: Page, id: string) =>
   (await probeCounts(page, id)).received.map((m) => (m.data as { type?: string } | null)?.type);
 
-/** Adds `key` to `cell` as its shown tab, as an open into a focused tile does. */
+/** Adds `key` to `cell` as its shown tab, as an open into a focused tile does. A tab already
+ *  there is only shown, so a retried call adds it once. */
 const addTab = (page: Page, cell: string, key: string) =>
-  page.evaluate(
+  evaluateRetried(
+    page,
     async ([cells, teamKey, cell, key]) => {
       const { useTileCellTabs } = await import(/* @vite-ignore */ cells);
       type Tabs = { keys: string[]; active: string };
       useTileCellTabs.getState().update(teamKey, (byCell: Map<string, Tabs>) => {
         const tabs = byCell.get(cell) ?? { keys: [cell], active: cell };
-        return new Map(byCell).set(cell, { keys: [...tabs.keys, key], active: key });
+        const keys = tabs.keys.includes(key) ? tabs.keys : [...tabs.keys, key];
+        return new Map(byCell).set(cell, { keys, active: key });
       });
     },
     [STORES.cells, TEAM_KEY, cell, key] as const,
@@ -193,11 +197,14 @@ test("hidden dashboards past the keep-alive cap are marked unloaded, and one sho
   await openDashboards(page, ids);
   // The right bar's pins stay mounted, hidden, and count toward the cap: with none, only the
   // dashboards count.
-  await page.evaluate(async () => {
-    const module = "/src/features/shell/lib/pinned-edge-store.ts";
-    const { usePinnedEdge } = await import(/* @vite-ignore */ module);
-    usePinnedEdge.setState({ pins: [], open: null });
-  });
+  await evaluateRetried(
+    page,
+    async (module) => {
+      const { usePinnedEdge } = await import(/* @vite-ignore */ module);
+      usePinnedEdge.setState({ pins: [], open: null });
+    },
+    "/src/features/shell/lib/pinned-edge-store.ts",
+  );
   const cell = dashboardKey(ids[0]);
   await writeLayout(page, TEAM_KEY, leaf(cell));
   await loaded(page, ids[0]);

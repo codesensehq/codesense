@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { Page } from "@playwright/test";
 
+import { evaluateRetried } from "./evaluate";
 import type { SavedNode } from "./tile-host";
 
 /**
@@ -30,10 +31,13 @@ export async function holdLayout(page: Page, teamKey: string) {
     viewer.setTerminalVisible(true);
   }, teamKey);
   // Every layout save from the window has landed, so none lands on top of a later write.
-  await page.evaluate(async () => {
-    const client = "/src/shared/stores/layout-store-client.ts";
-    await (await import(/* @vite-ignore */ client)).flushGroupCommits();
-  });
+  await evaluateRetried(
+    page,
+    async (client) => {
+      await (await import(/* @vite-ignore */ client)).flushGroupCommits();
+    },
+    "/src/shared/stores/layout-store-client.ts",
+  );
 }
 
 /** Writes `root` to the team's layout file as another writer (an agent) would. */

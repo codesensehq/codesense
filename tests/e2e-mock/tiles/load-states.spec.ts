@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { holdLayout } from "./fixtures/app-layout";
+import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 /**
@@ -107,19 +109,23 @@ async function start(page: Page, url: string, tree: SavedNode) {
   await expect.poll(() => viewerLoaded(page), { timeout: 20_000 }).toBe(true);
 }
 
-/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop calls it. */
+/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop calls it. The page keeps
+ *  each call's answer by its id, so a retried call answers as its first run did. */
 const openAgent = (page: Page, name: string, target: Record<string, unknown>) =>
-  page.evaluate(
-    async ([org, teamKey, name, target]) => {
+  evaluateRetried(
+    page,
+    async ([org, teamKey, name, target, call]) => {
+      const answers = ((window as unknown as Answers).__openAnswers ??= {});
+      if (call in answers) return answers[call];
       const tiles = "/src/features/viewer/lib/tile-terminals.ts";
       const sessions = "/src/features/inbox/hooks/use-inbox-sessions.ts";
       const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
       const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
       const ref = { kind: "agent", org, team: "default", name };
       const rows = useInboxSessionsStore.getState().sessions;
-      return openTerminalInTile(teamKey, ref, target, rows) as { status: string };
+      return (answers[call] = openTerminalInTile(teamKey, ref, target, rows) as { status: string });
     },
-    [ORG, TEAM_KEY, name, target] as const,
+    [ORG, TEAM_KEY, name, target, randomUUID()] as const,
   );
 
 function expectNoEmptyFrame(samples: Sample[]) {

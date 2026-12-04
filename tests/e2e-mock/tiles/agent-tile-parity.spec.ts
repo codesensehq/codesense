@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
+import { randomUUID } from "node:crypto";
+
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { evaluateRetried, type Answers } from "./fixtures/evaluate";
 import { flipKey } from "./fixtures/flip-key";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split } from "./fixtures/tile-host";
@@ -24,17 +27,24 @@ const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
 const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
-/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. */
+/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. The page
+ *  keeps each call's answer by its id, so a retried call answers as its first run did. */
 const openAgent = (page: Page, name: Worker, target: Record<string, unknown>) =>
-  page.evaluate(
-    async ([tiles, sessions, teamKey, org, name, target]) => {
+  evaluateRetried(
+    page,
+    async ([tiles, sessions, teamKey, org, name, target, call]) => {
+      const answers = ((window as unknown as Answers).__openAnswers ??= {});
+      if (call in answers) return answers[call] as { status: string; key?: string };
       const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
       const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
       const ref = { kind: "agent", org, team: "default", name };
       const rows = useInboxSessionsStore.getState().sessions;
-      return openTerminalInTile(teamKey, ref, target, rows) as { status: string; key?: string };
+      return (answers[call] = openTerminalInTile(teamKey, ref, target, rows) as {
+        status: string;
+        key?: string;
+      });
     },
-    [TILES, SESSIONS, TEAM_KEY, ORG, name, target] as const,
+    [TILES, SESSIONS, TEAM_KEY, ORG, name, target, randomUUID()] as const,
   );
 
 const viewerLoaded = (page: Page) =>
