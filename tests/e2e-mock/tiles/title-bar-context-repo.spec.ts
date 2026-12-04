@@ -116,6 +116,8 @@ test("Help › CodeSense Documentation opens the docs page @p0", async ({ page }
   });
 
   await page.evaluate(() => window.__stores!.useUiStore.setState({ commandPaletteOpen: true }));
+  // Typed first, as a person does: unfiltered, the action rows sit past the list's visible cap.
+  await page.getByRole("combobox", { name: /run an action/ }).fill("CodeSense Documentation");
   await page.getByRole("option", { name: /^CodeSense Documentation/ }).click();
 
   await expect
