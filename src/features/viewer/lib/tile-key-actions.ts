@@ -912,7 +912,8 @@ export function openChangeInTiles(
  * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is; `by` records the layout
  * step as that actor's (the person by default); `onScreenOnly` as in `tryOpenKeyInTiles`.
  * `keyTeam` keys the file by another team's content (its `doc:` ref), opening it in this scope's
- * tiles. False with the flag off, for a private file that replaces none of the team's and for a
+ * tiles. `besideKey` opens it beside the tile holding that key (`openKeyBesideKey`), and where it
+ * can't, as without it. False with the flag off, for a private file that replaces none of the team's and for a
  * path no tile key holds, so today's open runs. The override is noted only once the file is in
  * the tiles: when every tile is full nothing is.
  */
@@ -926,6 +927,7 @@ export function openFileInTiles(
     keyTeam?: string;
     by?: LayoutActor;
     onScreenOnly?: boolean;
+    besideKey?: string;
   },
 ): boolean {
   if (!tileKeysOn()) return false;
@@ -940,7 +942,13 @@ export function openFileInTiles(
   // The team file another window holds is not the file asked for: the private one opens as today.
   const team = contentRoot ? itemKeyOfTileTab(teamKey, key) : null;
   if (team && satelliteHolds(teamKey, team.id)) return false;
-  const placed = placeKeyInTiles(scopeId, key, options);
+  const beside =
+    options?.besideKey &&
+    openKeyBesideKey(scopeId, key, options.besideKey, {
+      focus: options.focus ?? true,
+      by: options.by,
+    });
+  const placed = beside ? "opened" : placeKeyInTiles(scopeId, key, options);
   if (placed === "off") return false;
   if (placed === "opened" && !isTileFileEditing(key)) {
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
