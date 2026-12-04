@@ -29,7 +29,10 @@ export function sayIfCloseFails(close: Promise<CloseResult>, label: string): voi
     },
     (err: unknown) => {
       logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(err)}`);
-      toast.error(title, { description: `${userFacingErrorMessage(err)} The tab is still open.` });
+      // The reason is a sentence before the next one: it ends with a stop.
+      const why = userFacingErrorMessage(err).trimEnd();
+      const stop = /[.!?…]$/.test(why) ? "" : ".";
+      toast.error(title, { description: `${why}${stop} The tab is still open.` });
     },
   );
 }
