@@ -772,7 +772,12 @@ describe("Workbench: the bottom slot", () => {
       expect(section().style.minHeight).toBe("");
       // jsdom keeps a var() flex beside the longhands written after it, so read the grow.
       expect(region().style.flexGrow).toBe("1");
-      expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+      // The strip hides with the slot, so its top edge stays as the pane's kept border: a
+      // collapsed button that opens it again.
+      const kept = q("[data-testid='terminal-drag-handle']")!;
+      expect(kept).toHaveAttribute("role", "button");
+      expect(kept).toHaveAttribute("aria-expanded", "false");
+      expect(kept.getAttribute("aria-label")).toMatch(/^Expand bottom slot/);
 
       act(() => toggle.run());
       expect(useViewerStore.getState().layoutMode).toBe("shared");
@@ -781,6 +786,29 @@ describe("Workbench: the bottom slot", () => {
       expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");
     } finally {
       tilesFlag.on = false;
+    }
+  });
+
+  it("a saved hidden slot starts hidden, and its kept edge opens it at the saved size", async () => {
+    for (const open of ["click", "Enter"] as const) {
+      seed({
+        layoutMode: "viewer",
+        terminalVisible: false,
+        lastTerminalMode: "shared",
+        terminalSplitRatio: 0.6,
+      });
+      slotOn();
+      await mount();
+      expect(section().style.flex, open).toBe("0 0 0px");
+      const kept = q("[data-testid='terminal-drag-handle']")!;
+      expect(kept, open).toHaveAttribute("aria-expanded", "false");
+      if (open === "click") fireEvent.click(kept);
+      else fireEvent.keyDown(kept, { key: "Enter" });
+      expect(useViewerStore.getState().layoutMode, open).toBe("shared");
+      expect(useViewerStore.getState().terminalSplitRatio, open).toBe(0.6);
+      expect(section().style.flex, open).toContain("0.6");
+      expect(q("[data-testid='terminal-drag-handle']"), open).toHaveAttribute("role", "separator");
+      cleanup();
     }
   });
 

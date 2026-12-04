@@ -204,16 +204,22 @@ test("one tile host mounts in the terminal section while it shows; hidden, the f
   // A cold dev server still serves the app's modules past the 5 s default, so the boot waits longer.
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => viewerLoaded(page)).toBe(true);
-  // The bottom slot ignores the saved visibility: it always shows.
+  // The bottom slot hides as the pane did, keeping its top edge to open it again; with main's
+  // slot on, the host is main's and stays.
   const slot = await bottomSlotOn(page);
+  const main = await mainSlotOn(page);
   const place = await hostPlace(page);
   for (const visible of [true, false, true]) {
     await setTerminalVisible(page, visible);
-    await expect.poll(() => hostPlaces(page)).toEqual(visible || slot ? [place] : []);
-    if (!visible && !slot) {
+    await expect.poll(() => hostPlaces(page)).toEqual(visible || main ? [place] : []);
+    if (!visible && !main) {
       await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
       await expect(page.locator("[data-tile-frame]")).toHaveCount(0);
     }
+    if (slot)
+      await expect(page.getByRole("button", { name: /^Expand bottom slot/ })).toHaveCount(
+        visible ? 0 : 1,
+      );
   }
   expect(await displaysOutsideHost(page)).toBe(0);
 });

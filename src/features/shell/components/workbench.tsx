@@ -419,17 +419,18 @@ export function Workbench() {
             {cliTeam &&
               !isConsole &&
               (bottomSlot ? (
-                // The slot's top edge only resizes it, so a hidden slot has none.
-                terminalSplitShown && (
-                  <SlotEdge
-                    containerRef={leftColumnRef}
-                    axis="vertical"
-                    place="bottom"
-                    mainRatio={splitRatio}
-                    setMainRatio={setSlotRatio}
-                    dragVar={TERM_SPLIT_VAR}
-                  />
-                )
+                // The slot's top edge resizes it. Hidden, it stays as the pane's kept border, the
+                // way back: with main as the team view the tray (the slot's strip) hides with it.
+                <SlotEdge
+                  containerRef={leftColumnRef}
+                  axis="vertical"
+                  place="bottom"
+                  mainRatio={splitRatio}
+                  setMainRatio={setSlotRatio}
+                  dragVar={TERM_SPLIT_VAR}
+                  collapsed={!terminalSplitShown}
+                  onToggle={() => toggleTerminalWithFocus(cliTeam)}
+                />
               ) : (
                 <TerminalSplitDivider
                   leftColumnRef={leftColumnRef}
