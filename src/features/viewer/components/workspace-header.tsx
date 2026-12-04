@@ -57,7 +57,8 @@ import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { AbsentAgentsItem } from "./workspace-header-slot";
-import { partyMember, WorkspacePartyButton } from "./workspace-party-button";
+import { partyMember } from "../lib/party-member";
+import { WorkspacePartyButton } from "./workspace-party-button";
 import {
   leadChain,
   mergedLine,

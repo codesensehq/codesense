@@ -21,40 +21,11 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
-import type { SessionListRow } from "@/tauri/commands";
 import "@/features/inbox/inbox.css";
 
-import { ENDED, storyLead } from "../lib/story-workspace";
 import { openPartyTab } from "../lib/open-party-tab";
+import { partyMember } from "../lib/party-member";
 import { isKeyInTiles } from "../lib/tile-key-actions";
-
-export interface PartyMember {
-  handle: string;
-  sessionId: string;
-}
-
-/** A workspace's room id, as `chatIdForWorkspace` names it for a workspace with no story: a
- *  named workspace's (`ws:<slug>`), a folder's (`generic:<path>`) or a remote one's. */
-const ROOM_ID = /^(?:ws|generic|remote):./;
-
-/** The live member that puts the Party button up: the story lead when it holds a room, else the
- *  first other live session on the story that does; null while none does. `storyId` is a story's
- *  id, or the room of a workspace with no story (a named, folder or context worktree workspace):
- *  its member is the first live session in that room. */
-export function partyMember(
-  storyId: string,
-  rows: readonly SessionListRow[] | null,
-): PartyMember | null {
-  const holds = (r: SessionListRow | null | undefined): r is SessionListRow =>
-    !!r && !!r.sessionId && !!r.chatWorkspaceId && !ENDED.has(r.state);
-  if (ROOM_ID.test(storyId)) {
-    const inRoom = (rows ?? []).find((r) => r.chatWorkspaceId === storyId && holds(r));
-    return inRoom ? { handle: inRoom.handle, sessionId: inRoom.sessionId! } : null;
-  }
-  const lead = storyLead(storyId, rows);
-  const row = holds(lead) ? lead : (rows ?? []).find((r) => r.story === storyId && holds(r));
-  return row ? { handle: row.handle, sessionId: row.sessionId! } : null;
-}
 
 /** `storyId` finds the member (`partyMember`); `room` is the workspace's room
  *  (`chatIdForWorkspace`), the one the Party tab opens and reads. */
