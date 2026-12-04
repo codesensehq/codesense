@@ -30,7 +30,8 @@ export const NO_WORKSPACE_LINE_PX = 28;
  * from the frame. Its label is the place's name as people read it, never derived from the id.
  *
  * With nothing for its area to show (no team, or a place nothing is bound to) it draws its one
- * line in place of the strip, and hides what it hosts.
+ * line in place of the strip. With no team that line is all it draws: it hides what it hosts.
+ * With a team, what it hosts draws under the line: the area's empty state, with its picker.
  *
  * With `asSlot` off (the classic layout's terminal section) it draws no box and no strip, only
  * what it hosts, so that keeps its place (and its terminals) when the slot turns on at boot.
@@ -65,7 +66,7 @@ export function SlotFrame({
       {asSlot && (shows ? strip : <NoWorkspaceLine area={area} label={label} />)}
       <div
         className={asSlot ? "flex min-h-0 flex-1 overflow-hidden" : "contents"}
-        style={asSlot && !shows ? { display: "none" } : undefined}
+        style={asSlot && !teamKey ? { display: "none" } : undefined}
       >
         <FrameArea.Provider value={area}>
           <HostBoundary>{children}</HostBoundary>

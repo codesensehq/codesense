@@ -9,7 +9,8 @@
  *   the window always has.
  * - Any other area draws its bound workspace's own tree in its own region and stop, with its own
  *   body layer and no edge, or, with nothing bound, its empty state under its own stop, which
- *   offers the team's open workspaces to show here.
+ *   offers the team's open workspaces to show here. With `picker="window"` (the bottom beside
+ *   main) it offers the window's open and saved workspaces instead, all but the one main shows.
  *
  * The code is the same for every area: nothing here names one, and every place that shows a
  * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s,
@@ -23,13 +24,17 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { openSavedInArea } from "@/features/viewer/lib/named-workspaces-app";
 import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { AppButton } from "@/shared/components/app-button";
+import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
+import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
@@ -49,12 +54,16 @@ export function WorkspaceSlot({
   primary = false,
   teamKey,
   shown = true,
+  picker = "team",
 }: {
   primary?: boolean;
   /** The team the window shows: the primary area draws its foreground. */
   teamKey: string | null;
   /** Whether its tile host mounts: while its place shows. */
   shown?: boolean;
+  /** What its empty state offers: the team's open workspaces, or the window's open and saved
+   *  ones but the foreground's. */
+  picker?: "team" | "window";
 }) {
   const area = useFrameArea();
   const landmark = areaLandmark(area, primary);
@@ -67,7 +76,11 @@ export function WorkspaceSlot({
   const areas = useViewerStore(isMainSlot);
   if (!primary && !shown) return null;
   if (!primary && !scope)
-    return <AreaEmptyState area={area} landmark={landmark} teamKey={teamKey} />;
+    return picker === "window" ? (
+      <WindowPickerEmptyState area={area} landmark={landmark} teamKey={teamKey} />
+    ) : (
+      <AreaEmptyState area={area} landmark={landmark} teamKey={teamKey} />
+    );
   const host = (
     <TileHostMount
       scope={scope}
@@ -153,6 +166,79 @@ function AreaEmptyState({
                 onSelect={() => sendWorkspaceToArea(workspaceKey(teamKey, ws), area)}
               >
                 {workspaceDisplayLabel(ws)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+/** The empty state's copy beside main: with something to pick, and with nothing. */
+export const WINDOW_PICKER_HINT = "Show another workspace here.";
+export const WINDOW_PICKER_NONE = "No other workspace to show here.";
+
+/**
+ * An area beside main with nothing to show, its own F6 stop: one action, Open workspace here, a
+ * picker of the window's open workspaces and its saved ones, all but the one main shows. The one
+ * picked is shown here, a saved one opened first. With nothing to pick it says so, with no action.
+ */
+function WindowPickerEmptyState({
+  area,
+  landmark,
+  teamKey,
+}: {
+  area: SlotArea["id"];
+  landmark: SlotArea["landmark"];
+  teamKey: string | null;
+}) {
+  const landmarkRef = useLandmark(landmark);
+  const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
+  const inMain = useViewerStore((s) => (teamKey ? s.activeWorkspace[teamKey] : undefined));
+  const saved = useNamedWorkspaces();
+  const openHere = open.filter((ws) => ws.id !== inMain);
+  const savedHere = saved.filter((row) => !row.open && !open.some((ws) => ws.id === row.id));
+  const any = teamKey !== null && openHere.length + savedHere.length > 0;
+  return (
+    <div
+      ref={landmarkRef}
+      data-slot-area-empty=""
+      className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
+    >
+      <p className="max-w-xs text-xs text-muted-foreground">
+        {any ? WINDOW_PICKER_HINT : WINDOW_PICKER_NONE}
+      </p>
+      {teamKey && any && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <AppButton size="sm" data-testid="slot-area-open-workspace">
+              Open workspace here
+              <ChevronDown size={12} aria-hidden />
+            </AppButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="center">
+            {openHere.length > 0 && <DropdownMenuLabel>Open</DropdownMenuLabel>}
+            {openHere.map((ws) => (
+              <DropdownMenuItem
+                key={ws.id}
+                onSelect={() => sendWorkspaceToArea(workspaceKey(teamKey, ws), area)}
+              >
+                {workspaceDisplayLabel(ws)}
+              </DropdownMenuItem>
+            ))}
+            {savedHere.length > 0 && <DropdownMenuLabel>Saved</DropdownMenuLabel>}
+            {savedHere.map((row) => (
+              <DropdownMenuItem
+                key={row.id}
+                onSelect={() =>
+                  withErrorToast(
+                    openSavedInArea(teamKey, row.id, area),
+                    "Couldn't open the workspace: ",
+                  )
+                }
+              >
+                {row.name}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

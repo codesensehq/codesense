@@ -17,6 +17,8 @@ import {
   setCloseUnsavedPrompt,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { registerSlotArea, useSlotAreas } from "@/features/shell/slots/slot-areas";
 
 import { discardStopsText } from "../components/close-unsaved-workspace-dialog";
 import {
@@ -25,6 +27,7 @@ import {
   deleteNamedWorkspaceTile,
   nameNamedWorkspace,
   newNamedWorkspace,
+  openSavedInArea,
   openSavedNamedWorkspace,
   resumeArgs,
   showNamedWorkspace,
@@ -101,6 +104,62 @@ describe("reopening a saved workspace", () => {
     expect(await showNamedWorkspace(TEAM, id)).toBe(true);
     expect(namedWorkspaceById(id)?.open).toBe(true);
     expect(focusTerminal).not.toHaveBeenCalled();
+  });
+});
+
+describe("opening a saved workspace in an area", () => {
+  const unregister: (() => void)[] = [];
+  beforeEach(() => {
+    unregister.push(registerSlotArea({ id: "main", primary: true }));
+    unregister.push(registerSlotArea({ id: "bottom", primary: false }));
+  });
+  afterEach(() => {
+    for (const off of unregister.splice(0)) off();
+    useSlotAreas.setState({ areas: [], bindings: {} });
+  });
+
+  /** A saved, closed workspace, and an open that puts it in the store as the real one does. */
+  async function savedClosed(opens = true) {
+    const open = vi.fn((req: { teamKey: string; workspaceId: string; cwd: string }) => {
+      if (!opens) return;
+      const ws = { id: req.workspaceId, kind: "named", cwd: req.cwd, status: "ready" } as const;
+      useViewerStore.setState((s) => ({
+        workspaces: { ...s.workspaces, [req.teamKey]: [...(s.workspaces[req.teamKey] ?? []), ws] },
+      }));
+    });
+    useViewerStore.setState({ openWorkspace: vi.fn() });
+    const id = createNamedWorkspace({ name: "Release prep", cwd: "/repo", createdBy: "person" });
+    await saveNamedWorkspace(id);
+    await closeNamedWorkspace(id, { interactive: false });
+    useViewerStore.setState({ openWorkspace: open as never });
+    focusTerminal.mockClear();
+    return { id, open };
+  }
+
+  it("opens it without taking the foreground or the keyboard, then shows it there", async () => {
+    const { id, open } = await savedClosed();
+    await openSavedInArea(TEAM, id, "bottom");
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: id, focus: false }));
+    expect(focusTerminal).not.toHaveBeenCalled();
+    const ws = useViewerStore.getState().workspaces[TEAM]!.find((w) => w.id === id)!;
+    expect(useSlotAreas.getState().bindings).toEqual({ bottom: workspaceKey(TEAM, ws) });
+  });
+
+  it("when it doesn't open, binds nothing and says why", async () => {
+    const { id } = await savedClosed(false);
+    await expect(openSavedInArea(TEAM, id, "bottom")).rejects.toThrow(
+      "it didn't open in this window.",
+    );
+    expect(useSlotAreas.getState().bindings).toEqual({});
+  });
+
+  it("when it is no longer saved, opens nothing and says why", async () => {
+    const { open } = await savedClosed();
+    await expect(openSavedInArea(TEAM, "ws:gone", "bottom")).rejects.toThrow(
+      "it is no longer saved.",
+    );
+    expect(open).not.toHaveBeenCalled();
+    expect(useSlotAreas.getState().bindings).toEqual({});
   });
 });
 

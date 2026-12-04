@@ -198,13 +198,14 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
   await openSlot(page);
   await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
   if (await mainSlotOn(page)) {
-    // Main holds the one tile host and the strip above it; the bottom starts collapsed to its
-    // floor, with its edge and its Agents list, and nothing hides main.
+    // Main holds the one tile host and the strip above it; the empty bottom keeps its split, its
+    // empty state under its line, with its edge and its Agents list, and nothing hides main.
     expect(await hostPlaces(page)).toEqual(["main"]);
     await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+    await expect(section(page).locator("[data-slot-area-empty]")).toBeVisible();
     await expect(section(page).getByTestId("agents-dock")).toBeVisible();
     await expect(edge(page)).toBeVisible();
-    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(SLOT_FLOOR, 0);
+    await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 40);
     await expect(section(page).getByRole("navigation", { name: "Open work" })).toHaveCount(0);
     const strip = mainFrame(page).getByRole("navigation", { name: "Open work" });
     await expect(strip).toBeVisible();
@@ -299,8 +300,6 @@ test("its top edge resizes it within both floors, and the size survives a relaun
   // Pushing main up, so main's height shows its floor.
   await savedBottomMode(page, "push");
   await openSlot(page);
-  // With main as the slot, the empty bottom starts collapsed to its floor; its edge opens it.
-  const startsCollapsed = await mainSlotOn(page);
   await recordSaves(page);
   const start = await height(page, "terminal-section");
   const box = (await edge(page).boundingBox())!;
@@ -318,15 +317,7 @@ test("its top edge resizes it within both floors, and the size survives a relaun
 
   await relaunch(page);
   expect(await splitRatio(page)).toBe(ratio);
-  if (startsCollapsed) {
-    // A relaunch starts it collapsed again, with the saved split kept for its edge.
-    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(SLOT_FLOOR, 0);
-    await edge(page).focus();
-    await edge(page).press("PageUp");
-    await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
-  } else {
-    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(grown, -1);
-  }
+  await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(grown, -1);
 
   // Down to 100px, over the snap point: the slot stops at its floor.
   const bottom = (await section(page).boundingBox())!;
@@ -461,19 +452,10 @@ const bottomTiles = (page: Page) =>
     return { keys: keys.sort(), bound: useSlotAreas.getState().bindings.bottom ?? null };
   }, "/src/features/shell/slots/slot-areas.ts");
 
-/** Opens the slot to more than its floor: beside main's slot the empty bottom starts held at it. */
-async function openPastFloor(page: Page) {
-  if (!(await mainSlotOn(page))) return;
-  await edge(page).focus();
-  await edge(page).press("PageUp");
-  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
-}
-
 test("its top edge collapses it and opens it again: a click, Enter, or a drag under 40px @p1", async ({
   page,
 }) => {
   await openSlot(page);
-  await openPastFloor(page);
   const layoutMode = () =>
     page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode);
   const shown = await height(page, "terminal-section");
@@ -542,12 +524,7 @@ test("hidden with focus in it, focus goes to main, and shown, back to the slot @
 
   await page.keyboard.press("ControlOrMeta+Backslash");
   await expect.poll(layoutMode).not.toBe("viewer");
-  if (await mainSlotOn(page)) {
-    // Beside main's slot the bottom has no workspace, so nothing in it to focus: focus stays.
-    await expect(page.getByTestId("bottom-slot-no-workspace")).toBeVisible();
-    expect(await focusIn(mainSelector)).toBe(true);
-    return;
-  }
+  // Beside main's slot the empty bottom's picker takes it back.
   await expect
     .poll(() => focusIn("[data-testid='terminal-section'], [data-tile-area='bottom']"))
     .toBe(true);
@@ -588,7 +565,6 @@ test("opened over main, it draws over what main layers over its own content @p1"
   page,
 }) => {
   await openSlot(page);
-  await openPastFloor(page);
   await expect.poll(() => bottomMode(page)).toBe("over");
   // A layer of main's own, as an overlay or a corner card is, high in main's stacking order and
   // reaching past main's foot.
@@ -620,8 +596,6 @@ test("a size at main's floor survives a relaunch, main keeping its 80px @p1", as
   // Pushing main up, so main's height shows its floor.
   await savedBottomMode(page, "push");
   await openSlot(page);
-  const startsCollapsed = await mainSlotOn(page);
-  await openPastFloor(page);
   await recordSaves(page);
   await edge(page).focus();
   await edge(page).press("End");
@@ -635,18 +609,14 @@ test("a size at main's floor survives a relaunch, main keeping its 80px @p1", as
 
   await relaunch(page);
   expect(await splitRatio(page)).toBe(ratio);
-  // Beside main's slot the empty bottom starts held at its floor, the split kept for its edge.
-  if (!startsCollapsed) {
-    await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
-    expect(await height(page, "workbench-viewer-region")).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
-  }
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
+  expect(await height(page, "workbench-viewer-region")).toBeGreaterThanOrEqual(MAIN_FLOOR - 1);
 });
 
 test("opened over main and grown to main's floor, a shorter window leaves main its 80px @p1", async ({
   page,
 }) => {
   await openSlot(page);
-  await openPastFloor(page);
   await expect.poll(() => bottomMode(page)).toBe("over");
   // What main shows above the slot, and how far the slot runs past the column's foot.
   const shown = () =>
@@ -688,8 +658,9 @@ test("a terminal opens into the slot, echoes, moves with its session and asks be
   await expect(display).toHaveCount(1);
   expect(await inSlot(page, display)).toBe(true);
 
-  // Typed keys reach its PTY.
-  await display.click();
+  // Typed keys reach its PTY. Clicked at its top: beside main's slot the tile is main's, and the
+  // empty bottom, open over main, covers main's lower part.
+  await display.click({ position: { x: 20, y: 10 } });
   await page.keyboard.type("ls");
   await expect
     .poll(() =>
@@ -884,10 +855,8 @@ test("a saved hidden CLI starts the slot hidden, with a way back on screen @p1",
   await expect(keptEdge(page)).toHaveCount(0);
   await expect(strip(page)).toBeVisible();
   expect(await splitRatio(page)).toBe(0.6);
-  // At the saved size, or, bound to nothing beside main's slot, collapsed to its floor.
-  if (await mainSlotOn(page))
-    await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(SLOT_FLOOR, 0);
-  else await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
+  // At the saved size.
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
 });
 
 test("a saved full screen CLI still shows the slot at its saved size, and opens leave it showing @p1", async ({

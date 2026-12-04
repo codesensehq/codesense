@@ -86,9 +86,6 @@ interface SlotEdgeProps {
   /** Collapses and opens the slot: a click, Enter or Space on the edge, and a drag released under
    *  the snap point. Omitted ⇒ always open, only resizing (no click, no snap). */
   onToggle?: () => void;
-  /** A slot held at its floor that a click expands rather than collapses (a drag under the snap
-   *  point still collapses it through `onToggle`). */
-  onExpand?: () => void;
   /** The shortcut action that toggles the slot, whose binding the hidden edge's label shows. */
   hotkeyActionId?: string;
   /** How far the open edge sits back from its place in the flow, over main (a CSS length): a slot
@@ -234,7 +231,6 @@ export function SlotEdge({
   dragVar,
   collapsed = false,
   onToggle,
-  onExpand,
   hotkeyActionId,
   offset,
   menu,
@@ -339,14 +335,12 @@ export function SlotEdge({
       setSnapping(false);
     },
   };
-  const tapExpands = !collapsed && onExpand !== undefined;
   const edge = (
     <PaneCollapseDivider
       edge={vertical ? "top" : "left"}
       collapsed={collapsed}
       slotEdge={!collapsed}
-      onToggle={tapExpands ? onExpand : onToggle}
-      tapVerb={tapExpands ? "expand" : "collapse"}
+      onToggle={onToggle}
       hotkeyActionId={hotkeyActionId}
       paneLabel={collapsed ? `${place} slot` : place}
       resize={resize}

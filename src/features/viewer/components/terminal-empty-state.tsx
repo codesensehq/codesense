@@ -8,7 +8,8 @@ import { CliShortcutsHint } from "./cli-shortcuts-hint";
 
 interface TerminalEmptyStateProps {
   /** Opens the workspace picker so the user can start a story / epic-integration
-   *  workspace (the only things that live in the CLI). Absent, the state offers no action. */
+   *  workspace (the only things that live in the CLI). With `onStartAgent` absent too, the state
+   *  offers no action and its copy names none. */
   onOpenWorkspace?: () => void;
   /** Starts a fresh agent terminal in the team, the empty CLI's first action. Absent, only
    *  "Open workspace" is offered. */
@@ -48,13 +49,16 @@ export function TerminalEmptyState({
       <SquareTerminal size={28} className="opacity-40" aria-hidden="true" />
       <div className="max-w-xs px-6">
         <p className="text-sm text-[var(--foreground)]">No workspace open</p>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {hasBackground
-            ? `${backgroundCount} workspace${backgroundCount === 1 ? "" : "s"} still running in the background — open one to bring it forward, or start another.`
-            : onStartAgent
-              ? "Start an agent here, or open a story's workspace."
-              : "Open a story's workspace to start a terminal here."}
-        </p>
+        {/* Its line names only the actions it draws: with none, it says nothing more. */}
+        {(onOpenWorkspace || onStartAgent) && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {hasBackground
+              ? `${backgroundCount} workspace${backgroundCount === 1 ? "" : "s"} still running in the background — open one to bring it forward, or start another.`
+              : onStartAgent
+                ? "Start an agent here, or open a story's workspace."
+                : "Open a story's workspace to start a terminal here."}
+          </p>
+        )}
       </div>
       <div className="flex items-center gap-2">
         {onStartAgent && (

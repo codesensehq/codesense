@@ -98,9 +98,6 @@ interface PaneCollapseDividerProps {
   /** A slot's edge: an 8px band with a grip always drawn, always a separator. With no `onToggle`
    *  it only resizes: nothing (click, Enter or Space) collapses it. */
   slotEdge?: boolean;
-  /** What a click, Enter or Space does to the open pane, as its tip says it: "collapse" unless the
-   *  owner says otherwise (a slot held at its floor expands). */
-  tapVerb?: "collapse" | "expand";
   /** How much further the open edge sits back from its place in the flow (a CSS length): a panel
    *  that opens over main has its edge out at its far side, over main. */
   offsetStart?: string;
@@ -155,7 +152,6 @@ export function PaneCollapseDivider({
   flushStartWhenCollapsed = false,
   collapsedBadge,
   slotEdge = false,
-  tapVerb = "collapse",
   offsetStart,
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
@@ -237,9 +233,9 @@ export function PaneCollapseDivider({
     ? "Drag to resize"
     : collapsed
       ? ariaLabel
-      : `Click to ${tapVerb} · drag to resize${hint}`;
+      : `Click to collapse · drag to resize${hint}`;
   const pageKeys = size.pageStep ? "; Page Up and Page Down by larger steps" : "";
-  const keyboardHelp = `${tooltip}. Arrow keys resize, Shift for larger steps${pageKeys}; Home and End go to the limits${resizeOnly ? "" : `; Enter ${tapVerb}s`}.`;
+  const keyboardHelp = `${tooltip}. Arrow keys resize, Shift for larger steps${pageKeys}; Home and End go to the limits${resizeOnly ? "" : "; Enter collapses"}.`;
   const now = Math.min(size.max, Math.max(size.min, liveNow ?? size.now));
 
   const handleToggle = () => {

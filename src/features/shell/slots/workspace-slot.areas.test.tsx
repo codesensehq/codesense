@@ -29,6 +29,24 @@ vi.mock("@/features/shell/components/tile-host-mount", async () => {
   };
 });
 
+// The window's saved workspaces, as the picker beside main reads them, and its saved open.
+const saved = vi.hoisted(() => ({ rows: [] as { id: string; name: string; open: boolean }[] }));
+vi.mock("@/shared/stores/named-workspaces", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/stores/named-workspaces")>()),
+  useNamedWorkspaces: () => saved.rows,
+}));
+const { openSavedInArea } = vi.hoisted(() => ({ openSavedInArea: vi.fn() }));
+vi.mock("@/features/viewer/lib/named-workspaces-app", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/named-workspaces-app")>()),
+  openSavedInArea,
+}));
+
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+vi.mock("sonner", async (importOriginal) => {
+  const real = await importOriginal<typeof import("sonner")>();
+  return { ...real, toast: Object.assign(real.toast, { error: toastError }) };
+});
+
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -40,7 +58,7 @@ import {
 
 import { slotAreas, unbindArea, useSlotAreas } from "./slot-areas";
 import { SlotFrame } from "./slot-frame";
-import { WorkspaceSlot } from "./workspace-slot";
+import { WINDOW_PICKER_HINT, WINDOW_PICKER_NONE, WorkspaceSlot } from "./workspace-slot";
 
 const TEAM = "acme:alpha";
 const WS = {
@@ -53,6 +71,9 @@ const KEY = workspaceKey(TEAM, WS);
 
 afterEach(() => {
   cleanup();
+  saved.rows = [];
+  openSavedInArea.mockReset();
+  toastError.mockReset();
   useSlotAreas.setState({ areas: [], bindings: {} });
   useUiStore.getState().setWorkspacePaletteOpen(false);
   useViewerStore.setState({
@@ -210,3 +231,119 @@ it("draws only inside a SlotFrame, which names its area: outside one it throws",
   }
   expect(slotAreas()).toEqual([]);
 });
+
+const OTHER = { ...WS, id: "generic:/other", cwd: "/other" };
+
+/** Main, the primary area, beside an area whose picker offers the window's workspaces. */
+function mountBeside() {
+  return render(
+    <>
+      <SlotFrame area="main" label="Main" teamKey={TEAM} asSlot={false} strip={null}>
+        <WorkspaceSlot primary teamKey={TEAM} />
+      </SlotFrame>
+      <div data-testid="beside">
+        <SlotFrame area="test-beside" label="Beside" teamKey={TEAM} asSlot={false} strip={null}>
+          <WorkspaceSlot teamKey={TEAM} picker="window" />
+        </SlotFrame>
+      </div>
+    </>,
+  );
+}
+
+async function openPicker(beside: HTMLElement) {
+  const trigger = beside.querySelector<HTMLElement>("[data-testid=slot-area-open-workspace]")!;
+  expect(trigger).toHaveTextContent("Open workspace here");
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
+  return screen.findAllByRole("menuitem");
+}
+
+it("beside main, the picker lists the window's open and saved workspaces, all but main's", async () => {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [WS, OTHER] },
+    activeWorkspace: { [TEAM]: WS.id },
+    workspaceTileLayout: {},
+    boundWorkspaceKeys: [],
+  } as never);
+  saved.rows = [
+    { id: "saved-1", name: "Release", open: false },
+    { id: OTHER.id, name: "Other", open: true },
+  ];
+  mountBeside();
+  const beside = screen.getByTestId("beside");
+  expect(beside).toHaveTextContent(WINDOW_PICKER_HINT);
+  const items = await openPicker(beside);
+  expect(items.map((item) => item.textContent)).toEqual(["other", "Release"]);
+  expect(screen.getByText("Open")).toBeInTheDocument();
+  expect(screen.getByText("Saved")).toBeInTheDocument();
+  // No palette: the picker is the area's one action.
+  expect(beside.querySelector("[data-testid=slot-area-open-palette]")).toBeNull();
+});
+
+it("beside main, an open workspace picked moves here", async () => {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [WS, OTHER] },
+    activeWorkspace: { [TEAM]: WS.id },
+    workspaceTileLayout: {},
+    boundWorkspaceKeys: [],
+  } as never);
+  mountBeside();
+  const [item] = await openPicker(screen.getByTestId("beside"));
+  act(() => void fireEvent.click(item!));
+  expect(useSlotAreas.getState().bindings).toEqual({
+    "test-beside": workspaceKey(TEAM, OTHER),
+  });
+});
+
+it("beside main, a saved workspace picked is opened, then shown here", async () => {
+  withWorkspace();
+  saved.rows = [{ id: "saved-1", name: "Release", open: false }];
+  openSavedInArea.mockResolvedValue(undefined);
+  mountBeside();
+  const [item] = await openPicker(screen.getByTestId("beside"));
+  expect(item).toHaveTextContent("Release");
+  act(() => void fireEvent.click(item!));
+  expect(openSavedInArea).toHaveBeenCalledWith(TEAM, "saved-1", "test-beside");
+});
+
+it("beside main, a saved workspace that can't open binds nothing and says why", async () => {
+  withWorkspace();
+  saved.rows = [{ id: "saved-1", name: "Release", open: false }];
+  openSavedInArea.mockRejectedValue(new Error("it didn't open in this window."));
+  mountBeside();
+  const [item] = await openPicker(screen.getByTestId("beside"));
+  act(() => void fireEvent.click(item!));
+  await vi.waitFor(() =>
+    expect(toastError).toHaveBeenCalledWith(
+      "Couldn't open the workspace: it didn't open in this window.",
+    ),
+  );
+  expect(useSlotAreas.getState().bindings).toEqual({});
+});
+
+it("beside main, with nothing but main's workspace, it says so and draws no action", () => {
+  withWorkspace();
+  mountBeside();
+  const beside = screen.getByTestId("beside");
+  expect(beside).toHaveTextContent(WINDOW_PICKER_NONE);
+  expect(beside.querySelector("[data-testid=slot-area-open-workspace]")).toBeNull();
+  expect(beside.querySelector("[data-testid=slot-area-open-palette]")).toBeNull();
+});
+
+it.each([
+  [TEAM, true],
+  [null, false],
+])(
+  "as a slot with nothing bound and team %s, its line draws, and its empty state under it: %s",
+  (teamKey, drawn) => {
+    render(
+      <SlotFrame area="test-beside" label="Beside" teamKey={teamKey} asSlot strip={null}>
+        <WorkspaceSlot teamKey={teamKey} picker="window" />
+      </SlotFrame>,
+    );
+    expect(screen.getByTestId("test-beside-slot-no-workspace")).toHaveTextContent(
+      "Beside · No workspace",
+    );
+    const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
+    expect(empty.parentElement!.style.display === "none").toBe(!drawn);
+  },
+);

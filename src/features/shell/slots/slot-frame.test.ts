@@ -59,7 +59,6 @@ describe("one slot host", () => {
     );
     expect(workbench).not.toMatch(/\bBOTTOM_AREA = /);
     expect(workbench).not.toMatch(/\barea="bottom"/);
-    expect(workbench).toMatch(/\bareaShows\(s, BOTTOM_AREA,/);
     expect(workbench).not.toMatch(/<(?:TileHostMount|TileHost)\b/);
   });
 

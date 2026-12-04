@@ -14,8 +14,9 @@ import {
 /**
  * Main's content area as the workspace slot (`tilesMainWorkspace`, with tiles and the bottom
  * slot on): main is the primary area, its tiles and strip beside the Context nav; the bottom,
- * bound to nothing, collapses to its one line; a file open lands as a tile in main with no viewer tab, and main's
- * frame is the same node across a workspace and a team switch.
+ * bound to nothing, keeps its split and offers the window's other workspaces; a file open lands as a
+ * tile in main with no viewer tab, and main's frame is the same node across a workspace and a team
+ * switch.
  */
 
 const GUIDE = "guide.md";
@@ -23,7 +24,7 @@ const GUIDE = "guide.md";
 const ORG = "abacus/labs";
 const TEAM = "riverside";
 const RIVERSIDE = `${ORG}:${TEAM}`;
-/** The bottom slot's floor (`SLOT_FLOOR_PX`), its height while collapsed. */
+/** The bottom slot's floor (`SLOT_FLOOR_PX`). */
 const SLOT_FLOOR = 160;
 
 // Every test here runs with both slot settings on, whatever project runs it, and starts on the
@@ -50,7 +51,7 @@ const viewerTabs = (page: Page) =>
     TEAM_KEY,
   );
 
-test("main holds the tiles and the strip beside the nav, and the empty bottom starts collapsed to its edge @p0", async ({
+test("main holds the tiles and the strip beside the nav, and the empty bottom offers its picker under its line @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -64,20 +65,16 @@ test("main holds the tiles and the strip beside the nav, and the empty bottom st
   await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
     1,
   );
-  // The bottom: collapsed to its edge's floor, its Agents list beside it; the one CLI host stays
-  // mounted there, hidden. Its edge opens it again.
+  // The bottom keeps its split, its Agents list beside it; under its line, the one CLI host holds
+  // its empty state, which says what it can show.
   await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
   const section = page.getByTestId("terminal-section");
-  await expect.poll(async () => (await section.boundingBox())?.height).toBe(SLOT_FLOOR);
-  await expect(section.getByTestId("agents-dock")).toBeVisible();
-  const edge = page.getByTestId("terminal-drag-handle");
-  await edge.focus();
-  await edge.press("ArrowUp");
   await expect
     .poll(async () => (await section.boundingBox())?.height)
-    .toBeGreaterThan(SLOT_FLOOR + 10);
+    .toBeGreaterThan(SLOT_FLOOR + 40);
+  await expect(section.getByTestId("agents-dock")).toBeVisible();
   await expect(page.locator("[data-xterm-host]")).toHaveCount(1);
-  await expect(page.locator("[data-xterm-host]")).toBeHidden();
+  await expect(page.locator("[data-xterm-host]").locator("[data-slot-area-empty]")).toBeVisible();
   // The nav stays on main's left; no team viewer draws.
   await expect(page.locator("[data-viewer-content]")).toHaveCount(0);
 });
@@ -162,7 +159,8 @@ test("in main, a terminal's tile takes the terminal keys, and ⌘` from outside 
   );
   expect(opened.status).toBe("opened");
   const tile = page.locator(`[data-tile-area="main"] [data-tile-body="${SHELL}"]`);
-  await tile.locator(".xterm").click();
+  // At its top: the empty bottom, open over main, covers main's lower part.
+  await tile.locator(".xterm").click({ position: { x: 20, y: 10 } });
   await expect.poll(() => focusInMainTiles(page)).toBe(true);
 
   // Find from the tile's terminal opens that terminal's find, as in the CLI's host: ⌘F on a Mac,
@@ -236,10 +234,8 @@ test("main's frame is the same node across a workspace switch and a team switch 
   await expect(mainFrame(page)).toHaveAttribute("data-probe", "kept");
 });
 
-test("a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1", async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
+/** Main's slot on, on a team with workspaces open: one that main isn't showing, and where it is. */
+async function openRiverside(page: Page) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=teams&tiles=on");
   await expect.poll(() => mainSlotOn(page), { timeout: 60_000 }).toBe(true);
@@ -253,8 +249,6 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
     [ORG, TEAM] as const,
   );
   await expect.poll(() => activeTeamKey(page), { timeout: 30_000 }).toBe(RIVERSIDE);
-
-  // One of the team's workspaces that main isn't showing, bound to the bottom.
   const w = await page.evaluate((teamKey) => {
     const s = window.__stores!.useViewerStore.getState();
     const id = (s.workspaces[teamKey] ?? [])
@@ -269,13 +263,38 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
       RIVERSIDE,
       w!,
     ] as const);
+  return { w: w!, areaOf };
+}
+
+test("the empty bottom's picker shows a workspace main isn't showing there @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { areaOf } = await openRiverside(page);
+  const section = page.getByTestId("terminal-section");
+  await section.getByRole("button", { name: "Open workspace here" }).click();
+  const picked = page.getByRole("menuitem").first();
+  await expect(picked).toBeVisible();
+  await picked.click();
+  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveCount(0);
+  await expect(page.locator("[data-tile-area='bottom'] [data-tile-host-mount]")).toBeVisible();
+  // It is the one main wasn't showing, now the bottom's alone.
+  await expect.poll(areaOf).toBe("bottom");
+});
+
+test("a workspace the bottom shows, opened from the Workspaces page, moves to main, and the bottom is empty @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  // One of the team's workspaces that main isn't showing, bound to the bottom.
+  const { w, areaOf } = await openRiverside(page);
   expect(
     await page.evaluate(
       ([teamKey, id]) => {
         const areas = window.__slotAreas!;
         return areas.sendWorkspaceToArea(areas.workspaceScopeOf(teamKey, id)!, "bottom");
       },
-      [RIVERSIDE, w!] as const,
+      [RIVERSIDE, w] as const,
     ),
   ).toBe(true);
   expect(await areaOf()).toBe("bottom");

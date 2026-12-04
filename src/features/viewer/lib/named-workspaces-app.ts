@@ -123,6 +123,19 @@ export function showInPrimaryArea(teamKey: string, id: string): void {
 }
 
 /**
+ * Opens saved workspace `id` without taking the foreground (`focus: false`), then shows it in
+ * area `area`, as the area's picker does. Its agents come back as any reopen's do. When it can't,
+ * nothing is bound and it rejects with the reason, in words for the picker's toast.
+ */
+export async function openSavedInArea(teamKey: string, id: string, area: string): Promise<void> {
+  if (!namedWorkspaceById(id)) throw new Error("it is no longer saved.");
+  await openSavedNamedWorkspace(teamKey, id, { focus: false });
+  const key = workspaceScopeOf(teamKey, id);
+  if (!key) throw new Error("it didn't open in this window.");
+  if (!sendWorkspaceToArea(key, area)) throw new Error("it closed before it could show here.");
+}
+
+/**
  * Opens a new unsaved workspace. A person's takes focus; an agent's appears in the strip and
  * never takes focus. Returns its id, or null with tiles off.
  */
@@ -177,20 +190,22 @@ function sessionRuns(sessionId: string | undefined): boolean {
 /**
  * Opens saved workspace `id` and focuses it: the person's open from the Workspaces list puts the
  * keyboard in its terminal (`keyboard`, on by default), as a pill's does, so they type without a
- * second click; an agent's show (`keyboard: false`) never takes it. Its running tabs come back as
+ * second click; an agent's show (`keyboard: false`) never takes it. With `focus: false` it opens
+ * without taking the foreground or the keyboard, for an area to show. Its running tabs come back as
  * they were; after a restart its agents relaunch into it, Claude resuming its conversation.
  */
 export async function openSavedNamedWorkspace(
   teamKey: string,
   id: string,
-  opts: { spawn?: boolean; keyboard?: boolean } = {},
+  opts: { spawn?: boolean; keyboard?: boolean; focus?: boolean } = {},
 ): Promise<void> {
   if (!(await tilesEnabled())) return;
   const row = namedWorkspaceById(id);
   if (!row) return;
   const agents = openNamedWorkspace(id);
-  showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true, opts.spawn);
-  if (opts.keyboard !== false) focusActiveWorkspaceTerminal(teamKey);
+  const focus = opts.focus !== false;
+  showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), focus, opts.spawn);
+  if (focus && opts.keyboard !== false) focusActiveWorkspaceTerminal(teamKey);
   restoreJoinedTabs(teamKey, id, row.tabs);
   await relaunchStopped(teamKey, id, agents);
 }
