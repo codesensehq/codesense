@@ -8,6 +8,7 @@ import { isMac } from "@/shared/lib/shortcuts/keystroke";
 import { NO_TEAM_SENTINEL, useActiveTeamKey } from "@/shared/lib/team-key";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { useActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-path";
@@ -75,6 +76,8 @@ export function TitleBar() {
   // truest "is there anything to show" signal, and it doubly serves SW-EW-24
   // AC-6: a genuinely repo-less team with no open tabs still renders nothing.
   const hasTabs = useViewerStore((s) => (s.openTabs?.[teamKey]?.length ?? 0) > 0);
+  // With main's slot on there is no viewer to show the tabs in: files open as tiles in main.
+  const mainSlot = useViewerStore(isMainSlot);
   // SLW-FX-11: the `ViewerTabs` PROP (not the mount trigger) — org-store
   // `tabRepoPath` when discovery has landed, else the workspace-derived
   // synthetic fallback (`contextRepoPath`, action-readiness during the
@@ -159,7 +162,7 @@ export function TitleBar() {
               prop still feeds the best-available key (`effectiveTabRepoPath`), so
               `tabRepoPath` wins once orgs load. No tabs and no repo → no empty strip
               (SW-EW-24 AC-6). */}
-          {!isConsole && (hasTabs || (workspace !== null && tabRepoPath)) && (
+          {!isConsole && !mainSlot && (hasTabs || (workspace !== null && tabRepoPath)) && (
             <ViewerTabs repoPath={effectiveTabRepoPath} />
           )}
           {isConsole && (
