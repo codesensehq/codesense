@@ -665,8 +665,10 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     scope: "team",
     windowScope: "main",
-    available: notRightSlot,
-    hidden: inRightSlot,
+    // It maximises a right pane panel: tiles have no right pane, and the right slot no right bar.
+    // Gone either way: no menu item, no row, no chord.
+    available: () => !tileKeysOn() && notRightSlot(),
+    hidden: () => tileKeysOn() || inRightSlot(),
     run: () => {
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;

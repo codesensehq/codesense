@@ -27,9 +27,9 @@ const ITEM_GATED = new Set([
   "window.move-item-to-main",
   "window.close-item",
 ]);
-// The team entry points fire only with tiles off, which this state isn't
-// (`panel-menu.test.ts` pins that gate).
-const TILES_OFF_ONLY = new Set(["nav.open-teams"]);
+// The team entry points and the right pane's full screen fire only with tiles off, which this
+// state isn't (`panel-menu.test.ts` and `registry.pane-full-screen.test.ts` pin those gates).
+const TILES_OFF_ONLY = new Set(["nav.open-teams", "viewer.toggle-pane-full-screen"]);
 // The bottom slot's picker opens only while its label is mounted, which this state doesn't
 // mount (`registry.bottom-slot-label.test.ts` pins that gate).
 const LABEL_GATED = new Set(["viewer.change-bottom-workspace"]);
@@ -288,6 +288,7 @@ describe("isDispatchable", () => {
       expect(teamIds).toEqual([...TEAM_ALLOWED_ON_SETTINGS, ...TEAM_BLOCKED_ON_SETTINGS].sort());
       expect([...SETTINGS_TAB_BLOCKED].sort()).toEqual([...TEAM_BLOCKED_ON_SETTINGS].sort());
       for (const id of TEAM_ALLOWED_ON_SETTINGS) {
+        if (TILES_OFF_ONLY.has(id)) continue;
         expect(isDispatchable(registered(id), state({ settingsPanelOpen: true })), id).toBe(true);
       }
       for (const id of TEAM_BLOCKED_ON_SETTINGS) {
