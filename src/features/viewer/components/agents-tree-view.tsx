@@ -2,6 +2,7 @@
 import { questionFor } from "@/shared/lib/managed-session";
 export { questionFor } from "@/shared/lib/managed-session";
 import { appPopoverBounds } from "@/shared/lib/popover-bounds";
+import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
 import { customRailKey } from "../lib/workspace-groups";
@@ -1882,6 +1883,47 @@ function PaneRowView({
   }
 }
 
+/** The filter menu's gap to the find field, and its margin to the window's chrome. */
+const FILTER_MENU_GAP = 6;
+const FILTER_MENU_MARGIN = 8;
+/** Its tallest, with room to spare. */
+const FILTER_MENU_MAX = 420;
+
+type FilterMenuPlace = { up: boolean; edge: number; right: number; maxHeight: number };
+
+/**
+ * Where the filter menu goes: below the field when it fits there whole, else on the side with more
+ * room, between the title bar and the workspace bar (or the open-work strip), its right edge on
+ * the field's. `edge` is its top when it opens down and its bottom's distance from the window's
+ * bottom when it opens up.
+ */
+function filterMenuPlace(field: HTMLElement, menu: HTMLElement): FilterMenuPlace {
+  const f = field.getBoundingClientRect();
+  const bounds = appPopoverBounds();
+  const strip = queryShown("[data-testid='open-work-strip']")?.getBoundingClientRect();
+  const floor = strip && strip.height > 0 ? Math.min(bounds.bottom, strip.top) : bounds.bottom;
+  const below = floor - f.bottom - FILTER_MENU_GAP - FILTER_MENU_MARGIN;
+  const above = f.top - FILTER_MENU_GAP - FILTER_MENU_MARGIN - bounds.top;
+  // Its height with nothing scrolled away.
+  const region = menu.querySelector<HTMLElement>(".ag-fm-scroll");
+  const whole = menu.offsetHeight + (region ? region.scrollHeight - region.clientHeight : 0);
+  const up = whole > below && above > below;
+  return {
+    up,
+    edge: up ? window.innerHeight - f.top + FILTER_MENU_GAP : f.bottom + FILTER_MENU_GAP,
+    right: window.innerWidth - f.right,
+    maxHeight: Math.max(0, Math.min(FILTER_MENU_MAX, up ? above : below)),
+  };
+}
+
+/** A scroll region with more below it fades at its foot. */
+function fadeFoot(region: HTMLElement | null) {
+  region?.toggleAttribute(
+    "data-more",
+    region.scrollTop + region.clientHeight < region.scrollHeight - 1,
+  );
+}
+
 /** The find field: search, the chips that name each active filter, and the filter menu. */
 function FilterField({
   openTeamKeys,
@@ -1933,6 +1975,7 @@ function FilterField({
   const fieldRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const regionRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const arrangeOptions = teamless ? TEAMLESS_ARRANGE_OPTIONS : ARRANGE_OPTIONS;
 
@@ -1954,6 +1997,26 @@ function FilterField({
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [menuOpen]);
+
+  // The menu is fixed to the window, out of the dock's clipping, and opens toward the side with
+  // room for it. Placed before it paints, and again when the window is resized; a drag of the
+  // slot's edge is an outside press, which closes it.
+  const [place, setPlace] = useState<FilterMenuPlace | null>(null);
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setPlace(null);
+      return;
+    }
+    const placeMenu = () => {
+      const field = fieldRef.current;
+      const menu = menuRef.current;
+      if (field && menu) setPlace(filterMenuPlace(field, menu));
+    };
+    placeMenu();
+    window.addEventListener("resize", placeMenu);
+    return () => window.removeEventListener("resize", placeMenu);
+  }, [menuOpen]);
+  useLayoutEffect(() => fadeFoot(regionRef.current), [place]);
 
   // Hidden teams that still have agents: a hidden team with none left is not on the pane.
   const pickedHidden = hiddenTeams.filter((key) => teams.some((t) => t.teamKey === key));
@@ -2041,6 +2104,65 @@ function FilterField({
     orgs.set(orgSlug, list);
   }
 
+  const teamsSection = (
+    <>
+      <div className="ag-fm-sec">Teams</div>
+      {[...orgs.entries()].map(([orgSlug, list]) => (
+        <div key={orgSlug} className="ag-fm-org">
+          <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
+          {list.map((t) => (
+            <label
+              key={t.teamKey}
+              className="ag-fm-team"
+              title={lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined}
+            >
+              <input
+                type="checkbox"
+                checked={!hiddenTeams.includes(t.teamKey)}
+                disabled={lastShown(t.teamKey)}
+                onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
+              />
+              <span className="truncate">{teamNameOf(t.teamKey)}</span>
+              <span className="ag-fm-n">{t.count}</span>
+            </label>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+  const showSection = (
+    <>
+      <div className="ag-fm-sec" id={`${menuId}-show`}>
+        Show
+      </div>
+      {/* One choice of several: a radio group, its arrow keys moving the choice. */}
+      <div
+        role="radiogroup"
+        aria-labelledby={`${menuId}-show`}
+        onKeyDown={(e) => radioGroupKeys(e, SHOW_OPTIONS, status, onStatusChange)}
+      >
+        {SHOW_OPTIONS.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            className="ag-fm-item"
+            aria-checked={status === o.id}
+            tabIndex={status === o.id ? 0 : -1}
+            onClick={() => onStatusChange(o.id)}
+          >
+            {/* A menu's marks are examples: they hold still. */}
+            <span className="cs-mark-still" aria-hidden>
+              {o.mark && <StatusMark mark={o.mark} size={8} />}
+            </span>
+            <span>{o.label}</span>
+            <span className="ag-fm-n">{plan.counts[o.id]}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
   return (
     <div
       className="shrink-0 px-1.5 pb-2"
@@ -2113,6 +2235,17 @@ function FilterField({
             role="dialog"
             aria-label="Filter and arrange agents"
             className="ag-fpop"
+            data-side={place?.up ? "up" : "down"}
+            // Placed before it paints (see `filterMenuPlace`).
+            style={
+              place
+                ? {
+                    [place.up ? "bottom" : "top"]: place.edge,
+                    right: place.right,
+                    maxHeight: place.maxHeight,
+                  }
+                : undefined
+            }
             // A click on the menu's own surface keeps focus in it, so only Tab out closes it.
             tabIndex={-1}
             onBlur={(e) => {
@@ -2121,59 +2254,18 @@ function FilterField({
               setMenuOpen(false);
             }}
           >
-            {!teamless && <div className="ag-fm-sec">Teams</div>}
-            {!teamless &&
-              [...orgs.entries()].map(([orgSlug, list]) => (
-                <div key={orgSlug} className="ag-fm-org">
-                  <div className="ag-fm-orgname">{orgNameOf.get(orgSlug) || orgSlug}</div>
-                  {list.map((t) => (
-                    <label
-                      key={t.teamKey}
-                      className="ag-fm-team"
-                      title={
-                        lastShown(t.teamKey) ? "The pane always shows at least one team" : undefined
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        checked={!hiddenTeams.includes(t.teamKey)}
-                        disabled={lastShown(t.teamKey)}
-                        onChange={(e) => onSetTeamHidden(t.teamKey, !e.target.checked)}
-                      />
-                      <span className="truncate">{teamNameOf(t.teamKey)}</span>
-                      <span className="ag-fm-n">{t.count}</span>
-                    </label>
-                  ))}
-                </div>
-              ))}
-            <div className="ag-fm-sec" id={`${menuId}-show`}>
-              Show
-            </div>
-            {/* One choice of several: a radio group, its arrow keys moving the choice. */}
+            {/* With too little room, the long section scrolls (Teams, or Show when there are no
+                teams) and what follows it stays in view. */}
             <div
-              role="radiogroup"
-              aria-labelledby={`${menuId}-show`}
-              onKeyDown={(e) => radioGroupKeys(e, SHOW_OPTIONS, status, onStatusChange)}
+              ref={regionRef}
+              className="ag-fm-scroll"
+              data-testid="agents-filter-scroll"
+              data-section={teamless ? "Show" : "Teams"}
+              onScroll={(e) => fadeFoot(e.currentTarget)}
             >
-              {SHOW_OPTIONS.map((o) => (
-                <button
-                  key={o.id}
-                  type="button"
-                  role="radio"
-                  className="ag-fm-item"
-                  aria-checked={status === o.id}
-                  tabIndex={status === o.id ? 0 : -1}
-                  onClick={() => onStatusChange(o.id)}
-                >
-                  {/* A menu's marks are examples: they hold still. */}
-                  <span className="cs-mark-still" aria-hidden>
-                    {o.mark && <StatusMark mark={o.mark} size={8} />}
-                  </span>
-                  <span>{o.label}</span>
-                  <span className="ag-fm-n">{plan.counts[o.id]}</span>
-                </button>
-              ))}
+              {teamless ? showSection : teamsSection}
             </div>
+            {!teamless && showSection}
             <div className="ag-fm-sec" aria-hidden>
               Arrange
             </div>

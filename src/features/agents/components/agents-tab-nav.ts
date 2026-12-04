@@ -63,8 +63,8 @@ export function openScheduleRoutine(agentKey: string | null, key: string): void 
 export function showAgent(
   agentKey: string,
   addRoutine: boolean | RoutineCreateSeed = false,
-  /** Runs once the move is allowed (past the routine and role leave guards), with the agent
-   *  being selected. */
+  /** Runs once the move is allowed (past the routine and role leave guards and an unsaved
+   *  agent edit), with the agent selected. */
   after?: () => void,
 ): void {
   const routines = useRoutinesStore.getState();
@@ -77,8 +77,7 @@ export function showAgent(
   leaveRoutine(() => {
     const agents = useAgentsStore.getState();
     agents.setTabView("agents");
-    agents.select(agentKey);
-    after?.();
+    agents.select(agentKey, after);
     if (seed) {
       useRoutinesStore.getState().startCreateFor(agentKey, seed === true ? undefined : seed);
     }

@@ -1078,12 +1078,13 @@
   outline-offset: -1px;
 }
 
-/* The filter menu: Teams checklist, Show, Arrange. */
+/* The filter menu: Teams checklist, Show, Arrange. Fixed to the window, out of the dock's
+   clipping; the find field places it (top or bottom, right, max-height) toward the side with room. */
 .ag-fpop {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed;
   z-index: 30;
+  display: flex;
+  flex-direction: column;
   width: 232px;
   max-height: 420px;
   overflow-y: auto;
@@ -1094,6 +1095,23 @@
   box-shadow:
     0 0 0 1px var(--ag-line),
     0 10px 28px rgb(0 0 0 / 0.22);
+}
+/* With too little room the long section scrolls: Teams (at least 72px of it), or Show (at least
+   two rows) when there are no teams. What follows it stays in view, and more below fades in. */
+.ag-fm-scroll {
+  flex: 0 1 auto;
+  min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ag-fm-scroll[data-section="Show"] {
+  min-height: 52px;
+}
+.ag-fm-scroll[data-more] {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
+.ag-fpop > :not(.ag-fm-scroll) {
+  flex: none;
 }
 .ag-fm-sec {
   padding: 10px 6px 4px;

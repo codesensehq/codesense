@@ -7,6 +7,13 @@ import { resetPlatformCaps, setPlatformCaps } from "@/shared/lib/__test-utils__/
 import { SettingsSidebar, SECTION_NAV_ITEMS, sectionHasContent } from "./settings-sidebar";
 import { GENERAL_ROW_SPEC_LIST } from "./general-section";
 
+// Settings → Dashboards holds the live action policy, not the publishing feature: it is listed
+// whether or not dashboard publishing is built.
+const publishing = vi.hoisted(() => ({ on: false }));
+vi.mock("@/features/dashboard-publishing/capability", () => ({
+  dashboardPublishingEnabled: () => publishing.on,
+}));
+
 let tilesOn: boolean | null = false;
 vi.mock("@/features/shell/lib/use-tiles-flag", () => ({
   useTilesFlag: () => tilesOn,
@@ -35,6 +42,12 @@ beforeEach(() => {
 });
 
 describe("SettingsSidebar — rendering", () => {
+  it.each([false, true])("lists Dashboards with dashboard publishing %s", (on) => {
+    publishing.on = on;
+    render(<SettingsSidebar {...defaultProps} />);
+    expect(screen.getByTestId("settings-nav-dashboards")).toHaveTextContent("Dashboards");
+  });
+
   it("renders all 5 nav items with correct labels", () => {
     render(<SettingsSidebar {...defaultProps} />);
     for (const item of SECTION_NAV_ITEMS) {

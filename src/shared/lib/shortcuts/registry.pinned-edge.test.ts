@@ -92,6 +92,11 @@ describe("with the tiles flag on", () => {
     expect(spies.openInboxWherever).toHaveBeenCalledWith("acme:delivery");
     expect(spies.revealSlot).not.toHaveBeenCalled();
   });
+
+  it("gives ⇧⌘I no menu path: tiles have no Panels submenu", async () => {
+    await readTileKeysFlag();
+    expect(action(INBOX).menuPath).toBeUndefined();
+  });
 });
 
 describe("with the tiles flag off", () => {
@@ -114,6 +119,11 @@ describe("with the tiles flag off", () => {
   it("keeps the right pane's name in the menu", () => {
     expect(action(RIGHT_PANE).label).toBe("Toggle Right Pane");
     expect(action(RIGHT_PANE).menuPath).toEqual(["View", "Toggle Right Pane"]);
+  });
+
+  it("keeps ⇧⌘I under View → Panels", async () => {
+    await readTileKeysFlag();
+    expect(action(INBOX).menuPath).toEqual(["View", "Panels → Inbox"]);
   });
 });
 

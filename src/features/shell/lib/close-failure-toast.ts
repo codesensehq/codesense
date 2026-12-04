@@ -10,10 +10,10 @@ const SILENT = new Set(["cancelled", "notHeld", "unsavedEdits"]);
 
 /**
  * Says when the close of tab `label` didn't happen: an error toast naming the tab, with why and
- * what would let it through, or, when the close rejected, its reason and that the tab is still open. Silent when it closed, when
- * the person declined the ask (an End or a discard of unsaved edits) and when the tab had
- * already left its tile. A shell that couldn't be ended has left the tile anyway, so its toast
- * says where it went.
+ * what would let it through, or, when the close rejected, its reason and that the tab is still
+ * open. Silent when it closed, when the person declined the ask (an End or a discard of unsaved
+ * edits) and when the tab had already left its tile. A shell that couldn't be ended has left the
+ * tile anyway, so its toast says where it went.
  */
 export function sayIfCloseFails(close: Promise<CloseResult>, label: string): void {
   const title = `Couldn’t close “${label}”`;
@@ -29,7 +29,10 @@ export function sayIfCloseFails(close: Promise<CloseResult>, label: string): voi
     },
     (err: unknown) => {
       logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(err)}`);
-      toast.error(title, { description: `${userFacingErrorMessage(err)} The tab is still open.` });
+      // The reason is a sentence before the next one: it ends with a stop.
+      const why = userFacingErrorMessage(err).trimEnd();
+      const stop = /[.!?…]$/.test(why) ? "" : ".";
+      toast.error(title, { description: `${why}${stop} The tab is still open.` });
     },
   );
 }

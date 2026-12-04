@@ -35,7 +35,8 @@ export function DashboardsSection({ query = "" }: { query?: string }) {
     <section>
       <SectionHeader id="dashboards">Dashboards</SectionHeader>
       <p className="mt-2 text-sm text-muted-foreground">
-        Control confirmations for dashboard actions. Changes apply to the next call.
+        Choose which actions dashboards, the Foreman thread and HTML messages can take without
+        asking you. Changes apply to the next action.
       </p>
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -64,9 +65,9 @@ export function DashboardsSection({ query = "" }: { query?: string }) {
           <option value="team-safe">Team-safe</option>
         </select>
         <p className="mt-2 text-sm text-muted-foreground">
-          Open runs every page verb without new prompts. Team-safe denies destructive and send
-          actions from messages and confirms dashboard stop, close, agent launch, and team sends as
-          you.
+          Open runs page actions without extra prompts. Team-safe blocks destructive and send
+          actions from messages, and asks before a dashboard stops, closes or launches an agent, or
+          sends to your team as you.
         </p>
       </SettingRow>
       {(

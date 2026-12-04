@@ -46,3 +46,21 @@ it("defaults open, documents both switches, and preserves per-dashboard override
   );
   expect(JSON.parse(state.raw).dashboardPolicy.switches.confirmTeamSendAsYou).toBe(false);
 });
+
+it("says which actions the policy covers, in plain words", async () => {
+  render(<DashboardsSection />);
+  await waitFor(() => expect(screen.getByRole("combobox")).toBeEnabled());
+  expect(
+    screen.getByText(
+      "Choose which actions dashboards, the Foreman thread and HTML messages can take without " +
+        "asking you. Changes apply to the next action.",
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "Open runs page actions without extra prompts. Team-safe blocks destructive and send " +
+        "actions from messages, and asks before a dashboard stops, closes or launches an agent, " +
+        "or sends to your team as you.",
+    ),
+  ).toBeInTheDocument();
+});
