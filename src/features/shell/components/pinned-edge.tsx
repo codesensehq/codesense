@@ -16,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { InfoTip } from "@/components/ui/tooltip";
 import { KIND_ICONS, railNameOf } from "@/features/viewer/components/tile-tab-bar";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
@@ -37,6 +38,7 @@ import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { tilesRightSlotEnabled } from "@/shared/lib/tiles-right-slot";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
@@ -52,18 +54,26 @@ async function seedDefaults(org: string, pins: string[]) {
 
 /** Whether this window draws the edge: the main window, with the tiles flag on. Null in the
  *  main window until the flag is read. The edge takes the right pane's place: the workbench
- *  draws the right pane only once this reads false. */
+ *  draws the right pane only once this reads false. "slot" while the right slot's setting is on:
+ *  the bar steps aside, and only the title bar's Inbox count and the main row's width remain. */
 export function usePinnedEdgeShown(): boolean | "slot" | null {
   const [shown, setShown] = useState<boolean | null>(() => (isMainWindow() ? null : false));
+  const slot = useViewerStore(isRightSlot);
+  const applyLayout = useViewerStore((s) => s.applyLayout);
   useEffect(() => {
     if (!isMainWindow()) return;
     let live = true;
-    void tilesEnabled().then((on) => live && setShown(on));
+    void (async () => {
+      const on = await tilesEnabled();
+      // The right slot's setting lands before the edge shows, so the bar never flashes in.
+      if (on && (await tilesRightSlotEnabled())) applyLayout({ kind: "rightSlot", on: true });
+      if (live) setShown(on);
+    })();
     return () => {
       live = false;
     };
-  }, []);
-  return shown;
+  }, [applyLayout]);
+  return shown === true && slot ? "slot" : shown;
 }
 
 const useEdgeShown = () => usePinnedEdgeShown() === true;
@@ -285,16 +295,18 @@ export async function pinTile(tileKey: string): Promise<"pinned" | "cancelled"> 
 }
 
 /** The Inbox's count in the title bar, while the Inbox is neither placed nor pinned, so it never
- *  hides; a click opens the Inbox in the tiles. Main window only, with the tiles flag on. */
+ *  hides; a click opens the Inbox in the tiles. Main window only, with the tiles flag on. Under
+ *  the right slot there is no bar, so a pinned Inbox counts here too. */
 export function InboxTitleCount() {
-  const shown = useEdgeShown();
+  const edge = usePinnedEdgeShown();
+  const shown = edge === true || edge === "slot";
   const org = useOrgStore((s) => s.activeOrgSlug);
   const teamKey = useActiveTeamKey();
   const inbox = org === null ? null : `inbox:${org}`;
   // Nothing is read while the edge does not show.
   const inboxKeys = useMemo(() => (inbox === null || !shown ? [] : [inbox]), [inbox, shown]);
   const placed = usePlacedAmong(teamKey, inboxKeys);
-  const pinned = usePinnedEdge((s) => inbox !== null && s.pins.includes(inbox));
+  const pinned = usePinnedEdge((s) => edge !== "slot" && inbox !== null && s.pins.includes(inbox));
   const away = shown && inbox !== null && !pinned && !placed.has(inbox);
   const waiting = useInboxWaiting(away);
   if (!away || !waiting) return null;
