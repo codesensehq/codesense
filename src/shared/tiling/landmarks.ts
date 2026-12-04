@@ -16,7 +16,8 @@
  * one, and with none shown it is skipped.
  *
  * A window place that draws a second tile host takes its own stop (`area:‹name›`): F6 visits those
- * after the dividers, in the order they registered.
+ * after the dividers, or after the tiles in an order without dividers, in the order they
+ * registered.
  */
 import { useEffect, useState } from "react";
 
@@ -110,7 +111,8 @@ export function focusLandmark(
   order: readonly LandmarkStop[] = LANDMARK_ORDER,
 ): boolean {
   const areas = [...regions.keys()].filter((stop) => stop.startsWith("area:"));
-  const stops = order.flatMap((stop) => (stop === "dividers" ? [stop, ...areas] : [stop]));
+  const after = order.includes("dividers") ? "dividers" : "tiles";
+  const stops = order.flatMap((stop) => (stop === after ? [stop, ...areas] : [stop]));
   const shown = stops.flatMap((stop) => {
     const el = regions.get(stop);
     return el && isShown(el) ? [el] : [];
