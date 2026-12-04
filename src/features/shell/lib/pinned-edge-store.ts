@@ -14,6 +14,7 @@
 import { create } from "zustand";
 
 import { orgOfTileKey } from "@/features/groups/landing";
+import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import {
   isKeyInTiles,
   openKeyInTiles,
@@ -25,9 +26,7 @@ import { currentWindowLabel } from "@/shared/lib/current-window";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { readWindowPins, WINDOW_PINS_MAX, writeWindowPins } from "@/shared/stores/window-pins";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -235,15 +234,9 @@ export function placedAmong(
   );
 }
 
-/** Whether a team's tiles show `key`, now. */
+/** Whether a team's tiles show `key`, now, in any of its scopes. */
 function isPlaced(teamKey: string, key: string): boolean {
-  const leaves = new Set(
-    leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
-  );
-  const held = [...cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey)].flatMap(
-    ([cell, tabs]) => tabs.keys.map((key) => [cell, key] as const),
-  );
-  return placedAmong([key], leaves, held).length > 0;
+  return isKeyInTiles(teamKey, key);
 }
 
 /** ⌘J with the tiles flag on: closes the bar when it shows a pin, else shows the pin it showed
@@ -275,12 +268,14 @@ async function restoreDefaultPins(from?: HTMLElement) {
 
 /** ⇧⌘I with the tiles flag on: the Inbox wherever it is. A placed Inbox is focused in its tile,
  *  a pinned one shows in the bar, and one in neither place (its count is in the title bar)
- *  opens in the tiles. */
+ *  opens in the tiles. Under the right slot it is always a tile. */
 export function openInboxWherever(teamKey: string) {
   const { orgSlug } = parseTeamKey(teamKey);
   if (!orgSlug) return;
   const inbox = `inbox:${orgSlug}`;
-  if (isPlaced(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
+  // Under the right slot there is no bar: the Inbox opens, or is focused, in the tiles.
+  if (isRightSlot(useViewerStore.getState())) openKeyInTiles(teamKey, inbox);
+  else if (isPlaced(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
   else if (!usePinnedEdge.getState().pins.includes(inbox)) openKeyInTiles(teamKey, inbox);
   else if (usePinnedEdge.getState().folded) openPinOverlay(inbox);
   else showPin(inbox);
