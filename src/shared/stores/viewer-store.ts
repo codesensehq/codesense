@@ -14043,7 +14043,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         // Tab-grid sizes only for workspaces that came back, open or minimized.
         set((st) => ({ tabGridLayout: tabGridsOfLiveWorkspaces(st) }));
         // With the tiles flag on, each layout's group file wins over what was restored.
-        void hydrateLayouts(get(), set, data.viewer).then(() => flattenSavedTrees(get, set));
+        void hydrateLayouts(get(), set, data.viewer)
+          .then(() => flattenSavedTrees(get, set))
+          .finally(layoutsRestored);
 
         // SW-WL-3 T1.3 / F-7: rebuild the (runtime-only) open-set from the
         // restored surfaces. Story workspaces were explicit user surfaces, so
@@ -14198,10 +14200,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         );
       } else {
         set({ stateLoaded: true, persistedStateRestored: true });
+        layoutsRestored();
       }
     } catch (e) {
       logger.error("viewer", `loadPersistedState: failed — ${e}`);
       set({ stateLoaded: true, persistedStateRestored: true });
+      layoutsRestored();
       // The saved state was never read: a held write would put defaults over
       // it. Drop it; the next real change persists normally.
       persistHeldBeforeLoad = false;
@@ -14492,6 +14496,17 @@ export function viewerMirrorFields(state: ViewerState): Record<string, unknown> 
     // Only while on: MCP refuses `rightPaneOpen` then, as there is no right pane.
     ...(isRightSlot(state) ? { rightSlot: true } : {}),
   };
+}
+
+let layoutsRestored: () => void = () => {};
+const tileLayoutsRestored = new Promise<void>((resolve) => {
+  layoutsRestored = resolve;
+});
+
+/** Resolves once the launch has restored the tile layouts and their cell tabs (or found none to
+ *  restore), so a reader that places tiles never races the restore. */
+export function whenTileLayoutsRestored(): Promise<void> {
+  return tileLayoutsRestored;
 }
 
 /** Live commits refresh the existing native mirror without scheduling a disk save. */

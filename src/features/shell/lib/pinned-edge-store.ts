@@ -13,7 +13,13 @@
  */
 import { create } from "zustand";
 
-import { openKeyInTiles, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
+import { orgOfTileKey } from "@/features/groups/landing";
+import {
+  isKeyInTiles,
+  openKeyInTiles,
+  placeKeysInTiles,
+  tileNameOf,
+} from "@/features/viewer/lib/tile-key-actions";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { currentWindowLabel } from "@/shared/lib/current-window";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
@@ -23,6 +29,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { readWindowPins, WINDOW_PINS_MAX, writeWindowPins } from "@/shared/stores/window-pins";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { WINDOW_PINS_CHANGED_EVENT, type WindowPinsChangedPayload } from "@/tauri/events";
 
@@ -279,6 +286,50 @@ export function openInboxWherever(teamKey: string) {
   else showPin(inbox);
 }
 
-/** With the right slot on, brings this window's pinned tiles for `org` back into `teamKey`'s
- *  tiles, once each. */
-export async function returnPinnedTiles(_org: string, _teamKey: string): Promise<void> {}
+/** Where a window records the pins for `org` that came back into the tiles under the right slot,
+ *  beside the emptied marker: a JSON list of keys, so each comes back once. */
+const returnedKey = (org: string) =>
+  `codesense.pinned-edge.returned:${org}:${currentWindowLabel()}`;
+
+function readReturned(org: string): string[] {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(returnedKey(org)) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((key) => typeof key === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The status line for pins no tile had room for: they come back at the next launch. */
+export const returnFullLine = (names: readonly string[]) =>
+  `No tile has room for ${names.join(", ")} from the right bar. Close a tab, and it comes back at the next launch.`;
+
+/**
+ * With the right slot on, brings this window's pins for `org` back into `teamKey`'s tiles, once
+ * each: a pin that was a tile and is not placed anywhere is placed, all in one commit that is no
+ * undo step, and each placed or already placed pin is recorded so it never comes back again. The
+ * default seeds and a key that names no tile are skipped, and so is a ref from another org unless
+ * it is already open. A pin no tile has room for is named on the status line and not recorded,
+ * so the next launch tries again. The pins themselves are read, never written.
+ */
+export async function returnPinnedTiles(org: string, teamKey: string): Promise<void> {
+  const keys = await readWindowPins().catch(() => null);
+  if (!keys) return;
+  const returned = readReturned(org);
+  const seeds = defaultPins(org);
+  const due = keys.filter(
+    (key) => !returned.includes(key) && !seeds.includes(key) && tileKindOf(key) !== null,
+  );
+  const own = due.filter((key) => (orgOfTileKey(key) ?? org) === org);
+  const result = placeKeysInTiles(teamKey, own);
+  if (!result) return;
+  const open = due.filter((key) => !own.includes(key) && isKeyInTiles(teamKey, key));
+  const done = [...result.placed, ...result.held, ...open];
+  if (done.length > 0)
+    localStorage.setItem(returnedKey(org), JSON.stringify([...returned, ...done]));
+  if (result.full.length > 0)
+    postStatusLine({
+      text: returnFullLine(result.full.map((key) => tileNameOf(teamKey, key))),
+      kind: "info",
+    });
+}

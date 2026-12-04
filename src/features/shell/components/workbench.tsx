@@ -64,9 +64,10 @@ import { dropWorkspace, takeTrayReorderIntent } from "@/features/viewer/lib/tray
 import { WorkspaceDragGhost } from "@/features/viewer/components/workspace-drag-ghost";
 import { TeamWorkspaceView } from "@/features/viewer/views/team-workspace-view";
 import { ErrorBoundary } from "@/shared/components/error-boundary";
-import { buildTeamKey } from "@/shared/lib/team-key";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
+import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 
 import { usePanelRegistry } from "../right-pane/panel-registry";
@@ -236,6 +237,16 @@ export function Workbench() {
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.
   // Under the right slot there is no bar: the row is still measured, and nothing folds.
+  // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
+  // layouts are restored and the org is known; a second org's when it is first shown.
+  useEffect(() => {
+    if (edgeShown !== "slot" || activeOrgSlug === null) return;
+    const org = activeOrgSlug;
+    void whenTileLayoutsRestored().then(() => {
+      if (useOrgStore.getState().activeOrgSlug !== org) return;
+      return returnPinnedTiles(org, getActiveTeamKey());
+    });
+  }, [edgeShown, activeOrgSlug]);
   useMainRowWidth(
     mainRowRef,
     edgeShown === true || edgeShown === "slot",

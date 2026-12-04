@@ -1169,6 +1169,43 @@ export function isKeyInTiles(scopeId: TileScopeId, key: string): boolean {
   return scopeHoldingKey(scopeId, key) !== null;
 }
 
+/**
+ * Places each of `keys` that no tile of scope `scopeId`'s team holds, in order, by `placeKey`'s
+ * rule, in one commit that is no undo step and moves no focus: the right bar's pins coming back
+ * into the tiles. With no tree the first key is the one tile; a tree of workspaces alone takes
+ * them as tabs of the current workspace. Says which keys it placed, which a tile already held,
+ * and which no tile had room for. Null with the keys off.
+ */
+export function placeKeysInTiles(
+  scopeId: TileScopeId,
+  keys: readonly string[],
+): { placed: string[]; held: string[]; full: string[] } | null {
+  const scope = scopeOf(scopeId, { empty: true, workspacesOnly: true });
+  if (!scope) return null;
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
+  const join = currentWorkspaceOf(scope, recent);
+  const placed: string[] = [];
+  const held: string[] = [];
+  const full: string[] = [];
+  let layout = scope.layout;
+  for (const key of keys) {
+    if (cellHoldingKey(layout, key) || scopeHoldingKey(scopeId, key)) {
+      held.push(key);
+      continue;
+    }
+    const next = placeKey(layout, key, { focused: null }, scope.workspaces, join);
+    if (!next) {
+      full.push(key);
+      continue;
+    }
+    layout = next.layout;
+    placed.push(key);
+  }
+  if (placed.length > 0)
+    commit(scope, layout, { gesture: "tile.open" }, undefined, { record: false });
+  return { placed, held, full };
+}
+
 /** Closes `key` wherever it is in the tiles of scope `scopeId`'s team, after the same close checks
  *  as ⌘W. False when no tile holds it. */
 export function closeKeyInTiles(scopeId: TileScopeId, key: string): boolean {
