@@ -604,6 +604,27 @@ describe("useMcpActions — an agent's DrillDoc open (openDoc)", () => {
     expect(nav()).toEqual(before);
   });
 
+  it("with tiles off and focus true, reveals the doc in the nav as a person's open does (AC 5)", async () => {
+    await tiles(false);
+    seed();
+    const EPIC = `${ROOT}/epic-a`;
+    useViewerStore.setState({
+      drillPaths: { [TEAM]: EPIC },
+      pipelineScope: { [TEAM]: "epic-a" },
+      statusNavExpandedPaths: { [TEAM]: [EPIC] },
+    });
+    const nav = () => ({
+      drillPaths: s().drillPaths,
+      pipelineScope: s().pipelineScope,
+      statusNavExpandedPaths: s().statusNavExpandedPaths,
+      revealCounter: s().revealCounter,
+    });
+    const before = nav();
+    post({ openDoc: { [TEAM]: DOC }, openDocFocus: true });
+    expect(s().activeTab[TEAM]).toBe(DOC);
+    expect(nav()).not.toEqual(before);
+  });
+
   it("never lands in a Foreman workspace or the bottom slot's workspace (4 c)", async () => {
     await tiles(true);
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf(FOREMAN), leaf("w2")] }, [

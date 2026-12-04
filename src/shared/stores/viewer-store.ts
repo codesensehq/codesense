@@ -8123,9 +8123,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     }));
     // Reveal the opened file in the status nav and reconcile pipeline scope.
     // Runs after the tab state has been committed so selection/auto-center
-    // downstream sees the latest activeTab value. An agent's open leaves the person's nav, drill
-    // and scope as they are.
-    if (opts?.by?.kind !== "agent") revealOpenedFile(repoPath, teamKey, filePath, set, get);
+    // downstream sees the latest activeTab value. An agent's open nobody asked to see leaves the
+    // person's nav, drill and scope as they are.
+    if (!(opts?.keepLayout && opts.by?.kind === "agent"))
+      revealOpenedFile(repoPath, teamKey, filePath, set, get);
     get().persistState();
   },
 
