@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   checkTileOpen,
   LIVE_ELSEWHERE_REASON,
+  PAGE_REF_REASON,
+  pageTileKey,
   parseTileRef,
   TILE_KINDS,
   tileKeyOf,
@@ -62,8 +64,11 @@ describe("checkTileOpen: every kind is a tab in every tile", () => {
     expect(check).toEqual({ status: "open", ref, key: tileKeyOf(ref), leavesCliWorkspace: false });
   });
 
-  it("covers every kind", () => {
-    expect(new Set(Object.values(REFS).map((ref) => ref.kind))).toEqual(new Set(TILE_KINDS));
+  // A page opens from the app, never by ref (`page` below).
+  it("covers every kind but a page", () => {
+    expect(new Set(Object.values(REFS).map((ref) => ref.kind))).toEqual(
+      new Set(TILE_KINDS.filter((kind) => kind !== "page")),
+    );
   });
 });
 
@@ -196,6 +201,82 @@ describe("party", () => {
   );
 });
 
+describe("page", () => {
+  const diffPath = `virtual://source-diff/${encodeURIComponent(
+    JSON.stringify({ repo: "acme/app", path: "src/main.ts" }),
+  )}`;
+  // The virtual paths the app opens, and the key each one is held by.
+  it.each([
+    ["virtual://settings", "page:settings"],
+    ["virtual://manage-teams", "page:manage-teams"],
+    ["virtual://routines?agent=acme/infra/barb", "page:routines/%3Fagent%3Dacme/infra/barb"],
+    [
+      "virtual://inbox-message/acme/mail/7/Ada%20Lovelace",
+      "page:inbox-message/acme/mail/7/Ada%2520Lovelace",
+    ],
+    [
+      "virtual://machine-file/devbox-01/home/dev/src/server.rs",
+      "page:machine-file/devbox-01/home/dev/src/server.rs",
+    ],
+    [
+      diffPath,
+      `page:source-diff/${diffPath.slice("virtual://source-diff/".length).replaceAll("%", "%25")}`,
+    ],
+  ])("keys %s and reads it back exactly", (path, key) => {
+    expect(pageTileKey(path)).toBe(key);
+    expect(tileRefOfKey(key)).toEqual({ kind: "page", path });
+    expect(tileKindOf(key)).toBe("page");
+    expect(tileKeyOf({ kind: "page", path })).toBe(key);
+  });
+
+  it.each([
+    ["no virtual path", "/home/me/notes.md"],
+    ["no name", "virtual://"],
+    ["an upper-case name", "virtual://Settings"],
+    ["a name over 64 characters", `virtual://${"a".repeat(65)}`],
+    ["a name run on with a character no name holds", "virtual://git_sync"],
+    ["a trailing slash", "virtual://settings/"],
+    ["an empty segment", "virtual://a/b//c"],
+    ["a . segment", "virtual://a/./b"],
+    ["a .. segment", "virtual://a/b/../c"],
+    // `virtual://a?x` is keyed `page:a/%3Fx`, so this path has no key of its own.
+    ["a rest that starts with ? after its slash", "virtual://a/?x"],
+    ["a control character", "virtual://a/b\u0001"],
+    ["a rest over 1024 characters once encoded", `virtual://a/${" ".repeat(342)}`],
+  ])("refuses to key %s", (_name, path) => {
+    expect(pageTileKey(path)).toBeNull();
+  });
+
+  it.each([
+    "page:",
+    "page:Settings",
+    "page:a/",
+    "page:/a",
+    "page:a/%",
+    "page:a/%2",
+    "page:a/%zz",
+    "page:a/%2f",
+    "page:a/%41",
+    "page:a/%2F",
+    "page:a/b?c",
+    "page:a/../b",
+    "page:a/%01",
+    "page:a/%FF",
+    `page:a/${"b".repeat(1025)}`,
+  ])("reads no page from %s", (key) => {
+    expect(tileRefOfKey(key)).toBeNull();
+  });
+
+  it("refuses a page ref, from an agent or a drop, with its reason", () => {
+    const ref = { kind: "page", path: "virtual://settings" };
+    expect(parseTileRef(ref)).toEqual({ ok: false, reason: PAGE_REF_REASON });
+    expect(checkTileOpen(ref, context("c1", []))).toEqual({
+      status: "refused",
+      reason: PAGE_REF_REASON,
+    });
+  });
+});
+
 describe("tileRefOfKey", () => {
   it.each(Object.values(REFS))("reads back $kind from its key", (ref) => {
     const key = tileKeyOf(ref);
@@ -241,6 +322,12 @@ describe("tile keys and the leaf-id grammar", () => {
       expect(validIn(tileKeyOf(ref), "shared")).toBe(false);
     for (const ref of [REFS["story page"], REFS.inbox, REFS.dashboard])
       expect(validIn(tileKeyOf(ref), "shared")).toBe(true);
+  });
+
+  it("keeps a page in the private layer", () => {
+    const key = pageTileKey("virtual://settings")!;
+    expect(validIn(key, "private")).toBe(true);
+    expect(rows.some((r) => r.leaf === key && r.layer === "shared" && !r.valid)).toBe(true);
   });
 
   // A workspace's prefixed id is valid in a group file but is not a tab kind.

@@ -18,10 +18,14 @@ import {
   isAbsoluteFilePath,
   isDocPath,
   isLocalId,
+  isPageArg,
+  isPageName,
   isPaneId,
   isRepoSlug,
   isRoomId,
   isSegment,
+  pageArgOf,
+  pageArgText,
 } from "./tile-ref-grammar";
 
 export type TileKind =
@@ -34,7 +38,8 @@ export type TileKind =
   | "inbox"
   | "agent"
   | "shell"
-  | "party";
+  | "party"
+  | "page";
 
 /** A dashboard's identity, as the app's `DashboardRef` names it. */
 interface DashboardTileRef {
@@ -57,7 +62,10 @@ export type TileRef =
   | { kind: "agent"; org: string; team: string; name: string }
   | { kind: "shell"; tabId: string }
   /** A workspace's chat room, by its room id (`story:…`, `remote:…` or `generic:…`). */
-  | { kind: "party"; room: string };
+  | { kind: "party"; room: string }
+  /** A page the app draws, by its virtual path (`virtual://<name>…`): machine-local. Opened
+   *  only by the app, never by ref (`PAGE_REF_REASON`). */
+  | { kind: "page"; path: string };
 
 export const TILE_KINDS: readonly TileKind[] = [
   "dashboard",
@@ -70,6 +78,7 @@ export const TILE_KINDS: readonly TileKind[] = [
   "agent",
   "shell",
   "party",
+  "page",
 ];
 
 /** Why a workspace ref is refused. */
@@ -77,6 +86,9 @@ export const WORKSPACE_REF_REASON =
   "A workspace is not a tile. Show it with group_show or open_workspace.";
 /** Why a second live copy of a terminal is refused. */
 export const LIVE_ELSEWHERE_REASON = "This terminal is already open in another tile.";
+/** Why a page ref is refused: a page opens from the app, not from an agent or a drop. */
+export const PAGE_REF_REASON =
+  "A page opens from the app's own menus, not by ref. Open it from CodeSense.";
 
 const NOTES_DEFAULT = "scratch";
 
@@ -106,7 +118,40 @@ export function tileKeyOf(ref: TileRef): string {
       return ref.tabId;
     case "party":
       return `party:${ref.room}`;
+    case "page":
+      // A path outside the grammar has no key: `page:` alone, which no store keeps.
+      return pageTileKey(ref.path) ?? "page:";
   }
+}
+
+const VIRTUAL_PAGE = /^virtual:\/\/([a-z0-9][a-z0-9-]{0,63})(.*)$/s;
+
+/**
+ * The tile key of the page at a virtual path, or null for a path outside the grammar:
+ * `page:<name>` for `virtual://<name>`, else `page:<name>/<rest>`, the rest after the name's `/`
+ * encoded (`pageArgOf`). A rest that starts with `?` or `#` keeps it, as `%3F` or `%23`, so a
+ * rest that starts with either after a `/` has no key.
+ */
+export function pageTileKey(path: string): string | null {
+  const [, name, tail] = VIRTUAL_PAGE.exec(path) ?? [];
+  if (name === undefined) return null;
+  if (tail === "") return `page:${name}`;
+  const rest = tail.startsWith("/") ? tail.slice(1) : tail;
+  if (tail.startsWith("/") ? /^[?#]/.test(rest) : !/^[?#]/.test(rest)) return null;
+  const arg = pageArgOf(rest);
+  return arg !== null && isPageArg(arg) && pageArgText(arg) === rest ? `page:${name}/${arg}` : null;
+}
+
+/** The virtual path a page key's rest names, or null when it is outside the grammar. */
+function pagePathOf(rest: string): string | null {
+  const slash = rest.indexOf("/");
+  const name = slash < 0 ? rest : rest.slice(0, slash);
+  if (!isPageName(name)) return null;
+  if (slash < 0) return `virtual://${name}`;
+  const arg = rest.slice(slash + 1);
+  const text = isPageArg(arg) ? pageArgText(arg) : null;
+  if (text === null) return null;
+  return /^[?#]/.test(text) ? `virtual://${name}${text}` : `virtual://${name}/${text}`;
 }
 
 /** A dashboard key's rest, `<scope>:<owner>/<id>`: an org may hold `/`, a pane id never. */
@@ -161,6 +206,10 @@ function refOfKey(key: string): TileRef | null {
       return { kind: "inbox", org: rest };
     case "party:":
       return { kind: "party", room: rest };
+    case "page:": {
+      const path = pagePathOf(rest);
+      return path === null ? null : { kind: "page", path };
+    }
     // A workspace's `generic:`, `root:`, `story:`, `ws:` or `integration:` id is not a tab kind.
     default:
       return null;
@@ -173,7 +222,8 @@ function refOfKey(key: string): TileRef | null {
 export function tileRefOfKey(key: string): TileRef | null {
   const ref = refOfKey(key);
   if (!ref) return null;
-  const parsed = parseTileRef(ref);
+  // A page is read here, never from a ref (`parseTileRef`); `refOfKey` holds it to the grammar.
+  const parsed: TileRefParse = ref.kind === "page" ? { ok: true, ref } : parseTileRef(ref);
   return parsed.ok && tileKeyOf(parsed.ref) === key ? parsed.ref : null;
 }
 
@@ -198,6 +248,8 @@ export function parseTileRef(value: unknown): TileRefParse {
   switch (v.kind) {
     case "workspace":
       return refused(WORKSPACE_REF_REASON);
+    case "page":
+      return refused(PAGE_REF_REASON);
     case "dashboard": {
       const ref = v.ref as Record<string, unknown> | null | undefined;
       const scope = ref?.scope;
