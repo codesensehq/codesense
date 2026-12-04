@@ -84,6 +84,17 @@ const ws = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** Two workspaces side by side: the tree the DOM baselines draw. */
+const TWO_TILES = {
+  kind: "split",
+  axis: "row",
+  children: [
+    { kind: "leaf", id: "w1" },
+    { kind: "leaf", id: "w2" },
+  ],
+  sizes: [50, 50],
+};
+
 const mount = (hostTiles?: boolean) =>
   render(
     <TooltipProvider>
@@ -137,6 +148,41 @@ describe("the terminal section with tiles on", () => {
     expect(cli.contains(host())).toBe(true);
     expect(leaves()).toEqual(["w1"]);
     expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
+  });
+
+  it("draws two tiles in one host: its DOM is the baseline one tile host per slot keeps", async () => {
+    useViewerStore.setState({ foregroundLayout: { [TEAM]: { root: TWO_TILES } } } as never);
+    mount();
+    await flush();
+    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(screen.getByTestId("global-cli").outerHTML).toMatchInlineSnapshot(
+      `"<div role="group" aria-label="CLI workspace" data-xterm-host="true" data-repo-path="" data-testid="global-cli" class="flex flex-col h-full flex-1 min-w-0"><div role="toolbar" aria-label="Workspace header" data-testid="workspace-header" class="h-8 min-w-0 shrink-0 border-b border-border flex items-center gap-2 overflow-hidden px-2 text-xs"><span class="min-w-0 truncate font-medium" data-testid="workspace-header-title">w1</span><span class="ml-auto"></span></div><div class="relative flex flex-col flex-1 min-h-0"><div role="main" aria-label="Workspace: w1" data-tile-host-mount="" class="pointer-events-none absolute inset-0 [&amp;_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"><div role="status" aria-live="polite" class="sr-only" data-tile-expand-status=""></div><div data-tile-host="" class="relative isolate h-full w-full"><div data-testid="group"><div data-testid="panel-w1"><div class="h-full w-full"><div data-tile-cell="w1" class="h-full w-full"></div></div></div><div data-testid="handle" data-tile-divider="" data-lit="false"></div><div data-testid="panel-w2"><div class="h-full w-full"><div data-tile-cell="w2" class="h-full w-full"></div></div></div></div><div data-tile-layer="" class="pointer-events-none absolute inset-0 z-0"><div data-tile-body="w1" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w1" class="cs-tile-frame flex h-full w-full flex-col"><div data-workspace-bar-of="w1"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w1"></div></div></div></div></div></div><div data-tile-body="w2" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w2" class="cs-tile-frame flex h-full w-full flex-col"><div data-workspace-bar-of="w2"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w2"></div></div></div></div></div></div><span aria-hidden="true" data-divider-hit="" data-lit="false" class="pointer-events-auto absolute z-[5] cursor-col-resize [[data-tile-dragging]_&amp;]:pointer-events-none" style="left: -4.5px; top: 0px; width: 9px; height: 0px;"></span></div></div></div><div data-cli-team="acme:alpha" class="pointer-events-none relative flex flex-col flex-1 min-h-0 [&amp;>*]:pointer-events-auto"></div></div></div>"`,
+    );
+  });
+
+  it("as the bottom slot, draws the same two tiles: the slot's DOM is the baseline too", async () => {
+    useViewerStore.setState({ foregroundLayout: { [TEAM]: { root: TWO_TILES } } } as never);
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    try {
+      render(
+        <TooltipProvider>
+          <WorkspaceSlot
+            place="bottom"
+            teamKey={TEAM}
+            asSlot
+            hostTiles
+            strip={<div data-testid="strip" />}
+          />
+        </TooltipProvider>,
+      );
+      await flush();
+      expect(leaves()).toEqual(["w1", "w2"]);
+      expect(document.querySelector("[data-workspace-slot]")!.outerHTML).toMatchInlineSnapshot(
+        `"<div data-workspace-slot="bottom" class="flex min-w-0 flex-1 flex-col overflow-hidden"><div data-testid="strip"></div><div class="flex min-h-0 flex-1 overflow-hidden"><div role="group" aria-label="CLI workspace" data-xterm-host="true" data-repo-path="" data-testid="global-cli" class="flex flex-col h-full flex-1 min-w-0"><div role="toolbar" aria-label="Workspace header" data-testid="workspace-header" class="h-8 min-w-0 shrink-0 border-b border-border flex items-center gap-2 overflow-hidden px-2 text-xs"><span class="min-w-0 truncate font-medium" data-testid="workspace-header-title">w1</span><span class="ml-auto"></span></div><div class="relative flex flex-col flex-1 min-h-0"><div role="main" aria-label="Workspace: w1" data-tile-host-mount="" class="pointer-events-none absolute inset-0 [&amp;_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"><div role="status" aria-live="polite" class="sr-only" data-tile-expand-status=""></div><div data-tile-host="" class="relative isolate h-full w-full"><div data-testid="group"><div data-testid="panel-w1"><div class="h-full w-full"><div data-tile-cell="w1" class="h-full w-full"></div></div></div><div data-testid="handle" data-tile-divider="" data-lit="false"></div><div data-testid="panel-w2"><div class="h-full w-full"><div data-tile-cell="w2" class="h-full w-full"></div></div></div></div><div data-tile-layer="" class="pointer-events-none absolute inset-0 z-0"><div data-tile-body="w1" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w1" class="cs-tile-frame flex h-full w-full flex-col"><div data-workspace-bar-of="w1"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w1"></div></div></div></div></div></div><div data-tile-body="w2" data-tile-shown="true" class="absolute isolate" style="visibility: visible; pointer-events: auto; left: 0px; top: 0px; width: 0px; height: 0px;"><div data-tile-content="" class="absolute inset-0"><div data-tile-frame="w2" class="cs-tile-frame flex h-full w-full flex-col"><div data-workspace-bar-of="w2"></div><div class="relative min-h-0 flex-1"><div data-tile-kind="" class="h-full w-full"><div data-workspace-of="w2"></div></div></div></div></div></div><span aria-hidden="true" data-divider-hit="" data-lit="false" class="pointer-events-auto absolute z-[5] cursor-col-resize [[data-tile-dragging]_&amp;]:pointer-events-none" style="left: -4.5px; top: 0px; width: 9px; height: 0px;"></span></div></div></div><div data-cli-team="acme:alpha" class="pointer-events-none relative flex flex-col flex-1 min-h-0 [&amp;>*]:pointer-events-auto"></div></div></div></div></div>"`,
+      );
+    } finally {
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+    }
   });
 
   it("keeps the empty state and Start agent when the team has no workspace", async () => {
