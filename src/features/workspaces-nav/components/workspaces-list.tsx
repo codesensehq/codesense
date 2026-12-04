@@ -46,6 +46,7 @@ import {
   nameNamedWorkspace,
   newNamedWorkspace,
   openSavedNamedWorkspace,
+  showInPrimaryArea,
 } from "@/features/viewer/lib/named-workspaces-app";
 import { newWorkspaceLabel } from "@/features/viewer/lib/terminal-column";
 import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
@@ -352,13 +353,15 @@ interface WorkspaceRowProps {
   inGroup?: boolean;
 }
 
-/** Shows a row's workspace in the bottom pane, opening a saved one first. */
+/** Shows a row's workspace in the window's primary area, opening a saved one first; an open one
+ *  another area shows moves there. */
 function openRow(teamKey: string, row: WorkspaceListRow): void {
   if (row.named && !row.open) {
     withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
     return;
   }
   leaveGroupFor(teamKey, row.id);
+  showInPrimaryArea(teamKey, row.id);
   activateAndFocusTrayWorkspace(teamKey, row.id);
 }
 

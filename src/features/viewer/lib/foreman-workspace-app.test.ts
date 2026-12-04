@@ -42,6 +42,16 @@ vi.mock("@/shared/lib/agent-session-launcher", async (actual) => ({
   connectAgentSession: cli.connect,
 }));
 
+vi.mock("@/features/shell/slots/slot-areas", async (actual) => {
+  const real = await actual<typeof import("@/features/shell/slots/slot-areas")>();
+  return { ...real, sendWorkspaceToArea: vi.fn(real.sendWorkspaceToArea) };
+});
+
+import {
+  registerSlotArea,
+  sendWorkspaceToArea,
+  useSlotAreas,
+} from "@/features/shell/slots/slot-areas";
 import { CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import {
   FOREMAN_AGENT_KEY,
@@ -68,7 +78,6 @@ import {
   resetNamedWorkspacesBootForTests,
   showForemanWorkspace,
 } from "./named-workspaces-app";
-import { isBottomSlot, isMainSlot } from "./terminal-column";
 
 const TEAM = "acme:default";
 const DOCS_TEAM = `${CODESENSE_DOCS_SLUG}:${CODESENSE_DOCS_TEAM}`;
@@ -211,26 +220,36 @@ describe("the Foreman workspace's record", () => {
   });
 });
 
-// With main's slot off the Foreman lands in the foreground, the bottom slot; on, the foreground is
-// main. Either way it lands through the same show, and the landing leaves the window's layout
-// alone: it turns no slot on or off, and reveals no bottom.
+// The Foreman lands in the window's primary area, whichever registers as it: the bottom in the
+// classic layout, main with main's slot on. The show reads only which area is primary.
 describe.each([
-  { slot: "the bottom slot", main: false },
-  { slot: "main's slot", main: true },
-])("landing on the Foreman workspace, in $slot", ({ main }) => {
+  { layout: "the classic layout", areas: [{ id: "bottom", primary: true }] },
+  {
+    layout: "main's slot",
+    areas: [
+      { id: "main", primary: true },
+      { id: "bottom", primary: false },
+    ],
+  },
+])("landing on the Foreman workspace, in $layout", ({ areas }) => {
+  const primary = areas.find((a) => a.primary)!.id;
+  let unregister: Array<() => void> = [];
   beforeEach(() => {
-    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
-    useViewerStore.getState().applyLayout({ kind: "mainSlot", on: main });
-    useViewerStore.setState({ terminalVisible: false });
+    unregister = areas.map((a) => registerSlotArea(a));
+    vi.mocked(sendWorkspaceToArea).mockClear();
   });
   afterEach(() => {
-    const s = useViewerStore.getState();
-    expect(isMainSlot(s)).toBe(main);
-    expect(isBottomSlot(s)).toBe(true);
-    expect(s.terminalVisible).toBe(false);
+    for (const off of unregister) off();
+    useSlotAreas.setState({ areas: [], bindings: {} });
   });
 
-  it("shows it focused in the active team once the saved layout is back", async () => {
+  it("shows it focused in the active team once the saved layout is back, sent to the primary area once", async () => {
+    // The workspace the show opens, as the real open leaves it.
+    openWorkspace.mockImplementation(({ teamKey, workspaceId }) =>
+      useViewerStore.setState({
+        workspaces: { [teamKey]: [{ id: workspaceId, kind: "named", cwd: "/docs" }] },
+      } as never),
+    );
     useViewerStore.setState({ persistedStateRestored: false });
     const landing = landOnForeman();
     await new Promise((r) => setTimeout(r));
@@ -245,6 +264,9 @@ describe.each([
         focus: true,
       }),
     );
+    expect(vi.mocked(sendWorkspaceToArea).mock.calls).toEqual([
+      [`${TEAM}|${FOREMAN_WORKSPACE_ID}`, primary],
+    ]);
   });
 
   it("lands once per start: a later call (a repo attached) leaves the view alone", async () => {
