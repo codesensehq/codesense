@@ -186,16 +186,26 @@ describe("⌘\\", () => {
     expect(cascade.revealOrToggleTerminal).toHaveBeenCalledWith("acme:default");
   });
 
-  it("does nothing and is not listed with the bottom slot, nor is the full-screen toggle", () => {
+  it("toggles the bottom slot as it did the pane, listed in Settings and the palette", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     try {
-      for (const id of ["viewer.toggle-terminal", "viewer.toggle-console"]) {
-        const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
-        expect(action?.available?.(), id).toBe(false);
-        expect(action?.unlisted?.(), id).toMatch(
-          /^The bottom slot [^.]*; drag its top edge [^.]*\.$/,
-        );
-      }
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal");
+      expect(action?.available?.() ?? true).toBe(true);
+      expect(action?.unlisted?.()).toBeUndefined();
+      expect(action?.palette).toBe("View");
+      run("viewer.toggle-terminal");
+      expect(cascade.revealOrToggleTerminal).toHaveBeenCalledWith("acme:default");
+    } finally {
+      useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    }
+  });
+
+  it("the full-screen toggle still does nothing and is not listed with the bottom slot", () => {
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    try {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-console");
+      expect(action?.available?.()).toBe(false);
+      expect(action?.unlisted?.()).toMatch(/^The bottom slot [^.]*; drag its top edge [^.]*\.$/);
     } finally {
       useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
     }

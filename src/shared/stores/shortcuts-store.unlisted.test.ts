@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * An action that does nothing in this layout (the bottom slot's pane toggles) has no Settings row,
+ * An action that does nothing in this layout (the bottom slot's full-screen toggle) has no Settings row,
  * so its chord holds against no other action: binding that chord elsewhere is no conflict, and
  * releases it from the hidden toggle, which Reset gives back.
  */
@@ -20,8 +20,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useShortcutsStore } from "./shortcuts-store";
 
-const TOGGLE = "viewer.toggle-terminal";
-const CHORD = "CmdOrCtrl+\\";
+const TOGGLE = "viewer.toggle-console";
+const CHORD = "CmdOrCtrl+Shift+\\";
 const slot = (on: boolean) => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on });
 
 beforeEach(async () => {

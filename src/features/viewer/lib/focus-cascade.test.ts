@@ -855,17 +855,19 @@ describe("toggleTerminalWithFocus (SW-FX-8)", () => {
 });
 
 describe("the terminal toggles with the bottom slot", () => {
-  it("neither hides nor reveals anything: the slot is always there", () => {
+  it("hide and reveal the slot as they did the pane", () => {
     const slotted = state as typeof state & { terminalLayout?: { bottomSlot: boolean } };
     slotted.terminalLayout = { bottomSlot: true };
     try {
-      for (const mode of ["shared", "viewer"] as const) {
-        state.layoutMode = mode;
-        toggleTerminalWithFocus("acme:default");
-        revealOrToggleTerminal("acme:default");
-      }
-      expect(setLayoutMode).not.toHaveBeenCalled();
-      expect(revealTerminalInPlace).not.toHaveBeenCalled();
+      state.layoutMode = "shared";
+      revealOrToggleTerminal("acme:default");
+      expect(setLayoutMode).toHaveBeenLastCalledWith("viewer");
+      state.layoutMode = "viewer";
+      revealOrToggleTerminal("acme:default");
+      expect(setLayoutMode).toHaveBeenLastCalledWith("shared");
+      state.layoutMode = "shared";
+      toggleTerminalWithFocus("acme:default");
+      expect(setLayoutMode).toHaveBeenLastCalledWith("viewer");
     } finally {
       delete slotted.terminalLayout;
     }
