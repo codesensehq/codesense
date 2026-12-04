@@ -14,6 +14,7 @@ import {
   reducePrepareProgress,
   type AgentPrepareState,
 } from "@/features/agents/lib/agent-prepare-progress";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import type { AgentPrepareProgressPayload, RemoteWorkspaceProgressPayload } from "@/tauri/events";
 
@@ -36,6 +37,8 @@ vi.mock("@/features/machines/lib/machine-actions", () => ({
 }));
 const openSheet = vi.hoisted(() => vi.fn());
 vi.mock("@/features/agents/lib/launch-sheet", () => ({ openLaunchSheet: openSheet }));
+const openSetup = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/features/org/lib/codesense-docs-landing", () => ({ openCodesenseSetup: openSetup }));
 
 const TEAM = "acme:default";
 const WS = "SW-1";
@@ -366,6 +369,18 @@ describe("SW-XS-10 AC5: one always-mounted status region; each phase once; failu
     expect(screen.getByRole("alert").textContent).toContain("Couldn't prepare Barb — boom");
     expect(screen.getByTestId(`workspace-announcer-${WS}`).textContent).toBe("");
     for (const b of screen.getAllByRole("button")) expect(b.tagName).toBe("BUTTON");
+  });
+
+  it("the Foreman workspace's failed start adds the setup guide; another workspace's doesn't", () => {
+    const failed = { Foreman: { kind: "failed" as const, agent: "Foreman", reason: "no CLI" } };
+    seed({ agentRuns: failed });
+    const { unmount } = render(<Line />);
+    expect(screen.queryByRole("button", { name: "Setup guide" })).toBeNull();
+    unmount();
+    seed({ id: FOREMAN_WORKSPACE_ID, kind: "named", agentRuns: failed });
+    render(<Line />);
+    fireEvent.click(screen.getByRole("button", { name: "Setup guide" }));
+    expect(openSetup).toHaveBeenCalledTimes(1);
   });
 });
 

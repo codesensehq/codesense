@@ -7,7 +7,9 @@ import {
   updateMachineTerminalServer,
 } from "@/features/machines/lib/machine-actions";
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
+import { openCodesenseSetup } from "@/features/org/lib/codesense-docs-landing";
 import { getErrorMessage } from "@/shared/lib/error-message";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
@@ -333,7 +335,8 @@ function UpdateServerButton({
 /** The failure line's buttons for one workspace: Retry (Step 1 again, or that
  *  agent's launch again — Step 2, then the spawn), "Launch <agent> again" when
  *  no launch of it was recorded here, and Update terminal server when the
- *  machine's is too old (then Retry). */
+ *  machine's is too old (then Retry). The Foreman's failed start adds the setup
+ *  guide, which says how to install and sign in to its CLI. */
 export function SetupFailureActions({
   ws,
   teamKey,
@@ -426,6 +429,16 @@ export function SetupFailureActions({
           }}
         >
           Launch {agent} again
+        </button>
+      )}
+      {state.step === 2 && isForemanWorkspaceId(ws.id) && (
+        <button
+          type="button"
+          className={SECONDARY_BUTTON}
+          data-testid="setup-line-guide"
+          onClick={() => openCodesenseSetup()}
+        >
+          Setup guide
         </button>
       )}
     </>

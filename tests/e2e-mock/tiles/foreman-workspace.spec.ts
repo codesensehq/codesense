@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
  * The Foreman workspace, with tiles on (`?tiles=on`): a start lands on it, focused in the bottom
  * pane and running the Foreman; nothing offers to close, end or delete it; the identity menu's
  * Foreman item shows it; and a Foreman that can't start (`?foreman=fails`) says why on the
- * workspace's setup line, with Retry.
+ * workspace's setup line, with Retry and the setup guide.
  */
 
 const FOREMAN = "ws:foreman--home";
@@ -77,8 +77,11 @@ test("the identity menu's Foreman item shows it from another workspace @p0", asy
   await expect.poll(async () => (await viewer(page)).active).toBe(FOREMAN);
 });
 
-test("a Foreman that can't start says why on its setup line, with Retry @p0", async ({ page }) => {
+test("a Foreman that can't start says why on its setup line, with Retry and the setup guide @p0", async ({
+  page,
+}) => {
   await start(page, "&foreman=fails");
   await expect(page.getByText("Claude isn't installed").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry" }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Setup guide" })).toBeVisible();
 });
