@@ -1019,8 +1019,9 @@ impl TeamView {
 
 /// False when `source` and the reader's `root` belong to two different profiles:
 /// another profile's clone or attachment of the reader's org is that profile's, not
-/// the reader's. A side outside `users/` is owned by the profile that attached it;
-/// when only one side's owner is known, the two are not the same profile.
+/// the reader's. A side outside `users/` is owned by the profile that attached it or
+/// registered it as a context worktree; when only one side's owner is known, the two
+/// are not the same profile.
 fn same_profile(source: &Path, root: &Path) -> bool {
     let (source_ns, root_ns) = (profile_namespace(source), profile_namespace(root));
     let home = source_ns
@@ -1031,12 +1032,13 @@ fn same_profile(source: &Path, root: &Path) -> bool {
     let owner = |path: &Path, namespace: Option<(PathBuf, crate::domain::Principal)>| {
         namespace.map(|(_, principal)| principal).or_else(|| {
             let home = home.as_deref()?;
-            std::iter::once(normalize(path))
-                .chain(Result::ok(real_path(path)))
+            let spellings = || std::iter::once(normalize(path)).chain(Result::ok(real_path(path)));
+            spellings()
                 .find_map(|path| {
                     Result::ok(super::context_attachments::location_for_path(home, &path))?
                 })
                 .map(|location| location.principal)
+                .or_else(|| spellings().find_map(|path| context_worktree_owner(home, &path)))
         })
     };
     match (owner(source, source_ns), owner(root, root_ns)) {
@@ -1044,6 +1046,25 @@ fn same_profile(source: &Path, root: &Path) -> bool {
         (None, None) => true,
         _ => false,
     }
+}
+
+/// The profile whose context worktree record holds `path`, by either spelling of the
+/// record's root.
+fn context_worktree_owner(home: &Path, path: &Path) -> Option<crate::domain::Principal> {
+    let users = Result::ok(std::fs::read_dir(home.join(super::USERS_DIR)))?;
+    users.flatten().find_map(|user| {
+        let name = user.file_name();
+        let principal = Result::ok(crate::domain::Principal::parse_local(name.to_str()?))?;
+        let records = crate::install::worktree_index::context_records(home, &principal);
+        Result::ok(records)?
+            .iter()
+            .any(|record| {
+                path.starts_with(normalize(&record.root))
+                    || Result::ok(real_path(&record.root))
+                        .is_some_and(|root| path.starts_with(root))
+            })
+            .then_some(principal)
+    })
 }
 
 /// The one other org a team caller reads: the bundled docs, at the placed docs
