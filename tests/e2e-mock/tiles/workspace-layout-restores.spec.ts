@@ -149,6 +149,12 @@ function expectSame(after: Shape, before: Shape, { preset = true } = {}) {
   }
 }
 
+/** The workspace's shape is `before` once the host has placed the tiles' bodies. The host
+ *  measures their rects as a changed tree commits and again from its resize observer when a cell
+ *  settles in the next frame, so a read in between can find a body still at its pre-settle box. */
+const expectSettled = (page: Page, ws: string, before: Shape) =>
+  expect(async () => expectSame(await shapeOf(page, ws), before)).toPass({ timeout: 10_000 });
+
 /** The divider hit strips on screen: vertical ones (between columns) and horizontal ones. */
 async function dividers(page: Page) {
   const strips = await page.locator("[data-divider-hit]").evaluateAll((els) =>
@@ -279,7 +285,7 @@ test("(a) closed and reopened, the workspace's tiles come back as they were @p0"
   await expect(frameOf(page, ws)).toHaveCount(1);
   await flush(page);
   await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
-  expectSame(await shapeOf(page, ws), shape);
+  await expectSettled(page, ws, shape);
 });
 
 test("(b) switched away from and back to, the workspace's tiles are as they were @p0", async ({
@@ -304,7 +310,7 @@ test("(b) switched away from and back to, the workspace's tiles are as they were
     .toBe(ws);
   await flush(page);
   await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
-  expectSame(await shapeOf(page, ws), shape);
+  await expectSettled(page, ws, shape);
 });
 
 test("(c) after the app reloads, the workspace reopened comes back as it was @p0", async ({
@@ -338,7 +344,7 @@ test("(c) after the app reloads, the workspace reopened comes back as it was @p0
   await expect(frameOf(page, ws)).toHaveAttribute("data-tile-focused");
   await flush(page);
   await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
-  expectSame(await shapeOf(page, ws), shape);
+  await expectSettled(page, ws, shape);
 });
 
 test("(c2) after the app reloads, the workspace reopened in full screen comes back as it was @p0", async ({
@@ -360,7 +366,7 @@ test("(c2) after the app reloads, the workspace reopened in full screen comes ba
   await expect(frameOf(page, ws)).toHaveAttribute("data-tile-focused");
   await flush(page);
   await expect.poll(async () => (await shapeOf(page, ws)).focused).toBe(ws);
-  expectSame(await shapeOf(page, ws), shape);
+  await expectSettled(page, ws, shape);
 });
 
 test("(d) an Arrange preset then a dragged divider reads Custom and stays so @p0", async ({
@@ -397,5 +403,5 @@ test("(d) an Arrange preset then a dragged divider reads Custom and stays so @p0
   await expect(frameOf(page, ws)).toHaveCount(1);
   await flush(page);
   await expect(label).toHaveText("Arrange: Custom");
-  expectSame(await shapeOf(page, ws), custom);
+  await expectSettled(page, ws, custom);
 });
