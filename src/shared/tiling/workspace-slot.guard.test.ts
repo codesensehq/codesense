@@ -16,7 +16,7 @@ const AREAS = "src/features/shell/slots/slot-areas.ts";
 const FRAME = "src/features/shell/slots/slot-frame.tsx";
 const AREA_STATE = "src/features/shell/slots/use-area-state.ts";
 const AREAS_TEST = "src/features/shell/slots/workspace-slot.areas.test.tsx";
-const FIELDS = ["id", "landmark", "primary"];
+const FIELDS = ["id", "landmark", "primary", "reveal"];
 
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 const strip = (source: string) =>
@@ -104,6 +104,13 @@ describe("every area is the same code", () => {
     expect([SLOT, FRAME, AREAS, AREA_STATE].flatMap((file) => areaNames(read(file), ids))).toEqual(
       [],
     );
+  });
+
+  it("the first-launch defaults' applier names no area and no workspace", () => {
+    const applier = strip(read("src/features/shell/slots/slot-defaults.ts"));
+    expect(areaNames(applier, areaIds())).toEqual([]);
+    expect(applier).not.toMatch(/foreman|RIGHT_AREA/i);
+    expect(applier).toMatch(/\bplaceInArea\(/);
   });
 
   it("an area reads the viewer store only through the area state hook", () => {

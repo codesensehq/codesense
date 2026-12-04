@@ -19,6 +19,11 @@ vi.mock("@/features/viewer/lib/named-workspaces-app", () => ({
   showForemanWorkspace: foreman.show,
 }));
 
+const defaults = vi.hoisted(() => ({ apply: vi.fn(async (_first: boolean) => false) }));
+vi.mock("@/features/shell/slots/slot-defaults", () => ({
+  applyFirstLaunchSlotDefaults: defaults.apply,
+}));
+
 const toasts = vi.hoisted(() => ({ info: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
 
@@ -36,6 +41,7 @@ vi.mock("@/shared/lib/open-file-in-team", async (actual) => {
 
 import {
   CODESENSE_DOCS_README,
+  CODESENSE_DOCS_SETUP,
   CODESENSE_DOCS_SLUG,
   CODESENSE_DOCS_TEAM,
 } from "@/shared/lib/codesense-docs";
@@ -71,6 +77,7 @@ beforeEach(() => {
   flags.tiles = false;
   foreman.land.mockClear();
   foreman.show.mockClear();
+  defaults.apply.mockClear();
   foreman.land.mockImplementation(async () => true);
   foreman.show.mockImplementation(async () => ({ shown: true }));
   toasts.info.mockClear();
@@ -222,6 +229,22 @@ describe("with tiles on, the Foreman workspace", () => {
       expect(foreman.land).toHaveBeenCalledTimes(1);
       expect(Object.values(useViewerStore.getState().openTabs).flat()).toEqual([]);
     }
+  });
+
+  it("places the first launch's slot defaults before landing, and main shows the setup page beside them", async () => {
+    const order: string[] = [];
+    defaults.apply.mockImplementationOnce(async (first) => {
+      order.push(`defaults:${first}`);
+      return true;
+    });
+    foreman.land.mockImplementationOnce(async () => {
+      order.push("land");
+      return true;
+    });
+    connect([docsOrg], null, null);
+    await openStartLanding(README, true);
+    expect(order).toEqual(["defaults:true", "land"]);
+    expect(paths(DOCS_TEAM_KEY)).toEqual([`${DOCS_ROOT}/${CODESENSE_DOCS_SETUP}`]);
   });
 
   it("waits for the docs repo before landing", async () => {

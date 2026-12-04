@@ -42,25 +42,33 @@ export function setRightAreaOpen(open: boolean): void {
   });
 }
 
+/** Shows the right area: its registration's `reveal`, so a workspace placed there is seen. */
+export function revealRightArea(): void {
+  setRightAreaOpen(true);
+}
+
 /** ⌘J: shows the right area while it is hidden, else hides it. */
 export function toggleRightArea(): void {
   setRightAreaOpen(!useViewerStore.getState().rightPaneOpen);
 }
 
-/** Shows `teamKey`'s open workspace `workspaceId` in area `area`, as its picker's pick does, and
- *  focuses it; false, changing nothing, when it isn't open. */
-function placeInArea(area: string, teamKey: string, workspaceId: string): boolean {
+/** Shows `teamKey`'s open workspace `workspaceId` in area `area`, as its picker's pick does: the
+ *  area shows if it is hidden (its `reveal`) and takes focus. False, changing nothing, when it
+ *  isn't open. */
+export function placeInArea(area: string, teamKey: string, workspaceId: string): boolean {
   const key = workspaceScopeOf(teamKey, workspaceId);
   if (!key || !sendWorkspaceToArea(key, area)) return false;
+  useSlotAreas
+    .getState()
+    .areas.find((a) => a.id === area)
+    ?.reveal?.();
   requestAnimationFrame(() => void focusArea(area));
   return true;
 }
 
 /** Right's pick: the workspace shows in the right area, which shows if it is hidden. */
 export function placeInRightSlot(teamKey: string, workspaceId: string): void {
-  if (placeInArea(RIGHT_AREA, teamKey, workspaceId)) {
-    useViewerStore.getState().setRightPaneOpen(true);
-  }
+  placeInArea(RIGHT_AREA, teamKey, workspaceId);
 }
 
 /** Opens right's label picker from ⌘K: the area shows first, so the label has a place to draw. */

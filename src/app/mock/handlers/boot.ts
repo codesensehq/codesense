@@ -14,6 +14,7 @@ import {
   mockCodesenseOrgSummary,
   mockDependencyStatus,
   mockFirstRunAppState,
+  mockFreshInstallAppState,
   mockLoadedOrg,
   mockOrg,
   mockOrgSummary,
@@ -102,7 +103,9 @@ const mockLocalProfileStatus: LocalProfileStatus = {
  *  NoSourceRepos). Everything else is scenario-independent. */
 export function bootHandlers(scenario: MockScenario, search = ""): HandlerRegistry {
   let savedAppState: string | null = null;
-  const appState = () => savedAppState ?? (scenario.hasOrg ? mockAppState : mockFirstRunAppState);
+  const freshInstall = !scenario.hasOrg && new URLSearchParams(search).get("firstLaunch") === "on";
+  const firstState = freshInstall ? mockFreshInstallAppState : mockFirstRunAppState;
+  const appState = () => savedAppState ?? (scenario.hasOrg ? mockAppState : firstState);
   const patched = (patch: string) =>
     JSON.stringify(applyFieldPatch(JSON.parse(appState()), JSON.parse(patch)));
   const teams = scenarioTeams(scenario);

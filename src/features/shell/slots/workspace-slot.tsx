@@ -55,6 +55,7 @@ export function WorkspaceSlot({
   teamKey,
   shown = true,
   picker = "team",
+  reveal,
 }: {
   primary?: boolean;
   /** The team the window shows: the primary area draws its foreground. */
@@ -64,10 +65,12 @@ export function WorkspaceSlot({
   /** What its empty state offers: the team's open workspaces, or the window's open and saved
    *  ones but the foreground's. */
   picker?: "team" | "window";
+  /** Shows its place when it is hidden: a stable function, as it is part of the registration. */
+  reveal?: () => void;
 }) {
   const area = useFrameArea();
   const landmark = areaLandmark(area, primary);
-  useLayoutEffect(() => registerSlotArea({ id: area, primary }), [area, primary]);
+  useLayoutEffect(() => registerSlotArea({ id: area, primary, reveal }), [area, primary, reveal]);
   // Hidden, it holds no focus: the tile keys go back to the foreground, whichever path hid it.
   useLayoutEffect(() => {
     if (!shown) leaveAreaFocus(area);

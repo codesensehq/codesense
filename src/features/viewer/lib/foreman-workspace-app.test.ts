@@ -75,8 +75,10 @@ import {
   isSavedAgentKey,
   landOnForeman,
   openSavedNamedWorkspace,
+  openSavedWorkspaceAside,
   resetNamedWorkspacesBootForTests,
   showForemanWorkspace,
+  whenSavedWorkspacesReady,
 } from "./named-workspaces-app";
 
 const TEAM = "acme:default";
@@ -298,6 +300,56 @@ describe.each([
     await landOnForeman();
     expect(getActiveTeamKey()).toBe(DOCS_TEAM);
     expect(openWorkspace).toHaveBeenCalledWith(expect.objectContaining({ teamKey: DOCS_TEAM }));
+  });
+});
+
+describe("the Foreman workspace an area shows", () => {
+  let unregister: Array<() => void> = [];
+  beforeEach(() => {
+    unregister = [
+      registerSlotArea({ id: "main", primary: true }),
+      registerSlotArea({ id: "side", primary: false }),
+    ];
+    vi.mocked(sendWorkspaceToArea).mockClear();
+  });
+  afterEach(() => {
+    for (const off of unregister) off();
+    useSlotAreas.setState({ areas: [], bindings: {} });
+  });
+
+  it("stays in that area on the landing and on Open Foreman, never moved to the primary one", async () => {
+    const key = `${TEAM}|${FOREMAN_WORKSPACE_ID}`;
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: FOREMAN_WORKSPACE_ID, kind: "named", cwd: "/docs" }] },
+      workspaceTileLayout: { [key]: { kind: "leaf", id: FOREMAN_WORKSPACE_ID } },
+    } as never);
+    useSlotAreas.setState({ bindings: { side: key } });
+    expect(await landOnForeman()).toBe(true);
+    expect(await showForemanWorkspace()).toEqual({ shown: true });
+    expect(vi.mocked(sendWorkspaceToArea)).not.toHaveBeenCalled();
+    expect(useSlotAreas.getState().bindings).toEqual({ side: key });
+    // Shown focused, as any activation of a bound workspace is: that focuses its area.
+    expect(openWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: FOREMAN_WORKSPACE_ID, focus: true }),
+    );
+  });
+});
+
+describe("opening a saved workspace aside", () => {
+  it("opens it in its team without making it the active workspace, or says it has no record", async () => {
+    backend.records.set("ws:plain", saved("ws:plain", { cwd: "/repo" }));
+    await bootNamedWorkspaces();
+    expect(await whenSavedWorkspacesReady()).toBe(true);
+    expect(await openSavedWorkspaceAside("ws:plain")).toBe(TEAM);
+    expect(openWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ teamKey: TEAM, workspaceId: "ws:plain", focus: false }),
+    );
+    expect(await openSavedWorkspaceAside("ws:none")).toBeNull();
+  });
+
+  it("is never ready with tiles off", async () => {
+    flags.tiles = false;
+    expect(await whenSavedWorkspacesReady()).toBe(false);
   });
 });
 

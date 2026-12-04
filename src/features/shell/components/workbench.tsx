@@ -77,7 +77,7 @@ import { usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
-import { RIGHT_AREA, setRightAreaOpen } from "@/features/shell/lib/right-area";
+import { RIGHT_AREA, revealRightArea, setRightAreaOpen } from "@/features/shell/lib/right-area";
 import { rightRange, rightShare } from "@/features/shell/lib/right-width";
 import { SlotLabel } from "@/features/viewer/components/slot-label";
 
@@ -511,7 +511,11 @@ export function Workbench() {
                     }
                     rest={cliTeam && <SlotLabel slot="right" upright teamKey={cliTeam} />}
                   >
-                    <WorkspaceSlot teamKey={cliTeam} shown={rightPaneOpen} />
+                    <WorkspaceSlot
+                      teamKey={cliTeam}
+                      shown={rightPaneOpen}
+                      reveal={revealRightArea}
+                    />
                   </SlotFrame>
                 </div>
               </div>

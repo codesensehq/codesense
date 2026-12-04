@@ -222,6 +222,10 @@ export const mockFirstRunAppState = JSON.stringify({
   },
 });
 
+/** `?scenario=noOrg&firstLaunch=on`: a fresh install, with nothing opened before (no last-opened
+ *  repo), so the launch is the very first one (`pickLaunchOrg`'s `firstLaunch`). */
+export const mockFreshInstallAppState = JSON.stringify({ repos: [] });
+
 /** The `?windowOpen=` world's group: one shell tile, the team's content workspace. The spec
  *  saves it as a named group and opens it in a new window (`handlers/window-open.ts`). */
 export const WINDOW_OPEN_GROUP = {
