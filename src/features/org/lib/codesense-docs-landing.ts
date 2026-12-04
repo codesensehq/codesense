@@ -2,7 +2,8 @@
 import { toast } from "sonner";
 
 import { join } from "@/shared/lib/path";
-import { buildTeamKey } from "@/shared/lib/team-key";
+import { isMainSlot } from "@/features/viewer/lib/terminal-column";
+import { buildTeamKey, getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -48,7 +49,8 @@ export function afterPersistedSelectionRestored(decide: () => void): () => void 
 /**
  * A page of the docs repo as a tab of its "Getting started" team. Says why when it can't: the
  * docs repo is not connected, or its team can't be selected. `pathIn` names the page's path
- * from the docs repo root.
+ * from the docs repo root. With main's slot on and a team showing, the page opens as a tile of
+ * that team's foreground, keyed by the docs team, and no team switches.
  */
 function openDocsPage(
   pathIn: (docsRoot: string) => string,
@@ -57,11 +59,15 @@ function openDocsPage(
   const docs = useOrgStore.getState().orgs.find((org) => org.slug === CODESENSE_DOCS_SLUG);
   if (!docs) return "no-docs";
   const org = useOrgStore.getState();
-  if (org.activeOrgSlug !== CODESENSE_DOCS_SLUG || org.activeTeamName !== CODESENSE_DOCS_TEAM) {
+  const inMain = isMainSlot(useViewerStore.getState()) && teamKeyHasTeam(getActiveTeamKey());
+  if (
+    !inMain &&
+    (org.activeOrgSlug !== CODESENSE_DOCS_SLUG || org.activeTeamName !== CODESENSE_DOCS_TEAM)
+  ) {
     org.setActiveTeamIn(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM);
   }
   const { activeOrgSlug, activeTeamName } = useOrgStore.getState();
-  if (activeOrgSlug !== CODESENSE_DOCS_SLUG || activeTeamName !== CODESENSE_DOCS_TEAM)
+  if (!inMain && (activeOrgSlug !== CODESENSE_DOCS_SLUG || activeTeamName !== CODESENSE_DOCS_TEAM))
     return "no-team";
   const teamKey = buildTeamKey(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM);
   useViewerStore.getState().openFile(teamKey, "", pathIn(docs.org_root), {
@@ -104,7 +110,8 @@ export function openCodesenseSetup(options: { resume?: boolean; landing?: boolea
 
 /**
  * Help ▸ CodeSense Documentation, the identity menu's App row and the `help.docs` action: the
- * docs README as a tab of the docs team. The window switches to the docs repo to show it. Says
+ * docs README as a tab of the docs team. The window switches to the docs repo to show it, unless
+ * main's slot shows it as a tile (`openDocsPage`). Says
  * why in a toast when it can't open.
  */
 export function openCodesenseDocs(): boolean {

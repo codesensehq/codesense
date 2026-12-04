@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM } from "@/shared/lib/codesense-docs";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { setMainOpenRedirect, useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
   openCodesenseDocs,
@@ -134,5 +134,52 @@ describe("openCodesenseDocs", () => {
     expect(useOrgStore.getState().activeOrgSlug).toBe("acme");
     expect(useViewerStore.getState().activeTab[KEY]).toBeUndefined();
     expect(toastInfo).toHaveBeenCalledWith("CodeSense docs aren't installed");
+  });
+});
+
+describe("with main's slot on", () => {
+  const redirected: [string, string][] = [];
+  beforeEach(() => {
+    toastInfo.mockClear();
+    redirected.length = 0;
+    setMainOpenRedirect((teamKey, path) => {
+      redirected.push([teamKey, path]);
+      return true;
+    });
+    useOrgStore.setState({
+      orgs: [docs, { slug: "acme", org_root: "/orgs/acme", teams: [{ name: "core" }] }] as never,
+      activeOrgSlug: "acme",
+      activeTeamName: "core",
+      lastTeamByOrgSlug: {},
+    });
+    useViewerStore.setState((s) => ({
+      openedTeams: [],
+      activeTab: {},
+      openTabs: {},
+      terminalLayout: { ...s.terminalLayout, bottomSlot: true, mainSlot: true },
+    }));
+  });
+  afterEach(() => {
+    setMainOpenRedirect(null);
+    useViewerStore.setState((s) => ({
+      terminalLayout: { ...s.terminalLayout, bottomSlot: false, mainSlot: false },
+    }));
+  });
+
+  it("Help docs, setup and the landing open as the docs team's pages in main, with no team switch", () => {
+    expect(openCodesenseDocs()).toBe(true);
+    expect(openCodesenseSetup()).toBe(true);
+    openCodesenseDocsLanding(SETUP);
+    expect(useOrgStore.getState()).toMatchObject({ activeOrgSlug: "acme", activeTeamName: "core" });
+    expect(redirected.map(([team]) => team)).toEqual([KEY, KEY, KEY]);
+    expect(redirected[1]![1]).toBe(SETUP);
+    expect(useViewerStore.getState().openTabs).toEqual({});
+  });
+
+  it("with no team showing yet, the first launch selects the docs team as today", () => {
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+    openCodesenseDocsLanding(SETUP);
+    expect(useOrgStore.getState().activeOrgSlug).toBe(CODESENSE_DOCS_SLUG);
+    expect(redirected).toEqual([[KEY, SETUP]]);
   });
 });
