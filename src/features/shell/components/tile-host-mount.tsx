@@ -104,6 +104,7 @@ import { parseTeamKey } from "@/shared/lib/team-key";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { tilesBottomSlotEnabled } from "@/shared/lib/tiles-bottom-slot";
+import { tilesMainWorkspaceEnabled } from "@/shared/lib/tiles-main-workspace";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -643,6 +644,11 @@ export function useTilesFlag(): boolean | null {
       if (enabled && isMainWindow())
         void tilesBottomSlotEnabled().then((slot) => {
           if (slot) applyLayout({ kind: "bottomSlot", on: true });
+        });
+      // Main's slot setting, the same way; its readers also need the bottom slot (`isMainSlot`).
+      if (enabled && isMainWindow())
+        void tilesMainWorkspaceEnabled().then((slot) => {
+          if (slot) applyLayout({ kind: "mainSlot", on: true });
         });
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();

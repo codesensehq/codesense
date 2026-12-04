@@ -32,6 +32,18 @@ const flag = vi.hoisted(() => ({ on: false, boot: null as Promise<boolean> | nul
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => flag.boot ?? Promise.resolve(flag.on),
 }));
+// The slots' sub-flags and the window they read in; off unless a test turns them on.
+const slots = vi.hoisted(() => ({ bottom: false, main: false, mainWindow: true }));
+vi.mock("@/shared/lib/tiles-bottom-slot", () => ({
+  tilesBottomSlotEnabled: async () => slots.bottom,
+}));
+vi.mock("@/shared/lib/tiles-main-workspace", () => ({
+  tilesMainWorkspaceEnabled: async () => slots.main,
+}));
+vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/current-window")>()),
+  isMainWindow: () => slots.mainWindow,
+}));
 
 /** Each viewer's file as it mounts and each render, by file. */
 const viewers = vi.hoisted(() => ({
@@ -354,6 +366,30 @@ describe("the tile host mount", () => {
     await mount();
     expect(store.state.applyLayout).toHaveBeenCalledWith({ kind: "tiles", on: true });
     expect(terminals.reconciles).toBe(0);
+  });
+
+  it("mirrors each slot's sub-flag into the layout once, in the main window only", async () => {
+    flag.on = true;
+    const apply = vi.mocked(store.state.applyLayout as (input: { kind: string }) => void);
+    const kinds = () => apply.mock.calls.map(([input]) => input.kind);
+    try {
+      slots.bottom = true;
+      slots.main = true;
+      const view = await mount();
+      await vi.waitFor(() => expect(kinds()).toContain("mainSlot"));
+      expect(apply).toHaveBeenCalledWith({ kind: "bottomSlot", on: true });
+      expect(apply).toHaveBeenCalledWith({ kind: "mainSlot", on: true });
+      expect(kinds().filter((kind) => kind === "mainSlot")).toHaveLength(1);
+      view.unmount();
+      apply.mockClear();
+      slots.mainWindow = false;
+      await mount();
+      await vi.waitFor(() => expect(kinds()).toContain("tiles"));
+      expect(kinds()).not.toContain("mainSlot");
+      expect(kinds()).not.toContain("bottomSlot");
+    } finally {
+      Object.assign(slots, { bottom: false, main: false, mainWindow: true });
+    }
   });
 
   it("with the flag off, leaves the layout's tiles off", async () => {

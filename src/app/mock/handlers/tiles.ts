@@ -32,10 +32,22 @@ function isTilesWorld(search: string): boolean {
  *  slot's setting reads on, as the local setting would set it. Like the app, it does nothing
  *  outside the tiles world. */
 function isBottomSlotWorld(search: string): boolean {
+  return isSubFlagWorld(search, "tilesBottomSlot");
+}
+
+/** `?tilesMainWorkspace=on`, or `localStorage['mock.tilesMainWorkspace'] === "on"` (set by the
+ *  `tiles-main-workspace-chromium` project): main's slot setting reads on, the same way. The app
+ *  reads it as off unless the bottom slot is on too. */
+function isMainWorkspaceWorld(search: string): boolean {
+  return isSubFlagWorld(search, "tilesMainWorkspace");
+}
+
+/** Whether the tiles sub-flag `key` reads on in this world: from the query or the local key. */
+function isSubFlagWorld(search: string, key: "tilesBottomSlot" | "tilesMainWorkspace"): boolean {
   if (!isTilesWorld(search)) return false;
-  if (new URLSearchParams(search).get("tilesBottomSlot") === "on") return true;
+  if (new URLSearchParams(search).get(key) === "on") return true;
   try {
-    return globalThis.localStorage?.getItem("mock.tilesBottomSlot") === "on";
+    return globalThis.localStorage?.getItem(`mock.${key}`) === "on";
   } catch {
     return false;
   }
@@ -213,12 +225,17 @@ export function tilesHandlers(search: string, events: MockEventBus) {
   }
 
   const bottomSlot = isBottomSlotWorld(search);
-  /** The saved settings the prefs hub serves, with the bottom slot's on in its world. */
+  const mainWorkspace = isMainWorkspaceWorld(search);
+  /** The saved settings the prefs hub serves, with each slot's setting on in its world. */
   const prefs = (state: Record<string, unknown>): Record<string, unknown> => {
-    if (!bottomSlot) return state;
+    if (!bottomSlot && !mainWorkspace) return state;
     const viewer = (state.viewer ?? {}) as Record<string, unknown>;
     const settings = (viewer.settings ?? {}) as Record<string, unknown>;
-    return { ...state, viewer: { ...viewer, settings: { ...settings, tilesBottomSlot: true } } };
+    const on = {
+      ...(bottomSlot ? { tilesBottomSlot: true } : {}),
+      ...(mainWorkspace ? { tilesMainWorkspace: true } : {}),
+    };
+    return { ...state, viewer: { ...viewer, settings: { ...settings, ...on } } };
   };
 
   return { handlers, subscribe, prefs };

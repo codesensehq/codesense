@@ -15,6 +15,24 @@ describe("the mock's window pins", () => {
   });
 });
 
+/** The served `viewer.settings.<key>` row's value, or undefined with no row. */
+async function servedSetting(search: string, key: string) {
+  const invoke = createMockBackend(resolveScenario(""), search);
+  const view = await invoke("configuration_prepare", { topic: "prefs", scope: "global" });
+  let found: unknown;
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) node.forEach(walk);
+    else if (node && typeof node === "object") {
+      const row = node as { path?: unknown; value?: unknown };
+      if (JSON.stringify(row.path) === JSON.stringify(["viewer", "settings", key]))
+        found = row.value;
+      else Object.values(node).forEach(walk);
+    }
+  };
+  walk(view);
+  return found;
+}
+
 describe("the mock's bottom slot switch", () => {
   /** The served `viewer.settings.tilesBottomSlot` row's value, or undefined with no row. */
   const setting = async (search: string) => {
@@ -41,5 +59,31 @@ describe("the mock's bottom slot switch", () => {
     expect(await setting("?tiles=on&tilesBottomSlot=on")).toBe(true);
     localStorage.setItem("mock.tilesBottomSlot", "on");
     expect(await setting("?tiles=on")).toBe(true);
+  });
+});
+
+describe("the mock's main slot switch", () => {
+  const setting = (search: string) => servedSetting(search, "tilesMainWorkspace");
+
+  afterEach(() => {
+    localStorage.removeItem("mock.tilesMainWorkspace");
+    localStorage.removeItem("mock.tilesBottomSlot");
+  });
+
+  it("serves the setting on from the query or the local key, and not otherwise", async () => {
+    expect(await setting("?tiles=on")).toBeUndefined();
+    expect(await setting("?tilesMainWorkspace=on")).toBeUndefined();
+    expect(await setting("?tiles=on&tilesMainWorkspace=on")).toBe(true);
+    localStorage.setItem("mock.tilesMainWorkspace", "on");
+    expect(await setting("?tiles=on")).toBe(true);
+  });
+
+  it("serves both slots' settings side by side in a world with both on", async () => {
+    const search = "?tiles=on&tilesBottomSlot=on&tilesMainWorkspace=on";
+    expect(await servedSetting(search, "tilesBottomSlot")).toBe(true);
+    expect(await servedSetting(search, "tilesMainWorkspace")).toBe(true);
+    expect(await servedSetting("?tiles=on&tilesMainWorkspace=on", "tilesBottomSlot")).toBe(
+      undefined,
+    );
   });
 });
