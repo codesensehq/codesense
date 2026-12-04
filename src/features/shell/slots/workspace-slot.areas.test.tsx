@@ -4,21 +4,30 @@
  * fourth area, beside the bottom, is listed with the others while the bottom's host draws as before.
  * With nothing bound it shows its own empty state under its own F6 stop, which offers the team's
  * open workspaces; the one picked is bound to it, and the area then draws that workspace's own tree
- * through a host of its own, until it is unbound.
+ * through a host of its own, which activating that workspace focuses, until it is unbound.
  */
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("@/features/shell/components/tile-host-mount", () => ({
-  TileHostMount: (props: { scope: string | null; landmark: string; role?: string }) => (
-    <div
-      data-tile-host-mount=""
-      data-scope={props.scope ?? ""}
-      data-landmark={props.landmark}
-      data-role={props.role ?? "main"}
-    />
-  ),
-}));
+// The host as its F6 stop: it registers its landmark, as the real host does.
+vi.mock("@/features/shell/components/tile-host-mount", async () => {
+  const { useLandmark } = await import("@/shared/tiling/landmarks");
+  return {
+    TileHostMount: (props: {
+      scope: string | null;
+      landmark: Parameters<typeof useLandmark>[0];
+      role?: string;
+    }) => (
+      <div
+        ref={useLandmark(props.landmark)}
+        data-tile-host-mount=""
+        data-scope={props.scope ?? ""}
+        data-landmark={props.landmark}
+        data-role={props.role ?? "main"}
+      />
+    ),
+  };
+});
 
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -125,6 +134,11 @@ it("its empty state opens a picked workspace in this area, which draws its own t
   // The bottom's host still draws the team.
   const bottom = screen.getByTestId("bottom").querySelector<HTMLElement>("[data-tile-host-mount]")!;
   expect(bottom.dataset.scope).toBe(TEAM);
+
+  // Activating the workspace it shows goes to it, and draws it nowhere else.
+  act(() => void useViewerStore.getState().activateTrayWorkspace(TEAM, WS.id));
+  expect(document.activeElement).toBe(host);
+  expect(document.querySelectorAll(`[data-scope="${KEY}"]`)).toHaveLength(1);
 
   act(() => unbindArea("test-fourth"));
   expect(fourth.querySelector("[data-tile-host-mount]")).toBeNull();
