@@ -35,6 +35,25 @@ const rightFlag = vi.hoisted(() => ({ on: false }));
 vi.mock("@/shared/lib/tiles-right-slot", () => ({
   tilesRightSlotEnabled: async () => rightFlag.on,
 }));
+// The launch's tile layouts restore when a test says, and the pin return is only watched.
+const launch = vi.hoisted(() => {
+  const state = { restore: () => {}, restored: Promise.resolve() };
+  return {
+    state,
+    reset() {
+      state.restored = new Promise<void>((resolve) => (state.restore = resolve));
+    },
+    returnPinnedTiles: vi.fn(async () => {}),
+  };
+});
+vi.mock("@/shared/stores/viewer-store", async (original) => ({
+  ...(await original<typeof import("@/shared/stores/viewer-store")>()),
+  whenTileLayoutsRestored: () => launch.state.restored,
+}));
+vi.mock("@/features/shell/lib/pinned-edge-store", async (original) => ({
+  ...(await original<typeof import("@/features/shell/lib/pinned-edge-store")>()),
+  returnPinnedTiles: launch.returnPinnedTiles,
+}));
 const cliCrash = vi.hoisted(() => ({ active: false }));
 // The tiles say which team they were given.
 vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
@@ -930,5 +949,74 @@ describe("Workbench: the right edge across the four flag states", () => {
     expect(q("[data-right-bar]")).toBeNull();
     expect(layer).toHaveAttribute("data-tile-area", "bottom");
     expect(useRightBarDock.getState().layer).toBe(layer);
+  });
+});
+
+describe("Workbench: the pinned tiles' return at launch", () => {
+  beforeEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+    launch.reset();
+    launch.returnPinnedTiles.mockClear();
+    tilesFlag.on = true;
+    seed({ layoutMode: null });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+  });
+
+  afterEach(() => {
+    tilesFlag.on = false;
+    rightFlag.on = false;
+    cleanup();
+    document.body.innerHTML = "";
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState({
+      openedTeams: [],
+      layoutMode: null,
+      workspaces: {},
+      activeWorkspace: {},
+    });
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+    launch.state.restored = Promise.resolve();
+  });
+
+  const slotShown = () =>
+    waitFor(() => expect(useViewerStore.getState().terminalLayout.rightSlot).toBe(true));
+
+  it("under the right slot, returns the org's pins once the tile layouts are restored", async () => {
+    rightFlag.on = true;
+    await mount();
+    await slotShown();
+    await act(async () => {});
+    expect(launch.returnPinnedTiles).not.toHaveBeenCalled();
+    await act(async () => launch.state.restore());
+    await waitFor(() =>
+      expect(launch.returnPinnedTiles).toHaveBeenCalledWith(
+        MOCK_ORG_SLUG,
+        `${MOCK_ORG_SLUG}:default`,
+      ),
+    );
+    expect(launch.returnPinnedTiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns nothing for an org the window left before the layouts were restored", async () => {
+    rightFlag.on = true;
+    await mount();
+    await slotShown();
+    act(() => useOrgStore.setState({ activeOrgSlug: "elsewhere", activeTeamName: "default" }));
+    await act(async () => launch.state.restore());
+    await waitFor(() => expect(launch.returnPinnedTiles).toHaveBeenCalled());
+    expect(launch.returnPinnedTiles.mock.calls.map(([org]) => org)).toEqual(["elsewhere"]);
+  });
+
+  it("with the right bar, never returns the pins", async () => {
+    await mount();
+    await waitFor(() => expect(q("[data-testid='pinned-edge']")).not.toBeNull());
+    await act(async () => launch.state.restore());
+    await act(async () => {});
+    expect(launch.returnPinnedTiles).not.toHaveBeenCalled();
   });
 });
