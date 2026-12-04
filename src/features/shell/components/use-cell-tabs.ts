@@ -34,8 +34,6 @@ import {
 } from "@/features/viewer/lib/tile-tab-rename";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
-import { getErrorMessage } from "@/shared/lib/error-message";
-import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -48,6 +46,8 @@ import {
   tabsOf,
   type CellTabsMap,
 } from "@/shared/tiling/tile-tabs";
+
+import { closeFailureToast } from "../lib/close-failure-toast";
 
 import {
   controlsOfTab,
@@ -126,26 +126,27 @@ export function useCellTabs(
     },
     [teamKey],
   );
-  const view = useMemo<TileTabsView>(
-    () => ({
+  const view = useMemo<TileTabsView>(() => {
+    const describe: TileTabsView["describe"] = (key) => {
+      const face = tabFaceOfKey(key, {
+        onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
+        badge: badges.get(key) ?? null,
+      });
+      const label = labels[key];
+      const file = {
+        dirty: dirtyFiles.has(key),
+        preview: isPreviewIn(cells, previews, key),
+        unloaded: evicted.has(key),
+      };
+      if (privateShown.has(key)) return { ...withPrivateOverride(face), ...file };
+      if (!label || label === face.name) return { ...face, ...file };
+      // A renamed agent keeps its own name in the tooltip.
+      const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
+      return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
+    };
+    return {
       cells,
-      describe: (key) => {
-        const face = tabFaceOfKey(key, {
-          onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
-          badge: badges.get(key) ?? null,
-        });
-        const label = labels[key];
-        const file = {
-          dirty: dirtyFiles.has(key),
-          preview: isPreviewIn(cells, previews, key),
-          unloaded: evicted.has(key),
-        };
-        if (privateShown.has(key)) return { ...withPrivateOverride(face), ...file };
-        if (!label || label === face.name) return { ...face, ...file };
-        // A renamed agent keeps its own name in the tooltip.
-        const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
-        return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
-      },
+      describe,
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
       // A terminal's or a file's tab closes through the one tile close, which asks before it
       // ends a shell or drops unsaved edits; a file's goes as ⌘W does, so ⇧⌘T reopens it.
@@ -153,8 +154,10 @@ export function useCellTabs(
         const file = tileKindOf(key) === "file";
         if (scopeId && file && closeTabInTiles(scopeId, cell, key)) return;
         if (teamKey && (isTerminalTileKey(key) || file)) {
-          closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
-            logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
+          const name = describe(key).name;
+          closeTileTab(teamKey, cell, key, { ask: confirmEnd }).then(
+            (result) => closeFailureToast(result, name),
+            (rejected: unknown) => closeFailureToast({ rejected }, name),
           );
         } else setCells((c) => closeTab(c, cell, key).cells);
       },
@@ -190,23 +193,22 @@ export function useCellTabs(
           bar: e.currentTarget.closest<HTMLElement>("[data-testid='tile-tab-bar']"),
         });
       },
-    }),
-    [
-      cells,
-      setCells,
-      badges,
-      dirtyFiles,
-      evicted,
-      privateShown,
-      previews,
-      labels,
-      orgSlug,
-      teamName,
-      teamKey,
-      scopeId,
-      onNewTabRequest,
-    ],
-  );
+    };
+  }, [
+    cells,
+    setCells,
+    badges,
+    dirtyFiles,
+    evicted,
+    privateShown,
+    previews,
+    labels,
+    orgSlug,
+    teamName,
+    teamKey,
+    scopeId,
+    onNewTabRequest,
+  ]);
   return { view, reportBadge };
 }
 

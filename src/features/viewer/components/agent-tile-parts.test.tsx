@@ -15,6 +15,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionRow, SessionListRow } from "@/tauri/commands";
 
 const stop = vi.hoisted(() => ({ end: vi.fn(async (_row: unknown) => {}) }));
+const closes = vi.hoisted(() => ({ closeTileTab: vi.fn() }));
+vi.mock("../lib/tile-terminal-close", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/tile-terminal-close")>()),
+  closeTileTab: closes.closeTileTab,
+}));
+const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock("sonner", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("sonner")>()),
+  toast: toasts,
+}));
 vi.mock("@/features/viewer/lib/agent-stop-action", () => ({ endAgentSession: stop.end }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
@@ -194,6 +204,8 @@ beforeEach(() => {
   useAgentWaitingStore.setState({ bySession: new Map() });
   openItem.kind = null;
   stop.end.mockClear();
+  closes.closeTileTab.mockReset().mockResolvedValue({ closed: true });
+  toasts.error.mockClear();
   opened.result.mockClear();
   opened.page.mockClear();
   resetAgentTileViewsForTests();
@@ -538,4 +550,66 @@ describe("an agent tile's bar under 480 px", () => {
       expect(items.slice(0, 3)).toEqual(["Summary", expect.any(String), "Diff"]);
     },
   );
+});
+
+describe("an agent tile's Close tile that doesn't close", () => {
+  const refused = (reason: string) => ({ closed: false, reason, fix: `fix for ${reason}` });
+  async function closeTile() {
+    seed({ exited: true });
+    menu();
+    fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Close tile" }));
+    await waitFor(() =>
+      expect(closes.closeTileTab).toHaveBeenCalledWith(TEAM, "c1", DEV, expect.anything()),
+    );
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  }
+
+  it.each(["checkFailed", "probeFailed"])(
+    "a %s close says so, naming the agent",
+    async (reason) => {
+      closes.closeTileTab.mockResolvedValueOnce(refused(reason));
+      await closeTile();
+      expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “dev”", {
+        description: `fix for ${reason}`,
+      });
+    },
+  );
+
+  it("an endFailed close says it is still in the tray", async () => {
+    closes.closeTileTab.mockResolvedValueOnce(refused("endFailed"));
+    await closeTile();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “dev”", {
+      description: "It’s still running in this workspace’s tray.",
+    });
+  });
+
+  it("a rejected close says so", async () => {
+    closes.closeTileTab.mockRejectedValueOnce(new Error("host gone"));
+    await closeTile();
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “dev”", {
+      description: "host gone",
+    });
+  });
+
+  it("names the tab by its rename", async () => {
+    useViewerStore.setState({
+      agentIdentity: { [TEAM]: { "sid-dev": { name: "Builder" } } },
+    } as never);
+    useInboxSessionsStore.setState({
+      sessions: [{ handle: HANDLE, sessionId: "sid-dev", state: "running" } as SessionListRow],
+    });
+    tileProblem.value = { kind: "crashed" };
+    closes.closeTileTab.mockResolvedValueOnce(refused("checkFailed"));
+    menu();
+    fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Close tile" }));
+    await waitFor(() =>
+      expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Builder”", expect.anything()),
+    );
+  });
+
+  it.each(["cancelled", "notHeld"])("a %s close stays silent", async (reason) => {
+    closes.closeTileTab.mockResolvedValueOnce(refused(reason));
+    await closeTile();
+    expect(toasts.error).not.toHaveBeenCalled();
+  });
 });
