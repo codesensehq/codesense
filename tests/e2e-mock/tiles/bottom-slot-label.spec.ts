@@ -103,9 +103,10 @@ test("from the keyboard: F6 lands on the label, ↓ opens, typing filters, Enter
   )
     await page.keyboard.press("F6");
   await expect(label(page)).toBeFocused();
-  // …and again after a chip was clicked.
-  await chips.first().click();
-  await page.keyboard.press("F6");
+  // …and again after a chip had focus (the strip's last focus). A chip's click moves focus on into
+  // its terminal, which keeps F6, so start from outside every stop, as `landmarks.spec.ts` does.
+  await chips.first().focus();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (
     let i = 0;
     i < 8 && !(await label(page).evaluate((el) => el === document.activeElement));
