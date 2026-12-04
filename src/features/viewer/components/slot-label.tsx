@@ -247,6 +247,7 @@ function Picker({
     slotPickerItems({ slots, labels, shownId, numbered: NUMBERED, query: q });
   const rows = rowsFor(query);
   const pickable = rows.filter((row) => !row.here);
+  const noMatch = rows.length === 0 && query !== "";
   const activeRow = pickable.find((row) => row.id === active);
 
   const pick = (wsId: string) => {
@@ -265,8 +266,8 @@ function Picker({
       event.preventDefault();
       move(event.key === "ArrowDown" ? 1 : -1);
     } else if (event.key === "Enter") {
-      // Enter confirming an input method's candidate isn't a pick.
-      if (event.nativeEvent.isComposing) return;
+      // Enter confirming an input method's candidate isn't a pick (WebKit sends it as 229).
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       const target = activeRow ?? pickable[0];
       if (target) pick(target.id);
@@ -333,9 +334,10 @@ function Picker({
           );
         })}
       </div>
-      {/* Always mounted, so the line is read out when a query comes to match nothing. */}
-      <p role="status" className="px-1.5 text-xs text-muted-foreground empty:hidden">
-        {rows.length === 0 && query ? "No open workspace matches." : ""}
+      {/* Always mounted and in the accessibility tree, so the line is read out when a query
+        comes to match nothing; while empty it takes no space. */}
+      <p role="status" className={noMatch ? "px-1.5 text-xs text-muted-foreground" : "sr-only"}>
+        {noMatch ? "No open workspace matches." : ""}
       </p>
     </>
   );

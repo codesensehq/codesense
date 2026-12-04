@@ -245,15 +245,24 @@ describe("Workbench: one right column, one host per team", () => {
     expect(layer.parentElement?.closest('[role="main"], [role="region"], section')).toBeNull();
   });
 
-  it("as the bottom slot, marks the tile layer as the bottom's area, so a terminal tile there takes the terminal keys", async () => {
-    tiles.on = true;
-    window.history.replaceState(null, "", "/?tiles=on");
-    installMockBackend();
-    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
-    await mount();
-    window.history.replaceState(null, "", "/");
-    const layer = await screen.findByRole("region", { name: "Tiles" });
-    expect(layer).toHaveAttribute("data-tile-area", "bottom");
-    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
-  });
+  it.each([
+    [true, "bottom"],
+    [false, null],
+  ])(
+    "with the bottom slot %s, marks the tile layer's area as %s: its terminal tiles take the terminal keys",
+    async (bottomSlot, area) => {
+      tiles.on = true;
+      window.history.replaceState(null, "", "/?tiles=on");
+      installMockBackend();
+      try {
+        act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: bottomSlot }));
+        await mount();
+        const layer = await screen.findByRole("region", { name: "Tiles" });
+        expect(layer.getAttribute("data-tile-area")).toBe(area);
+      } finally {
+        window.history.replaceState(null, "", "/");
+        act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
+      }
+    },
+  );
 });

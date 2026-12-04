@@ -114,7 +114,9 @@ describe("the picker", () => {
     render(<SlotLabel teamKey={TEAM} />);
     await user.click(label());
     const find = screen.getByRole("combobox");
+    // Empty but in the accessibility tree, so the text is announced when it arrives.
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    expect(screen.getByRole("status")).toHaveClass("sr-only");
     expect(find).toHaveAttribute("aria-expanded", "true");
     await user.type(find, "zzz");
     expect(screen.getByRole("status")).toHaveTextContent("No open workspace matches.");
@@ -145,6 +147,8 @@ describe("the picker", () => {
     render(<SlotLabel teamKey={TEAM} />);
     await user.click(label());
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter", isComposing: true });
+    // WebKit's confirming Enter: not composing any more, but key code 229.
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter", keyCode: 229 });
     expect(placed.placeInBottomSlot).not.toHaveBeenCalled();
     expect(screen.getByRole("listbox")).toBeInTheDocument();
   });

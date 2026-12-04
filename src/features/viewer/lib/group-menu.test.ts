@@ -252,13 +252,24 @@ describe("switching", () => {
   it("places a workspace outside the group in the bottom slot by leaving the group first", async () => {
     seed([TRIAGE], [{ id: "ws-1", kind: "generic", cwd: "/repo", status: "ready" }]);
     seam.teamKey = TEAM;
+    const shown = useViewerStore.getState();
+    useViewerStore.setState({ terminalVisible: true, layoutMode: null });
+    // The workspace's terminal, in its shown tile body.
+    document.body.innerHTML = `<div data-xterm-host></div><div data-tile-body="ws-1" data-tile-shown="true"><div class="xterm"><textarea id="ws-1-terminal"></textarea></div></div>`;
     try {
       await switchToGroup(TEAM, "triage");
       placeInBottomSlot("ws-1");
       expect(shownGroupId(TEAM)).toBeNull();
       expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("ws-1");
+      // Focus moves into the slot, to the workspace's terminal (AC 3).
+      await vi.waitFor(() => expect(document.activeElement?.id).toBe("ws-1-terminal"));
     } finally {
       seam.teamKey = null;
+      document.body.innerHTML = "";
+      useViewerStore.setState({
+        terminalVisible: shown.terminalVisible,
+        layoutMode: shown.layoutMode,
+      });
     }
   });
 
