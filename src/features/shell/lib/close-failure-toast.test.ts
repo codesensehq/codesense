@@ -55,6 +55,30 @@ describe("sayIfCloseFails", () => {
     });
   });
 
+  it("a rejection whose reason has no stop ends it with one before saying the tab is open", async () => {
+    await say(new Error("unavailable: terminal host not found"), "Triage");
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Triage”", {
+      description: "terminal host not found. The tab is still open.",
+    });
+  });
+
+  it.each(["The host has gone!", "Is the host gone?", "The host is going…"])(
+    "a rejection whose reason ends a sentence (%s) keeps it as it is",
+    async (reason) => {
+      await say(new Error(reason), "Triage");
+      expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Triage”", {
+        description: `${reason} The tab is still open.`,
+      });
+    },
+  );
+
+  it("a reason with a trailing space after its stop gets no second stop", async () => {
+    await say(new Error("The host has gone. "), "Triage");
+    expect(toasts.error).toHaveBeenCalledWith("Couldn’t close “Triage”", {
+      description: "The host has gone. The tab is still open.",
+    });
+  });
+
   it.each(["cancelled", "notHeld", "unsavedEdits"])("a %s close stays silent", async (reason) => {
     await say(refused(reason));
     expect(toasts.error).not.toHaveBeenCalled();

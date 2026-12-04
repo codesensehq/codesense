@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 // @ts-expect-error -- the built-in pane table is a plain Node ESM script.
 import { BUILTIN_PANES } from "../../../../scripts/lib/builtin-panes.mjs";
 
+import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
+
 import { isReservedKeystroke, matchesKeystroke, parseKeystroke } from "./keystroke";
 import {
   findConflict,
@@ -22,10 +24,30 @@ vi.mock("@/features/org/lib/codesense-docs-landing", async (importOriginal) => (
   openCodesenseDocs,
 }));
 
+// The tiles flag, off unless a case turns it on: tiles has no Panels submenu.
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => tiles.on }));
+
 describe("SHORTCUT_ACTIONS", () => {
-  it("keeps Inbox in View → Panels with its persisted id, default chord and a replaceable binding", () => {
+  afterEach(() => {
+    tiles.on = false;
+    resetTileKeysForTests();
+  });
+
+  it("keeps Inbox in View → Panels with tiles off, with its persisted id, default chord and a replaceable binding", async () => {
+    await readTileKeysFlag();
     const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!;
     expect(action.menuPath).toEqual(["View", "Panels → Inbox"]);
+    expect(action.defaultKeystroke).toBe("CmdOrCtrl+Shift+I");
+    const binding = resolveBindings({ [action.id]: "CmdOrCtrl+Alt+I" }).get(action.id)!;
+    expect(binding.keystroke).toBe("CmdOrCtrl+Alt+I");
+  });
+
+  it("gives Inbox no menu path with tiles on, keeping its id, chord and binding", async () => {
+    tiles.on = true;
+    await readTileKeysFlag();
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!;
+    expect(action.menuPath).toBeUndefined();
     expect(action.defaultKeystroke).toBe("CmdOrCtrl+Shift+I");
     const binding = resolveBindings({ [action.id]: "CmdOrCtrl+Alt+I" }).get(action.id)!;
     expect(binding.keystroke).toBe("CmdOrCtrl+Alt+I");
