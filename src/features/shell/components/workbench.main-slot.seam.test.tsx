@@ -23,6 +23,13 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
   WorkspaceInitOverlay: () => null,
 }));
 
+/** The tiles flag the tile keys read: on for the opens that must land in main's tiles. */
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", async (original) => ({
+  ...(await original<typeof import("@/shared/lib/tiles-enabled")>()),
+  tilesEnabled: async () => tiles.on,
+}));
+
 // Tiles are on, as main's slot needs; the tile host stands in as a box naming its scope and stop.
 vi.mock("@/features/shell/components/tile-host-mount", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/shell/components/tile-host-mount")>()),
@@ -38,7 +45,17 @@ import { useTeamSurfaceStore } from "@/features/viewer/lib/team-surface-store";
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { INBOX_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 import { openInMain } from "@/features/viewer/lib/main-open-redirect";
-import { slotAreas } from "@/features/shell/slots/slot-areas";
+import {
+  fileTileKeyOf,
+  openKeyInTiles,
+  readTileKeysFlag,
+  resetTileKeysForTests,
+  tileLayoutOf,
+} from "@/features/viewer/lib/tile-key-actions";
+import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { cellHoldingTab, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
+import { slotAreas, useSlotAreas } from "@/features/shell/slots/slot-areas";
 import {
   SLOT_FLOOR_VAR,
   TERM_SPLIT_VAR,
@@ -47,6 +64,7 @@ import { Workbench } from "./workbench";
 
 const A = `${MOCK_ORG_SLUG}:default`;
 const B = `${MOCK_ORG_SLUG}:other`;
+const ROOT = "/orgs/mock";
 const story = (id: string): Workspace => ({ id, kind: "story", cwd: `/${id}`, status: "ready" });
 
 function seed() {
@@ -124,6 +142,9 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
+  tiles.on = false;
+  resetTileKeysForTests();
+  useTileCellTabs.setState({ byTeam: {} });
   setMainOpenRedirect(null);
   useViewerStore.getState().applyLayout({ kind: "mainSlot", on: false });
   useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
@@ -269,6 +290,51 @@ describe("Workbench: main's slot mounts once", () => {
   it("across opening a doc of the active team", async () => {
     const nodes = await held();
     await act(async () => useViewerStore.getState().openFile(A, "", "/notes/plan.md"));
+    same(nodes);
+  });
+
+  /** The tile keys on, and the mock org's root known, so opens key and land in main's tiles. */
+  async function keysOn() {
+    tiles.on = true;
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    useOrgStore.setState({
+      orgs: [{ slug: MOCK_ORG_SLUG, org_root: ROOT, teams: [{ name: "default" }] }] as never,
+    });
+  }
+  /** The cell of main's scope holding `key`: the current workspace, which the open joins. */
+  const holder = (key: string) => cellHoldingTab(tileLayoutOf(A).cells, key);
+
+  it("across opening an agent in main", async () => {
+    const nodes = await held();
+    await keysOn();
+    const agent = `agent:${MOCK_ORG_SLUG}:default/dev`;
+    let opened = false;
+    await act(async () => void (opened = openKeyInTiles(A, agent, { focus: true })));
+    expect(opened).toBe(true);
+    expect(holder(agent)).toBe("a-1");
+    expect(useSlotAreas.getState().bindings).toEqual({});
+    same(nodes);
+  });
+
+  it("a nav open while the bottom has focus lands in main, never in the bottom", async () => {
+    const nodes = await held();
+    await keysOn();
+    const dock = q("[data-workspace-slot='bottom']")!
+      .closest<HTMLElement>("[data-testid='terminal-section']")!
+      .querySelector<HTMLElement>("[data-testid='agents-dock']")!;
+    act(() => dock.focus());
+    expect(document.activeElement).toBe(dock);
+    resetStatusLineForTests();
+    const path = `${pathToTeamContentDirSync(ROOT, "default")}/plan.md`;
+    await act(async () => useViewerStore.getState().openFile(A, "", path));
+    // Main's tiles took it, keyed by the team: no refusal said why it opened nowhere.
+    expect(getStatusLineState().line).toBeNull();
+    expect(holder(fileTileKeyOf(A, path)!)).toBe("a-1");
+    // The bottom is bound to nothing still, and no viewer tab opened.
+    expect(useSlotAreas.getState().bindings).toEqual({});
+    expect(q("[data-workspace-slot='bottom'] [data-tile-host-mount]")).toBeNull();
+    expect(useViewerStore.getState().openTabs[A] ?? []).toEqual([]);
     same(nodes);
   });
 });
