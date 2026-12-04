@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! macOS menu bar for C.16.
 //!
-//! Menu structure: `CodeSense | Edit | View | Go | Window`. The app (`CodeSense`)
+//! Menu structure: `CodeSense | Edit | View | Go | Window | Help`. The app (`CodeSense`)
 //! submenu hosts `Settings…` between About and Services, per macOS
 //! HIG. The hardcoded item ids in `MENU_ITEMS` mirror `SHORTCUT_ACTIONS`
 //! in `src/shared/lib/shortcuts/registry.ts` and MUST stay in sync.
@@ -13,14 +13,14 @@
 //! NOT in `MENU_ITEMS` — there is no hardcoded Rust duplicate of a nav
 //! label or keystroke — so rebinding/relabelling a nav command in
 //! Settings updates the menu on the next rebuild with no Rust change.
-//! The pushed nav group renders above the hardcoded org/team switchers.
+//! The pushed nav group renders above the hardcoded org switcher.
 //!
 //! Accelerators ARE displayed — each item shows the user's current
 //! effective keystroke. The menu is rebuilt whenever the user rebinds
 //! a shortcut in Settings via the `rebuild_menu` Tauri command, so
 //! the displayed accelerators never go stale.
 //!
-//! The `Window` menu is last: `WINDOW_MENU_ITEMS` (macOS's own Minimize, Zoom and Bring All
+//! The `Window` menu follows `Go`: `WINDOW_MENU_ITEMS` (macOS's own Minimize, Zoom and Bring All
 //! to Front), and [`install_menu`] makes it the app's windows menu, so macOS lists every open
 //! window there, focuses the one chosen and cycles them with ⌘`. Every menu goes in through
 //! [`install_menu`], at startup and on each `rebuild_menu`.
@@ -95,9 +95,10 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     // View → Dashboard: the focused story's dashboard (a toast says why when none is in focus).
     ("viewer.open-story-dashboard", "Dashboard", ""),
     ("nav.switch-org", "Switch Context Repo", "CmdOrCtrl+Shift+O"),
-    ("nav.switch-team", "Switch Team", "CmdOrCtrl+Alt+Shift+T"),
     // View → Show Main Window: the way back to a `main` hidden while a satellite is open.
     ("window.show-main", "Show Main Window", ""),
+    // Help → CodeSense Documentation: opens the CodeSense docs. No default key.
+    ("help.docs", "CodeSense Documentation", ""),
 ];
 
 /// One item of the `Window` menu. Each is a predefined macOS item: the OS runs it, so no
@@ -332,8 +333,8 @@ fn build_menu_internal<R: Runtime>(
         .build()?;
 
     // Go submenu: the registry-driven nav representatives (pushed from the
-    // frontend) grouped above the org/team switchers. The switchers stay
-    // hardcoded in MENU_ITEMS so they render at first menu build, before the
+    // frontend) grouped above the org switcher. The switcher stays
+    // hardcoded in MENU_ITEMS so it renders at first menu build, before the
     // frontend's first post-rehydrate push; the nav group appears once that
     // push arrives (empty at startup — no leading separator then).
     let nav_items = build_nav_items(app, nav)?;
@@ -346,10 +347,9 @@ fn build_menu_internal<R: Runtime>(
     }
     let go_sub = go_builder
         .item(&build_item(app, "nav.switch-org", items)?)
-        .item(&build_item(app, "nav.switch-team", items)?)
         .build()?;
 
-    // Window submenu, last (after Go): its own items, and the open windows macOS lists once
+    // Window submenu, after Go: its own items, and the open windows macOS lists once
     // `install_menu` makes it the app's windows menu.
     let mut window_builder = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window");
     for item in WINDOW_MENU_ITEMS {
@@ -363,12 +363,18 @@ fn build_menu_internal<R: Runtime>(
     }
     let window_sub = window_builder.build()?;
 
+    // Help submenu, last, per macOS convention.
+    let help_sub = SubmenuBuilder::new(app, "Help")
+        .item(&build_item(app, "help.docs", items)?)
+        .build()?;
+
     MenuBuilder::new(app)
         .item(&app_sub)
         .item(&edit_sub)
         .item(&view_sub)
         .item(&go_sub)
         .item(&window_sub)
+        .item(&help_sub)
         .build()
 }
 
@@ -467,7 +473,7 @@ mod items {
     use super::*;
 
     // MENU_ITEMS holds ONLY the statically-built items (app/view toggles + the
-    // Go org/team switchers). The curated nav commands are pushed dynamically as
+    // Go org switcher and Help docs). The curated nav commands are pushed dynamically as
     // `NavMenuEntry`s and are intentionally NOT here — the frontend
     // `buildNavMenuEntries` test pins that set.
     #[test]
@@ -483,8 +489,8 @@ mod items {
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
                 "nav.switch-org",
-                "nav.switch-team",
                 "window.show-main",
+                "help.docs",
             ],
         );
     }
@@ -537,6 +543,11 @@ mod items {
     #[test]
     fn show_main_window_has_a_row_with_no_accelerator() {
         assert!(MENU_ITEMS.contains(&("window.show-main", "Show Main Window", "")));
+    }
+
+    #[test]
+    fn help_docs_has_a_row_with_no_accelerator() {
+        assert!(MENU_ITEMS.contains(&("help.docs", "CodeSense Documentation", "")));
     }
 }
 

@@ -69,10 +69,10 @@ pub use path::{
     read_from_origin_head, resolve_default_branch, resolve_managed_clone_dir,
     team_config_dir_beside_content, team_panes_dir_beside_content, try_path_to_repo_content_dir,
     try_path_to_repo_install_dir, try_path_to_worktree_config, DefaultBranchError,
-    EpicWorktreeCoords, ReadError, ATTACHMENTS_FILE, BMAD_OUTPUT_DIR, CLAUDE_CONFIG_DIR,
-    CODESENSE_INTERNAL_DIR, CONFIG_DIR, EPIC_DIR, INSTALLS_DIR, INSTALL_DIR, LAYER_MARKER_DIRS,
-    NOTES_DIR, ORGS_DIR, ORG_BINDINGS_FILE, PANES_DIR, PENDING_ORG_CREATES_FILE, PERSONAL_DIR,
-    REPOS_DIR, SOURCES_DIR, TEAM_CONTENT_DIR, USERS_DIR, WORKER_DIR, WORKTREES_DIR,
+    EpicWorktreeCoords, ReadError, ATTACHMENTS_FILE, BMAD_OUTPUT_DIR, BRANCH_DIR,
+    CLAUDE_CONFIG_DIR, CODESENSE_INTERNAL_DIR, CONFIG_DIR, EPIC_DIR, INSTALLS_DIR, INSTALL_DIR,
+    LAYER_MARKER_DIRS, NOTES_DIR, ORGS_DIR, ORG_BINDINGS_FILE, PANES_DIR, PENDING_ORG_CREATES_FILE,
+    PERSONAL_DIR, REPOS_DIR, SOURCES_DIR, TEAM_CONTENT_DIR, USERS_DIR, WORKER_DIR, WORKTREES_DIR,
 };
 #[allow(unused_imports)]
 pub use remove_worktree::{

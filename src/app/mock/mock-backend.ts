@@ -45,6 +45,7 @@ import { fileSurfaceHandlers } from "./handlers/file-surface";
 import { notesHandlers } from "./handlers/notes";
 import { sourceDiffHandlers } from "./handlers/source-diff";
 import { tilesHandlers } from "./handlers/tiles";
+import { namedWorkspaceHandlers } from "./handlers/named-workspaces";
 import { windowOpenHandlers } from "./handlers/window-open";
 import { MockEventBus } from "./mock-events";
 import { resolveScenario } from "./scenario";
@@ -52,6 +53,8 @@ import type { MockScenario } from "./scenario";
 import type { OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { applyFieldPatch } from "@/shared/lib/field-patch";
+import { keptInSession } from "./session-kept";
 
 /**
  * Log every command name `router` is asked for, in order, so a spec can assert what the app
@@ -122,6 +125,7 @@ export function createMockBackend(
     ...sourceDiffHandlers(search),
     ...notesHandlers(events, search),
     ...tiles.handlers,
+    ...namedWorkspaceHandlers(search),
     ...windowOpenHandlers(search),
   };
   // SW-XS-15: the left nav's agent context world, opt-in (`?context=demo`).
@@ -166,6 +170,29 @@ export function createMockBackend(
     return "all";
   };
   handlers.push_viewer_state = pushViewerStateHandler(events);
+  // `?persist=session`: the app state the window last saved is what the next launch reads, as
+  // `app-state.json` is; a key patch lands on it as Rust's does.
+  const keptState = keptInSession<string>(search, "app-state");
+  if (keptState) {
+    const loadWorld = handlers.load_app_state;
+    handlers.load_app_state = (args) => keptState.read() ?? loadWorld(args);
+    const keep = (state: string, patch: boolean) =>
+      keptState.write(
+        patch
+          ? JSON.stringify(
+              applyFieldPatch(JSON.parse(String(handlers.load_app_state({}))), JSON.parse(state)),
+            )
+          : state,
+      );
+    for (const command of ["save_app_state", "patch_app_state_keys"] as const) {
+      const world = handlers[command];
+      handlers[command] = (args) => {
+        if (typeof args.state === "string")
+          keep(args.state, command === "patch_app_state_keys" || args.patch === true);
+        return world(args);
+      };
+    }
+  }
   // A spec rewrites the saved state a launch reads, as an older build left it, with
   // `window.__mockAppState = (state) => state`. Every read goes through here, the prefs hub's too.
   const loadState = handlers.load_app_state;

@@ -55,6 +55,7 @@ import type { AgentSessionRow } from "@/tauri/commands";
 import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 
 import { useAgentListProjectionStore } from "./agent-list-projection";
+import { focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
 import { setForemanWorkspaceCheck, setUntitledOpener } from "./tile-key-actions";
 
@@ -157,19 +158,22 @@ function sessionRuns(sessionId: string | undefined): boolean {
 }
 
 /**
- * Opens saved workspace `id` and focuses it. Its running tabs come back as they were; after a
- * restart its agents relaunch into it, Claude resuming its conversation.
+ * Opens saved workspace `id` and focuses it: the person's open from the Workspaces list puts the
+ * keyboard in its terminal (`keyboard`, on by default), as a pill's does, so they type without a
+ * second click; an agent's show (`keyboard: false`) never takes it. Its running tabs come back as
+ * they were; after a restart its agents relaunch into it, Claude resuming its conversation.
  */
 export async function openSavedNamedWorkspace(
   teamKey: string,
   id: string,
-  opts: { spawn?: boolean } = {},
+  opts: { spawn?: boolean; keyboard?: boolean } = {},
 ): Promise<void> {
   if (!(await tilesEnabled())) return;
   const row = namedWorkspaceById(id);
   if (!row) return;
   const agents = openNamedWorkspace(id);
   showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true, opts.spawn);
+  if (opts.keyboard !== false) focusActiveWorkspaceTerminal(teamKey);
   restoreJoinedTabs(teamKey, id, row.tabs);
   await Promise.all(
     agents.map((agent, i) =>
@@ -189,7 +193,7 @@ export async function showNamedWorkspace(teamKey: string, id: string): Promise<b
   if (!(await tilesEnabled())) return false;
   const row = namedWorkspaceById(id);
   if (!row) return false;
-  if (!row.open) await openSavedNamedWorkspace(teamKey, id, { spawn: false });
+  if (!row.open) await openSavedNamedWorkspace(teamKey, id, { spawn: false, keyboard: false });
   else showInViewer(teamKey, id, row.cwd ?? teamFolder(teamKey), true, false);
   return true;
 }

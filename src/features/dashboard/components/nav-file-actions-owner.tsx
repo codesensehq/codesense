@@ -219,7 +219,7 @@ export interface PipelineStatusNavProps {
   moveActionSlot?: (filePath: string, fileName: string) => React.ReactNode;
   /** SW-XS-15: the selected agent's context ("Context for ‹Agent› · in ‹Repo›"): rows in its
    *  want set are emphasized with a quiet source tag, the rest muted, and right-click offers
-   *  "Add to / Remove from ‹Agent›'s context". Omitted (Team (everything)) → no overlay. */
+   *  "Add to / Remove from ‹Agent›'s context". Omitted (Everything) → no overlay. */
   agentContext?: NavAgentContext;
   /** The team's agents, for the search's `agent:<name>` token, which picks that agent's context
    *  and hides the rows outside it while typed. Omitted → the token is plain text. */

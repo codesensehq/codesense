@@ -10,7 +10,7 @@ import type { ContextEditPlan, ContextMembership } from "./agent-context-model";
 /**
  * SW-XS-15 — what the left nav needs from the selected agent's context: whether each row is
  * in the want set (and from which tier), and the right-click edits. Absent when the pivot is
- * on Team (everything): the nav then draws no overlay and offers no edits.
+ * on Everything: the nav then draws no overlay and offers no edits.
  */
 export interface NavAgentContext {
   agentName: string;

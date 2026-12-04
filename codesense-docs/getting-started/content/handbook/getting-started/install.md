@@ -47,7 +47,7 @@ Open the context repo menu: the name at the top left, or ⌘⇧G. At the bottom 
 
 Then create your first team and [attach your source repos](attach-repos.md). [Create or connect a context repo](workspace.md) has the details and the MCP tools an agent uses for the same steps.
 
-The same menu holds **Private**, **Agent definitions**, **Schedule**, **Machines**, **Settings** and **Keyboard shortcuts**. The **Inbox** sits at the top right of the window.
+The same menu holds **Private**, **Agents**, **Schedule**, **Machines**, **Settings** and **Keyboard shortcuts**. The **Inbox** sits at the top right of the window.
 
 ## Updates
 

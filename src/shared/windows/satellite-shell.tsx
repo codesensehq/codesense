@@ -16,7 +16,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { TileHostMount, WorkspaceTileCloseRule } from "@/features/shell/components/tile-host-mount";
 import { TitleBar } from "@/features/shell/components/title-bar";
 import { useCliRepoPath } from "@/features/viewer/hooks/use-cli-repo-path";
 import {
@@ -196,7 +196,16 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
   let body: ReactNode = null;
   if (state.kind === "home-elsewhere") body = <HomeElsewhere {...state} />;
   else if (state.kind === "showing" && empty) body = <NothingHere />;
-  else if (state.kind === "showing") body = <TileHostMount scope={teamKey} />;
+  else if (state.kind === "showing") {
+    // Its tiles, and the rule that closes the ones the owner map gives this window once their
+    // last tab ends, as main's terminal section mounts it.
+    body = (
+      <>
+        <WorkspaceTileCloseRule teamKey={teamKey} />
+        <TileHostMount scope={teamKey} />
+      </>
+    );
+  }
 
   return (
     <div data-window-role={windowRole()} className="flex h-full w-full flex-col">

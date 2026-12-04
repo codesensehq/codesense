@@ -32,6 +32,7 @@ import {
 } from "@/features/dashboard/lib/open-story-dashboard";
 import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashboard-action-id";
 import { openAppSettings } from "@/features/settings/lib/open-settings";
+import { openCodesenseDocs } from "@/features/org/lib/codesense-docs-landing";
 import { canExportToPdf, exportViewerToPdf } from "@/features/viewer/lib/export-pdf";
 import {
   toggleNavCollapsed,
@@ -42,7 +43,6 @@ import { useConfigStore } from "@/shared/stores/config-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { parseRootWorkspaceId, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { visibleTeams } from "@/shared/lib/user-teams";
 import {
   useViewerStore,
   expandedGridWorkspaceId,
@@ -291,6 +291,9 @@ export interface ShortcutAction {
    *  leaves it out, its chord holds against no other action, and its native menu item, which
    *  stays in the menu, shows the reason when it fires. */
   unlisted?: () => string | undefined;
+  /** Whether the action is gone for this session: true, it has no Go menu item and no Settings
+   *  row (its `available` should say false too). Unset, it shows. */
+  hidden?: () => boolean;
   /** The OS capability the action needs. With it off the action never fires, holds no chord and
    *  has no Settings row. */
   capability?: CapabilityKey;
@@ -379,6 +382,10 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Alt+T",
     scope: "global",
     windowScope: "main",
+    // With tiles on the context repo is the only switch: no team entry point, so the chord does
+    // nothing, and neither the Go menu nor Settings lists it.
+    available: () => !tileKeysOn(),
+    hidden: tileKeysOn,
     run: () =>
       void import("@/features/shell/manage-teams-virtual-tab").then((m) => m.openManageTeams()),
   },
@@ -562,24 +569,17 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
-    id: "nav.switch-team",
-    label: "Switch Team",
-    menuPath: ["Go", "Switch Team"],
-    // ⌘⇧T is Reopen Closed Tab (the browser/terminal idiom), so the team switcher
-    // moved to the Alt sibling. Rebindable in Settings → Shortcuts.
-    defaultKeystroke: "CmdOrCtrl+Alt+Shift+T",
+    // Help → CodeSense Documentation: the docs README as a tab of the docs team. No default key;
+    // the palette lists it too.
+    id: "help.docs",
+    label: "CodeSense Documentation",
+    menuPath: ["Help", "CodeSense Documentation"],
+    defaultKeystroke: "",
     scope: "global",
+    palette: "Help",
     windowScope: "main",
     run: () => {
-      const state = useOrgStore.getState();
-      const activeOrg = state.orgs.find((o) => o.slug === state.activeOrgSlug);
-      if (!activeOrg) return;
-      // SW-OB-7: all org teams are selectable (no membership gate). SW-OB-9:
-      // gate on the user's local shown set (imperative — a point-in-time read
-      // is correct). Open the identity menu at its Team section whenever ≥1 team
-      // is shown so Create team stays reachable.
-      if (visibleTeams(activeOrg, state.shownTeamsByOrgSlug).length < 1) return;
-      useUiStore.getState().toggleTeamSwitcher();
+      openCodesenseDocs();
     },
   },
   {

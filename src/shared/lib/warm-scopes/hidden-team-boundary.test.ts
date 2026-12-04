@@ -199,6 +199,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "pagehide flush; page-level.",
   },
+  "src/features/viewer/lib/focus-cascade.ts": {
+    count: 2,
+    reason:
+      "capture pointerdown and keydown while a requested terminal focus is retried; they only set a flag that ends the retry, do no id lookup, and are removed when the retry ends.",
+  },
   "src/features/viewer/views/team-workspace-view.tsx": {
     count: 4,
     reason:

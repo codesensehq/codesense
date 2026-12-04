@@ -70,9 +70,9 @@ function barb(over: Partial<AgentContextView> = {}): AgentContextView {
 }
 
 describe("SW-XS-15 header words (AC-1)", () => {
-  it("reads 'Context for Barb · in codesense' and '1,214 files · 18.2 MB'", () => {
-    expect(contextHeaderLabel("Barb", "codesense")).toBe("Context for Barb · in codesense");
-    expect(contextHeaderLabel("Barb")).toBe("Context for Barb");
+  it("reads 'For agent: Barb · in codesense' and '1,214 files · 18.2 MB'", () => {
+    expect(contextHeaderLabel("Barb", "codesense")).toBe("For agent: Barb · in codesense");
+    expect(contextHeaderLabel("Barb")).toBe("For agent: Barb");
     expect(contextSummary({ files: 1214, bytes: 19_084_000 })).toBe("1,214 files · 18.2 MB");
     expect(contextSummary({ files: 1, bytes: 512 })).toBe("1 file · 512 B");
   });

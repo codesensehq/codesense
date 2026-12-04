@@ -105,6 +105,7 @@ import {
   reconcilePresetTree,
 } from "@/shared/tiling";
 import { useTerminalLives } from "../hooks/use-active-workspace-terminal-tabs";
+import { useTileClosing } from "../lib/tile-closing";
 import { type TerminalThemeConfig } from "./terminal-constants";
 import {
   TerminalHeldNotice,
@@ -1788,6 +1789,8 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
     useEffectiveShortcut("viewer.new-terminal-tab"),
   );
   const layoutKnown = useTerminalLayoutHydrated();
+  // A tile whose last tab just went closes once the host confirms it ended: no empty body first.
+  const tileClosing = useTileClosing(teamKey, ws.id) && inTile;
   const hostsUnreachable = useTerminalHostsUnreachable();
   const { phase: serverPhase } = useTerminalServer();
   // The app lost This Mac's terminal server, which still runs (asked, so a
@@ -2020,6 +2023,7 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
         )}
       {tabs.length === 0 &&
         layoutKnown &&
+        !tileClosing &&
         // Not "No terminals running" while the lost server is still being asked about.
         (lostServer === "connected" || lostServer === "notRunning") &&
         !overlay.visible &&
