@@ -828,6 +828,8 @@ const TileBody = memo(function TileBody({
               // scrollbar) stays under the dividers' hit strips.
               "absolute isolate"
       }
+      // A hidden body keeps its last place and size; inert keeps focus and find out of it too.
+      inert={!shown}
       style={{
         visibility: shown ? "visible" : "hidden",
         pointerEvents: shown ? "auto" : "none",

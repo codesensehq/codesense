@@ -159,6 +159,20 @@ describe("the host's rects", () => {
     expect(wrapper("b").style.width).toBe("400px");
   });
 
+  it("a body that leaves the tree is inert at its last size, and not inert once shown again", () => {
+    const { handle, update } = mount(row("a", "b"));
+    expect(wrapper("b").inert).toBe(false);
+    update(row("a"));
+    expect(wrapper("b").dataset.tileShown).toBe("false");
+    expect(wrapper("b").inert).toBe(true);
+    expect(wrapper("b").style.width).toBe("400px");
+    expect(wrapper("b").style.height).toBe("600px");
+    expect(handle.getTileRect("b")).toMatchObject({ width: 400, height: 600 });
+    update(row("a", "b"));
+    expect(wrapper("b").dataset.tileShown).toBe("true");
+    expect(wrapper("b").inert).toBe(false);
+  });
+
   it("a resize renders no body", () => {
     mount(row("a", "b"));
     counts.reset();
