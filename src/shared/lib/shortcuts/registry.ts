@@ -253,12 +253,10 @@ function resolvePaneNav(
 const inBottomSlot = () => isBottomSlot(useViewerStore.getState());
 const notBottomSlot = () => !inBottomSlot();
 const slotStaysOpen = () =>
-  inBottomSlot()
-    ? "the bottom of the window is a workspace slot, which stays open. Drag its top edge to resize it"
-    : undefined;
+  inBottomSlot() ? "The bottom slot stays open; drag its top edge to resize it." : undefined;
 const slotHasNoFullScreen = () =>
   inBottomSlot()
-    ? "the bottom of the window is a workspace slot, which has no full screen"
+    ? "The bottom slot has no full screen; drag its top edge to make it taller."
     : undefined;
 /** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops. */
 const landmarkOrder = () => (inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER);
@@ -289,8 +287,9 @@ export interface ShortcutAction {
   /** Checked by the dispatch gate: whether the action may fire now. */
   available?: () => boolean;
   /** Why the action does nothing in this layout (the bottom slot's pane toggles), or undefined
-   *  when it acts. With a reason, Settings → Shortcuts leaves it out and its native menu item,
-   *  which stays in the menu, says "Not yet available: <reason>" when it fires. */
+   *  when it acts: one sentence that says what to do instead. With a reason, Settings → Shortcuts
+   *  leaves it out, its chord holds against no other action, and its native menu item, which
+   *  stays in the menu, shows the reason when it fires. */
   unlisted?: () => string | undefined;
   /** The OS capability the action needs. With it off the action never fires, holds no chord and
    *  has no Settings row. */
@@ -1936,6 +1935,8 @@ let resolvedCache: {
   mac: boolean;
   /** An action whose capability is off holds no chord. */
   caps: ReturnType<typeof useConfigStore.getState>["platformCaps"];
+  /** The actions that do nothing in this layout, which hold their chord against no other. */
+  unlisted: string;
   bindings: Map<string, ResolvedBinding>;
 } | null = null;
 
@@ -1950,18 +1951,22 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
   const actions = allShortcutActions();
   const mac = isMac();
   const caps = useConfigStore.getState().platformCaps;
+  const unlistedIds = unlistedActionIds(actions);
+  const unlisted = [...unlistedIds].join(",");
   if (
     resolvedCache?.shortcuts === shortcuts &&
     resolvedCache.actions === actions &&
     resolvedCache.mac === mac &&
-    resolvedCache.caps === caps
+    resolvedCache.caps === caps &&
+    resolvedCache.unlisted === unlisted
   )
     return resolvedCache.bindings;
   const drafts = new Map<string, Omit<ResolvedBinding, "terminalKeystroke">>();
   const owners = new Map<string, string>();
   const bind = (id: string, keystroke: string) => {
     drafts.set(id, { keystroke });
-    if (!owners.has(keystroke)) owners.set(keystroke, id);
+    // An action that does nothing here keeps its chord but takes it from no one.
+    if (!owners.has(keystroke) && !unlistedIds.has(id)) owners.set(keystroke, id);
   };
   const defaults: ShortcutAction[] = [];
   for (const action of actions) {
@@ -2014,7 +2019,7 @@ export function resolveBindings(shortcuts: Record<string, string>): Map<string, 
     );
     bindings.set(action.id, { ...draft, terminalKeystroke });
   }
-  resolvedCache = { shortcuts, actions, mac, caps, bindings };
+  resolvedCache = { shortcuts, actions, mac, caps, unlisted, bindings };
   return bindings;
 }
 
@@ -2040,8 +2045,26 @@ export function findConflict(
   shortcuts: Record<string, string>,
   forActionId: string,
 ): string | null {
+  const unlisted = unlistedActionIds(allShortcutActions());
   for (const [id, binding] of resolveBindings(shortcuts)) {
-    if (id !== forActionId && binding.keystroke === keystroke) return id;
+    if (id !== forActionId && !unlisted.has(id) && binding.keystroke === keystroke) return id;
   }
   return null;
+}
+
+/** The actions that do nothing in this layout holding `keystroke`: a chord given to another action
+ *  is released from them, so no hidden row keeps it. */
+export function unlistedHoldersOf(
+  keystroke: string,
+  shortcuts: Record<string, string>,
+  forActionId: string,
+): string[] {
+  const unlisted = unlistedActionIds(allShortcutActions());
+  return [...resolveBindings(shortcuts)]
+    .filter(([id, b]) => id !== forActionId && unlisted.has(id) && b.keystroke === keystroke)
+    .map(([id]) => id);
+}
+
+function unlistedActionIds(actions: readonly ShortcutAction[]): Set<string> {
+  return new Set(actions.filter((a) => a.unlisted?.()).map((a) => a.id));
 }

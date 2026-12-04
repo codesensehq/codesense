@@ -19,6 +19,16 @@ const MIN_PCT = 10;
 const MAX_PCT = 90;
 /** The bottom slot's floor, and main's above it (px). */
 export const SLOT_FLOOR_PX = 160;
+/** The floor both sides hold in this column, which the slot's edge sets (see {@link slotFloorFor});
+ *  read as `var(SLOT_FLOOR_VAR, SLOT_FLOOR_PX)`. */
+export const SLOT_FLOOR_VAR = "--cs-slot-floor";
+
+/** The floor each side of a slot's edge keeps in a column `px` tall: {@link SLOT_FLOOR_PX}, or, in
+ *  a column too short for both, half of it less the edge's 1px line, so main and the slot always
+ *  fit and neither is clipped. */
+export function slotFloorFor(px: number): number {
+  return Math.max(0, Math.min(SLOT_FLOOR_PX, Math.floor((px - 1) / 2)));
+}
 /** The bottom slot's arrow-key step (px); Shift moves four. */
 const SLOT_STEP_PX = 16;
 
@@ -169,8 +179,9 @@ function columnSplitHeight(column: HTMLElement | null): number {
  * A slot's edge against main (the bottom slot's top edge). Dragging it resizes the slot (the ratio
  * is saved once, on release; the drag moves `dragVar`), and nothing collapses it: no snap-closed,
  * no click, no Enter. Its keyboard steps are pixels: arrows 16px, Page Up/Down a quarter of the
- * window, Home/End the slot's floor and main's. Neither side goes under {@link SLOT_FLOOR_PX}; the
- * workbench holds the same floors at render time.
+ * window, Home/End the slot's floor and main's. Neither side goes under {@link SLOT_FLOOR_PX}, or
+ * under half the column when it is shorter than both floors; the edge sets that floor on the column
+ * as {@link SLOT_FLOOR_VAR}, which the workbench holds at render time.
  */
 export function SlotEdge({
   containerRef,
@@ -200,12 +211,20 @@ export function SlotEdge({
     return () => observer.disconnect();
   }, [containerRef, vertical]);
   const total = () => extent(containerRef.current) || measured;
-  const max = Math.max(SLOT_FLOOR_PX, measured - SLOT_FLOOR_PX);
+  // Before the first measure, the full floor, as the workbench's fallback.
+  const floor = measured > 0 ? slotFloorFor(measured) : SLOT_FLOOR_PX;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    container.style.setProperty(SLOT_FLOOR_VAR, `${floor}px`);
+    return () => void container.style.removeProperty(SLOT_FLOOR_VAR);
+  }, [containerRef, floor]);
+  const max = Math.max(floor, measured - floor);
   const toPx = (ratio: number) => Math.round((1 - ratio) * measured);
   const windowExtent = vertical ? window.innerHeight : window.innerWidth;
   const size: PaneSize = {
-    now: Math.min(max, Math.max(SLOT_FLOOR_PX, toPx(mainRatio))),
-    min: SLOT_FLOOR_PX,
+    now: Math.min(max, Math.max(floor, toPx(mainRatio))),
+    min: floor,
     max,
     step: SLOT_STEP_PX,
     largeStep: SLOT_STEP_PX * 4,
@@ -216,7 +235,8 @@ export function SlotEdge({
       const h = total();
       // Too short for both floors: there is nothing to move.
       if (h < SLOT_FLOOR_PX * 2) return;
-      const clamped = Math.min(h - SLOT_FLOOR_PX, Math.max(SLOT_FLOOR_PX, px));
+      const f = slotFloorFor(h);
+      const clamped = Math.min(h - f, Math.max(f, px));
       setMainRatio(Math.round((1 - clamped / h) * 10000) / 10000);
     },
   };
@@ -226,7 +246,13 @@ export function SlotEdge({
     getPos: (e) => (vertical ? e.clientY : e.clientX),
     // The floors are the only limits, as for the keys.
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>
-      computeClampedRatio(startRatio, startPos, currentPos, containerSize, SLOT_FLOOR_PX),
+      computeClampedRatio(
+        startRatio,
+        startPos,
+        currentPos,
+        containerSize,
+        slotFloorFor(containerSize),
+      ),
     onVisualUpdate: (r) => containerRef.current?.style.setProperty(dragVar, String(r)),
     // Too short for both floors, a drag saves nothing, as the keys change nothing.
     onCommit: (r) => {

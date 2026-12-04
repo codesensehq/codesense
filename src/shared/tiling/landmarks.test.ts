@@ -37,10 +37,12 @@ describe("the F6 landmarks", () => {
     region("tiles");
     region("strip");
     region("nav");
-    const seen = [1, 2, 3, 4, 5, 6].map(() => (focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER), at()));
-    expect(seen).toEqual(["nav", "strip", "tiles", "dock", "cli", "nav"]);
-    // The classic order is unchanged: the strip after the tiles.
-    expect([1, 2].map(() => (focusLandmark(1), at()))).toEqual(["tiles", "strip"]);
+    region("dividers");
+    const seen = [1, 2, 3, 4, 5].map(() => (focusLandmark(1, BOTTOM_SLOT_LANDMARK_ORDER), at()));
+    // No dividers stop, and no `cli` stop after the dock to land on the slot again.
+    expect(seen).toEqual(["nav", "strip", "tiles", "dock", "nav"]);
+    // The classic order is unchanged: the tiles, their dividers, then the strip.
+    expect([1, 2, 3].map(() => (focusLandmark(1), at()))).toEqual(["tiles", "dividers", "strip"]);
   });
 
   it("visits the stops in order whatever order they register in, wrapping at the ends", () => {

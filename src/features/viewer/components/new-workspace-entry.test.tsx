@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
 
-const made = vi.hoisted(() => ({ newNamedWorkspace: vi.fn(async () => "ws:new") }));
+const made = vi.hoisted(() => ({
+  newNamedWorkspace: vi.fn<(teamKey: string) => Promise<string | null>>(async () => "ws:new"),
+}));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 vi.mock("@/features/shell/components/tile-host-mount", () => ({ useTilesFlag: () => true }));
 vi.mock("../hooks/use-waiting-set", async (original) => ({
@@ -26,7 +28,12 @@ vi.mock("../lib/named-workspaces-app", async (original) => ({
   newNamedWorkspace: made.newNamedWorkspace,
 }));
 
-import { buildStaticItems } from "@/features/home-base/command-palette/command-palette-items";
+import {
+  buildStaticItems,
+  dispatchSelection,
+  type CommandPaletteHandlers,
+} from "@/features/home-base/command-palette/command-palette-items";
+import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
 import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -58,9 +65,42 @@ describe("New workspace with the bottom slot", () => {
     slot(true);
     render(<OpenWorkStrip teamKey={TEAM} />);
     const plus = await screen.findByRole("button", { name: "New workspace in Bottom" });
-    expect(plus).toHaveAttribute("title", "New workspace in Bottom");
+    // Its name is the shared tooltip's, not a native one.
+    expect(plus).not.toHaveAttribute("title");
+    expect(plus).toHaveAttribute("data-slot", "tooltip-trigger");
     fireEvent.click(plus);
     expect(made.newNamedWorkspace).toHaveBeenCalledWith(TEAM);
+  });
+
+  it("the strip's +: a double click makes one workspace", async () => {
+    let done!: (id: string) => void;
+    made.newNamedWorkspace.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (done = resolve)),
+    );
+    slot(true);
+    render(<OpenWorkStrip teamKey={TEAM} />);
+    const plus = await screen.findByRole("button", { name: "New workspace in Bottom" });
+    fireEvent.click(plus);
+    fireEvent.click(plus);
+    expect(made.newNamedWorkspace).toHaveBeenCalledOnce();
+    await act(async () => done("ws:new"));
+    fireEvent.click(plus);
+    expect(made.newNamedWorkspace).toHaveBeenCalledTimes(2);
+  });
+
+  it("the strip's +: the new workspace lands focused in the bottom slot", async () => {
+    const real = await vi.importActual<typeof import("../lib/named-workspaces-app")>(
+      "../lib/named-workspaces-app",
+    );
+    made.newNamedWorkspace.mockImplementationOnce(real.newNamedWorkspace);
+    slot(true);
+    render(<OpenWorkStrip teamKey={TEAM} />);
+    fireEvent.click(await screen.findByRole("button", { name: "New workspace in Bottom" }));
+    const id = await made.newNamedWorkspace.mock.results[0].value;
+    expect(id).toMatch(/^ws:/);
+    const state = useViewerStore.getState();
+    expect(state.terminalLayout.bottomSlot).toBe(true);
+    expect(focusedWorkspaceOf(state, TEAM)?.id).toBe(id);
   });
 
   it("the strip's group menu: its row reads the slot as the slot, and opens a workspace", async () => {
@@ -87,8 +127,8 @@ describe("New workspace with the bottom slot", () => {
     expect(made.newNamedWorkspace).toHaveBeenCalledWith(TEAM);
   });
 
-  it("the palette: its row reads the slot as the slot", () => {
-    const label = (bottomSlot: boolean) =>
+  it("the palette: its row reads the slot as the slot, and running it makes a workspace", () => {
+    const row = (bottomSlot: boolean) =>
       buildStaticItems({
         teams: [],
         accounts: [],
@@ -98,8 +138,12 @@ describe("New workspace with the bottom slot", () => {
         routineRunsWaiting: 0,
         canNewWorkspace: true,
         bottomSlot,
-      }).find((item) => item.id === "new-named-workspace")?.label;
-    expect(label(false)).toBe("New workspace");
-    expect(label(true)).toBe("New workspace in Bottom");
+      }).find((item) => item.id === "new-named-workspace")!;
+    expect(row(false).label).toBe("New workspace");
+    expect(row(true).label).toBe("New workspace in Bottom");
+    const newNamedWorkspace = vi.fn();
+    const handlers = { newNamedWorkspace } as unknown as CommandPaletteHandlers;
+    expect(dispatchSelection(row(true).id, handlers, null)).toBe(true);
+    expect(newNamedWorkspace).toHaveBeenCalledOnce();
   });
 });

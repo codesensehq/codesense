@@ -14,6 +14,7 @@ import {
 } from "@/shared/lib/shortcuts/keystroke";
 import {
   findConflict,
+  unlistedHoldersOf,
   isDashboardCommandActionId,
   resolveBindings,
   shortcutLabelById,
@@ -246,6 +247,17 @@ function canonicalChord(
   return { ok: true, canonical };
 }
 
+/** The overrides that release `keystroke` from the actions that do nothing in this layout. */
+function released(
+  keystroke: string,
+  shortcuts: Record<string, string>,
+  actionId: string,
+): Record<string, string> {
+  return Object.fromEntries(
+    unlistedHoldersOf(keystroke, shortcuts, actionId).map((id) => [id, ""]),
+  );
+}
+
 const NOT_LOADED = { ok: false, reason: "invalid", detail: "Shortcuts not loaded yet" } as const;
 
 export const useShortcutsStore = create<ShortcutsState>((set, get) => ({
@@ -278,7 +290,11 @@ export const useShortcutsStore = create<ShortcutsState>((set, get) => ({
       };
     }
 
-    get().restoreShortcuts({ ...current, [actionId]: canonical });
+    get().restoreShortcuts({
+      ...current,
+      ...released(canonical, current, actionId),
+      [actionId]: canonical,
+    });
     return { ok: true };
   },
 
@@ -290,6 +306,7 @@ export const useShortcutsStore = create<ShortcutsState>((set, get) => ({
     const displaced = findConflict(chord.canonical, previous, actionId);
     get().restoreShortcuts({
       ...previous,
+      ...released(chord.canonical, previous, actionId),
       [actionId]: chord.canonical,
       ...(displaced ? { [displaced]: "" } : {}),
     });

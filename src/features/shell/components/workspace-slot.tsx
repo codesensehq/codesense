@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { GlobalCli } from "@/features/viewer/components/global-cli";
+import { ErrorBoundary } from "@/shared/components/error-boundary";
+import { TeamCrashFallback } from "./root-crash-fallback";
 
 /** A window place that shows a workspace. Only the bottom mounts one so far. */
 export type WorkspaceSlotPlace = "main" | "bottom" | "right";
@@ -22,6 +24,9 @@ export const NO_WORKSPACE_LINE_PX = 28;
  *
  * With `asSlot` off (the classic layout's terminal section) it draws no box and no strip, only the
  * host, so the CLI keeps its place (and its terminals) when the slot turns on at boot.
+ *
+ * The host has its own error boundary, so a crash in the CLI or its tiles leaves the strip (the
+ * way to switch workspaces, with its own boundary) on screen.
  */
 export function WorkspaceSlot({
   place,
@@ -48,7 +53,9 @@ export function WorkspaceSlot({
         className={asSlot ? "flex min-h-0 flex-1 overflow-hidden" : "contents"}
         style={asSlot && !teamKey ? { display: "none" } : undefined}
       >
-        <GlobalCli teamKey={teamKey} hostTiles={hostTiles} />
+        <HostBoundary>
+          <GlobalCli teamKey={teamKey} hostTiles={hostTiles} />
+        </HostBoundary>
       </div>
     </div>
   );
@@ -64,5 +71,19 @@ function NoWorkspaceLine({ place }: { place: WorkspaceSlotPlace }) {
     >
       {PLACE_LABEL[place]} · No workspace
     </div>
+  );
+}
+
+/** The workspace's own boundary: its retry rebuilds the CLI and tiles, not the strip. */
+function HostBoundary({ children }: { children: ReactNode }) {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <ErrorBoundary
+      key={attempt}
+      scope="global-cli"
+      fallback={<TeamCrashFallback teamKey="global-cli" onRetry={() => setAttempt((n) => n + 1)} />}
+    >
+      {children}
+    </ErrorBoundary>
   );
 }
