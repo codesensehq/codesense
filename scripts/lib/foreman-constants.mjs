@@ -8,12 +8,13 @@ import { parse } from "yaml";
 
 const PACK = "codesense-docs/packs/codesense-foreman";
 const OPEN = "src/features/foreman/open-foreman.ts";
+const AGENT = "src/shared/lib/foreman-workspace.ts";
 const THREAD = "src/features/foreman/use-foreman-thread.ts";
 const DOCS = "src/shared/lib/codesense-docs.ts";
 const LAUNCH = "src-tauri/src/verbs/foreman_launch.rs";
 const CONFIG = `${PACK}/story-view.yml`;
 const PACK_YML = `${PACK}/pack.yml`;
-export const CONSTANT_FILES = [OPEN, THREAD, DOCS, LAUNCH, CONFIG, PACK_YML];
+export const CONSTANT_FILES = [OPEN, AGENT, THREAD, DOCS, LAUNCH, CONFIG, PACK_YML];
 
 /** The string or number a `NAME = <value>` (TS) or `NAME: &str = <value>` (Rust) line holds. */
 function constant(text, name) {
@@ -29,7 +30,7 @@ export function constantProblems(root) {
   const foreman = parse(read(CONFIG))?.foreman ?? {};
   const out = [];
   const open = read(OPEN);
-  const agent = constant(open, "FOREMAN_AGENT");
+  const agent = constant(read(AGENT), "FOREMAN_AGENT");
   const role = constant(open, "FOREMAN_ROLE");
   if (role !== foreman.role)
     out.push(
@@ -48,7 +49,9 @@ export function constantProblems(root) {
     .filter((p) => p.kind === "agent")
     .map((p) => p.id);
   if (!parts.includes(agent))
-    out.push(`${OPEN}: FOREMAN_AGENT ${JSON.stringify(agent)} is not an agent part of ${PACK_YML}`);
+    out.push(
+      `${AGENT}: FOREMAN_AGENT ${JSON.stringify(agent)} is not an agent part of ${PACK_YML}`,
+    );
   const history = constant(read(THREAD), "FOREMAN_HISTORY");
   if (history !== foreman.history)
     out.push(
