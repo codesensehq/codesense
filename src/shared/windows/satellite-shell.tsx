@@ -196,7 +196,7 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
   let body: ReactNode = null;
   if (state.kind === "home-elsewhere") body = <HomeElsewhere {...state} />;
   else if (state.kind === "showing" && empty) body = <NothingHere />;
-  else if (state.kind === "showing") body = <TileHostMount teamKey={teamKey} />;
+  else if (state.kind === "showing") body = <TileHostMount scope={teamKey} />;
 
   return (
     <div data-window-role={windowRole()} className="flex h-full w-full flex-col">

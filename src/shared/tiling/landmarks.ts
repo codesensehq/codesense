@@ -14,6 +14,9 @@
  * A stop can be only some elements inside its own (`only`, a selector: the tiles' dividers): focus
  * elsewhere in it is the enclosing stop's, entering it with no last focus focuses the first shown
  * one, and with none shown it is skipped.
+ *
+ * A window place that draws a second tile host takes its own stop (`area:‹name›`): F6 visits those
+ * after the dividers, in the order they registered.
  */
 import { useEffect, useState } from "react";
 
@@ -30,7 +33,10 @@ export const LANDMARK_ORDER = [
   "dock",
 ] as const;
 
-export type LandmarkStop = (typeof LANDMARK_ORDER)[number];
+/** A second tile host's own stop, beside the window's one `tiles` stop. */
+export type AreaStop = `area:${string}`;
+
+export type LandmarkStop = (typeof LANDMARK_ORDER)[number] | AreaStop;
 
 /** The main window's stops with its bottom a workspace slot: the slot's strip is its top row, so
  *  it comes before the slot's header and tiles, and the Agents dock beside the tiles after them.
@@ -103,7 +109,9 @@ export function focusLandmark(
   step: 1 | -1,
   order: readonly LandmarkStop[] = LANDMARK_ORDER,
 ): boolean {
-  const shown = order.flatMap((stop) => {
+  const areas = [...regions.keys()].filter((stop) => stop.startsWith("area:"));
+  const stops = order.flatMap((stop) => (stop === "dividers" ? [stop, ...areas] : [stop]));
+  const shown = stops.flatMap((stop) => {
     const el = regions.get(stop);
     return el && isShown(el) ? [el] : [];
   });

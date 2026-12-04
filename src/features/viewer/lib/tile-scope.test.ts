@@ -12,6 +12,7 @@ vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true })
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { selectScopeTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 
+import { tilesLandmarkLabel } from "./tiles-landmark-label";
 import { readTileKeysFlag, resetTileKeysForTests, tryOpenKeyInTiles } from "./tile-key-actions";
 import { resolveScope, targetOfScope, teamOfScope, undoKeyOf } from "./tile-scope";
 
@@ -72,6 +73,13 @@ describe("resolveScope", () => {
     expect(resolveScope(state(), "|w1")).toBeNull();
     expect(resolveScope(state(), `${TEAM}|`)).toBeNull();
     expect(resolveScope(state(), `${TEAM}|gone`)).toBeNull();
+  });
+
+  it("a workspace scope's host is named for its own workspace", () => {
+    const named = ws("w2", { cwd: "/src/review" });
+    useViewerStore.setState({ workspaces: { [TEAM]: [ws("w1"), named] } } as never);
+    expect(tilesLandmarkLabel(state(), workspaceKey(TEAM, named))).toBe("Workspace: review");
+    expect(tilesLandmarkLabel(state(), `${TEAM}|gone`)).toBe("Workspace");
   });
 
   it("teamOfScope is the team either way", () => {
