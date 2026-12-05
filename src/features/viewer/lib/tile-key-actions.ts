@@ -502,6 +502,13 @@ export function focusTileCell(scopeId: TileScopeId, cell: string): void {
   if (scope) focusCell(scope, cell);
 }
 
+/** Moves keyboard focus back to `cell` of `scopeId`'s tree, a workspace tile or a tile of its own,
+ *  as a tile key does; nothing when the tree no longer holds it. */
+export function refocusTileCell(scopeId: TileScopeId, cell: string): void {
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
+  if (scope && leafWorkspaceIds(scope.layout.tree).includes(cell)) focusCell(scope, cell);
+}
+
 /** Whether {@link closeWorkspaceTile} would close `leaf`'s tile of `scopeId` now, changing
  *  nothing. */
 export function canCloseWorkspaceTile(scopeId: TileScopeId, leaf: string): boolean {
@@ -917,7 +924,7 @@ export function openFileInTiles(
 }
 
 /** The tile key of the team file a private file at `filePath`, under `contentRoot`, replaces. */
-function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: string) {
+export function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: string) {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
   if (!team || !orgRoot || !filePath.startsWith(`${contentRoot}/`)) return null;

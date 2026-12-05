@@ -90,6 +90,7 @@ import {
   TileFocusFrame,
   TileTabFrame,
   TileTabsContext,
+  type TileTabsView,
 } from "@/features/viewer/components/tile-tab-frame";
 import {
   publishTileArrangement,
@@ -103,6 +104,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
 import { hiddenLeavesOf, tileViewZoomOf } from "@/shared/tiling/tile-view-zoom";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { focusTileCell, restoreTileView, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   activeForegroundLayout,
@@ -129,7 +131,12 @@ import {
 } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
-import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
+import {
+  TileHost,
+  type TileBodyContext,
+  type TileHostProps,
+  type TileWidthFloor,
+} from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { startBodyMovable } from "@/shared/windows/body-movable";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
@@ -671,8 +678,7 @@ function ScopeHost({
           ? selectForegroundTileRoot(s, scopeId)
           : (activeForegroundLayout(s, scopeId)?.root ?? null),
   );
-  const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
-  const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
+  const { place, orgRoot } = useTilePlace(teamKey);
   const { view: cellTabs, reportBadge } = useCellTabs(teamKey, scopeId);
   // The window's pins mount for the right bar only, and none until the org root is known, so a
   // pinned doc never mounts against an empty root. Under the right slot there is no bar to mount
@@ -728,10 +734,6 @@ function ScopeHost({
     [landmarkRef],
   );
   const widthFloor = useTeamWidthFloor(teamKey, edge);
-  const place = useMemo<TilePlace>(
-    () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
-    [orgRoot, orgSlug, teamName],
-  );
   // Every team's workspaces: a body kept past a team switch still reads as its workspace.
   const workspaces = useViewerStore((s) => s.workspaces);
   const leaves = useMemo<Leaves>(
@@ -800,39 +802,138 @@ function ScopeHost({
       <TileDragLayer />
       {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
       <AgentTileStopHost />
-      <PlaceContext.Provider value={place}>
-        <LeavesContext.Provider value={leaves}>
-          <DocBadgeContext.Provider value={reportBadge}>
-            <TileTabsContext.Provider value={tabs}>
-              <TileHost
-                // No tree until the org root is known, so no body mounts against a missing root.
-                node={orgRoot ? root : null}
-                zoomPath={zoom?.path ?? null}
-                zoomFrom={zoom?.from ?? 0}
-                renderBody={renderBody}
-                renderSkeleton={renderSkeleton}
-                wrapBody={TabFrame}
-                cellTabs={tabs.cells}
-                onSizesCommit={onSizesCommit}
-                pins={pins}
-                keepAliveCap={keepAliveCap}
-                paneKey={paneKey}
-                paneSlot={paneSlot}
-                paneOver={paneOver}
-                bodyLayer={bodyLayer}
-                widthFloor={widthFloor}
-                ownerGate={TILE_OWNER_GATE}
-                windowShown={WINDOW_SHOWN}
-                handleRef={tileHostRef}
-                renderSurface={renderShowingElsewhere}
-              />
-            </TileTabsContext.Provider>
-          </DocBadgeContext.Provider>
-        </LeavesContext.Provider>
-      </PlaceContext.Provider>
+      <HostTiles
+        place={place}
+        leaves={leaves}
+        reportBadge={reportBadge}
+        tabs={tabs}
+        // No tree until the org root is known, so no body mounts against a missing root.
+        node={orgRoot ? root : null}
+        zoomPath={zoom?.path ?? null}
+        zoomFrom={zoom?.from ?? 0}
+        onSizesCommit={onSizesCommit}
+        pins={pins}
+        keepAliveCap={keepAliveCap}
+        paneKey={paneKey}
+        paneSlot={paneSlot}
+        paneOver={paneOver}
+        bodyLayer={bodyLayer}
+        widthFloor={widthFloor}
+        handleRef={tileHostRef}
+      />
     </div>
   );
 }
+
+/** The tile host and what its bodies and tab frames read: the place on screen, the window's
+ *  workspace leaves, where an HTML file's badge goes, and the tabs with their actions. Every host
+ *  draws its tree through it, with the same bodies, frames, owner gate and window source. */
+function HostTiles({
+  place,
+  leaves,
+  reportBadge,
+  tabs,
+  ...host
+}: {
+  place: TilePlace;
+  leaves: Leaves;
+  reportBadge(key: string, badge: DocBadge | null): void;
+  tabs: TileTabsView;
+} & Omit<
+  TileHostProps,
+  | "renderBody"
+  | "renderSkeleton"
+  | "wrapBody"
+  | "cellTabs"
+  | "ownerGate"
+  | "windowShown"
+  | "renderSurface"
+>) {
+  return (
+    <PlaceContext.Provider value={place}>
+      <LeavesContext.Provider value={leaves}>
+        <DocBadgeContext.Provider value={reportBadge}>
+          <TileTabsContext.Provider value={tabs}>
+            <TileHost
+              {...host}
+              renderBody={renderBody}
+              renderSkeleton={renderSkeleton}
+              wrapBody={TabFrame}
+              cellTabs={tabs.cells}
+              ownerGate={TILE_OWNER_GATE}
+              windowShown={WINDOW_SHOWN}
+              renderSurface={renderShowingElsewhere}
+            />
+          </TileTabsContext.Provider>
+        </DocBadgeContext.Provider>
+      </LeavesContext.Provider>
+    </PlaceContext.Provider>
+  );
+}
+
+/** The place on screen for `teamKey`'s tiles, and its org's root ("" until known). */
+function useTilePlace(teamKey: string | null): { place: TilePlace; orgRoot: string } {
+  const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
+  const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
+  const place = useMemo<TilePlace>(
+    () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
+    [orgRoot, orgSlug, teamName],
+  );
+  return { place, orgRoot };
+}
+
+/** The file area holds no workspace leaf: a key there is always a tile ref's body. */
+const NO_WORKSPACE_IDS: ReadonlySet<string> = new Set();
+const NO_BADGE = () => {};
+
+/**
+ * The file area's tile host (`file-area-region.tsx`): one tile, `cell`, whose tabs and their
+ * actions are the area's own (`view`), drawn with the same bodies and tab frame as every tile. It
+ * belongs to no scope: no tree of a team or workspace holds `cell`, so the tile keys, layout undo
+ * and the tile-focus store never see it, and it draws no pins and no width floor. `teamKey` is
+ * the team on screen, which a doc body reads as every tile's does. Its bodies draw in
+ * `bodyLayer`, the area's own.
+ */
+export function FileAreaHost({
+  cell,
+  teamKey,
+  view,
+  bodyLayer,
+}: {
+  cell: string;
+  teamKey: string | null;
+  view: TileTabsView;
+  bodyLayer: HTMLElement | null;
+}) {
+  const node = useMemo<MosaicNode>(() => ({ kind: "leaf", id: cell }), [cell]);
+  const keepAliveCap = useTileKeepAliveCap();
+  const leaves = useMemo<Leaves>(
+    () => ({ teamKey, workspaceIds: NO_WORKSPACE_IDS, hosted: false }),
+    [teamKey],
+  );
+  const { place } = useTilePlace(teamKey);
+  useEffect(() => (bodyLayer ? inertUnderSheets(bodyLayer) : undefined), [bodyLayer]);
+  return (
+    <div
+      data-file-area-host=""
+      className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
+    >
+      <HostTiles
+        place={place}
+        leaves={leaves}
+        reportBadge={NO_BADGE}
+        tabs={view}
+        node={bodyLayer ? node : null}
+        onSizesCommit={NO_SIZES_COMMIT}
+        keepAliveCap={keepAliveCap}
+        bodyLayer={bodyLayer}
+      />
+    </div>
+  );
+}
+
+/** One tile has no divider to release. */
+const NO_SIZES_COMMIT = () => {};
 
 /** One `renderBody` for every team and org, so a switch renders no body. */
 function renderBody(key: string, context: TileBodyContext) {
