@@ -2432,15 +2432,8 @@
         const $ = (id) => document.getElementById(id);
         const pane = $("inbox");
         const human = "human";
-        // The strip's seed: recents come first, padded with these. [emoji, CLDR name, tone-able]
-        const QUICK_REACTIONS = [
-          ["👍", "thumbs up", 1],
-          ["✅", "check mark button", 0],
-          ["👀", "eyes", 0],
-          ["❤️", "red heart", 0],
-          ["😂", "face with tears of joy", 0],
-          ["🙏", "folded hands", 1],
-        ];
+        // Reactions (the strip, the chips and the toggle) are the kit's, shared with agent and party chat.
+        const rxKit = cs.kit.chat.reactions;
         let reactionRecents = [],
           skinTone = 0,
           agentDefinitions = [];
@@ -3870,32 +3863,10 @@
           fresh.id = id;
           return keptMessage(fresh);
         }
-        // Reactions are state on a message: one per (message, reactor, emoji), toggled by the
-        // engine. Chips draw the row's reactions with my unconfirmed toggles laid over them.
-        const pendingReactions = new Map();
         // Inbox rows the engine reported changed since the last refresh began, by messageKey.
         let changedRows = new Set();
-        let reactionSaves = 0;
-        // The skin tone modifier for tone 1..5 (light..dark); 0 is the default yellow.
-        const toneMark = (tone) => (tone ? String.fromCodePoint(0x1f3fa + tone) : "");
-        // `tones` is 0 (no tones), 1 (derive: the modifier follows the first code point, which
-        // drops its U+FE0F) or the five explicit variants, light to dark, for multi-person emoji.
-        const withTone = (emoji, tones, tone = skinTone) => {
-          if (!tones || !tone) return emoji;
-          if (Array.isArray(tones)) return tones[tone - 1] || emoji;
-          const [first, ...rest] = Array.from(emoji);
-          const tail = rest[0] === "\uFE0F" ? rest.slice(1) : rest;
-          return first + toneMark(tone) + tail.join("");
-        };
-        // A strip button keeps `tones` as "1" or the variants as JSON.
-        const tonesOf = (value) => (!value ? 0 : value === "1" ? 1 : JSON.parse(value));
         // My recents, newest first, padded with the seed; the strip shows six, Recent sixteen.
-        function quickReactions(count) {
-          const seen = new Set();
-          return [...reactionRecents, ...QUICK_REACTIONS]
-            .filter(([emoji]) => !seen.has(emoji) && seen.add(emoji))
-            .slice(0, count);
-        }
+        const quickReactions = (count) => rxKit.quickReactions(reactionRecents, count);
         const validRecents = (raw) =>
           (Array.isArray(raw) ? raw : [])
             .filter((r) => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "string")
@@ -3943,143 +3914,47 @@
         }
         const messageByKey = (key) => messages.find((m) => String(messageKey(m)) === key);
         const whose = (m) => (m.from === human ? "your message" : label(m.from) + "'s message");
-        function reactionsOf(m) {
-          const groups = (m.reactions || []).map((g, order) => ({
-            emoji: g.emoji,
-            order,
-            reactors: [...new Set(g.reactors || [])],
-          }));
-          const pending = pendingReactions.get(String(messageKey(m)));
-          for (const [emoji, p] of pending || []) {
-            let g = groups.find((x) => x.emoji === emoji);
-            if (p.mine && !g?.reactors.includes(human)) {
-              if (!g) groups.push((g = { emoji, order: groups.length, reactors: [] }));
-              g.reactors.push(human);
-            } else if (!p.mine && g) g.reactors = g.reactors.filter((r) => r !== human);
-            if (g)
-              Object.assign(g, { pending: p.state === "pending", failed: p.state === "failed" });
-          }
-          return groups
-            .map((g) => ({ ...g, mine: g.reactors.includes(human) }))
-            .filter((g) => g.reactors.length || g.failed)
-            .sort((a, b) => b.reactors.length - a.reactors.length || a.order - b.order);
-        }
-        const myReactions = (m) =>
-          new Set(
-            m
-              ? reactionsOf(m)
-                  .filter((g) => g.mine)
-                  .map((g) => g.emoji)
-              : [],
-          );
-        // "you and Builder", "you, Reviewer and 2 others": you first, as the card lists them.
-        function reactorNames(g) {
-          const names = [
-            ...(g.mine ? ["you"] : []),
-            ...g.reactors.filter((r) => r !== human).map(label),
-          ];
-          return names.length <= 3
-            ? names.join(", ").replace(/, ([^,]*)$/, " and $1")
-            : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " others";
-        }
-        const announce = (text) => ($("react-status").textContent = text);
-        async function toggleReaction(m, emoji, entry) {
-          const key = String(messageKey(m));
-          const mine = !myReactions(m).has(emoji);
-          const pending = pendingReactions.get(key) || new Map();
-          pendingReactions.set(key, pending);
-          const p = { mine, state: "pending" };
-          pending.set(emoji, p);
-          if (mine && entry) rememberReaction(entry);
-          announce((mine ? "Reacted " : "Removed ") + emoji + " on " + whose(m));
-          drawLog();
-          try {
+        const reacts = rxKit.createReactions({
+          me: human,
+          react: async (key, emoji, remove) => {
+            const m = messageByKey(key);
+            if (!m) throw new Error("This message is gone");
             const result = await cs.act("react", {
               ...writeTeam(m.team || activeTeam),
               messageId: m.messageId,
               emoji,
-              remove: !mine,
+              remove,
             });
             if (result?.status !== "reacted")
               throw new Error(result?.message || "Reaction was not accepted");
-            if (pending.get(emoji) !== p) return;
-            // Hold the toggle until a snapshot read after this save replaces it.
-            p.state = "saved";
-            p.saved = ++reactionSaves;
-          } catch (e) {
-            if (pending.get(emoji) !== p) return;
-            p.state = "failed";
-            p.reason = e.message;
-            announce("Reaction not saved");
-            composerError("Reaction not saved: " + e.message);
-          }
-          drawLog();
-          scheduleRefresh();
-        }
-        function reactionChips(m) {
-          const groups = reactionsOf(m);
-          if (!groups.length) return null;
-          const rx = h("div", "ib-rx");
-          rx.setAttribute("role", "group");
-          rx.setAttribute("aria-label", "Reactions");
-          rx.dataset.key = String(messageKey(m));
-          const shown = groups.length > 3 ? groups.slice(0, 3) : groups;
-          for (const g of shown) {
-            const chip = h(
-              "button",
-              "rx-chip" +
-                (g.mine ? " mine" : "") +
-                (g.pending ? " pending" : "") +
-                (g.failed ? " failed" : ""),
-            );
-            chip.type = "button";
-            chip.tabIndex = g === shown[0] ? 0 : -1;
-            chip.dataset.e = g.emoji;
-            chip.setAttribute("aria-pressed", String(g.mine));
-            chip.setAttribute("aria-label", "Reacted " + g.emoji + " by " + reactorNames(g));
-            chip.append(decor("span", "e", g.emoji));
-            const agents = g.reactors.filter((r) => r !== human).slice(0, 2);
-            if (agents.length) {
-              const faces = decor("span", "rx-faces");
-              faces.append(...agents.map((r) => chipFace(r)));
-              chip.append(faces);
-            }
-            if (g.reactors.length > 1) chip.append(decor("span", "n", String(g.reactors.length)));
-            rx.append(chip);
-          }
-          const rest = groups.slice(shown.length);
-          if (rest.length) {
-            const more = h("button", "rx-chip more", "+" + rest.length);
-            more.type = "button";
-            more.tabIndex = -1;
-            more.dataset.more = "true";
-            more.setAttribute(
-              "aria-label",
-              rest.length +
-                " more reactions: " +
-                rest.map((g) => g.emoji + " by " + reactorNames(g)).join(", "),
-            );
-            rx.append(more);
-          }
-          return rx;
-        }
+          },
+          onChange: () => drawLog(),
+          onSettled: () => scheduleRefresh(),
+          announce: (text) => announce(text),
+          onFail: (reason) => composerError("Reaction not saved: " + reason),
+          remember: (entry) => rememberReaction(entry),
+        });
+        const reactionsOf = (m) => reacts.groups(messageKey(m), m.reactions);
+        const myReactions = (m) => (m ? reacts.mine(messageKey(m), m.reactions) : new Set());
+        const reactorNames = (g) => rxKit.reactorNames(g, label, human);
+        const announce = (text) => ($("react-status").textContent = text);
+        const toggleReaction = (m, emoji, entry) =>
+          reacts.toggle(messageKey(m), m.reactions, emoji, { entry, whose: whose(m) });
+        const reactionChips = (m) =>
+          rxKit.reactionChips(reactionsOf(m), {
+            key: messageKey(m),
+            label,
+            face: chipFace,
+            me: human,
+          });
         function reactionFailure(m) {
-          const failed = reactionsOf(m).find((g) => g.failed);
+          const failed = reacts.failure(messageKey(m), m.reactions);
           if (!failed) return null;
-          const reason = pendingReactions.get(String(messageKey(m)))?.get(failed.emoji)?.reason;
           const line = h("span", "rx-err");
           line.append(
             h("b", "", "Couldn't save " + failed.emoji + "."),
-            document.createTextNode(reason ? reason.replace(/\.?$/, ".") : ""),
-            button("Retry", "", () => {
-              const pending = pendingReactions.get(String(messageKey(m)));
-              const p = pending?.get(failed.emoji);
-              if (!p) return;
-              pending.delete(failed.emoji);
-              // Retry the same intent: undo the failed overlay, then toggle towards it again.
-              if (myReactions(m).has(failed.emoji) !== p.mine) void toggleReaction(m, failed.emoji);
-              else drawLog();
-            }),
+            document.createTextNode(failed.reason ? failed.reason.replace(/\.?$/, ".") : ""),
+            button("Retry", "", () => reacts.retry(messageKey(m), m.reactions, failed.emoji)),
           );
           return line;
         }
@@ -4334,45 +4209,22 @@
           repositionReactions();
           placeClusters();
         });
-        function stripButton([emoji, name, toneable]) {
-          const b = h("button");
-          b.type = "button";
-          b.tabIndex = -1;
-          b.dataset.e = emoji;
-          b.dataset.name = name;
-          if (toneable) b.dataset.tone = toneable === 1 ? "1" : JSON.stringify(toneable);
-          b.setAttribute("aria-label", name);
-          return b;
-        }
-        // A message carries only its strip's first button, the strip's one Tab stop; the rest
-        // fill in when it opens, so a long thread stays cheap to draw.
+        // A message carries only its strip's first button; the kit fills in the rest when it opens.
         function reactionBar(m) {
-          const bar = h("div", "ib-react");
-          bar.setAttribute("role", "toolbar");
-          bar.setAttribute("aria-label", "React to " + whose(m));
-          bar.dataset.key = String(messageKey(m));
-          bar.append(stripButton(quickReactions(1)[0]));
-          bar.firstChild.tabIndex = 0;
+          const bar = rxKit.reactionBar({
+            label: whose(m),
+            key: messageKey(m),
+            recents: reactionRecents,
+          });
           syncStrip(bar, m);
           return bar;
         }
         function fillStrip(bar) {
-          if (bar.dataset.filled) return;
-          bar.dataset.filled = "true";
-          const first = bar.firstChild.dataset.e;
-          for (const entry of quickReactions(7)
-            .filter(([emoji]) => emoji !== first)
-            .slice(0, 5))
-            bar.append(stripButton(entry));
           // All emoji only where the kit's picker loaded.
-          if (!cs.kit?.chat?.emojiPicker) return;
-          const sep = decor("span", "sep");
-          const more = button("All emoji", "more", null, "plus");
-          more.tabIndex = -1;
-          more.title = "All emoji";
-          more.setAttribute("aria-haspopup", "dialog");
-          more.setAttribute("aria-expanded", "false");
-          bar.append(sep, more);
+          rxKit.fillStrip(bar, {
+            recents: reactionRecents,
+            more: cs.kit?.chat?.emojiPicker ? () => icon("plus") : false,
+          });
         }
         // Glyphs follow the skin tone and pressed states follow my reactions, in place, so an
         // open strip never reorders or loses focus.
@@ -4383,13 +4235,7 @@
             pickerReacted = mine;
             emojiPicker.refresh();
           }
-          for (const b of bar.querySelectorAll("button[data-e]")) {
-            const emoji = withTone(b.dataset.e, tonesOf(b.dataset.tone));
-            if (b.textContent !== emoji) b.textContent = emoji;
-            b.setAttribute("aria-pressed", String(mine.has(emoji)));
-            b.title = (mine.has(emoji) ? "Remove " : "") + b.dataset.name;
-          }
-          bar.querySelector(".more")?.setAttribute("aria-expanded", String(picker?.bar === bar));
+          rxKit.syncStrip(bar, { mine, tone: skinTone, pickerOpen: picker?.bar === bar });
         }
         function pickFromStrip(bar, b) {
           const m = messageByKey(bar.dataset.key);
@@ -4397,11 +4243,7 @@
           b.classList.remove("picked");
           void b.offsetWidth;
           b.classList.add("picked");
-          void toggleReaction(m, b.textContent, [
-            b.dataset.e,
-            b.dataset.name,
-            tonesOf(b.dataset.tone),
-          ]);
+          void toggleReaction(m, b.textContent, rxKit.stripEntry(b));
           // The strip closes after the pop unless it is shown again first (hover, focus).
           pickCloseTimer = setTimeout(() => {
             if (activeReactions !== bar) return;
@@ -5916,7 +5758,7 @@
           // refresh can't overwrite a newer one.
           const rolesAt = ++rolesGen;
           const opened = selected;
-          const reactionMark = reactionSaves;
+          const reactionMark = reacts.mark();
           const changedIds = changedRows;
           changedRows = new Set();
           let refreshAnchor,
@@ -5983,7 +5825,7 @@
               (m) =>
                 (m.attachments?.length ||
                   changedIds.has(messageKey(m)) ||
-                  pendingReactions.has(String(messageKey(m)))) &&
+                  reacts.has(messageKey(m))) &&
                 !freshKeys.has(messageKey(m)) &&
                 conversations.some((c) => inConversation(m, c)),
             )) {
@@ -6089,12 +5931,7 @@
             lastLoaded = Date.now();
             // This read began after those toggles were saved, so the rows it returned already
             // hold them; a row it didn't return keeps its toggle until one does.
-            for (const [key, pending] of pendingReactions) {
-              if (!reconciled.has(key)) continue;
-              for (const [emoji, p] of pending)
-                if (p.state === "saved" && p.saved <= reactionMark) pending.delete(emoji);
-              if (!pending.size) pendingReactions.delete(key);
-            }
+            reacts.settle(reactionMark, reconciled);
             drawConversationView();
 
             drawPresence();
