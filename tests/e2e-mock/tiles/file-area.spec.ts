@@ -108,13 +108,16 @@ const navRow = (page: Page, name: string) =>
 const area = (page: Page) => page.getByTestId("file-area");
 const mainSlot = (page: Page) => page.locator("[data-workspace-slot='main']");
 const row = (page: Page) => page.getByTestId("main-file-area-row");
+/** The area's tabs, in the title bar's cell over it. */
+const areaTabs = (page: Page) =>
+  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
 const areaTab = (page: Page, name: string) =>
-  area(page).getByRole("tab", { name: new RegExp(`^${name}`) });
+  areaTabs(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 
-/** Closes the area's shown tab by its ×. */
+/** Closes the area's shown tab by its pill's ×. */
 const closeShown = (page: Page) =>
-  area(page)
-    .getByRole("button", { name: /^Close / })
+  areaTabs(page)
+    .locator("[data-tile-tab]:has([aria-selected='true']) [data-tile-tab-close]")
     .click();
 
 /** The window's file area as the store keeps it. */
@@ -140,7 +143,11 @@ const width = async (page: Page, locator: ReturnType<Page["locator"]>) =>
 
 /** Whether keyboard focus is inside the file area. */
 const focusInArea = (page: Page) =>
-  page.evaluate(() => document.activeElement?.closest("[data-file-area]") != null);
+  page.evaluate(
+    () =>
+      document.activeElement?.closest("[data-file-area], [data-testid='title-bar-file-tabs']") !=
+      null,
+  );
 
 test.beforeEach(({ page }) => installWorld(page));
 
@@ -187,7 +194,7 @@ test("a nav click opens the file area beside main at half its width, focused; mo
   await expect
     .poll(() => fileArea(page))
     .toMatchObject({ tabs: [GUIDE, PLAN, NOTES], active: GUIDE });
-  await expect(area(page).getByRole("tab")).toHaveCount(3);
+  await expect(areaTabs(page).getByRole("tab")).toHaveCount(3);
   await expect.poll(() => focusInArea(page)).toBe(true);
 
   // A workspace switch keeps the area and its tabs; no layout ever holds them.
@@ -344,8 +351,8 @@ test("a file open only in a workspace not showing opens here too, under its Also
   await expect(show).toHaveText("Show");
   // No close button: it goes only when the other copy does.
   await expect(alsoOpen(page).getByRole("button")).toHaveCount(1);
-  // It is in the tab order right after the tab strip.
-  const barControls = area(page).getByTestId("tile-tab-bar").getByRole("button");
+  // It is in the tab order right after the tab strip, in the top row over the area.
+  const barControls = page.getByTestId("title-bar-file-tabs").getByRole("button");
   await barControls.last().focus();
   // WebKit moves through buttons on ⌥Tab, as Safari does.
   await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
@@ -504,7 +511,7 @@ test("with no workspace open, a nav click opens the file area filling main and m
   expect(await workspaces()).toEqual([]);
 
   // The bar leads with the new-workspace button, before the file tabs.
-  const plus = area(page).getByTestId("strip-new-workspace");
+  const plus = page.getByTestId("title-bar-file-tabs").getByTestId("strip-new-workspace");
   await expect(plus).toBeVisible();
   const plusBox = (await plus.boundingBox())!;
   expect(plusBox.x).toBeLessThan((await areaTab(page, "guide").boundingBox())!.x);

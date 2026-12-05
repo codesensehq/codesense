@@ -58,3 +58,14 @@
   --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
   --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
 }
+
+/* A column tab bar's selected tab, in the window's top row over its column: a raised fill with no
+   ring, so it reads apart from the workspace pills' bordered segment beside it. */
+[data-column-bar] [role="tab"][aria-selected="true"] {
+  --cs-tab-fill: color-mix(in srgb, var(--foreground) 9%, var(--background));
+  --cs-tab-ring: none;
+}
+.dark [data-column-bar] [role="tab"][aria-selected="true"] {
+  --cs-tab-fill: var(--theme-surface-viewer-raised);
+  --cs-tab-ring: none;
+}

@@ -126,8 +126,10 @@ test("Agents, Settings and machine settings open as file-area tabs beside a nav 
     ["settings", "Settings"],
     ["machines", "Machines"],
   ] as const) {
-    // The area's own tab, by its title: a view's inner tabs may share its name.
-    const t = area(page)
+    // The area's own tab, in the top row over it, by its title: a view's inner tabs may share
+    // its name.
+    const t = page
+      .getByTestId("title-bar-file-tabs")
       .getByRole("tab", { name: title, exact: true })
       .and(page.locator(`[title="${title}"]`));
     await t.click();

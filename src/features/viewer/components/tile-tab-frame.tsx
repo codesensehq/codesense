@@ -8,15 +8,21 @@
  *
  * The body is its tab's panel. Each body has a frame and a bar of its own, so a tab's id names
  * the frame it is drawn in; a panel's id is its key's, since a key has one body.
+ *
+ * A view with a `columnBar` draws its cell's bar as a column tab bar, in a cell of the window's top
+ * row over the column (`host`), instead of above each body: the shown tab's frame portals it
+ * there, so it keeps this frame's context, and every tab's id is its own key's.
  */
 import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { useTileDragKey, useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
@@ -64,6 +70,9 @@ export interface TileTabsView {
   focused?: string | null;
   /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
   onDragPress?(cell: string, key: string | null, e: PointerEvent<HTMLElement>): void;
+  /** The cells' bar draws as a column tab bar in `host`, a cell of the window's top row over
+   *  their column, labelled `label`, and not above their bodies. */
+  columnBar?: { host: HTMLElement; label: string };
 }
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
@@ -164,6 +173,7 @@ function CellFrame({
   const dragKey = useTileDragKey(cell);
   const { onNewTab, onDragPress, onRename, onNewTabRequest } = view;
   const shownAs = overlay ? view.describe(tileKey) : null;
+  const { columnBar } = view;
   // A waiting agent's tab carries its mark, as does a crashed or offline one's, read for this
   // bar's tabs alone.
   const waitingMark = useWaitingTabMark(tabs.keys);
@@ -178,8 +188,41 @@ function CellFrame({
     () => (shown && onNewTabRequest ? onNewTabRequest(cell, () => setNewTabOpen(true)) : undefined),
     [shown, cell, onNewTabRequest],
   );
+  const frameRef = useRef<HTMLDivElement>(null);
+  const tabBar = (
+    <TileTabBar
+      tabs={tabs.keys.map((key) => openedMark(waitingMark(problemMark(view.describe(key)))))}
+      activeKey={tabs.active}
+      onSelect={(key) => {
+        clearAgentOpen(key);
+        view.onSelect(cell, key);
+      }}
+      onClose={(key) => view.onClose(cell, key)}
+      onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
+      onNewTab={onNewTab && (() => onNewTab(cell))}
+      newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
+      newTabOpen={newTabOpen}
+      onNewTabOpenChange={setNewTabOpen}
+      leading={view.leadingOf?.(cell)}
+      controls={view.controlsOf?.(tabs.active, cell)}
+      identity={view.identityOf?.(tabs.active)}
+      menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
+      tileMenu={view.tileMenuOf?.(cell)}
+      // A column bar is the cell's one bar: each tab's id is its own key's, as its panel names.
+      idsOf={(key) => ({ tab: tabIdOf(columnBar ? key : tileKey, key), panel: panelIdOf(key) })}
+      onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
+      dropGap={dropGap}
+      dragKey={dragKey}
+      onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
+      canRename={view.canRename}
+      column={
+        columnBar && { label: columnBar.label, onTabOut: () => focusFirstStop(frameRef.current) }
+      }
+    />
+  );
   return (
     <div
+      ref={frameRef}
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
       className="cs-tile-frame flex h-full w-full flex-col"
@@ -187,35 +230,15 @@ function CellFrame({
       onPointerDownCapture={() => clearAgentOpen(tileKey)}
     >
       {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
-      {shownAs ? null : bar ? (
-        bar
-      ) : (
-        <TileTabBar
-          tabs={tabs.keys.map((key) => openedMark(waitingMark(problemMark(view.describe(key)))))}
-          activeKey={tabs.active}
-          onSelect={(key) => {
-            clearAgentOpen(key);
-            view.onSelect(cell, key);
-          }}
-          onClose={(key) => view.onClose(cell, key)}
-          onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
-          onNewTab={onNewTab && (() => onNewTab(cell))}
-          newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
-          newTabOpen={newTabOpen}
-          onNewTabOpenChange={setNewTabOpen}
-          leading={view.leadingOf?.(cell)}
-          controls={view.controlsOf?.(tabs.active, cell)}
-          identity={view.identityOf?.(tabs.active)}
-          menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
-          tileMenu={view.tileMenuOf?.(cell)}
-          idsOf={(key) => ({ tab: tabIdOf(tileKey, key), panel: panelIdOf(key) })}
-          onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
-          dropGap={dropGap}
-          dragKey={dragKey}
-          onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
-          canRename={view.canRename}
-        />
-      )}
+      {shownAs
+        ? null
+        : bar
+          ? bar
+          : columnBar
+            ? // One column bar for the cell: its shown tab's frame draws it, in the top row's
+              // cell. A body kept past its tab's close is in no cell, and draws none.
+              view.cells.get(cell)?.active === tileKey && createPortal(tabBar, columnBar.host)
+            : tabBar}
       {shownAs ? null : view.bannerOf?.(tileKey)}
       <div
         {...(shownAs
@@ -231,4 +254,17 @@ function CellFrame({
       </div>
     </div>
   );
+}
+
+/** What Tab would reach first in `el`. */
+const TAB_STOPS =
+  "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]";
+
+/** Focuses the first control Tab reaches in `el` that shows, and says whether there was one. */
+function focusFirstStop(el: HTMLElement | null): boolean {
+  const stop = [...(el?.querySelectorAll<HTMLElement>(TAB_STOPS) ?? [])].find(
+    (c) => c.tabIndex >= 0 && c.getClientRects().length > 0,
+  );
+  stop?.focus();
+  return !!stop;
 }

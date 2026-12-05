@@ -407,6 +407,8 @@ export function Workbench() {
 
   // Main's column, for the title bar's cells over it.
   const mainColumnRef = useReportColumn(useUiStore((s) => s.setMainColumn));
+  // The file area's column, for the title bar's cell over it that holds the area's tabs.
+  const fileAreaColumnRef = useReportColumn(useUiStore((s) => s.setFileAreaColumn));
 
   // The tray's own boundary, retried with the CLI's, so the body layer sits outside both.
   const workspaceTray = (
@@ -525,6 +527,7 @@ export function Workbench() {
           )}
           {fileAreaShown && (
             <FileAreaRegion
+              ref={fileAreaColumnRef}
               teamKey={cliTeam}
               style={{
                 flex: fileAreaFills
