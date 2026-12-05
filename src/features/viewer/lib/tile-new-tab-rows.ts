@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The rows of a tile's + New tab menu, with the tiles flag on: exactly Agent…, Terminal, File…
- * (Markdown or HTML), Note and Inbox, in that order, each with the key
- * that already does the same where there is one. There is no Diff row: a diff opens from its story
- * page. Whatever is picked joins this tile as a tab (`NEW_TAB_FOOTER`): the tile is focused first,
+ * (Markdown or HTML), Diff, Note and Inbox, in that order, each with the key
+ * that already does the same where there is one. Diff shows the workspace's folder, and has no row
+ * while the workspace has no folder the tiles can name. Whatever is picked joins this tile as a tab (`NEW_TAB_FOOTER`): the tile is focused first,
  * so the one landing path (`openKeyInTiles`) puts it in front there, focused.
  *
  * Agent… opens a second list, the agents to launch (`useNewTabAgents`); File… opens the file
@@ -22,9 +22,10 @@ import { parseTeamKey } from "@/shared/lib/team-key";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useUiStore } from "@/shared/stores/ui-store";
-import type { Workspace } from "@/shared/stores/viewer-store";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 
+import { diffKeyOfWorkspace } from "./workspace-diff-key";
 import { openPartyChat } from "./open-party-tab";
 import { partyReason, partyTarget } from "./party-member";
 import { openKeyInTiles } from "./tile-key-actions";
@@ -87,6 +88,10 @@ export function useTileNewTabRows(
     openKeyInTiles(scopeId, key);
   };
   const { orgSlug } = parseTeamKey(teamKey);
+  const focused = useViewerStore(
+    (st) => st.workspaces[teamKey]?.find((w) => w.id === st.activeWorkspace?.[teamKey]) ?? null,
+  );
+  const diffKey = diffKeyOfWorkspace(own?.workspace ?? focused);
   const intoTree: NewTabRow[] = [
     { label: "Note", pick: open(tileKeyOf({ kind: "notes" })) },
     { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
@@ -127,6 +132,7 @@ export function useTileNewTabRows(
         useUiStore.getState().setFileQuickOpenOpen(true);
       },
     },
+    ...(diffKey ? [{ label: "Diff", sub: "This workspace's folder", pick: open(diffKey) }] : []),
     ...intoTree,
   ];
 }

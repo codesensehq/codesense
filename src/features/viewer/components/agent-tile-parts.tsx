@@ -45,6 +45,7 @@ import { useEditorChoice } from "../lib/cli-workspace/store/terminal-selectors";
 import { editorLaunchLabel } from "../lib/editor-launch-label";
 import { jumpToSessionDivider, sessionSub, useRoleChatSessions } from "../lib/role-chat-sessions";
 import { sessionOfAgentKey } from "../lib/session-of-agent-key";
+import { openKeyInTiles } from "../lib/tile-key-actions";
 import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
 import { agentStopRule, stopItemRule } from "../lib/tile-problems";
@@ -234,6 +235,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           onSelect={() => {
             const cell = cellOfTab();
             if (cell) useTileCellTabs.getState().update(teamKey, (c) => openTab(c, cell, diffKey));
+            // A tile with no tabs of its own beside it: the diff opens like any other tile.
+            else openKeyInTiles(teamKey, diffKey);
           }}
         >
           Diff
