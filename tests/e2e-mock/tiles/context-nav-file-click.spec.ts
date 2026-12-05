@@ -137,6 +137,8 @@ test("tiles off: a click on a Context file row opens a viewer tab and no tile @p
 
 const BOARD = `${CONTENT_ROOT}/demo-board`;
 const PLAIN = `${CONTENT_ROOT}/plain-site`;
+const DASHBOARDS = `${CONTENT_ROOT}/dashboards`;
+const NESTED_BOARD = `${DASHBOARDS}/nested-board`;
 const entry = (path: string, over: Record<string, unknown> = {}) => ({
   name: path.split("/").pop(),
   path,
@@ -149,9 +151,42 @@ const dir = (path: string, over: Record<string, unknown> = {}) =>
   entry(path, { is_dir: true, extension: null, size: null, ...over });
 
 /** The team's content root lists a dashboard folder, a plain site folder and a file. */
-async function listDashboardFolders(page: Page) {
+async function listDashboardFolders(page: Page, nested = false) {
+  const node = (name: string, parent: string, subEpics: unknown[] = []) => ({
+    dirPath: name,
+    dirName: name,
+    absoluteDirPath: `${parent}/${name}`,
+    stories: [],
+    docs: [],
+    subEpics,
+    orderError: null,
+    mainDoc: null,
+  });
+  const scanned = {
+    ...node("", ""),
+    dirName: "",
+    absoluteDirPath: CONTENT_ROOT,
+    subEpics: nested
+      ? [
+          node("dashboards", CONTENT_ROOT, [
+            node("nested-board", DASHBOARDS),
+            node("notes", DASHBOARDS),
+          ]),
+        ]
+      : [],
+  };
   const listings = {
+    ...(nested
+      ? {
+          [DASHBOARDS]: [dir(NESTED_BOARD, { has_manifest: true }), dir(`${DASHBOARDS}/notes`)],
+          [NESTED_BOARD]: [
+            entry(`${NESTED_BOARD}/dashboard.yml`),
+            entry(`${NESTED_BOARD}/index.html`),
+          ],
+        }
+      : {}),
     [CONTENT_ROOT]: [
+      ...(nested ? [dir(DASHBOARDS)] : []),
       dir(BOARD, { has_manifest: true }),
       dir(PLAIN),
       entry(`${CONTENT_ROOT}/settings.json`),
@@ -160,7 +195,7 @@ async function listDashboardFolders(page: Page) {
     [PLAIN]: [entry(`${PLAIN}/index.html`)],
   };
   await page.addInitScript(
-    ([root, listings]) => {
+    ([root, listings, scanned]) => {
       type Internals = {
         invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
       };
@@ -175,22 +210,13 @@ async function listDashboardFolders(page: Page) {
             if (command === "list_directory" && String(args.dirPath) in listings)
               return Promise.resolve(listings[String(args.dirPath)]);
             if (command === "scan_pipeline_tree" && args.teamContentPath === root)
-              return Promise.resolve({
-                dirPath: "",
-                dirName: "",
-                absoluteDirPath: root,
-                stories: [],
-                docs: [],
-                subEpics: [],
-                orderError: null,
-                mainDoc: null,
-              });
+              return Promise.resolve(scanned);
             return original(command, args);
           };
         },
       });
     },
-    [CONTENT_ROOT, listings] as const,
+    [CONTENT_ROOT, listings, scanned] as const,
   );
 }
 
@@ -252,4 +278,33 @@ test("a folder with a manifest is one dashboard file: it opens its page, and exp
       ),
     )
     .toContain(BOARD);
+});
+
+test("a dashboard folder nested in a scanned folder is one dashboard file too @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await serveHtmlFrames(page, "<h1>Nested board</h1>");
+  await listDashboardFolders(page, true);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+
+  await page.getByRole("button", { name: "dashboards", exact: true }).click();
+
+  // The board is one file row with the dashboard icon and no chevron; its plain sibling stays a folder.
+  const board = rowOf(page, NESTED_BOARD);
+  await expect(board).toBeVisible({ timeout: 30_000 });
+  await expect(board.locator('[data-file-kind="dashboard"]')).toHaveCount(1);
+  await expect(board.locator("[aria-expanded]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "notes", exact: true })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+
+  // A click opens its entry page.
+  await board.getByRole("button", { name: "nested-board" }).click();
+  await expect
+    .poll(async () => Object.values(await cellTabs(page)).flat())
+    .toContain(docKey("dashboards/nested-board/index.html"));
 });
