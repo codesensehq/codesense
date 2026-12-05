@@ -91,7 +91,7 @@ import {
   type TileDropZone,
 } from "@/shared/tiling/tile-drops";
 import { takeTab, type TileLayout } from "@/shared/tiling/tile-keys";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import {
   EDGE_SPLIT,
@@ -194,23 +194,41 @@ function barTabs(bar: HTMLElement): { rect: DOMRect; tabs: BarTab[] } {
 /** Another tile's bar a tab or a tile can join, by its cell: a workspace tile's, whose centre
  *  refuses a join. */
 interface JoinBar {
+  /** The tree the bar's tile is in. */
+  scope: string;
   cell: string;
   rect: DOMRect;
   tabs: BarTab[];
 }
 
-/** The workspace tiles' bars `source` can join as drawn: none for a terminal or a workspace. */
-function joinBars(teamKey: string, layout: TileLayout, source: TileDragSource): JoinBar[] {
+/** Whether `source` is a file tab: one whose key names a file, in or out of a tile. */
+function isFileTab(source: TileDragSource): boolean {
+  if (source.kind !== "tab" && source.kind !== "outside") return false;
+  const kind = tileKindOf(source.key);
+  return kind === "file" || kind === "path";
+}
+
+/** The workspace tiles' bars `source` can join as drawn, in each of `layouts`: none for a terminal
+ *  or a workspace; a tab of a workspace's panes joins only when it is a file tab, and a tab from
+ *  the file area is one. */
+function joinBars(
+  teamKey: string,
+  layouts: ReadonlyMap<string, TileLayout>,
+  source: TileDragSource,
+): JoinBar[] {
   const workspaces = workspaceLeavesOf(teamKey);
-  if (source.kind === "terminal" || workspaces.has(source.cell)) return [];
+  if (source.kind === "terminal") return [];
+  if (source.kind !== "outside" && workspaces.has(source.cell) && !isFileTab(source)) return [];
   const bars: JoinBar[] = [];
-  for (const cell of leafWorkspaceIds(layout.tree)) {
-    if (cell === source.cell || !workspaces.has(cell)) continue;
-    const frame = queryShown(
-      `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`,
-    );
-    const bar = frame?.querySelector<HTMLElement>(":scope > [data-testid='tile-tab-bar']");
-    if (bar) bars.push({ cell, ...barTabs(bar) });
+  for (const [scope, layout] of layouts) {
+    for (const cell of leafWorkspaceIds(layout.tree)) {
+      if (cell === source.cell || !workspaces.has(cell)) continue;
+      const frame = queryShown(
+        `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`,
+      );
+      const bar = frame?.querySelector<HTMLElement>(":scope > [data-testid='tile-tab-bar']");
+      if (bar) bars.push({ scope, cell, ...barTabs(bar) });
+    }
   }
   return bars;
 }
@@ -494,7 +512,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
           for (const tile of own) scopeOfTile.set(tile.id, id);
           tiles.push(...own);
         }
-        bars = outside ? [] : joinBars(teamKey, start, source);
+        bars = refusal ? [] : joinBars(teamKey, starts, source);
         const shownBar = intoArea ? fileAreaBar() : null;
         areaBar = shownBar ? barTabs(shownBar) : null;
         closedBand = intoArea && !shownBar ? closedAreaBand(teamKey, pinEdgeSlot() !== null) : null;
@@ -526,9 +544,11 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       onDrop: (point) => {
         const { gap, join, zone, pin, area } = targetAt(point);
         end();
-        if (join && gap !== null)
-          joinBar(scope, source, join.cell, barIndex(start, join, gap), name);
-        else if (area && gap !== null && intoArea) intoFileArea(scope, source, intoArea, gap, name);
+        if (join && gap !== null) {
+          const owner = join.scope;
+          joinBar(owner, source, join.cell, barIndex(starts.get(owner) ?? start, join, gap), name);
+        } else if (area && gap !== null && intoArea)
+          intoFileArea(scope, source, intoArea, gap, name);
         else if (pin === "pin" && source.kind === "tile") void pinTileToEdge(teamKey, source.cell);
         else if (gap !== null && source.kind === "outside" && bar) {
           reorderInFileArea(source.key, bar.tabs, gap);
@@ -600,6 +620,8 @@ function joinBar(
   const dropped = dropOnBar(layoutOf(teamKey), source, cell, index);
   if (!dropped) return;
   if (!commitTileLayout(teamKey, dropped.layout, { gesture: "tile.dragJoin" })) return;
+  // A tab from the file area leaves it; one layout step in the tree, so its undo gives it back.
+  if (source.kind === "outside") sendFileAreaTabAway(source.key);
   focusTileCell(teamKey, dropped.cell);
   announce(teamKey, movedText(name, tileNameOf(teamKey, cell), "center"));
 }

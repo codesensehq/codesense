@@ -81,4 +81,30 @@ describe("dropOnBar: a drop on another tile's tab bar", () => {
     const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
     expect(tabsOf(cells, "ws")).toEqual({ keys: ["ws"], active: "ws" });
   });
+
+  it("joins a tab from outside every tree at the gap, shown, and splits no tile", () => {
+    const drop = dropThroughStore(TREE, { kind: "outside", cell: "area", key: "doc2" }, "ws", 0)!;
+    expect(drop.cell).toBe("ws");
+    expect(drop.closed).toBeNull();
+    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["ws", "b", "c"]);
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+    expect(tabsOf(cells, "ws")).toEqual({ keys: ["doc2", "ws"], active: "doc2" });
+  });
+
+  it("refuses a tab from outside that a tile holds already, or a bar not in the tree", () => {
+    expect(
+      dropThroughStore(TREE, { kind: "outside", cell: "area", key: "doc" }, "ws", 0),
+    ).toBeNull();
+    expect(
+      dropThroughStore(TREE, { kind: "outside", cell: "area", key: "doc2" }, "nowhere", 0),
+    ).toBeNull();
+  });
+
+  it("moves a file tab of a workspace's panes to another tile's bar, shown there", () => {
+    const drop = dropThroughStore(TREE, { kind: "tab", cell: "b", key: "doc" }, "ws", 1)!;
+    expect(drop.closed).toBeNull();
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+    expect(tabsOf(cells, "ws")).toEqual({ keys: ["ws", "doc"], active: "doc" });
+    expect(tabsOf(cells, "b").keys).toEqual(["b"]);
+  });
 });

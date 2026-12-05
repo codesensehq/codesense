@@ -27,10 +27,12 @@ export interface ColumnFoldRefs {
   list: RefObject<HTMLElement | null>;
   /** "+N", while it draws. */
   fold: RefObject<HTMLElement | null>;
+  /** A control that sits in the lane after "+N" (a tile bar's "+"): its width and one gap come off
+   *  the room. */
+  after?: RefObject<HTMLElement | null>;
 }
 
-/** The keys that fold into "+N", in tab order. `keys` null (a bar in a tile, not a column) folds
- *  nothing here: that bar counts what fits from its tile's size. */
+/** The keys that fold into "+N", in tab order. `keys` null folds nothing. */
 export function useColumnFold(
   keys: readonly string[] | null,
   activeKey: string,
@@ -55,14 +57,20 @@ export function useColumnFold(
       if (key !== undefined) widths.current.set(key, naturalWidth(el));
     });
     if (refs.fold.current) foldWidth.current = refs.fold.current.getBoundingClientRect().width;
-    const next = foldedKeys({
-      keys,
-      activeKey,
-      widths: widths.current,
-      room: lane.clientWidth,
-      gap,
-      foldWidth: foldWidth.current,
-    });
+    // A lane with no room to measure against (not laid out, or hidden) folds nothing.
+    const after = refs.after?.current;
+    const taken = after ? after.getBoundingClientRect().width + gap : 0;
+    const next =
+      lane.clientWidth > 0
+        ? foldedKeys({
+            keys,
+            activeKey,
+            widths: widths.current,
+            room: lane.clientWidth - taken,
+            gap,
+            foldWidth: foldWidth.current,
+          })
+        : [];
     if (next.length !== folded.length || next.some((key, i) => key !== folded[i])) {
       setFolded(next);
     }

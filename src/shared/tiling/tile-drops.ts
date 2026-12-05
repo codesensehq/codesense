@@ -107,6 +107,7 @@ export function dropOnBar(
   index: number,
 ): TileDrop | null {
   const { tree } = layout;
+  if (source.kind === "outside") return dropOutsideOnBar(layout, source.key, cell, index);
   if (source.kind === "terminal" || source.cell === cell) return null;
   if (!tree || !findLeafPath(tree, source.cell) || !findLeafPath(tree, cell)) return null;
   const held = tabsOf(layout.cells, source.cell);
@@ -137,6 +138,22 @@ export function dropOnBar(
   if (keys.some((key) => !tabs.keys.includes(key))) return null;
   cells = withCell(cells, cell, { keys: tabs.keys, active: shown });
   return { layout: { tree: rest.tree, cells }, cell, closed, renamed };
+}
+
+/** A tab from outside every tree, dropped in a gap of `cell`'s bar: it joins there, shown. Refused
+ *  where the layout already holds its key, or the cell is no leaf or has no room. */
+function dropOutsideOnBar(
+  layout: TileLayout,
+  key: string,
+  cell: string,
+  index: number,
+): TileDrop | null {
+  const { tree, cells } = layout;
+  if (!tree || !findLeafPath(tree, cell) || findLeafPath(tree, key)) return null;
+  if ([...cells.values()].some((t) => t.keys.includes(key))) return null;
+  const opened = openTab(cells, cell, key, { index });
+  if (opened === cells) return null;
+  return { layout: { tree, cells: opened }, cell, closed: null, renamed: null };
 }
 
 /** A terminal out of workspace `from`'s panes, dropped as a new tab. */
