@@ -600,11 +600,12 @@ test("opened over main, it draws over what main layers over its own content @p1"
       layer: Boolean(el?.closest("[data-testid='main-layer']")),
     };
   };
-  // Over main, the layer covers main; at the slot's middle, the slot draws.
+  // Over main, the layer covers main; at the slot's middle, the slot draws. The point is at main's
+  // left edge: with main's workspace on, its tile frame draws over the rest of main's top.
   const above = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
-  expect(await page.evaluate(at, [above.x + above.width / 2, above.y + 20] as const)).toMatchObject(
-    { layer: true },
-  );
+  expect(await page.evaluate(at, [above.x + 20, above.y + 20] as const)).toMatchObject({
+    layer: true,
+  });
   expect(await page.evaluate(at, [x, y] as const)).toEqual({ slot: true, layer: false });
 });
 
