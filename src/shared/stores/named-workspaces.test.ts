@@ -25,6 +25,7 @@ import {
   setNamedWorkspaceTabs,
   setNamedWorkspacesPersistence,
   TABS_SAVE_DELAY_MS,
+  touchNamedWorkspace,
   useNamedWorkspaces,
   type NamedWorkspacesPersistence,
   type SavedNamedWorkspace,
@@ -370,5 +371,49 @@ describe("the Foreman workspace", () => {
     for (const name of ["Foreman", "Foreman--Home", "foreman home", "Foreman: home"]) {
       expect(createNamedWorkspace({ name, createdBy: "person" })).not.toBe(FOREMAN_WORKSPACE_ID);
     }
+  });
+});
+
+describe("last use", () => {
+  it("stamps a landing and a close, and persists both stamps", async () => {
+    const puts: SavedNamedWorkspace[] = [];
+    setNamedWorkspacesPersistence({
+      list: async () => [],
+      put: async (r) => void puts.push(structuredClone(r)),
+      delete: async () => {},
+    });
+    const id = createNamedWorkspace({ name: "A", createdBy: "person" });
+    await saveNamedWorkspace(id);
+    const before = namedWorkspaceById(id)!.lastUsedAtMs;
+    expect(touchNamedWorkspace(id)).toBe(true);
+    const landed = namedWorkspaceById(id)!.lastUsedAtMs;
+    expect(landed).toBeGreaterThan(before);
+    expect(puts.at(-1)).toMatchObject({ lastUsedAtMs: landed, lastOpenedAtMs: landed });
+    await closeNamedWorkspace(id, { interactive: false });
+    expect(namedWorkspaceById(id)!.lastUsedAtMs).toBeGreaterThan(landed);
+  });
+
+  it("reads a record from before last use as last used when it was opened", async () => {
+    setNamedWorkspacesPersistence({
+      list: async () => [
+        {
+          id: "ws:old",
+          name: "Old",
+          createdAtMs: 1,
+          savedAtMs: 2,
+          lastOpenedAtMs: 7,
+          createdBy: "person",
+          agents: [],
+        },
+      ],
+      put: async () => {},
+      delete: async () => {},
+    });
+    await loadNamedWorkspaces();
+    expect(namedWorkspaceById("ws:old")!.lastUsedAtMs).toBe(7);
+  });
+
+  it("says no for a workspace with no record", () => {
+    expect(touchNamedWorkspace("story-1")).toBe(false);
   });
 });

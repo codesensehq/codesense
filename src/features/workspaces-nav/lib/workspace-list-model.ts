@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 /**
  * The Workspaces list's rows, from the named workspaces, the team's open workspaces and its
- * groups: open rows first, in the strip's order, then saved rows by last use (or by name), each
- * group's members under its header. Search matches names and linked stories, and takes
+ * groups: Recent sorts open and saved rows together by last use; Open first keeps the open ones
+ * in the strip's order, then the saved by last use, each group's members under its header. Search matches names and linked stories, and takes
  * `agent:<name>` (workspaces holding that agent) and `kind:story|named|scratch` tokens.
  */
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
 
-export type WorkspaceSort = "recent" | "name";
+/** Recent: open and saved together by last use; Open first: the open ones, then the saved. */
+export type WorkspaceSort = "recent" | "open" | "name";
+
+/** How many rows Recent shows before "Show all". */
+export const RECENT_LIMIT = 10;
 
 export type WorkspaceKind = "story" | "named" | "scratch";
 
@@ -26,6 +30,8 @@ export interface WorkspaceListRow {
   /** An open story workspace's story file, for its badge's stage. */
   storyFilePath?: string;
   lastOpenedAtMs: number;
+  /** The last landing; 0 for a workspace not used since the window started and not named. */
+  lastUsedAtMs: number;
   /** An agent made it, and it is still unsaved or nobody has opened it since. */
   madeBy?: string;
 }
@@ -55,6 +61,8 @@ interface WorkspaceListGroup {
 
 export interface WorkspaceListModel {
   open: WorkspaceListRow[];
+  /** Every row, open and closed, by the chosen sort: Recent's and Name's one list. */
+  flat: WorkspaceListRow[];
   /** Saved and closed rows in a group, under the group's header. */
   groups: WorkspaceListGroup[];
   /** Saved and closed rows in no group. */
@@ -71,6 +79,9 @@ export interface WorkspaceQuery {
   agent?: string;
   kind?: string;
 }
+
+/** The live stamps `buildWorkspaceList` freezes, by row id. */
+export type UsedAt = ReadonlyMap<string, number>;
 
 export function parseWorkspaceQuery(query: string): WorkspaceQuery {
   const out: WorkspaceQuery = { text: "" };
@@ -96,9 +107,10 @@ export function matchesWorkspace(
   query: string | WorkspaceQuery,
   storyTitle?: string,
   agentNames: readonly string[] = [],
+  tileNames: readonly string[] = [],
 ): boolean {
   const q = typeof query === "string" ? parseWorkspaceQuery(query) : query;
-  if (q.text && !has([row.name, row.storyId, storyTitle], q.text)) return false;
+  if (q.text && !has([row.name, row.storyId, storyTitle, ...tileNames], q.text)) return false;
   if (q.agent && !has(agentNames, q.agent)) return false;
   if (q.kind && !row.kind?.startsWith(q.kind)) return false;
   return true;
@@ -109,7 +121,7 @@ const byName = (a: WorkspaceListRow, b: WorkspaceListRow) =>
 
 export function sortSaved(rows: WorkspaceListRow[], sort: WorkspaceSort): WorkspaceListRow[] {
   return [...rows].sort((a, b) =>
-    sort === "name" ? byName(a, b) : b.lastOpenedAtMs - a.lastOpenedAtMs || byName(a, b),
+    sort === "name" ? byName(a, b) : b.lastUsedAtMs - a.lastUsedAtMs || byName(a, b),
   );
 }
 
@@ -125,8 +137,16 @@ export function buildWorkspaceList(input: {
   sort: WorkspaceSort;
   /** The names of the agents running in each workspace, for `agent:`. */
   agentNames?: ReadonlyMap<string, readonly string[]>;
+  /** The names of each workspace's tile groups and tiles, which free text also matches. */
+  tileNames?: ReadonlyMap<string, readonly string[]>;
+  /** When story and scratch workspaces were last used (they have no record to hold it). */
+  usedAt?: UsedAt;
+  /** Stamps to sort by instead of the live ones, while the list is hovered or focused, so a
+   *  landing doesn't move rows under the pointer. A row it doesn't hold uses its live stamp. */
+  frozen?: UsedAt | null;
 }): WorkspaceListModel {
-  const { named, openWorkspaces, groups, query, sort, agentNames } = input;
+  const { named, openWorkspaces, groups, query, sort, agentNames, tileNames } = input;
+  const stamp = (id: string, live: number) => input.frozen?.get(id) ?? live;
   const namedById = new Map(named.map((n) => [n.id, n]));
   const titles = new Map<string, string>();
   const fromNamed = (n: NamedWorkspaceRow): WorkspaceListRow => ({
@@ -138,6 +158,7 @@ export function buildWorkspaceList(input: {
     kind: "named",
     storyId: n.storyId,
     lastOpenedAtMs: n.lastOpenedAtMs,
+    lastUsedAtMs: stamp(n.id, n.lastUsedAtMs),
     madeBy: madeByOf(n),
   });
 
@@ -160,6 +181,7 @@ export function buildWorkspaceList(input: {
             storyId: ws.storyId,
             storyFilePath: ws.storyFilePath,
             lastOpenedAtMs: 0,
+            lastUsedAtMs: stamp(ws.id, input.usedAt?.get(ws.id) ?? 0),
           },
     );
   }
@@ -170,7 +192,13 @@ export function buildWorkspaceList(input: {
   const closed = named.filter((n) => n.saved && !seen.has(n.id)).map(fromNamed);
   const parsed = parseWorkspaceQuery(query);
   const matches = (row: WorkspaceListRow) =>
-    matchesWorkspace(row, parsed, titles.get(row.id), agentNames?.get(row.id));
+    matchesWorkspace(
+      row,
+      parsed,
+      titles.get(row.id),
+      agentNames?.get(row.id),
+      tileNames?.get(row.id),
+    );
 
   const grouped = new Set<string>();
   const listGroups: WorkspaceListGroup[] = [];
@@ -186,9 +214,11 @@ export function buildWorkspaceList(input: {
     sort,
   );
   const shownOpen = open.filter(matches);
+  const flat = sortSaved([...open, ...closed].filter(matches), sort === "name" ? "name" : "recent");
   const searching = query.trim() !== "";
   return {
     open: shownOpen,
+    flat,
     groups: listGroups,
     saved,
     savedTotal: closed.length,
@@ -213,11 +243,14 @@ export function agentsByWorkspace<T>(placed: readonly PlacedAgent<T>[]): Map<str
   return out;
 }
 
-/** "Mon", "yesterday", "28 Nov": when the row was last opened. */
+/** "now", "4m", "1h", "yesterday", "Mon" (within 6 days), then "28 Nov": when it was last used. */
 export function whenText(ms: number, now = Date.now()): string {
   const day = (t: number) => new Date(t).setHours(0, 0, 0, 0);
   const days = Math.round((day(now) - day(ms)) / 86_400_000);
-  if (days <= 0) return "today";
+  const minutes = Math.floor((now - ms) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (days <= 0) return `${Math.floor(minutes / 60)}h`;
   if (days === 1) return "yesterday";
   if (days < 7) return new Date(ms).toLocaleDateString(undefined, { weekday: "short" });
   return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });

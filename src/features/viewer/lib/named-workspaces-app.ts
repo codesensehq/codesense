@@ -43,6 +43,8 @@ import {
 } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useTileFocus } from "@/shared/stores/tile-focus";
+import { FOCUS_STAMP_MS, markWorkspaceUsed } from "@/shared/stores/workspace-use";
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
@@ -659,6 +661,22 @@ export function bootNamedWorkspaces(): Promise<void> {
     followJoinedTabs();
     useViewerStore.subscribe((s, prev) => {
       if (selectRunningTerminalTabIndex(s) !== selectRunningTerminalTabIndex(prev)) syncAgents();
+      // Every landing, by a strip click, a key, a row click or an agent, changes the active one.
+      if (s.activeWorkspace !== prev.activeWorkspace) {
+        for (const [team, id] of Object.entries(s.activeWorkspace)) {
+          if (id && id !== prev.activeWorkspace[team]) markWorkspaceUsed(id);
+        }
+      }
+    });
+    // Focusing a tile of the active workspace keeps it recent, at most once in 30 s.
+    useTileFocus.subscribe((s, prev) => {
+      if (s.byTeam === prev.byTeam) return;
+      const active = useViewerStore.getState().activeWorkspace;
+      for (const team of Object.keys(s.byTeam)) {
+        const id = active[team];
+        if (id && s.byTeam[team]?.focused !== prev.byTeam[team]?.focused)
+          markWorkspaceUsed(id, { throttleMs: FOCUS_STAMP_MS });
+      }
     });
     // An agent's CLI session is named by its hooks after its tab opens.
     useAgentStateStore.subscribe((s, prev) => {

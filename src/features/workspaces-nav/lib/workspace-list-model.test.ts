@@ -17,6 +17,7 @@ const row = (over: Partial<NamedWorkspaceRow> & { id: string }): NamedWorkspaceR
   open: false,
   createdBy: "person",
   lastOpenedAtMs: 0,
+  lastUsedAtMs: over.lastOpenedAtMs ?? 0,
   agents: [],
   ...over,
 });
@@ -142,10 +143,60 @@ describe("matchesWorkspace and sortSaved", () => {
   });
 });
 
+describe("Recent order", () => {
+  const rows = () => [
+    row({ id: "old", lastUsedAtMs: 10 }),
+    row({ id: "open-old", open: true, lastUsedAtMs: 20 }),
+    row({ id: "new", lastUsedAtMs: 30 }),
+  ];
+
+  it("sorts open and saved rows together, newest first", () => {
+    const model = build(rows(), {
+      openWorkspaces: [{ id: "story-1", name: "Story" }],
+      usedAt: new Map([["story-1", 25]]),
+    });
+    expect(model.flat.map((r) => r.id)).toEqual(["new", "story-1", "open-old", "old"]);
+  });
+
+  it("moves a workspace to the top once its stamp is the newest", () => {
+    const stamped = rows().map((r) => (r.id === "old" ? { ...r, lastUsedAtMs: 99 } : r));
+    expect(build(stamped).flat[0].id).toBe("old");
+  });
+
+  it("holds the order of the frozen stamps while the list is hovered", () => {
+    const frozen = new Map(rows().map((r) => [r.id, r.lastUsedAtMs]));
+    const stamped = rows().map((r) => (r.id === "old" ? { ...r, lastUsedAtMs: 99 } : r));
+    expect(build(stamped, { frozen }).flat.map((r) => r.id)).toEqual(["new", "open-old", "old"]);
+    expect(build(stamped, { frozen: null }).flat.map((r) => r.id)).toEqual([
+      "old",
+      "new",
+      "open-old",
+    ]);
+  });
+
+  it("sorts by name for Name and keeps Open first's sections", () => {
+    expect(build(rows(), { sort: "name" }).flat.map((r) => r.id)).toEqual([
+      "new",
+      "old",
+      "open-old",
+    ]);
+    const open = build(rows(), { sort: "open" });
+    expect(open.open.map((r) => r.id)).toEqual(["open-old"]);
+    expect(open.saved.map((r) => r.id)).toEqual(["new", "old"]);
+  });
+
+  it("finds a workspace by one of its tiles", () => {
+    const model = build(rows(), { query: "notes", tileNames: new Map([["old", ["Notes"]]]) });
+    expect(model.flat.map((r) => r.id)).toEqual(["old"]);
+  });
+});
+
 describe("whenText", () => {
   const now = new Date(2026, 11, 2, 15).getTime();
   it("says today, yesterday, a weekday, then a date", () => {
-    expect(whenText(new Date(2026, 11, 2, 1).getTime(), now)).toBe("today");
+    expect(whenText(now - 20_000, now)).toBe("now");
+    expect(whenText(now - 4 * 60_000, now)).toBe("4m");
+    expect(whenText(new Date(2026, 11, 2, 11).getTime(), now)).toBe("4h");
     expect(whenText(new Date(2026, 11, 1, 23).getTime(), now)).toBe("yesterday");
     expect(whenText(new Date(2026, 10, 28).getTime(), now)).toBe(
       new Date(2026, 10, 28).toLocaleDateString(undefined, { weekday: "short" }),
