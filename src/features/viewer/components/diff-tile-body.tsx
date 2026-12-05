@@ -275,7 +275,7 @@ export function DiffTileBody({
                 tileKey={tileKey}
                 repo={row.repo}
                 files={files}
-                narrow
+                narrow={false}
                 list="w-56"
                 baseRef={row.baseRef}
                 nonce={nonce}
