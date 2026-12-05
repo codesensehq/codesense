@@ -243,7 +243,14 @@ export function DiffTileBody({
   };
 
   const history = hasHistory ? (
-    <DiffHistoryView repo={row.repo} selected={selected} onSelect={pickRow} narrow={narrow} />
+    <DiffHistoryView
+      repo={row.repo}
+      selected={selected}
+      onSelect={pickRow}
+      narrow={narrow}
+      baseRef={row.baseRef}
+      worktreeNonce={nonce}
+    />
   ) : null;
 
   const empty = (

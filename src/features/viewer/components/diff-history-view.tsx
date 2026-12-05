@@ -6,6 +6,7 @@
  */
 import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
 
+import { useSourceChangeset } from "../lib/use-source-diff";
 import { CommitGraphRail, type WorkingSummary } from "./commit-graph-rail";
 
 export interface DiffHistoryViewProps {
@@ -15,9 +16,25 @@ export interface DiffHistoryViewProps {
   onSelect: (sha: string | null) => void;
   /** The tile is narrow: list only, the picked commit's diff full-width. */
   narrow: boolean;
-  /** The working changes' totals for the top row; null hides it (nothing uncommitted). Left
-   *  out, the row shows without a summary. */
-  working?: WorkingSummary | null;
+  /** What the working changes are read against, and the tile's change counter. */
+  baseRef?: string;
+  worktreeNonce?: number;
+}
+
+/** The top row's totals; null while there are no working changes, undefined until they load. */
+function useWorkingSummary(
+  repo: SourceRepo,
+  baseRef: string | undefined,
+  nonce: number,
+): WorkingSummary | null | undefined {
+  const { files } = useSourceChangeset(repo, baseRef, repo.kind === "local", nonce);
+  if (!files) return undefined;
+  if (files.length === 0) return null;
+  return {
+    files: files.length,
+    added: files.reduce((n, f) => n + (f.added ?? 0), 0),
+    removed: files.reduce((n, f) => n + (f.removed ?? 0), 0),
+  };
 }
 
 export function DiffHistoryView({
@@ -25,8 +42,10 @@ export function DiffHistoryView({
   selected,
   onSelect,
   narrow,
-  working,
+  baseRef,
+  worktreeNonce = 0,
 }: DiffHistoryViewProps) {
+  const working = useWorkingSummary(repo, baseRef, worktreeNonce);
   if (repo.kind === "remote") {
     return (
       <div
@@ -46,7 +65,7 @@ export function DiffHistoryView({
     >
       <CommitGraphRail
         ws={{ id: repo.cwd, cwd: repo.cwd }}
-        worktreeNonce={0}
+        worktreeNonce={worktreeNonce}
         activeTabSessionId={undefined}
         selected={selected}
         onSelect={onSelect}

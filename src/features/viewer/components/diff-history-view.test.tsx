@@ -6,8 +6,10 @@ import type { ReactNode } from "react";
 import type { SourceCommitGraphEntry } from "@/features/git-sync/lib/types";
 
 const graphMock = vi.fn();
+const changesetMock = vi.fn();
 vi.mock("../lib/use-source-diff", () => ({
   useSourceCommitGraph: (...a: unknown[]) => graphMock(...a),
+  useSourceChangeset: (...a: unknown[]) => changesetMock(...a),
 }));
 
 // The real layout runs in a worker; use the pure layout function synchronously so a merge
@@ -70,6 +72,7 @@ const entries = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  changesetMock.mockReturnValue({ files: null, loading: true, error: null, reload: vi.fn() });
   graphMock.mockReturnValue({
     entries,
     loading: false,
@@ -134,25 +137,26 @@ describe("DiffHistoryView", () => {
   });
 
   it("shows the working changes' totals, and hides the row when there are none", () => {
+    changesetMock.mockReturnValue({
+      files: [
+        { path: "a" },
+        { path: "b" },
+        { path: "c" },
+        { path: "d" },
+        { path: "e" },
+        { path: "f", added: 103, removed: 46 },
+      ],
+      loading: false,
+      error: null,
+    });
     const { rerender } = render(
-      <DiffHistoryView
-        repo={local}
-        selected={null}
-        onSelect={vi.fn()}
-        narrow={false}
-        working={{ files: 6, added: 103, removed: 46 }}
-      />,
+      <DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />,
     );
     expect(screen.getByText("Working changes")).toBeInTheDocument();
     expect(screen.getByText(/6 files · \+103 −46 · not committed/)).toBeInTheDocument();
+    changesetMock.mockReturnValue({ files: [], loading: false, error: null });
     rerender(
-      <DiffHistoryView
-        repo={local}
-        selected="aaaaaaa1"
-        onSelect={vi.fn()}
-        narrow={false}
-        working={null}
-      />,
+      <DiffHistoryView repo={local} selected="aaaaaaa1" onSelect={vi.fn()} narrow={false} />,
     );
     expect(screen.queryByTestId("commit-row-working")).not.toBeInTheDocument();
     expect(screen.getByTestId("commit-row-aaaaaaa1")).toBeInTheDocument();
