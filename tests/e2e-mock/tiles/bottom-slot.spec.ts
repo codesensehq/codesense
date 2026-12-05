@@ -210,13 +210,13 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
   await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
   if (await mainSlotOn(page)) {
     // Main holds the one tile host and the strip above it; the empty bottom keeps its split, its
-    // empty state under its ▾ row, with its edge and its Agents list, and nothing hides main.
+    // empty state under its ▾ row, with its edge, and nothing hides main.
     expect(await hostPlaces(page)).toEqual(["main"]);
     await expect(
       page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
     ).toBeVisible();
     await expect(section(page).locator("[data-slot-area-empty]")).toBeVisible();
-    await expect(section(page).getByTestId("agents-dock")).toBeVisible();
+    await expect(section(page).getByTestId("agents-dock")).toHaveCount(0);
     await expect(edge(page)).toBeVisible();
     await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 40);
     await expect(section(page).getByRole("navigation", { name: "Open work" })).toHaveCount(0);
@@ -245,12 +245,12 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
     return;
   }
   expect(await hostPlaces(page)).toEqual(["slot"]);
-  // One slot component holds the strip and the tile host; the Agents list sits beside it.
+  // One slot component holds the strip and the tile host; no Agents column sits beside it.
   const slot = page.locator("[data-workspace-slot='bottom']");
   await expect(slot.locator("[data-tile-host-mount]")).toHaveCount(1);
   await expect(slot.getByRole("navigation", { name: "Open work" })).toHaveCount(1);
   await expect(slot.getByTestId("agents-dock")).toHaveCount(0);
-  await expect(section(page).getByTestId("agents-dock")).toHaveCount(1);
+  await expect(section(page).getByTestId("agents-dock")).toHaveCount(0);
 
   // The strip is the slot's top row, above the tiles, and the window's bottom is the slot's.
   const strip = page.getByRole("navigation", { name: "Open work" });
@@ -536,8 +536,8 @@ test("hidden with focus in it, focus goes to main, and shown, back to the slot @
   const mainSelector = (await mainSlotOn(page))
     ? "[data-workspace-slot='main']"
     : "[data-viewer-content]";
-  // From a control in the slot's section (the Agents list), as a terminal keeps ⌘\ in this mock.
-  await section(page).getByTestId("agents-dock").locator("button").first().focus();
+  // From a control in the slot's section, as a terminal keeps ⌘\ in this mock.
+  await section(page).locator("button:visible").first().focus();
   expect(await focusIn("[data-testid='terminal-section']")).toBe(true);
   await page.keyboard.press("ControlOrMeta+Backslash");
   await expect.poll(layoutMode).toBe("viewer");

@@ -762,9 +762,8 @@ describe("Workbench: the bottom slot", () => {
     expect(slot.contains(host)).toBe(true);
     expect(all("[data-workspace-bar]")).toHaveLength(1);
     expect(liveInstanceCount("cli")).toBe(1);
-    // The Agents list is the slot's sibling: the slot holds no dock.
-    const dock = q("[data-testid='agents-dock']")!;
-    expect(dock.parentElement).toBe(section());
+    // No Agents column sits beside the slot (Live agents is the list), and the slot holds none.
+    expect(q("[data-testid='agents-dock']")).toBeNull();
     expect(
       slot.querySelector("[data-testid='agents-dock'], [data-testid='agents-width-divider']"),
     ).toBeNull();
@@ -1021,7 +1020,8 @@ describe("Workbench: the bottom slot", () => {
       slotOn();
       await mount();
       const viewer = viewerContent();
-      const inSlot = q("[data-testid='agents-launch']")!;
+      const inSlot = q("[data-workspace-slot='bottom']")!;
+      inSlot.tabIndex = -1;
       act(() => inSlot.focus());
       act(() => toggle.run());
       await frame();

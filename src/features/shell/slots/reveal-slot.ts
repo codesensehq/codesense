@@ -15,7 +15,12 @@ import {
   requestAgentsFocus,
   takeAgentsFocus,
 } from "@/features/viewer/lib/agents-list-focus";
-import { isRightSlot, isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
+import {
+  isBottomSlot,
+  isRightSlot,
+  isTerminalColumnShown,
+} from "@/features/viewer/lib/terminal-column";
+import { openLiveAgents } from "@/features/workspaces-nav/lib/agents-nav-tab";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -308,6 +313,11 @@ function revealDock(options: RevealSlotOptions): void {
   if (!org || !team) return;
   const teamKey = buildTeamKey(org, team);
   const viewer = useViewerStore.getState();
+  // With the bottom slot on there is no dock column: Live agents is the list.
+  if (isBottomSlot(viewer)) {
+    openLiveAgents();
+    return;
+  }
   const shown = !viewer.workspacePanelCollapsed && isTerminalColumnShown(viewer);
   const dashboard = selectedRefs("dock", org)[0];
   // The built-in list takes this request as it opens (the dock host takes it for a page).

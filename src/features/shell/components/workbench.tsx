@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { FileNavSlotHost } from "../slots/file-nav-slot-host";
 import { DockSlotHost } from "../slots/dock-slot-host";
-import { BottomAgentsDock } from "./bottom-agents-dock";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
 import { useSlotAreas } from "../slots/slot-areas";
 import { WorkspaceSlot } from "../slots/workspace-slot";
@@ -693,12 +692,11 @@ export function Workbench() {
                           }
                 }
               >
-                {cliTeam &&
-                  (bottomSlot ? (
-                    <BottomAgentsDock teamKey={cliTeam} />
-                  ) : (
-                    <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />
-                  ))}
+                {/* With the bottom slot on, Live agents (the nav's Agents section) is the one list of
+                  live agents: the bottom holds no Agents column. */}
+                {cliTeam && !bottomSlot && (
+                  <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />
+                )}
                 {/* With main's slot on, the tray is main's strip, and the bottom's CLI draws the
                   bottom's own area, not the foreground. */}
                 <SlotFrame
