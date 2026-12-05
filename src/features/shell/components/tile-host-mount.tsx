@@ -147,6 +147,7 @@ import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-ki
 import { isExpandEscapeTarget, TileExpandChip } from "./tile-expand-chip";
 import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
+import { MinimizedTileBar, useMinimizedGroups } from "./minimized-tile-bar";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
 /** No pins: the window's own until the org root is known. */
@@ -774,54 +775,63 @@ function ScopeHost({
   useEffect(() => {
     if (scopeId && view && root && !zoom) useTileExpand.getState().restore(scopeId);
   }, [scopeId, view, root, zoom]);
+  // The groups minimized here wait in a bar under the tiles, which give it its 32px.
+  const openKeys = useMemo(
+    () => new Set([...tabs.cells.values()].flatMap((t) => t.keys)),
+    [tabs.cells],
+  );
+  const minimized = useMinimizedGroups(scopeId, openKeys);
   return (
-    // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
-    // input.
-    <div
-      ref={hostRef}
-      role={role}
-      aria-label={label}
-      data-tile-host-mount=""
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && scopeId && zoom && isExpandEscapeTarget(e.target)) {
-          restoreTileView(scopeId);
-          if (expandedCell) focusTileCell(scopeId, expandedCell);
-        }
-      }}
-      className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
-    >
-      {scopeId && (
-        <TileExpandChip
-          teamKey={scopeId}
-          name={expandName}
-          hidden={expandHidden}
-          cell={expandedCell}
-          mode={view?.mode ?? "fill"}
+    <>
+      {/* Over the content area; only a shown tile-ref body and a rail the host draws take pointer
+          input. */}
+      <div
+        ref={hostRef}
+        role={role}
+        aria-label={label}
+        data-tile-host-mount=""
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && scopeId && zoom && isExpandEscapeTarget(e.target)) {
+            restoreTileView(scopeId);
+            if (expandedCell) focusTileCell(scopeId, expandedCell);
+          }
+        }}
+        className={`pointer-events-none absolute inset-x-0 top-0 ${minimized.length > 0 ? "bottom-8" : "bottom-0"} [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
+      >
+        {scopeId && (
+          <TileExpandChip
+            teamKey={scopeId}
+            name={expandName}
+            hidden={expandHidden}
+            cell={expandedCell}
+            mode={view?.mode ?? "fill"}
+          />
+        )}
+        <TileDragLayer />
+        {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
+        <AgentTileStopHost />
+        <HostTiles
+          place={place}
+          leaves={leaves}
+          reportBadge={reportBadge}
+          tabs={tabs}
+          // No tree until the org root is known, so no body mounts against a missing root.
+          node={orgRoot ? root : null}
+          zoomPath={zoom?.path ?? null}
+          zoomFrom={zoom?.from ?? 0}
+          onSizesCommit={onSizesCommit}
+          pins={pins}
+          keepAliveCap={keepAliveCap}
+          paneKey={paneKey}
+          paneSlot={paneSlot}
+          paneOver={paneOver}
+          bodyLayer={bodyLayer}
+          widthFloor={widthFloor}
+          handleRef={tileHostRef}
         />
-      )}
-      <TileDragLayer />
-      {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
-      <AgentTileStopHost />
-      <HostTiles
-        place={place}
-        leaves={leaves}
-        reportBadge={reportBadge}
-        tabs={tabs}
-        // No tree until the org root is known, so no body mounts against a missing root.
-        node={orgRoot ? root : null}
-        zoomPath={zoom?.path ?? null}
-        zoomFrom={zoom?.from ?? 0}
-        onSizesCommit={onSizesCommit}
-        pins={pins}
-        keepAliveCap={keepAliveCap}
-        paneKey={paneKey}
-        paneSlot={paneSlot}
-        paneOver={paneOver}
-        bodyLayer={bodyLayer}
-        widthFloor={widthFloor}
-        handleRef={tileHostRef}
-      />
-    </div>
+      </div>
+      {scopeId && minimized.length > 0 && <MinimizedTileBar scopeId={scopeId} groups={minimized} />}
+    </>
   );
 }
 

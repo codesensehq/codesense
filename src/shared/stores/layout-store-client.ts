@@ -62,7 +62,7 @@ import {
   type MosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
-import type { ClosedEntry } from "@/shared/tiling/tile-keys";
+import { isMinimizedEntry, type ClosedEntry } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { TABS_MAX, tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
@@ -468,6 +468,7 @@ function takeHead(f: LayoutFile, head: GroupHead | null): void {
   f.closed = closedOfHead(head?.closed);
   f.tabs = tabsOfSaved(head?.tree);
   setNotFound(fileKey(f), head?.notFound);
+  closedChanged();
 }
 
 async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
@@ -495,6 +496,8 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
   await readHead(f);
   restoreTabs(f);
   files.set(key, f);
+  // Its closed list is readable only now it is held.
+  closedChanged();
   await watchFile(f);
   return f;
 }
@@ -543,6 +546,7 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
     f.tree = parseMosaicNode(file.root);
     f.closed = closedOfHead(file.closed);
     f.tabs = tabsOfSaved(file.root);
+    closedChanged();
   }
   reshow(f, before);
 }
@@ -742,6 +746,7 @@ async function place(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
       f.tree = after;
       f.closed = foldClosed(f.closed, ops);
       f.tabs = foldTabs(f.tabs, ops);
+      closedChanged();
       const shown = applyAll(after, [...f.pending.values()]);
       f.shown = shown === KIT_OP_FAILED ? after : shown;
       return replay === 0 ? "placed" : "replayed";
@@ -789,13 +794,17 @@ export function saveLayout(
   const unsent = [...(gesture ? [gesture] : []), ...closes].filter((op) => CLOSED_OPS.has(op.op));
   const held = files.get(targetKey(target));
   held?.unsent.push(...unsent);
+  if (held && unsent.length > 0) closedChanged();
   const placed = inLane(async (): Promise<Placed> => {
     try {
       // Nothing is saved, so nothing contradicts the screen.
       if (!(await tilesEnabled())) return "placed";
       return await save(await fileFor(target), next, gesture, [...closes]);
     } finally {
-      if (held) held.unsent = held.unsent.filter((op) => !unsent.includes(op));
+      if (held) {
+        held.unsent = held.unsent.filter((op) => !unsent.includes(op));
+        if (unsent.length > 0) closedChanged();
+      }
     }
   }).then((outcome) => outcome ?? "dropped");
   for (const op of unsent) placedBy.set(op, placed);
@@ -840,6 +849,40 @@ async function save(
   f.shown = next;
   const tabs = tabsOps(f, next, foldTabs(f.tabs, ops));
   return commit(f, [...ops, ...closes, ...tabs]);
+}
+
+let closedVersion = 0;
+const closedListeners = new Set<() => void>();
+
+function closedChanged(): void {
+  closedVersion += 1;
+  for (const listener of closedListeners) listener();
+}
+
+/** Calls `listener` whenever a file's closed list changes (a close, a reopen, a read of a newer
+ *  head); returns its unsubscribe. With `closedVersion`, the `useSyncExternalStore` pair. */
+export function subscribeClosed(listener: () => void): () => void {
+  closedListeners.add(listener);
+  return () => {
+    closedListeners.delete(listener);
+  };
+}
+
+/** A number that changes with every change to any file's closed list. */
+export function closedVersionOf(): number {
+  return closedVersion;
+}
+
+/** Every tab key of every tile any file holds parked in the bottom bar: they stay open, so
+ *  nothing returns them to a tray or lets the keep-alive unload them. */
+export function minimizedTileKeys(): Set<string> {
+  const keys = new Set<string>();
+  for (const f of files.values()) {
+    for (const entry of foldClosed(f.closed, f.unsent)) {
+      if (isMinimizedEntry(entry)) for (const key of entry.tabs) keys.add(key);
+    }
+  }
+  return keys;
 }
 
 /** What closed in `target`'s file, newest last, with the closes saved since on top. Empty before

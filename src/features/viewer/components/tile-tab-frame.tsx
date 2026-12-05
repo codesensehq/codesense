@@ -35,6 +35,8 @@ export interface TileTabsView {
   describe(key: string): TileTab;
   onSelect(cell: string, key: string): void;
   onClose(cell: string, key: string): void;
+  /** – on `cell`'s bar: minimizes its tile to the bottom bar. Unset, no button. */
+  onMinimize?(cell: string): void;
   /** + New tab on `cell`'s bar: asks for its menu, which opens through `onNewTabRequest`. */
   onNewTab?(cell: string): void;
   /** + New tab's menu items for `cell`; a pick calls `close`. */
@@ -196,6 +198,7 @@ function CellFrame({
             view.onSelect(cell, key);
           }}
           onClose={(key) => view.onClose(cell, key)}
+          onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
           onNewTab={onNewTab && (() => onNewTab(cell))}
           newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
           newTabOpen={newTabOpen}

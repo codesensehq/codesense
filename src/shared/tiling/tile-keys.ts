@@ -280,7 +280,16 @@ export function shiftTab(cells: CellTabsMap, cell: string, key: string, by: -1 |
  * that tile's bar.
  */
 export type ClosedEntry =
-  | { kind: "tile"; tileKey: string; tabs: string[]; active: string; place: LeafPlace | null }
+  | {
+      kind: "tile";
+      tileKey: string;
+      tabs: string[];
+      active: string;
+      place: LeafPlace | null;
+      /** A tile parked in the bottom bar: its tabs stay open, it waits under `name`. */
+      minimized?: boolean;
+      name?: string;
+    }
   | { kind: "tab"; tileKey: string; index: number; tab: string };
 
 /** A close: the layout after it, what to remember, and the tile focus goes to (null for none). */
@@ -323,6 +332,22 @@ export function closeTile(layout: TileLayout, cell: string): TileClose | null {
     entry: { kind: "tile", tileKey: cell, tabs: [...tabs.keys], active: tabs.active, place },
     focus,
   };
+}
+
+/** Minimizes `cell`'s tile: it leaves the tree as a close does (the tile beside takes its space
+ *  and the focus), and the entry it leaves is flagged to wait under `name` in the bottom bar. Its
+ *  tabs stay open: the caller closes none of them. Null for a cell not in the tree. */
+export function minimizeTile(layout: TileLayout, cell: string, name: string): TileClose | null {
+  const closed = closeTile(layout, cell);
+  if (!closed || closed.entry.kind !== "tile") return null;
+  return { ...closed, entry: { ...closed.entry, minimized: true, name } };
+}
+
+/** Whether `entry` is a tile parked in the bottom bar. */
+export function isMinimizedEntry(
+  entry: ClosedEntry,
+): entry is Extract<ClosedEntry, { kind: "tile" }> & { minimized: true } {
+  return entry.kind === "tile" && entry.minimized === true;
 }
 
 /** Closes the tab `key` of `cell`. Its last tab closes the tile (`closeTile`); its namesake tab

@@ -12,7 +12,15 @@ export interface GroupFile {
 export type Axis = "row" | "column";
 
 export type ClosedEntry =
-  | { active: string; kind: "tile"; place: LeafPlace | null; tabs: string[]; tileKey: string }
+  | {
+      active: string;
+      kind: "tile";
+      minimized?: boolean;
+      name?: string;
+      place: LeafPlace | null;
+      tabs: string[];
+      tileKey: string;
+    }
   | { index: number; kind: "tab"; tab: string; tileKey: string };
 
 export interface LeafPlace {

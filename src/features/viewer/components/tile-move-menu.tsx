@@ -33,6 +33,7 @@ import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   closeTileIn,
   evenOutTiles,
+  minimizeTileGroup,
   swapTiles,
   toggleTileExpand,
   workspaceLeavesOf,
@@ -398,8 +399,18 @@ function CloseTileItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
+/** Minimize group, with its key (⌥⇧⌘M): the tile parks in the bottom bar, its tabs kept. */
+function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
+  const key = useEffectiveShortcut("viewer.minimize-tile-group");
+  return (
+    <KeyedItem keystroke={key} onSelect={() => void minimizeTileGroup(teamKey, cell)}>
+      Minimize group
+    </KeyedItem>
+  );
+}
+
 /** A tile's ⋯ move rows: Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
- *  sizes, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
+ *  sizes, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
   const teamKey = useScopeHolding(team, cell);
@@ -409,6 +420,7 @@ export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
       <SwapWithSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
+      <MinimizeGroupItem teamKey={teamKey} cell={cell} />
       <CloseTileItem teamKey={teamKey} cell={cell} />
       {pins && (
         <>

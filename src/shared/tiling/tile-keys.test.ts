@@ -6,6 +6,8 @@ import type { CellTabs } from "./tile-host";
 import {
   closeKey,
   closeTile,
+  isMinimizedEntry,
+  minimizeTile,
   leafRects,
   moveTabToward,
   pickTab,
@@ -232,6 +234,26 @@ describe("close a tile or a tab", () => {
       place: { parent: [1], index: 1, axis: "column", sizes: [50, 50] },
     });
     expect(closed?.focus).toBe("b");
+  });
+
+  it("minimizes a tile as a close takes it out, flagged and named, its tabs kept", () => {
+    const closed = minimizeTile(layout, "c", "calm-otter");
+    expect(closed?.layout.tree).toEqual(row([leaf("a"), leaf("b")], [40, 60]));
+    expect(closed?.entry).toMatchObject({
+      kind: "tile",
+      tileKey: "c",
+      tabs: ["c", "k"],
+      minimized: true,
+      name: "calm-otter",
+    });
+    expect(closed && isMinimizedEntry(closed.entry)).toBe(true);
+    expect(isMinimizedEntry(closeTile(layout, "c")!.entry)).toBe(false);
+    expect(minimizeTile(layout, "nope", "x")).toBeNull();
+  });
+
+  it("minimizes the last tile, leaving no tree", () => {
+    const closed = minimizeTile({ tree: leaf("a"), cells: cells() }, "a", "calm-otter");
+    expect(closed?.layout.tree).toBeNull();
   });
 
   it("passes focus to the tile after a first tile, which takes its space", () => {

@@ -399,6 +399,7 @@ fn a_closed_entry_of_a_leaf_reopens_it_where_it_was() {
         tabs,
         active,
         place,
+        ..
     }) = closed_entry_of(&root, "ws-b")
     else {
         panic!("ws-b is a leaf of the tree");

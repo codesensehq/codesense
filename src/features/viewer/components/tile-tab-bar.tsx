@@ -47,6 +47,7 @@ import {
   Inbox,
   LayoutDashboard,
   MoreHorizontal,
+  Minus,
   Plus,
   StickyNote,
   TerminalSquare,
@@ -126,6 +127,8 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
+  /** – before ×: parks the whole tile in the bottom bar. Unset, no button. */
+  onMinimize?: () => void;
   /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
    *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
@@ -218,6 +221,7 @@ export function TileTabBar({
   activeKey,
   onSelect,
   onClose,
+  onMinimize,
   onNewTab,
   newTabMenu,
   newTabOpen = false,
@@ -703,6 +707,17 @@ export function TileTabBar({
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>
+        )}
+        {onMinimize && (
+          <button
+            type="button"
+            aria-label="Minimize group"
+            title="Minimize group"
+            onClick={onMinimize}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+          >
+            <Minus size={ICON_SIZE} />
+          </button>
         )}
         {active && (
           <button

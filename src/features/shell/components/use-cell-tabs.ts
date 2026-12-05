@@ -19,7 +19,11 @@ import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
 import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview";
 import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
-import { closeTabInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import {
+  closeTabInTiles,
+  minimizeTileGroup,
+  tileKeysOn,
+} from "@/features/viewer/lib/tile-key-actions";
 import {
   requestNewTabMenu,
   takeNewTabMenuRequest,
@@ -161,6 +165,7 @@ export function useCellTabs(
           );
         } else setCells((c) => closeTab(c, cell, key).cells);
       },
+      onMinimize: scopeId ? (cell) => void minimizeTileGroup(scopeId, cell) : undefined,
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,

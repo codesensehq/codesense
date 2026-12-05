@@ -240,10 +240,23 @@ fn object_of<'a>(
     keys: &[&str],
     what: &str,
 ) -> Result<&'a serde_json::Map<String, Value>, String> {
+    object_with(value, keys, &[], what)
+}
+
+/// The object `value` holds when it has every key of `keys` and no key but those and `optional`.
+fn object_with<'a>(
+    value: Option<&'a Value>,
+    keys: &[&str],
+    optional: &[&str],
+    what: &str,
+) -> Result<&'a serde_json::Map<String, Value>, String> {
     value
         .and_then(Value::as_object)
         .filter(|o| {
-            o.len() == keys.len() && Iterator::all(&mut keys.iter(), |k| o.contains_key(*k))
+            Iterator::all(&mut keys.iter(), |k| o.contains_key(*k))
+                && Iterator::all(&mut o.keys(), |k| {
+                    keys.contains(&&**k) || optional.contains(&&**k)
+                })
         })
         .ok_or_else(|| format!("{what} holds {}", keys.join(", ")))
 }
@@ -254,9 +267,10 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
     let kind = value.and_then(|v| v.get("kind")).and_then(Value::as_str);
     match kind {
         Some("tile") => {
-            let o = object_of(
+            let o = object_with(
                 value,
                 &["kind", "tileKey", "tabs", "active", "place"],
+                &["minimized", "name"],
                 "a closed tile",
             )?;
             let tabs = o
@@ -278,11 +292,25 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
                 Some(Value::Null) => None,
                 place => Some(place_at(place)?),
             };
+            let minimized = match o.get("minimized") {
+                None => false,
+                Some(Value::Bool(true)) => true,
+                Some(_) => return Err("\"minimized\" is true".into()),
+            };
+            let name = match o.get("name") {
+                None => String::new(),
+                Some(Value::String(name)) if !name.is_empty() && name.chars().count() <= 200 => {
+                    name.clone()
+                }
+                Some(_) => return Err("\"name\" is text of 1 to 200 characters".into()),
+            };
             Ok(ClosedEntry::Tile {
                 tile_key: ref_at(o.get("tileKey"), "tileKey")?,
                 tabs,
                 active,
                 place,
+                minimized,
+                name,
             })
         }
         Some("tab") => {
@@ -516,14 +544,24 @@ fn reopen(root: Option<SavedNode>, entry: &ClosedEntry, id: &str) -> SavedNode {
     split_at(root, &first, Axis::Row, Side::After, leaf(id))
 }
 
+/// Whether `entry` is a tile parked in the bottom bar.
+fn is_minimized(entry: &ClosedEntry) -> bool {
+    matches!(entry, ClosedEntry::Tile { minimized: true, .. })
+}
+
 /// `closed` after `op`: the newest entry it remembers added (the oldest past [`CLOSED_KEPT`]
 /// dropped), or the newest copy of the one it forgets or reopens dropped. Any other op leaves it.
 pub fn apply_closed(closed: &mut Vec<ClosedEntry>, op: &KitOp) {
     match op {
         KitOp::Remember { entry } => {
             closed.push(entry.clone());
-            let over = closed.len().saturating_sub(CLOSED_KEPT);
-            Vec::drain(closed, ..over);
+            // The oldest close past the cap goes; a minimized tile waits in the bar and stays.
+            while closed.len() > CLOSED_KEPT {
+                let Some(oldest) = closed.iter().position(|e| !is_minimized(e)) else {
+                    break;
+                };
+                closed.remove(oldest);
+            }
         }
         KitOp::Forget { entry } | KitOp::Reopen { entry, .. } => {
             if let Some(at) = closed.iter().rposition(|e| e == entry) {
@@ -557,6 +595,8 @@ pub fn closed_entry_of(root: &SavedNode, id: &str) -> Option<ClosedEntry> {
         tabs,
         active,
         place: leaf_place(root, id),
+        minimized: false,
+        name: String::new(),
     })
 }
 
