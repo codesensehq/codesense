@@ -18,7 +18,7 @@ import { stopEscape, type ChatSheet } from "./use-gif-compose";
 
 /** The kit's emoji data, read once for every composer; a failed read is tried again. */
 let emojiData: Promise<unknown> | null = null;
-function loadEmojiData(): Promise<unknown> {
+export function loadEmojiData(): Promise<unknown> {
   emojiData ??= fetch(emojiUrl)
     .then((r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);

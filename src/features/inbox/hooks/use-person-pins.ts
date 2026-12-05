@@ -104,9 +104,14 @@ export type PersonPins = {
   retry(): void;
   /** Esc: close the note and end the Undo. `fromNote`: focus was inside the note, so it goes back to the message's pin button. */
   dismiss(fromNote?: boolean): void;
+  /** Unpin from the Pinned bar: the pin's message may not be in the thread, so `message` (the
+   *  thread's row, if any) is what the Undo note keeps; its note shows in the bar. */
+  unpinPin(pin: AgentPin, message: ConversationMessage | null): void;
   /** Show pins: move focus to the Pinned block. */
   showPins(): void;
   note: PinNote | null;
+  /** The note came from an Unpin in the Pinned bar, so the bar shows it, not the message. */
+  noteInBar: boolean;
   /** What the polite live region says now. */
   live: string;
   /** The pin just made, replaced in or restored: marked new until the next click or key press. */
@@ -135,6 +140,29 @@ type Open = PinChooserState<AgentPin> & {
   mid: string;
   message: ConversationMessage;
 };
+
+/** A pin's message that is not in the thread (a concurrent seat's mail), as the row the Undo
+ *  note keeps: the pin's own record of it. */
+const standIn = (pin: AgentPin, team: InboxTeam): ConversationMessage =>
+  ({
+    id: pin.messageId,
+    team,
+    from: pin.message.from,
+    fromName: pin.message.from,
+    to: null,
+    toName: null,
+    toRole: null,
+    text: pin.message.text,
+    contentType: pin.message.contentType ?? null,
+    createdAtMs: pin.message.createdAtMs,
+    archivedAtMs: null,
+    inReplyTo: null,
+    via: null,
+    replyTo: null,
+    summary: pin.message.summary ?? null,
+    unread: false,
+    delivery: null,
+  }) as ConversationMessage;
 
 /**
  * The person pins a chat's messages into its agent thread (saved agent + story) in `team`'s
@@ -177,6 +205,7 @@ function useRawPersonPins({
   const [busy, setBusy] = useState<string | null>(null);
   const [fresh, setFresh] = useState<number | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  const [inBar, setInBar] = useState(false);
   const [focusPin, setFocusPin] = useState<string | null>(null);
   // The new pin stays marked until the person's next click or key press in the shown chat: input
   // events, no timer.
@@ -367,6 +396,7 @@ function useRawPersonPins({
     },
     toggle(m) {
       if (busy) return;
+      setInBar(false);
       const pin = pinOf(m);
       if (pin) return void call(m, "unpin", m.id);
       if (open?.mid === msgKey(m)) {
@@ -375,6 +405,11 @@ function useRawPersonPins({
       }
       if (full) return openFor(m);
       void call(m, "pin", m.id);
+    },
+    unpinPin(pin, message) {
+      if (busy) return;
+      setInBar(true);
+      void call(message ?? standIn(pin, thread.team), "unpin", pin.messageId);
     },
     undo() {
       if (busy || !note) return;
@@ -414,6 +449,7 @@ function useRawPersonPins({
       onShowPins();
     },
     note,
+    noteInBar: inBar && note !== null,
     live,
     fresh,
     chooser,
@@ -457,6 +493,7 @@ function useRawPersonPins({
     busy,
     open?.mid ?? null,
     note,
+    inBar,
     live,
     fresh,
     chooser,

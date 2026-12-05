@@ -52,6 +52,7 @@ import { InboxViewProvider, type InboxView } from "./inbox-view-context";
 import { ChatOverlayRooms } from "./chat-overlay-rooms";
 import { GroupChatPane, type GroupRoom } from "./group-chat";
 import { Ico, InboxLoading, MessageBody, ReadFailure, StaleNotice } from "./primitives";
+import { PinBarNote } from "./person-pin";
 import { PinPreview, type OwnPinCard } from "./pin-preview";
 import { StoryPin, StorySheet, type ChatStory } from "./story-pin";
 import { Conversation } from "./threads-lens";
@@ -631,8 +632,12 @@ export function ChatOverlay({
                 tall={tall}
                 open={p.messageId === openPin}
                 onOpen={() => openAgentPin(p.messageId)}
+                onUnpin={
+                  personPins ? () => personPins.unpinPin(p, pinnedMessage(p.messageId)) : undefined
+                }
               />
             ))}
+            {personPins && <PinBarNote pins={personPins} />}
           </div>
         )}
         {story && storyOpen && <StorySheet story={story} onClose={closeStory} />}

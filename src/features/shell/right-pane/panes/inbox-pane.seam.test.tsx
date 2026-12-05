@@ -140,6 +140,8 @@ const KIT_CHAT = readFileSync(
   "utf8",
 );
 const PANE_WITH_GIFS = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script>${PANE}`;
+// The pane's reactions are the kit's, so every pane boots behind the bundle; this one has no GIF picker.
+const PANE_WITHOUT_GIFS = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script><script>delete window.codesense.kit.chat.gifPicker;</script>${PANE}`;
 /** The pane's declared commands, as discovery reads its `codesense:commands` meta. */
 const PANE_COMMANDS = JSON.parse(
   /name="codesense:commands"\s+content='([^']*)'/.exec(PANE)![1],
@@ -673,7 +675,7 @@ it("does not leak the candidate focus wrapper through happy-dom's shared element
 
 async function openInbox(
   waitForRows = true,
-  html = PANE,
+  html = PANE_WITHOUT_GIFS,
   beforeReady?: () => Promise<void>,
   repoPath = "",
 ): Promise<PaneDoc> {
@@ -932,7 +934,7 @@ describe("human inbox pane through the real bridge", () => {
       ).toContain("/pane/"),
     );
     const frame = screen.getByTestId("pane-body").querySelector("iframe")!;
-    const p = bootPaneDoc(frame, PANE);
+    const p = bootPaneDoc(frame, PANE_WITHOUT_GIFS);
     docs.push(p);
     await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await pressInboxKey();
@@ -946,7 +948,7 @@ describe("human inbox pane through the real bridge", () => {
     revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Mia" } });
     revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Ori" } });
     // The pane never reports ready here, so the old frame stays until the new one goes live.
-    const delayed = PANE.replace("cs.ready?.();", "").replace(
+    const delayed = PANE_WITHOUT_GIFS.replace("cs.ready?.();", "").replace(
       "cs.onIntent(applyIntent);",
       `window.intentDeliveries = [];
        window.subscribeIntent = () => cs.onIntent(intent => {
@@ -1008,7 +1010,11 @@ describe("human inbox pane through the real bridge", () => {
     const frame = screen
       .getByTestId("pane-body")
       .querySelector<HTMLIFrameElement>("[data-pane-current] iframe")!;
-    const reloaded = bootPaneDoc(frame, PANE, mintedFrames.get(new URL(frame.src).origin));
+    const reloaded = bootPaneDoc(
+      frame,
+      PANE_WITHOUT_GIFS,
+      mintedFrames.get(new URL(frame.src).origin),
+    );
     docs.push(reloaded);
     await waitFor(() => expect(reloaded.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await waitFor(() => {
@@ -2192,7 +2198,12 @@ describe("cross-team inbox pane through the real bridge", () => {
   it.each([false, true])(
     "switches a hidden cross-team target without saving it (reduced motion=%s)",
     async (reduced) => {
-      const p = await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+      const p = await openInbox(
+        true,
+        PANE_WITHOUT_GIFS,
+        undefined,
+        `workspace:${ORG}:${TEAM}:owner/repo`,
+      );
       setPreview(true);
       await chooseFilter(p, TEAM);
       const key = `dashboard:private:${ORG}/inbox`;
@@ -2376,7 +2387,7 @@ describe("cross-team inbox pane through the real bridge", () => {
     useViewerStore.getState().setLayoutMode("shared");
     const unregister = registerTerminalSection(section);
     try {
-      await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+      await openInbox(true, PANE_WITHOUT_GIFS, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
       const maximize = screen.getByLabelText("Maximize panel");
       maximize.focus();
       fireEvent.click(maximize);
@@ -2446,7 +2457,12 @@ it("renders a minted inline HTML child through the real shim, HtmlViewer and mes
   messages[0].contentType = "html";
   messages[0].text =
     "<button id=\"reply\" onclick=\"codesense.act('replyAsHuman',{messageId:1,text:'From the dashboard'})\">Reply</button>";
-  const p = await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+  const p = await openInbox(
+    true,
+    PANE_WITHOUT_GIFS,
+    undefined,
+    `workspace:${ORG}:${TEAM}:owner/repo`,
+  );
   await openThread(p);
   await waitFor(() => expect(el(p, "log").querySelector("iframe")).not.toBeNull());
   const childFrame = el(p, "log").querySelector("iframe")!;
@@ -2541,7 +2557,12 @@ it("returns docked cross-team message Escape to the host terminal while actions 
   document.body.append(cli);
   const terminal = cli.querySelector("textarea")!;
   try {
-    const p = await openInbox(true, PANE, undefined, `workspace:${ORG}:${TEAM}:owner/repo`);
+    const p = await openInbox(
+      true,
+      PANE_WITHOUT_GIFS,
+      undefined,
+      `workspace:${ORG}:${TEAM}:owner/repo`,
+    );
     await openThread(p);
     await waitFor(() => expect(el(p, "log").querySelector("iframe")).not.toBeNull());
     const frame = el(p, "log").querySelector("iframe")!;
@@ -2621,7 +2642,7 @@ it("hands focus to the list on reveal, restores it on close, and forwards unhand
   button.focus();
   const p = await openInbox(
     true,
-    PANE,
+    PANE_WITHOUT_GIFS,
     async () => {
       act(() => revealSlot("right-pane", { surface: "inbox", intent: { focusList: true } }));
     },
@@ -2774,7 +2795,7 @@ it.each([
 it("gives hosted message children the pane theme and subsequent theme changes", async () => {
   messages[0].contentType = "html";
   let surface: HTMLElement;
-  const p = await openInbox(true, PANE, async () => {
+  const p = await openInbox(true, PANE_WITHOUT_GIFS, async () => {
     surface = screen.getByTestId("pane-body").querySelector<HTMLElement>("[data-slot-id]")!;
     surface.style.setProperty("--background", "#ffffff");
     await act(async () => {
@@ -3942,7 +3963,7 @@ it.each([true, false])(
     const fallbackRecord = [...mintedFrames.values()].find(
       (record) => record.documentPath === builtin.path,
     )!;
-    const fallback = bootPaneDoc(fallbackFrame, PANE, fallbackRecord);
+    const fallback = bootPaneDoc(fallbackFrame, PANE_WITHOUT_GIFS, fallbackRecord);
     docs.push(fallback);
     await waitFor(() => expect(fallback.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await waitFor(() => expect(usePaneStore.getState().badges[PANEL]?.count).toBe(2));
@@ -3961,7 +3982,9 @@ it.each([true, false])(
       (record) => record.documentPath === team.panes[0].path,
     )!;
     // A real custom fork may read and send mail without publishing a panel badge.
-    const retryHtml = publishesBadge ? PANE : PANE.replace("cs.setBadge(", "void(");
+    const retryHtml = publishesBadge
+      ? PANE_WITHOUT_GIFS
+      : PANE_WITHOUT_GIFS.replace("cs.setBadge(", "void(");
     const retry = bootPaneDoc(retryFrame, retryHtml, retryRecord);
     docs.push(retry);
     await waitFor(() => expect(retry.doc.querySelectorAll(".ib-row")).toHaveLength(2));
@@ -4119,7 +4142,7 @@ it.each([false, true])(
       expect(frame).toBeDefined();
       return frame!;
     });
-    const fallback = bootPaneDoc(fallbackFrame, PANE, record);
+    const fallback = bootPaneDoc(fallbackFrame, PANE_WITHOUT_GIFS, record);
     docs.push(fallback);
     await waitFor(() => expect(fallback.doc.querySelectorAll(".ib-row")).toHaveLength(2));
     await waitFor(() => expect(usePaneStore.getState().pendingIntents[PANEL]).toBeUndefined());
@@ -4156,7 +4179,7 @@ it("mounts the real bundled reader when its registered attached checkout is unav
     registry,
     JSON.stringify({ attachments: { [ORG]: { slug: ORG, display_name: "Acme", root: attached } } }),
   );
-  writeFileSync(join(bundled, "inbox.html"), PANE);
+  writeFileSync(join(bundled, "inbox.html"), PANE_WITHOUT_GIFS);
   renameSync(attached, join(temp, "unmounted-volume"));
   expect(existsSync(root)).toBe(false);
   const builtin = {
@@ -4274,7 +4297,7 @@ it("drains dirty badge work after a visible refresh finishes while hidden", asyn
 });
 
 it("keeps a YAML-only resolved live badge current without a DOM declaration", async () => {
-  const html = PANE.replace(/<meta name="codesense:badge" content="live" \/>/, "");
+  const html = PANE_WITHOUT_GIFS.replace(/<meta name="codesense:badge" content="live" \/>/, "");
   expect(html).not.toContain('name="codesense:badge"');
   const p = await openInbox(true, html);
   await new Promise((resolve) => setTimeout(resolve, 80));
@@ -4420,7 +4443,7 @@ it("serves the private canonical Inbox fork and falls back to built-in after its
   mkdirSync(join(temp, "private", "panes"), { recursive: true });
   mkdirSync(join(temp, "builtin", "panes"), { recursive: true });
   writeFileSync(privatePath, recipePane("inbox"));
-  writeFileSync(builtinPath, PANE);
+  writeFileSync(builtinPath, PANE_WITHOUT_GIFS);
   messages.forEach((message) => {
     message.kind = "needs-you";
   });
@@ -4494,7 +4517,7 @@ it("serves the private canonical Inbox fork and falls back to built-in after its
     )!;
     expect(frame).toBeDefined();
     expect(record.documentPath).toBe(builtinPath);
-    expect(readFileSync(record.documentPath, "utf8")).toBe(PANE);
+    expect(readFileSync(record.documentPath, "utf8")).toBe(PANE_WITHOUT_GIFS);
   } finally {
     cleanup();
     rmSync(temp, { recursive: true, force: true });
@@ -4805,11 +4828,11 @@ describe("Mark all read, the row menu, the toast and row keys", () => {
   });
 
   // The pane with a short toast, so the 6 s rules run in well under a second.
-  const SHORT_TOAST = PANE.replace("const TOAST_MS = 6000;", "const TOAST_MS = 250;");
+  const SHORT_TOAST = PANE_WITHOUT_GIFS.replace("const TOAST_MS = 6000;", "const TOAST_MS = 250;");
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   it("pauses the toast while pointed at or focused and re-arms it on leave and blur", async () => {
-    expect(SHORT_TOAST).not.toBe(PANE);
+    expect(SHORT_TOAST).not.toBe(PANE_WITHOUT_GIFS);
     const p = await openInbox(true, SHORT_TOAST);
     await act(async () => el(p, "mark-all-read").click());
     await waitFor(() => expect(undo(p)).toBeTruthy());

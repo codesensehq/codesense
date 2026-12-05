@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { forwardRef } from "react";
-import { LayoutDashboard, Quote } from "lucide-react";
+import { LayoutDashboard, PinOff, Quote } from "lucide-react";
 
 import type { AgentPin, AgentPinChart, AgentPinStatus } from "@/tauri/commands";
 
@@ -82,11 +82,32 @@ export const PinPreview = forwardRef<
     fresh?: boolean;
     /** The pin the open chooser's current row would replace: marked, and said. */
     replacing?: boolean;
+    /** Unpin it from here, so the original message need not be found. */
+    onUnpin?: () => void;
   }
 >(function PinPreview(
-  { pin, shape, title, tall, open, onOpen, own = null, fresh = false, replacing = false },
+  { pin, shape, title, tall, open, onOpen, own = null, fresh = false, replacing = false, onUnpin },
   ref,
 ) {
+  // Beside the pin's button, not in it: a button holds no other button.
+  const withUnpin = (button: React.JSX.Element) =>
+    onUnpin ? (
+      <span className="ibx-pk-cell">
+        {button}
+        <button
+          type="button"
+          className="ibx-pk-unpin"
+          aria-label={`Unpin ${title}`}
+          title="Unpin"
+          data-testid={`chat-overlay-unpin-${pin.messageId}`}
+          onClick={onUnpin}
+        >
+          <PinOff size={12} aria-hidden />
+        </button>
+      </span>
+    ) : (
+      button
+    );
   const isNew = {
     ...(fresh ? { "data-new": "true" } : {}),
     ...(replacing ? { "data-replacing": "true" } : {}),
@@ -99,7 +120,7 @@ export const PinPreview = forwardRef<
   );
   if (!pin.preview && own) {
     const Glyph = own.kind === "quote" ? Quote : LayoutDashboard;
-    return (
+    return withUnpin(
       <button
         ref={ref}
         type="button"
@@ -124,7 +145,7 @@ export const PinPreview = forwardRef<
             )}
           </span>
         )}
-      </button>
+      </button>,
     );
   }
   const p = pin.preview ?? {};
@@ -139,7 +160,7 @@ export const PinPreview = forwardRef<
       ? "stopped"
       : `stopped ${hhmm(pin.previewAtMs)}`;
   const statusWord = !stopped && p.status ? STATUS_WORD[p.status] : undefined;
-  return (
+  return withUnpin(
     <button
       ref={ref}
       type="button"
@@ -174,6 +195,6 @@ export const PinPreview = forwardRef<
           ))}
         </span>
       )}
-    </button>
+    </button>,
   );
 });

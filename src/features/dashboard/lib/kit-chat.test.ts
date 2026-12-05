@@ -276,6 +276,7 @@ describe("kit.chat", () => {
       "gifStage",
       "mount",
       "pinToBottom",
+      "reactions",
       "targetOf",
       "thread",
     ]);

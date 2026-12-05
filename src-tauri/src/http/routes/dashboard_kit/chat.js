@@ -4,17 +4,17 @@
 (() => {
   // src-tauri/src/http/routes/dashboard_kit/chat/dom.js
   function h(tag, props = {}, ...kids) {
-    const node = document.createElement(tag);
+    const node2 = document.createElement(tag);
     for (const [key, value] of Object.entries(props || {})) {
       if (value === null || value === void 0 || value === false) continue;
-      if (key === "class") node.className = value;
-      else if (key === "text") node.textContent = value;
-      else if (key === "style") node.style.cssText = value;
-      else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-      else node.setAttribute(key, value === true ? "" : String(value));
+      if (key === "class") node2.className = value;
+      else if (key === "text") node2.textContent = value;
+      else if (key === "style") node2.style.cssText = value;
+      else if (key.startsWith("on")) node2.addEventListener(key.slice(2), value);
+      else node2.setAttribute(key, value === true ? "" : String(value));
     }
-    node.append(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== void 0 && kid !== false));
-    return node;
+    node2.append(...kids.flat(Infinity).filter((kid) => kid !== null && kid !== void 0 && kid !== false));
+    return node2;
   }
   var imeKey = (event) => Boolean(event && (event.isComposing || event.keyCode === 229));
   function insertUndoable(box, start, end, text) {
@@ -1019,11 +1019,11 @@
   var FOCUSABLE = "button, a[href], input, select, textarea, iframe, [tabindex], pre, .inbox-table-scroll";
   var SCROLLER = "pre, .inbox-table-scroll";
   var SCROLLER_NAME = { code: "Code", table: "Table" };
-  function scrollerNames(node, active) {
+  function scrollerNames(node2, active) {
     if (active === null) return () => {
     };
-    const own = node.closest ? node.closest(ROW) : null;
-    const row = own ? own.dataset.mid === active ? own : null : node.querySelector(`[data-mid="${CSS.escape(active)}"]`);
+    const own = node2.closest ? node2.closest(ROW) : null;
+    const row = own ? own.dataset.mid === active ? own : null : node2.querySelector(`[data-mid="${CSS.escape(active)}"]`);
     if (!row) return () => {
     };
     const blocks = [...row.querySelectorAll(SCROLLER)].filter((el) => !el.hasAttribute("aria-label") && !el.hasAttribute("aria-labelledby"));
@@ -1048,15 +1048,15 @@
       el.setAttribute("tabindex", "-1");
     }
   }
-  function applyTo(node, active) {
-    const name = scrollerNames(node, active);
-    const rows = node.matches(ROW) ? [node, ...node.querySelectorAll(ROW)] : node.querySelectorAll(ROW);
+  function applyTo(node2, active) {
+    const name = scrollerNames(node2, active);
+    const rows = node2.matches(ROW) ? [node2, ...node2.querySelectorAll(ROW)] : node2.querySelectorAll(ROW);
     for (const row of rows) {
       row.tabIndex = row.dataset.mid === active ? 0 : -1;
       if (!row.hasAttribute("role")) row.setAttribute("role", "article");
     }
-    const controls = node.matches(FOCUSABLE) && !node.matches(ROW) ? [node] : [];
-    for (const el of [...controls, ...node.querySelectorAll(FOCUSABLE)]) {
+    const controls = node2.matches(FOCUSABLE) && !node2.matches(ROW) ? [node2] : [];
+    for (const el of [...controls, ...node2.querySelectorAll(FOCUSABLE)]) {
       if (el.matches(ROW)) continue;
       const row = el.closest(ROW);
       if (row) setControl(el, row.dataset.mid === active);
@@ -1085,7 +1085,7 @@
       row.focus({ preventScroll: true });
     }
     const watch = new MutationObserver((changes) => {
-      for (const change of changes) for (const node of change.addedNodes) if (node.nodeType === 1) applyTo(node, active);
+      for (const change of changes) for (const node2 of change.addedNodes) if (node2.nodeType === 1) applyTo(node2, active);
     });
     watch.observe(log, { childList: true, subtree: true });
     function moveTo(key) {
@@ -1297,9 +1297,9 @@
     }
     function paint() {
       if (!open) return;
-      const pins = list(), room = pinChooserRoom(pins.length), full = room === null, id = idOf(open.item.id), node = open.node;
+      const pins = list(), room = pinChooserRoom(pins.length), full = room === null, id = idOf(open.item.id), node2 = open.node;
       open.room = !full;
-      node.setAttribute("aria-busy", state.busy === open.item.id ? "true" : "false");
+      node2.setAttribute("aria-busy", state.busy === open.item.id ? "true" : "false");
       const head = h("div", { class: "hd", id: id + "-h" }, pinChooserHeading(pins.length));
       const cancel = h("button", { type: "button", class: "btn sm quiet cancel", onclick: () => {
         close(true);
@@ -1311,7 +1311,7 @@
           close(false);
           pinNow(item);
         } }, copy.pin);
-        node.replaceChildren(head, h("div", { class: "room" }, h("span", {}, room), pin), cancel);
+        node2.replaceChildren(head, h("div", { class: "room" }, h("span", {}, room), pin), cancel);
         mark(null);
         return;
       }
@@ -1347,7 +1347,7 @@
       });
       const change = open.change ? h("div", { class: "chg", tabindex: "-1", role: "status" }, open.change) : null;
       const error = open.error ? h("div", { class: "pin-note danger", role: "alert" }, h("span", {}, open.error)) : null;
-      node.replaceChildren(...[head, change, h("div", { class: "rows" }, ...rows), error, cancel].filter(Boolean));
+      node2.replaceChildren(...[head, change, h("div", { class: "rows" }, ...rows), error, cancel].filter(Boolean));
       mark(open.current);
     }
     function after(was = false) {
@@ -1488,9 +1488,9 @@
     if (kit && typeof kit.avatar === "function") return kit.avatar({ face: info.face, name: info.name, size: 24 });
     return h("span", { class: "cs-avatar", title: info.name }, initialsOf(info.name));
   }
-  var unspoken = (node) => {
-    node.setAttribute("aria-hidden", "true");
-    return node;
+  var unspoken = (node2) => {
+    node2.setAttribute("aria-hidden", "true");
+    return node2;
   };
   function faceNode(info) {
     if (!info.src) return unspoken(avatarOf(info));
@@ -1524,16 +1524,16 @@
       const old = cache.get(item.id);
       if (old && old.sig === item.sig) nodes.push(old.node);
       else {
-        const node = item.make();
-        cache.set(item.id, { sig: item.sig, node });
-        nodes.push(node);
+        const node2 = item.make();
+        cache.set(item.id, { sig: item.sig, node: node2 });
+        nodes.push(node2);
       }
     }
     for (const id of [...cache.keys()]) if (!seen.has(id)) cache.delete(id);
     const keep = new Set(nodes);
     for (const child of [...parent.childNodes]) if (!keep.has(child)) child.remove();
-    nodes.forEach((node, index) => {
-      if (parent.childNodes[index] !== node) parent.insertBefore(node, parent.childNodes[index] || null);
+    nodes.forEach((node2, index) => {
+      if (parent.childNodes[index] !== node2) parent.insertBefore(node2, parent.childNodes[index] || null);
     });
   }
   var storyTarget = (storyId, leadRole) => ({
@@ -1798,7 +1798,7 @@
     };
     const bubble = (item, side, first = true, info = null) => {
       const pin2 = item.pin ? item.pin.make() : null, who = info && info.label || item.who;
-      const node = h(
+      const node2 = h(
         "div",
         { class: `msg ${side}${pin2 && pin2.pinned ? " pinned" : ""}`, "data-mid": item.id === void 0 ? null : String(item.id), "data-run": faces ? first ? "start" : "cont" : null },
         first ? whoLine(info, who, h("div", { class: "meta" }, `${who} · ${timeLabel(item.at)}`, item.label ? h("span", { "data-row-label": "" }, ` · ${item.label}`) : null)) : null,
@@ -1809,7 +1809,7 @@
         pin2 ? pin2.tag : null,
         pin2 ? pin2.foot : null
       );
-      return item.contentType === "html" && htmlOpen.has(item.id) ? keepOpen(item.id, node) : node;
+      return item.contentType === "html" && htmlOpen.has(item.id) ? keepOpen(item.id, node2) : node2;
     };
     const typing = () => h("div", { class: "msg lead typing", "data-typing": "1" }, face("working", copy.row.typing), h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i")), h("span", { class: "sr" }, copy.row.typing));
     const termButton = (id) => {
@@ -2340,9 +2340,9 @@
     }
     function showState({ icon, tone = "", big, line, fine = null, acts = [], extra = null }) {
       dropGrid();
-      const node = h("div", { class: `gp-state${tone ? " " + tone : ""}`, role: "status" }, gifIcon(icon), h("div", { class: "gp-big", text: big }), h("p", { text: line }), fine ? h("p", { class: "gp-fine", text: fine }) : null, acts.length ? h("div", { class: "gp-acts" }, acts) : null, extra);
-      body.replaceChildren(node);
-      return node;
+      const node2 = h("div", { class: `gp-state${tone ? " " + tone : ""}`, role: "status" }, gifIcon(icon), h("div", { class: "gp-big", text: big }), h("p", { text: line }), fine ? h("p", { class: "gp-fine", text: fine }) : null, acts.length ? h("div", { class: "gp-acts" }, acts) : null, extra);
+      body.replaceChildren(node2);
+      return node2;
     }
     function syncClear() {
       clear.hidden = !input.value || inert;
@@ -3512,9 +3512,182 @@
     };
   }
 
+  // src-tauri/src/http/routes/dashboard_kit/chat/reactions.js
+  var QUICK_REACTIONS = [["👍", "thumbs up", 1], ["✅", "check mark button", 0], ["👀", "eyes", 0], ["❤️", "red heart", 0], ["😂", "face with tears of joy", 0], ["🙏", "folded hands", 1]];
+  function quickReactions(recents, count) {
+    const seen = /* @__PURE__ */ new Set();
+    return [...recents || [], ...QUICK_REACTIONS].filter(([emoji]) => !seen.has(emoji) && seen.add(emoji)).slice(0, count);
+  }
+  var node = (tag, cls, text) => {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  };
+  var decor = (tag, cls, text) => {
+    const el = node(tag, cls, text);
+    el.setAttribute("aria-hidden", "true");
+    return el;
+  };
+  function reactionGroups(reactions, me, pending) {
+    const groups = (reactions || []).map((g, order) => ({ emoji: g.emoji, order, reactors: [...new Set(g.reactors || [])] }));
+    for (const [emoji, p] of pending || []) {
+      let g = groups.find((x) => x.emoji === emoji);
+      if (p.mine && !(g && g.reactors.includes(me))) {
+        if (!g) groups.push(g = { emoji, order: groups.length, reactors: [] });
+        g.reactors.push(me);
+      } else if (!p.mine && g) g.reactors = g.reactors.filter((r) => r !== me);
+      if (g) Object.assign(g, { pending: p.state === "pending", failed: p.state === "failed" });
+    }
+    return groups.map((g) => ({ ...g, mine: g.reactors.includes(me) })).filter((g) => g.reactors.length || g.failed).sort((a, b) => b.reactors.length - a.reactors.length || a.order - b.order);
+  }
+  function reactorNames(group, label, me = "human") {
+    const names = [...group.mine ? ["you"] : [], ...group.reactors.filter((r) => r !== me).map(label)];
+    return names.length <= 3 ? names.join(", ").replace(/, ([^,]*)$/, " and $1") : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " others";
+  }
+  function reactionChips(groups, { key, label = (r) => r, face: face2 = null, me = "human" }) {
+    if (!groups.length) return null;
+    const rx = node("div", "ib-rx");
+    rx.setAttribute("role", "group");
+    rx.setAttribute("aria-label", "Reactions");
+    rx.dataset.key = String(key);
+    const shown = groups.length > 3 ? groups.slice(0, 3) : groups;
+    for (const g of shown) {
+      const chip = node("button", "rx-chip" + (g.mine ? " mine" : "") + (g.pending ? " pending" : "") + (g.failed ? " failed" : ""));
+      chip.type = "button";
+      chip.tabIndex = g === shown[0] ? 0 : -1;
+      chip.dataset.e = g.emoji;
+      chip.setAttribute("aria-pressed", String(g.mine));
+      chip.setAttribute("aria-label", "Reacted " + g.emoji + " by " + reactorNames(g, label, me));
+      chip.append(decor("span", "e", g.emoji));
+      const agents = g.reactors.filter((r) => r !== me).slice(0, 2);
+      if (agents.length && face2) {
+        const faces = decor("span", "rx-faces");
+        faces.append(...agents.map((r) => face2(r)));
+        chip.append(faces);
+      }
+      if (g.reactors.length > 1) chip.append(decor("span", "n", String(g.reactors.length)));
+      rx.append(chip);
+    }
+    const rest = groups.slice(shown.length);
+    if (rest.length) {
+      const more = node("button", "rx-chip more", "+" + rest.length);
+      more.type = "button";
+      more.tabIndex = -1;
+      more.dataset.more = "true";
+      more.setAttribute("aria-label", rest.length + " more reactions: " + rest.map((g) => g.emoji + " by " + reactorNames(g, label, me)).join(", "));
+      rx.append(more);
+    }
+    return rx;
+  }
+  var stripButton = ([emoji, name, toneable]) => {
+    const b = node("button");
+    b.type = "button";
+    b.tabIndex = -1;
+    b.dataset.e = emoji;
+    b.dataset.name = name;
+    if (toneable) b.dataset.tone = toneable === 1 ? "1" : JSON.stringify(toneable);
+    b.setAttribute("aria-label", name);
+    return b;
+  };
+  var tonesOf = (value) => !value ? 0 : value === "1" ? 1 : JSON.parse(value);
+  function reactionBar({ label, key, recents }) {
+    const bar = node("div", "ib-react");
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", "React to " + label);
+    bar.dataset.key = String(key);
+    bar.append(stripButton(quickReactions(recents, 1)[0]));
+    bar.firstChild.tabIndex = 0;
+    return bar;
+  }
+  function fillStrip(bar, { recents, more = false }) {
+    if (bar.dataset.filled) return;
+    bar.dataset.filled = "true";
+    const first = bar.firstChild.dataset.e;
+    for (const entry of quickReactions(recents, 7).filter(([emoji]) => emoji !== first).slice(0, 5)) bar.append(stripButton(entry));
+    if (!more) return;
+    const sep = decor("span", "sep");
+    const button = node("button", "more");
+    button.type = "button";
+    if (typeof more === "function") button.append(more());
+    else button.append(decor("span", "", "+"));
+    button.tabIndex = -1;
+    button.title = "All emoji";
+    button.setAttribute("aria-label", "All emoji");
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    bar.append(sep, button);
+  }
+  function syncStrip(bar, { mine, tone = 0, pickerOpen = false }) {
+    for (const b of bar.querySelectorAll("button[data-e]")) {
+      const tones = tonesOf(b.dataset.tone), emoji = tones && tone ? withTone(b.dataset.e, tones, tone) : b.dataset.e;
+      if (b.textContent !== emoji) b.textContent = emoji;
+      b.setAttribute("aria-pressed", String(mine.has(emoji)));
+      b.title = (mine.has(emoji) ? "Remove " : "") + b.dataset.name;
+    }
+    const more = bar.querySelector(".more");
+    if (more) more.setAttribute("aria-expanded", String(pickerOpen));
+  }
+  var stripEntry = (b) => [b.dataset.e, b.dataset.name, tonesOf(b.dataset.tone)];
+  function createReactions({ me = "human", react, onChange = () => {
+  }, onSettled = () => {
+  }, announce = () => {
+  }, onFail = () => {
+  }, remember = () => {
+  } }) {
+    const pendingByKey = /* @__PURE__ */ new Map();
+    let saves = 0;
+    const groups = (key, reactions) => reactionGroups(reactions, me, pendingByKey.get(String(key)));
+    const mine = (key, reactions) => new Set(groups(key, reactions).filter((g) => g.mine).map((g) => g.emoji));
+    async function toggle(key, reactions, emoji, { entry = null, whose = "this message" } = {}) {
+      key = String(key);
+      const adding = !mine(key, reactions).has(emoji);
+      const pending = pendingByKey.get(key) || /* @__PURE__ */ new Map();
+      pendingByKey.set(key, pending);
+      const p = { mine: adding, state: "pending" };
+      pending.set(emoji, p);
+      if (adding && entry) remember(entry);
+      announce((adding ? "Reacted " : "Removed ") + emoji + " on " + whose);
+      onChange();
+      try {
+        await react(key, emoji, !adding);
+        if (pending.get(emoji) !== p) return;
+        p.state = "saved";
+        p.saved = ++saves;
+      } catch (e) {
+        if (pending.get(emoji) !== p) return;
+        p.state = "failed";
+        p.reason = e && e.message ? e.message : String(e);
+        announce("Reaction not saved");
+        onFail(p.reason, emoji);
+      }
+      onChange();
+      onSettled();
+    }
+    function failure(key, reactions) {
+      const failed = groups(key, reactions).find((g) => g.failed);
+      return failed ? { emoji: failed.emoji, reason: (pendingByKey.get(String(key)) || /* @__PURE__ */ new Map()).get(failed.emoji)?.reason } : null;
+    }
+    function retry(key, reactions, emoji, options) {
+      const pending = pendingByKey.get(String(key)), p = pending && pending.get(emoji);
+      if (!p) return;
+      pending.delete(emoji);
+      if (mine(key, reactions).has(emoji) !== p.mine) void toggle(key, reactions, emoji, options);
+      else onChange();
+    }
+    function settle(mark, keys) {
+      for (const [key, pending] of pendingByKey) {
+        if (!keys.has(key)) continue;
+        for (const [emoji, p] of pending) if (p.state === "saved" && p.saved <= mark) pending.delete(emoji);
+        if (!pending.size) pendingByKey.delete(key);
+      }
+    }
+    return { groups, mine, toggle, failure, retry, settle, mark: () => saves, has: (key) => pendingByKey.has(String(key)) };
+  }
+
   // src-tauri/src/http/routes/dashboard_kit/chat/index.js
   var cs = window.codesense;
   if (cs && cs.kit && !cs.kit.chat) {
-    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker, emojiColumns, emojiShortcodes: mountEmojiShortcodes };
+    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker, emojiColumns, emojiShortcodes: mountEmojiShortcodes, reactions: { createReactions, fillStrip, quickReactions, reactionBar, reactionChips, reactionGroups, reactorNames, stripEntry, syncStrip } };
   }
 })();
