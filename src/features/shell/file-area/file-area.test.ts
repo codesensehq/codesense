@@ -23,6 +23,7 @@ vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   openKeyInTiles: keys.openKeyInTiles,
   forgetFileTileState: keys.forgetFileTileState,
   refocusTileCell: keys.refocusTileCell,
+  setLayoutRestoredListener: vi.fn(),
 }));
 vi.mock("@/shared/stores/layout-store-client", async (original) => ({
   ...(await original<typeof import("@/shared/stores/layout-store-client")>()),

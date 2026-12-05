@@ -6,6 +6,7 @@ import {
   closeInFileArea,
   EMPTY_FILE_AREA,
   isFileAreaOpen,
+  moveInFileArea,
   openInFileArea,
   restoreInFileArea,
   sanitizeFileArea,
@@ -87,5 +88,20 @@ describe("a saved file area", () => {
     );
     // A field patch that drops a null split reads it as never dragged.
     expect(sanitizeFileArea({ tabs: ["a"], active: "a" })).toEqual(area(["a"], "a"));
+  });
+});
+
+describe("moving a tab along the strip", () => {
+  it("takes the place, clamped, and keeps the shown tab", () => {
+    const three = area(["a", "b", "c"], "b");
+    expect(moveInFileArea(three, "a", 2)).toEqual(area(["b", "c", "a"], "b"));
+    expect(moveInFileArea(three, "c", 0)).toEqual(area(["c", "a", "b"], "b"));
+    expect(moveInFileArea(three, "a", 99)).toEqual(area(["b", "c", "a"], "b"));
+  });
+
+  it("changes nothing for a tab where it sits or one the area doesn't hold", () => {
+    const three = area(["a", "b", "c"], "b");
+    expect(moveInFileArea(three, "b", 1)).toBe(three);
+    expect(moveInFileArea(three, "z", 0)).toBe(three);
   });
 });

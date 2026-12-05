@@ -61,6 +61,16 @@ export function activateInFileArea(area: FileAreaState, key: string): FileAreaSt
   return area.tabs.includes(key) && area.active !== key ? { ...area, active: key } : area;
 }
 
+/** `area` with the tab `key` moved to place `to` (clamped), its shown tab kept. */
+export function moveInFileArea(area: FileAreaState, key: string, to: number): FileAreaState {
+  const from = area.tabs.indexOf(key);
+  if (from < 0) return area;
+  const rest = area.tabs.filter((tab) => tab !== key);
+  const at = Math.max(0, Math.min(to, rest.length));
+  if (at === from) return area;
+  return { ...area, tabs: [...rest.slice(0, at), key, ...rest.slice(at)] };
+}
+
 /** A saved `fileArea` as the store keeps it: string tabs once each, a shown tab among them (the
  *  first when the saved one is not), and a split inside (0, 1); anything else reads as empty. */
 export function sanitizeFileArea(saved: unknown): FileAreaState {

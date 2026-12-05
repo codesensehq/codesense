@@ -64,6 +64,8 @@ export function useTileDropGap(cell: string): number | null {
  *  the drag is one of its tabs. */
 export function useTileDragKey(cell: string): string | null {
   const keyOf = () =>
-    view?.source.kind === "tab" && view.source.cell === cell ? view.source.key : null;
+    (view?.source.kind === "tab" || view?.source.kind === "outside") && view.source.cell === cell
+      ? view.source.key
+      : null;
   return useSyncExternalStore(subscribe, keyOf, keyOf);
 }

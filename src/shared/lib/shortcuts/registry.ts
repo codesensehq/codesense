@@ -86,6 +86,7 @@ import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import { reopenFileAreaTab } from "@/features/shell/file-area/file-area";
+import { requestSendList } from "@/features/shell/file-area/file-area-send";
 import { openSlotLabelPicker, slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import {
   focusActiveWorkspaceTerminal,
@@ -1762,6 +1763,19 @@ const shortcutActions: readonly ShortcutAction[] = [
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       if (!reopenClosedTab(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
+    },
+  },
+  {
+    // ⇧⌘S: the file area's shown tab goes to a workspace, picked from a list under its pill.
+    id: "viewer.send-to-workspace",
+    label: "Send to Workspace…",
+    defaultKeystroke: "CmdOrCtrl+Shift+S",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      requestSendList();
     },
   },
   {
