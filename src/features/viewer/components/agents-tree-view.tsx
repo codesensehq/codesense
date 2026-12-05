@@ -380,8 +380,8 @@ export interface AgentsTreeViewProps extends RowActions {
 }
 
 /** A session cost cell with no price to show. */
-export const UNPRICED_COST = "—";
-export const UNPRICED_COST_HINT = "No rate for this session's model yet";
+const UNPRICED_COST = "—";
+const UNPRICED_COST_HINT = "No rate for this session's model yet";
 
 /** How long a via chip's reveal or an arrow key's focus waits for its row to be drawn. */
 const ROW_REQUEST_MS = 1000;

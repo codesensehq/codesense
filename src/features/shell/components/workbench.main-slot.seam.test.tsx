@@ -233,14 +233,14 @@ describe("Workbench: main's slot", () => {
     expect(bottom.querySelector("[data-testid='slot-area-open-workspace']")).toHaveTextContent(
       "Open workspace here",
     );
-    // It keeps the saved split, its floor under it, with its edge and its Agents list beside it.
+    // It keeps the saved split, its floor under it, with its edge.
     const section = q("[data-testid='terminal-section']")!;
     expect(section.style.flex).toMatch(
       new RegExp(`calc\\(1 - var\\(${TERM_SPLIT_VAR}, 0\\.\\d+\\)\\)`),
     );
     expect(section.style.minHeight).toContain(SLOT_FLOOR_VAR);
     expect(q("[data-testid='terminal-drag-handle']")).not.toBeNull();
-    expect(section.contains(q("[data-testid='agents-dock']"))).toBe(true);
+    expect(q("[data-testid='agents-dock']")).toBeNull();
     // Main takes the rest, above its own floor.
     expect(region().style.flex).toMatch(new RegExp(`var\\(${TERM_SPLIT_VAR}, 0\\.\\d+\\)`));
   });
@@ -468,9 +468,8 @@ describe("Workbench: main's slot mounts once", () => {
   it("a nav open while the bottom has focus lands in main, never in the bottom", async () => {
     const nodes = await held();
     await keysOn();
-    const dock = q("[data-workspace-slot='bottom']")!
-      .closest<HTMLElement>("[data-testid='terminal-section']")!
-      .querySelector<HTMLElement>("[data-testid='agents-dock']")!;
+    const dock = q("[data-workspace-slot='bottom']")!;
+    dock.tabIndex = -1;
     act(() => dock.focus());
     expect(document.activeElement).toBe(dock);
     resetStatusLineForTests();

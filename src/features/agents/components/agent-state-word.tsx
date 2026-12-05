@@ -2,6 +2,8 @@
 import { toast } from "sonner";
 
 import { userFacingErrorMessage } from "@/shared/lib/error-message";
+import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { openLiveAgents } from "@/features/workspaces-nav/lib/agents-nav-tab";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentRow } from "@/tauri/commands";
 
@@ -28,6 +30,11 @@ function liveLabel(state: AgentRowState, live: number): string {
  * agent's Running view, the agent selected. A failure there says so in a toast.
  */
 export function showLiveAgents(row: AgentRow): void {
+  // With the bottom slot on there is no list down there: Live agents opens, narrowed to the agent.
+  if (isBottomSlot(useViewerStore.getState())) {
+    openLiveAgents({ agentKey: row.key, name: row.name });
+    return;
+  }
   const revealed = useViewerStore
     .getState()
     .revealAgentsListFor({ agentKey: row.key, name: row.name });

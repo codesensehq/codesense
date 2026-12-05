@@ -13,7 +13,7 @@ import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useWorkspaceBarCallbacks } from "../hooks/use-workspace-bar-callbacks";
 import { useTeamTree } from "../lib/team-surface-store";
-import { isMainSlot } from "../lib/terminal-column";
+import { isBottomSlot, isMainSlot } from "../lib/terminal-column";
 import { AgentsDockToggle } from "./agents-dock-toggle";
 import { CliBottomChrome } from "./cli-bottom-chrome";
 import { OpenWorkStrip } from "./open-work-strip";
@@ -54,6 +54,7 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   const topRowSlot = useUiStore((s) => s.topRowWorkspaceSlot);
   const mainSlot = useViewerStore(isMainSlot);
   const tiles = useTilesFlag();
+  const bottomSlot = useViewerStore((s) => isBottomSlot(s));
 
   if (tiles) {
     const topRow = mainSlot && !isConsole;
@@ -62,7 +63,7 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
         teamKey={teamKey}
         topRow={topRow}
         trailing={isConsole ? undefined : <CliBottomChrome leadingDivider />}
-        leading={<AgentsDockToggle teamKey={teamKey} />}
+        leading={!bottomSlot ? <AgentsDockToggle teamKey={teamKey} /> : undefined}
       />
     );
     if (topRow) return topRowSlot ? createPortal(strip, topRowSlot) : null;
@@ -82,7 +83,7 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
       // SW-EW-35: in the pane the CLI's controls ride the tray's right end; in full screen they
       // live in the title bar's right cluster instead.
       trailing={isConsole ? undefined : <CliBottomChrome leadingDivider />}
-      leading={<AgentsDockToggle teamKey={teamKey} />}
+      leading={!bottomSlot ? <AgentsDockToggle teamKey={teamKey} /> : undefined}
       topChrome={isConsole}
       consoleRailSlot={isConsole ? consoleSwitcherSlot : null}
     />

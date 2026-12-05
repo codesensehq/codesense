@@ -368,12 +368,13 @@ describe("the slot label in the strip's row, in each flag state", () => {
     });
   });
 
-  it("the sub-flag on: no label; the Agents control leads the strip's row", async () => {
+  it("the sub-flag on: no label and no Agents control in the strip's row", async () => {
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
     await mountTray();
     const strip = screen.getByRole("navigation", { name: "Open work" });
     expect(label()).toBeNull();
-    expect(strip.firstElementChild).toBe(screen.getByRole("button", { name: /^Agents/ }));
+    expect(strip).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Agents/ })).toBeNull();
   });
 
   it("the sub-flag off: the strip as before, with no label", async () => {

@@ -139,3 +139,25 @@ test("the foot row opens the run history and back @p1", async ({ page }) => {
   await expect(live.getByRole("region", { name: "Run history" })).toHaveCount(0);
   await expect(live.locator(`[data-agent-handle="${HANDLE}"]`)).toBeVisible();
 });
+
+test("with the bottom slot on, there is no Agents column or toggle; the Agents control reveals Live @p0", async ({
+  page,
+}) => {
+  await openLive(page);
+  await expect(page.getByTestId("terminal-section")).toHaveAttribute("data-bottom-slot", "true");
+  await expect(page.getByTestId("agents-dock")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Agents, / })).toHaveCount(0);
+  // The reveal paths open Live in the nav, not a dock.
+  await page.evaluate(async () => {
+    const { openAgentManagement } =
+      await import("/src/features/workspaces-nav/lib/agents-nav-tab.ts");
+    openAgentManagement();
+  });
+  await expect(page.getByTestId("live-agents")).toBeHidden();
+  await page.evaluate(async () => {
+    const { revealSlot } = await import("/src/features/shell/slots/reveal-slot.ts");
+    revealSlot("dock", { focus: false });
+  });
+  await expect(page.getByTestId("live-agents")).toBeVisible();
+  await expect(page.getByTestId("agents-dock")).toHaveCount(0);
+});
