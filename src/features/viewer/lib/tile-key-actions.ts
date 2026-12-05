@@ -1115,7 +1115,10 @@ function focusCell(scope: KeyScope, cell: string, { joined = false } = {}): void
       currentActivationGeneration(scope.teamKey) === generation &&
       useViewerStore.getState().activeWorkspace[scope.teamKey] === cell;
     focusAfterRender(
-      (last) => !current() || focusWorkspaceTerminal(cell) || (last && focusShownTab(cell)),
+      (last) =>
+        !current() ||
+        focusWorkspaceTerminal(cell) ||
+        (last && (focusShownTab(cell) || focusEmptyStart(cell))),
     );
     return;
   }
@@ -1130,6 +1133,15 @@ function focusAfterRender(land: (last: boolean) => boolean, frames = FOCUS_FRAME
   requestAnimationFrame(() => {
     if (!land(frames <= 1) && frames > 1) focusAfterRender(land, frames - 1);
   });
+}
+
+/** Focuses the New terminal button of `cell`'s empty body, a workspace tile with no tabs: it has
+ *  no terminal or tab to take focus, and focus must not stay behind in the tile it came from. */
+function focusEmptyStart(cell: string): boolean {
+  const body = `[data-tile-body="${CSS.escape(cell)}"][data-tile-shown="true"]`;
+  const button = queryShown(`${body} [data-testid="workspace-terminal-empty-new"]`);
+  button?.focus();
+  return !!button;
 }
 
 /**
