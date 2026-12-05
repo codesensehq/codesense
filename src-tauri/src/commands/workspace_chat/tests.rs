@@ -410,6 +410,13 @@ fn sidecar(tmp: &TempDir, workspace: &str) -> std::path::PathBuf {
     ))
 }
 
+fn reactions_sidecar(tmp: &TempDir, workspace: &str) -> std::path::PathBuf {
+    super::index::chats_dir(tmp.path()).join(format!(
+        "{}.reactions.json",
+        super::index::workspace_slug(workspace)
+    ))
+}
+
 #[test]
 fn chat_media_old_log_row_loads() {
     let (store, tmp) = setup();
@@ -1202,4 +1209,120 @@ fn a_session_change_never_moves_the_persons_watermark_back() {
     let live = std::collections::HashSet::new();
     store.prune_positions(&live).unwrap();
     assert_eq!(store.human_read_id("story:a").unwrap(), 5);
+}
+
+#[test]
+fn chat_reactions_add_remove_group_and_survive_a_restart() {
+    use crate::weft::reactions::{ReactOutcome, ReactionGroup};
+    let (store, tmp) = setup();
+    store.append(user_post("story:a", "first"), 1).unwrap();
+    store.append(user_post("story:a", "second"), 2).unwrap();
+    let before = log_lines(&tmp, "story:a");
+    let react = |reactor: &str, id: i64, emoji: &str, remove: Option<bool>| {
+        store.react("story:a", id, reactor, emoji, remove)
+    };
+
+    assert_eq!(react(HUMAN, 1, "🦀", None).unwrap(), ReactOutcome::Added);
+    assert_eq!(
+        react("builder", 1, "🦀", Some(false)).unwrap(),
+        ReactOutcome::Added
+    );
+    assert_eq!(react(HUMAN, 1, "👍", None).unwrap(), ReactOutcome::Added);
+    // Asking for the state already there changes nothing.
+    assert_eq!(
+        react(HUMAN, 1, "🦀", Some(false)).unwrap(),
+        ReactOutcome::Unchanged
+    );
+    assert_eq!(
+        react(HUMAN, 2, "🦀", Some(true)).unwrap(),
+        ReactOutcome::Unchanged
+    );
+
+    let grouped = |s: &WorkspaceChatStore| s.read("story:a", None, None).unwrap().messages;
+    let rows = grouped(&store);
+    assert_eq!(
+        rows[0].reactions,
+        vec![
+            ReactionGroup {
+                emoji: "🦀".into(),
+                count: 2,
+                reactors: vec![HUMAN.into(), "builder".into()]
+            },
+            ReactionGroup {
+                emoji: "👍".into(),
+                count: 1,
+                reactors: vec![HUMAN.into()]
+            },
+        ]
+    );
+    assert!(rows[1].reactions.is_empty());
+
+    // The log is never rewritten, and a restart reads the same reactions back.
+    assert_eq!(log_lines(&tmp, "story:a"), before);
+    let reopened = WorkspaceChatStore::default();
+    reopened.install(tmp.path());
+    assert_eq!(grouped(&reopened), rows);
+
+    // A toggle removes my own, and the last reactor leaving drops the group.
+    assert_eq!(react(HUMAN, 1, "🦀", None).unwrap(), ReactOutcome::Removed);
+    assert_eq!(
+        react(HUMAN, 1, "👍", Some(true)).unwrap(),
+        ReactOutcome::Removed
+    );
+    let rows = grouped(&store);
+    assert_eq!(
+        rows[0].reactions,
+        vec![ReactionGroup {
+            emoji: "🦀".into(),
+            count: 1,
+            reactors: vec!["builder".into()]
+        }]
+    );
+}
+
+#[test]
+fn chat_reactions_refuse_a_bad_emoji_reactor_or_message() {
+    use super::store::ChatStoreError;
+    let (store, _tmp) = setup();
+    store.append(user_post("story:a", "first"), 1).unwrap();
+    for emoji in ["", "x", "👍👍", "👍 ", "\n"] {
+        assert!(
+            matches!(
+                store.react("story:a", 1, HUMAN, emoji, None),
+                Err(ChatStoreError::InvalidReaction(_))
+            ),
+            "{emoji:?}"
+        );
+    }
+    assert!(matches!(
+        store.react("story:a", 1, "  ", "🦀", None),
+        Err(ChatStoreError::InvalidReaction(_))
+    ));
+    assert!(matches!(
+        store.react("story:a", 9, HUMAN, "🦀", None),
+        Err(ChatStoreError::UnknownMessage(9))
+    ));
+    assert!(matches!(
+        store.react("story:none", 1, HUMAN, "🦀", None),
+        Err(ChatStoreError::UnknownMessage(1))
+    ));
+    assert!(store.read("story:a", None, None).unwrap().messages[0]
+        .reactions
+        .is_empty());
+}
+
+#[test]
+fn chat_reactions_sidecar_unreadable_reads_as_none_and_the_next_write_replaces_it() {
+    let (store, tmp) = setup();
+    store.append(user_post("story:a", "first"), 1).unwrap();
+    store.react("story:a", 1, HUMAN, "🦀", None).unwrap();
+    let sidecar = reactions_sidecar(&tmp, "story:a");
+    std::fs::write(&sidecar, b"{ not json").unwrap();
+    assert!(store.read("story:a", None, None).unwrap().messages[0]
+        .reactions
+        .is_empty());
+    store.react("story:a", 1, HUMAN, "👍", None).unwrap();
+    let rows = store.read("story:a", None, None).unwrap().messages;
+    assert_eq!(rows[0].reactions.len(), 1);
+    assert_eq!(rows[0].reactions[0].emoji, "👍");
 }

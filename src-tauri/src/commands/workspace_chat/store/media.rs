@@ -231,7 +231,7 @@ impl WorkspaceChatStore {
         Ok(messages)
     }
 
-    fn home(&self) -> Result<PathBuf, ChatStoreError> {
+    pub(super) fn home(&self) -> Result<PathBuf, ChatStoreError> {
         self.inner
             .lock()
             .unwrap_or_else(|e| e.into_inner())

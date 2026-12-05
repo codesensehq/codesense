@@ -4,7 +4,8 @@ import { memo } from "react";
 import type { PendingSend } from "@/shared/lib/pending-sends";
 import { MessageMedia } from "@/features/inbox/components/message-media";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
-import type { WorkspaceChatMessage } from "@/tauri/commands";
+import { workspaceChatReact, type WorkspaceChatMessage } from "@/tauri/commands";
+import { MessageReactions } from "@/features/inbox/components/message-reactions";
 
 import type { ChatIdentity } from "./workspace-chat-body";
 import { chatMediaAttachment, chatMediaLoader } from "../lib/chat-media-loader";
@@ -129,6 +130,16 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
             />
           )}
         </div>
+        {!send && message.kind === "chat" && (
+          <MessageReactions
+            messageKey={message.messageId}
+            reactions={message.reactions}
+            whose={isHuman ? "your message" : `${name}'s message`}
+            onReact={(emoji, remove) =>
+              workspaceChatReact(message.workspaceId, message.messageId, emoji, remove)
+            }
+          />
+        )}
         {send?.status === "failed" && (
           <div className="wc-msg__failed" role="alert">
             <span>Not sent{send.error ? `: ${send.error}` : ""}</span>

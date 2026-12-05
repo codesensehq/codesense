@@ -1998,6 +1998,7 @@ pub fn run() {
             commands::workspace_chat::workspace_chat_ingest_paste,
             commands::workspace_chat::workspace_chat_read,
             commands::workspace_chat::workspace_chat_mark_viewed,
+            commands::workspace_chat::workspace_chat_react,
             commands::workspace_chat::workspace_chat_human_rooms,
             commands::workspace_chat::workspace_chat_list_workspaces,
             commands::workspace_chat::workspace_chat_archive,

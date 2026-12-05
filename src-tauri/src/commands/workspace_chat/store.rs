@@ -33,6 +33,7 @@ use crate::shared::json_io::JsonIoError;
 use crate::weft::inbox::{MessageContentType, MessageOnClick};
 
 mod media;
+mod reactions;
 pub(crate) use media::mark_failed;
 pub use media::ChatMediaEntry;
 
@@ -69,6 +70,10 @@ pub enum ChatStoreError {
     /// (CR3-7). System rows bypass this gate so a lifecycle anchor can
     /// still land on an archived workspace.
     Archived,
+    /// A reaction's emoji or reactor is not accepted (`weft::reactions`'s rule).
+    InvalidReaction(String),
+    /// The reaction names a message the log does not hold.
+    UnknownMessage(i64),
 }
 
 impl std::fmt::Display for ChatStoreError {
@@ -89,6 +94,8 @@ impl std::fmt::Display for ChatStoreError {
                 "message exceeds the log's {MAX_LINE_BYTES}-byte line bound once encoded"
             ),
             Self::Archived => write!(f, "workspace archived"),
+            Self::InvalidReaction(reason) => write!(f, "reaction invalid: {reason}"),
+            Self::UnknownMessage(id) => write!(f, "no message {id}"),
         }
     }
 }
@@ -762,6 +769,7 @@ impl WorkspaceChatStore {
             read_messages(&path, since, effective_limit)?
         };
         self.overlay_media(&workspace_id, &mut messages);
+        self.overlay_reactions(&workspace_id, &mut messages);
         Ok(ChatReadResult {
             workspace_id,
             messages,
@@ -888,6 +896,7 @@ fn message_of(
         on_click: at.on_click,
         content_type: at.content_type,
         attachments,
+        reactions: Vec::new(),
         workspace_id: workspace_id.to_string(),
         kind: at.kind,
         media_team,
