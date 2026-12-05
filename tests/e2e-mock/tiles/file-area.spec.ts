@@ -5,11 +5,13 @@ import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-la
 import { runShortcut } from "./fixtures/run-shortcut";
 import {
   CONTENT_ROOT,
+  STORES,
   TEAM_KEY,
   docKey,
   docPath,
   focusedCell,
   longMarkdown,
+  tabsOfCell,
 } from "./fixtures/file-tiles";
 
 /**
@@ -273,15 +275,247 @@ test("after a restart the file area comes back with its tabs, shown tab and drag
   await expect(area(page).getByText("Paragraph 1 about lanterns.")).toBeVisible({
     timeout: 30_000,
   });
+  // The mock keeps no workspace through a reload, and with none the area fills main; one opened
+  // again takes the left, and the area has its dragged width beside it.
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
   await expect.poll(() => width(page, area(page))).toBeCloseTo(areaWidth, -1);
 
-  // Closed and opened again, it opens at the dragged width. (The mock keeps no workspace through
-  // a reload: one is opened again for the nav click to land beside.)
-  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  // Closed and opened again, it opens at the dragged width.
   await closeShown(page);
   await closeShown(page);
   await expect(area(page)).toHaveCount(0);
   await navRow(page, "plan").click();
   await expect(area(page)).toBeVisible();
   await expect.poll(() => width(page, area(page))).toBeCloseTo(areaWidth, -1);
+});
+
+/** The workspace main shows. */
+const activeWorkspace = (page: Page) =>
+  page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey] ?? null,
+    TEAM_KEY,
+  );
+
+/** Opens `key` in main's tiles as a person's open does: it joins the workspace main shows. */
+const openInMain = (page: Page, key: string) =>
+  page.evaluate(
+    async ([keys, teamKey, key]) => {
+      const { openKeyInTiles } = await import(/* @vite-ignore */ keys);
+      return openKeyInTiles(teamKey, key) as boolean;
+    },
+    [STORES.keys, TEAM_KEY, key] as const,
+  );
+
+/** Main shows workspace `id`, as a pill pick does. */
+const showWorkspace = (page: Page, id: string) =>
+  page.evaluate(
+    ([teamKey, id]) =>
+      window.__stores!.useViewerStore.getState().activateTrayWorkspace(teamKey, id),
+    [TEAM_KEY, id] as const,
+  );
+
+const alsoOpen = (page: Page) => area(page).getByTestId("file-area-also-open");
+const hint = (page: Page) => page.getByTestId("file-area-hint");
+
+test("a file open only in a workspace not showing opens here too, under its Also open in bar; Show switches main @p0", async ({
+  page,
+  browserName,
+}) => {
+  test.setTimeout(180_000);
+  await openApp(page);
+  // guide.md is a tab of Review; main then shows Sprint, so Review is off screen.
+  expect(await newWorkspace(page, "Review")).toBe("ws:review");
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(await openInMain(page, GUIDE)).toBe(true);
+  await expect.poll(async () => (await tabsOfCell(page, "ws:review")).keys).toContain(GUIDE);
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  await expect.poll(() => activeWorkspace(page)).toBe("ws:sprint");
+
+  // The click opens it here too, under one line; main does not switch.
+  await navRow(page, "guide").click();
+  await expect(area(page)).toBeVisible();
+  expect(await fileArea(page)).toMatchObject({ tabs: [GUIDE], active: GUIDE });
+  expect(await activeWorkspace(page)).toBe("ws:sprint");
+  await expect(alsoOpen(page)).toBeVisible();
+  await expect(alsoOpen(page).getByRole("status")).toHaveText("Also open in Review");
+  const show = alsoOpen(page).getByRole("button", { name: "Show in Review", exact: true });
+  await expect(show).toHaveText("Show");
+  // No close button: it goes only when the other copy does.
+  await expect(alsoOpen(page).getByRole("button")).toHaveCount(1);
+  // It is in the tab order right after the tab strip.
+  const barControls = area(page).getByTestId("tile-tab-bar").getByRole("button");
+  await barControls.last().focus();
+  // WebKit moves through buttons on ⌥Tab, as Safari does.
+  await page.keyboard.press(browserName === "webkit" ? "Alt+Tab" : "Tab");
+  await expect(show).toBeFocused();
+
+  // With find open the bar stays on top, the find bar under it.
+  await page.evaluate(async (key) => {
+    const panels = "/src/features/viewer/lib/tile-file-panels.ts";
+    const { setTileFilePanel } = await import(/* @vite-ignore */ panels);
+    setTileFilePanel(key, "find", true);
+  }, GUIDE);
+  const find = area(page).getByPlaceholder("Find in document...");
+  await expect(find).toBeVisible();
+  const barBox = (await alsoOpen(page).boundingBox())!;
+  expect((await find.boundingBox())!.y).toBeGreaterThanOrEqual(barBox.y + barBox.height - 1);
+  // Its strip is the find bar's: the same height.
+  const findStrip = (await find.locator("xpath=..").boundingBox())!;
+  expect(Math.abs(findStrip.height - barBox.height)).toBeLessThan(1.5);
+
+  // A file open nowhere else has no bar.
+  await navRow(page, "notes").click();
+  await expect.poll(() => fileArea(page)).toMatchObject({ active: NOTES });
+  // (guide.md's body is kept, hidden, with its bar.)
+  await expect(alsoOpen(page)).toBeHidden();
+  await areaTab(page, "guide").click();
+  await expect(alsoOpen(page)).toBeVisible();
+
+  // Show: main switches to Review and the file's tab there takes focus; the area keeps its tab.
+  await show.click();
+  await expect.poll(() => activeWorkspace(page)).toBe("ws:review");
+  await expect.poll(() => focusedCell(page)).toBe("ws:review");
+  await expect.poll(async () => (await tabsOfCell(page, "ws:review")).active).toBe(GUIDE);
+  expect((await fileArea(page)).tabs).toContain(GUIDE);
+  await expect(alsoOpen(page)).toHaveCount(0);
+
+  // Off screen again, the bar comes back; it goes when Review's copy closes.
+  await showWorkspace(page, "ws:sprint");
+  await expect.poll(() => activeWorkspace(page)).toBe("ws:sprint");
+  await expect(alsoOpen(page)).toBeVisible();
+  await page.evaluate(
+    async ([cells, teamKey, key]) => {
+      const { useTileCellTabs } = await import(/* @vite-ignore */ cells);
+      useTileCellTabs
+        .getState()
+        .update(teamKey, (all: Map<string, { keys: string[]; active: string }>) => {
+          const next = new Map(all);
+          const review = next.get("ws:review")!;
+          const keys = review.keys.filter((k) => k !== key);
+          next.set("ws:review", {
+            keys,
+            active: keys.includes(review.active) ? review.active : keys[0]!,
+          });
+          return next;
+        });
+    },
+    [STORES.cells, TEAM_KEY, GUIDE] as const,
+  );
+  await expect(alsoOpen(page)).toHaveCount(0);
+  expect(await activeWorkspace(page)).toBe("ws:sprint");
+});
+
+test("a file open in a workspace tile on screen is focused there, and the file area does not open @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await openApp(page);
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  expect(await openInMain(page, GUIDE)).toBe(true);
+  await expect.poll(async () => (await tabsOfCell(page, "ws:sprint")).keys).toContain(GUIDE);
+  // Another tab of the workspace shows, and focus is elsewhere.
+  expect(await openInMain(page, NOTES)).toBe(true);
+  await expect.poll(async () => (await tabsOfCell(page, "ws:sprint")).active).toBe(NOTES);
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+
+  await navRow(page, "guide").click();
+  await expect.poll(async () => (await tabsOfCell(page, "ws:sprint")).active).toBe(GUIDE);
+  await expect.poll(() => focusedCell(page)).toBe("ws:sprint");
+  await expect(area(page)).toHaveCount(0);
+  expect(await fileArea(page)).toMatchObject({ tabs: [] });
+});
+
+test("hovering a nav file row outlines where the file area will open, only while it is closed @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await openApp(page);
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(hint(page)).toHaveCount(0);
+  const rowBox = (await row(page).boundingBox())!;
+
+  // Over a nav file row: a dashed outline on the right half of main's row, where B1's area opens.
+  await navRow(page, "guide").hover();
+  await expect(hint(page)).toBeVisible();
+  const hintBox = (await hint(page).boundingBox())!;
+  expect(Math.abs(hintBox.x - (rowBox.x + rowBox.width / 2))).toBeLessThan(8);
+  expect(Math.abs(hintBox.x + hintBox.width - (rowBox.x + rowBox.width))).toBeLessThan(8);
+  expect(await hint(page).evaluate((el) => getComputedStyle(el).borderStyle)).toBe("dashed");
+  // Nothing moved: main still has the whole row.
+  expect(Math.abs((await width(page, mainSlot(page))) - rowBox.width)).toBeLessThan(4);
+  // Off the row it goes.
+  await page.mouse.move(rowBox.x + rowBox.width / 2, rowBox.y + rowBox.height / 2);
+  await expect(hint(page)).toHaveCount(0);
+
+  // The click opens the area where the outline was; with the area open, hovering draws nothing.
+  await navRow(page, "guide").hover();
+  await navRow(page, "guide").click();
+  await expect(area(page)).toBeVisible();
+  const areaBox = (await area(page).boundingBox())!;
+  expect(Math.abs(areaBox.x - hintBox.x)).toBeLessThan(10);
+  await navRow(page, "notes").hover();
+  await expect(hint(page)).toHaveCount(0);
+});
+
+test("with no workspace open, a nav click opens the file area filling main and makes no workspace; one opened then sits left @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await openApp(page);
+  const workspaces = () =>
+    page.evaluate(
+      (teamKey) =>
+        (window.__stores!.useViewerStore.getState().workspaces[teamKey] ?? []).map(
+          (w: { id: string }) => w.id,
+        ),
+      TEAM_KEY,
+    );
+  expect(await workspaces()).toEqual([]);
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  const rowBox = (await row(page).boundingBox())!;
+
+  // The outline covers the whole of main: the area will fill it.
+  await navRow(page, "guide").hover();
+  await expect(hint(page)).toBeVisible();
+  expect(Math.abs((await hint(page).boundingBox())!.x - rowBox.x)).toBeLessThan(8);
+
+  await navRow(page, "guide").click();
+  await expect(area(page)).toBeVisible();
+  await expect(area(page).getByText("Paragraph 1 about lanterns.")).toBeVisible({
+    timeout: 30_000,
+  });
+  const areaBox = (await area(page).boundingBox())!;
+  expect(Math.abs(areaBox.x - rowBox.x)).toBeLessThan(2);
+  expect(Math.abs(areaBox.width - rowBox.width)).toBeLessThan(2);
+  await expect(mainSlot(page)).toBeHidden();
+  await expect(page.getByTestId("file-area-edge")).toHaveCount(0);
+  // No Untitled workspace was made.
+  await page.waitForTimeout(500);
+  expect(await workspaces()).toEqual([]);
+
+  // The bar leads with the new-workspace button, before the file tabs.
+  const plus = area(page).getByTestId("strip-new-workspace");
+  await expect(plus).toBeVisible();
+  const plusBox = (await plus.boundingBox())!;
+  expect(plusBox.x).toBeLessThan((await areaTab(page, "guide").boundingBox())!.x);
+
+  // A workspace opened then takes the left; the area keeps its tab on the right.
+  await plus.click();
+  await expect.poll(async () => (await workspaces()).length).toBe(1);
+  await expect(mainSlot(page)).toBeVisible();
+  await expect(plus).toHaveCount(0);
+  const mainBox = (await mainSlot(page).boundingBox())!;
+  const after = (await area(page).boundingBox())!;
+  expect(after.x).toBeGreaterThan(mainBox.x + mainBox.width - 2);
+  expect(await fileArea(page)).toMatchObject({ tabs: [GUIDE], active: GUIDE });
 });

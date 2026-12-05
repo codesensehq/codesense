@@ -42,6 +42,11 @@ export interface TileTabsView {
   /** Calls `open` for each request (+ New tab, ⌥⇧⌘N) for `cell`'s + New tab menu, now and until
    *  the returned unsubscribe. */
   onNewTabRequest?(cell: string, open: () => void): () => void;
+  /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`). */
+  leadingOf?(cell: string): ReactNode;
+  /** A one-line bar at the top of `key`'s tab, under the tab bar and above the body's own panels
+   *  (find): where else the file is open, for the file area's tabs. */
+  bannerOf?(key: string): ReactNode;
   /** The active tab's controls and identity, by its key and the cell it is in. */
   controlsOf?(key: string, cell: string): ReactNode;
   identityOf?(key: string): ReactNode;
@@ -195,6 +200,7 @@ function CellFrame({
           newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
           newTabOpen={newTabOpen}
           onNewTabOpenChange={setNewTabOpen}
+          leading={view.leadingOf?.(cell)}
           controls={view.controlsOf?.(tabs.active, cell)}
           identity={view.identityOf?.(tabs.active)}
           menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
@@ -207,6 +213,7 @@ function CellFrame({
           canRename={view.canRename}
         />
       )}
+      {shownAs ? null : view.bannerOf?.(tileKey)}
       <div
         {...(shownAs
           ? { role: "region", "aria-label": shownAs.fullName ?? shownAs.name }

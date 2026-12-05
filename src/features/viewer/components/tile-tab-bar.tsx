@@ -133,6 +133,9 @@ export interface TileTabBarProps {
   newTabMenu?: ReactNode;
   newTabOpen?: boolean;
   onNewTabOpenChange?: (open: boolean) => void;
+  /** Before the tabs: a control the bar's place owns (the file area's + Workspace while no
+   *  workspace is open). */
+  leading?: ReactNode;
   /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
   identity?: ReactNode;
   /** The active tab's own controls, at the right before ⋯. */
@@ -219,6 +222,7 @@ export function TileTabBar({
   newTabMenu,
   newTabOpen = false,
   onNewTabOpenChange,
+  leading,
   identity,
   controls,
   menuOf,
@@ -387,6 +391,7 @@ export function TileTabBar({
         if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
       }}
     >
+      {leading}
       <div
         role="tablist"
         aria-label="Tabs in this tile"

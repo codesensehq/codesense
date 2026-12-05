@@ -32,6 +32,7 @@ import {
   satelliteHolds,
   selectScopeTileRoot,
   useViewerStore,
+  type Workspace,
 } from "@/shared/stores/viewer-store";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -1446,6 +1447,18 @@ function cellHoldingKey(layout: TileLayout, key: string): string | null {
     leafWorkspaceIds(layout.tree).find((leaf) => tabsOf(layout.cells, leaf).keys.includes(key)) ??
     null
   );
+}
+
+/**
+ * The open workspace of `teamKey` whose own tabs hold `key` while no tile on screen does: one that
+ * neither main nor a slot area shows, its tabs kept in its cell. Null with the keys off, when a
+ * tile on screen holds `key`, and when no workspace does.
+ */
+export function hiddenWorkspaceHolding(teamKey: string, key: string): Workspace | null {
+  if (!tileKeysOn() || scopeHoldingKey(teamKey, key) !== null) return null;
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+  const workspaces = useViewerStore.getState().workspaces[teamKey] ?? [];
+  return workspaces.find((w) => tabsOf(cells, w.id).keys.includes(key)) ?? null;
 }
 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */

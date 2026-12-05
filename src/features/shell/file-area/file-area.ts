@@ -15,7 +15,10 @@ import { isTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
   fileTileKeyOf,
   forgetFileTileState,
+  hiddenWorkspaceHolding,
   isKeyInTiles,
+  openFileInTiles,
+  openKeyInTiles,
   refocusTileCell,
   teamFileKeyOfPrivate,
   tileKeysOn,
@@ -78,20 +81,21 @@ function focusFileArea(frames = FOCUS_FRAMES): void {
 }
 
 /**
- * A nav file click: opens `filePath` of `teamKey` in the file area and focuses it. The area
- * opens with its first tab; with it open, the file becomes a new tab after the shown one, or the
- * tab it already is shows. A file another window holds is focused there, as every open does.
- * False when the area doesn't take nav opens (the tiles keys or main's slot are off, or no
- * workspace is open) or the file has no tile key, so the caller opens it as today.
+ * A nav file click: opens `filePath` of `teamKey` in the file area and focuses it. A file that is a
+ * tab here already shows; one a tile on screen holds (main's workspace, a slot area's) is
+ * focused there, as every open of a file already open is; any other opens here: the area opens
+ * with its first tab, or the file becomes a new tab after the shown one. A file only a workspace
+ * off screen holds opens here too, and its tab says where else it is (`hiddenWorkspaceHolding`);
+ * main never switches. With no workspace open the area fills main. A file another window holds
+ * is focused there, as every open does. False when the area doesn't take nav opens (the tiles
+ * keys or main's slot are off) or the file has no tile key, so the caller opens it as today.
  */
 export function openNavFileInFileArea(
   teamKey: string,
   filePath: string,
   scratch?: { replacesTeam: boolean },
 ): boolean {
-  if (!tileKeysOn()) return false;
-  const state = useViewerStore.getState();
-  if (!isMainSlot(state) || (state.workspaces[teamKey]?.length ?? 0) === 0) return false;
+  if (!tileKeysOn() || !isMainSlot(useViewerStore.getState())) return false;
   const mine = privateFile(filePath);
   const contentRoot = scratch?.replacesTeam ? mine?.contentRoot : null;
   if (mine && !contentRoot) return false;
@@ -101,8 +105,12 @@ export function openNavFileInFileArea(
   if (key === null) return false;
   const item = itemKeyOfTileTab(teamKey, key);
   if (item && focusSatelliteHolding(teamKey, item.id)) return true;
+  const isTab = areaNow().tabs.includes(key);
+  if (!isTab && isKeyInTiles(teamKey, key) && openFileInTiles(teamKey, filePath, scratch))
+    return true;
   // A file not open anywhere starts clean, as a tile's open does.
-  if (!areaNow().tabs.includes(key) && !isKeyInTiles(teamKey, key)) forgetFileTileState(key);
+  if (!isTab && !isKeyInTiles(teamKey, key) && !hiddenWorkspaceHolding(teamKey, key))
+    forgetFileTileState(key);
   if (!isTileFileEditing(key)) {
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
     else showTilePrivateVersion(key, false);
@@ -110,6 +118,13 @@ export function openNavFileInFileArea(
   write(openInFileArea(areaNow(), key));
   focusFileArea();
   return true;
+}
+
+/** Show in ‹workspace›, from a tab's "Also open in" bar: main switches to workspace `workspaceId`
+ *  of `teamKey`, which holds `key`, and the key's tab there shows and takes focus. */
+export function showInWorkspace(teamKey: string, workspaceId: string, key: string): void {
+  useViewerStore.getState().activateTrayWorkspace(teamKey, workspaceId);
+  openKeyInTiles(teamKey, key);
 }
 
 /** Shows `key`, one of the area's tabs. */
@@ -164,7 +179,9 @@ export async function closeFileAreaTab(key: string): Promise<CloseResult> {
   closedTabs.push({ key, index, main: mainMark() });
   const next = closeInFileArea(area, key);
   write(next);
-  if (!isKeyInTiles(getActiveTeamKey(), key)) forgetFileTileState(key);
+  const teamKey = getActiveTeamKey();
+  if (!isKeyInTiles(teamKey, key) && !hiddenWorkspaceHolding(teamKey, key))
+    forgetFileTileState(key);
   if (!isFileAreaOpen(next)) refocusMain();
   else if (hadFocus) focusFileArea();
   return asked;

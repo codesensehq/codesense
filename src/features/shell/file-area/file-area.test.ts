@@ -4,8 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const keys = vi.hoisted(() => ({
   on: true,
   inTiles: new Set<string>(),
+  hidden: new Map<string, { id: string }>(),
   refocusTileCell: vi.fn(),
   forgetFileTileState: vi.fn(),
+  openFileInTiles: vi.fn(() => true),
+  openKeyInTiles: vi.fn(() => true),
 }));
 const closed = vi.hoisted(() => ({ list: [] as unknown[] }));
 const close = vi.hoisted(() => ({ result: { closed: true } as { closed: boolean } }));
@@ -15,6 +18,9 @@ vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   fileTileKeyOf: (teamKey: string, path: string) => `doc:${teamKey}/${path.split("/").pop()}`,
   teamFileKeyOfPrivate: () => null,
   isKeyInTiles: (_scope: string, key: string) => keys.inTiles.has(key),
+  hiddenWorkspaceHolding: (_team: string, key: string) => keys.hidden.get(key) ?? null,
+  openFileInTiles: keys.openFileInTiles,
+  openKeyInTiles: keys.openKeyInTiles,
   forgetFileTileState: keys.forgetFileTileState,
   refocusTileCell: keys.refocusTileCell,
 }));
@@ -43,6 +49,7 @@ import {
   reopenFileAreaTab,
   resetFileAreaForTests,
   setFileAreaSplit,
+  showInWorkspace,
 } from "./file-area";
 
 const TEAM = "acme/widgets:default";
@@ -65,8 +72,11 @@ function mainWithWorkspace({ mainSlot = true, workspaces = 1 } = {}) {
 beforeEach(() => {
   keys.on = true;
   keys.inTiles.clear();
+  keys.hidden.clear();
   keys.refocusTileCell.mockClear();
   keys.forgetFileTileState.mockClear();
+  keys.openFileInTiles.mockClear();
+  keys.openKeyInTiles.mockClear();
   closed.list = [];
   close.result = { closed: true };
   resetFileAreaForTests();
@@ -98,21 +108,65 @@ describe("a nav file click", () => {
     expect(area().tabs).toEqual([key("a.md"), key("d.md"), key("b.md"), key("c.md")]);
   });
 
-  it("starts a file open nowhere clean, and leaves one a tile holds as it is", () => {
-    keys.inTiles.add(key("held.md"));
+  it("starts a file open nowhere clean, and leaves one a workspace off screen holds as it is", () => {
+    keys.hidden.set(key("held.md"), { id: "ws:1" });
     openNavFileInFileArea(TEAM, `${ROOT}/held.md`);
     openNavFileInFileArea(TEAM, `${ROOT}/new.md`);
     expect(keys.forgetFileTileState.mock.calls).toEqual([[key("new.md")]]);
   });
 
+  it("focuses a file a tile on screen holds there, and opens nothing here", () => {
+    keys.inTiles.add(key("held.md"));
+    expect(openNavFileInFileArea(TEAM, `${ROOT}/held.md`)).toBe(true);
+    expect(keys.openFileInTiles).toHaveBeenCalledWith(TEAM, `${ROOT}/held.md`, undefined);
+    expect(area()).toEqual(EMPTY_FILE_AREA);
+  });
+
+  it("shows a file already a tab here, though a tile on screen holds it too", () => {
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    openNavFileInFileArea(TEAM, `${ROOT}/b.md`);
+    keys.inTiles.add(key("a.md"));
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    expect(keys.openFileInTiles).not.toHaveBeenCalled();
+    expect(area()).toMatchObject({ tabs: [key("a.md"), key("b.md")], active: key("a.md") });
+  });
+
+  it("opens a file only a workspace off screen holds here too, and switches no workspace", () => {
+    keys.hidden.set(key("held.md"), { id: "ws:1" });
+    const activate = vi.spyOn(useViewerStore.getState(), "activateTrayWorkspace");
+    expect(openNavFileInFileArea(TEAM, `${ROOT}/held.md`)).toBe(true);
+    expect(area()).toMatchObject({ tabs: [key("held.md")], active: key("held.md") });
+    expect(keys.openFileInTiles).not.toHaveBeenCalled();
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it("opens the area with no workspace open", () => {
+    mainWithWorkspace({ workspaces: 0 });
+    expect(openNavFileInFileArea(TEAM, `${ROOT}/a.md`)).toBe(true);
+    expect(area()).toMatchObject({ tabs: [key("a.md")], active: key("a.md") });
+  });
+
   it.each([
     ["the tile keys are off", () => (keys.on = false)],
     ["main's slot is off", () => mainWithWorkspace({ mainSlot: false })],
-    ["no workspace is open", () => mainWithWorkspace({ workspaces: 0 })],
   ])("opens as today when %s", (_name, arrange) => {
     arrange();
     expect(openNavFileInFileArea(TEAM, `${ROOT}/a.md`)).toBe(false);
     expect(area()).toEqual(EMPTY_FILE_AREA);
+  });
+});
+
+describe("Show in ‹workspace›", () => {
+  it("switches main to the workspace and focuses the file's tab there", () => {
+    const activate = vi
+      .spyOn(useViewerStore.getState(), "activateTrayWorkspace")
+      .mockReturnValue(true);
+    showInWorkspace(TEAM, "ws:1", key("held.md"));
+    expect(activate).toHaveBeenCalledWith(TEAM, "ws:1");
+    expect(keys.openKeyInTiles).toHaveBeenCalledWith(TEAM, key("held.md"));
+    expect(activate.mock.invocationCallOrder[0]).toBeLessThan(
+      keys.openKeyInTiles.mock.invocationCallOrder[0]!,
+    );
   });
 });
 
@@ -137,6 +191,14 @@ describe("closing the file area's tabs", () => {
     expect(area()).toEqual({ tabs: [], active: null, split: 0.4 });
     expect(keys.refocusTileCell).toHaveBeenCalledTimes(1);
     expect(keys.refocusTileCell).toHaveBeenCalledWith(TEAM, "ws:0");
+  });
+
+  it("a closed tab leaves the state of a copy a workspace off screen holds", async () => {
+    keys.hidden.set(key("a.md"), { id: "ws:1" });
+    keys.forgetFileTileState.mockClear();
+    await closeFileAreaTab(key("a.md"));
+    await closeFileAreaTab(key("b.md"));
+    expect(keys.forgetFileTileState.mock.calls).toEqual([[key("b.md")]]);
   });
 
   it("a declined close keeps the tab", async () => {
