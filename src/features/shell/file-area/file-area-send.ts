@@ -37,29 +37,21 @@ import {
   type ViewerState,
   type Workspace,
 } from "@/shared/stores/viewer-store";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { globalOnlyReason, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
 import { RIGHT_AREA } from "../lib/right-area";
 import { useSlotAreas } from "../slots/slot-areas";
 import { sendFileAreaTabAway } from "./file-area";
 
-/** Why Settings opens in the file area only. */
-export const SETTINGS_REFUSAL = "Settings apply to the whole app, so they open here only.";
-/** Why machine settings open in the file area only. */
-export const MACHINES_REFUSAL = "Machine settings apply to this Mac, so they open here only.";
 /** Why any other page the app draws opens in the file area only. */
 const PAGE_REFUSAL = "This page belongs to the whole app, so it opens here only.";
 
-const REFUSALS: Readonly<Record<string, string>> = {
-  "virtual://settings": SETTINGS_REFUSAL,
-  "virtual://machines": MACHINES_REFUSAL,
-};
-
 /** Why the tab `key` can't go to a workspace, or null when it can: a page the app draws belongs
- *  to no workspace. */
+ *  to no workspace. Settings and machine settings give their own reason (`globalOnlyReason`). */
 export function sendRefusalOf(key: string): string | null {
-  const ref = tileRefOfKey(key);
-  return ref?.kind === "page" ? (REFUSALS[ref.path] ?? PAGE_REFUSAL) : null;
+  const own = globalOnlyReason(key);
+  if (own) return own;
+  return tileRefOfKey(key)?.kind === "page" ? PAGE_REFUSAL : null;
 }
 
 /** Says on the status line why the tab `key` can't go, as a refused ⇧⌘S does. False when it can. */

@@ -56,8 +56,6 @@ import { EMPTY_FILE_AREA } from "@/shared/stores/file-area-state";
 
 import { resetFileAreaForTests } from "./file-area";
 import {
-  MACHINES_REFUSAL,
-  SETTINGS_REFUSAL,
   sendDestinationsOf,
   sendFileAreaTab,
   sendRefusalOf,
@@ -138,8 +136,12 @@ afterEach(() => {
 
 describe("what can be sent", () => {
   it("refuses Settings and machine settings with their reasons, and sends a file or an agent", () => {
-    expect(sendRefusalOf(SETTINGS)).toBe(SETTINGS_REFUSAL);
-    expect(sendRefusalOf(MACHINES)).toBe(MACHINES_REFUSAL);
+    expect(sendRefusalOf(SETTINGS)).toBe(
+      "Settings apply to the whole app, so they open here only.",
+    );
+    expect(sendRefusalOf(MACHINES)).toBe(
+      "Machine settings apply to this Mac, so they open here only.",
+    );
     expect(sendRefusalOf(SETTINGS)).toBe(
       "Settings apply to the whole app, so they open here only.",
     );
@@ -155,7 +157,9 @@ describe("what can be sent", () => {
     expect(sendFileAreaTab(TEAM, SETTINGS, to("w1"))).toBe(false);
     expect(area().tabs).toEqual([SETTINGS, SPEC]);
     expect(client.saveLayout).not.toHaveBeenCalled();
-    expect(getStatusLineState().line?.text).toBe(SETTINGS_REFUSAL);
+    expect(getStatusLineState().line?.text).toBe(
+      "Settings apply to the whole app, so they open here only.",
+    );
   });
 });
 

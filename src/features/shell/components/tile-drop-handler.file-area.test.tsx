@@ -61,7 +61,6 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { EMPTY_FILE_AREA } from "@/shared/stores/file-area-state";
 
 import { FILE_AREA_CELL, resetFileAreaForTests } from "../file-area/file-area";
-import { SETTINGS_REFUSAL } from "../file-area/file-area-send";
 import { startTileDrag } from "./tile-drop-handler";
 
 installTerminalLayoutHarness();
@@ -72,6 +71,7 @@ const NOTES = "doc:acme:default/notes.md";
 const PLAN = "doc:acme:default/plan.md";
 const SPEC = "doc:acme:default/spec.md";
 const OTHER = "doc:acme:default/other.md";
+const SETTINGS_REFUSAL = "Settings apply to the whole app, so they open here only.";
 const SPARE = "doc:acme:default/spare.md";
 const SETTINGS = pageTileKey("virtual://settings")!;
 const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
