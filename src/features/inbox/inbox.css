@@ -141,13 +141,16 @@
 }
 
 /* ---------- the tab body: terminal under the chat ---------- */
+/* `clip`, not `hidden`: a hidden box still scrolls programmatically (focus, scrollIntoView), and
+   a terminal taller than the tile under the chat would carry the chat up, leaving an empty band
+   under the composer. */
 .ibx-split {
   position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 .ibx-split-term {
   position: relative;
@@ -311,7 +314,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   background: var(--ibx-bg);
   z-index: 2;
 }
