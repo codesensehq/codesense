@@ -12,6 +12,7 @@ import {
   openCodesenseDocsLanding,
   openCodesenseSetup,
 } from "@/features/org/lib/codesense-docs-landing";
+import { applyFirstLaunchSlotDefaults } from "@/features/shell/slots/slot-defaults";
 import { landOnForeman, showForemanWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import {
   CODESENSE_DOCS_FOREMAN_PAGE,
@@ -79,8 +80,10 @@ export function resetStartLanding(): void {
 /**
  * Open what a start lands on, once per app start: a later org refresh (a repo attached) must
  * not pull the user back to it. With tiles on that is the Foreman workspace, first launch
- * included. With tiles off it is what `pickStartLanding` picks, and the very first launch
- * (`firstLaunch`) opens the setup page instead, whatever the Foreman setting says.
+ * included; a first launch places the slot defaults first (the Foreman in right), and the
+ * landing leaves it where an area shows it, with main showing the setup page beside it. With
+ * tiles off it is what `pickStartLanding` picks, and the very first launch (`firstLaunch`) opens
+ * the setup page instead, whatever the Foreman setting says.
  */
 export async function openStartLanding(readmePath: string, firstLaunch = false): Promise<void> {
   // Every landing needs the docs repo: wait for a discovery that has loaded it.
@@ -88,7 +91,11 @@ export async function openStartLanding(readmePath: string, firstLaunch = false):
   const foremanPath = foremanPagePath();
   if (!foremanPath) return;
   startLandingDone = true;
-  if (await landOnForeman()) return;
+  const placed = await applyFirstLaunchSlotDefaults(firstLaunch);
+  if (await landOnForeman()) {
+    if (placed) openCodesenseSetup({ landing: true });
+    return;
+  }
   if (firstLaunch) {
     openCodesenseSetup({ landing: true });
     return;

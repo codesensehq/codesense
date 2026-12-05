@@ -32,6 +32,8 @@ export interface SlotArea {
   primary: boolean;
   /** Its F6 stop: `tiles` for the primary area, its own `area:‹id›` stop otherwise. */
   landmark: "tiles" | AreaStop;
+  /** Shows the area when its place can be hidden, so a workspace placed in it is seen. */
+  reveal?: () => void;
 }
 
 interface SlotAreasState {
@@ -59,12 +61,17 @@ export function areaLandmark(id: string, primary: boolean): SlotArea["landmark"]
  * (`areaLandmark`). A second area with the same id, or a second primary area, is a programming
  * error and throws.
  */
-export function registerSlotArea({ id, primary }: Omit<SlotArea, "landmark">): () => void {
+export function registerSlotArea({ id, primary, reveal }: Omit<SlotArea, "landmark">): () => void {
   const { areas } = useSlotAreas.getState();
   if (areas.some((a) => a.id === id)) throw new Error(`slot area ${id} is already registered`);
   const first = areas.find((a) => a.primary);
   if (primary && first) throw new Error(`slot area ${id}: ${first.id} is already the primary area`);
-  const area: SlotArea = { id, primary, landmark: areaLandmark(id, primary) };
+  const area: SlotArea = {
+    id,
+    primary,
+    landmark: areaLandmark(id, primary),
+    ...(reveal ? { reveal } : {}),
+  };
   hookViewer();
   useSlotAreas.setState((s) => ({ areas: [...s.areas, area] }));
   return () => {

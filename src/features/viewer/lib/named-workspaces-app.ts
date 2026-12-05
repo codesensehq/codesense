@@ -17,6 +17,7 @@
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
 import {
+  areaOfWorkspace,
   sendWorkspaceToArea,
   slotAreas,
   workspaceScopeOf,
@@ -513,17 +514,17 @@ function whenLayoutRestored(): Promise<void> {
 }
 
 /**
- * The one team the Foreman workspace shows in, made the active team: the team it is already in,
+ * The one team saved workspace `id` shows in, made the active team: the team it is already in,
  * else the active one, else the docs repo's own. It never opens a second copy in another team.
  */
-function foremanTeamKey(): string {
+function homeTeamKey(id: string): string {
   const orgs = useOrgStore.getState().orgs;
   const known = (team: string) => {
     const { orgSlug, teamName } = parseTeamKey(team);
     return orgs.some((o) => o.slug === orgSlug && o.teams.some((t) => t.name === teamName));
   };
   const holding = Object.entries(viewer().workspaces).find(
-    ([team, list]) => list.some((w) => isForemanWorkspaceId(w.id)) && known(team),
+    ([team, list]) => list.some((w) => w.id === id) && known(team),
   )?.[0];
   const active = getActiveTeamKey();
   const team =
@@ -538,10 +539,38 @@ function foremanTeamKey(): string {
 export type ForemanShow = { shown: true } | { shown: false; reason: string };
 
 /**
- * Shows the Foreman workspace, focused, in the window's primary area (main with its slot on, else
- * the bottom), moved there from any area that shows it, starting or resuming its agent as any saved workspace does; an open one
- * whose Foreman has stopped (its tab closed, its CLI exited) gets it back. Not shown with tiles
- * off, or when it doesn't exist (its saved workspaces could not be read).
+ * Settles true once the saved workspaces are read, the viewer's saved layout is back and the
+ * workspaces every install has exist (once the docs repo is connected); false with tiles off or
+ * when the saved workspaces couldn't be read.
+ */
+export async function whenSavedWorkspacesReady(): Promise<boolean> {
+  if (!(await tilesEnabled())) return false;
+  await bootNamedWorkspaces();
+  await whenLayoutRestored();
+  if (!foremanEnsured) return false;
+  await foremanEnsured;
+  return true;
+}
+
+/**
+ * Opens saved workspace `id` in its team (`homeTeamKey`) without making it the active workspace,
+ * starting its agents as any open does, for a place other than the foreground to show it. Its
+ * team, or null when it has no saved record.
+ */
+export async function openSavedWorkspaceAside(id: string): Promise<string | null> {
+  if (!namedWorkspaceById(id)) return null;
+  const teamKey = homeTeamKey(id);
+  await openSavedNamedWorkspace(teamKey, id, { spawn: false, keyboard: false, focus: false });
+  return teamKey;
+}
+
+/**
+ * Shows the Foreman workspace, focused, starting or resuming its agent as any saved workspace
+ * does; an open one whose Foreman has stopped (its tab closed, its CLI exited) gets it back. An
+ * area other than the primary one that shows it keeps it, and takes focus (activating a bound
+ * workspace focuses its area); otherwise it shows in the window's primary area (main with its
+ * slot on, else the bottom). Not shown with tiles off, or when it doesn't exist (its saved
+ * workspaces could not be read).
  */
 export async function showForemanWorkspace(): Promise<ForemanShow> {
   if (!(await tilesEnabled())) return { shown: false, reason: "tiles are off" };
@@ -549,12 +578,14 @@ export async function showForemanWorkspace(): Promise<ForemanShow> {
   if (!foremanEnsured) return { shown: false, reason: "the saved workspaces couldn't be read" };
   const agent = await foremanEnsured;
   await ensureForemanWorkspace(agent);
-  const teamKey = foremanTeamKey();
+  const teamKey = homeTeamKey(FOREMAN_WORKSPACE_ID);
   const wasOpen = namedWorkspaceById(FOREMAN_WORKSPACE_ID)?.open ?? false;
   if (!(await showNamedWorkspace(teamKey, FOREMAN_WORKSPACE_ID))) {
     return { shown: false, reason: "it has no saved record" };
   }
-  showInPrimaryArea(teamKey, FOREMAN_WORKSPACE_ID);
+  if (!areaOfWorkspace(teamKey, FOREMAN_WORKSPACE_ID)) {
+    showInPrimaryArea(teamKey, FOREMAN_WORKSPACE_ID);
+  }
   const row = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
   if (wasOpen && row) await relaunchStopped(teamKey, FOREMAN_WORKSPACE_ID, row.agents);
   return { shown: true };

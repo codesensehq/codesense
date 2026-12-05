@@ -27,6 +27,8 @@ const OTHER = [
   "single-slot-dashboard.ts",
   "slot-dashboard-host.tsx",
   "slot-debug.ts",
+  // A first launch's slot defaults, placed through `placeInArea`: it hosts no area.
+  "slot-defaults.ts",
   "slot-fallback-strip.tsx",
   "slot-registry.ts",
 ];
