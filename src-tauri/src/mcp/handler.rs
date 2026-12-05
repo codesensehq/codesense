@@ -3629,15 +3629,25 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
+        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{area:\"fileArea\"}` (not with `window`) opens a file (`doc:`) or an agent (`agent:`) in the main window's file area instead, as a nav click does: a tab that is one shows, a file a tile on screen holds stays there, any other becomes a tab after the shown one, and a hidden area shows; the reply is `{status:\"ok\", result:{tileKey, placed, shown, tabs, hidden}}` with `placed` `fileArea` or `tiles`. Send it on to a workspace with tile_send. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
     )]
     async fn tile_open(
         &self,
         Parameters(params): Parameters<super::tile_tools::TileOpenParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_open").map_err(gate_err)?;
-        let window = params.target.and_then(|target| target.window);
-        let reply = self.open_tile(&params.tile, window).await?;
+        let target = params.target.unwrap_or_default();
+        if target.area.is_some() {
+            if target.window.is_some() {
+                return ok_json(super::tile_tools::group_reply(Err(
+                    "give a window or an area, not both".into(),
+                )));
+            }
+            return self
+                .file_area_call("tile_open", Some(&params.tile), None)
+                .await;
+        }
+        let reply = self.open_tile(&params.tile, target.window).await?;
         ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?)
     }
 
@@ -3661,6 +3671,19 @@ impl CodesenseHandler {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_rename")
             .map_err(gate_err)?;
         self.tile_group_call("tile_rename", Some(&params.tile_id), Some(&params.name))
+            .await
+    }
+
+    #[tool(
+        description = "Send a tab of the file area to a workspace, as the person's Send to Workspace does. Pass `workspace`, the name its pill shows (`Right · name` and `Bottom · name` for the open slots), and optionally `ref`, the tile key of the file area's tab; the shown tab when omitted. It lands as the person's send does (in the workspace main shows, as a new tile at its right edge; in another workspace, as a tab of its last-focused tile, bringing that workspace on screen), is one undo step in that workspace, and the file leaves the area. It never moves keyboard focus. A tab only the area can hold (Settings, a machine's settings, and the app's other pages) is refused with the reason the person sees. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, workspace, sent}}` or `{status:\"validation\", message}` (no such workspace, naming the choices; a tab the area doesn't hold; a refused surface, with its reason). To put a file in the area, call tile_open with `target:{area:\"fileArea\"}`."
+    )]
+    async fn tile_send(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileSendParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_send")
+            .map_err(gate_err)?;
+        self.file_area_call("tile_send", params.tile.as_deref(), Some(&params.workspace))
             .await
     }
 
@@ -8444,6 +8467,29 @@ impl CodesenseHandler {
             Err(AnswerError::Refused(reply)) => reply,
         };
         ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_answer", e))?)
+    }
+
+    /// A file-area tool's call: the viewer runs it as the person's own action and answers.
+    async fn file_area_call(
+        &self,
+        tool: &str,
+        tile: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.tiles_on() {
+            return ok_json(serde_json::json!({
+                "status": "refused",
+                "reason": "flagOff",
+                "message": "tiles are off",
+            }));
+        }
+        let reply = match super::tile_tools::file_area_request(tool, tile, workspace) {
+            Ok((op, args)) => {
+                super::named_workspace_tools::request(&self.app_handle, op, args).await
+            }
+            Err(message) => Err(message),
+        };
+        ok_json(super::tile_tools::group_reply(reply))
     }
 
     /// A tile-group tool's call: the viewer runs it against the focused tiles and answers.
@@ -18670,6 +18716,7 @@ pub(crate) mod tests {
         "tile_open",
         "tile_list",
         "tile_rename",
+        "tile_send",
         "tile_minimize",
         "tile_restore",
         // Canvas render read-back. Renders a `.excalidraw` via the

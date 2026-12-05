@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
+import { handleFileAreaRequest } from "@/features/shell/file-area/file-area-requests";
 import { handleTileGroupRequest } from "@/features/viewer/lib/tile-group-requests";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
@@ -116,6 +117,8 @@ export async function handleNamedWorkspaceRequest(
       return { id: row.id, status: outcome };
     }
     default:
+      if (op === "tile.openInFileArea" || op === "tile.send")
+        return handleFileAreaRequest(op, args);
       if (op.startsWith("tile.")) return handleTileGroupRequest(op, args);
       throw new Error(`Unknown workspace request ${op}`);
   }

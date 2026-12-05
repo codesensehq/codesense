@@ -132,6 +132,7 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // one-way). Gated at their `mcp/handler.rs` dispatch branches.
     "tile_open",
     "tile_rename",
+    "tile_send",
     "tile_minimize",
     "tile_restore",
     "pane_open",

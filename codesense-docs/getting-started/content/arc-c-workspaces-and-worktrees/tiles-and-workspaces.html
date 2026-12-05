@@ -88,6 +88,23 @@
         arrangement it shows.
       </p>
 
+      <h2 id="file-area"><code>tile_open</code> into the file area, and <code>tile_send</code></h2>
+      <p>
+        <code>target:{area: "fileArea"}</code> (not with <code>window</code>) opens a file
+        (<code>doc:</code>) or an agent (<code>agent:</code>) in the main window's file area, as a
+        click on a file in the nav does: a tab that is one shows, a file a tile on screen holds
+        stays there, any other becomes a tab after the shown one, and a hidden area shows. It
+        replies <code>{tileKey, placed, shown, tabs, hidden}</code>, with <code>placed</code> as
+        <code>fileArea</code> or <code>tiles</code>.
+      </p>
+      <p>
+        <code>tile_send</code> sends one of the file area's tabs (<code>ref</code>, else the shown
+        tab) to a workspace named by <code>workspace</code>, as the person's Send to Workspace
+        does: the same placement, one undo step in that workspace, and the file leaves the area. A
+        tab only the area can hold, such as Settings, is refused with the same reason the person
+        sees. Both never move keyboard focus and are gated by the Interactive tier.
+      </p>
+
       <h2 id="pane-open"><code>pane_open</code> (alias)</h2>
       <p>
         With tiles on, <code>pane_open</code> opens the pane as a dashboard tile through

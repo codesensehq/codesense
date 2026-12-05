@@ -122,6 +122,47 @@ pub fn group_reply(result: Result<Value, String>) -> Value {
 }
 
 #[cfg(test)]
+mod file_area_tool_tests {
+    use super::*;
+
+    #[test]
+    fn an_open_in_the_file_area_needs_a_ref() {
+        assert!(file_area_request("tile_open", None, None).is_err());
+        assert!(file_area_request("tile_open", Some(" "), None).is_err());
+        let (op, args) = file_area_request("tile_open", Some("doc:a:b/x.md"), None).unwrap();
+        assert_eq!(op, "tile.openInFileArea");
+        assert_eq!(args["ref"], "doc:a:b/x.md");
+    }
+
+    #[test]
+    fn a_send_needs_a_workspace_and_takes_a_ref_or_the_shown_tab() {
+        assert!(file_area_request("tile_send", Some("doc:a:b/x.md"), None).is_err());
+        let (op, args) = file_area_request("tile_send", None, Some("Review")).unwrap();
+        assert_eq!(op, "tile.send");
+        assert_eq!(args["workspace"], "Review");
+        assert!(args["ref"].is_null());
+        let named = file_area_request("tile_send", Some("page:settings"), Some("Review")).unwrap();
+        assert_eq!(named.1["ref"], "page:settings");
+    }
+
+    #[test]
+    fn the_area_target_reads_as_file_area_and_refuses_anything_else() {
+        let target: TileOpenTarget = serde_json::from_value(json!({ "area": "fileArea" })).unwrap();
+        assert_eq!(target.area, Some(TileOpenArea::FileArea));
+        assert!(serde_json::from_value::<TileOpenTarget>(json!({ "area": "bottom" })).is_err());
+    }
+
+    #[test]
+    fn a_send_params_ref_is_named_ref() {
+        let params: TileSendParams =
+            serde_json::from_value(json!({ "ref": "doc:a:b/x.md", "workspace": "Sprint" }))
+                .unwrap();
+        assert_eq!(params.tile.as_deref(), Some("doc:a:b/x.md"));
+        assert!(serde_json::from_value::<TileSendParams>(json!({ "ref": "x" })).is_err());
+    }
+}
+
+#[cfg(test)]
 mod group_tool_tests {
     use super::*;
 
@@ -157,6 +198,14 @@ mod group_tool_tests {
     }
 }
 
+/// A place `tile_open` can land other than a window's file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum TileOpenArea {
+    /// The main window's file area, to the right of its workspace, where a nav file click opens.
+    FileArea,
+}
+
 /// Where `tile_open` lands, when the agent names it.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -164,6 +213,48 @@ pub struct TileOpenTarget {
     /// A window's number (1 is the main window): it lands in the file that window shows.
     #[serde(default)]
     pub window: Option<u32>,
+    /// `fileArea`: open the file in the file area instead, as a tab there (a file or an agent
+    /// only). Not with `window`.
+    #[serde(default)]
+    pub area: Option<TileOpenArea>,
+}
+
+/// `tile_send` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileSendParams {
+    /// The tile key of the file area's tab to send; the shown tab when omitted.
+    #[serde(default, rename = "ref")]
+    pub tile: Option<String>,
+    /// The workspace to send it to, by the name its pill shows (`Right · name` and `Bottom · name`
+    /// for the open slots), as the person's Send list names it.
+    pub workspace: String,
+}
+
+/// The viewer's request op and arguments for a file-area tool, or why the call is invalid:
+/// `tile_open` with the file-area placement (`tile.openInFileArea`), and `tile_send`
+/// (`tile.send`), which the viewer runs through the person's own Send.
+pub fn file_area_request(
+    tool: &str,
+    tile: Option<&str>,
+    workspace: Option<&str>,
+) -> Result<(&'static str, Value), String> {
+    let has = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
+    match tool {
+        "tile_open" => {
+            if !has(tile) {
+                return Err("give the ref of the file to open".into());
+            }
+            Ok(("tile.openInFileArea", json!({ "ref": tile })))
+        }
+        "tile_send" => {
+            if !has(workspace) {
+                return Err("give the name of the workspace to send it to".into());
+            }
+            Ok(("tile.send", json!({ "ref": tile, "workspace": workspace })))
+        }
+        other => Err(format!("{other} is not a file area tool")),
+    }
 }
 
 /// `tile_open` inputs.

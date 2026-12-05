@@ -240,8 +240,12 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("send_to_session", &["handle", "text"]),
     ("permission_ask_read", &["handle"]),
     ("permission_answer", &["handle", "askId", "choice"]),
-    ("tile_open", &["ref", "target", "target.window"]),
+    (
+        "tile_open",
+        &["ref", "target", "target.window", "target.area"],
+    ),
     ("tile_rename", &["tileId", "name"]),
+    ("tile_send", &["ref", "workspace"]),
     ("tile_minimize", &["tileId", "name"]),
     ("tile_restore", &["tileId", "name"]),
 ];
