@@ -27,6 +27,9 @@ export interface BeforeCloseScope {
   ask?: CloseAsker;
   /** The caller already confirmed: no ask, and what would have been asked about ends. */
   confirm?: boolean;
+  /** The keys close from the file area's tabs, not a workspace's tiles: a file open in both
+   *  answers for the copy being closed only. */
+  inArea?: boolean;
 }
 
 /** Why a close did not happen. */

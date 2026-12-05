@@ -51,8 +51,10 @@ export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const key = focusedFileTileKey(teamKey);
   if (!key) return false;
   const ref = tileRefOfKey(key);
-  if (ref?.kind === "file" && isMarkdownFile(ref.path) && !isTileFileEditing(key))
-    setTileFileEditing(key, true);
+  // Focus in the file area edits the area's copy; a file also in the tiles keeps its own mode.
+  const copy = focusedFileAreaKey() ? "area" : "tiles";
+  if (ref?.kind === "file" && isMarkdownFile(ref.path) && !isTileFileEditing(key, copy))
+    setTileFileEditing(key, true, copy);
   return true;
 }
 

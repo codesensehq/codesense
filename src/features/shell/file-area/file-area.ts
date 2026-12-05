@@ -11,7 +11,12 @@
  */
 import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
-import { isTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
+import { carryTileFileDirty } from "@/features/viewer/lib/tile-dirty-guard";
+import {
+  carryTileFileEditing,
+  isTileFileEditingInAnyCopy,
+  type FileCopy,
+} from "@/features/viewer/lib/tile-file-edit";
 import {
   fileTileKeyOf,
   forgetFileTileState,
@@ -149,8 +154,8 @@ export function openNavFileInFileArea(
     return true;
   // A file not open anywhere starts clean, as a tile's open does.
   if (!isTab && !isKeyInTiles(teamKey, key) && !hiddenWorkspaceHolding(teamKey, key))
-    forgetFileTileState(key);
-  if (!isTileFileEditing(key)) {
+    forgetFileTileState(key, "area");
+  if (!isTileFileEditingInAnyCopy(key)) {
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
     else showTilePrivateVersion(key, false);
   }
@@ -249,7 +254,7 @@ function mainMark(): MainMark {
  * for ⇧⌘T. Resolves the close's result.
  */
 export async function closeFileAreaTab(key: string): Promise<CloseResult> {
-  const asked = await beforeClose([key], { ask: confirmEnd });
+  const asked = await beforeClose([key], { ask: confirmEnd, inArea: true });
   if (!asked.closed) return asked;
   const area = areaNow();
   const index = area.tabs.indexOf(key);
@@ -260,7 +265,7 @@ export async function closeFileAreaTab(key: string): Promise<CloseResult> {
   write(next);
   const teamKey = getActiveTeamKey();
   if (!isKeyInTiles(teamKey, key) && !hiddenWorkspaceHolding(teamKey, key))
-    forgetFileTileState(key);
+    forgetFileTileState(key, "area");
   if (!isFileAreaOpen(next)) refocusMain();
   else if (hadFocus) focusFileArea();
   return asked;
@@ -338,9 +343,18 @@ function markMoved(key: string): void {
   moved.add(key);
 }
 
+/** A tab that moves between the area and the tiles takes its edit mode and unsaved mark to the
+ *  copy it lands in. A landing copy that already edits, or is already unsaved, keeps its own mark
+ *  and the moved one joins it, so no unsaved text is left unguarded. */
+function carryFileCopyState(key: string, from: FileCopy, to: FileCopy): void {
+  carryTileFileEditing(key, from, to);
+  carryTileFileDirty(key, from, to);
+}
+
 /** The area's tab `key` leaves it for a workspace's tiles: no close checks, since the file goes
  *  on, with its edits, where it lands. The area closes with its last tab. */
 export function sendFileAreaTabAway(key: string): void {
+  carryFileCopyState(key, "area", "tiles");
   markMoved(key);
   write(closeInFileArea(areaNow(), key));
 }
@@ -348,6 +362,7 @@ export function sendFileAreaTabAway(key: string): void {
 /** A tab of a workspace's tiles joins the area at place `at`, shown and focused there; it opens
  *  the area if it was closed. */
 export function takeTabIntoFileArea(key: string, at: number = areaNow().tabs.length): void {
+  carryFileCopyState(key, "tiles", "area");
   markMoved(key);
   write(restoreInFileArea(areaNow(), key, at));
   focusFileArea();

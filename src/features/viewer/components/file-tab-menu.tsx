@@ -13,16 +13,16 @@ import { notYetAvailableSentence, useCapability } from "@/shared/lib/capabilitie
 
 import { canExportToPdf, exportViewerToPdf } from "../lib/export-pdf";
 import { useTileDocFile } from "../lib/tile-doc-file";
-import { useTileFileEditing } from "../lib/tile-file-edit";
+import { useTileFileEditing, type FileCopy } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
 import { showTilePrivateVersion, useTilePrivateOverride } from "../lib/tile-private-override";
 import { FileRelatedMenu } from "./file-related-menu";
 
-export function FileTabMenu({ tileKey }: { tileKey: string }) {
+export function FileTabMenu({ tileKey, copy = "tiles" }: { tileKey: string; copy?: FileCopy }) {
   const file = useTileDocFile(tileKey);
   const { handleCopy } = useCopyToClipboard();
   const pdfExport = useCapability("pdf-export");
-  const editing = useTileFileEditing(tileKey);
+  const editing = useTileFileEditing(tileKey, copy);
   const metadataOpen = useTileFilePanel(tileKey, "metadata");
   const mine = useTilePrivateOverride(tileKey);
   if (!file) return null;

@@ -36,9 +36,11 @@ export function navViewKey(teamKey: string): string {
   return `${teamKey}${VIEW_KEY_SEP}nav`;
 }
 
-/** Composed key for a file's markdown/editor view state (one per open file). */
-export function fileViewKey(teamKey: string, filePath: string): string {
-  return `${teamKey}${VIEW_KEY_SEP}${filePath}`;
+/** Composed key for a file's markdown/editor view state (one per open file). A file's copy in the
+ *  file area keeps a view state of its own (`copy` "area"), beside the one in the tiles. */
+export function fileViewKey(teamKey: string, filePath: string, copy?: "area" | "tiles"): string {
+  const key = `${teamKey}${VIEW_KEY_SEP}${filePath}`;
+  return copy === "area" ? `${key}${VIEW_KEY_SEP}area` : key;
 }
 
 /**

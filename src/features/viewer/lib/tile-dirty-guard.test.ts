@@ -16,9 +16,11 @@ import { beforeClose, CLOSED, registerBeforeClose } from "@/shared/tiling/tile-b
 import { evictHidden } from "@/shared/tiling/tile-keep-alive";
 
 import {
+  carryTileFileDirty,
   isTileClosing,
   isTileDirty,
   isTileFileDirty,
+  isTileFileDirtyInAnyCopy,
   resetTileDirtyForTests,
   setTileClosing,
   setTileFileDirty,
@@ -171,5 +173,36 @@ describe("a tile's dirty state", () => {
     expect(isTileClosing(PLAN)).toBe(true);
     setTileClosing(PLAN, false);
     expect(isTileClosing(PLAN)).toBe(false);
+  });
+});
+
+describe("a file shown in the file area and in the tiles", () => {
+  it("keeps each copy's mark: one going clean leaves the other unsaved", () => {
+    setTileFileDirty(PLAN, true, "area");
+    setTileFileDirty(PLAN, true, "tiles");
+    setTileFileDirty(PLAN, false, "tiles");
+    expect(isTileFileDirty(PLAN, "area")).toBe(true);
+    expect(isTileFileDirty(PLAN, "tiles")).toBe(false);
+    expect(isTileFileDirtyInAnyCopy(PLAN)).toBe(true);
+    expect(isTileDirty(PLAN)).toBe(true);
+  });
+
+  it("asks only for the copy being closed", async () => {
+    setTileFileDirty(PLAN, true, "area");
+    const ask = vi.fn(async () => true);
+    await expect(beforeClose([PLAN], { ask })).resolves.toEqual(CLOSED);
+    expect(ask).not.toHaveBeenCalled();
+    await expect(beforeClose([PLAN], { ask, inArea: true })).resolves.toEqual(CLOSED);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries a mark to the copy a tab moves to, keeping the target's own", () => {
+    setTileFileDirty(PLAN, true, "area");
+    carryTileFileDirty(PLAN, "area", "tiles");
+    expect(isTileFileDirty(PLAN, "area")).toBe(false);
+    expect(isTileFileDirty(PLAN, "tiles")).toBe(true);
+    setTileFileDirty(PLAN, true, "area");
+    carryTileFileDirty(PLAN, "area", "tiles");
+    expect(isTileFileDirty(PLAN, "tiles")).toBe(true);
   });
 });

@@ -95,7 +95,7 @@ export function FileAreaRegion({
     () => (columnCell ? registerLandmarkPart("file-area", columnCell) : undefined),
     [columnCell],
   );
-  const { view: base } = useCellTabs(teamKey, FILE_AREA_CELL);
+  const { view: base } = useCellTabs(teamKey, FILE_AREA_CELL, "area");
   const view = useMemo<TileTabsView>(() => {
     const cells: CellTabsMap = new Map([
       [FILE_AREA_CELL, { keys: [...tabs], active: active ?? tabs[0] ?? FILE_AREA_CELL }],
@@ -107,9 +107,9 @@ export function FileAreaRegion({
       onRevealTab: base.onRevealTab,
       onSelect: (_cell, key) => activateFileAreaTab(key),
       onClose: (_cell, key) => sayIfCloseFails(closeFileAreaTab(key), base.describe(key).name),
-      controlsOf: (key) => controlsOfTab(key, NO_REPLACE),
+      controlsOf: (key) => controlsOfTab(key, NO_REPLACE, "area"),
       menuOf: (key) => {
-        const own = menuOfTab(key, teamKey ?? "");
+        const own = menuOfTab(key, teamKey ?? "", "area");
         if (!teamKey) return own;
         return (
           <>
