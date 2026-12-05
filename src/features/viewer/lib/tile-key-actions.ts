@@ -38,6 +38,7 @@ import {
   focusSatelliteHolding,
   satelliteHolds,
   selectScopeTileRoot,
+  selectWorkspaceTabs,
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
@@ -1304,11 +1305,25 @@ const reopenable = (key: string) => tileKindOf(key) !== "shell";
  * closes what it closes today.
  */
 export function closeFocusedTab(): boolean {
+  if (closeFocusedEmptyWorkspaceTile()) return true;
   const scope = scopeOf();
   const cell = focusedTile(scope);
   if (!scope || !cell || focusedCellInDom(scope.layout.cells) !== cell) return false;
   void closeTabOf(scope, cell, tabsOf(scope.layout.cells, cell).active);
   return true;
+}
+
+/** ⌘W with keyboard focus in an empty workspace tile (no terminals, no tabs joined): closes the
+ *  tile as its × does. False for any other focus, and for the only tile, so ⌘W does today's. */
+function closeFocusedEmptyWorkspaceTile(): boolean {
+  const scope = scopeOf(focusedScopeId(), { workspacesOnly: true });
+  const cell = scope?.focused;
+  if (!scope || !cell || !scope.workspaces.has(cell) || isForemanWorkspaceId(cell)) return false;
+  if (focusedCellInDom(scope.layout.cells) !== cell) return false;
+  const s = useViewerStore.getState();
+  if (selectWorkspaceTabs(s, scope.teamKey, cell).length > 0) return false;
+  if (tabsOf(scope.layout.cells, cell).keys.some((key) => key !== cell)) return false;
+  return closeWorkspaceTile(scope.id, cell, { focus: true });
 }
 
 /**
