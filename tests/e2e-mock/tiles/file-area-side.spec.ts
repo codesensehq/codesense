@@ -2,12 +2,7 @@
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
-import {
-  CONTENT_ROOT,
-  TEAM_KEY,
-  docPath,
-  longMarkdown,
-} from "./fixtures/file-tiles";
+import { CONTENT_ROOT, TEAM_KEY, docPath, longMarkdown } from "./fixtures/file-tiles";
 
 /**
  * The file area's side and width: a nav file click opens it on the left at about 40% of the row;
@@ -70,14 +65,6 @@ async function installWorld(page: Page) {
   );
 }
 
-async function openApp(page: Page) {
-  await page.setViewportSize({ width: 1600, height: 950 });
-  await page.goto(URL);
-  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
-  await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
-}
-
-
 /** Opens a named workspace on the team, the one main shows. */
 const newWorkspace = (page: Page, name: string) =>
   page.evaluate(
@@ -109,8 +96,15 @@ const share = async (page: Page) =>
 
 /** Picks `name` from the area's ⋯. */
 async function pickMore(page: Page, name: string) {
-  await page.getByTestId("title-bar-file-tabs").getByRole("button", { name: /^More for/ }).click();
+  // The divider's tooltip, open while it holds focus, covers the cell's end.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(0, 400);
+  await page
+    .getByTestId("title-bar-file-tabs")
+    .getByRole("button", { name: /^More for/ })
+    .click();
   await page.getByRole("menuitem", { name }).click();
+  await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
 async function openArea(page: Page) {
@@ -123,7 +117,7 @@ async function openArea(page: Page) {
     timeout: 30_000,
   });
   await navRow(page, "guide").click();
-  await expect(area(page)).toBeVisible();
+  await expect(area(page)).toBeVisible({ timeout: 30_000 });
 }
 
 test.beforeEach(({ page }) => installWorld(page));

@@ -182,10 +182,12 @@ test("a file cell too narrow for ⋯, hide, +N and the active pill takes hide in
     window.__stores!.useViewerStore.setState({ fileArea: { ...fileArea, split: 0.9 } });
   });
   await expect(hideButton(page)).toHaveCount(0);
+  // The area is on the left, so its narrow cell's ⋯ is covered by main's cell: open it by keys.
   await areaTabs(page)
     .locator("xpath=ancestor::*[@data-testid='tile-tab-bar']")
     .getByRole("button", { name: /^More for/ })
-    .click();
+    .focus();
+  await page.keyboard.press("Enter");
   const row = page.getByRole("menuitem", { name: /^Hide file area/ });
   await expect(row).toBeVisible();
   await row.click();

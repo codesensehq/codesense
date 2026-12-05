@@ -143,6 +143,7 @@ export function TitleBar() {
       ref={setTopRowFileTabsSlot}
       column={fileAreaColumn}
       after={areaOnLeft ? null : mainColumn}
+      fixed={areaOnLeft && !!mainColumn}
       testId="title-bar-file-tabs"
       focused={focusedColumn === "files"}
     />

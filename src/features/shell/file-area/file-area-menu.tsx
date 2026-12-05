@@ -14,10 +14,7 @@ export function FileAreaMenuItems() {
   const other = side === "left" ? "right" : "left";
   return (
     <>
-      <DropdownMenuItem
-        data-testid="file-area-move-side"
-        onSelect={() => setFileAreaSide(other)}
-      >
+      <DropdownMenuItem data-testid="file-area-move-side" onSelect={() => setFileAreaSide(other)}>
         {`Move to the ${other}`}
       </DropdownMenuItem>
       <DropdownMenuItem data-testid="file-area-reset-width" onSelect={resetFileAreaWidth}>

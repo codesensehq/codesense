@@ -24,7 +24,9 @@ import { useViewerStore } from "./viewer-store";
 
 describe("restoring the file area", () => {
   beforeEach(() => {
-    useViewerStore.setState({ fileArea: { tabs: ["x"], active: "x", split: 0.4, side: "right", hidden: false } });
+    useViewerStore.setState({
+      fileArea: { tabs: ["x"], active: "x", split: 0.4, side: "right", hidden: false },
+    });
   });
 
   it("restores the empty area when the saved window has no fileArea key", async () => {
