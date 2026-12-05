@@ -15,7 +15,9 @@ use super::super::index::{chats_dir, log_path, workspace_slug};
 use super::super::model::WorkspaceChatMessage;
 use super::{read_messages, validate_workspace_id, ChatStoreError, WorkspaceChatStore};
 use crate::shared::json_io::{read_json, write_json_atomic, JsonIoError};
-use crate::weft::reactions::{group_reactions, react_outcome, validate_emoji, ReactOutcome, Reaction};
+use crate::weft::reactions::{
+    group_reactions, react_outcome, validate_emoji, ReactOutcome, Reaction,
+};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct ChatReactionsSidecar {
@@ -81,8 +83,8 @@ impl WorkspaceChatStore {
         remove: Option<bool>,
     ) -> Result<ReactOutcome, ChatStoreError> {
         let workspace = validate_workspace_id(workspace)?;
-        let emoji = validate_emoji(emoji)
-            .map_err(|e| ChatStoreError::InvalidReaction(e.to_string()))?;
+        let emoji =
+            validate_emoji(emoji).map_err(|e| ChatStoreError::InvalidReaction(e.to_string()))?;
         let reactor = reactor.trim();
         if reactor.is_empty() {
             return Err(ChatStoreError::InvalidReaction("reactor is blank".into()));
