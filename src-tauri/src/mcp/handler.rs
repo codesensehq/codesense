@@ -12752,7 +12752,6 @@ fn viewer_patch_refusal(
         .find(|key| patch.get(key).is_some())
         .map(|key| format!("{key}: not a viewer state key; post_agent_message opens a doc"))
         .or_else(|| super::viewer_tabs::tab_patch_error(patch, current, tiles))
-        .or_else(|| super::viewer_tabs::right_slot_patch_error(patch, current))
 }
 
 /// `publish_dashboard` takes the dashboard folder and a visibility.
@@ -16557,7 +16556,7 @@ const VIEWER_STATE_FIELDS: &str = concat!(
     "change them\n",
     "- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n",
     "- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom ",
-    "panes)\n",
+    "panes; with the right slot on, shows or hides the right area as ⌘J does)\n",
     "- rightPaneRatio: number — right-pane width ratio (global)\n",
     "- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — ",
     "the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox ",

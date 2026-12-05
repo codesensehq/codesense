@@ -6,9 +6,13 @@
  * goes here, so every panel has it.
  *
  * The person's choices are saved in the settings as `panels`, keyed by panel; a panel's unsaved
- * parts are its defaults (`PANEL_DEFAULTS`). Only the mode is read and written today, and only the
- * bottom panel reads it; the bottom's visibility and size still live in the CLI's chrome
- * (`layoutMode`, `terminalSplitRatio`), and no panel fills the window through this module yet.
+ * parts are its defaults (`PANEL_DEFAULTS`). The bottom and the right panel read their mode; the
+ * right panel fills the window through `fullscreen`. A part saved before this module stays where
+ * it was saved, read and written through the module's store (`@/shared/stores/panel-behaviour`):
+ * the right panel's visibility is `rightPaneOpen` and its size `rightPaneRatio`, its share of the
+ * main row, whichever surface draws there (the right pane, the right bar or the right area; each
+ * keeps its own floor). The bottom's visibility and size still live in the CLI's chrome
+ * (`layoutMode`, `terminalSplitRatio`).
  */
 import type { CSSProperties } from "react";
 
@@ -99,14 +103,23 @@ export function panelMode(saved: PanelSettings | undefined, panel: PanelId): Pan
   return panelBehaviour(saved, panel).mode;
 }
 
+/** `saved` with `part` set on `panel`, the rest kept. */
+export function withPanelPart(
+  saved: PanelSettings | undefined,
+  panel: PanelId,
+  part: Partial<PanelBehaviour>,
+): PanelSettings {
+  const all = resolvePanelSettings(saved);
+  return { ...all, [panel]: { ...all[panel], ...part } };
+}
+
 /** `saved` with `panel`'s mode set to `mode`, the rest kept. */
 export function withPanelMode(
   saved: PanelSettings | undefined,
   panel: PanelId,
   mode: PanelMode,
 ): PanelSettings {
-  const all = resolvePanelSettings(saved);
-  return { ...all, [panel]: { ...all[panel], mode } };
+  return withPanelPart(saved, panel, { mode });
 }
 
 /** How a shown panel and main share the row or column they are in. */

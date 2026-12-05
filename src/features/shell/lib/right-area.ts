@@ -2,9 +2,10 @@
 /**
  * Showing and hiding the right area under the right slot, the way ⌘\ shows and hides the bottom:
  * ⌘J, the kept edge's click, the label's menu and an agent's `set_viewer_state` all come here.
- * Its hidden flag is `rightPaneOpen`, written only through the store's one writer
- * (`setRightPaneOpen`). Hidden, the area stays mounted and keeps its workspace; only its tiles'
- * bodies go.
+ * Its hidden flag is the panel behaviour module's visibility for the right panel (`rightPaneOpen`,
+ * through the store's one writer, `setRightPaneOpen`). Hidden, the area stays mounted and keeps its
+ * workspace; only its tiles' bodies go. Full screen is the module's too: the area fills the window
+ * over main and the bottom, which stay mounted.
  *
  * Focus moves with it: hiding with focus in right moves it to main, never to the page; showing
  * focuses right's active tile, else its stop (its label), else, with no stop to take it (no
@@ -15,6 +16,11 @@
 import { focusTileCell, focusedTileOf } from "@/features/viewer/lib/tile-key-actions";
 import { focusViewerContent } from "@/features/viewer/lib/focus-cascade";
 import { isMainSlot } from "@/features/viewer/lib/terminal-column";
+import {
+  getPanelVisible,
+  setPanelFullscreen,
+  setPanelVisible,
+} from "@/shared/stores/panel-behaviour";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { focusLandmarkStop, focusedLandmarkStop } from "@/shared/tiling/landmarks";
 
@@ -31,10 +37,9 @@ export const RIGHT_AREA = "right";
 
 /** Shows (`true`) or hides the right area, moving focus as it goes. */
 export function setRightAreaOpen(open: boolean): void {
-  const viewer = useViewerStore.getState();
-  if (viewer.rightPaneOpen === open) return;
+  if (getPanelVisible("right") === open) return;
   const hadFocus = focusedLandmarkStop() === areaLandmark(RIGHT_AREA, false);
-  viewer.setRightPaneOpen(open);
+  setPanelVisible("right", open);
   // After the commit: the tiles' bodies mount, or the area's go.
   requestAnimationFrame(() => {
     if (open && focusArea(RIGHT_AREA)) return;
@@ -49,7 +54,17 @@ export function revealRightArea(): void {
 
 /** ⌘J: shows the right area while it is hidden, else hides it. */
 export function toggleRightArea(): void {
-  setRightAreaOpen(!useViewerStore.getState().rightPaneOpen);
+  setRightAreaOpen(!getPanelVisible("right"));
+}
+
+/** Fills the window with the right area (showing it first while hidden) and focuses it, or gives
+ *  the window back. */
+export function setRightAreaFullscreen(on: boolean): void {
+  // With no workspace in it there is nothing to fill the window with.
+  if (on && !useSlotAreas.getState().bindings[RIGHT_AREA]) return;
+  if (on && !getPanelVisible("right")) setRightAreaOpen(true);
+  setPanelFullscreen("right", on);
+  if (on) requestAnimationFrame(() => void focusArea(RIGHT_AREA));
 }
 
 /** Shows `teamKey`'s open workspace `workspaceId` in area `area`, as its picker's pick does: the
@@ -73,8 +88,8 @@ export function placeInRightSlot(teamKey: string, workspaceId: string): void {
 
 /** Opens right's label picker from ⌘K: the area shows first, so the label has a place to draw. */
 export function openRightPicker(open: () => boolean): void {
-  if (useViewerStore.getState().rightPaneOpen) return void open();
-  useViewerStore.getState().setRightPaneOpen(true);
+  if (getPanelVisible("right")) return void open();
+  setPanelVisible("right", true);
   requestAnimationFrame(() => void open());
 }
 
