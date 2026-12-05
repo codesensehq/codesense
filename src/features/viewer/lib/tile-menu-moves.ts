@@ -37,6 +37,7 @@ import {
   focusedTabTileOf,
   focusTileCell,
   forgetFileTileState,
+  groupNameOfTile,
   openKeyInTiles,
   tileLayoutOf,
   tileNameOf,
@@ -77,6 +78,12 @@ const DIRECTION_OF: Record<TileEdgeSide, TileDirection> = {
 /** A tile's name: its shown tab's, or a workspace's own. */
 function tileName(teamKey: string, layout: TileLayout, cell: string): string {
   return tileNameOf(teamKey, tabsOf(layout.cells, cell).active);
+}
+
+/** The row that names tile `cell` in Move to ▸ and Swap with ▸: a group by its name, a workspace's
+ *  tile by its workspace's. */
+function tileRowLabel(teamKey: string, layout: TileLayout, cell: string): string {
+  return groupNameOfTile(teamKey, cell) ?? `${tileName(teamKey, layout, cell)}'s tile`;
 }
 
 /** The tile beside `cell` on `side`: a whole tile's new-tile rows move it past that one. */
@@ -263,7 +270,7 @@ export async function pinTileToEdge(teamKey: string, cell: string): Promise<bool
 }
 
 /**
- * The Move to ▸ rows for `what` in `cell`: every other tile by name (no workspace), then a new
+ * The Move to ▸ rows for `what` in `cell`: every other group by its name (no workspace), then a new
  * tile on each side: beside its own tile for a tab, past the tile beside it for a whole tile. A
  * row shows the ⌥⇧⌘+arrow that does the same move (toward a tile beside, or a new tile on a side
  * with no tile beside), on a tab's menu and on a one-tab tile's; that key moves a tab, so a tile
@@ -283,7 +290,7 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
     const disabled = !menuDropOf(layout, workspaces, cell, what, to);
     const toward = SIDES.find((side) => neighbour(side) === tile);
     const key = keyed && !disabled && toward ? DIRECTION_OF[toward] : null;
-    rows.push({ label: `${tileName(teamKey, layout, tile)}'s tile`, to, key, disabled });
+    rows.push({ label: tileRowLabel(teamKey, layout, tile), to, key, disabled });
   }
   for (const side of SIDES) {
     const beside = what.kind === "tab" ? cell : (neighbour(side) ?? cell);
@@ -296,7 +303,7 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
 }
 
 /**
- * The Swap with ▸ rows for `cell`: every other tile by name, workspaces too, in the tree's order.
+ * The Swap with ▸ rows for `cell`: every other tile by name (a group's, a workspace's own), workspaces too, in the tree's order.
  * A row shows the ⌃⌥⌘+arrow that does the same swap when its tile is the one beside `cell` that
  * way; a tile further off is reached only here.
  */
@@ -307,7 +314,7 @@ export function swapRowsOf(teamKey: string, cell: string): SwapRow[] {
     .filter((tile) => tile !== cell)
     .map((tile) => {
       const toward = SIDES.find((side) => besideOf(layout, cell, side) === tile);
-      const label = `${tileName(teamKey, layout, tile)}'s tile`;
+      const label = tileRowLabel(teamKey, layout, tile);
       return { label, tileId: tile, key: toward ? DIRECTION_OF[toward] : null };
     });
 }

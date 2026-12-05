@@ -21,7 +21,9 @@ import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview
 import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
 import {
   closeTabInTiles,
+  groupNameOfTile,
   minimizeTileGroup,
+  renameTileGroup,
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
 import {
@@ -184,6 +186,15 @@ export function useCellTabs(
       menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
       canRename: canRenameTileTab,
+      ...(scopeId
+        ? {
+            groupNameOf: (cell: string) => groupNameOfTile(scopeId, cell),
+            onRenameGroup: (cell: string, name: string) => {
+              const done = renameTileGroup(scopeId, cell, name);
+              return done.ok ? null : done.reason;
+            },
+          }
+        : {}),
       onRename: (_cell, key, name) => {
         if (teamKey) renameTileTab(teamKey, key, name, useInboxSessionsStore.getState().sessions);
       },

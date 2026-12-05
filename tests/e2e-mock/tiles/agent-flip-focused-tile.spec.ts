@@ -23,8 +23,20 @@ type Agent = typeof SCOUT;
 
 const keyOf = (a: Agent) => `agent:${ORG}:default/${a.name}`;
 const tile = (page: Page, a: Agent) => page.locator(`[data-tile-body="${keyOf(a)}"]`);
-const radio = (page: Page, a: Agent, view: "chat" | "cli") =>
-  page.getByTestId(`chat-cli-switch-${a.session}-${view}`);
+/** Whether the tile's ⋯ rows say Chat is its view (its Chat and CLI rows are the first two). */
+async function chatChecked(page: Page, a: Agent) {
+  await page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.locator(`[data-tile-tab="${keyOf(a)}"]`) })
+    .getByRole("button", { name: /^More for/ })
+    .click();
+  const checked = await page
+    .getByRole("menuitemcheckbox", { name: /^Chat/ })
+    .getAttribute("aria-checked");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  return checked === "true";
+}
 
 const openAgent = (page: Page, a: Agent, target: Record<string, unknown>) =>
   page.evaluate(
@@ -38,8 +50,7 @@ const openAgent = (page: Page, a: Agent, target: Record<string, unknown>) =>
     [TILES, SESSIONS, TEAM_KEY, ORG, a.name, target] as const,
   );
 
-const viewOf = async (page: Page, a: Agent) =>
-  (await radio(page, a, "chat").getAttribute("aria-checked")) === "true" ? "chat" : "cli";
+const viewOf = async (page: Page, a: Agent) => ((await chatChecked(page, a)) ? "chat" : "cli");
 
 test("⌘I flips only the focused agent tile @p0", async ({ page }) => {
   test.setTimeout(120_000);
@@ -78,7 +89,7 @@ test("⌘I flips only the focused agent tile @p0", async ({ page }) => {
       const untouched = await viewOf(page, other(a));
       await places[place](a);
       await flipKey(page);
-      await expect(radio(page, a, flipped)).toHaveAttribute("aria-checked", "true");
+      await expect.poll(() => viewOf(page, a)).toBe(flipped);
       expect(await viewOf(page, other(a))).toBe(untouched);
     }
 });

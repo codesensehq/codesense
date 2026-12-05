@@ -14,6 +14,9 @@ interface InlineRenameProps {
   ariaLabel?: string;
   validate?: (next: string) => string | null;
   commitOnBlur?: boolean;
+  /** An empty name is a rename too (`onSubmit("")`), for a name that has a default to go back
+   *  to. Off, an empty name cancels. */
+  allowEmpty?: boolean;
 }
 
 /** SW-SN-2: the editing-state input shared by the note header (rename the active
@@ -29,6 +32,7 @@ export function InlineRename({
   ariaLabel,
   validate,
   commitOnBlur = true,
+  allowEmpty = false,
 }: InlineRenameProps) {
   const [draft, setDraft] = useState(value);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +58,7 @@ export function InlineRename({
       done.current = false;
       return;
     }
-    if (next && next !== value) {
+    if ((next || allowEmpty) && next !== value) {
       const result = await onSubmit(next);
       if (result) {
         setError(result);

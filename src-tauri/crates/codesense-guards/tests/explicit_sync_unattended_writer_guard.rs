@@ -2648,7 +2648,9 @@ const MAX_UNRESOLVED_PATHS: usize = 283;
 /// 6_648: minimizing a tile group adds `.is_empty()` on the group name in `entry_at`
 /// (groups/ops.rs:302) and `.position()` over the closed entries in `apply_closed`
 /// (groups/ops.rs:560). Both are std string and iterator reads that call no write primitive.
-const MAX_UNRESOLVED_METHODS: usize = 6_648;
+/// 6_649: the tile group tools add one std read in `group_request` (mcp/tile_tools.rs), the
+/// `.trim()` or `.is_some_and(..)` of its `has` closure. It calls no write primitive.
+const MAX_UNRESOLVED_METHODS: usize = 6_649;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

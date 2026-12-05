@@ -64,8 +64,14 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import { registerPinEdge, resetPinEdgeForTests } from "./pin-edge-slot";
+import { useTileGroupNames } from "./tile-group-names";
+import { handleTileGroupRequest } from "./tile-group-requests";
 import {
+  findTileGroup,
+  groupNameOfTile,
   openKeyInTiles,
+  renameTileGroup,
+  tileGroupsOf,
   readTileKeysFlag,
   resetTileKeysForTests,
   tileNameOf,
@@ -141,6 +147,7 @@ beforeEach(async () => {
   backend.tiles = true;
   resetTilesEnabledForTests();
   resetTileKeysForTests();
+  useTileGroupNames.setState({ byScope: {} });
   resetLayoutUndoForTests();
   resetStatusLineForTests();
   resetMoveHintForTests();
@@ -298,7 +305,7 @@ describe("the Move to ▸ rows", () => {
     seed();
     const rows = moveRowsOf(TEAM, BOARD, { kind: "tab", key: NOTES });
     expect(rows.map((r) => [r.label, r.key, r.disabled])).toEqual([
-      [`${tileNameOf(TEAM, PLAN)}'s tile`, "right", false],
+      [groupNameOfTile(TEAM, PLAN), "right", false],
       ["New tile, left", null, false],
       ["New tile, above", "up", false],
       ["New tile, right", null, false],
@@ -309,7 +316,7 @@ describe("the Move to ▸ rows", () => {
   it("shows a tile's keys only when it has one tab", () => {
     seed();
     const one = moveRowsOf(TEAM, PLAN, { kind: "tile" });
-    expect(one[0]).toMatchObject({ label: `${tileNameOf(TEAM, NOTES)}'s tile`, key: "left" });
+    expect(one[0]).toMatchObject({ label: groupNameOfTile(TEAM, BOARD), key: "left" });
     expect(one.find((r) => r.label === "New tile, left")).toMatchObject({ disabled: false });
     // Nothing is right of the plan tile, so a new tile there is no move.
     expect(one.find((r) => r.label === "New tile, right")).toMatchObject({ disabled: true });
@@ -323,7 +330,7 @@ describe("the Swap with ▸ rows", () => {
     seed();
     expect(swapRowsOf(TEAM, PLAN)).toEqual([
       { label: `${tileNameOf(TEAM, "w1")}'s tile`, tileId: "w1", key: null },
-      { label: `${tileNameOf(TEAM, NOTES)}'s tile`, tileId: BOARD, key: "left" },
+      { label: groupNameOfTile(TEAM, BOARD), tileId: BOARD, key: "left" },
     ]);
   });
 
@@ -465,5 +472,80 @@ describe("opening a file already open", () => {
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
     expect(focused()).toBe(BOARD);
     expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("naming a tile group", () => {
+  it("a name shows in the Move to ▸ and Swap with ▸ rows, and an empty name puts the default back", () => {
+    seed();
+    const dflt = groupNameOfTile(TEAM, PLAN);
+    expect(renameTileGroup(TEAM, PLAN, "  Plans ")).toMatchObject({ ok: true, name: "Plans" });
+    expect(moveRowsOf(TEAM, BOARD, { kind: "tile" })[0]?.label).toBe("Plans");
+    expect(swapRowsOf(TEAM, BOARD).map((r) => r.label)).toContain("Plans");
+    expect(renameTileGroup(TEAM, PLAN, "")).toMatchObject({ ok: true, nameIsDefault: true });
+    expect(groupNameOfTile(TEAM, PLAN)).toBe(dflt);
+  });
+
+  it("refuses a name another group has, an over-long one, and a tile that is no group", () => {
+    seed();
+    renameTileGroup(TEAM, PLAN, "Plans");
+    expect(renameTileGroup(TEAM, BOARD, "Plans")).toMatchObject({ ok: false });
+    expect(renameTileGroup(TEAM, BOARD, "x".repeat(201))).toMatchObject({ ok: false });
+    expect(renameTileGroup(TEAM, "w1", "W")).toMatchObject({ ok: false });
+    expect(groupNameOfTile(TEAM, BOARD)).not.toBe("Plans");
+  });
+
+  it("is one undo step, and an undo gives the previous name back", () => {
+    seed();
+    const dflt = groupNameOfTile(TEAM, PLAN);
+    renameTileGroup(TEAM, PLAN, "Plans");
+    renameTileGroup(TEAM, PLAN, "Roadmap");
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(groupNameOfTile(TEAM, PLAN)).toBe("Plans");
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(groupNameOfTile(TEAM, PLAN)).toBe(dflt);
+  });
+
+  it("is listed with nameIsDefault, found by id or exact name", () => {
+    seed();
+    renameTileGroup(TEAM, PLAN, "Plans");
+    const row = tileGroupsOf(TEAM)?.find((g) => g.tileId === PLAN);
+    expect(row).toEqual({ tileId: PLAN, name: "Plans", nameIsDefault: false, minimized: false });
+    expect(tileGroupsOf(TEAM)?.find((g) => g.tileId === BOARD)?.nameIsDefault).toBe(true);
+    expect(findTileGroup(TEAM, { name: "Plans" })).toMatchObject({ ok: true });
+    expect(findTileGroup(TEAM, { name: "nope" })).toMatchObject({ ok: false });
+    expect(findTileGroup(TEAM, { tileId: "nope" })).toMatchObject({ ok: false });
+  });
+});
+
+describe("the MCP tile group requests", () => {
+  it("tile.list names each group with its default state, and tile.rename sets and resets one", () => {
+    seed();
+    const listed = () =>
+      (handleTileGroupRequest("tile.list", {}) as { groups: { tileId: string; name: string }[] })
+        .groups;
+    expect(listed().map((g) => g.tileId)).toContain(PLAN);
+    expect(
+      handleTileGroupRequest("tile.rename", { tileId: PLAN, name: "Plans", session: "s1" }),
+    ).toEqual({ tileId: PLAN, name: "Plans", nameIsDefault: false });
+    expect(listed().find((g) => g.tileId === PLAN)?.name).toBe("Plans");
+    expect(handleTileGroupRequest("tile.rename", { tileId: PLAN, name: "" })).toMatchObject({
+      nameIsDefault: true,
+    });
+  });
+
+  it("an unknown id, an unknown name or a duplicate name is a clear error", () => {
+    seed();
+    expect(() => handleTileGroupRequest("tile.rename", { tileId: "nope", name: "x" })).toThrow(
+      /no group with tileId nope/,
+    );
+    expect(() => handleTileGroupRequest("tile.minimize", { name: "nope" })).toThrow(
+      /no group named nope/,
+    );
+    expect(() => handleTileGroupRequest("tile.restore", {})).toThrow(/tileId or a name/);
+    handleTileGroupRequest("tile.rename", { tileId: PLAN, name: "Plans" });
+    expect(() => handleTileGroupRequest("tile.rename", { tileId: BOARD, name: "Plans" })).toThrow(
+      /already named/,
+    );
   });
 });

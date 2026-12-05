@@ -3642,6 +3642,63 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "List the tile groups of the focused window's tiles: `{status:\"ok\", result:{groups:[{tileId, name, nameIsDefault, minimized}]}}`, open groups in tree order, then minimized ones. `name` is what the person sees on the group (a memorable default until renamed). Not gated. Needs the tiles flag."
+    )]
+    async fn tile_list(
+        &self,
+        Parameters(_params): Parameters<super::tile_tools::TileListParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.tile_group_call("tile_list", None, None).await
+    }
+
+    #[tool(
+        description = "Rename a tile group by `tileId` (from tile_list). An empty `name` puts the default back. One undo step for the person; it never moves keyboard focus. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault}}` or `{status:\"validation\", message}` (unknown id, a name another group has, or one over 200 characters)."
+    )]
+    async fn tile_rename(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileRenameParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_rename")
+            .map_err(gate_err)?;
+        self.tile_group_call("tile_rename", Some(&params.tile_id), Some(&params.name))
+            .await
+    }
+
+    #[tool(
+        description = "Minimize a tile group to the bottom bar, its tabs kept, by `tileId` or its exact `name` (from tile_list). Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault, minimized, changed}}` or `{status:\"validation\", message}` (unknown or ambiguous id or name)."
+    )]
+    async fn tile_minimize(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileGroupParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_minimize")
+            .map_err(gate_err)?;
+        self.tile_group_call(
+            "tile_minimize",
+            params.tile_id.as_deref(),
+            params.name.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Restore a minimized tile group from the bottom bar, by `tileId` or its exact `name` (from tile_list). Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault, minimized, changed}}` or `{status:\"validation\", message}` (unknown or ambiguous id or name)."
+    )]
+    async fn tile_restore(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileGroupParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_restore")
+            .map_err(gate_err)?;
+        self.tile_group_call(
+            "tile_restore",
+            params.tile_id.as_deref(),
+            params.name.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
         description = "Records collections: operate on a declared Markdown folder collection through the shared records core. Org and team default to the session context. Private collections have local git history; team and story collections do not. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself."
     )]
     async fn records_collections(
@@ -8387,6 +8444,30 @@ impl CodesenseHandler {
             Err(AnswerError::Refused(reply)) => reply,
         };
         ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_answer", e))?)
+    }
+
+    /// A tile-group tool's call: the viewer runs it against the focused tiles and answers.
+    async fn tile_group_call(
+        &self,
+        tool: &str,
+        tile_id: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if !self.tiles_on() {
+            return ok_json(serde_json::json!({
+                "status": "refused",
+                "reason": "flagOff",
+                "message": "tiles are off",
+            }));
+        }
+        let session = self.connection_session().unwrap_or_default();
+        let reply = match super::tile_tools::group_request(tool, tile_id, name, &session) {
+            Ok((op, args)) => {
+                super::named_workspace_tools::request(&self.app_handle, op, args).await
+            }
+            Err(message) => Err(message),
+        };
+        ok_json(super::tile_tools::group_reply(reply))
     }
 
     /// Whether tiles are on for this launch; off when the flag isn't managed.
@@ -18587,6 +18668,10 @@ pub(crate) mod tests {
         "group_list",
         "group_get",
         "tile_open",
+        "tile_list",
+        "tile_rename",
+        "tile_minimize",
+        "tile_restore",
         // Canvas render read-back. Renders a `.excalidraw` via the
         // live webview's Excalidraw exporter and returns the PNG sidecar path.
         "render_canvas",

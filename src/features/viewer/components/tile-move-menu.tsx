@@ -29,10 +29,12 @@ import {
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
+import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
 import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
 import {
   closeTileIn,
   evenOutTiles,
+  groupNameOfTile,
   minimizeTileGroup,
   swapTiles,
   toggleTileExpand,
@@ -409,7 +411,18 @@ function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
-/** A tile's ⋯ move rows: Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
+/** Rename group…: the group's name edits in place in its tab bar. Not on a workspace's tile,
+ *  which has no group name. */
+function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
+  if (groupNameOfTile(teamKey, cell) === null) return null;
+  return (
+    <DropdownMenuItem onSelect={() => requestTabRename(groupRequestIdOf(cell))}>
+      Rename group…
+    </DropdownMenuItem>
+  );
+}
+
+/** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
  *  sizes, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
@@ -417,6 +430,7 @@ export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
   const pins = teamKey === team && pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
   return (
     <>
+      <RenameGroupItem teamKey={teamKey} cell={cell} />
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
       <SwapWithSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />

@@ -31,6 +31,16 @@ const DRAFT = docKey("draft.md");
 const SIDE = docKey("side.md");
 const OTHER = docKey("other.md");
 const INBOX = "inbox:codesense/docs";
+
+/** The name the tile `cell` shows in Move to ▸: its group's name. */
+const groupName = (page: Page, cell: string) =>
+  page.evaluate(
+    async ([keys, teamKey, cell]) => {
+      const { groupNameOfTile } = await import(/* @vite-ignore */ keys);
+      return groupNameOfTile(teamKey, cell) as string;
+    },
+    ["/src/features/viewer/lib/tile-key-actions.ts", TEAM_KEY, cell] as const,
+  );
 const NOTES = "notes:scratch";
 const FILLERS = Array.from({ length: 15 }, (_, i) => `filler-${String(i + 1).padStart(2, "0")}.md`);
 const TYPED = "Freshly typed words";
@@ -144,7 +154,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await page.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
-    .getByRole("menuitem", { name: /^Inbox.*'s tile$/ })
+    .getByRole("menuitem", { name: await groupName(page, INBOX), exact: true })
     .click();
   await expect.poll(async () => (await tabsOfCell(page, INBOX)).keys).toContain(NOTES);
   await expect
@@ -180,7 +190,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await page.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
-    .getByRole("menuitem", { name: "Notes's tile" })
+    .getByRole("menuitem", { name: await groupName(page, INBOX), exact: true })
     .click();
   await expect.poll(async () => (await tabsOfCell(page, INBOX)).keys).toContain(DRAFT);
   await expect

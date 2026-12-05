@@ -18,6 +18,8 @@ export interface LayoutSnapshot {
   tree: MosaicNode | null;
   /** Each tile's tab ids in order, by tile (leaf) id. */
   tabs: Readonly<Record<string, readonly string[]>>;
+  /** The names a person or an agent gave tiles, by tile (leaf) id; a tile never renamed has none. */
+  names?: Readonly<Record<string, string>>;
   /** The tile shown expanded, full width or full height, when one is. */
   view?: LayoutView | null;
   /** The workspace active over this layout, set only by a step that moved it (a workspace
@@ -80,18 +82,26 @@ function sameTabs(a: LayoutSnapshot["tabs"], b: LayoutSnapshot["tabs"]): boolean
   });
 }
 
+function sameNames(a: LayoutSnapshot["names"], b: LayoutSnapshot["names"]): boolean {
+  const x = a ?? {};
+  const y = b ?? {};
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((tile) => x[tile] === y[tile]);
+}
+
 /** Whether two views are the same: none, or the same cell expanded the same way. */
 export function sameView(a?: LayoutView | null, b?: LayoutView | null): boolean {
   return (a?.cell ?? null) === (b?.cell ?? null) && (a?.mode ?? null) === (b?.mode ?? null);
 }
 
-/** Whether two snapshots are the same layout: same key, tree (sizes within float noise), tabs
- *  and view. */
+/** Whether two snapshots are the same layout: same key, tree (sizes within float noise), tabs,
+ *  names and view. */
 function sameLayout(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
   return (
     a.key === b.key &&
     sameTree(a.tree, b.tree) &&
     sameTabs(a.tabs, b.tabs) &&
+    sameNames(a.names, b.names) &&
     sameView(a.view, b.view)
   );
 }
@@ -111,9 +121,10 @@ function copyTree(node: MosaicNode | null): MosaicNode | null {
 function copySnapshot(s: LayoutSnapshot): LayoutSnapshot {
   const tabs: Record<string, readonly string[]> = {};
   for (const [tile, list] of Object.entries(s.tabs)) tabs[tile] = [...list];
+  const names = s.names && Object.keys(s.names).length > 0 ? { names: { ...s.names } } : {};
   const view = s.view ? { view: { cell: s.view.cell, mode: s.view.mode } } : {};
   const active = s.active !== undefined ? { active: s.active } : {};
-  return { key: s.key, tree: copyTree(s.tree), tabs, ...view, ...active };
+  return { key: s.key, tree: copyTree(s.tree), tabs, ...names, ...view, ...active };
 }
 
 /**

@@ -64,7 +64,6 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 
 import { resetTileTabLiveForTests } from "../lib/tile-tab-live";
 import { AgentActivityRow } from "./agent-activity-row";
-import { AgentTileSwitch } from "./agent-tile-parts";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 
@@ -332,13 +331,12 @@ describe("an agent tile's activity row and switch redraw for their own agent onl
       <Profiler id="tile" onRender={() => void tile++}>
         <TooltipProvider>
           <AgentActivityRow tileKey={DEV} sessionId="sa" live={false} />
-          <AgentTileSwitch tileKey={DEV} />
         </TooltipProvider>
       </Profiler>,
     );
-    // The switch is up, and carries no Party count: the room's count is on the workspace header.
-    const chat = await screen.findByRole("radio", { name: /^Chat/ });
-    expect(chat.querySelector("[data-party-count]")).toBeNull();
+    // The row is up, and the bar carries no Party count: the room's count is on the workspace header.
+    await screen.findByTestId("agent-activity-row");
+    expect(document.querySelector("[data-party-count]")).toBeNull();
     expect(screen.getByTestId("agent-activity-row")).toBeTruthy();
     await act(async () => new Promise((r) => setTimeout(r, 10)));
     tile = 0;
