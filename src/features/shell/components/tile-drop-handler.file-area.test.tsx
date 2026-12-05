@@ -60,7 +60,7 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { EMPTY_FILE_AREA } from "@/shared/stores/file-area-state";
 
-import { FILE_AREA_CELL, resetFileAreaForTests } from "../file-area/file-area";
+import { FILE_AREA_CELL, fileAreaBarEl, resetFileAreaForTests } from "../file-area/file-area";
 import { startTileDrag } from "./tile-drop-handler";
 
 installTerminalLayoutHarness();
@@ -148,26 +148,21 @@ function draw() {
       if (child.kind === "leaf") drawTile(child.id, 4000 + i * 500, 500, child.id === "w2");
     });
   }
-  const region = document.body.appendChild(document.createElement("div"));
-  region.setAttribute("data-file-area", "");
-  box(region, 3000, 0, 600, 600);
-  const body = region.appendChild(document.createElement("div"));
-  body.dataset.tileBody = area().active ?? "";
-  body.dataset.tileShown = "true";
-  const bar = body.appendChild(document.createElement("div"));
+  // The area's tabs sit in the title bar's cell over it.
+  const bar = document.body.appendChild(document.createElement("div"));
   bar.setAttribute("data-testid", "tile-tab-bar");
   box(bar, 3000, 0, 600, BAR);
+  const list = bar.appendChild(document.createElement("div"));
+  list.setAttribute("role", "tablist");
+  list.setAttribute("aria-label", "Open files");
   area().tabs.forEach((tabKey, at) => {
-    const wrap = bar.appendChild(document.createElement("div"));
+    const wrap = list.appendChild(document.createElement("div"));
     wrap.dataset.tileTab = tabKey;
     box(wrap, 3000 + at * 100, 0, 100, BAR);
   });
 }
 
-const areaBar = () =>
-  queryShown(
-    "[data-file-area] [data-tile-body][data-tile-shown='true'] [data-testid='tile-tab-bar']",
-  );
+const areaBar = () => fileAreaBarEl();
 const barOf = (cell: string) =>
   queryShown(`[data-tile-shown="true"] [data-tile-frame="${cell}"] [data-testid="tile-tab-bar"]`);
 

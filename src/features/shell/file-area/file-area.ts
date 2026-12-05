@@ -54,6 +54,29 @@ export const FILE_AREA_CELL = "file-area";
 /** The attribute the area's region carries, so focus inside it is found. */
 export const FILE_AREA_ATTR = "data-file-area";
 
+/** The label of the area's tab list, in the title bar's cell over the area. */
+export const FILE_TABS_LABEL = "Open files";
+
+/** The area's tab bar as drawn: in the title bar's cell over it, else (no cell) above its body. */
+export function fileAreaBarEl(): HTMLElement | null {
+  const list = document.querySelector(`[role="tablist"][aria-label="${FILE_TABS_LABEL}"]`);
+  return (
+    list?.closest<HTMLElement>("[data-testid='tile-tab-bar']") ??
+    document.querySelector<HTMLElement>(
+      `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-testid='tile-tab-bar']`,
+    )
+  );
+}
+
+/** The pill of the area's tab `key`, in its bar. */
+export function fileAreaPillEl(key: string): HTMLElement | null {
+  return (
+    fileAreaBarEl()?.querySelector<HTMLElement>(
+      `[data-tile-tab="${CSS.escape(key)}"] [role="tab"]`,
+    ) ?? null
+  );
+}
+
 /** How many frames a focus move waits for the area's tab to mount. */
 const FOCUS_FRAMES = 3;
 

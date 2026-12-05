@@ -40,7 +40,7 @@ import {
 } from "@/features/viewer/lib/tile-key-actions";
 import { pinKeyOf, pinTileToEdge } from "@/features/viewer/lib/tile-menu-moves";
 import {
-  FILE_AREA_ATTR,
+  fileAreaBarEl,
   FILE_AREA_CELL,
   reorderFileAreaTab,
   sendFileAreaTabAway,
@@ -267,10 +267,7 @@ function dropScopesOf(teamKey: string): string[] {
 
 /** The file area's tab bar as drawn, or null while it draws none. */
 function fileAreaBar(): HTMLElement | null {
-  // Each tab's body draws the bar too: the shown body's is the one on screen.
-  return queryShown(
-    `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-testid='tile-tab-bar']`,
-  );
+  return fileAreaBarEl();
 }
 
 /** The key a drag of `source` would put in the file area: a file or an agent, as a tab or as a

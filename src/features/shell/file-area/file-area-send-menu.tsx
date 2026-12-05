@@ -20,11 +20,10 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
-import { FILE_AREA_ATTR } from "./file-area";
+import { fileAreaPillEl } from "./file-area";
 import {
   sendFileAreaTab,
   sayWhySendRefused,
@@ -128,10 +127,7 @@ export function SendListMenu({ teamKey, tabKey }: { teamKey: string; tabKey: str
   useEffect(() => {
     if (!request || !tabKey || !takeSendListRequest()) return;
     if (sayWhySendRefused(tabKey)) return;
-    // Each tab's body draws the bar too: the one in the shown body is the pill on screen.
-    const pill = queryShown(
-      `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-tile-tab="${CSS.escape(tabKey)}"] [role="tab"]`,
-    );
+    const pill = fileAreaPillEl(tabKey);
     const rect = pill?.getBoundingClientRect();
     back.current = pill ?? null;
     setAt({ x: rect?.left ?? 0, y: rect?.bottom ?? 0 });

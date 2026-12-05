@@ -95,8 +95,11 @@ const navRow = (page: Page, name: string) =>
     .getByRole("button", { name, exact: true });
 const area = (page: Page) => page.getByTestId("file-area");
 const mainSlot = (page: Page) => page.locator("[data-workspace-slot='main']");
+/** The area's tabs, in the title bar's cell over it. */
+const areaTabs = (page: Page) =>
+  page.getByTestId("title-bar").getByRole("tablist", { name: "Open files" });
 const areaTab = (page: Page, name: string) =>
-  area(page).getByRole("tab", { name: new RegExp(`^${name}`) });
+  areaTabs(page).getByRole("tab", { name: new RegExp(`^${name}`) });
 
 const fileArea = (page: Page) =>
   page.evaluate(() => {
@@ -208,7 +211,7 @@ test("a pill dragged onto main's workspace shows the zones and moves the file th
   // The existing zones and drop hint, over main's workspace; the area keeps the pill, lifted.
   await expect(page.locator("[data-tile-drag-layer] [data-drop-landing]")).toBeVisible();
   await expect(page.getByTestId("status-line")).toContainText("right");
-  await expect(area(page).locator("[data-tile-tab-placeholder]:visible")).toHaveAttribute(
+  await expect(areaTabs(page).locator("[data-tile-tab-placeholder]")).toHaveAttribute(
     "data-tile-tab",
     GUIDE,
   );
@@ -228,7 +231,7 @@ test("Settings: Send is disabled but focusable with its reason, ⇧⌘S says the
   test.setTimeout(150_000);
   await openAreaWithTwoFiles(page);
   await seedSettings(page);
-  const pill = area(page).getByRole("tab", { name: /^Settings/ });
+  const pill = areaTab(page, "Settings");
   await expect(pill).toBeVisible();
 
   await pill.click({ button: "right" });
