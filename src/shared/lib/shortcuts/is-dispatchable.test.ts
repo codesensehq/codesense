@@ -33,9 +33,9 @@ const TILES_OFF_ONLY = new Set(["nav.open-teams", "viewer.toggle-pane-full-scree
 // A slot's picker opens only while its label is mounted, which this state doesn't mount
 // (`registry.bottom-slot-label.test.ts` pins that gate for both slots).
 const LABEL_GATED = new Set(["viewer.change-bottom-workspace", "viewer.change-right-workspace"]);
-// The bottom panel's mode switch is offered only while the bottom is a workspace slot, which this
+// A panel's mode switch is offered only while that panel is a workspace slot, which this
 // state isn't (`panel-behaviour.test.ts` pins that gate).
-const BOTTOM_SLOT_GATED = new Set(["viewer.panel-mode-bottom"]);
+const BOTTOM_SLOT_GATED = new Set(["viewer.panel-mode-bottom", "viewer.panel-mode-right"]);
 const gated = (a: ShortcutAction) =>
   ITEM_GATED.has(a.id) ||
   TILES_OFF_ONLY.has(a.id) ||

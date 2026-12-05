@@ -124,7 +124,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // The bottom slot's label: + 1 (viewer.change-bottom-workspace — unbound, its picker).
     // The bottom panel's mode: + 1 (viewer.panel-mode-bottom — unbound, over main or push).
     // The right slot's label: + 1 (viewer.change-right-workspace — unbound, its picker).
-    expect(SHORTCUT_ACTIONS).toHaveLength(116);
+    // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
+    expect(SHORTCUT_ACTIONS).toHaveLength(117);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

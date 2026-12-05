@@ -28,7 +28,10 @@ import {
   type LandmarkStop,
 } from "@/shared/tiling/landmarks";
 
-import { openRightPicker, setRightAreaOpen } from "./right-area";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { getPanelFullscreen } from "@/shared/stores/panel-behaviour";
+
+import { openRightPicker, setRightAreaFullscreen, setRightAreaOpen } from "./right-area";
 
 let cleanups: Array<() => void> = [];
 /** A stop in the page holding one button, which it returns. */
@@ -130,5 +133,64 @@ describe("⌘J under the right slot", () => {
     toggle().run();
     expect(useViewerStore.getState().rightPaneOpen).toBe(true);
     expect(focusedLandmarkStop()).toBe(RIGHT_SLOT_STOP);
+  });
+});
+
+describe("setRightAreaFullscreen", () => {
+  afterEach(() => {
+    useSlotAreas.setState({ bindings: {}, focused: null });
+    useViewerStore.setState((s) => ({ settings: { ...s.settings, panels: undefined } }));
+  });
+  const bind = () => useSlotAreas.setState({ bindings: { right: "ws" as never } });
+
+  it("does nothing with no workspace in right to fill the window with", () => {
+    setRightAreaFullscreen(true);
+    expect(getPanelFullscreen("right")).toBe(false);
+  });
+
+  it("shows a hidden right first, then fills the window; hiding gives the window back", () => {
+    bind();
+    useViewerStore.setState({ rightPaneOpen: false });
+    setRightAreaFullscreen(true);
+    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+    expect(getPanelFullscreen("right")).toBe(true);
+    setRightAreaOpen(false);
+    expect(getPanelFullscreen("right")).toBe(false);
+  });
+
+  it("gives the window back when asked", () => {
+    bind();
+    setRightAreaFullscreen(true);
+    setRightAreaFullscreen(false);
+    expect(getPanelFullscreen("right")).toBe(false);
+  });
+});
+
+describe("toggle-console under the right slot", () => {
+  const toggle = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-console")!;
+  beforeEach(() => {
+    useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+    useSlotAreas.setState({ bindings: { right: "ws" as never } });
+  });
+  afterEach(() => {
+    useSlotAreas.setState({ bindings: {}, focused: null });
+    useViewerStore.setState((s) => ({ settings: { ...s.settings, panels: undefined } }));
+  });
+
+  it("fills the window with right while right has focus, and gives it back, bottom slot or not", () => {
+    rightSlotOn();
+    useSlotAreas.setState({ focused: "right" });
+    expect(toggle().available?.()).toBe(true);
+    toggle().run();
+    expect(getPanelFullscreen("right")).toBe(true);
+    // Full screen, it stays the key's, wherever focus is.
+    useSlotAreas.setState({ focused: null });
+    toggle().run();
+    expect(getPanelFullscreen("right")).toBe(false);
+  });
+
+  it("is the bottom's no-full-screen while focus is elsewhere", () => {
+    rightSlotOn();
+    expect(toggle().available?.()).toBe(false);
   });
 });

@@ -69,3 +69,38 @@ describe("GeneralSection — the bottom panel's mode", () => {
     expect(useViewerStore.getState().settings.panels).toBeUndefined();
   });
 });
+
+describe("GeneralSection — the right panel's mode", () => {
+  const rightChecked = (value: "push" | "over") =>
+    screen.getByTestId(`settings-panel-mode-right-${value}`).getAttribute("aria-checked");
+  beforeEach(() => {
+    useViewerStore.setState((s) => ({ settings: { ...s.settings, panels: undefined } }));
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+  });
+  afterEach(() => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+  });
+
+  it("defaults to pushing main aside and writes the chosen mode", () => {
+    render(<GeneralSection query="right panel" />);
+    expect(screen.getByText("Right panel")).toBeInTheDocument();
+    expect(rightChecked("push")).toBe("true");
+    fireEvent.click(screen.getByTestId("settings-panel-mode-right-over"));
+    expect(useViewerStore.getState().settings.panels).toEqual({ right: { mode: "over" } });
+    expect(rightChecked("over")).toBe("true");
+  });
+
+  it("is off with its reason while the right isn't a workspace slot", () => {
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    render(<GeneralSection query="right panel" />);
+    expect(screen.getByTestId("settings-panel-mode-right")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByText("Applies while the right is a workspace slot.")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("settings-panel-mode-right-over"));
+    expect(useViewerStore.getState().settings.panels).toBeUndefined();
+  });
+});

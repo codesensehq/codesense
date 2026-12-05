@@ -364,3 +364,59 @@ test("a dragged width survives a relaunch @p0", async ({ page }) => {
   if ((await rightBound(page)) === null) await pickFirst(page);
   await expect.poll(() => width(page)).toBe(draggedWidth);
 });
+
+const MODULE = "/src/shared/stores/panel-behaviour.ts";
+/** Sets the right panel's mode, as its Settings row, menu and ⌘K do. */
+const setRightMode = (page: Page, mode: "push" | "over") =>
+  page.evaluate(
+    async ([module, mode]) => {
+      const { setPanelMode } = await import(/* @vite-ignore */ module);
+      setPanelMode("right", mode);
+    },
+    [MODULE, mode] as const,
+  );
+const mainWidth = async (page: Page) =>
+  (await page.getByTestId("workbench-viewer-region").boundingBox())?.width ?? 0;
+
+test("pushing, right narrows main; over main, main keeps its width and right covers its edge @p0", async ({
+  page,
+}) => {
+  await open(page);
+  const rest = await mainWidth(page);
+  await setRightMode(page, "push");
+  await pickFirst(page);
+  await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
+  const pushed = await mainWidth(page);
+  expect(pushed).toBeLessThan(rest - 200);
+
+  await setRightMode(page, "over");
+  await expect.poll(() => mainWidth(page)).toBeGreaterThan(pushed + 200);
+  const main = (await page.getByTestId("workbench-viewer-region").boundingBox())!;
+  const right = (await column(page).boundingBox())!;
+  // Drawn over main's right edge, not beside it.
+  expect(right.x).toBeLessThan(main.x + main.width);
+  await expect(column(page).locator("[data-tile-host]").first()).toBeVisible();
+});
+
+test("the edge's menu sets the mode and fills the window with right; its bar gives it back @p0", async ({
+  page,
+}) => {
+  await open(page);
+  await pickFirst(page);
+  const edge = page.getByTestId("right-slot-edge");
+  await edge.click({ button: "right" });
+  await page.getByRole("menuitemradio", { name: /Opens over main/ }).click();
+  await expect.poll(() => mainWidth(page)).toBeGreaterThan(1200);
+
+  await edge.click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Full screen/ }).click();
+  const full = page.getByTestId("right-slot-fullscreen");
+  await expect(full).toHaveAttribute("data-fullscreen", "true");
+  const box = (await full.boundingBox())!;
+  expect(box.width).toBeGreaterThan(1500);
+  await expect(column(page).locator("[data-tile-host]").first()).toBeVisible();
+
+  await full.getByRole("button", { name: /Back to right area/ }).click();
+  await expect(full).toHaveAttribute("data-fullscreen", "false");
+  await expect.poll(() => width(page)).toBeLessThan(1000);
+});

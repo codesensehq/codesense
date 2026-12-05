@@ -112,7 +112,7 @@ import {
 } from "@/features/shell/right-pane/panel-maximize-boundary";
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
-import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { useSlotAreas, workspaceScopeOf } from "@/features/shell/slots/slot-areas";
 import { MAIN_FLOOR_VAR } from "@/features/viewer/components/terminal-split-divider";
 import { INBOX_PANEL_ID, SCRATCH_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 
@@ -1260,6 +1260,74 @@ describe("Workbench: the right edge across the four flag states", () => {
     expect(section).toHaveAttribute("data-panel-mode", "push");
     expect(section.style.width).toBe("");
     bottomMode(undefined);
+  });
+});
+
+describe("Workbench: the right panel's mode, with a workspace in right", () => {
+  beforeEach(() => {
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    installMockBackend();
+    registerBuiltinPanels();
+    useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
+    useTeamSurfaceStore.setState({ trees: {} });
+  });
+  afterEach(() => {
+    tilesFlag.on = false;
+    rightFlag.on = false;
+    cleanup();
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+    useSlotAreas.setState({ bindings: {} });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
+    useViewerStore.setState((s) => ({
+      settings: { ...s.settings, panels: undefined },
+      openedTeams: [],
+      layoutMode: null,
+      workspaces: {},
+      activeWorkspace: {},
+    }));
+    useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null });
+  });
+
+  async function mountBound(panels: "push" | "over" | "full") {
+    tilesFlag.on = true;
+    rightFlag.on = true;
+    seed({ layoutMode: null, rightPaneOpen: true, rightAreaSeeded: true });
+    useViewerStore.setState((s) => ({
+      settings: {
+        ...s.settings,
+        panels: { right: panels === "full" ? { fullscreen: true } : { mode: panels } } as never,
+      },
+    }));
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    await waitFor(() => expect(q("[data-testid='right-slot-column']")).not.toBeNull());
+    act(() => useSlotAreas.setState({ bindings: { right: workspaceScopeOf(A, "a-2")! } }));
+    await act(async () => {});
+  }
+  const column = () => q("[data-testid='right-slot-column']")!;
+  const region = () => q("[data-testid='workbench-viewer-region']")!;
+
+  it("pushing: right sits beside main in the flow, over nothing", async () => {
+    await mountBound("push");
+    expect(column().style.position).toBe("");
+    expect(region().style.isolation).toBe("");
+    expect(q("[data-testid='right-slot-fullscreen']")).toHaveAttribute("data-fullscreen", "false");
+  });
+
+  it("over main: right is drawn on its own layer over main, which keeps the whole row", async () => {
+    await mountBound("over");
+    expect(column().style.position).toBe("relative");
+    expect(column().style.zIndex).toBe("1");
+    expect(region().style.isolation).toBe("isolate");
+    expect(region().style.flex).toBe("1 1 0px");
+  });
+
+  it("full screen: right fills the window through the shared overlay, in the flow", async () => {
+    await mountBound("full");
+    expect(q("[data-testid='right-slot-fullscreen']")).toHaveAttribute("data-fullscreen", "true");
+    expect(column().style.position).toBe("");
   });
 });
 
