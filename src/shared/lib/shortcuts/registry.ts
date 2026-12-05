@@ -1769,6 +1769,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     // ⇧⌘S: the file area's shown tab goes to a workspace, picked from a list under its pill.
     id: "viewer.send-to-workspace",
     label: "Send to Workspace…",
+    menuPath: ["View", "Send to Workspace…"],
     defaultKeystroke: "CmdOrCtrl+Shift+S",
     scope: "team",
     windowScope: "focused",
@@ -1956,6 +1957,7 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.close-tile",
       "viewer.minimize-tile-group",
       "viewer.restore-minimized-tile",
+      "viewer.send-to-workspace",
       "viewer.undo-tile-layout",
       "viewer.redo-tile-layout",
     ],

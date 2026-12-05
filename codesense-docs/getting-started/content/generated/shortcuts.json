@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-05T02:11:57.024Z",
+  "generatedAt": "2026-12-05T03:53:23.155Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 104,
+  "totalCount": 105,
   "groups": [
     {
       "slug": "global",
@@ -412,6 +412,13 @@
           "mac": "⌘⌥⇧W",
           "winLinux": "Ctrl+Alt+Shift+W",
           "menu": "Close tile on the tile's ⋯ menu"
+        },
+        {
+          "id": "viewer.send-to-workspace",
+          "label": "Send to Workspace…",
+          "mac": "⌘⇧S",
+          "winLinux": "Ctrl+Shift+S",
+          "menu": "Send to workspace on a file area tab's menu"
         },
         {
           "id": "viewer.minimize-tile-group",

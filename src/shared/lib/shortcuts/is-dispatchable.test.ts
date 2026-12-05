@@ -76,6 +76,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   ...Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`),
   "viewer.flip-last-workspace",
   "viewer.reopen-closed-tab",
+  "viewer.send-to-workspace",
   "viewer.focus-landmark-next",
   "viewer.focus-landmark-prev",
   "story.launch-agent",
