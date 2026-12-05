@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useFirstRunStore } from "@/shared/stores/first-run-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
+import { EMPTY_FILE_AREA } from "@/shared/stores/file-area-state";
 import { EMPTY_TERMINAL_LAYOUT } from "@/shared/lib/terminal-layout-projection";
 import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 
@@ -480,6 +481,8 @@ function setDefaultStoreValues(overrides?: {
     // The mock exposes `subscribe`, so App's right-pane native-menu sync
     // (useRightPaneMenuSync) runs for real and reads the layout.
     rightPaneLayout: { sections: [] },
+    // The workbench reads the file area beside main's slot.
+    fileArea: EMPTY_FILE_AREA,
     ...overrides?.viewer,
   };
 
