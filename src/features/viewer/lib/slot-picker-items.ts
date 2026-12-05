@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 /**
- * A slot's picker rows: every workspace the strip lists, in the strip's slot order, named as the
- * strip names it, with the strip's ⌘n slot where it has one and the slot shows keys. The workspace
- * this slot shows is marked `here`; the one the other slot shows says where it is (`elsewhere`,
- * "In Right"). Neither can be picked. A typed query narrows by name, ignoring case and surrounding
- * spaces.
+ * An area's picker rows: every workspace the strip lists, in the strip's slot order, named as the
+ * strip names it. The workspace this area shows is marked `here`; one another area shows says
+ * where it is (`elsewhere`, "In Right"). Neither can be picked. No row shows a ⌘n key: those
+ * activate main, not an area. A typed query narrows by name, ignoring case and surrounding spaces.
  */
 
 export interface SlotPickerRow {
   id: string;
   label: string;
-  /** Its ⌘n slot, or null when it is folded past the numbered slots or the slot shows no keys. */
-  slot: number | null;
   here: boolean;
   /** Where it shows instead ("In Bottom", "In Right"), or null. */
   elsewhere: string | null;
@@ -23,40 +20,32 @@ export interface SlotPickerInput {
   /** Each workspace's name as its chip reads it. A workspace not read yet isn't listed. */
   labels: ReadonlyMap<string, string>;
   shownId: string | null;
-  /** The workspace the other slot shows and that slot's name, if it shows one. */
-  other?: { id: string; name: string } | null;
-  /** How many slots have a ⌘n key: 0 for a slot whose picker shows none. */
-  numbered: number;
+  /** The workspaces other areas show, each by the name of the area showing it. */
+  elsewhere?: ReadonlyMap<string, string>;
   query: string;
 }
+
+const NOWHERE: ReadonlyMap<string, string> = new Map();
 
 export function slotPickerItems({
   slots,
   labels,
   shownId,
-  other = null,
-  numbered,
+  elsewhere = NOWHERE,
   query,
 }: SlotPickerInput): SlotPickerRow[] {
   const needle = query.trim().toLowerCase();
-  return slots.flatMap((id, i) => {
+  return slots.flatMap((id) => {
     const label = id === null ? undefined : labels.get(id);
     if (id === null || label === undefined) return [];
     if (needle && !label.toLowerCase().includes(needle)) return [];
     const here = id === shownId;
-    return [
-      {
-        id,
-        label,
-        slot: i < numbered ? i + 1 : null,
-        here,
-        elsewhere: !here && other?.id === id ? `In ${other.name}` : null,
-      },
-    ];
+    const area = here ? undefined : elsewhere.get(id);
+    return [{ id, label, here, elsewhere: area === undefined ? null : `In ${area}` }];
   });
 }
 
-/** Whether `row` can be picked: it isn't shown here or in the other slot. */
+/** Whether `row` can be picked: it isn't shown here or in another area. */
 export function isPickable(row: SlotPickerRow): boolean {
   return !row.here && row.elsewhere === null;
 }

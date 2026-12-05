@@ -44,7 +44,12 @@ import {
 } from "@/features/viewer/lib/focus-cascade";
 import { useConfigStore } from "@/shared/stores/config-store";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { parseRootWorkspaceId, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
+import {
+  getActiveTeamKey,
+  parseRootWorkspaceId,
+  NO_TEAM_SENTINEL,
+  teamKeyHasTeam,
+} from "@/shared/lib/team-key";
 import { useUiStore } from "@/shared/stores/ui-store";
 import {
   useViewerStore,
@@ -87,7 +92,6 @@ import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-m
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import { reopenFileAreaTab } from "@/features/shell/file-area/file-area";
 import { requestSendList } from "@/features/shell/file-area/file-area-send";
-import { openSlotLabelPicker, slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
@@ -97,8 +101,10 @@ import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-c
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
 import {
   RIGHT_AREA,
-  openRightPicker,
+  hasAreaSwitcher,
+  openAreaSwitcher,
   setRightAreaFullscreen,
+  setRightAreaOpen,
   toggleRightArea,
 } from "@/features/shell/lib/right-area";
 import { focusedSlotArea } from "@/features/shell/slots/slot-areas";
@@ -111,7 +117,12 @@ import {
   focusLandmark,
   LANDMARK_ORDER,
 } from "@/shared/tiling/landmarks";
-import { isBottomSlot, isMainSlot, isRightSlot } from "@/features/viewer/lib/terminal-column";
+import {
+  BOTTOM_AREA,
+  isBottomSlot,
+  isMainSlot,
+  isRightSlot,
+} from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
@@ -1684,30 +1695,33 @@ const shortcutActions: readonly ShortcutAction[] = [
     run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
   },
   {
-    // The bottom slot's label picker, focused on its Find field. Offered only while the label is
-    // mounted: tiles and the bottom slot on, main's slot off, a context repo open.
+    // The bottom area's workspace ▾, its picker focused on its Find field. Offered only while
+    // the bottom is an area of its own (main's slot on) and a context repo is open.
     id: "viewer.change-bottom-workspace",
-    label: "Bottom slot: change workspace…",
-    menuPath: ["View", "Change Bottom Slot Workspace…"],
+    label: "Bottom pane: change workspace…",
+    menuPath: ["View", "Change Bottom Pane Workspace…"],
     defaultKeystroke: "",
     scope: "global",
     palette: "Tiles",
-    available: () => slotLabelMounted("bottom"),
+    available: () => areaSwitcherOffered(BOTTOM_AREA),
     windowScope: "main",
-    run: () => void openSlotLabelPicker("bottom"),
+    run: () =>
+      openAreaSwitcher(BOTTOM_AREA, () =>
+        revealOrToggleTerminal(getActiveWorkspaceContext().teamKey),
+      ),
   },
   {
-    // The right slot's label picker, the same way: offered only while right's label is mounted
-    // (the right slot on, a context repo open), at rest or naming its workspace.
+    // The right area's workspace ▾, the same way: offered while right is an area (the right slot
+    // on) and a context repo is open, shown or hidden.
     id: "viewer.change-right-workspace",
-    label: "Right slot: change workspace…",
-    menuPath: ["View", "Change Right Slot Workspace…"],
+    label: "Right pane: change workspace…",
+    menuPath: ["View", "Change Right Pane Workspace…"],
     defaultKeystroke: "",
     scope: "global",
     palette: "Tiles",
-    available: () => slotLabelMounted("right"),
+    available: () => areaSwitcherOffered(RIGHT_AREA),
     windowScope: "main",
-    run: () => openRightPicker(() => openSlotLabelPicker("right")),
+    run: () => openAreaSwitcher(RIGHT_AREA, () => setRightAreaOpen(true)),
   },
   {
     // ⌥⌘\ with tiles on: the nav's selected file in a new tile right of the focused one, or
@@ -1874,6 +1888,11 @@ const shortcutActions: readonly ShortcutAction[] = [
 
 // Every registry dispatch is an explicit keyboard/menu command, including
 // rebound keys and native accelerators that never emit a document keydown.
+/** An area's change workspace is offered while the area has a ▾ and a context repo is open. */
+function areaSwitcherOffered(area: string): boolean {
+  return hasAreaSwitcher(area) && teamKeyHasTeam(getActiveTeamKey());
+}
+
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
   // A name or palette row that reads the tiles flag (⌘J's) stays a getter, not read here: a read at
   // import would ask for the flag before the app can answer. Only names stay getters: a default

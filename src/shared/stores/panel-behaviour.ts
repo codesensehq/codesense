@@ -56,11 +56,6 @@ export function setPanelFullscreen(panel: PanelId, on: boolean): void {
   updateSettings({ panels: withPanelPart(settings.panels, panel, { fullscreen: on }) });
 }
 
-/** Fills the window with `panel`, or gives the window back. */
-export function togglePanelFullscreen(panel: PanelId): void {
-  setPanelFullscreen(panel, !getPanelFullscreen(panel));
-}
-
 /** A panel's visibility and size saved before this module, read and written where they were
  *  saved: the right panel's are `rightPaneOpen` and `rightPaneRatio` (its share of the main row). A
  *  panel with none keeps them in `settings.panels`. */

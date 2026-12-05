@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
 /**
  * Showing and hiding the right area under the right slot, the way ⌘\ shows and hides the bottom:
- * ⌘J, the kept edge's click, the label's menu and an agent's `set_viewer_state` all come here.
+ * ⌘J, the kept edge's click, the ▾'s menu and an agent's `set_viewer_state` all come here.
  * Its hidden flag is the panel behaviour module's visibility for the right panel (`rightPaneOpen`,
  * through the store's one writer, `setRightPaneOpen`). Hidden, the area stays mounted and keeps its
  * workspace; only its tiles' bodies go. Full screen is the module's too: the area fills the window
  * over main and the bottom, which stay mounted.
  *
  * Focus moves with it: hiding with focus in right moves it to main, never to the page; showing
- * focuses right's active tile, else its stop (its label), else, with no stop to take it (no
+ * focuses right's active tile, else its stop (its workspace ▾), else, with no stop to take it (no
  * context repo), main.
  *
- * Placing a workspace in an area and focusing an area take the area's id, so any area uses them.
+ * Placing a workspace in an area, opening an area's workspace ▾ and focusing an area take the
+ * area's id, so any area uses them.
  */
+import { openAreaSwitcherPicker } from "@/features/viewer/lib/area-switcher-opener";
 import { focusTileCell, focusedTileOf } from "@/features/viewer/lib/tile-key-actions";
 import { focusViewerContent } from "@/features/viewer/lib/focus-cascade";
 import { isMainSlot } from "@/features/viewer/lib/terminal-column";
@@ -28,6 +30,7 @@ import {
   areaLandmark,
   onPage,
   sendWorkspaceToArea,
+  slotAreas,
   useSlotAreas,
   workspaceScopeOf,
 } from "../slots/slot-areas";
@@ -81,16 +84,17 @@ export function placeInArea(area: string, teamKey: string, workspaceId: string):
   return true;
 }
 
-/** Right's pick: the workspace shows in the right area, which shows if it is hidden. */
-export function placeInRightSlot(teamKey: string, workspaceId: string): void {
-  placeInArea(RIGHT_AREA, teamKey, workspaceId);
+/** Whether area `area` has a workspace ▾ to open: it is registered and not the primary area. */
+export function hasAreaSwitcher(area: string): boolean {
+  return slotAreas().some((a) => a.id === area && !a.primary);
 }
 
-/** Opens right's label picker from ⌘K: the area shows first, so the label has a place to draw. */
-export function openRightPicker(open: () => boolean): void {
-  if (getPanelVisible("right")) return void open();
-  setPanelVisible("right", true);
-  requestAnimationFrame(() => void open());
+/** ⌘K's change workspace: opens area `area`'s ▾. With none drawn (the area hidden) `show` shows
+ *  the area first, so the ▾ has a place to draw. */
+export function openAreaSwitcher(area: string, show: () => void): void {
+  if (openAreaSwitcherPicker(area)) return;
+  show();
+  requestAnimationFrame(() => void openAreaSwitcherPicker(area));
 }
 
 /** Focuses area `area`'s active tile, else its stop; false when neither took focus. */

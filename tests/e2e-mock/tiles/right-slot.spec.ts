@@ -6,13 +6,13 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
  * The right slot (`tilesRightSlot` on): beside main in the upper row, with the bottom under both.
- * It shows at first launch, at rest as its label in a 30px column; a pick from it shows that
- * workspace there at its kept width, through the same tile host as main. A pick in one slot, and
+ * Unbound it starts on its reopen edge; showing it opens it at its kept width, its empty row led by
+ * ▾ ("Pick a workspace"); a pick from it shows that workspace there, through the same tile host as main, ▾ leading its tab row. A pick in one slot, and
  * ⌘J hiding right to its edge and back, leave the other's terminals mounted and running. F6 walks
- * main, right (its label first), then bottom; with focus in right, Arrange explains itself. A
+ * main, right (its ▾ first), then bottom; with focus in right, Arrange explains itself. A
  * dragged width survives a relaunch, and a narrow window then a wide one leaves it as it was.
- * Right passes axe at rest, with its picker open and bound. Opened over main, the bottom stops at
- * right's left edge, so right's label keeps its clicks.
+ * Right passes axe unbound, with its picker open and bound. Opened over main, the bottom stops at
+ * right's left edge, so right's ▾ keeps its clicks.
  */
 
 test.beforeEach(async ({ page }) => {
@@ -23,20 +23,26 @@ test.beforeEach(async ({ page }) => {
 const TEAM_KEY = "acme/widgets:default";
 
 const column = (page: Page) => page.getByTestId("right-slot-column");
-const label = (page: Page) => column(page).getByRole("button", { name: /^Right slot: / });
+const label = (page: Page) => column(page).getByRole("button", { name: /^Right pane: / });
 const expand = (page: Page) => page.getByRole("button", { name: /^Expand right area/ });
 const width = async (page: Page) => (await column(page).boundingBox())?.width ?? 0;
 
-/** Launches; right shows from the start, with nothing to open. `persist` keeps the app state the
- *  window saves for the next launch, as a relaunch reads it. */
-async function open(page: Page, persist = false) {
+/** Launches with right on its reopen edge, nothing bound. `persist` keeps the app state the window
+ *  saves for the next launch, as a relaunch reads it. */
+async function launch(page: Page, persist = false) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto(`/?agents=team&tiles=on${persist ? "&persist=session" : ""}`);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+}
+
+/** Launches, then shows right from its edge, its empty row led by ▾. */
+async function open(page: Page, persist = false) {
+  await launch(page, persist);
+  await expect(column(page)).toBeHidden();
+  await expand(page).click();
   await expect(label(page)).toBeVisible();
 }
 
-const bottomLabel = (page: Page) => page.getByRole("button", { name: /^Bottom slot: / });
 const STORE = "/src/shared/stores/viewer-store.ts";
 
 /** The right area's bound workspace scope, or null. */
@@ -124,18 +130,21 @@ async function pickFirst(page: Page) {
   await expect(label(page)).toHaveAccessibleName(/Change workspace$/);
 }
 
-test("at first launch right shows, at rest as its label in a 30px column, and a pick shows the workspace at its width @p0", async ({
+test("unbound, right starts on its reopen edge; showing it opens its width, ▾ heading its empty row, and a pick shows the workspace there @p0", async ({
   page,
 }) => {
-  await open(page);
+  await launch(page);
+  await expect(expand(page)).toBeVisible();
+  await expect(page.locator("[data-slot-label]")).toHaveCount(0);
+  await expand(page).click();
   await expect(expand(page)).toHaveCount(0);
-  await expect(label(page)).toHaveAccessibleName("Right slot: no workspace. Pick a workspace");
-  expect(Math.round(await width(page))).toBe(30);
-  await expect(page.getByTestId("right-slot-edge")).toHaveCount(0);
+  await expect(label(page)).toHaveAccessibleName("Right pane: no workspace. Pick a workspace");
+  await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
+  const before = await width(page);
+  await expect(page.getByTestId("right-slot-edge")).toBeVisible();
 
   await pickFirst(page);
-  await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
-  await expect(page.getByTestId("right-slot-edge")).toBeVisible();
+  await expect.poll(async () => Math.abs((await width(page)) - before)).toBeLessThan(1);
   await expect(column(page).locator("[data-tile-host]").first()).toBeVisible();
 });
 
@@ -158,7 +167,7 @@ test("opened over main, the bottom stops at right's left edge, and right takes i
       return Math.round(box.x + box.width);
     })
     .toBeLessThanOrEqual(Math.round(right.x));
-  // At rest, then bound at its width.
+  // Unbound, then bound at its width.
   await pickFirst(page);
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
   const bound = (await column(page).boundingBox())!;
@@ -195,9 +204,14 @@ test("⌘J hides right to its edge and brings it back at the same width @p0", as
   await page.keyboard.press("Meta+j");
   await expect(column(page)).toBeHidden();
   await expect(expand(page)).toBeVisible();
+  // Hidden, only the reopen edge draws: no ▾, name or label.
+  await expect(label(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Right pane:/ })).toBeHidden();
+  await expect(page.locator("[data-slot-label]")).toHaveCount(0);
 
   await page.keyboard.press("Meta+j");
   await expect(column(page)).toBeVisible();
+  await expect(label(page)).toBeVisible();
   await expect.poll(() => width(page)).toBe(before);
 });
 
@@ -219,7 +233,7 @@ test("a narrow window, then a wide one, leaves right's width as it was @p1", asy
   );
 });
 
-test("right passes axe at rest, with its picker open, and bound @p1", async ({ page }) => {
+test("right passes axe unbound, with its picker open, and bound @p1", async ({ page }) => {
   await open(page);
   const scan = async (selector: string) => {
     const axe = await new AxeBuilder({ page })
@@ -230,13 +244,13 @@ test("right passes axe at rest, with its picker open, and bound @p1", async ({ p
   };
   expect(await scan("[data-testid=right-slot-column]")).toEqual([]);
   await label(page).click();
-  const picker = page.locator("[data-slot-label-picker]");
+  const picker = page.locator("[data-area-switcher-picker=right]");
   await expect(picker).toBeVisible();
   // Mid-fade it reads as low contrast: scan once its fade-in is done.
   await picker.evaluate(async (el) => {
     await Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished));
   });
-  expect(await scan("[data-slot-label-picker]")).toEqual([]);
+  expect(await scan("[data-area-switcher-picker=right]")).toEqual([]);
   await page.keyboard.press("Escape");
   await pickFirst(page);
   expect(await scan("[data-testid=right-slot-column]")).toEqual([]);
@@ -277,14 +291,16 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
   const rightHeld = await holdDisplays(page, "[data-testid='right-slot-column']");
   const withRight = await sessions(page);
   await watchIpc(page);
-  await bottomLabel(page).click();
+  const shownBottom = await page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey] ?? null,
+    TEAM_KEY,
+  );
   const other = page
-    .getByRole("listbox")
-    .locator("[role=option]:not([aria-disabled=true]):not([aria-selected=true])")
+    .getByRole("navigation", { name: "Open work" })
+    .locator(`[data-strip-chip]:not([data-strip-chip="${shownBottom}"])`)
     .first();
   await expect(other).toBeVisible();
   await other.click();
-  await expect(page.getByRole("listbox")).toHaveCount(0);
   expect(await stillHeld(page)).toBe(rightHeld);
   expect(await rightBound(page)).toBe(bound);
   expect(await sessions(page)).toEqual(withRight);
@@ -303,7 +319,7 @@ const focusedArea = (page: Page) =>
     return "elsewhere";
   });
 
-test("F6 walks main, right at its label, then bottom; ⇧F6 back; Arrange in right explains itself @p0", async ({
+test("F6 walks main, right at its ▾, then bottom; ⇧F6 back; Arrange in right explains itself @p0", async ({
   page,
 }) => {
   await open(page);
@@ -387,8 +403,10 @@ const mainWidth = async (page: Page) =>
 test("pushing, right narrows main; over main, main keeps its width and right covers its edge @p0", async ({
   page,
 }) => {
-  await open(page);
+  await launch(page);
   const rest = await mainWidth(page);
+  await expand(page).click();
+  await expect(label(page)).toBeVisible();
   await setRightMode(page, "push");
   await pickFirst(page);
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);

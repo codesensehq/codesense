@@ -10,7 +10,6 @@ import { MOCK_ORG_SLUG } from "@/app/mock/fixtures";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { liveInstanceCount } from "@/shared/lib/fe-instance-registry";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
-import { slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -1073,18 +1072,15 @@ describe("Workbench: the bottom slot", () => {
     expect(q("[data-xterm-host]")).toBe(host);
   });
 
-  it("with tiles on draws the slot label, and none once no context repo is open", async () => {
+  it("with tiles on draws no slot label, and no ▾ while the bottom is the one area", async () => {
     tilesFlag.on = true;
     try {
       seed({ layoutMode: null });
       slotOn();
       await mount();
-      const label = () => document.querySelector("[data-slot-label]");
-      await waitFor(() => expect(label()).not.toBeNull());
-      expect(slotLabelMounted("bottom")).toBe(true);
-      act(() => useOrgStore.setState({ activeTeamName: null }));
-      expect(label()).toBeNull();
-      expect(slotLabelMounted("bottom")).toBe(false);
+      await waitFor(() => expect(q("[data-testid=open-work-strip]")).not.toBeNull());
+      expect(document.querySelector("[data-slot-label]")).toBeNull();
+      expect(document.querySelector("[data-area-switcher]")).toBeNull();
     } finally {
       tilesFlag.on = false;
     }
@@ -1249,9 +1245,9 @@ describe("Workbench: the right edge across the four flag states", () => {
     });
     const section = q("[data-testid='terminal-section']")!;
     expect(section).toHaveAttribute("data-panel-mode", "over");
-    // At rest right is its 30px label column, and the bottom is the rest of the row's width.
-    expect(column.style.flex).toBe("0 0 30px");
-    expect(section.style.width).toBe("calc(100% - 30px)");
+    // Unbound, right is at its kept width, and the bottom is the rest of the row's width.
+    expect(column).toBeVisible();
+    expect(section.style.width).toMatch(/^calc\(100% - calc\(\(1 - var\(/);
     // Hidden, right draws nothing, so the bottom has the whole width.
     act(() => useViewerStore.setState({ rightPaneOpen: false }));
     expect(section.style.width).toBe("");

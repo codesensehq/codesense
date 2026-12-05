@@ -16,6 +16,9 @@ const AREAS = "src/features/shell/slots/slot-areas.ts";
 const FRAME = "src/features/shell/slots/slot-frame.tsx";
 const AREA_STATE = "src/features/shell/slots/use-area-state.ts";
 const AREAS_TEST = "src/features/shell/slots/workspace-slot.areas.test.tsx";
+const SWITCHER = "src/features/viewer/components/workspace-switcher.tsx";
+const SWITCHER_TILE = "src/features/viewer/lib/switcher-tile.ts";
+const SWITCHER_OPENER = "src/features/viewer/lib/area-switcher-opener.ts";
 const FIELDS = ["id", "landmark", "primary", "reveal"];
 
 const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
@@ -113,6 +116,21 @@ describe("every area is the same code", () => {
     expect(applier).toMatch(/\bplaceInArea\(/);
   });
 
+  it("the workspace ▾, its tile rule and its ⌘K seam name no area", () => {
+    const ids = areaIds();
+    expect(
+      [SWITCHER, SWITCHER_TILE, SWITCHER_OPENER].flatMap((file) => areaNames(read(file), ids)),
+    ).toEqual([]);
+  });
+
+  it("nothing draws or imports a slot label", () => {
+    expect(existsSync(join(ROOT, "src/features/viewer/components/slot-label.tsx"))).toBe(false);
+    const offenders = files("src").filter((file) =>
+      /slot-label|\bSlotLabel\b|data-slot-label/.test(strip(read(file))),
+    );
+    expect(offenders).toEqual([]);
+  });
+
   it("an area reads the viewer store only through the area state hook", () => {
     // Slots-folder code that is not an area's state, each with why it reads the store.
     const notAreaState: Record<string, string> = {
@@ -137,7 +155,7 @@ describe("every area is the same code", () => {
   it("right mounts the same WorkspaceSlot in its own frame, with no right-only renderer", () => {
     const workbench = strip(read("src/features/shell/components/workbench.tsx"));
     expect(workbench).toMatch(
-      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*<WorkspaceSlot\s+teamKey=\{cliTeam\}[^>]*\/>\s*<\/SlotFrame>/,
+      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*(?:<RightFullScreen\b[^>]*>\s*)?<WorkspaceSlot\s+teamKey=\{cliTeam\}[^>]*\/>\s*(?:<\/RightFullScreen>\s*)?<\/SlotFrame>/,
     );
     const rightOnly = files("src").filter((file) =>
       /<TileHost(?:Mount)?\b[^>]*\b(?:right|RIGHT_AREA)\b/.test(strip(read(file))),

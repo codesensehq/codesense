@@ -50,7 +50,8 @@ export interface TileTabsView {
   /** Calls `open` for each request (+ New tab, ⌥⇧⌘N) for `cell`'s + New tab menu, now and until
    *  the returned unsubscribe. */
   onNewTabRequest?(cell: string, open: () => void): () => void;
-  /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`). */
+  /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`), drawn by its shown tab's frame
+   *  only: an area's workspace ▾, the file area's + Workspace. */
   leadingOf?(cell: string): ReactNode;
   /** A one-line bar at the top of `key`'s tab, under the tab bar and above the body's own panels
    *  (find): where else the file is open, for the file area's tabs. */
@@ -99,6 +100,15 @@ export function CellRailName({ cell }: { cell: string }) {
 export function cellOf(cells: CellTabsMap, key: string): string {
   for (const [cell, tabs] of cells) if (tabs.keys.includes(key)) return cell;
   return key;
+}
+
+/** What starts the row of the frame drawing `frameKey`: its cell's leading, drawn only in the
+ *  frame of the cell's shown tab, so it mounts once. */
+export function useTileLeading(frameKey: string): ReactNode {
+  const view = useContext(TileTabsContext);
+  if (!view?.leadingOf) return undefined;
+  const cell = cellOf(view.cells, frameKey);
+  return tabsOf(view.cells, cell).active === frameKey ? view.leadingOf(cell) : undefined;
 }
 
 const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
@@ -184,6 +194,7 @@ function CellFrame({
   // tab, so a rename or + New tab request opens once. A pin's overlay draws no bar.
   const shown = !overlay && tabs.active === tileKey;
   const [newTabOpen, setNewTabOpen] = useState(false);
+  const leading = useTileLeading(tileKey);
   useEffect(
     () => (shown && onNewTabRequest ? onNewTabRequest(cell, () => setNewTabOpen(true)) : undefined),
     [shown, cell, onNewTabRequest],
@@ -203,7 +214,7 @@ function CellFrame({
       newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
       newTabOpen={newTabOpen}
       onNewTabOpenChange={setNewTabOpen}
-      leading={view.leadingOf?.(cell)}
+      leading={leading}
       controls={view.controlsOf?.(tabs.active, cell)}
       identity={view.identityOf?.(tabs.active)}
       menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}

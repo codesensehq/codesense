@@ -67,6 +67,7 @@ import {
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
+import { switcherTileOf } from "@/features/viewer/lib/switcher-tile";
 import { useEmptyWorkspaceTileClose } from "@/features/viewer/hooks/use-empty-workspace-tile-close";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
@@ -89,6 +90,7 @@ import {
   cellOf,
   TileFocusFrame,
   TileTabFrame,
+  useTileLeading,
   TileTabsContext,
   type TileTabsView,
 } from "@/features/viewer/components/tile-tab-frame";
@@ -485,10 +487,14 @@ const WORKSPACE_KIND: BodyKind = {
   skeleton: terminalSkeleton,
 };
 
-/** A workspace leaf's tab bar: a tab per terminal of the workspace. */
-function WorkspaceLeafTabBar({ workspaceId }: { workspaceId: string }) {
+/** A workspace leaf's tab bar, drawn in the frame of `frameKey`: a tab per terminal of the
+ *  workspace. */
+function WorkspaceLeafTabBar({ workspaceId, frameKey }: { workspaceId: string; frameKey: string }) {
   const { teamKey } = useContext(LeavesContext);
-  return teamKey ? <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} /> : null;
+  const leading = useTileLeading(frameKey);
+  return teamKey ? (
+    <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} leading={leading} />
+  ) : null;
 }
 
 /** The workspace leaves of the window, and whether the host draws them. */
@@ -536,7 +542,10 @@ function TabFrame({
   if (kind === WORKSPACE_KIND)
     return (
       <TileSizeProvider tileKey={tileKey}>
-        <TileFocusFrame tileKey={tileKey} bar={<WorkspaceLeafTabBar workspaceId={tileKey} />}>
+        <TileFocusFrame
+          tileKey={tileKey}
+          bar={<WorkspaceLeafTabBar workspaceId={tileKey} frameKey={tileKey} />}
+        >
           {children}
         </TileFocusFrame>
       </TileSizeProvider>
@@ -547,7 +556,7 @@ function TabFrame({
         <TileTabFrame
           tileKey={tileKey}
           overlay={overlay}
-          bar={joined ? <WorkspaceLeafTabBar workspaceId={cell} /> : undefined}
+          bar={joined ? <WorkspaceLeafTabBar workspaceId={cell} frameKey={tileKey} /> : undefined}
         >
           {children}
         </TileTabFrame>
@@ -610,6 +619,7 @@ export function TileHostMount({
   bodyLayer,
   edge = true,
   workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
+  leading,
 }: {
   scope?: TileScopeId | null;
   teamKey?: string | null;
@@ -618,6 +628,8 @@ export function TileHostMount({
   bodyLayer?: HTMLElement | null;
   edge?: boolean;
   workspaceLeaves?: boolean;
+  /** Starts the tab row of the tree's top-left tile (`switcherTileOf`): an area's workspace ▾. */
+  leading?: ReactNode;
 }) {
   const on = useTilesFlag();
   if (!on) return null;
@@ -629,6 +641,7 @@ export function TileHostMount({
       bodyLayer={bodyLayer}
       edge={edge}
       workspaceLeaves={workspaceLeaves}
+      leading={leading}
     />
   );
 }
@@ -660,6 +673,7 @@ function ScopeHost({
   bodyLayer: ownLayer,
   edge,
   workspaceLeaves,
+  leading,
 }: {
   scopeId: TileScopeId | null;
   landmark: LandmarkStop;
@@ -667,6 +681,7 @@ function ScopeHost({
   bodyLayer: HTMLElement | null | undefined;
   edge: boolean;
   workspaceLeaves: boolean;
+  leading: ReactNode;
 }) {
   const teamKey = scopeId ? teamOfScope(scopeId) || null : null;
   // Hosting workspace leaves, the host draws a team's whole tree, a preset's included.
@@ -707,7 +722,16 @@ function ScopeHost({
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (scopeId ? feedTileFocus(scopeId) : undefined), [scopeId]);
   const focused = useTileFocus((s) => (scopeId ? focusOfTeam(s.byTeam, scopeId).focused : null));
-  const tabs = useMemo(() => ({ ...cellTabs, focused }), [cellTabs, focused]);
+  // The tree's top-left tile carries `leading`; with none, no row has a leading.
+  const leadCell = leading ? switcherTileOf(root) : null;
+  const tabs = useMemo(
+    () => ({
+      ...cellTabs,
+      focused,
+      leadingOf: leadCell ? (cell: string) => (cell === leadCell ? leading : undefined) : undefined,
+    }),
+    [cellTabs, focused, leadCell, leading],
+  );
   // The tiles are the window's `main` (or a named region) and an F6 stop, inert under an open
   // sheet.
   const landmarkRef = useLandmark(landmark);

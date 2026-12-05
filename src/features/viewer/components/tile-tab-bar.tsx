@@ -146,8 +146,8 @@ export interface TileTabBarProps {
   newTabMenu?: ReactNode;
   newTabOpen?: boolean;
   onNewTabOpenChange?: (open: boolean) => void;
-  /** Before the tabs: a control the bar's place owns (the file area's + Workspace while no
-   *  workspace is open). */
+  /** Before the tabs: a control the bar's place owns (an area's workspace ▾ on the tile that
+   *  carries it; the file area's + Workspace while no workspace is open). Unset, nothing. */
   leading?: ReactNode;
   /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
   identity?: ReactNode;

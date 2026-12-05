@@ -54,7 +54,7 @@ describe("one slot host", () => {
       /<SlotFrame\s+area="main"[^>]*>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
     );
     expect(workbench).toMatch(
-      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*<WorkspaceSlot\b[^>]*\/>\s*<\/SlotFrame>/,
+      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*(?:<RightFullScreen\b[^>]*>\s*)?<WorkspaceSlot\b[^>]*\/>\s*(?:<\/RightFullScreen>\s*)?<\/SlotFrame>/,
     );
     // Right's id is written once, where the right area's actions read it too.
     expect(workbench).not.toMatch(/\barea="right"/);

@@ -210,9 +210,11 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
   await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
   if (await mainSlotOn(page)) {
     // Main holds the one tile host and the strip above it; the empty bottom keeps its split, its
-    // empty state under its line, with its edge and its Agents list, and nothing hides main.
+    // empty state under its ▾ row, with its edge and its Agents list, and nothing hides main.
     expect(await hostPlaces(page)).toEqual(["main"]);
-    await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+    await expect(
+      page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
+    ).toBeVisible();
     await expect(section(page).locator("[data-slot-area-empty]")).toBeVisible();
     await expect(section(page).getByTestId("agents-dock")).toBeVisible();
     await expect(edge(page)).toBeVisible();
@@ -237,7 +239,9 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
       await page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode),
     ).not.toBe("console");
     expect((await mainFrame(page).boundingBox())!.height).toBeCloseTo(before, 0);
-    await expect(page.getByTestId("bottom-slot-no-workspace")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
+    ).toBeVisible();
     return;
   }
   expect(await hostPlaces(page)).toEqual(["slot"]);
