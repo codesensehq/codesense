@@ -10,8 +10,9 @@ exports[`Workbench: the right edge across the four flag states > with the right 
   ],
   "upper": [
     "workbench-viewer-region | 1 1 0px",
-    "div",
-    "right-slot-column | 0 0 30px | none",
+    "right-slot-edge",
+    "span",
+    "right-slot-column | none",
   ],
 }
 `;
@@ -26,7 +27,9 @@ exports[`Workbench: the right edge across the four flag states > with the right 
   ],
   "upper": [
     "workbench-viewer-region | 1 1 0px",
-    "right-slot-column | 0 0 30px",
+    "right-slot-edge",
+    "span",
+    "right-slot-column",
   ],
 }
 `;

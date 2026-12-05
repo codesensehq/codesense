@@ -8,9 +8,10 @@
  *   foreground's chrome (`ForegroundChrome`). With no team it still mounts the host, empty, as
  *   the window always has.
  * - Any other area draws its bound workspace's own tree in its own region and stop, with its own
- *   body layer and no edge, or, with nothing bound, its empty state under its own stop, which
- *   offers the team's open workspaces to show here. With `picker="window"` (the bottom beside
- *   main) it offers the window's open and saved workspaces instead, all but the one main shows.
+ *   body layer and no edge, its workspace ▾ starting its top-left tile's tab row; or, with nothing
+ *   bound, a tab row holding only the ▾ over its empty state under its own stop, which offers the
+ *   team's open workspaces to show here. With `picker="window"` (the bottom beside main) it offers
+ *   the window's open and saved workspaces instead, all but the one main shows.
  *
  * The code is the same for every area: nothing here names one, and every place that shows a
  * workspace mounts this component. Its frame (the strip, the no-workspace line) is `SlotFrame`'s,
@@ -28,6 +29,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { TileTabBar } from "@/features/viewer/components/tile-tab-bar";
+import { WorkspaceSwitcher } from "@/features/viewer/components/workspace-switcher";
 import { openSavedInArea } from "@/features/viewer/lib/named-workspaces-app";
 import { AppButton } from "@/shared/components/app-button";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
@@ -47,8 +50,11 @@ import {
   useSlotAreas,
   type SlotArea,
 } from "./slot-areas";
-import { useFrameArea } from "./slot-frame";
+import { useFrameArea, useFrameLabel } from "./slot-frame";
 import { useMainIsSlot, useMainWorkspaceId, useOpenWorkspaces } from "./use-area-state";
+
+const NO_TABS: readonly never[] = [];
+const noop = () => {};
 
 export function WorkspaceSlot({
   primary = false,
@@ -69,6 +75,7 @@ export function WorkspaceSlot({
   reveal?: () => void;
 }) {
   const area = useFrameArea();
+  const label = useFrameLabel();
   const landmark = areaLandmark(area, primary);
   useLayoutEffect(() => registerSlotArea({ id: area, primary, reveal }), [area, primary, reveal]);
   // Hidden, it holds no focus: the tile keys go back to the foreground, whichever path hid it.
@@ -82,17 +89,30 @@ export function WorkspaceSlot({
   // no column of its own.
   const areas = useMainIsSlot();
   if (!primary && !shown) return null;
-  if (!primary && !scope)
-    return picker === "window" ? (
-      <WindowPickerEmptyState area={area} landmark={landmark} teamKey={teamKey} />
-    ) : (
-      <AreaEmptyState area={area} landmark={landmark} teamKey={teamKey} />
+  // Every other area's workspace ▾: it starts its top-left tile's tab row, or heads its empty
+  // state in a row of its own.
+  const switcher =
+    !primary && teamKey ? <WorkspaceSwitcher area={area} label={label} teamKey={teamKey} /> : null;
+  if (!primary && !scope) {
+    const empty =
+      picker === "window" ? (
+        <WindowPickerEmptyState area={area} landmark={landmark} teamKey={teamKey} />
+      ) : (
+        <AreaEmptyState area={area} landmark={landmark} teamKey={teamKey} />
+      );
+    if (!switcher) return empty;
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <TileTabBar leading={switcher} tabs={NO_TABS} activeKey="" onSelect={noop} onClose={noop} />
+        {empty}
+      </div>
     );
+  }
   const host = (
     <TileHostMount
       scope={scope}
       landmark={landmark}
-      {...(primary ? {} : { role: "region" as const, bodyLayer, edge: false })}
+      {...(primary ? {} : { role: "region" as const, bodyLayer, edge: false, leading: switcher })}
     />
   );
   if (primary) {

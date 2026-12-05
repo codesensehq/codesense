@@ -103,7 +103,6 @@ import {
   setRightAreaOpen,
 } from "@/features/shell/lib/right-area";
 import { rightRange, rightShare } from "@/features/shell/lib/right-width";
-import { SlotLabel } from "@/features/viewer/components/slot-label";
 import { ConsoleToggle } from "@/features/viewer/components/cli-bottom-chrome";
 import { FullscreenOverlayShell } from "@/features/viewer/components/fullscreen-overlay-shell";
 import { PanelRight } from "lucide-react";
@@ -136,8 +135,6 @@ const MAIN_FLOOR = `var(${MAIN_FLOOR_VAR}, ${MAIN_FLOOR_PX}px)`;
 
 /** The right slot's drag variable: main's share of the upper row while its edge is dragged. */
 const RIGHT_SPLIT_VAR = "--cs-right-split";
-/** The right slot at rest (nothing bound, or no context repo): its upright label's column. */
-const RIGHT_AT_REST_PX = 30;
 /** Main's share of its row with the file area while the divider between them is dragged. */
 const FILE_AREA_SPLIT_VAR = "--cs-file-area-split";
 
@@ -317,8 +314,8 @@ export function Workbench() {
   );
   // Under the right slot (N1) main and right sit side by side in the upper row, and the bottom
   // spans under both. Right draws its bound workspace at its kept width (`rightPaneRatio`, the
-  // edge's range: `right-width.ts`), else its upright label in a 30px column with no edge; hidden
-  // (`rightPaneOpen` off) it stays mounted and its edge is the way back.
+  // edge's range: `right-width.ts`), or its empty state headed by its workspace ▾, at the same
+  // width; hidden (`rightPaneOpen` off) it stays mounted and its edge is the way back.
   const rightSlot = edgeShown === "slot";
   const rightBound = useAreaState(RIGHT_AREA, cliTeam).bound !== null;
   // Right's share of the upper row, which spans the main row: `rightWidth` of the kept ratio.
@@ -327,7 +324,7 @@ export function Workbench() {
   // Right's column width, a share of the upper row (the left column's width): while its edge is
   // dragged, the drag's share. Opened over main, the bottom stops at its left edge, never over it.
   const rightSplit = `var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})`;
-  const rightWidth = rightBound ? `calc((1 - ${rightSplit}) * 100%)` : `${RIGHT_AT_REST_PX}px`;
+  const rightWidth = `calc((1 - ${rightSplit}) * 100%)`;
   const bottomBesideRight = bottomOver && rightSlot && rightPaneOpen;
   // Showing its workspace, right opens over main or pushes it aside, as its panel mode says, and
   // fills the window while its full screen is on (over main and the bottom, which stay mounted).
@@ -340,7 +337,7 @@ export function Workbench() {
     share: rightSplit,
     size: rightWidth,
   });
-  // The first time the right slot is on, right shows (its label); a hide after that stands. The
+  // The first time the right slot is on, right shows; a hide after that stands. The
   // saved state is loaded: the app mounts the workbench only once it is.
   useEffect(() => {
     if (rightSlot) useViewerStore.getState().seedRightArea();
@@ -571,10 +568,10 @@ export function Workbench() {
                 style={upperStyle}
               >
                 {viewerRegion}
-                {/* Right's left edge: drawn while right shows its workspace, and while it is
-                  hidden, as the way back. At rest it has no band. With no context repo there is
-                  nothing to show and ⌘J does nothing, so there is no edge either. */}
-                {cliTeam && (rightBound || !rightPaneOpen) && (
+                {/* Right's left edge: it resizes right while it shows, and is the way back while it
+                  is hidden. With no context repo there is nothing to show and ⌘J does nothing, so
+                  there is no edge. */}
+                {cliTeam && (
                   <SlotEdge
                     // The left column, as wide as the upper row: its drag share reaches the
                     // bottom too, which stops at right's edge while it opens over main.
@@ -605,19 +602,7 @@ export function Workbench() {
                     display: rightPaneOpen ? undefined : "none",
                   }}
                 >
-                  <SlotFrame
-                    area={RIGHT_AREA}
-                    label="Right"
-                    teamKey={cliTeam}
-                    asSlot
-                    upright
-                    strip={
-                      <div className="flex h-7 shrink-0 items-center border-b border-border px-1">
-                        {cliTeam && <SlotLabel slot="right" teamKey={cliTeam} />}
-                      </div>
-                    }
-                    rest={cliTeam && <SlotLabel slot="right" upright teamKey={cliTeam} />}
-                  >
+                  <SlotFrame area={RIGHT_AREA} label="Right" teamKey={cliTeam} asSlot>
                     <RightFullScreen on={rightFull}>
                       <WorkspaceSlot
                         teamKey={cliTeam}

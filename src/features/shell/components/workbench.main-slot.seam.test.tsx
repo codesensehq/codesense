@@ -220,14 +220,16 @@ describe("Workbench: main's slot", () => {
     const bottom = q("[data-workspace-slot='bottom']")!;
     expect(bottom.contains(q("[data-xterm-host]"))).toBe(true);
     expect(q("[data-xterm-host]")!.checkVisibility()).toBe(true);
-    expect(q("[data-testid='bottom-slot-no-workspace']")).toHaveTextContent(
-      "Bottom · No workspace",
-    );
+    // No label bar: a row holding only its workspace ▾ heads its empty state.
+    expect(q("[data-testid='bottom-slot-no-workspace']")).toBeNull();
+    expect(
+      bottom.querySelector("[data-testid='tile-tab-bar']")!.firstElementChild,
+    ).toHaveAccessibleName("Bottom pane: no workspace. Pick a workspace");
     // "Start agent" is hidden there: only main's foreground offers it.
     for (const id of ["terminal-empty-state-start-agent", "workspace-terminal-empty-start-agent"])
       expect(bottom.querySelector(`[data-testid='${id}']`)).toBeNull();
     expect(bottom.textContent).not.toMatch(/start an agent/i);
-    // Under its line, its picker: the team's other open workspace, main's left out.
+    // Under its row, its picker: the team's other open workspace, main's left out.
     expect(bottom.querySelector("[data-testid='slot-area-open-workspace']")).toHaveTextContent(
       "Open workspace here",
     );

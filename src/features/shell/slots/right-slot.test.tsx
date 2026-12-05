@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
- * The right slot is the bottom's frame and the main area's host, at the side: with no context repo
- * an inert, named dash; with a team and nothing bound its label at rest (a pick, never a blank
- * column); bound, its strip over the workspace's own tree through the one tile host. When the
- * workspace closes, the slot goes back to its label.
+ * The right slot is the bottom's frame and the main area's host, at the side, with no label bar:
+ * with no context repo an inert line, no ▾ and no tab stop; with a team and nothing bound a row
+ * holding only its workspace ▾ ("Pick a workspace") over its empty state; bound, the workspace's
+ * own tree through the one tile host, the ▾ handed to it to start its top-left tile's row. When
+ * the workspace closes, the slot goes back to its empty row.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -14,18 +15,16 @@ vi.mock("@/features/shell/components/tile-host-mount", async () => {
     TileHostMount: (props: {
       scope: string | null;
       landmark: Parameters<typeof useLandmark>[0];
+      leading?: React.ReactNode;
     }) => (
-      <div
-        ref={useLandmark(props.landmark)}
-        data-tile-host-mount=""
-        data-scope={props.scope ?? ""}
-      />
+      <div ref={useLandmark(props.landmark)} data-tile-host-mount="" data-scope={props.scope ?? ""}>
+        {props.leading}
+      </div>
     ),
   };
 });
 
 import { RIGHT_AREA } from "@/features/shell/lib/right-area";
-import { SlotLabel } from "@/features/viewer/components/slot-label";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -55,19 +54,7 @@ afterEach(() => {
 /** The right column as the workbench draws it. */
 function Right({ teamKey }: { teamKey: string | null }) {
   return (
-    <SlotFrame
-      area={RIGHT_AREA}
-      label="Right"
-      teamKey={teamKey}
-      asSlot
-      upright
-      strip={
-        <div data-testid="right-strip">
-          {teamKey && <SlotLabel slot="right" teamKey={teamKey} />}
-        </div>
-      }
-      rest={teamKey && <SlotLabel slot="right" upright teamKey={teamKey} />}
-    >
+    <SlotFrame area={RIGHT_AREA} label="Right" teamKey={teamKey} asSlot>
       <WorkspaceSlot teamKey={teamKey} />
     </SlotFrame>
   );
@@ -85,30 +72,35 @@ function withWorkspace() {
 const frame = () => document.querySelector<HTMLElement>(`[data-workspace-slot='${RIGHT_AREA}']`)!;
 const host = () => frame().querySelector<HTMLElement>("[data-tile-host-mount]");
 
-it("with no context repo, an inert dash named for the slot, no label and no host shown", () => {
+const switcher = () => screen.queryByRole("button", { name: /^Right pane:/ });
+
+it("with no context repo, an inert line named for the slot, no ▾, no tab stop and no host", () => {
   render(<Right teamKey={null} />);
-  const note = screen.getByRole("note", { name: "Right · No workspace" });
-  expect(note).not.toHaveAttribute("tabindex");
+  const line = screen.getByTestId(`${RIGHT_AREA}-slot-no-workspace`);
+  expect(line).toHaveTextContent("Right · No workspace");
+  expect(line).not.toHaveAttribute("tabindex");
+  expect(switcher()).toBeNull();
   expect(frame().querySelector("[data-slot-label]")).toBeNull();
   expect(frame()).toHaveAttribute("data-slot-at-rest");
 });
 
-it("with a team and nothing bound, its label at rest offers the pick", () => {
+it("with a team and nothing bound, one row holding the ▾ over its empty state", () => {
   withWorkspace();
   render(<Right teamKey={TEAM} />);
-  const rest = frame().querySelector<HTMLElement>("[data-slot-label-at-rest]");
-  expect(rest).not.toBeNull();
-  expect(rest!.querySelector("[data-slot-label-chevron]")).not.toBeNull();
-  expect(screen.queryByTestId("right-strip")).toBeNull();
-  expect(screen.queryByRole("note")).toBeNull();
+  const row = screen.getByTestId("tile-tab-bar");
+  expect(row.firstElementChild).toBe(switcher());
+  expect(switcher()).toHaveTextContent("Pick a workspace");
+  expect(frame().querySelector("[data-slot-area-empty]")).not.toBeNull();
+  expect(screen.queryByTestId(`${RIGHT_AREA}-slot-no-workspace`)).toBeNull();
 });
 
-it("bound, its strip over the workspace's own tree; closed, back to its label", () => {
+it("bound, the workspace's own tree carries the ▾; closed, back to the empty row", () => {
   withWorkspace();
   render(<Right teamKey={TEAM} />);
   act(() => void sendWorkspaceToArea(KEY, RIGHT_AREA));
-  expect(screen.getByTestId("right-strip")).toBeInTheDocument();
   expect(host()).toHaveAttribute("data-scope", KEY);
+  expect(host()!.contains(switcher())).toBe(true);
+  expect(frame().querySelector("[data-slot-area-empty]")).toBeNull();
   expect(frame()).not.toHaveAttribute("data-slot-at-rest");
 
   // The workspace closes: its tree goes, and the slot is at rest again.
@@ -117,5 +109,5 @@ it("bound, its strip over the workspace's own tree; closed, back to its label", 
   );
   expect(useSlotAreas.getState().bindings[RIGHT_AREA]).toBeUndefined();
   expect(frame()).toHaveAttribute("data-slot-at-rest");
-  expect(frame().querySelector("[data-slot-label-at-rest]")).not.toBeNull();
+  expect(screen.getByTestId("tile-tab-bar").firstElementChild).toBe(switcher());
 });

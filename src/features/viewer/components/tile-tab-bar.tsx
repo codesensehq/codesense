@@ -133,6 +133,8 @@ const unsavedDot = (
 );
 
 export interface TileTabBarProps {
+  /** Before the tabs: the area's workspace ▾ on the tile that carries it. Unset, nothing. */
+  leading?: ReactNode;
   tabs: readonly TileTab[];
   activeKey: string;
   onSelect: (key: string) => void;
@@ -235,6 +237,7 @@ function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
 }
 
 export function TileTabBar({
+  leading,
   tabs: allTabs,
   activeKey,
   onSelect,

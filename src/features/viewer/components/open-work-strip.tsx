@@ -91,9 +91,7 @@ import { GroupMenuButton, useGroupKeyText } from "./group-menu-button";
 import { usePillLabel } from "./workspace-pill";
 
 /** How many slots carry a ⌘ number, one per `viewer.jump-workspace-N`; the rest fold into "+N". */
-export const NUMBERED = SHORTCUT_ACTIONS.filter((a) =>
-  /^viewer\.jump-workspace-\d+$/.test(a.id),
-).length;
+const NUMBERED = SHORTCUT_ACTIONS.filter((a) => /^viewer\.jump-workspace-\d+$/.test(a.id)).length;
 
 /** Whether any agent inside is working, whatever the crew's roll-up mark shows. */
 const anyWorking = (counts: MarkCounts | undefined) =>
@@ -194,8 +192,7 @@ export function OpenWorkStrip({
   trailing,
   topRow = false,
 }: OpenWorkStripProps) {
-  // F6 enters the strip at the bottom slot's label, when it leads the row.
-  const landmarkRef = useLandmark("strip", true, "[data-slot-label]");
+  const landmarkRef = useLandmark("strip");
   const bottomSlot = useBottomSlot();
   const workspaces = useTeamWorkspaces(teamKey);
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);

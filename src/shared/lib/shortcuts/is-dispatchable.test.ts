@@ -30,16 +30,16 @@ const ITEM_GATED = new Set([
 // The team entry points and the right pane's full screen fire only with tiles off, which this
 // state isn't (`panel-menu.test.ts` and `registry.pane-full-screen.test.ts` pin those gates).
 const TILES_OFF_ONLY = new Set(["nav.open-teams", "viewer.toggle-pane-full-screen"]);
-// A slot's picker opens only while its label is mounted, which this state doesn't mount
-// (`registry.bottom-slot-label.test.ts` pins that gate for both slots).
-const LABEL_GATED = new Set(["viewer.change-bottom-workspace", "viewer.change-right-workspace"]);
+// An area's ▾ is offered only while its area is registered, which this state doesn't do
+// (`registry.area-switcher.test.ts` pins that gate for both areas).
+const AREA_GATED = new Set(["viewer.change-bottom-workspace", "viewer.change-right-workspace"]);
 // A panel's mode switch is offered only while that panel is a workspace slot, which this
 // state isn't (`panel-behaviour.test.ts` pins that gate).
 const BOTTOM_SLOT_GATED = new Set(["viewer.panel-mode-bottom", "viewer.panel-mode-right"]);
 const gated = (a: ShortcutAction) =>
   ITEM_GATED.has(a.id) ||
   TILES_OFF_ONLY.has(a.id) ||
-  LABEL_GATED.has(a.id) ||
+  AREA_GATED.has(a.id) ||
   BOTTOM_SLOT_GATED.has(a.id);
 
 const action = (scope: ShortcutAction["scope"]): ShortcutAction => ({

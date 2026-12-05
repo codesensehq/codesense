@@ -66,6 +66,9 @@ export interface TileTabsView {
   /** Renames a tab's label in place (a shell's or an agent's, as `canRename` says). */
   onRename?(cell: string, key: string, name: string): void;
   canRename?(key: string): boolean;
+  /** What starts `cell`'s tab row, before its tabs: an area's workspace ▾ on the tile that
+   *  carries it. */
+  leadingOf?(cell: string): ReactNode;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
   focused?: string | null;
   /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
@@ -99,6 +102,15 @@ export function CellRailName({ cell }: { cell: string }) {
 export function cellOf(cells: CellTabsMap, key: string): string {
   for (const [cell, tabs] of cells) if (tabs.keys.includes(key)) return cell;
   return key;
+}
+
+/** What starts the row of the frame drawing `frameKey`: its cell's leading, drawn only in the
+ *  frame of the cell's shown tab, so it mounts once. */
+export function useTileLeading(frameKey: string): ReactNode {
+  const view = useContext(TileTabsContext);
+  if (!view?.leadingOf) return undefined;
+  const cell = cellOf(view.cells, frameKey);
+  return tabsOf(view.cells, cell).active === frameKey ? view.leadingOf(cell) : undefined;
 }
 
 const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
@@ -184,6 +196,7 @@ function CellFrame({
   // tab, so a rename or + New tab request opens once. A pin's overlay draws no bar.
   const shown = !overlay && tabs.active === tileKey;
   const [newTabOpen, setNewTabOpen] = useState(false);
+  const leading = useTileLeading(tileKey);
   useEffect(
     () => (shown && onNewTabRequest ? onNewTabRequest(cell, () => setNewTabOpen(true)) : undefined),
     [shown, cell, onNewTabRequest],

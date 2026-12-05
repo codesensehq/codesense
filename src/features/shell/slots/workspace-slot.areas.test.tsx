@@ -329,42 +329,34 @@ it("beside main, with nothing but main's workspace, it says so and draws no acti
   expect(beside.querySelector("[data-testid=slot-area-open-palette]")).toBeNull();
 });
 
-it.each([
-  [TEAM, true],
-  [null, false],
-])(
-  "as a slot with nothing bound and team %s, its line draws, and its empty state under it: %s",
-  (teamKey, drawn) => {
-    render(
-      <SlotFrame area="test-beside" label="Beside" teamKey={teamKey} asSlot strip={null}>
-        <WorkspaceSlot teamKey={teamKey} picker="window" />
-      </SlotFrame>,
-    );
-    expect(screen.getByTestId("test-beside-slot-no-workspace")).toHaveTextContent(
-      "Beside · No workspace",
-    );
-    const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
-    expect(empty.parentElement!.style.display === "none").toBe(!drawn);
-  },
-);
-
-it("as a slot with a pick at rest and nothing bound, it draws the pick, not the empty state", () => {
+it("as a slot with nothing bound and no team, only its inert line draws", () => {
   render(
-    <SlotFrame
-      area="test-beside"
-      label="Beside"
-      teamKey={TEAM}
-      asSlot
-      strip={null}
-      rest={<button type="button">Pick</button>}
-    >
+    <SlotFrame area="test-beside" label="Beside" teamKey={null} asSlot strip={null}>
+      <WorkspaceSlot teamKey={null} picker="window" />
+    </SlotFrame>,
+  );
+  expect(screen.getByTestId("test-beside-slot-no-workspace")).toHaveTextContent(
+    "Beside · No workspace",
+  );
+  expect(screen.queryByRole("button", { name: /^Beside pane:/ })).toBeNull();
+  const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
+  expect(empty.closest<HTMLElement>("[style]")!.style.display).toBe("none");
+});
+
+it("as a slot with nothing bound and a team, its ▾'s row heads its empty state, no line", () => {
+  render(
+    <SlotFrame area="test-beside" label="Beside" teamKey={TEAM} asSlot strip={null}>
       <WorkspaceSlot teamKey={TEAM} picker="window" />
     </SlotFrame>,
   );
-  expect(screen.getByRole("button", { name: "Pick" })).toBeInTheDocument();
   expect(screen.queryByTestId("test-beside-slot-no-workspace")).toBeNull();
+  const row = screen.getByTestId("tile-tab-bar");
+  expect(row.firstElementChild).toBe(
+    screen.getByRole("button", { name: "Beside pane: no workspace. Pick a workspace" }),
+  );
   const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
-  expect(empty.parentElement!.style.display).toBe("none");
+  expect(row.compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(empty.closest<HTMLElement>("[style]")).toBeNull();
 });
 
 it("hidden, the area lets focus go, though what held it is still in the page", () => {

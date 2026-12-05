@@ -122,9 +122,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // and viewer.close-tile — ⌥⇧⌘W).
     // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
     // + 2 (viewer.minimize-tile-group / viewer.restore-minimized-tile — ⌥⇧⌘M and ⌥⌘U).
-    // The bottom slot's label: + 1 (viewer.change-bottom-workspace — unbound, its picker).
+    // The bottom area's ▾: + 1 (viewer.change-bottom-workspace — unbound, its picker).
     // The bottom panel's mode: + 1 (viewer.panel-mode-bottom — unbound, over main or push).
-    // The right slot's label: + 1 (viewer.change-right-workspace — unbound, its picker).
+    // The right area's ▾: + 1 (viewer.change-right-workspace — unbound, its picker).
     // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
     // The file area's Send: + 1 (viewer.send-to-workspace — ⇧⌘S).
     expect(SHORTCUT_ACTIONS).toHaveLength(120);

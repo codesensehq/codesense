@@ -22,7 +22,14 @@
  * CLI area's strip here instead changes this file only.
  */
 import { TerminalSquare } from "lucide-react";
-import { useCallback, useContext, useMemo, useState, type SyntheticEvent } from "react";
+import {
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  type ReactNode,
+  type SyntheticEvent,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { tabTimerTarget, useTabTimers } from "@/features/viewer/hooks/use-session-timers";
@@ -261,9 +268,12 @@ function TabMarks({ tab, active, timed }: { tab: TerminalTab; active: boolean; t
 export function WorkspaceTileTabBar({
   teamKey,
   workspaceId,
+  leading,
 }: {
   teamKey: string;
   workspaceId: string;
+  /** Before the tabs: the area's workspace ▾ on the tile that carries it. */
+  leading?: ReactNode;
 }) {
   const { tabs, activeTabId, actions } = useWorkspaceTileTabs(teamKey, workspaceId);
   const names = useAgentNames(tabs);
@@ -334,6 +344,7 @@ export function WorkspaceTileTabBar({
   return (
     <>
       <TileTabBar
+        leading={leading}
         tabs={tileTabs}
         activeKey={activeKey}
         onSelect={(key) => {

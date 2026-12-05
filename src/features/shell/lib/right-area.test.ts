@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * Showing and hiding the right area, and where focus goes: hiding with focus in right moves it to
- * main, never the page; showing focuses right (its label at rest); with no stop in right to take
+ * main, never the page; showing focuses right (its workspace ▾ with nothing bound); with no stop in right to take
  * it (no context repo), main. ⌘J under the right slot is the right area's toggle, listed in ⌘K's
- * View group; ⌘K's change-workspace shows a hidden right before its picker opens.
+ * View group; ⌘K's change workspace shows a hidden area before its ▾ opens.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,9 +29,10 @@ import {
 } from "@/shared/tiling/landmarks";
 
 import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { registerAreaSwitcherOpener } from "@/features/viewer/lib/area-switcher-opener";
 import { getPanelFullscreen } from "@/shared/stores/panel-behaviour";
 
-import { openRightPicker, setRightAreaFullscreen, setRightAreaOpen } from "./right-area";
+import { openAreaSwitcher, setRightAreaFullscreen, setRightAreaOpen } from "./right-area";
 
 let cleanups: Array<() => void> = [];
 /** A stop in the page holding one button, which it returns. */
@@ -82,7 +83,7 @@ describe("setRightAreaOpen", () => {
     expect(document.activeElement).toBe(main);
   });
 
-  it("showing focuses right: its stop (its label) with nothing bound", () => {
+  it("showing focuses right: its stop (its ▾) with nothing bound", () => {
     useViewerStore.setState({ rightPaneOpen: false });
     stop(RIGHT_SLOT_STOP);
     setRightAreaOpen(true);
@@ -98,18 +99,20 @@ describe("setRightAreaOpen", () => {
   });
 });
 
-describe("openRightPicker", () => {
-  it("opens at once while right shows", () => {
-    const open = vi.fn(() => true);
-    openRightPicker(open);
+describe("openAreaSwitcher", () => {
+  it("opens the area's ▾ at once while it is drawn", () => {
+    const open = vi.fn();
+    const show = vi.fn();
+    cleanups.push(registerAreaSwitcherOpener("an-area", open));
+    openAreaSwitcher("an-area", show);
     expect(open).toHaveBeenCalledTimes(1);
+    expect(show).not.toHaveBeenCalled();
   });
 
-  it("shows a hidden right first, so its label has a place to draw", () => {
-    useViewerStore.setState({ rightPaneOpen: false });
-    const open = vi.fn(() => useViewerStore.getState().rightPaneOpen);
-    openRightPicker(open);
-    expect(open).toHaveReturnedWith(true);
+  it("shows a hidden area first, so its ▾ has a place to draw", () => {
+    const open = vi.fn();
+    openAreaSwitcher("an-area", () => cleanups.push(registerAreaSwitcherOpener("an-area", open)));
+    expect(open).toHaveBeenCalledTimes(1);
   });
 });
 
