@@ -72,7 +72,10 @@ test("the first click into a story's tile fills its header in and moves no tile 
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const before = await tileRects(page);
 
+  // The story's tile has no terminal yet, so its first control is the tab bar's + (at the body's
+  // top left), which opens the New tab menu; its Terminal row starts a shell in the story.
   await page.locator(`[data-tile-body="${STORY_WS}"]`).click({ position: { x: 20, y: 20 } });
+  await page.locator('[data-new-tab-row="Terminal"]').click();
   await expect(page.getByTestId("workspace-header-id")).toHaveText("431");
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const after = await tileRects(page);
