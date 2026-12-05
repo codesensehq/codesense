@@ -87,7 +87,8 @@ const seedLongChat = (page: Page) =>
     });
   });
 
-/** Scrolls the chat up, lands newer mail, and clicks Jump to latest: the chat is back at its end. */
+/** Scrolls the chat up, lands newer mail, clicks Jump to latest from the composer, then reveals a
+ *  terminal taller than the tile under the chat: the chat is back at its end. */
 async function jumpToLatest(page: Page) {
   const msgs = tile(page).getByTestId("ibx-msgs");
   await expect(msgs).toBeVisible();
@@ -110,8 +111,18 @@ async function jumpToLatest(page: Page) {
   });
   const jump = tile(page).getByRole("button", { name: /Jump to latest/ });
   await expect(jump).toBeVisible();
+  // A person clicks it from the composer, with focus there.
+  await tile(page).getByPlaceholder("Message Scout").focus();
   await jump.click();
   await expect(jump).toBeHidden();
+  // Then something under the chat reveals a part of a terminal taller than its tile: the chat
+  // must not be carried up with it (the same probe as the resize test's).
+  await tile(page).evaluate((body) => {
+    const probe = document.createElement("div");
+    probe.style.cssText = "height:900px;width:10px";
+    body.querySelector(".ibx-split-term")!.appendChild(probe);
+    probe.scrollIntoView({ block: "end" });
+  });
   await expect
     .poll(() => msgs.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
     .toBeLessThanOrEqual(1);
