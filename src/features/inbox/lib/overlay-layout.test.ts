@@ -49,11 +49,13 @@ describe("overlayLayout", () => {
     expect(overlayLayout(250, 700).recordFields).toEqual(["cost", "story"]);
   });
 
-  it("sets text at 13 px from 400 × 480, else 12 px, and avatars go when XS or short", () => {
+  it("sets text at 13 px from 400 × 480, else 12 px, and avatars stay small when XS or short and grow with the width", () => {
     expect(overlayLayout(400, 480).textPx).toBe(13);
     expect(overlayLayout(399, 480).textPx).toBe(12);
-    expect(overlayLayout(300, 700).avatars).toBe(false);
-    expect(overlayLayout(900, 250).avatars).toBe(false);
-    expect(overlayLayout(420, 690).avatars).toBe(true);
+    expect(overlayLayout(300, 700).avatars).toBe("sm");
+    expect(overlayLayout(900, 250).avatars).toBe("sm");
+    expect(overlayLayout(420, 690).avatars).toBe("sm");
+    expect(overlayLayout(500, 690).avatars).toBe("md");
+    expect(overlayLayout(820, 690).avatars).toBe("lg");
   });
 });

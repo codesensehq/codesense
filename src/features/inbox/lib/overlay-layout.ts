@@ -9,6 +9,8 @@ import { TILE_SHORT_BELOW_PX, TILE_XS_BELOW_PX } from "@/shared/tiling/size-clas
 export type OverlayWidth = "XS" | "S" | "M" | "L";
 export type OverlayHeight = "short" | "medium" | "tall";
 /** How the pins are drawn: side-by-side tiles, rows, a column beside the chat, or chips. */
+/** The sender avatar's size: small when narrow or short, the default at M, larger at L. */
+export type OverlayAvatarSize = "sm" | "md" | "lg";
 export type OverlayPinShape = "tiles" | "rows" | "rail" | "line";
 export type OverlayRecordField = "model" | "cost" | "files" | "time" | "story";
 
@@ -25,7 +27,7 @@ export interface OverlayLayout {
   pins: OverlayPinShape;
   /** Button labels fold into icons under 480 wide. */
   iconButtons: boolean;
-  avatars: boolean;
+  avatars: OverlayAvatarSize;
   textPx: 12 | 13;
 }
 
@@ -55,7 +57,7 @@ export function overlayLayout(w: number, h: number): OverlayLayout {
     recordFields,
     pins,
     iconButtons: w < 480,
-    avatars: width !== "XS" && !short,
+    avatars: short || width === "XS" || width === "S" ? "sm" : width === "M" ? "md" : "lg",
     textPx: w >= 400 && h >= 480 ? 13 : 12,
   };
 }

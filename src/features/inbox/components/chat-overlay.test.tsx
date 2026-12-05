@@ -768,14 +768,18 @@ describe("ChatOverlay", () => {
   });
 
   it.each([
-    [640, 480, true],
-    [250, 250, false],
+    [250, 700, "sm"],
+    [250, 250, "sm"],
+    [900, 250, "sm"],
+    [640, 480, "md"],
+    [900, 700, "lg"],
   ])(
-    "a %i × %i pane draws the run-start avatar of the agent's messages: %s",
-    async (w, h, drawn) => {
+    "a %i × %i pane draws the run-start avatar of the agent's messages, at size %s",
+    async (w, h, size) => {
       await renderOverlay(w, h);
+      expect(screen.getByTestId("chat-overlay")).toHaveAttribute("data-avatars", size);
       const first = document.querySelector(`[data-mid="${msgKey(MESSAGES[0]!)}"]`)!;
-      expect(first.querySelector(".ibx-av") !== null).toBe(drawn);
+      expect(first.querySelector(".ibx-av")).not.toBeNull();
       // Your own messages carry no avatar.
       const own = document.querySelector(`[data-mid="${msgKey(MESSAGES[1]!)}"]`)!;
       expect(own.querySelector(".ibx-av")).toBeNull();
