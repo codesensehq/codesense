@@ -19,6 +19,7 @@ import { projectSessionStatus } from "@/test/session-projection-fixture";
 import { restorePlatform, setPlatform } from "@/test/platform";
 import { REGISTERED_AGENT_CLIS } from "@/shared/lib/agent-runtimes";
 import { agentCliLabel } from "@/shared/lib/agent-clis";
+import { LiveAgents } from "@/features/agents-live/components/live-agents";
 import { NEW_WORKSPACE_TERMINAL_EVENT } from "../lib/new-workspace-terminal";
 
 let listResult: AgentSessionRow[] = [];
@@ -9507,6 +9508,32 @@ describe("with tiles on, the list names no team", () => {
       expect(screen.getByLabelText("Find agents")).toHaveValue("");
       expect(setAgentsPaneTeamScope.mock.calls.length > 0).toBe(!on);
     });
+  });
+
+  it("Live agents is teamless by its own prop, with tiles off: one team's rows, a cost cell, no Pin or team control", async () => {
+    tilesOn = false;
+    twoTeams();
+    openedTeamsMock = ["team-1", "acme:ops"];
+    const state = useAgentStateStore.getState();
+    for (const r of listResult) state.setProcessAgent(r.sessionId!, "claude");
+    publishProjectionOwners({ sessions: listResult, error: null });
+    fixtureTeamKey = "team-1";
+    render(<LiveAgents teamKey="team-1" />);
+    await screen.findByRole("button", { name: agentRow(/worker/) });
+    // Only the open context repo's sessions.
+    expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
+    expect(document.querySelectorAll("[data-agent-handle]").length).toBe(3);
+    // No team in the DOM: no group, chip, filter or heading.
+    expect(screen.queryByRole("group", { name: "Agents view" })).toBeNull();
+    expect(document.querySelector(".ag-fm-team, [data-team], .ag-team-head")).toBeNull();
+    expect(screen.queryByText(/acme/i)).toBeNull();
+    // No Pin; each row shows an unpriced cost cell.
+    expect(document.querySelector("[data-testid='agent-row-pin']")).toBeNull();
+    const costs = document.querySelectorAll("[data-testid='agent-cost']");
+    expect(costs.length).toBe(3);
+    expect(costs[0]).toHaveAttribute("title", "No rate for this session's model yet");
+    expect(screen.queryByRole("iframe" as never)).toBeNull();
+    expect(document.querySelector("iframe")).toBeNull();
   });
 
   it("a saved By team arrange shows as By status and stays saved; tiles off brings By team back", async () => {

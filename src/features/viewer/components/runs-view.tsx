@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 import { Search, X } from "lucide-react";
 
@@ -53,9 +53,13 @@ export function useRunHistory(active: boolean): RunOutcomeRead[] | null {
 export function RunsView({
   teamKey,
   runs,
+  byDay = false,
 }: {
   teamKey: string;
   runs: readonly RunOutcomeRead[] | null;
+  /** Live's history: rows grouped by day, each with its start, end, agent and cost (a dash where
+   *  the run does not say). */
+  byDay?: boolean;
 }): React.JSX.Element {
   const [query, setQuery] = useState("");
   // Only the team whose agent area is showing the output marks its row.
@@ -109,19 +113,52 @@ export function RunsView({
           </div>
         ) : (
           <ul>
-            {shown.map((read) => (
-              <RunRow
-                key={read.outcome.run_id}
-                read={read}
-                nowMs={nowMs}
-                open={read.outcome.run_id === openRunId}
-              />
-            ))}
+            {shown.map((read, i) => {
+              const day = byDay ? dayOf(read) : null;
+              return (
+                <Fragment key={read.outcome.run_id}>
+                  {day !== null && (i === 0 || dayOf(shown[i - 1]) !== day) && (
+                    <li
+                      role="presentation"
+                      data-testid="run-day"
+                      className="px-3 pb-0.5 pt-2 text-[11px] text-[var(--ag-faint)]"
+                    >
+                      {day} · {shown.filter((r) => dayOf(r) === day).length}
+                    </li>
+                  )}
+                  <RunRow
+                    read={read}
+                    nowMs={nowMs}
+                    open={read.outcome.run_id === openRunId}
+                    detailed={byDay}
+                  />
+                </Fragment>
+              );
+            })}
           </ul>
         )}
       </div>
     </section>
   );
+}
+
+const NO_VALUE = "—";
+const dayFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
+/** The local day a run ended, as a heading. */
+function dayOf(read: RunOutcomeRead): string {
+  const ended = Date.parse(read.outcome.ended_at);
+  return Number.isFinite(ended) ? dayFormat.format(ended) : NO_VALUE;
+}
+
+function timeOf(iso: string | null | undefined): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) ? timeFormat.format(ms) : NO_VALUE;
 }
 
 function runSearchText(read: RunOutcomeRead): string {
@@ -141,19 +178,29 @@ function RunRow({
   read,
   nowMs,
   open,
+  detailed = false,
 }: {
   read: RunOutcomeRead;
   nowMs: number;
   open: boolean;
+  detailed?: boolean;
 }): React.JSX.Element {
   const { outcome } = read;
   const status = validatedOutcomeChip(read.validated);
   const words = AGENT_STATUS_WORDS[status];
   const label = runLabel(outcome.story_id) ?? outcome.run_id;
   const endedMs = Date.parse(outcome.ended_at);
-  const detail = [words, runKind(read), Number.isFinite(endedMs) && formatAgo(endedMs, nowMs)]
-    .filter(Boolean)
-    .join(" · ");
+  // The run record names no agent or cost yet; those show a dash rather than a guess.
+  const detail = detailed
+    ? [
+        words,
+        `${timeOf(outcome.started_at)}–${timeOf(outcome.ended_at)}`,
+        `agent ${NO_VALUE}`,
+        `cost ${NO_VALUE}`,
+      ].join(" · ")
+    : [words, runKind(read), Number.isFinite(endedMs) && formatAgo(endedMs, nowMs)]
+        .filter(Boolean)
+        .join(" · ");
   return (
     <li>
       <div className="ag-row" data-current={open || undefined}>

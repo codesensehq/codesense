@@ -90,7 +90,11 @@ export function NavAgentsSection({ teamKey }: { teamKey: string }) {
           hidden={id !== tab}
           className="flex min-h-0 flex-1 flex-col pt-1.5"
         >
-          {id === "management" ? <NavAgentsView /> : <LiveAgents teamKey={teamKey} density="nav" />}
+          {id === "management" ? (
+            <NavAgentsView />
+          ) : (
+            <LiveAgents teamKey={teamKey} density="nav" active={id === tab} />
+          )}
         </div>
       ))}
     </div>

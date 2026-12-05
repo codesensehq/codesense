@@ -98,7 +98,8 @@ export interface PaneRowsInput {
   pinnedVisibleMax: number;
   teams: readonly PlannedTeam[];
   /** False draws no team head or team fold; By manager then lists every team's manager trees, then
-   *  one "No manager" group. Omitted, team heads show. */
+   *  one "No manager" group, and By workspace lists the workspace cards with no team above them.
+   *  Omitted, team heads show. */
   teamHeads?: boolean;
   arrange: AgentListArrange;
   /** Agents for the status arrangement, sorted by attention, with their rank and team. */
@@ -233,18 +234,22 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
 
   for (const team of input.teams) {
     const teamKey = team.teamKey;
-    const folded = !input.filtering && input.collapsed?.[teamFoldKey(teamKey)] === true;
+    // Without team heads there is no team fold either: the team's cards are the top level.
+    const heads = input.teamHeads !== false;
+    const folded = heads && !input.filtering && input.collapsed?.[teamFoldKey(teamKey)] === true;
     const needCount =
       input.teamNeedCounts?.[teamKey] ??
       team.rows.filter((r) => input.needs.has(agentRowKey(r.teamKey ?? teamKey, r.row.handle)))
         .length;
-    rows.push({
-      kind: "team",
-      key: `team:${teamKey}`,
-      teamKey,
-      folded,
-      needCount,
-    });
+    if (heads) {
+      rows.push({
+        kind: "team",
+        key: `team:${teamKey}`,
+        teamKey,
+        folded,
+        needCount,
+      });
+    }
     if (folded) continue;
     if (input.arrange === "manager") {
       const { unmanaged, walk } = pushManagerTrees(team);

@@ -29,6 +29,12 @@ export interface AgentListReference {
   crewLead?: boolean;
   statusGroup?: 0 | 1 | 2 | 3;
 }
+/** One live session's cost, from the topic's `sessionCost` rows: `costUsd` is null when a model it
+ *  used has no rate, so the session shows no price rather than a wrong one. */
+export interface SessionCostRow {
+  costUsd: number | null;
+  unpricedModels?: readonly string[];
+}
 type WorkspaceMap = Record<string, readonly Workspace[]>;
 type ClosedMap = Record<string, Record<string, { workspace: Workspace }>>;
 const EMPTY_NODES: AgentTreeNode[] = [];
@@ -108,6 +114,8 @@ export type SessionsUpdater =
   | ((previous: AgentSessionRow[] | null) => AgentSessionRow[] | null);
 export const useAgentListProjectionStore = create<{
   spend: Record<string, SpendCapView>;
+  /** By session ref; empty until the backend publishes cost rows. */
+  sessionCost: Record<string, SessionCostRow>;
   references: AgentListReference[];
   statusReferences: AgentListReference[];
   sessions: AgentSessionRow[] | null;
@@ -119,6 +127,7 @@ export const useAgentListProjectionStore = create<{
   setSessions: (next: SessionsUpdater) => void;
 }>()((set) => ({
   spend: {},
+  sessionCost: {},
   references: EMPTY_REFS,
   statusReferences: EMPTY_REFS,
   sessions: null,
@@ -207,7 +216,7 @@ export async function readAgentListTeam(row: AgentSessionRow): Promise<string | 
   if (!find()) {
     const value = await liveHub.snapshot("agentList", "all");
     references = value.snapshot.filter(
-      (ref) => typeof ref.sessionRef === "string",
+      (ref) => typeof ref.sessionRef === "string" && ref.rowType !== "sessionCost",
     ) as unknown as AgentListReference[];
   }
   return find()?.teamKey ?? null;
@@ -246,12 +255,23 @@ export function watchAgentList(): () => void {
               .filter((row) => row.rowType === "spend")
               .map((row) => [`${row.scopeKind}:${row.key}`, row.spend as unknown as SpendCapView]),
           ),
+          sessionCost: Object.fromEntries(
+            value.snapshot
+              .filter((row) => row.rowType === "sessionCost" && typeof row.sessionRef === "string")
+              .map((row) => [
+                row.sessionRef as string,
+                {
+                  costUsd: typeof row.costUsd === "number" ? row.costUsd : null,
+                  unpricedModels: row.unpricedModels as string[] | undefined,
+                },
+              ]),
+          ),
           homeTeam:
             (value.snapshot.find((row) => row.rowType === "state")?.homeTeam as string) ?? null,
           teamOrder:
             (value.snapshot.find((row) => row.rowType === "state")?.teamOrder as string[]) ?? [],
           references: value.snapshot.filter(
-            (row) => typeof row.sessionRef === "string",
+            (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
           ) as unknown as AgentListReference[],
           partial: !value.snapshot.find((row) => row.rowType === "state")?.ready,
           error: null,
@@ -313,7 +333,7 @@ export function useAgentStatusOrder(enabled: boolean): readonly AgentListReferen
     return liveHub.watch("agentList", "all|status", (value) =>
       useAgentListProjectionStore.setState({
         statusReferences: value.snapshot.filter(
-          (row) => typeof row.sessionRef === "string",
+          (row) => typeof row.sessionRef === "string" && row.rowType !== "sessionCost",
         ) as unknown as AgentListReference[],
       }),
     );
