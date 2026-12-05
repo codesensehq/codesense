@@ -87,6 +87,31 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the open pin's overlay only: keydown (Esc), a capture pointerdown and window blur that collapse it, and one lookup of its own body by tile key, which is unique to the window; mounted once by the workbench, outside every team, and attached only while an overlay is open.",
   },
+  "src/features/shell/components/tile-drop-handler.ts": {
+    count: 2,
+    reason:
+      "two lookups of the window's one title bar and one file-area row by test id, read once at drop time for the user's own drag; both exist once per window, outside every team, so no hidden team can answer.",
+  },
+  "src/features/shell/components/workbench.tsx": {
+    count: 1,
+    reason:
+      "window resize listener that re-measures the workbench's own element for the one window-level bar over it; it reads geometry only and takes no input, and is mounted once by the workbench outside every team.",
+  },
+  "src/features/shell/file-area/file-area-hint.tsx": {
+    count: 2,
+    reason:
+      "pointerover and pointerout only record whether the pointer is on a nav file row, to hide the hint (no action, no id lookup); the hint is mounted once with the file area, outside every team.",
+  },
+  "src/features/shell/file-area/file-area-region.tsx": {
+    count: 2,
+    reason:
+      "focusin and focusout only record whether focus is inside the file area (no action, no id lookup); the area is one window-level region beside main's slot, outside every team.",
+  },
+  "src/features/shell/file-area/file-area.ts": {
+    count: 3,
+    reason:
+      "lookups of the window's one file-area tab list and its tabs by role and the area's own data attribute, and of the focused element; the area is one window-level region, outside every team, so no hidden team holds a match.",
+  },
   "src/features/shell/components/status-line.tsx": {
     count: 1,
     reason:
@@ -465,9 +490,14 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     reason: "one app-level provider mounted in main.tsx outside every team; one request at a time.",
   },
   "src/features/viewer/components/shared-workspace-tray.tsx": {
+    count: 2,
+    reason:
+      "with tiles on, puts the open-work strip in the title bar's top-row slot, or in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
+  },
+  "src/features/viewer/components/tile-tab-frame.tsx": {
     count: 1,
     reason:
-      "with tiles on, puts the open-work strip in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
+      "portals a tile's tab bar into the column bar its own tile host drew in that host's top row, not to the body; the bar and its tile stay inside the team's hidden wrapper.",
   },
   "src/features/viewer/components/workspace-tray.tsx": {
     count: 1,
