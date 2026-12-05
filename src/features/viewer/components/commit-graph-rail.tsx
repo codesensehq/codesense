@@ -287,49 +287,52 @@ export function CommitGraphRail({
 
   const laneCount = Math.max(1, layout.width);
 
+  const renderWorking = useCallback(
+    () => (
+      <button
+        type="button"
+        onClick={() => setSelectedSha(activeTabSessionId ?? "", null)}
+        aria-pressed={selectedSha === null}
+        data-testid="commit-row-working"
+        className={cn(
+          "flex h-full w-full items-center gap-2 rounded px-1 text-left text-xs transition-colors",
+          selectedSha === null ? "bg-[var(--muted)]" : "hover:bg-[var(--muted)]/50",
+        )}
+      >
+        <span className="shrink-0" style={{ width: LANE_W }} aria-hidden>
+          <svg width={LANE_W} height={rowH}>
+            <circle
+              cx={LANE_W / 2}
+              cy={rowH / 2}
+              r={NODE_R}
+              fill="none"
+              stroke={history ? WORKING_COLOR : "var(--foreground)"}
+              strokeWidth={1.5}
+              strokeDasharray="2 2"
+            />
+          </svg>
+        </span>
+        {history ? (
+          <span className="flex min-w-0 flex-col justify-center">
+            <span className="font-medium text-[var(--foreground)]">Working changes</span>
+            {working && (
+              <span className="truncate text-[0.65rem] text-[var(--node-text-muted)]">
+                {working.files} {working.files === 1 ? "file" : "files"} · +{working.added} −
+                {working.removed} · not committed
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className="font-medium text-[var(--foreground)]">Working tree</span>
+        )}
+      </button>
+    ),
+    [activeTabSessionId, selectedSha, setSelectedSha, history, working, rowH],
+  );
+
   const renderItem = useCallback(
     (item: RailItem) => {
-      if (item.kind === "working") {
-        return (
-          <button
-            type="button"
-            onClick={() => setSelectedSha(activeTabSessionId ?? "", null)}
-            aria-pressed={selectedSha === null}
-            data-testid="commit-row-working"
-            className={cn(
-              "flex h-full w-full items-center gap-2 rounded px-1 text-left text-xs transition-colors",
-              selectedSha === null ? "bg-[var(--muted)]" : "hover:bg-[var(--muted)]/50",
-            )}
-          >
-            <span className="shrink-0" style={{ width: LANE_W }} aria-hidden>
-              <svg width={LANE_W} height={rowH}>
-                <circle
-                  cx={LANE_W / 2}
-                  cy={rowH / 2}
-                  r={NODE_R}
-                  fill="none"
-                  stroke={history ? WORKING_COLOR : "var(--foreground)"}
-                  strokeWidth={1.5}
-                  strokeDasharray="2 2"
-                />
-              </svg>
-            </span>
-            {history ? (
-              <span className="flex min-w-0 flex-col justify-center">
-                <span className="font-medium text-[var(--foreground)]">Working changes</span>
-                {working && (
-                  <span className="truncate text-[0.65rem] text-[var(--node-text-muted)]">
-                    {working.files} {working.files === 1 ? "file" : "files"} · +{working.added} −
-                    {working.removed} · not committed
-                  </span>
-                )}
-              </span>
-            ) : (
-              <span className="font-medium text-[var(--foreground)]">Working tree</span>
-            )}
-          </button>
-        );
-      }
+      if (item.kind === "working") return renderWorking();
       if (item.kind === "sentinel") {
         return <LoadMoreSentinel onReach={loadMore} count={entries.length} loading={loadingMore} />;
       }
@@ -350,15 +353,14 @@ export function CommitGraphRail({
       );
     },
     [
-      activeTabSessionId,
+      renderWorking,
       selectedSha,
+      activeTabSessionId,
       setSelectedSha,
       laneCount,
       headIndex,
       compact,
       history,
-      working,
-      rowH,
       detached,
       now,
       loadMore,
@@ -367,12 +369,20 @@ export function CommitGraphRail({
     ],
   );
 
+  // The history variant keeps its working-changes row above the graph's own states: what is
+  // uncommitted doesn't depend on the commit graph loading.
+  const pinnedWorking =
+    history && !hideWorking ? <div style={{ height: rowH }}>{renderWorking()}</div> : null;
+
   if (loading) {
     return (
-      <div className="space-y-1.5 p-1" aria-hidden data-testid="commit-graph-skeleton">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-8 animate-pulse rounded bg-[var(--muted)]/50" />
-        ))}
+      <div>
+        {pinnedWorking}
+        <div className="space-y-1.5 p-1" aria-hidden data-testid="commit-graph-skeleton">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-8 animate-pulse rounded bg-[var(--muted)]/50" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -383,9 +393,12 @@ export function CommitGraphRail({
   // appending (the sentinel's key is stable on error, so it won't retry-loop).
   if (error && entries.length === 0) {
     return (
-      <p className="px-1 py-1 text-xs text-[var(--destructive)]" data-testid="commit-graph-error">
-        Couldn’t load the commit graph.
-      </p>
+      <div>
+        {pinnedWorking}
+        <p className="px-1 py-1 text-xs text-[var(--destructive)]" data-testid="commit-graph-error">
+          Couldn’t load the commit graph.
+        </p>
+      </div>
     );
   }
 

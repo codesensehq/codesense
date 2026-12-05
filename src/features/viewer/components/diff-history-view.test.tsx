@@ -182,4 +182,16 @@ describe("DiffHistoryView", () => {
     render(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />);
     expect(screen.getByText("HEAD (detached)")).toBeInTheDocument();
   });
+
+  it("keeps the working changes row while the graph loads or fails", () => {
+    graphMock.mockReturnValue({ ...graphMock(), entries: [], loading: true });
+    const { rerender } = render(
+      <DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />,
+    );
+    expect(screen.getByRole("button", { name: /Working changes/ })).toBeInTheDocument();
+    graphMock.mockReturnValue({ ...graphMock(), entries: [], loading: false, error: "boom" });
+    rerender(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />);
+    expect(screen.getByRole("button", { name: /Working changes/ })).toBeInTheDocument();
+    expect(screen.getByTestId("commit-graph-error")).toBeInTheDocument();
+  });
 });
