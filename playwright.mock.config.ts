@@ -82,7 +82,7 @@ export default defineConfig({
     {
       name: "tiles-main-workspace-chromium",
       testMatch:
-        /tiles\/(?:main-workspace|terminal-one-copy|bottom-slot|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-workspace|agent-flip-main-slot|nav-stays-put|panes-leave-nav)\.spec\.ts$/,
+        /tiles\/(?:main-workspace|terminal-one-copy|bottom-slot|tile-drag-terminal|story-header-row|named-workspace-header|strip-close|agent-open|file-tile\.open-focuses|foreman-workspace|agent-flip-main-slot|agent-tile-chat-bottom|nav-stays-put|panes-leave-nav)\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         storageState: {
