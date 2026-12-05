@@ -92,7 +92,12 @@ import {
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
-import { RIGHT_AREA, openRightPicker, toggleRightArea } from "@/features/shell/lib/right-area";
+import {
+  RIGHT_AREA,
+  openRightPicker,
+  setRightAreaFullscreen,
+  toggleRightArea,
+} from "@/features/shell/lib/right-area";
 import { focusedSlotArea } from "@/features/shell/slots/slot-areas";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
@@ -127,7 +132,7 @@ import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { PANEL_LABELS, panelModeLabel, type PanelId } from "@/shared/lib/panel-behaviour";
-import { getPanelMode, togglePanelMode } from "@/shared/stores/panel-behaviour";
+import { getPanelFullscreen, getPanelMode, togglePanelMode } from "@/shared/stores/panel-behaviour";
 import {
   closeWorkspaceInShell,
   endWorkspaceInShell,
@@ -286,8 +291,12 @@ const panelModeAction = (panel: PanelId, wired: () => boolean): ShortcutAction =
   windowScope: "main",
   run: () => togglePanelMode(panel),
 });
+/** Whether the full-screen key acts on the right area: under the right slot, while the area has
+ *  focus or fills the window. Elsewhere it is the CLI pane's. */
+const fullScreenIsRight = () =>
+  inRightSlot() && (focusedSlotArea() === RIGHT_AREA || getPanelFullscreen("right"));
 const slotHasNoFullScreen = () =>
-  inBottomSlot()
+  inBottomSlot() && !fullScreenIsRight()
     ? "The bottom slot has no full screen; drag its top edge to make it taller."
     : undefined;
 /** The main window's F6 stops: with the bottom slot, its strip leads the slot's stops; with main
@@ -651,8 +660,9 @@ const shortcutActions: readonly ShortcutAction[] = [
       revealOrToggleTerminal(teamKey);
     },
   },
-  // Only the bottom panel reads its mode, while the bottom is a workspace slot.
+  // A panel reads its mode while it is a workspace slot.
   panelModeAction("bottom", inBottomSlot),
+  panelModeAction("right", inRightSlot),
   {
     id: "viewer.toggle-nav",
     label: "Toggle Sidebar",
@@ -731,14 +741,15 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+\\",
     scope: "team",
     windowScope: "main",
-    // The bottom slot has no full screen.
-    available: notBottomSlot,
+    // The bottom slot has no full screen; the right area has, while it has focus.
+    available: () => notBottomSlot() || fullScreenIsRight(),
     unlisted: slotHasNoFullScreen,
     run: () => {
       // Console↔shared is a flip of the CLI's layout, one for every team; it works in the
       // empty state, like the terminal toggle above.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
+      if (fullScreenIsRight()) return setRightAreaFullscreen(!getPanelFullscreen("right"));
       useViewerStore.getState().toggleConsoleShared();
     },
   },

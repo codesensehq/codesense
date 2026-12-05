@@ -14581,7 +14581,7 @@ export function viewerMirrorFields(state: ViewerState): Record<string, unknown> 
     softClosedWorkspaces: state.softClosedWorkspaces,
     statusNavPinnedPaths: state.statusNavPinnedPaths,
     terminalTabs: terminalTabMirrorRows(state),
-    // Only while on: MCP refuses `rightPaneOpen` then, as there is no right pane.
+    // Only while on: `rightPaneOpen` then shows and hides the right area.
     ...(isRightSlot(state) ? { rightSlot: true } : {}),
   };
 }

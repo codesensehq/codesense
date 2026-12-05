@@ -7,6 +7,7 @@ import {
   SquareDashed,
   PanelBottom,
   FolderGit2,
+  type LucideIcon,
 } from "lucide-react";
 
 import { InfoTip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -41,7 +42,7 @@ import { TileArrangeMenu } from "./tile-arrange-menu";
 
 /** Which edge of the window the chrome rides: tooltips and the preset popover open
  *  away from it. */
-type TipSide = "top" | "bottom";
+export type TipSide = "top" | "bottom";
 
 /**
  * SW-EW-35: the CLI's own bottom-chrome controls, rendered as the right-pinned
@@ -246,6 +247,15 @@ function PresetButton({
   );
 }
 
+/** A panel other than the CLI pane filling the window through the same toggle: whether it does,
+ *  the flip, and what its restore reads and shows. */
+export interface PanelFullScreen {
+  active: boolean;
+  toggle: () => void;
+  restoreLabel: string;
+  restoreIcon: LucideIcon;
+}
+
 /** SW-EW-35 AC-5: the full-screen / console toggle. A genuine toggle of the
  *  store's `toggleConsoleShared` (console↔shared) — NOT a hand-rolled
  *  `lastTerminalMode` round-trip: `setLayoutMode` records `lastTerminalMode` for
@@ -259,13 +269,14 @@ function PresetButton({
  *  SW-EW-34: this is the sole exit-full-screen affordance now (the title-bar
  *  `ConsoleTabs` row was retired). The rebindable `viewer.toggle-console`
  *  keystroke shows in the tooltip. */
-function ConsoleToggle({ side }: { side: TipSide }) {
+export function ConsoleToggle({ side, panel }: { side: TipSide; panel?: PanelFullScreen }) {
   const consoleShortcut = useEffectiveShortcut("viewer.toggle-console");
-  const isConsole = useIsConsole();
-  const onClick = () => getViewerState().toggleConsoleShared();
+  const cliConsole = useIsConsole();
+  const isConsole = panel ? panel.active : cliConsole;
+  const onClick = panel ? panel.toggle : () => getViewerState().toggleConsoleShared();
 
-  const label = isConsole ? "Back to bottom pane" : "Full screen";
-  const Icon = isConsole ? PanelBottom : SquareDashed;
+  const label = isConsole ? (panel?.restoreLabel ?? "Back to bottom pane") : "Full screen";
+  const Icon = isConsole ? (panel?.restoreIcon ?? PanelBottom) : SquareDashed;
 
   return (
     <Tooltip>

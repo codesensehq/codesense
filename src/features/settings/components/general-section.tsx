@@ -76,7 +76,7 @@ import {
   setSlotDashboard,
 } from "@/features/dashboard/lib/dashboard-profile";
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
-import { isBottomSlot } from "@/features/viewer/lib/terminal-column";
+import { isBottomSlot, isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { dockChoice } from "@/features/shell/slots/dock-slot-host";
 import { dashboardIdentity } from "@/features/shell/slots/slot-fallback-strip";
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
@@ -387,6 +387,11 @@ const GENERAL_ROW_SPECS = {
     label: PANEL_LABELS.bottom,
     keywords: ["bottom", "slot", "panel", "over", "overlay", "push", "main", "terminal", "cli"],
   },
+  rightPanelMode: {
+    key: "rightPanelMode",
+    label: PANEL_LABELS.right,
+    keywords: ["right", "slot", "area", "panel", "over", "overlay", "push", "main", "workspace"],
+  },
   openForemanOnStart: {
     key: "openForemanOnStart",
     label: "Open the Foreman when CodeSense starts",
@@ -465,6 +470,7 @@ export function GeneralSection({ query }: { query: string }) {
   const visibleCount = visibleKeys.length;
   const visibleSet = new Set(visibleKeys);
   const bottomSlot = useViewerStore(isBottomSlot);
+  const rightSlot = useViewerStore(isRightSlot);
   const announcement = query.trim().length > 0 ? `${visibleCount} settings shown` : "";
 
   return (
@@ -534,6 +540,13 @@ export function GeneralSection({ query }: { query: string }) {
               panel="bottom"
               label={GENERAL_ROW_SPECS.bottomPanelMode.label}
               wired={bottomSlot}
+            />
+          )}
+          {visibleSet.has("rightPanelMode") && (
+            <PanelModeRow
+              panel="right"
+              label={GENERAL_ROW_SPECS.rightPanelMode.label}
+              wired={rightSlot}
             />
           )}
           {visibleSet.has("summaryHeadings") && <SummaryHeadingsRow />}
@@ -1879,7 +1892,8 @@ function TilesRow() {
 
 const PANEL_MODE_FOOTERS: Record<PanelId, string> = {
   nav: "Over main, the sidebar leaves main its width; pushing, main narrows beside it.",
-  right: "Over main, the right panel leaves main its width; pushing, main narrows beside it.",
+  right:
+    "Over main, the right area opens at its width and main keeps its size; pushing, main narrows beside it.",
   bottom:
     "Over main, the bottom slot opens at its height and main keeps its size; pushing, main shrinks above it.",
 };
@@ -1887,7 +1901,7 @@ const PANEL_MODE_FOOTERS: Record<PanelId, string> = {
 /** Why a panel's mode is off while that panel doesn't follow it. */
 const PANEL_MODE_UNWIRED: Record<PanelId, string> = {
   nav: "The sidebar pushes main aside for now.",
-  right: "The right panel pushes main aside for now.",
+  right: "Applies while the right is a workspace slot.",
   bottom: "Applies while the bottom is a workspace slot.",
 };
 

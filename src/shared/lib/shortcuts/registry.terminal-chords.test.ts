@@ -109,6 +109,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.move-tile-tab-to", "", ""],
   ["viewer.change-bottom-workspace", "", ""],
   ["viewer.panel-mode-bottom", "", ""],
+  ["viewer.panel-mode-right", "", ""],
   ["viewer.change-right-workspace", "", ""],
   ["viewer.split-terminal", "CmdOrCtrl+D", "CmdOrCtrl+Shift+D"],
   ["viewer.reopen-closed-tab", "CmdOrCtrl+Shift+T", ""],

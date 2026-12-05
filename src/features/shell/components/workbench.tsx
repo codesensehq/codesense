@@ -16,7 +16,15 @@ import {
   startSwitchProfile,
   useSwitchCommitMark,
 } from "@/shared/lib/switch-profile";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import {
   DndContext,
   DragOverlay,
@@ -78,14 +86,27 @@ import { panelLayout } from "@/shared/lib/panel-behaviour";
 import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { usePanelMode } from "@/shared/stores/panel-behaviour";
+import {
+  setPanelSize,
+  usePanelFullscreen,
+  usePanelMode,
+  usePanelSize,
+} from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
 import { FILE_AREA_DEFAULT_SPLIT, isFileAreaOpen } from "@/shared/stores/file-area-state";
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
-import { RIGHT_AREA, revealRightArea, setRightAreaOpen } from "@/features/shell/lib/right-area";
+import {
+  RIGHT_AREA,
+  revealRightArea,
+  setRightAreaFullscreen,
+  setRightAreaOpen,
+} from "@/features/shell/lib/right-area";
 import { rightRange, rightShare } from "@/features/shell/lib/right-width";
 import { SlotLabel } from "@/features/viewer/components/slot-label";
+import { ConsoleToggle } from "@/features/viewer/components/cli-bottom-chrome";
+import { FullscreenOverlayShell } from "@/features/viewer/components/fullscreen-overlay-shell";
+import { PanelRight } from "lucide-react";
 
 import { usePanelRegistry } from "../right-pane/panel-registry";
 import { selectRenderableLayout } from "../right-pane/right-pane-layout";
@@ -299,17 +320,26 @@ export function Workbench() {
   // edge's range: `right-width.ts`), else its upright label in a 30px column with no edge; hidden
   // (`rightPaneOpen` off) it stays mounted and its edge is the way back.
   const rightSlot = edgeShown === "slot";
-  const setRightPaneRatio = useViewerStore((s) => s.setRightPaneRatio);
   const rightBound = useAreaState(RIGHT_AREA, cliTeam).bound !== null;
   // Right's share of the upper row, which spans the main row: `rightWidth` of the kept ratio.
   const rowPx = useRightBarDock((s) => s.mainRow);
-  const rightDrawn = rightShare(rowPx, navPx, rightPaneRatio);
+  const rightDrawn = rightShare(rowPx, navPx, usePanelSize("right") ?? rightPaneRatio);
   // Right's column width, a share of the upper row (the left column's width): while its edge is
   // dragged, the drag's share. Opened over main, the bottom stops at its left edge, never over it.
-  const rightWidth = rightBound
-    ? `calc((1 - var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})) * 100%)`
-    : `${RIGHT_AT_REST_PX}px`;
+  const rightSplit = `var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})`;
+  const rightWidth = rightBound ? `calc((1 - ${rightSplit}) * 100%)` : `${RIGHT_AT_REST_PX}px`;
   const bottomBesideRight = bottomOver && rightSlot && rightPaneOpen;
+  // Showing its workspace, right opens over main or pushes it aside, as its panel mode says, and
+  // fills the window while its full screen is on (over main and the bottom, which stay mounted).
+  const rightShown = rightBound && rightPaneOpen;
+  const rightFull = usePanelFullscreen("right") && rightShown;
+  // Full screen, it lies in the flow as pushing does: over main, its layer would hold the overlay
+  // under the bottom's.
+  const rightMode = usePanelMode("right");
+  const rightLayout = panelLayout("right", rightFull ? "push" : rightMode, {
+    share: rightSplit,
+    size: rightWidth,
+  });
   // The first time the right slot is on, right shows (its label); a hide after that stands. The
   // saved state is loaded: the app mounts the workbench only once it is.
   useEffect(() => {
@@ -404,7 +434,9 @@ export function Workbench() {
     <div
       data-testid="workbench-viewer-region"
       className={`relative flex ${mainSlot ? "flex-row" : "flex-col"} overflow-hidden min-h-0`}
-      style={rightSlot ? { flex: "1 1 0", minWidth: 0 } : upperStyle}
+      style={
+        rightSlot ? { flex: "1 1 0", minWidth: 0, ...(rightShown && rightLayout.main) } : upperStyle
+      }
     >
       {showTeamEmptyState && (
         <div className="flex-1 min-h-0 overflow-hidden">
@@ -547,7 +579,7 @@ export function Workbench() {
                     axis="horizontal"
                     place="right"
                     mainRatio={1 - rightDrawn}
-                    setMainRatio={(r) => setRightPaneRatio(Math.round((1 - r) * 10000) / 10000)}
+                    setMainRatio={(r) => setPanelSize("right", Math.round((1 - r) * 10000) / 10000)}
                     dragVar={RIGHT_SPLIT_VAR}
                     collapsed={!rightPaneOpen}
                     // Only to reopen: open, right's edge only resizes (⌘J hides it).
@@ -556,6 +588,8 @@ export function Workbench() {
                     range={(row) => rightRange(row, navPx)}
                     format={(px, row) => `${px} px, ${row > 0 ? Math.round((px / row) * 100) : 0}%`}
                     hiddenName="right area"
+                    offset={(rightShown && rightLayout.edgeOffset) || undefined}
+                    menu={<PanelModeMenu panel="right" />}
                     data-testid="right-slot-edge"
                   />
                 )}
@@ -564,7 +598,7 @@ export function Workbench() {
                   className="flex min-h-0 overflow-hidden"
                   style={{
                     // Drawn at `rightWidth`; while the edge is dragged, at the drag's share.
-                    flex: `0 0 ${rightWidth}`,
+                    ...(rightBound ? rightLayout.panel : { flex: `0 0 ${rightWidth}` }),
                     display: rightPaneOpen ? undefined : "none",
                   }}
                 >
@@ -581,11 +615,13 @@ export function Workbench() {
                     }
                     rest={cliTeam && <SlotLabel slot="right" upright teamKey={cliTeam} />}
                   >
-                    <WorkspaceSlot
-                      teamKey={cliTeam}
-                      shown={rightPaneOpen}
-                      reveal={revealRightArea}
-                    />
+                    <RightFullScreen on={rightFull}>
+                      <WorkspaceSlot
+                        teamKey={cliTeam}
+                        shown={rightPaneOpen}
+                        reveal={revealRightArea}
+                      />
+                    </RightFullScreen>
                   </SlotFrame>
                 </div>
               </div>
@@ -795,6 +831,35 @@ function useReportColumn(
       };
     },
     [set],
+  );
+}
+
+/** The right area filling the window: the shared maximize overlay (`FullscreenOverlayShell`), whose
+ *  bar restores it with the CLI pane's full-screen toggle; Esc restores it too. Main and the bottom
+ *  stay mounted under it. */
+function RightFullScreen({ on, children }: { on: boolean; children: ReactNode }) {
+  const exit = useCallback(() => setRightAreaFullscreen(false), []);
+  return (
+    <FullscreenOverlayShell
+      isFullscreen={on}
+      onExit={exit}
+      testId="right-slot-fullscreen"
+      header={
+        <div className="flex h-7 shrink-0 items-center justify-end border-b border-border px-1">
+          <ConsoleToggle
+            side="bottom"
+            panel={{
+              active: true,
+              toggle: exit,
+              restoreLabel: "Back to right area",
+              restoreIcon: PanelRight,
+            }}
+          />
+        </div>
+      }
+    >
+      {children}
+    </FullscreenOverlayShell>
   );
 }
 

@@ -46,17 +46,6 @@ pub(crate) fn tab_patch_error(patch: &Value, current: &Value, tiles: bool) -> Op
     None
 }
 
-/// Why `patch` can't open or close the right pane, or `None` when it can (or doesn't try). With
-/// the right slot on (the viewer's `current` says `rightSlot`), the right pane and its bar are
-/// gone, so `rightPaneOpen` is refused rather than reported as done.
-pub(crate) fn right_slot_patch_error(patch: &Value, current: &Value) -> Option<String> {
-    let slot = current.get("rightSlot").and_then(Value::as_bool) == Some(true);
-    (slot && patch.get("rightPaneOpen").is_some()).then(|| {
-        "rightPaneOpen: the right slot is on, so there is no right pane; open the surface with tile_open"
-            .to_owned()
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,30 +110,5 @@ mod tests {
         let patch = json!({"rightPaneOpen": true});
         assert_eq!(tab_patch_error(&patch, &current(), true), None);
         assert_eq!(tab_patch_error(&patch, &current(), false), None);
-    }
-
-    #[test]
-    fn right_pane_open_is_refused_with_the_right_slot_on() {
-        let patch = json!({"rightPaneOpen": true});
-        let slot = json!({"rightSlot": true});
-        let message = right_slot_patch_error(&patch, &slot).expect("refused");
-        assert!(message.starts_with("rightPaneOpen:"), "{message}");
-        assert!(message.contains("right slot"), "{message}");
-        assert!(right_slot_patch_error(&json!({"rightPaneOpen": false}), &slot).is_some());
-    }
-
-    #[test]
-    fn right_pane_open_passes_with_the_right_slot_off_and_other_fields_pass_with_it_on() {
-        let patch = json!({"rightPaneOpen": true});
-        assert_eq!(right_slot_patch_error(&patch, &current()), None);
-        assert_eq!(
-            right_slot_patch_error(&patch, &json!({"rightSlot": false})),
-            None
-        );
-        let other = json!({"navLens": "agents"});
-        assert_eq!(
-            right_slot_patch_error(&other, &json!({"rightSlot": true})),
-            None
-        );
     }
 }
