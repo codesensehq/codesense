@@ -57,6 +57,8 @@ import { Camera } from "lucide-react";
 import { toast } from "sonner";
 import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
+import { docsPageHistory, stepDocsPage } from "@/features/viewer/lib/docs-page-nav";
+import { subscribePageHistory } from "@/features/viewer/lib/tile-page-history";
 import { tileLinkNavigate } from "@/features/viewer/lib/tile-link-navigate";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -1727,6 +1729,20 @@ export function HtmlViewer({
     onContentSizeRef.current = onContentSize;
   }, [onBadge, onContentSize]);
 
+  // A docs page's ‹ › follow its tab's history: the page asks on load (`codesense:page-history`),
+  // and is told again on every change, which also reaches a page kept alive in a hidden tab.
+  // A page that is not a docs tab in the tiles is told nothing.
+  const pageHistorySent = useRef("");
+  const syncPageHistory = useCallback(() => {
+    if (!live || !frameRecord || embedded || !filePath) return;
+    const history = docsPageHistory(owningScope ?? teamKey, teamKey, filePath);
+    const next = JSON.stringify(history);
+    if (next === pageHistorySent.current || (!history && !pageHistorySent.current)) return;
+    pageHistorySent.current = next;
+    postToFrame(endpoint(), { type: "codesense:page-history-state", history });
+  }, [live, frameRecord, embedded, filePath, owningScope, teamKey, endpoint, postToFrame]);
+  useEffect(() => subscribePageHistory(syncPageHistory), [syncPageHistory]);
+
   // Bind before a newly committed frame can run its shim and post its first call.
   useLayoutEffect(() => {
     if (!filePath) return;
@@ -2042,6 +2058,28 @@ export function HtmlViewer({
         return;
       }
 
+      // A docs page's ‹ › (`_shared/nav.js`): it asks for its tab's history state, or steps it.
+      // The frame reaches only its own tab's history, through the same token and origin check as
+      // every frame message; a page that is not a docs tab in the tiles is told it has none.
+      if (type === "codesense:page-history") {
+        const op = data.op;
+        if (!live || !frameRecord || embedded) return;
+        const scope = owningScope ?? teamKey;
+        if (op === "back" || op === "forward") {
+          stepDocsPage(scope, teamKey, filePath, op === "back" ? -1 : 1);
+          return;
+        }
+        if (op !== "state") return;
+        (event.source as Window).postMessage(
+          {
+            type: "codesense:page-history-state",
+            history: docsPageHistory(scope, teamKey, filePath),
+          },
+          frameRecord.origin,
+        );
+        return;
+      }
+
       // SW-LD-1: scoped codesense bridge (postMessage RPC). Handled BEFORE the
       // `href` guard (invoke messages carry no href). Every live doc is serviced
       // for any allowlisted command (runBridgeCommand enforces the allowlist); a
@@ -2228,7 +2266,10 @@ export function HtmlViewer({
         // A host that gives no opener (a tile) has its team's links open in the tiles with
         // tiles on.
         const openLink =
-          onNavigate ?? (teamKey === "_none" ? undefined : tileLinkNavigate(teamKey));
+          onNavigate ??
+          (teamKey === "_none"
+            ? undefined
+            : tileLinkNavigate(teamKey, { scope: owningScope ?? teamKey, filePath }));
         if (!openLink) return;
         // PTS-2: pass teamContentPath as the fallback root for absolute hrefs.
         // A pane lives beside content/, not in it, and sees content the way a
@@ -2297,6 +2338,7 @@ export function HtmlViewer({
   }, [
     filePath,
     onNavigate,
+    owningScope,
     teamKey,
     teamContentPath,
     live,

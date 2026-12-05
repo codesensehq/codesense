@@ -2,6 +2,7 @@
 import { toast } from "sonner";
 
 import { join } from "@/shared/lib/path";
+import { openDocsTab } from "@/features/viewer/lib/docs-page-nav";
 import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { buildTeamKey, getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -109,12 +110,23 @@ export function openCodesenseSetup(options: { resume?: boolean; landing?: boolea
 }
 
 /**
- * Help ▸ CodeSense Documentation, the identity menu's App row and the `help.docs` action: the
- * docs README as a tab of the docs team. The window switches to the docs repo to show it, unless
- * main's slot shows it as a tile (`openDocsPage`). Says
- * why in a toast when it can't open.
+ * Help ▸ CodeSense Documentation, the identity menu's App row, the nav's Docs row and the
+ * `help.docs` action: the docs README as a file tab of the tiles on screen (`openDocsTab`), the
+ * one already open focused where it is, and no team switches. With no tiles it is a tab of the
+ * docs team, and the window switches to the docs repo to show it, unless main's slot shows it
+ * as a tile (`openDocsPage`). Says why in a toast when it can't open.
  */
 export function openCodesenseDocs(): boolean {
+  const docs = useOrgStore.getState().orgs.find((org) => org.slug === CODESENSE_DOCS_SLUG);
+  if (
+    docs &&
+    openDocsTab(
+      getActiveTeamKey(),
+      buildTeamKey(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM),
+      join(docs.org_root, CODESENSE_DOCS_README),
+    )
+  )
+    return true;
   const result = openDocsPage((root) => join(root, CODESENSE_DOCS_README), {});
   if (result !== "opened") {
     toast.info(

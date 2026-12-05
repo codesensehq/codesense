@@ -67,6 +67,25 @@ it("lets the page keep a chord it prevented and never forwards composing or plai
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(post).not.toHaveBeenCalled();
 });
+it("lets a docs page keep ⌘[ and ⌘] it took for its page history", async () => {
+  const post = install();
+  const page = (e: KeyboardEvent) => {
+    if (e.key === "[" || e.key === "]") e.preventDefault();
+  };
+  document.addEventListener("keydown", page);
+  key("[", { code: "BracketLeft" });
+  key("]", { code: "BracketRight" });
+  document.removeEventListener("keydown", page);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(post).not.toHaveBeenCalled();
+  // A page that took neither still forwards them: they stay the app's context back and forward.
+  key("[", { code: "BracketLeft" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "codesense:shortcut", key: "[" }),
+    "*",
+  );
+});
 it("lets a later page window handler keep its chord", async () => {
   const post = install();
   window.addEventListener("keydown", (e) => {

@@ -458,6 +458,18 @@ body[data-page="home"] .cs-topnav__arcs-letter {
   border-color: var(--cs-border-strong);
 }
 
+/* ‹ › — the tab's page history, drawn by nav.js only inside CodeSense. */
+.cs-topnav__history {
+  display: inline-flex;
+  gap: var(--cs-docs-space-1);
+}
+.cs-topnav__history[hidden] {
+  display: none;
+}
+.cs-topnav__theme:disabled {
+  opacity: 0.4;
+}
+
 /* Main area. Content pages scope their own layout inside. */
 .cs-main {
   display: block;

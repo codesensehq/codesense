@@ -81,6 +81,7 @@ import {
   type WorkspaceSort,
   whenText,
 } from "../lib/workspace-list-model";
+import { NAV_ROW } from "./nav-row";
 
 const NO_AGENTS: readonly AgentSessionRow[] = [];
 
@@ -97,9 +98,6 @@ function placeAgents(nodes: readonly AgentTreeNode[]): PlacedAgent<AgentSessionR
   walk(nodes);
   return out;
 }
-
-const ROW =
-  "group/ws flex h-7 min-w-0 items-center gap-1.5 rounded px-1 text-[13px] hover:bg-accent/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset";
 
 export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const named = useNamedWorkspaces();
@@ -406,7 +404,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       <div
         data-workspace-row={row.id}
         data-state={unsaved ? "unsaved" : row.open ? "open" : "saved"}
-        className={cn(ROW, inGroup && "pl-4", current && "cs-workspace-card-selected")}
+        className={cn(NAV_ROW, inGroup && "pl-4", current && "cs-workspace-card-selected")}
       >
         <button
           type="button"
@@ -671,7 +669,7 @@ const AgentRow = memo(function AgentRow({
   return (
     <div
       ref={rowEl}
-      className={cn(ROW, "pl-8")}
+      className={cn(NAV_ROW, "pl-8")}
       onContextMenu={(event) => {
         event.preventDefault();
         setMenuOpen(true);
@@ -774,7 +772,7 @@ function NoWorkspaceRow({
       <button
         type="button"
         data-workspace-row="none"
-        className={cn(ROW, "w-full text-left text-muted-foreground")}
+        className={cn(NAV_ROW, "w-full text-left text-muted-foreground")}
         onClick={() => setExpanded(!expanded)}
       >
         <ChevronRight

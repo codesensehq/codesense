@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, type Page, type Route } from "@playwright/test";
 
+import { viewerScript } from "../../../support/page-shim";
+
 import { activeTeamKey, holdLayout, writeLayout } from "./app-layout";
 import { evaluateRetried } from "./evaluate";
 import type { SavedNode } from "./tile-host";
@@ -78,9 +80,19 @@ setTimeout(function(){if(e.defaultPrevented)return;post({type:"codesense:shortcu
 metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,editorTarget:false,
 textFieldTarget:false,altGraph:false})},0)});})();</script>`;
 
+/** The app server's whole page shim (link clicks, forwarded keys, focus), signed by the frame's own
+ *  token, for a page that talks to the host the way a live one does. */
+const fullShim = (token: string) =>
+  `<script>window.__codesenseProxy={token:${JSON.stringify(token)}};</script><script>${viewerScript("LINK_INTERCEPTOR_JS")}</script>`;
+
 /** Serves each content frame `html`, with the bridge signed by the token its frame was minted
- *  with. Call before the page loads. */
-export async function serveHtmlFrames(page: Page, html: string) {
+ *  with. `html` may be a function of the frame's file name, and with `fullShim` the frame gets
+ *  the app server's whole page shim, not the cut one. Call before the page loads. */
+export async function serveHtmlFrames(
+  page: Page,
+  html: string | ((file: string) => string),
+  options: { fullShim?: boolean } = {},
+) {
   const tokens = new Map<string, string>();
   await page.route(
     (url) => url.pathname === "/__mock-frames",
@@ -95,11 +107,13 @@ export async function serveHtmlFrames(page: Page, html: string) {
   await page.route(
     (url) => url.hostname.startsWith("f-") && url.pathname.startsWith("/viewer/"),
     async (route: Route) => {
-      const token = tokens.get(new URL(route.request().url()).host) ?? "";
+      const { host, pathname } = new URL(route.request().url());
+      const token = tokens.get(host) ?? "";
+      const body = typeof html === "string" ? html : html(decodeURIComponent(pathname.split("/").pop()!));
       await route.fulfill({
         status: 200,
         contentType: "text/html; charset=utf-8",
-        body: `<!doctype html><html><head>${bridge(token)}</head><body>${html}</body></html>`,
+        body: `<!doctype html><html><head>${options.fullShim ? fullShim(token) : bridge(token)}</head><body>${body}</body></html>`,
       });
     },
   );

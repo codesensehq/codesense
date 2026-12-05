@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +18,8 @@ vi.mock("./workspaces-list", () => ({
   },
 }));
 vi.mock("./left-nav-toggle", () => ({ LeftNavToggle: () => null }));
+const docs = vi.hoisted(() => ({ open: vi.fn(() => true) }));
+vi.mock("@/features/org/lib/codesense-docs-landing", () => ({ openCodesenseDocs: docs.open }));
 
 import type { LeftNavView } from "../lib/left-nav-view";
 import { LeftNavViews } from "./left-nav-views";
@@ -48,5 +50,20 @@ describe("LeftNavViews", () => {
         expect(pane(id)?.hidden ?? true).toBe(id !== view);
     }
     expect(mounts).toEqual({ agents: 1, workspaces: 1, context: 1 });
+  });
+
+  it("ends with a Docs row that opens the docs, and none with the tiles off", () => {
+    const at = (on: boolean) => (
+      <LeftNavViews on={on} teamKey="org:team" view="context" onChange={() => {}}>
+        <Context />
+      </LeftNavViews>
+    );
+    const { rerender } = render(at(false));
+    expect(screen.queryByRole("button", { name: "Docs" })).toBeNull();
+    rerender(at(true));
+    const row = screen.getByRole("button", { name: "Docs" });
+    expect(row.closest("[data-nav-pane]")).toBeNull();
+    fireEvent.click(row);
+    expect(docs.open).toHaveBeenCalledTimes(1);
   });
 });
