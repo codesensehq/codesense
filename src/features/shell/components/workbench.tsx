@@ -77,6 +77,7 @@ import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { panelLayout } from "@/shared/lib/panel-behaviour";
 import { boundSplitRatio } from "@/shared/stores/cli-chrome";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useUiStore } from "@/shared/stores/ui-store";
 import { usePanelMode } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
 import { FILE_AREA_DEFAULT_SPLIT, isFileAreaOpen } from "@/shared/stores/file-area-state";
@@ -374,6 +375,9 @@ export function Workbench() {
     endDrag();
   }, [staleDrag, endDrag]);
 
+  // Main's column, for the title bar's cells over it.
+  const mainColumnRef = useReportColumn(useUiStore((s) => s.setMainColumn));
+
   // The tray's own boundary, retried with the CLI's, so the body layer sits outside both.
   const workspaceTray = (
     <ErrorBoundary
@@ -464,6 +468,7 @@ export function Workbench() {
           style={mainHidden}
         >
           <div
+            ref={mainColumnRef}
             className="flex min-w-0 overflow-hidden"
             style={{
               flex: fileAreaShown ? `var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit}) 1 0%` : "1 1 0%",
@@ -763,6 +768,33 @@ export function Workbench() {
         </DragOverlay>
       </CliDragStaleContext>
     </DndContext>
+  );
+}
+
+/** Reports where a column lies (its left edge and width) to the title bar, which sets its cells
+ *  over it, through `set`, while the returned ref's element (main's slot) is mounted. Measured again when it resizes (a nav or slot drag) and when the window does. */
+function useReportColumn(
+  set: (column: { left: number; width: number } | null) => void,
+): (el: HTMLElement | null) => (() => void) | undefined {
+  return useCallback(
+    (el: HTMLElement | null) => {
+      if (!el) return;
+      const measure = () => {
+        const rect = el.getBoundingClientRect();
+        // Hidden, it has no column to sit over.
+        set(rect.width > 0 ? { left: rect.left, width: rect.width } : null);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(el);
+      window.addEventListener("resize", measure);
+      return () => {
+        observer.disconnect();
+        window.removeEventListener("resize", measure);
+        set(null);
+      };
+    },
+    [set],
   );
 }
 

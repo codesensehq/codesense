@@ -96,6 +96,7 @@ import {
 } from "./tile-scope";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
+import { sideDropOf } from "./tile-menu-drop";
 import { pinTilePreview, placePreviewKey, setTilePreview, tilePreviews } from "./tile-preview";
 import { setTilePrivateOverride, showTilePrivateVersion } from "./tile-private-override";
 import { confirmEnd } from "./terminal-close";
@@ -748,6 +749,39 @@ export function tryOpenKeyInTiles(
   return "opened";
 }
 
+/**
+ * Opens `key` beside the tile of scope `scopeId` that holds `besideKey` as a tab, its own tile or
+ * a workspace's, by Open to the side's own drop (`sideDropOf`): shown in the tile to its right,
+ * else in a new tile split off to its right. A workspace to its right takes no tab, so the key
+ * splits off before it. The open is one commit and one layout undo step, by `by`; keyboard focus
+ * moves to the key only with `focus`. False, changing nothing, with the flag off, when no tile of
+ * the scope holds `besideKey`, when `key` is open in the team's tiles already or another window
+ * holds it, and when the tile holding `besideKey` takes no more tabs: the caller opens it as any
+ * key.
+ */
+export function openKeyBesideKey(
+  scopeId: TileScopeId,
+  key: string,
+  besideKey: string,
+  { focus = false, by = PERSON }: { focus?: boolean; by?: LayoutActor } = {},
+): boolean {
+  const held = scopeHoldingKey(scopeId, besideKey);
+  if (!held || held.scope.id !== scopeId || scopeHoldingKey(scopeId, key)) return false;
+  const { scope, cell } = held;
+  const item = itemKeyOfTileTab(scope.teamKey, key);
+  if (item && satelliteHolds(scope.teamKey, item.id)) return false;
+  const { layout, workspaces } = scope;
+  const right = tileNeighbour(layout.tree, cell, "right");
+  const drop =
+    (right && sideDropOf(layout, workspaces, cell, key, { tileId: right, side: "center" })) ||
+    sideDropOf(layout, workspaces, cell, key);
+  if (!drop) return false;
+  forgetFileTileState(key);
+  if (!commit(scope, drop.layout, { gesture: "docTile.openSide" }, undefined, { by })) return false;
+  if (focus) focusCell({ ...scope, layout: drop.layout }, drop.cell);
+  return true;
+}
+
 /** Opens and shows a new "Untitled ‹n›" in a team, for an open with no workspace to join. */
 type UntitledOpener = (teamKey: string) => void;
 
@@ -887,7 +921,8 @@ export function openChangeInTiles(
  * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is; `by` records the layout
  * step as that actor's (the person by default); `onScreenOnly` as in `tryOpenKeyInTiles`.
  * `keyTeam` keys the file by another team's content (its `doc:` ref), opening it in this scope's
- * tiles. False with the flag off, for a private file that replaces none of the team's and for a
+ * tiles. `besideKey` opens it beside the tile holding that key (`openKeyBesideKey`), and where it
+ * can't, as without it. False with the flag off, for a private file that replaces none of the team's and for a
  * path no tile key holds, so today's open runs. The override is noted only once the file is in
  * the tiles: when every tile is full nothing is.
  */
@@ -901,6 +936,7 @@ export function openFileInTiles(
     keyTeam?: string;
     by?: LayoutActor;
     onScreenOnly?: boolean;
+    besideKey?: string;
   },
 ): boolean {
   if (!tileKeysOn()) return false;
@@ -915,7 +951,13 @@ export function openFileInTiles(
   // The team file another window holds is not the file asked for: the private one opens as today.
   const team = contentRoot ? itemKeyOfTileTab(teamKey, key) : null;
   if (team && satelliteHolds(teamKey, team.id)) return false;
-  const placed = placeKeyInTiles(scopeId, key, options);
+  const beside =
+    options?.besideKey &&
+    openKeyBesideKey(scopeId, key, options.besideKey, {
+      focus: options.focus ?? true,
+      by: options.by,
+    });
+  const placed = beside ? "opened" : placeKeyInTiles(scopeId, key, options);
   if (placed === "off") return false;
   if (placed === "opened" && !isTileFileEditing(key)) {
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });

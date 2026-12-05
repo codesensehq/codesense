@@ -7,7 +7,7 @@
  */
 import { dropAt, type TileDrop } from "@/shared/tiling/tile-drops";
 import { joinTaken, takeTab, type TileLayout } from "@/shared/tiling/tile-keys";
-import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { activateTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import type { TileEdgeSide } from "@/shared/tiling/zones";
 
 /** Where a move puts a tab or a tile: into a tile (`center`), or a new tile on a side of one. */
@@ -32,6 +32,21 @@ export function menuDropOf(
   if (what.kind === "tab") return dropAt(layout, { kind: "tab", cell, key: what.key }, to);
   if (to.side === "center") return joinAll(layout, cell, to.tileId);
   return dropAt(layout, { kind: "tile", cell }, to);
+}
+
+/** `key` joined to `cell` unshown, so `cell` still shows what it showed, then moved from there to
+ *  `to`: split off right of `cell` by default, as Open to the side does. Null when `cell` takes no
+ *  more tabs or the move is refused. */
+export function sideDropOf(
+  layout: TileLayout,
+  workspaces: ReadonlySet<string>,
+  cell: string,
+  key: string,
+  to: MoveTarget = { tileId: cell, side: "right" },
+): TileDrop | null {
+  const cells = openTab(layout.cells, cell, key, { activate: false });
+  if (cells === layout.cells) return null;
+  return menuDropOf({ ...layout, cells }, workspaces, cell, { kind: "tab", key }, to);
 }
 
 /** Every tab of `cell` joins `into` in order, the one `cell` showed shown there, and `cell`

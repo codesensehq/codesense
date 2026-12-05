@@ -91,12 +91,20 @@ describe("the host's dividers", () => {
 describe("the host's rects", () => {
   it("are relative to the root, and get and subscribe agree", () => {
     const { handle } = mount(row("a", "b"));
-    expect(handle.getTileRect("a")).toEqual({ x: 0, y: 0, width: 400, height: 600, folded: false });
+    expect(handle.getTileRect("a")).toEqual({
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 600,
+      foot: 0,
+      folded: false,
+    });
     expect(handle.getTileRect("b")).toEqual({
       x: 400,
       y: 0,
       width: 400,
       height: 600,
+      foot: 0,
       folded: false,
     });
     expect(handle.getTileRect("none")).toBeNull();
@@ -104,7 +112,7 @@ describe("the host's rects", () => {
     const stop = handle.subscribeTileRect("a", (rect) => seen.push(rect));
     boxes.set("a", { x: 100, y: 50, width: 300, height: 600 });
     FakeObserver.made[0].fire();
-    expect(seen).toEqual([{ x: 0, y: 0, width: 300, height: 600, folded: false }]);
+    expect(seen).toEqual([{ x: 0, y: 0, width: 300, height: 600, foot: 0, folded: false }]);
     stop();
     boxes.set("a", { x: 100, y: 50, width: 200, height: 600 });
     FakeObserver.made[0].fire();
@@ -154,6 +162,7 @@ describe("the host's rects", () => {
       y: 0,
       width: 400,
       height: 600,
+      foot: 0,
       folded: true,
     });
     expect(wrapper("b").style.width).toBe("400px");
