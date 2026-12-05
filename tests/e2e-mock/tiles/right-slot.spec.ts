@@ -204,9 +204,14 @@ test("⌘J hides right to its edge and brings it back at the same width @p0", as
   await page.keyboard.press("Meta+j");
   await expect(column(page)).toBeHidden();
   await expect(expand(page)).toBeVisible();
+  // Hidden, only the reopen edge draws: no ▾, name or label.
+  await expect(label(page)).toBeHidden();
+  await expect(page.getByRole("button", { name: /^Right pane:/ })).toBeHidden();
+  await expect(page.locator("[data-slot-label]")).toHaveCount(0);
 
   await page.keyboard.press("Meta+j");
   await expect(column(page)).toBeVisible();
+  await expect(label(page)).toBeVisible();
   await expect.poll(() => width(page)).toBe(before);
 });
 
