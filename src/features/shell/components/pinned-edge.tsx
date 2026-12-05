@@ -9,16 +9,18 @@
  * Main window only, and only with the tiles flag on: a satellite and a flag-off window draw
  * nothing and read no pins.
  */
-import { PanelRight } from "lucide-react";
+import { Bot, PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { openForeman } from "@/features/foreman/open-foreman";
+import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { InfoTip } from "@/components/ui/tooltip";
 import { KIND_ICONS, railNameOf } from "@/features/viewer/components/tile-tab-bar";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
-import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { fileTileKeyOf, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
   BAR_FOLDED_TOGGLE,
@@ -36,7 +38,13 @@ import {
 } from "@/features/shell/lib/pinned-edge-store";
 import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
 import { isMainWindow } from "@/shared/lib/current-window";
-import { useActiveTeamKey } from "@/shared/lib/team-key";
+import {
+  CODESENSE_DOCS_FOREMAN_PAGE,
+  CODESENSE_DOCS_SLUG,
+  CODESENSE_DOCS_TEAM,
+} from "@/shared/lib/codesense-docs";
+import { join } from "@/shared/lib/path";
+import { buildTeamKey, useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { tilesRightSlotEnabled } from "@/shared/lib/tiles-right-slot";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -109,6 +117,22 @@ function pinName(key: string, waiting: number | null | undefined, open: boolean)
   if (open) parts.push("open");
   return parts.join(", ");
 }
+
+/** The tile key of the Foreman's page, which the bar shows it as; null until the CodeSense docs
+ *  are connected. */
+function foremanPinKey(orgs: ReturnType<typeof useOrgStore.getState>["orgs"]): string | null {
+  const docs = orgs.find((o) => o.slug === CODESENSE_DOCS_SLUG);
+  return docs
+    ? fileTileKeyOf(
+        buildTeamKey(CODESENSE_DOCS_SLUG, CODESENSE_DOCS_TEAM),
+        join(docs.org_root, CODESENSE_DOCS_FOREMAN_PAGE),
+      )
+    : null;
+}
+
+/** A pin's tooltip: its name, and how to close it while it shows in the bar. */
+export const pinTip = (name: string, closes: boolean) =>
+  closes ? `${name} · click again to close` : name;
 
 /** The folded bar's body over the tiles. */
 const overlayBody = (key: string) =>
@@ -206,6 +230,56 @@ function BarToggle() {
   );
 }
 
+/** The Foreman's button at the rail's foot: it shows the Foreman's page in the bar, pinning it
+ *  there first, and a press while it shows closes the bar. A dot says mail waits for the Foreman
+ *  with nobody to read it. */
+function ForemanPin({
+  pinKey,
+  placed,
+  onFocusPlaced,
+  shows,
+}: {
+  pinKey: string | null;
+  placed: ReadonlySet<string>;
+  onFocusPlaced(key: string): void;
+  shows: boolean;
+}) {
+  const mail = useForemanMailWaiting(true);
+  const isPlaced = pinKey !== null && placed.has(pinKey);
+  const press = async (from: HTMLElement) => {
+    // Until the CodeSense docs are connected there is no page: this says so.
+    if (pinKey === null) return void openForeman();
+    if (isPlaced) return onFocusPlaced(pinKey);
+    if (!usePinnedEdge.getState().pins.includes(pinKey) && (await pinTile(pinKey)) !== "pinned")
+      return;
+    pressPin(pinKey, from);
+  };
+  const name = ["Foreman", ...(mail ? ["mail waits"] : []), ...(shows ? ["open"] : [])].join(", ");
+  return (
+    <InfoTip label={pinTip("Foreman", shows && !isPlaced)} side="left">
+      <button
+        type="button"
+        data-foreman-pin=""
+        aria-label={name}
+        aria-pressed={shows}
+        onClick={(event) => void press(event.currentTarget)}
+        className={`relative flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          shows ? "bg-muted text-foreground" : ""
+        }`}
+      >
+        <Bot className="h-[15px] w-[15px]" aria-hidden="true" />
+        {mail && (
+          <span
+            data-foreman-dot=""
+            aria-hidden="true"
+            className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-needs-ink ring-2 ring-background"
+          />
+        )}
+      </button>
+    </InfoTip>
+  );
+}
+
 /** The bar's rail: its toggle, then one strip per pin, in order. The rail draws with no pins too,
  *  so its toggle is always the way back to an emptied bar. */
 export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
@@ -218,6 +292,9 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   // An F6 stop between the tiles and the strip.
   const landmarkRef = useLandmark("pinned-edge");
   const edge = useRef<HTMLElement | null>(null);
+  const orgs = useOrgStore((s) => s.orgs);
+  // The Foreman has its own button at the rail's foot, so its pin is not listed twice.
+  const foreman = useMemo(() => foremanPinKey(orgs), [orgs]);
   const edgeRef = useCallback(
     (el: HTMLElement | null) => {
       edge.current = el;
@@ -241,13 +318,18 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
         className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto"
       >
         {pins.map((key) => {
+          if (key === foreman) return null;
           const face = tabFaceOfKey(key);
           const Icon = KIND_ICONS[face.kind];
           const isPlaced = placed.has(key);
           const shows = isPlaced || open === key;
           const badge = tileKindOf(key) === "inbox" && waiting ? waiting : null;
           return (
-            <InfoTip key={key} label={railNameOf(face)} side="left">
+            <InfoTip
+              key={key}
+              label={pinTip(railNameOf(face), open === key && !isPlaced)}
+              side="left"
+            >
               <button
                 type="button"
                 data-pin={key}
@@ -273,6 +355,12 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
           );
         })}
       </div>
+      <ForemanPin
+        pinKey={foreman}
+        placed={placed}
+        onFocusPlaced={onFocusPlaced}
+        shows={foreman !== null && (placed.has(foreman) || open === foreman)}
+      />
     </aside>
   );
 }

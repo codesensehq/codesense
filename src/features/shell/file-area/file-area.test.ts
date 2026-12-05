@@ -121,7 +121,7 @@ describe("a nav file click", () => {
     keys.hidden.set(key("held.md"), { id: "ws:1" });
     openNavFileInFileArea(TEAM, `${ROOT}/held.md`);
     openNavFileInFileArea(TEAM, `${ROOT}/new.md`);
-    expect(keys.forgetFileTileState.mock.calls).toEqual([[key("new.md")]]);
+    expect(keys.forgetFileTileState.mock.calls).toEqual([[key("new.md"), "area"]]);
   });
 
   it("focuses a file a tile on screen holds there, and opens nothing here", () => {
@@ -237,7 +237,7 @@ describe("closing the file area's tabs", () => {
     keys.forgetFileTileState.mockClear();
     await closeFileAreaTab(key("a.md"));
     await closeFileAreaTab(key("b.md"));
-    expect(keys.forgetFileTileState.mock.calls).toEqual([[key("b.md")]]);
+    expect(keys.forgetFileTileState.mock.calls).toEqual([[key("b.md"), "area"]]);
   });
 
   it("a declined close keeps the tab", async () => {

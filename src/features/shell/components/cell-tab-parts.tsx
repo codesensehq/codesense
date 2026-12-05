@@ -11,6 +11,7 @@ import { useId, type ReactNode } from "react";
 import { AgentTileMenu } from "@/features/viewer/components/agent-tile-parts";
 import { diffNavigatorOf } from "@/features/viewer/components/diff-tile-body";
 import { FileTabControls } from "@/features/viewer/components/file-tab-controls";
+import type { FileCopy } from "@/features/viewer/lib/tile-file-edit";
 import { FileTabMenu } from "@/features/viewer/components/file-tab-menu";
 import {
   diffKeyOfRow,
@@ -27,7 +28,16 @@ import {
   TileTabRenameItem,
 } from "@/features/viewer/components/tile-move-menu";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import {
+  refreshDiffTile,
+  setDiffTilePrefs,
+  useDiffTilePrefs,
+} from "@/features/viewer/lib/diff-tile-prefs";
 import { workspaceLeavesOf } from "@/features/viewer/lib/tile-key-actions";
 import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -54,6 +64,34 @@ function DiffTabControls({ tileKey, onPick }: { tileKey: string; onPick(key: str
   );
 }
 
+/** The diff's view rows: Inline or Split, Wrap long lines, Refresh. */
+function DiffViewItems({ tileKey }: { tileKey: string }) {
+  const prefs = useDiffTilePrefs(tileKey);
+  return (
+    <>
+      <DropdownMenuCheckboxItem
+        checked={prefs.inline}
+        onSelect={() => setDiffTilePrefs(tileKey, { inline: true })}
+      >
+        Inline
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem
+        checked={!prefs.inline}
+        onSelect={() => setDiffTilePrefs(tileKey, { inline: false })}
+      >
+        Split
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem
+        checked={prefs.wrap}
+        onSelect={() => setDiffTilePrefs(tileKey, { wrap: !prefs.wrap })}
+      >
+        Wrap long lines
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuItem onSelect={() => refreshDiffTile(tileKey)}>Refresh</DropdownMenuItem>
+    </>
+  );
+}
+
 function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
   const rows = useDiffWorktrees();
   const { xs } = useTileSizeClass();
@@ -69,18 +107,24 @@ function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
           </DropdownMenuItem>
         </>
       )}
+      <DiffViewItems tileKey={tileKey} />
+      <DropdownMenuSeparator />
       <DiffTabMenu row={rows.find((row) => diffKeyOfRow(row) === tileKey)} />
     </>
   );
 }
 
 /** The active tab's controls; `replace` puts another key in its place. */
-export function controlsOfTab(key: string, replace: (to: string) => void): ReactNode {
+export function controlsOfTab(
+  key: string,
+  replace: (to: string) => void,
+  copy: FileCopy = "tiles",
+): ReactNode {
   switch (tileRefOfKey(key)?.kind) {
     case "diff":
       return <DiffTabControls tileKey={key} onPick={replace} />;
     case "file":
-      return <FileTabControls tileKey={key} />;
+      return <FileTabControls tileKey={key} copy={copy} />;
     default:
       return undefined;
   }
@@ -95,14 +139,14 @@ export function identityOfTab(key: string): ReactNode {
 
 /** A tab's ⋯ and right-click items: a diff's, for its worktree; an agent's, in `teamKey`'s
  *  tiles; a file's. */
-export function menuOfTab(key: string, teamKey: string): ReactNode {
+export function menuOfTab(key: string, teamKey: string, copy: FileCopy = "tiles"): ReactNode {
   switch (tileRefOfKey(key)?.kind) {
     case "diff":
       return <DiffTabMenuOf tileKey={key} />;
     case "agent":
       return <AgentTileMenu tileKey={key} teamKey={teamKey} />;
     case "file":
-      return <FileTabMenu tileKey={key} />;
+      return <FileTabMenu tileKey={key} copy={copy} />;
     default:
       return undefined;
   }

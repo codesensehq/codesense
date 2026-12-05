@@ -82,6 +82,7 @@ import {
   closeWorkspaceTile,
   minimizeTileGroup,
 } from "@/features/viewer/lib/tile-key-actions";
+import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
 import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
 
@@ -273,6 +274,10 @@ function useMailOffFlags(tabs: readonly TerminalTab[]): boolean[] {
   );
 }
 
+/** Why a terminal from another machine joins no tile of this Mac's. */
+const REMOTE_TAB_REFUSAL =
+  "This terminal runs on another machine, so it can't move into a tile here. Move to New Window opens it in its own window.";
+
 /** The marks after a tab's name, as the strip's tab has them: mail-off, the machine a remote tab
  *  runs on, then the alarm glyph. */
 function TabMarks({ tab, active, timed }: { tab: TerminalTab; active: boolean; timed: boolean }) {
@@ -416,9 +421,28 @@ export function WorkspaceTileTabBar({
         }}
         onDragPress={(e, key) => {
           if (key && isJoined(key)) return view?.onDragPress?.(workspaceId, key, e);
-          // Only this Mac's terminals move into its tiles.
+          // Only this Mac's terminals move into its tiles; another machine's says so.
+          // The bar's empty part drags the whole tile.
+          if (key === null) {
+            void startTileDrag({
+              teamKey,
+              source: { kind: "tile", cell: workspaceId },
+              pointerId: e.pointerId,
+              x: e.clientX,
+              y: e.clientY,
+              bar: null,
+            });
+            return;
+          }
           const tab = tabs.find((t) => t.id === key);
-          if (tab && !tab.origin) dragTerminalIntoTile(teamKey, workspaceId, tab, e);
+          if (tab)
+            dragTerminalIntoTile(
+              teamKey,
+              workspaceId,
+              tab,
+              e,
+              tab.origin ? REMOTE_TAB_REFUSAL : undefined,
+            );
         }}
         dropGap={dropGap}
         controls={

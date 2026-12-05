@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import {
   askTileEditDone,
+  carryTileFileEditing,
+  clearTileFileEditing,
+  isTileFileEditingInAnyCopy,
   isTileFileEditing,
   resetTileFileEditForTests,
   setTileFileEditing,
@@ -42,5 +45,28 @@ describe("a file tile's edit mode", () => {
     act(() => askTileEditDone(NOTES));
     expect(notes.result.current).toBe(2);
     expect(plan.result.current).toBe(0);
+  });
+});
+
+describe("a file shown in the file area and in the tiles", () => {
+  it("edits one copy at a time, and a copy's Done asks only that copy", () => {
+    setTileFileEditing(NOTES, true, "area");
+    expect(isTileFileEditing(NOTES, "area")).toBe(true);
+    expect(isTileFileEditing(NOTES, "tiles")).toBe(false);
+    expect(isTileFileEditingInAnyCopy(NOTES)).toBe(true);
+    const tiles = renderHook(() => useTileEditDoneAsk(NOTES, "tiles"));
+    act(() => askTileEditDone(NOTES, "area"));
+    expect(tiles.result.current).toBe(0);
+    setTileFileEditing(NOTES, false, "tiles");
+    expect(isTileFileEditing(NOTES, "area")).toBe(true);
+    clearTileFileEditing(NOTES);
+    expect(isTileFileEditingInAnyCopy(NOTES)).toBe(false);
+  });
+
+  it("carries edit mode to the copy a tab moves to", () => {
+    setTileFileEditing(NOTES, true, "tiles");
+    carryTileFileEditing(NOTES, "tiles", "area");
+    expect(isTileFileEditing(NOTES, "tiles")).toBe(false);
+    expect(isTileFileEditing(NOTES, "area")).toBe(true);
   });
 });

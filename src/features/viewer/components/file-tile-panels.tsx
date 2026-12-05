@@ -20,6 +20,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { listSourceReposForTeam, type SourceRepoOption } from "@/tauri/commands";
 
 import type { TileDocFile } from "../lib/tile-doc-file";
+import { useFileCopy } from "../lib/tile-file-copy";
 import { useTileFileEditing } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
 import { FindBar } from "./find-bar";
@@ -36,7 +37,7 @@ interface Props {
 export function FileTilePanels({ tileKey, file, children }: Props) {
   const metadataOpen = useTileFilePanel(tileKey, "metadata");
   const findOpen = useTileFilePanel(tileKey, "find");
-  const editing = useTileFileEditing(tileKey);
+  const editing = useTileFileEditing(tileKey, useFileCopy());
   const panelsRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // Edit closes find: the editor has its own, and find's marks never land in it.

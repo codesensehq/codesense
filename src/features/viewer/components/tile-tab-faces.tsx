@@ -112,7 +112,7 @@ export function diffTabFace({ key, row }: { key: string; row?: DiffWorktreeRow }
   return {
     key,
     kind: "diff",
-    name: row ? `Diff ${row.branch}` : "Diff",
+    name: row ? `Diff ${row.branch || row.id}` : "Diff",
     fullName: row ? `Diff ${worktreeLabel(row)}` : undefined,
   };
 }
@@ -315,7 +315,9 @@ export const diffKeyOfRow = (row: Pick<DiffWorktreeRow, "kind" | "id">) =>
 
 /** A row as the picker names it: "branch (context)", or "machine, branch" for a machine's. */
 function worktreeLabel(row: DiffWorktreeRow): string {
-  return row.machine ? `${row.machine}, ${row.branch}` : `${row.branch} (${row.kind})`;
+  // A folder no story owns has no branch to name: its folder does.
+  const name = row.branch || row.id;
+  return row.machine ? `${row.machine}, ${name}` : row.branch ? `${name} (${row.kind})` : name;
 }
 
 /** What a row says after its name: its file count, "remote", or its machine's offline state. */

@@ -43,7 +43,7 @@ const LANDING_CLASS =
 export function TileDragLayer() {
   const view = useTileDragView();
   if (!view) return null;
-  const { zone, tiles, point, name, pinEdge, areaBand } = view;
+  const { source, zone, tiles, point, name, pinEdge, areaBand } = view;
   const tile = zone && tiles.find((t) => t.id === zone.tileId);
   return (
     <div data-tile-drag-layer="" aria-hidden className="pointer-events-none fixed inset-0 z-50">
@@ -69,6 +69,15 @@ export function TileDragLayer() {
           style={boxStyle(landingRect(tile.rect, zone.side))}
         >
           {zoneLabel(zone)}
+        </div>
+      )}
+      {tile && zone.side !== "center" && source.kind !== "tile" && (
+        <div
+          data-new-group=""
+          className="absolute rounded border-2 border-dashed border-accent px-1 text-[10px] font-semibold uppercase tracking-wide text-accent"
+          style={boxStyle(landingRect(tile.rect, zone.side))}
+        >
+          New group
         </div>
       )}
       {pinEdge && (
