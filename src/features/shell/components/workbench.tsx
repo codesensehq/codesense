@@ -6,6 +6,7 @@ import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
 import { useSlotAreas } from "../slots/slot-areas";
 import { WorkspaceSlot } from "../slots/workspace-slot";
 import { setFileAreaSplit } from "../file-area/file-area";
+import { FileAreaHint } from "../file-area/file-area-hint";
 import { FileAreaRegion } from "../file-area/file-area-region";
 import { useTilesFlag } from "../lib/use-tiles-flag";
 import { useAreaState } from "../slots/use-area-state";
@@ -265,6 +266,12 @@ export function Workbench() {
   const fileAreaSplit = useViewerStore((s) => s.fileArea.split ?? FILE_AREA_DEFAULT_SPLIT);
   // With no team on screen, main's slot and the file area beside it hide.
   const mainHidden = cliTeam && !showTeamEmptyState ? {} : { display: "none" };
+  // With no workspace open the area fills main's row: main's slot keeps its place, hidden, and
+  // a workspace opened then takes the left again.
+  const noWorkspace = useViewerStore(
+    (s) => cliTeam === null || (s.workspaces[cliTeam]?.length ?? 0) === 0,
+  );
+  const fileAreaFills = fileAreaShown && noWorkspace;
   // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
   // layouts are restored and the org is known; a second org's when it is first shown.
   useEffect(() => {
@@ -453,7 +460,7 @@ export function Workbench() {
         <div
           ref={fileAreaRowRef}
           data-testid="main-file-area-row"
-          className="flex min-w-0 flex-1 overflow-hidden"
+          className="relative flex min-w-0 flex-1 overflow-hidden"
           style={mainHidden}
         >
           <div
@@ -461,13 +468,14 @@ export function Workbench() {
             style={{
               flex: fileAreaShown ? `var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit}) 1 0%` : "1 1 0%",
               ...mainHidden,
+              ...(fileAreaFills ? { display: "none" } : {}),
             }}
           >
             <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
               <WorkspaceSlot primary teamKey={cliTeam} />
             </SlotFrame>
           </div>
-          {fileAreaShown && (
+          {fileAreaShown && !fileAreaFills && (
             <SlotEdge
               containerRef={fileAreaRowRef}
               axis="horizontal"
@@ -481,9 +489,17 @@ export function Workbench() {
           {fileAreaShown && (
             <FileAreaRegion
               teamKey={cliTeam}
-              style={{ flex: `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%` }}
+              style={{
+                flex: fileAreaFills
+                  ? "1 1 0%"
+                  : `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%`,
+              }}
             />
           )}
+          <FileAreaHint
+            on={tilesOn === true && !fileAreaShown && !!cliTeam && !showTeamEmptyState}
+            left={noWorkspace ? "0px" : `${fileAreaSplit * 100}%`}
+          />
         </div>
       )}
     </div>

@@ -119,6 +119,7 @@ import {
   moveFocusedTabToward,
   openChangeInTiles,
   openFileInTiles,
+  hiddenWorkspaceHolding,
   openKeyInTiles,
   pickFocusedTab,
   readTileKeysFlag,
@@ -1681,6 +1682,41 @@ describe("content opened with the tiles on", () => {
     expect(tryOpenKeyInTiles(TEAM, SPEC)).toBe("full");
     expect(cells()).toBe(before);
     expect(status.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("a key a workspace off screen holds", () => {
+  /** w1 drawn as the active workspace; w2 open but off screen, its own tabs holding SPEC. */
+  function seedOffScreen() {
+    seed(TREE, BOARD, [ws("w1"), ws("w2")]);
+    useTileCellTabs.getState().update(TEAM, (all) => {
+      const next = new Map(all);
+      next.set("w1", { keys: ["w1", PLAN], active: "w1" });
+      next.set("w2", { keys: ["w2", SPEC], active: "w2" });
+      return next;
+    });
+  }
+
+  it("names the workspace off screen whose own tabs hold it", () => {
+    seedOffScreen();
+    expect(leafWorkspaceIds(tree())).not.toContain("w2");
+    expect(hiddenWorkspaceHolding(TEAM, SPEC)).toMatchObject({ id: "w2" });
+  });
+
+  it("is null for a key a tile on screen holds, one no workspace holds, and with the keys off", () => {
+    seedOffScreen();
+    expect(hiddenWorkspaceHolding(TEAM, NOTES)).toBeNull();
+    expect(hiddenWorkspaceHolding(TEAM, BOARD)).toBeNull();
+    expect(hiddenWorkspaceHolding(TEAM, "doc:acme:default/elsewhere.md")).toBeNull();
+    resetTileKeysForTests();
+    expect(hiddenWorkspaceHolding(TEAM, SPEC)).toBeNull();
+  });
+
+  it("is null once the workspace holding it is on screen", () => {
+    seedOffScreen();
+    s().switchWorkspace(TEAM, "w2");
+    expect(leafWorkspaceIds(tree())).toContain("w2");
+    expect(hiddenWorkspaceHolding(TEAM, SPEC)).toBeNull();
   });
 });
 
