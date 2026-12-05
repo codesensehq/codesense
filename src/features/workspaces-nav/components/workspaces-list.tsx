@@ -214,8 +214,12 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     [trees],
   );
   const live = useMemo<UsedAt>(
-    () => new Map([...usedAt, ...named.map((n) => [n.id, n.lastUsedAtMs] as const)]),
-    [usedAt, named],
+    () =>
+      new Map([
+        ...openWorkspaces.map((w) => [w.id, usedAt.get(w.id) ?? 0] as const),
+        ...named.map((n) => [n.id, n.lastUsedAtMs] as const),
+      ]),
+    [usedAt, named, openWorkspaces],
   );
   // The list keeps its order while the pointer is over it or it has focus; it re-sorts on leave.
   const hold = (kind: "pointer" | "focus", on: boolean) => {
