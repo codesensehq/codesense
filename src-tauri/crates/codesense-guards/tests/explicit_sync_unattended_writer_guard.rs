@@ -2645,7 +2645,10 @@ const MAX_UNRESOLVED_PATHS: usize = 283;
 /// `send_message_stored` and `prune_positions` carry their calls unchanged. They are std
 /// string, collection and option reads; none calls a write primitive
 /// (`no_unresolved_call_may_hide_a_writer` still passes).
-const MAX_UNRESOLVED_METHODS: usize = 6_646;
+/// 6_648: minimizing a tile group adds `.is_empty()` on the group name in `entry_at`
+/// (groups/ops.rs:302) and `.position()` over the closed entries in `apply_closed`
+/// (groups/ops.rs:560). Both are std string and iterator reads that call no write primitive.
+const MAX_UNRESOLVED_METHODS: usize = 6_648;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;
