@@ -9,14 +9,17 @@
  * the flag-off right pane; the 220 px floor is drawn only, and the tiles never narrow the bar. The
  * folded bar writes neither.
  */
+import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import {
   BAR_OVERLAY_LINE,
+  pressPin,
   setBarFolded,
   setBarOpen,
   usePinnedEdge,
@@ -114,6 +117,35 @@ function useSlotRef() {
   }, []);
 }
 
+/** The bar's header: the pin it shows, and an ✕ that closes the bar, as pressing that pin again
+ *  does. It takes the pointer, which the rest of the bar's place leaves to the body. */
+export function BarHeader() {
+  const open = usePinnedEdge((s) => s.open);
+  if (open === null) return null;
+  // The Foreman's page is a doc of the CodeSense docs: its header names it, not its file.
+  const name =
+    open.startsWith("doc:codesense/docs:") && open.endsWith("/foreman/index.html")
+      ? "Foreman"
+      : tabFaceOfKey(open).name;
+  return (
+    <div
+      data-testid="right-bar-header"
+      className="pointer-events-auto flex h-7 flex-shrink-0 items-center justify-between gap-1 border-b border-border bg-background pr-1 pl-2.5 text-xs font-medium text-muted-foreground"
+    >
+      <span className="min-w-0 truncate">{name}</span>
+      <button
+        type="button"
+        aria-label="Close right bar"
+        title="Close right bar"
+        onClick={(event) => pressPin(open, event.currentTarget)}
+        className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
 /** The docked bar: its handle and the place its body is drawn, beside the tiles. */
 export function RightBarColumn() {
   const docked = useBarDocked();
@@ -168,13 +200,18 @@ export function RightBarColumn() {
       {/* Only a place: it comes after the body layer in the row, so it paints over the body the
         tile host draws here, and takes no pointer input or the body would get none. */}
       <div
-        ref={slotRef}
-        data-right-bar=""
         data-testid="right-bar"
-        aria-hidden="true"
-        className="pointer-events-none relative flex-shrink-0"
+        className="pointer-events-none relative flex flex-shrink-0 flex-col"
         style={{ flex: `0 0 ${drawn.px}px` }}
-      />
+      >
+        <BarHeader />
+        <div
+          ref={slotRef}
+          data-right-bar=""
+          aria-hidden="true"
+          className="pointer-events-none relative min-h-0 w-full flex-1"
+        />
+      </div>
     </>
   );
 }
@@ -187,12 +224,18 @@ export function RightBarOverlaySlot() {
   return (
     <>
       <div
-        ref={slotRef}
-        data-right-bar="over"
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0"
+        className="pointer-events-none absolute inset-y-0 flex flex-col"
         style={{ right: 32, width: PANE_FLOOR_PX }}
-      />
+      >
+        <BarHeader />
+        <div
+          ref={slotRef}
+          data-right-bar="over"
+          aria-hidden="true"
+          className="pointer-events-none relative min-h-0 flex-1"
+          style={{ width: PANE_FLOOR_PX }}
+        />
+      </div>
       <div role="status" aria-live="polite" className="sr-only">
         {BAR_OVERLAY_LINE}
       </div>
