@@ -21,7 +21,7 @@ const MAIN_STOPS: readonly (string | null)[] = [
 ];
 
 /** The column focus is in now, or null. */
-export function focusedColumn(): FocusedColumn | null {
+function focusedColumn(): FocusedColumn | null {
   const stop = focusedLandmarkStop();
   if (stop === "nav") return "nav";
   if (stop === "file-area") return "files";

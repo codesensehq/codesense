@@ -36,6 +36,7 @@ import {
   closeFileAreaTab,
   FILE_AREA_ATTR,
   FILE_AREA_CELL,
+  FILE_TABS_LABEL,
   isFocusInFileArea,
   setFileAreaHidden,
 } from "./file-area";
@@ -136,7 +137,7 @@ export function FileAreaRegion({
       columnBar: columnCell
         ? {
             host: columnCell,
-            label: "Open files",
+            label: FILE_TABS_LABEL,
             // With no workspace open the area fills main: nothing to hide it for.
             hide: noWorkspace
               ? undefined

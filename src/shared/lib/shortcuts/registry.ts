@@ -323,7 +323,7 @@ const landmarkOrder = () => {
   return inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER;
 };
 /** ⌥⌘B's name: Hide File Area while the area shows, Show File Area while it is hidden. */
-export const fileAreaToggleLabel = () =>
+const fileAreaToggleLabel = () =>
   useViewerStore.getState().fileArea.hidden ? "Show File Area" : "Hide File Area";
 /** While the right slot holds focus, why Arrange and Even sizes do nothing there yet: they act
  *  on main's tiles only. */

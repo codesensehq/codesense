@@ -34,7 +34,7 @@ import {
   type SendDestination,
 } from "./file-area-send";
 
-export const SEND_ACTION_ID = "viewer.send-to-workspace";
+const SEND_ACTION_ID = "viewer.send-to-workspace";
 
 /** The Send list's rows: main's workspaces, the one showing marked "here", then the open slots'. */
 function SendRows({ teamKey, tabKey }: { teamKey: string; tabKey: string }) {
