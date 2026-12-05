@@ -9,6 +9,8 @@
  * The landing outline is one element for the drag's life, so it slides from zone to zone, and
  * cuts with Reduce Motion on. A one-tab tile's drag draws the pinned edge too, dimmed until the
  * pointer reaches it, then lit; the status line says what it does, as the band is too narrow to.
+ * A file's drag with the file area closed draws a band in the top row where the area will open,
+ * dimmed the same way, and once lit the landing outline of the area.
  * It reads only the drag's own state, so a move redraws this layer and never a tile. Nothing here
  * takes pointer input.
  */
@@ -41,7 +43,7 @@ const LANDING_CLASS =
 export function TileDragLayer() {
   const view = useTileDragView();
   if (!view) return null;
-  const { zone, tiles, point, name, pinEdge } = view;
+  const { zone, tiles, point, name, pinEdge, areaBand } = view;
   const tile = zone && tiles.find((t) => t.id === zone.tileId);
   return (
     <div data-tile-drag-layer="" aria-hidden className="pointer-events-none fixed inset-0 z-50">
@@ -79,6 +81,23 @@ export function TileDragLayer() {
         >
           {pinEdge.live && "Pin"}
         </div>
+      )}
+      {areaBand && (
+        <div
+          data-area-drop-band=""
+          data-live={areaBand.live ? "true" : "false"}
+          className={`${ZONE_CLASS} ${areaBand.live ? LIVE_CLASS : DIM_CLASS}`}
+          style={boxStyle(areaBand.rect)}
+        >
+          {areaBand.live && areaBand.label}
+        </div>
+      )}
+      {areaBand?.landing && (
+        <div
+          data-area-landing=""
+          className={`${ZONE_CLASS} ${LANDING_CLASS}`}
+          style={boxStyle(areaBand.landing)}
+        />
       )}
       <div
         data-tile-drag-ghost=""
