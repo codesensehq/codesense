@@ -31,6 +31,7 @@ import {
   takeNewTabMenuRequest,
   useTileNewTabRequest,
 } from "@/features/viewer/lib/tile-new-tab-request";
+import { revealTabInNav } from "@/features/viewer/lib/reveal-tab-in-nav";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
 import {
   canRenameTileTab,
@@ -186,6 +187,9 @@ export function useCellTabs(
       menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
       canRename: canRenameTileTab,
+      onRevealTab: (key: string) => {
+        if (teamKey) revealTabInNav(teamKey, key);
+      },
       ...(scopeId
         ? {
             groupNameOf: (cell: string) => groupNameOfTile(scopeId, cell),

@@ -700,7 +700,7 @@ export function NavFileActionsOwner({
     // frame cancels it via the cleanup, and the next run must still find the target.
     const raf = requestAnimationFrame(() => {
       revealTargetRef.current = null;
-      virtualListRef.current?.scrollToIndex(idx, { align: "auto", behavior: "smooth" });
+      virtualListRef.current?.scrollToIndex(idx, { align: "auto", behavior: "auto" });
     });
     return () => cancelAnimationFrame(raf);
   }, [flatItems, selectedPath, revealCount]);

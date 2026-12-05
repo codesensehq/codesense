@@ -25,6 +25,7 @@ import {
 import { ensureTeamMachines } from "@/features/machines/stores/machines-store";
 import { resolveTerminalTilePlacement, terminalLayoutMemberSnapshots } from "@/tauri/commands";
 import { placeOpenedTerminalInTile } from "@/features/viewer/lib/tile-new-shell";
+import { withoutNavFollow } from "@/features/viewer/lib/nav-follow";
 import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { terminalTileKeyOf } from "@/features/viewer/lib/session-of-agent-key";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -127,7 +128,10 @@ function openAgentDoc(teamKey: string, path: string, focus: boolean, beside: str
   const besideKey = beside
     ? terminalTileKeyOf(beside, useInboxSessionsStore.getState().sessions)
     : undefined;
-  if (openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey })) return;
+  const open = () =>
+    openFileInTiles(teamKey, path, undefined, { focus, by, onScreenOnly, besideKey });
+  // Unasked, what it adds is no focus of the person's, so the nav stays where it is.
+  if (focus ? open() : withoutNavFollow(open)) return;
   useViewerStore
     .getState()
     .openStoryDocForTeam(teamKey, path, { keepLayout: !focus, by, onScreenOnly });

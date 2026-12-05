@@ -157,8 +157,10 @@ describe("PipelineStatusNav reveal scroll", () => {
     flushFrames();
 
     expect(scrollToIndex).toHaveBeenCalledTimes(1);
-    const [index] = scrollToIndex.mock.calls[0];
+    const [index, options] = scrollToIndex.mock.calls[0];
     expect(JSON.stringify(listedItems()[index])).toContain("/repo/assets/sample.ts");
+    // The tree goes to the file at once, not by a smooth scroll.
+    expect(options).toEqual({ align: "auto", behavior: "auto" });
   });
 
   it.each([

@@ -192,6 +192,9 @@ export interface TileTabBarProps {
   onRename?: (key: string, name: string) => void;
   /** Whether the tab `key` renames. Default every tab, with `onRename`. */
   canRename?: (key: string) => boolean;
+  /** A double-click on the pill of a tab that doesn't rename: reveals what it shows (a file in
+   *  the nav). Unset, it does nothing. */
+  onRevealTab?: (key: string) => void;
   /** A column tab bar, in the window's top row over its column; `label` names its tab list.
    *  Tab from its last control calls `onTabOut`, which moves focus into the column (the bar's
    *  body, in its tile below) and says whether it did. */
@@ -286,6 +289,7 @@ export function TileTabBar({
   dragKey = null,
   onRename,
   canRename = () => true,
+  onRevealTab,
   column,
   groupName,
   onRenameGroup,
@@ -632,6 +636,9 @@ export function TileTabBar({
                         }`
                   }`}
                   onClick={() => onSelect(tab.key)}
+                  onDoubleClick={() => {
+                    if (!renames(tab.key)) onRevealTab?.(tab.key);
+                  }}
                   onFocus={() => setFocusedKey(tab.key)}
                   onBlur={() => setFocusedKey(null)}
                   onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
