@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::catalog::{self, QueryDef, StreamDef, CATALOG, STREAMS};
 
 /// The manifest's file name inside a dashboard folder.
-pub const MANIFEST_FILE: &str = "dashboard.yml";
+pub const MANIFEST_FILE: &str = codesense_fs_core::DASHBOARD_MANIFEST_FILE;
 
 /// The longest title the server accepts for R1, after trimming.
 pub const MAX_TITLE_CHARS: usize = 200;

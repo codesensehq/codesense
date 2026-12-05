@@ -24,5 +24,5 @@ mod read;
 mod service;
 pub mod watch;
 
-pub use listing::FileEntry;
+pub use listing::{FileEntry, DASHBOARD_MANIFEST_FILE};
 pub use service::{FsGate, FsService, RootSetFs};

@@ -1454,6 +1454,20 @@ export function NavFileActionsOwner({
       : null;
   const agentContextMenu =
     agentContext && menuContextRel ? { context: agentContext, rel: menuContextRel } : undefined;
+  // A dashboard folder lists or folds its files from its menu: its row has no chevron.
+  const contentsMenu =
+    contextMenu &&
+    flatItems.some(
+      (item) =>
+        item.type === "generic-dir" &&
+        item.entry.has_manifest &&
+        item.entry.path === contextMenu.path,
+    )
+      ? {
+          expanded: genericExpandedPaths.has(contextMenu.path),
+          onToggle: () => toggleGenericExpand(contextMenu.path),
+        }
+      : undefined;
 
   return (
     <>
@@ -1551,6 +1565,7 @@ export function NavFileActionsOwner({
         sprint={sprintMenu}
         mergeMark={mergeMarkMenu}
         agentContext={agentContextMenu}
+        contents={contentsMenu}
         storyAuthoring={{ onNewStory: storyAuthoring.openNewStory }}
       />
       <NavDialogs actions={fileActions} />

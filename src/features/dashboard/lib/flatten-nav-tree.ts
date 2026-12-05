@@ -320,8 +320,18 @@ function walkSubEpic(
   const items: FlatNavItem[] = [];
   const search = args.search;
 
+  // A folder with a manifest is one typed file of the file run below, even when the scanner made
+  // it a sub-epic. Only the viewer root lists them (`FileEntry.has_manifest`).
+  const rootLists = depth === 0 && !args.isDrilledIn;
+  const manifestDirPaths = new Set(
+    rootLists
+      ? args.viewerRootEntries.filter((e) => e.is_dir && e.has_manifest).map((e) => e.path)
+      : [],
+  );
+
   // Sub-epic folders (header, then optional recursive expansion).
   for (const sub of orderSubEpics(node.subEpics)) {
+    if (manifestDirPaths.has(sub.absoluteDirPath)) continue;
     const dirMatched = search?.matchedDirPaths.has(sub.absoluteDirPath) ?? false;
     const dirAncestor = search?.ancestorDirPaths.has(sub.absoluteDirPath) ?? false;
     if (search && !dirMatched && !dirAncestor) continue;
@@ -354,7 +364,7 @@ function walkSubEpic(
     const subEpicDirPaths = new Set(node.subEpics.map((s) => s.absoluteDirPath));
     for (const entry of args.viewerRootEntries) {
       if (!entry.is_dir) continue;
-      if (subEpicDirPaths.has(entry.path)) continue;
+      if (subEpicDirPaths.has(entry.path) || manifestDirPaths.has(entry.path)) continue;
       const dirMatched = search?.matchedDirPaths.has(entry.path) ?? false;
       const dirAncestor = search?.ancestorDirPaths.has(entry.path) ?? false;
       if (search && !dirMatched && !dirAncestor) continue;
@@ -414,13 +424,45 @@ function walkSubEpic(
   }
 
   if (depth === 0 && !args.isDrilledIn) {
-    for (const entry of args.viewerRootEntries.filter((e) => !e.is_dir)) {
+    const runEntries = args.viewerRootEntries.filter(
+      (e) => !e.is_dir || manifestDirPaths.has(e.path),
+    );
+    for (const entry of withTypedDirs(runEntries)) {
+      if (entry.is_dir) {
+        pushTypedDir(items, entry, depth, args);
+        continue;
+      }
       if (search && !search.matchedFilePaths.has(entry.path)) continue;
       items.push({ type: "generic-file", entry, depth });
     }
   }
 
   return items;
+}
+
+/** `entries` with its manifest dirs placed among the files by name (a stable merge: with none, the
+ *  order is untouched). */
+function withTypedDirs(entries: FileEntry[]): FileEntry[] {
+  return entries.some((e) => e.is_dir)
+    ? [...entries].sort((a, b) => compareNavNames(a.name, b.name))
+    : entries;
+}
+
+/** A manifest dir as a `generic-dir` row, the row component drawing it as one typed file; its
+ *  files follow when it is expanded (`walkGenericChildren`). */
+function pushTypedDir(
+  items: FlatNavItem[],
+  entry: FileEntry,
+  depth: number,
+  args: FlattenNavTreeArgs,
+): void {
+  const search = args.search;
+  const dirMatched = search?.matchedDirPaths.has(entry.path) ?? false;
+  const dirAncestor = search?.ancestorDirPaths.has(entry.path) ?? false;
+  if (search && !dirMatched && !dirAncestor) return;
+  const expanded = search ? true : args.genericExpandedPaths.has(entry.path);
+  items.push({ type: "generic-dir", entry, depth, expanded });
+  if (expanded) items.push(...walkGenericChildren(entry, depth + 1, args));
 }
 
 function docItem(d: DocRef, depth: number, installed: boolean): FlatNavItem {
@@ -651,8 +693,13 @@ function walkGenericChildren(
     if (!search) items.push({ type: "generic-empty", depth, parentPath: entry.path });
     return items;
   }
-  for (const child of children) {
-    if (child.is_dir) {
+  // Plain folders first, then the files, with manifest dirs among them by name.
+  const folders = children.filter((c) => c.is_dir && !c.has_manifest);
+  const fileRun = withTypedDirs(children.filter((c) => !c.is_dir || c.has_manifest));
+  for (const child of [...folders, ...fileRun]) {
+    if (child.is_dir && child.has_manifest) {
+      pushTypedDir(items, child, depth, args);
+    } else if (child.is_dir) {
       const dirMatched = search?.matchedDirPaths.has(child.path) ?? false;
       const dirAncestor = search?.ancestorDirPaths.has(child.path) ?? false;
       if (search && !dirMatched && !dirAncestor) continue;

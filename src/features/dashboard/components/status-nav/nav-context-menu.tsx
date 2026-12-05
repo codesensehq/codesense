@@ -13,6 +13,8 @@ import {
   CalendarPlus,
   Download,
   FilePlus,
+  FolderClosed,
+  FolderOpen,
   FolderInput,
   GitMerge,
   ImageDown,
@@ -111,6 +113,8 @@ interface NavContextMenuProps {
   // right-clicked team-content row. Omitted (Everything, a pinned or repo-tier row)
   // → no items.
   agentContext?: { context: NavAgentContext; rel: string };
+  // A dashboard folder's row has no chevron, so its menu lists or folds its files. Omitted → no item.
+  contents?: { expanded: boolean; onToggle: () => void };
   // Story authoring on an epic row: "New story…". Omitted → no item.
   storyAuthoring?: {
     onNewStory: (epicDirAbs: string) => void;
@@ -127,6 +131,7 @@ export function NavContextMenu({
   sprint,
   mergeMark,
   agentContext,
+  contents,
   storyAuthoring,
 }: NavContextMenuProps) {
   // Alias the bundle members back to the body's original local names so the JSX
@@ -222,6 +227,22 @@ export function NavContextMenu({
       {!menu?.pin && (
         <>
           {menu && <OpenToTheSideMenuItem teamKey={teamKey} path={menu.path} onClose={onClose} />}
+          {contents && (
+            <PositionedMenuItem
+              className="flex items-center gap-2"
+              onClick={() => {
+                contents.onToggle();
+                onClose();
+              }}
+            >
+              {contents.expanded ? (
+                <FolderClosed size={14} className="flex-shrink-0" />
+              ) : (
+                <FolderOpen size={14} className="flex-shrink-0" />
+              )}
+              {contents.expanded ? "Hide Contents" : "Show Contents"}
+            </PositionedMenuItem>
+          )}
           {onOpenTrail && menu && isStoryFilePath?.(menu.path) && (
             <PositionedMenuItem
               onClick={() => {

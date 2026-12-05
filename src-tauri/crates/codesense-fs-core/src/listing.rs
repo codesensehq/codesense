@@ -11,6 +11,10 @@ use serde::Serialize;
 use crate::filters::is_hidden_from_listing;
 use crate::natural_sort::natural_cmp;
 
+/// The manifest a dashboard folder carries. A folder with it is one typed file in the nav
+/// (`FileEntry::has_manifest`); the publisher reads the same file (`dashboard_publish`).
+pub const DASHBOARD_MANIFEST_FILE: &str = "dashboard.yml";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct FileEntry {
     pub name: String,
@@ -22,6 +26,10 @@ pub struct FileEntry {
     /// to a placeholder BEFORE reading it — so a multi-MB file is never pulled
     /// over IPC into the read-only view (keeps the inset non-blocking).
     pub size: Option<u64>,
+    /// A directory that holds [`DASHBOARD_MANIFEST_FILE`]: the nav shows it as one dashboard file
+    /// and opens it by its entry page. Never set for a file; left off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_manifest: bool,
 }
 
 /// List one level of `dir` — ungated; [`crate::FsService::list`] is the only
@@ -72,12 +80,17 @@ pub(crate) fn list_dir(dir: &Path) -> Result<Vec<FileEntry>, String> {
             resolved.as_ref().map(|m| m.len())
         };
 
+        // One `stat` of the manifest per directory listed, so a collapsed folder is typed
+        // without listing it.
+        let has_manifest = is_dir && entry.path().join(DASHBOARD_MANIFEST_FILE).is_file();
+
         entries.push(FileEntry {
             name,
             path: entry.path().display().to_string(),
             is_dir,
             extension,
             size,
+            has_manifest,
         });
     }
 
@@ -204,6 +217,42 @@ mod tests {
         );
     }
 
+    // A folder carrying the dashboard manifest lists with the flag, so the nav can show it as one
+    // typed file without listing it first. A folder with only an `index.html` is an ordinary one.
+    #[test]
+    fn a_dir_with_the_manifest_lists_with_the_flag() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("demo-board")).unwrap();
+        fs::write(dir.path().join("demo-board").join(DASHBOARD_MANIFEST_FILE), "title: x").unwrap();
+        fs::create_dir_all(dir.path().join("plain-site")).unwrap();
+        fs::write(dir.path().join("plain-site").join("index.html"), "<p>x</p>").unwrap();
+        fs::write(dir.path().join("dashboard.yml"), "title: a file, not a folder").unwrap();
+
+        let entries = list_dir(dir.path()).unwrap();
+        let flag = |name: &str| entries.iter().find(|e| e.name == name).unwrap().has_manifest;
+
+        assert!(flag("demo-board"));
+        assert!(!flag("plain-site"));
+        assert!(!flag("dashboard.yml"));
+    }
+
+    #[test]
+    fn the_manifest_flag_is_on_the_wire_only_when_set() {
+        let entry = |has_manifest| FileEntry {
+            name: "d".into(),
+            path: "/wt/d".into(),
+            is_dir: true,
+            extension: None,
+            size: None,
+            has_manifest,
+        };
+        assert_eq!(
+            serde_json::to_string(&entry(true)).unwrap(),
+            r#"{"name":"d","path":"/wt/d","is_dir":true,"extension":null,"size":null,"has_manifest":true}"#
+        );
+        assert!(!serde_json::to_string(&entry(false)).unwrap().contains("has_manifest"));
+    }
+
     #[test]
     fn a_file_entry_keeps_its_wire_shape() {
         let entry = FileEntry {
@@ -212,6 +261,7 @@ mod tests {
             is_dir: false,
             extension: Some("md".into()),
             size: Some(3),
+            has_manifest: false,
         };
         assert_eq!(
             serde_json::to_string(&entry).unwrap(),
