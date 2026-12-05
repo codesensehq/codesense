@@ -1720,6 +1720,7 @@ export function dragTerminalIntoTile(
   workspaceId: string,
   tab: { id: string; name: string },
   e: ReactPointerEvent,
+  refusal?: string,
 ) {
   void startTileDrag({
     teamKey,
@@ -1733,6 +1734,7 @@ export function dragTerminalIntoTile(
     y: e.clientY,
     bar: null,
     name: tab.name,
+    refusal,
   });
 }
 

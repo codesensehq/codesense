@@ -91,7 +91,7 @@ import {
   type TileDropZone,
 } from "@/shared/tiling/tile-drops";
 import { takeTab, type TileLayout } from "@/shared/tiling/tile-keys";
-import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import {
   EDGE_SPLIT,
@@ -119,6 +119,9 @@ export interface TileDragPress {
   bar: HTMLElement | null;
   /** What the drag holds, by name, when its key alone doesn't say (a terminal's tab name). */
   name?: string;
+  /** Why this drag can drop nowhere, when the press itself says so: the drag still follows the
+   *  pointer, with the reason as its hint, and says it again at the drop. */
+  refusal?: string;
 }
 
 /** The drag now live, so a second press ends the first. */
@@ -201,24 +204,17 @@ interface JoinBar {
   tabs: BarTab[];
 }
 
-/** Whether `source` is a file tab: one whose key names a file, in or out of a tile. */
-function isFileTab(source: TileDragSource): boolean {
-  if (source.kind !== "tab" && source.kind !== "outside") return false;
-  const kind = tileKindOf(source.key);
-  return kind === "file" || kind === "path";
-}
-
-/** The workspace tiles' bars `source` can join as drawn, in each of `layouts`: none for a terminal
- *  or a workspace; a tab of a workspace's panes joins only when it is a file tab, and a tab from
- *  the file area is one. */
+/** The workspace tiles' bars `source` can join as drawn, in each of `layouts`: a terminal, a file,
+ *  a chat or an agent tab joins any other workspace tile's bar; a workspace's own tile (the
+ *  workspace itself) joins none. */
 function joinBars(
   teamKey: string,
   layouts: ReadonlyMap<string, TileLayout>,
   source: TileDragSource,
 ): JoinBar[] {
   const workspaces = workspaceLeavesOf(teamKey);
-  if (source.kind === "terminal") return [];
-  if (source.kind !== "outside" && workspaces.has(source.cell) && !isFileTab(source)) return [];
+  // A workspace's own tab, its terminals' strip, is no tab of its group.
+  if (source.kind === "tab" && source.key === source.cell && workspaces.has(source.cell)) return [];
   const bars: JoinBar[] = [];
   for (const [scope, layout] of layouts) {
     for (const cell of leafWorkspaceIds(layout.tree)) {
@@ -360,6 +356,10 @@ function fileAreaKeyOf(teamKey: string, layout: TileLayout, source: TileDragSour
 /** Why a drag of the file area's tab leaves nowhere to drop, shown with the not-allowed cursor. */
 const NOT_ALLOWED_CURSOR = "not-allowed";
 
+/** Why a drop on no zone and no bar moves nothing. */
+const NOWHERE_TO_DROP =
+  "Nothing to drop on here: a tab joins another group's tab bar, or splits off at a tile's edge.";
+
 /**
  * Follows `press` as a tile drag. Resolves to the drag's handle, or null with the flag off. A
  * press that never moves past the threshold is a click and does nothing.
@@ -395,7 +395,8 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
   const drag = source.kind === "tile" ? "tile" : "tab";
   const remoteRefusal =
-    source.kind === "terminal" ? remoteRefusalOf(teamKey, source.cell, name) : null;
+    press.refusal ??
+    (source.kind === "terminal" ? remoteRefusalOf(teamKey, source.cell, name) : null);
   // The pinned edge takes a one-tab tile, while one is in the window.
   const pinnable =
     scope === teamKey &&
@@ -442,8 +443,11 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         area: true,
       };
     const join = bars.find((b) => inside(b.rect, point)) ?? null;
-    if (join)
-      return { gap: reorderGap(point.x, join.tabs), join, zone: null, tiles: [], pin: null };
+    // A terminal opens as the bar's last tab, so its gap is the bar's end.
+    if (join) {
+      const gap = source.kind === "terminal" ? join.tabs.length : reorderGap(point.x, join.tabs);
+      return { gap, join, zone: null, tiles: [], pin: null };
+    }
     const edge = pinEdgeZoneAt(point, windowRect(), { drag, tilesOn });
     if (edge === "pin" && pinnable) return { gap: null, join: null, zone: null, tiles, pin: "pin" };
     const zone = remoteRefusal || refusal ? null : resolveZoneAt(point, tiles, { drag });
@@ -512,7 +516,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
           for (const tile of own) scopeOfTile.set(tile.id, id);
           tiles.push(...own);
         }
-        bars = refusal ? [] : joinBars(teamKey, starts, source);
+        bars = refusal || remoteRefusal ? [] : joinBars(teamKey, starts, source);
         const shownBar = intoArea ? fileAreaBar() : null;
         areaBar = shownBar ? barTabs(shownBar) : null;
         closedBand = intoArea && !shownBar ? closedAreaBand(teamKey, pinEdgeSlot() !== null) : null;
@@ -544,7 +548,17 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       onDrop: (point) => {
         const { gap, join, zone, pin, area } = targetAt(point);
         end();
-        if (join && gap !== null) {
+        // A drop that can land nowhere says why, as the hint did while it hovered.
+        if (!join && gap === null && !zone && !refusal && pin !== "pin") {
+          // A refused terminal's hint was shown the while it hovered.
+          if (remoteRefusal) return;
+          if (pin === "refused") postStatusLine({ kind: "info", text: PIN_TILE_ONLY });
+          else postStatusLine({ kind: "info", text: NOWHERE_TO_DROP });
+          return;
+        }
+        if (join && source.kind === "terminal")
+          dropTerminal(teamKey, source, join.cell, name, true);
+        else if (join && gap !== null) {
           const owner = join.scope;
           joinBar(owner, source, join.cell, barIndex(starts.get(owner) ?? start, join, gap), name);
         } else if (area && gap !== null && intoArea)
@@ -652,16 +666,21 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
 function dropTerminal(
   teamKey: string,
   source: Extract<TileDragSource, { kind: "terminal" }>,
-  zone: DragZoneHit,
+  zone: DragZoneHit | string,
   name: string,
+  onBar = false,
 ) {
   const before = layoutOf(teamKey);
-  const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
+  // A drop on a workspace tile's bar joins it, which its centre zone refuses.
+  const at: TileDropZone =
+    typeof zone === "string"
+      ? { tileId: zone, side: "center" }
+      : { tileId: zone.tileId, side: zone.side };
   const ref = tileRefOfKey(source.key);
   if (
     !ref ||
     !dropAt(before, source, at) ||
-    blockedOf(teamKey, source)(at.tileId).includes(at.side)
+    (!onBar && blockedOf(teamKey, source)(at.tileId).includes(at.side))
   )
     return;
   const target: TileTarget =

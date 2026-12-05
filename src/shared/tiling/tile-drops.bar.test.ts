@@ -107,4 +107,18 @@ describe("dropOnBar: a drop on another tile's tab bar", () => {
     expect(tabsOf(cells, "ws")).toEqual({ keys: ["ws", "doc"], active: "doc" });
     expect(tabsOf(cells, "b").keys).toEqual(["b"]);
   });
+
+  it.each([
+    ["a chat", "party:room-1"],
+    ["an agent", "agent:org/a:team/scout"],
+  ])("moves %s tab of a workspace's panes to another tile's bar, shown there", (_kind, key) => {
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([["b", { keys: ["b", key], active: key }]]));
+    const drop = dropThroughStore(TREE, { kind: "tab", cell: "b", key }, "ws", 1)!;
+    expect(drop.closed).toBeNull();
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+    expect(tabsOf(cells, "ws")).toEqual({ keys: ["ws", key], active: key });
+    expect(tabsOf(cells, "b").keys).toEqual(["b"]);
+  });
 });
