@@ -369,3 +369,51 @@ test("a story tile before its lead starts stays on its empty body @p0", async ({
   await expect(story.getByTestId("workspace-terminal-empty")).toBeVisible();
   await expect(story.getByTestId("workspace-terminal-empty-start-agent")).toBeEnabled();
 });
+
+/** The scratch workspace, never used, beside the content one. */
+async function openEmptyScratchBeside(page: Page) {
+  await openTiles(page, split("row", [leaf(CONTENT), leaf(SCRATCH)]));
+  await expect(tile(page, SCRATCH).getByTestId("workspace-terminal-empty")).toBeVisible();
+  await expect(tile(page, SCRATCH).getByRole("tab")).toHaveCount(0);
+}
+
+test("the × on an empty-from-start tile closes it, and ⇧⌘T brings it back @p0", async ({
+  page,
+}) => {
+  await openEmptyScratchBeside(page);
+  await tile(page, SCRATCH).getByTestId("workspace-tile-close").click();
+  await expectScratchClosed(page);
+  await reopenClosed(page);
+  await expect(tile(page, SCRATCH)).toHaveCount(1);
+  expect(await tileLeaves(page)).toEqual([CONTENT, SCRATCH]);
+});
+
+test("⌘W with focus in an empty tile closes it @p0", async ({ page }) => {
+  await openEmptyScratchBeside(page);
+  await tile(page, SCRATCH).getByTestId("workspace-terminal-empty-new").focus();
+  const closed = await page.evaluate(async () => {
+    const { closeFocusedTab } = await import(
+      /* @vite-ignore */ "/src/features/viewer/lib/tile-key-actions.ts"
+    );
+    return closeFocusedTab() as boolean;
+  });
+  expect(closed).toBe(true);
+  await expectScratchClosed(page);
+});
+
+test("the only tile, empty, has no × @p0", async ({ page }) => {
+  await openTiles(page, leaf(SCRATCH));
+  await page.evaluate(
+    ([teamKey, ws]) => {
+      const store = window.__stores!.useViewerStore.getState();
+      store.switchWorkspace(teamKey, ws);
+      store.commitForegroundTileTree(teamKey, { kind: "leaf", id: ws } as never, {
+        gesture: "tile.open",
+      });
+    },
+    [TEAM_KEY, SCRATCH] as const,
+  );
+  expect(await tileLeaves(page)).toEqual([SCRATCH]);
+  await expect(tile(page, SCRATCH).getByTestId("workspace-terminal-empty")).toBeVisible();
+  await expect(tile(page, SCRATCH).getByTestId("workspace-tile-close")).toHaveCount(0);
+});

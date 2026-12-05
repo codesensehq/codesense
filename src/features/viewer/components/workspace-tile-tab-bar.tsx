@@ -21,7 +21,7 @@
  * The one place the workspace tile's bar is chosen: the host's frame draws this, so drawing the
  * CLI area's strip here instead changes this file only.
  */
-import { TerminalSquare } from "lucide-react";
+import { TerminalSquare, X } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -74,6 +74,8 @@ import { TileNewTabMenu } from "./tile-new-tab-menu";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
+import { canCloseWorkspaceTile, closeWorkspaceTile } from "@/features/viewer/lib/tile-key-actions";
 import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
 import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
 
@@ -156,6 +158,25 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
         else showAgentCli(tab.sessionId, focus);
       }}
     />
+  );
+}
+
+/** An empty workspace tile's close ×: the tile closes as a tile of tabs does when its last tab
+ *  leaves (one undo step, ⇧⌘T reopens it). Not drawn while it is the only tile. */
+function EmptyTileClose({ teamKey, leaf }: { teamKey: string; leaf: string }) {
+  const closable = useViewerStore(() => canCloseWorkspaceTile(teamKey, leaf));
+  if (!closable || isForemanWorkspaceId(leaf)) return null;
+  return (
+    <button
+      type="button"
+      data-testid="workspace-tile-close"
+      aria-label="Close tile"
+      title="Close tile"
+      onClick={() => closeWorkspaceTile(teamKey, leaf, { focus: true })}
+      className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2"
+    >
+      <X size={13} />
+    </button>
   );
 }
 
@@ -378,7 +399,13 @@ export function WorkspaceTileTabBar({
           if (tab && !tab.origin) dragTerminalIntoTile(teamKey, workspaceId, tab, e);
         }}
         dropGap={dropGap}
-        controls={shownTerminal ? <TerminalTabSwitch tab={shownTerminal} /> : undefined}
+        controls={
+          shownTerminal ? (
+            <TerminalTabSwitch tab={shownTerminal} />
+          ) : tabs.length === 0 && joined.length === 0 ? (
+            <EmptyTileClose teamKey={teamKey} leaf={workspaceId} />
+          ) : undefined
+        }
         menuOf={menuOf}
       />
       {remindTab && (
