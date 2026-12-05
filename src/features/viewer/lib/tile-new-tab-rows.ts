@@ -15,14 +15,18 @@
  * row there yet.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { orderStoryLaunchAgents } from "@/features/story-launch/story-agent-launch";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useUiStore } from "@/shared/stores/ui-store";
+import type { Workspace } from "@/shared/stores/viewer-store";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 
+import { openPartyChat } from "./open-party-tab";
+import { partyReason, partyTarget } from "./party-member";
 import { openKeyInTiles } from "./tile-key-actions";
 import { openNewAgentInTile, openNewShellInTile } from "./tile-new-shell";
 
@@ -57,12 +61,25 @@ function focusTile(scopeId: string, cell: string): void {
   useTileFocus.getState().focusTile(scopeId, cell);
 }
 
-/** The + New tab rows of tile `cell` in `teamKey`'s tiles, in the tree of `scopeId`. */
+/** A workspace tile's own terminals and party chat: its Terminal row starts a shell in the
+ *  workspace (`onNewShell`), and it has a Party row, dimmed while no agent has joined. */
+export interface WorkspaceTileRows {
+  workspace: Workspace;
+  onNewShell(): void;
+}
+
+/** The + New tab rows of tile `cell` in `teamKey`'s tiles, in the tree of `scopeId`; a workspace
+ *  tile's (`own`) add Party and open their terminal in the workspace. */
 export function useTileNewTabRows(
   teamKey: string,
   cell: string,
   scopeId: string = teamKey,
+  own?: WorkspaceTileRows,
 ): NewTabRow[] {
+  const partyKey = keyOf(useEffectiveShortcut("viewer.open-group-chat"));
+  const partyKind = useInboxSessionsStore((s) =>
+    own ? partyTarget(own.workspace, s.sessions).kind : null,
+  );
   const terminalKey = keyOf(useEffectiveShortcut("viewer.new-terminal-tab"));
   const fileKey = keyOf(useEffectiveShortcut("nav.quick-open"));
   const open = (key: string) => () => {
@@ -75,16 +92,32 @@ export function useTileNewTabRows(
     { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
   ];
   if (scopeId !== teamKey) return intoTree;
-  return [
-    { label: "Agent…", pick: "agents" },
-    {
-      label: "Terminal",
-      key: terminalKey,
-      pick: () => {
-        focusTile(teamKey, cell);
-        void openNewShellInTile(teamKey, { cell });
-      },
+  const agent: NewTabRow = { label: "Agent…", pick: "agents" };
+  const terminal: NewTabRow = {
+    label: "Terminal",
+    key: terminalKey,
+    pick: () => {
+      if (own) return own.onNewShell();
+      focusTile(teamKey, cell);
+      void openNewShellInTile(teamKey, { cell });
     },
+  };
+  return [
+    // A workspace tile leads with its terminal.
+    ...(own ? [terminal, agent] : [agent, terminal]),
+    ...(own && partyKind
+      ? [
+          {
+            label: "Party",
+            key: partyKey,
+            disabled: partyReason({ kind: partyKind }) ?? undefined,
+            pick: () => {
+              focusTile(teamKey, cell);
+              openPartyChat(teamKey, own.workspace);
+            },
+          },
+        ]
+      : []),
     {
       label: "File…",
       sub: "Markdown or HTML",

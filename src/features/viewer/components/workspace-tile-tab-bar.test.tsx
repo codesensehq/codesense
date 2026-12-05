@@ -2,7 +2,7 @@
 /**
  * A workspace tile's tab bar: a tab per terminal of its workspace, the active one selected; a
  * press shows another, ✕ closes one (hiding it while its agent runs), a double-click renames
- * one, and + New tab opens a new terminal in the workspace.
+ * one, and + New tab opens the tile menu: Terminal starts one in the workspace, Party opens its chat.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@/test-utils";
@@ -37,7 +37,11 @@ vi.mock("./session-chat-cli-switch", () => ({
   ),
 }));
 
+const party = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/features/viewer/lib/open-party-tab", () => ({ openPartyChat: party.open }));
+
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { sessionsRunningProcesses, type RuntimeSessionReference } from "@/tauri/commands";
 import {
@@ -136,10 +140,38 @@ describe("WorkspaceTileTabBar", () => {
     useAgentListProjectionStore.setState({ sessions: null } as never);
   });
 
-  it("opens a new terminal in the workspace with + New tab", async () => {
+  it("opens a new terminal in the workspace from + New tab's Terminal row", async () => {
     renderBar();
     fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    expect(tabs()).toHaveLength(3);
+    const first = (await screen.findAllByRole("button", { name: /^(Terminal|Agent|Party)/ }))[0];
+    expect(first).toHaveAttribute("data-new-tab-row", "Terminal");
+    fireEvent.click(await screen.findByRole("button", { name: /^Terminal/ }));
     await waitFor(() => expect(tabs()).toHaveLength(4));
+  });
+
+  it("offers Party in + New tab, dimmed with its reason while no agent has joined", async () => {
+    party.open.mockClear();
+    useInboxSessionsStore.setState({ sessions: [] });
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    const row = await screen.findByRole("button", { name: /^Party/ });
+    expect(row).toHaveAttribute("aria-disabled", "true");
+    expect(row).toHaveAttribute("title", expect.stringContaining("No agent has joined"));
+    fireEvent.click(row);
+    expect(party.open).not.toHaveBeenCalled();
+  });
+
+  it("opens the workspace's party chat from the Party row, with ⌥⌘G shown", async () => {
+    party.open.mockClear();
+    useInboxSessionsStore.setState({ sessions: null });
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "New tab" }));
+    const row = await screen.findByRole("button", { name: /^Party/ });
+    expect(row).not.toHaveAttribute("aria-disabled");
+    expect(row).toHaveTextContent("⌘⌥G");
+    fireEvent.click(row);
+    expect(party.open).toHaveBeenCalledWith(TEAM, expect.objectContaining({ id: W }));
   });
 
   it("closes a terminal with its ✕", async () => {
