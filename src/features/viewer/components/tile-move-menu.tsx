@@ -402,7 +402,7 @@ function CloseTileItem({ teamKey, cell }: MoveMenuProps) {
 }
 
 /** Minimize group, with its key (⌥⇧⌘M): the tile parks in the bottom bar, its tabs kept. */
-function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
+export function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
   const key = useEffectiveShortcut("viewer.minimize-tile-group");
   return (
     <KeyedItem keystroke={key} onSelect={() => void minimizeTileGroup(teamKey, cell)}>

@@ -156,3 +156,69 @@ test("the chip's × closes the group @p1", async ({ page }) => {
   await expect(bar(page)).toHaveCount(0);
   await expect(shownFrame(page, B)).toHaveCount(0);
 });
+
+test.describe("a workspace tile's bar @p0", () => {
+  const AGENTS_TEAM = "acme/widgets:default";
+  const CONTENT = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+  const SCRATCH = `${CONTENT}/scratch`;
+  const wsTile = (page: Page, id: string) =>
+    page.locator(`[data-tile-body="${id}"][data-tile-shown="true"]`);
+
+  async function openWorkspaceTiles(page: Page) {
+    await page.setViewportSize({ width: 1600, height: 950 });
+    await page.goto("/?agents=team&tiles=on");
+    await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(AGENTS_TEAM);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const s = window.__stores?.useViewerStore.getState();
+          return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+        }),
+      )
+      .toBe(true);
+    await holdLayout(page, AGENTS_TEAM);
+    await page.evaluate(
+      ([teamKey, tree]) =>
+        window
+          .__stores!.useViewerStore.getState()
+          .commitForegroundTileTree(teamKey, tree as never, { gesture: "tile.open" }),
+      [AGENTS_TEAM, split("row", [leaf(CONTENT), leaf(SCRATCH)])] as const,
+    );
+    await page.evaluate(
+      async ([teamKey, ws]) => {
+        const { createTerminalTab } = await import(
+          /* @vite-ignore */ "/src/shared/stores/viewer-store.ts"
+        );
+        await window
+          .__stores!.useViewerStore.getState()
+          .addTerminalTab(teamKey, createTerminalTab(), ws);
+      },
+      [AGENTS_TEAM, SCRATCH] as const,
+    );
+    await expect(wsTile(page, SCRATCH)).toHaveCount(1);
+  }
+
+  test("the – and the ⋯'s Minimize group both park it, and ⌥⌘U restores it", async ({ page }) => {
+    test.setTimeout(120_000);
+    await openWorkspaceTiles(page);
+    const scratch = wsTile(page, SCRATCH);
+
+    await scratch.getByRole("button", { name: "Minimize group" }).click();
+    await expect(wsTile(page, SCRATCH)).toHaveCount(0);
+    await expect(chips(page)).toHaveCount(1);
+
+    await run(page, "viewer.restore-minimized-tile");
+    await expect(wsTile(page, SCRATCH)).toHaveCount(1);
+    await expect(bar(page)).toHaveCount(0);
+
+    await wsTile(page, SCRATCH)
+      .getByRole("button", { name: /^More for / })
+      .first()
+      .click();
+    await page.getByRole("menuitem", { name: /^Minimize group/ }).click();
+    await expect(wsTile(page, SCRATCH)).toHaveCount(0);
+    await expect(chips(page)).toHaveCount(1);
+    await run(page, "viewer.restore-minimized-tile");
+    await expect(wsTile(page, SCRATCH)).toHaveCount(1);
+  });
+});

@@ -601,7 +601,7 @@ function workspaceTileClose(
 export function closeWorkspaceTile(
   scopeId: TileScopeId,
   leaf: string,
-  { focus = false }: { focus?: boolean } = {},
+  { focus = false, minimize = false }: { focus?: boolean; minimize?: boolean } = {},
 ): boolean {
   const plan = workspaceTileClose(scopeId, leaf);
   if (!plan) return false;
@@ -610,10 +610,17 @@ export function closeWorkspaceTile(
   if (wasActive) store.switchWorkspace(teamKey, next!);
   // The switch may have pinned the drawn tree: the close applies to the tiles as they are now.
   const now = scopeOf(scopeId, { workspacesOnly: true });
-  const closed = now && closeTile(now.layout, leaf);
+  // Minimized, the leaf waits as a chip under its workspace's name, its tabs kept.
+  const closed =
+    now &&
+    (minimize ? minimizeTile(now.layout, leaf, nameOf(now, leaf)) : closeTile(now.layout, leaf));
   if (!now || !closed) {
     if (wasActive) store.switchWorkspace(teamKey, leaf);
     return false;
+  }
+  if (minimize) {
+    const entry = closed.entry as MinimizedGroup;
+    everMinimized.set(now.id, [...(everMinimized.get(now.id) ?? []), entry].slice(-EVER_KEPT));
   }
   commit(
     now,
@@ -630,6 +637,7 @@ export function closeWorkspaceTile(
     PERSON,
   );
   if (focus && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);
+  if (minimize) postStatusLine({ kind: "announcement", text: `Minimized ${nameOf(now, leaf)}` });
   return true;
 }
 
@@ -1728,10 +1736,14 @@ export function findTileGroup(
 /**
  * Minimize group: `cell`'s tile leaves the layout as a close does (the tile beside takes its
  * space and the focus) but keeps its tabs, sessions and terminals; it waits as a chip in the
- * bottom bar until restored. One undo step. False for a workspace, or a cell not in the tree.
+ * bottom bar until restored. One undo step. A workspace's tile minimizes as it closes (`closeWorkspaceTile`):
+ * not the only tile, nor the Foreman's. False for a cell not in the tree.
  */
 export function minimizeTileGroup(scopeId: TileScopeId, cell: string): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
+  if (scope?.workspaces.has(cell) && !isForemanWorkspaceId(cell)) {
+    return closeWorkspaceTile(scopeId, cell, { focus: true, minimize: true });
+  }
   if (!scope || scope.workspaces.has(cell)) return false;
   const closed = minimizeTile(scope.layout, cell, groupNamesIn(scope).get(cell) ?? cell);
   if (!closed) return false;
