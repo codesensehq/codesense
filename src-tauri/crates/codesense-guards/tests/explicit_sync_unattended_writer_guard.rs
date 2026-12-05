@@ -2516,7 +2516,10 @@ fn the_retired_preview_has_no_writer_exception() {
 /// caption in `validate_text` (commands/workspace_chat/store.rs). Neither has a body here.
 /// 282: the up-front move check's waiting book adds the derived `CanMoveChecks::default()`
 /// managed in `run` (lib.rs). It has no body here.
-const MAX_UNRESOLVED_PATHS: usize = 282;
+/// 283: minimizing a tile group adds `String::new()` for the blank group name in
+/// `groups/ops.rs` (`entry_at`, `closed_entry_of`). A std constructor with no body here, so
+/// it reaches no write primitive; like the other `String::new()` sites it cannot resolve.
+const MAX_UNRESOLVED_PATHS: usize = 283;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the
@@ -2642,7 +2645,10 @@ const MAX_UNRESOLVED_PATHS: usize = 282;
 /// `send_message_stored` and `prune_positions` carry their calls unchanged. They are std
 /// string, collection and option reads; none calls a write primitive
 /// (`no_unresolved_call_may_hide_a_writer` still passes).
-const MAX_UNRESOLVED_METHODS: usize = 6_646;
+/// 6_648: minimizing a tile group adds `.is_empty()` on the group name in `entry_at`
+/// (groups/ops.rs:302) and `.position()` over the closed entries in `apply_closed`
+/// (groups/ops.rs:560). Both are std string and iterator reads that call no write primitive.
+const MAX_UNRESOLVED_METHODS: usize = 6_648;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;
