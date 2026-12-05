@@ -15,10 +15,12 @@ import { controlsOfTab, menuOfTab } from "@/features/shell/components/cell-tab-p
 import { FileAreaHost } from "@/features/shell/components/tile-host-mount";
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
 import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
+import { NewWorkspaceButton } from "@/features/viewer/components/open-work-strip";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { AlsoOpenBar } from "./also-open-bar";
 import {
   activateFileAreaTab,
   closeFileAreaTab,
@@ -56,6 +58,9 @@ export function FileAreaRegion({
   const active = useViewerStore((s) => s.fileArea.active);
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
   const focused = useFocusInFileArea();
+  // With no workspace open the area fills main, and its bar leads with + Workspace: the place a
+  // workspace will take, left of the area.
+  const noWorkspace = useViewerStore((s) => !teamKey || (s.workspaces[teamKey]?.length ?? 0) === 0);
   const { view: base } = useCellTabs(teamKey, FILE_AREA_CELL);
   const view = useMemo<TileTabsView>(() => {
     const cells: CellTabsMap = new Map([
@@ -70,8 +75,11 @@ export function FileAreaRegion({
       controlsOf: (key) => controlsOfTab(key, NO_REPLACE),
       menuOf: (key) => menuOfTab(key, teamKey ?? ""),
       focused: focused ? FILE_AREA_CELL : null,
+      leadingOf: () =>
+        noWorkspace && teamKey ? <NewWorkspaceButton teamKey={teamKey} /> : undefined,
+      bannerOf: (key) => <AlsoOpenBar teamKey={teamKey} tileKey={key} />,
     };
-  }, [tabs, active, base, teamKey, focused]);
+  }, [tabs, active, base, teamKey, focused, noWorkspace]);
   return (
     <div
       {...{ [FILE_AREA_ATTR]: "" }}

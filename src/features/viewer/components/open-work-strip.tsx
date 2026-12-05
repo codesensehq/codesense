@@ -446,8 +446,9 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
   );
 }
 
-/** The strip's + as the bottom slot: a new "Untitled ‹n›" workspace, opened focused in the slot. */
-function NewWorkspaceButton({ teamKey }: { teamKey: string }) {
+/** The strip's + as the bottom slot: a new "Untitled ‹n›" workspace, opened focused in the slot.
+ *  The file area's bar leads with it while no workspace is open. */
+export function NewWorkspaceButton({ teamKey }: { teamKey: string }) {
   const label = newWorkspaceLabel(useOpensInBottom());
   // One workspace per press: a second click while the first is made does nothing.
   const [making, setMaking] = useState(false);

@@ -3,6 +3,11 @@ import { useState, useEffect, useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { AppButton as Button } from "@/shared/components/app-button";
 
+/** The find bar's strip: its padding, border and surface. A one-line bar docked in the same place
+ *  (the file area's "Also open in") uses it too, so the two read as one kind of strip. */
+export const FIND_BAR_STRIP_CLASS =
+  "flex items-center gap-2 px-3 py-1.5 border-b bg-card/80 backdrop-blur-sm";
+
 interface FindBarProps {
   visible: boolean;
   onClose: () => void;
@@ -182,7 +187,7 @@ export function FindBar({
   if (!visible) return null;
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 border-b bg-card/80 backdrop-blur-sm">
+    <div className={FIND_BAR_STRIP_CLASS}>
       <Input
         autoFocus
         value={query}
