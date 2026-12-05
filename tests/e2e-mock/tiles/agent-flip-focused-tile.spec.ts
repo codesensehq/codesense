@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: MIT
+import { activeTeamKey, holdLayout, skipForemanLanding } from "./fixtures/app-layout";
+import { flipKey } from "./fixtures/flip-key";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
+
+test.beforeEach(({ page }) => skipForemanLanding(page));
+
+/**
+ * ⌘I with two agents in tiles flips the focused tile's agent and no other, whichever of the two
+ * holds the keyboard.
+ */
+
+const TEAM_KEY = "acme/widgets:default";
+const ORG = "acme/widgets";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const WORLD = "/?agents=team&tiles=on&worker=2";
+const TILES = "/src/features/viewer/lib/tile-terminals.ts";
+const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
+
+const SCOUT = { name: "scout", session: "sess-team-scout" };
+const LARK = { name: "lark", session: "sess-team-lark" };
+type Agent = typeof SCOUT;
+
+const keyOf = (a: Agent) => `agent:${ORG}:default/${a.name}`;
+const tile = (page: Page, a: Agent) => page.locator(`[data-tile-body="${keyOf(a)}"]`);
+const radio = (page: Page, a: Agent, view: "chat" | "cli") =>
+  page.getByTestId(`chat-cli-switch-${a.session}-${view}`);
+
+const openAgent = (page: Page, a: Agent, target: Record<string, unknown>) =>
+  page.evaluate(
+    async ([tiles, sessions, teamKey, org, name, target]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+      const ref = { kind: "agent", org, team: "default", name };
+      const rows = useInboxSessionsStore.getState().sessions;
+      return openTerminalInTile(teamKey, ref, target, rows) as { status: string };
+    },
+    [TILES, SESSIONS, TEAM_KEY, ORG, a.name, target] as const,
+  );
+
+const viewOf = async (page: Page, a: Agent) =>
+  (await radio(page, a, "chat").getAttribute("aria-checked")) === "true" ? "chat" : "cli";
+
+test("⌘I flips only the focused agent tile @p0", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto(WORLD);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await holdLayout(page, TEAM_KEY);
+  expect(await openAgent(page, SCOUT, { beside: CONTENT_WS, axis: "row", side: "after" })).toEqual(
+    expect.objectContaining({ status: "opened" }),
+  );
+  expect(await openAgent(page, LARK, { beside: keyOf(SCOUT), axis: "row", side: "after" })).toEqual(
+    expect.objectContaining({ status: "opened" }),
+  );
+  await expect(tile(page, SCOUT)).toHaveCount(1);
+  await expect(tile(page, LARK)).toHaveCount(1);
+  const other = (a: Agent) => (a === SCOUT ? LARK : SCOUT);
+  const places = {
+    tab: (a: Agent) =>
+      tile(page, a)
+        .locator(`[data-tile-tab="${keyOf(a)}"]`)
+        .first()
+        .click(),
+    // Where a person types: the chat's composer, or the agent's terminal.
+    // A click inside the tile's body away from any control.
+    body: (a: Agent) => tile(page, a).click({ position: { x: 40, y: 120 } }),
+    input: async (a: Agent) => {
+      const composer = tile(page, a).getByPlaceholder(/^Message /);
+      if (await composer.isVisible()) await composer.click();
+      else await tile(page, a).locator(".xterm").first().click();
+    },
+  };
+
+  for (const place of ["tab", "input", "body"] as const)
+    for (const a of [LARK, SCOUT, LARK]) {
+      const flipped = (await viewOf(page, a)) === "chat" ? "cli" : "chat";
+      const untouched = await viewOf(page, other(a));
+      await places[place](a);
+      await flipKey(page);
+      await expect(radio(page, a, flipped)).toHaveAttribute("aria-checked", "true");
+      expect(await viewOf(page, other(a))).toBe(untouched);
+    }
+});
