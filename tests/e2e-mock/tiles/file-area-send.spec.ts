@@ -93,7 +93,6 @@ const navRow = (page: Page, name: string) =>
   page
     .locator(`[data-filepath="${docPath(`${name}.md`)}"]`)
     .getByRole("button", { name, exact: true });
-const area = (page: Page) => page.getByTestId("file-area");
 const mainSlot = (page: Page) => page.locator("[data-workspace-slot='main']");
 /** The area's tabs, in the title bar's cell over it. */
 const areaTabs = (page: Page) =>
