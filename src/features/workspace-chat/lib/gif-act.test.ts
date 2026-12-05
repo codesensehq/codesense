@@ -112,7 +112,10 @@ describe("consent gate through the real picker", () => {
     await vi.advanceTimersByTimeAsync(0);
     await w.type(query);
     expect(calls("gif_search_page")).toEqual([
-      ["gif_search_page", { team: TEAM, query, ids: null, limit: 10, provider: "giphy" }],
+      [
+        "gif_search_page",
+        { team: TEAM, query, ids: null, limit: 10, provider: "giphy", cursor: null },
+      ],
     ]);
     expect(readGifConsent("100")).toEqual({ consent: { giphy: true } });
   });
@@ -221,7 +224,10 @@ describe("the adapter", () => {
     await act("gifPicked", { provider: "giphy", id: "g1" });
     expect(invoke.mock.calls).toEqual([
       ["gif_provider_page", { team: TEAM }],
-      ["gif_search_page", { team: TEAM, query: "cat", ids: null, limit: 5, provider: "giphy" }],
+      [
+        "gif_search_page",
+        { team: TEAM, query: "cat", ids: null, limit: 5, provider: "giphy", cursor: null },
+      ],
       ["gif_picked", { provider: "giphy", id: "g1" }],
     ]);
   });

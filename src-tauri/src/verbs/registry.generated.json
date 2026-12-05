@@ -981,6 +981,10 @@
     "argsSchema": {
       "additionalProperties": true,
       "properties": {
+        "cursor": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "ids": {
           "items": {
             "pattern": "^[A-Za-z0-9_-]{1,128}$",
@@ -1069,6 +1073,13 @@
               },
               "maxItems": 10,
               "type": "array"
+            },
+            "next": {
+              "minimum": 1,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "provider": {
               "enum": [

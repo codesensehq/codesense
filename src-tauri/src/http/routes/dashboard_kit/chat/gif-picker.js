@@ -73,7 +73,7 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
   h('div',{class:'gp-top'},h('div',{class:'gp-search'},gifIcon('search'),input,clear),closeButton),body,h('div',{class:'gp-foot'},now,attr));
  el.append(root);
  // provider: the one the host named on this open; allowed: the consent read at open; inert: typing sends nothing; seq: the newest search (a stale answer is dropped).
- let open=false,generation=0,provider=GIF_PROVIDERS.includes(guess)?guess:'giphy',allowed={},inert=true,seq=0,timer=null,wake=null,last='',retried=null,grid=null,rover=null,candidates=[],flying=null;
+ let open=false,generation=0,provider=GIF_PROVIDERS.includes(guess)?guess:'giphy',allowed={},inert=true,seq=0,timer=null,wake=null,last='',retried=null,grid=null,rover=null,candidates=[],flying=null,cursor=null,loadingMore=false;
  // held: the last held state (GIF_STATES `hold`) a search returned, kept across close so a reopen shows it again rather than send a refused or missing
  // key or spend the shared bucket: {provider, result, query, until}. Open Settings, the end of the wait, or a different provider releases it. The other
  // inert states (keychainUnavailable, mediaOff) send nothing, so a reopen starts fresh from them.
@@ -84,7 +84,8 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
  function paintProvider(){input.placeholder=words().searchPlaceholder;attr.textContent=words().poweredBy;}
  function setInert(on){inert=on;input.disabled=on;root.classList.toggle('inert',on);}
  function foot(text,{bold=null}={}){now.replaceChildren(...(bold?[h('b',{text:bold}),text]:[text]));}
- function dropGrid(){if(rover){rover.release();rover=null;}grid=null;candidates=[];}
+ // cursor: where the next page of the query showing starts (null: there is none, or none is showing); loadingMore: a next page is on its way.
+ function dropGrid(){if(rover){rover.release();rover=null;}grid=null;candidates=[];cursor=null;loadingMore=false;}
  // The query already asked for: its search is in flight (`flying` is its seq, and no later seq has superseded it) or its
  // results are showing. Each search takes a token from the bucket agents share, so Enter, a chip or the pause never asks
  // for it again.
@@ -173,25 +174,29 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
   body.replaceChildren(h('div',{class:'gp-grid','aria-hidden':'true'},Array.from({length:GIF_LIMIT},()=>h('span',{class:'gp-cell skel'}))));
   foot(GIF_COPY.searching(words().name));
  }
- function showResults(list){
+ // One result as a grid cell: `i` is its place in `candidates`.
+ function gifCell(c,i){
+  const title=c.title||GIF_COPY.untitled;
+  const still=gifStill(c.previewData);
+  const cell=h('div',{id:ids.cell(i),class:'gp-cell',role:'option','aria-selected':'false','aria-label':still?title:`${title} (${GIF_COPY.failedStill})`,'data-index':String(i)});
+  // A still that is missing or fails to draw is an empty tile, never an error.
+  const empty=()=>{cell.classList.add('failed');cell.replaceChildren(gifIcon('imageOff'));};
+  if(still){
+   const img=h('img',{alt:'',src:still,draggable:'false'});
+   img.addEventListener('error',empty);
+   cell.append(img);
+  }else empty();
+  cell.addEventListener('mouseenter',()=>foot(` · ${GIF_COPY.hover}`,{bold:title}));
+  cell.addEventListener('click',()=>pick(i));
+  return cell;
+ }
+ // `next` is the cursor of the page after `list` (a number), or anything else when there is none.
+ function showResults(list,next=null){
   dropGrid();
   candidates=list;
+  cursor=typeof next==='number'?next:null;
   grid=h('div',{id:ids.grid,class:'gp-grid',role:'listbox',tabindex:'0','aria-label':GIF_COPY.results});
-  list.forEach((c,i)=>{
-   const title=c.title||GIF_COPY.untitled;
-   const still=gifStill(c.previewData);
-   const cell=h('div',{id:ids.cell(i),class:'gp-cell',role:'option','aria-selected':'false','aria-label':still?title:`${title} (${GIF_COPY.failedStill})`,'data-index':String(i)});
-   // A still that is missing or fails to draw is an empty tile, never an error.
-   const empty=()=>{cell.classList.add('failed');cell.replaceChildren(gifIcon('imageOff'));};
-   if(still){
-    const img=h('img',{alt:'',src:still,draggable:'false'});
-    img.addEventListener('error',empty);
-    cell.append(img);
-   }else empty();
-   cell.addEventListener('mouseenter',()=>foot(` · ${GIF_COPY.hover}`,{bold:title}));
-   cell.addEventListener('click',()=>pick(i));
-   grid.append(cell);
-  });
+  list.forEach((c,i)=>grid.append(gifCell(c,i)));
   rover=rovingGrid(grid,{cols:GIF_COLS,onMove:cell=>{const c=candidates[Number(cell.dataset.index)];foot(` · ${GIF_COPY.focus}`,{bold:c&&c.title||GIF_COPY.untitled});},onPick:cell=>pick(Number(cell.dataset.index))});
   // A pick drops the grid while it still has focus, so its blur comes after `grid` is null: the handlers use their own element.
   grid.addEventListener('focus',e=>e.currentTarget.classList.add('kbd'));
@@ -216,7 +221,7 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
   if(result&&result.status==='ok'&&Array.isArray(result.candidates)){
    retried=null;
    if(!result.candidates.length){showState({icon:'search',big:GIF_COPY.noResults.big(q),line:GIF_COPY.noResults.body,extra:chips()});foot('');return;}
-   showResults(result.candidates.slice(0,GIF_LIMIT));return;
+   showResults(result.candidates.slice(0,GIF_LIMIT),result.next);return;
   }
   if(result&&result.error==='badQuery'){
    const named=await readProvider();
@@ -225,6 +230,25 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
   }
   showError(result,q,{hold:true});
  }
+ // Within about one row (80px and its gap) of the results' end.
+ const nearEnd=()=>body.scrollHeight-body.scrollTop-body.clientHeight<=84;
+ // The next page of the query showing, once at a time, appended below what is shown. An empty page, a page of GIFs already shown or no cursor ends it; a failed
+ // fetch keeps the grid and the cursor, so scrolling again retries. A new search, a close or another provider drops the answer (`grid` is a different grid by then).
+ async function loadMore(){
+  if(!grid||cursor===null||loadingMore||!open||inert||!allowed[provider])return;
+  const mine=grid,at=generation,asked=provider,q=last,from=cursor;
+  loadingMore=true;mine.setAttribute('aria-busy','true');
+  let result;
+  try{result=await act('gifSearch',{query:q,limit:GIF_LIMIT,provider:asked,cursor:from});}catch(e){result=null;}
+  if(grid!==mine||at!==generation||!open)return;
+  loadingMore=false;mine.removeAttribute('aria-busy');
+  if(!result||result.status!=='ok'||!Array.isArray(result.candidates))return;
+  const shown=new Set(candidates.map(c=>String(c.id)));
+  const fresh=result.candidates.slice(0,GIF_LIMIT).filter(c=>!shown.has(String(c.id)));
+  cursor=fresh.length&&typeof result.next==='number'?result.next:null;
+  for(const c of fresh){candidates.push(c);mine.append(gifCell(c,candidates.length-1));}
+ }
+ body.addEventListener('scroll',()=>{if(nearEnd())loadMore();});
  function pick(index){
   const c=candidates[index];
   if(!c)return;

@@ -6,13 +6,22 @@ pub fn args_schema(name: &str) -> Value {
         return json!({"type":"object","properties":{"repo":{"type":"string"},"rev":{"type":"string"},"path":{"type":"string"},"storyId":{"type":"string"},"range":{"type":"object","properties":{"start":{"type":"integer","minimum":1},"end":{"type":"integer","minimum":1},"side":{"enum":["after"]}},"required":["start","end"],"additionalProperties":false}},"required":["repo","rev","path"],"additionalProperties":false});
     }
     if name == "storyChanges" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::session_usage::story_changes::Params)).expect("story changes schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::session_usage::story_changes::Params
+        ))
+        .expect("story changes schema");
     }
     if name == "storyTotals" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::session_usage::story_totals::Params)).expect("story totals schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::session_usage::story_totals::Params
+        ))
+        .expect("story totals schema");
     }
     if name == "whyLine" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::attribution::why_line::Params)).expect("why line schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::attribution::why_line::Params
+        ))
+        .expect("why line schema");
     }
     if name == "openGifSettings" {
         return json!({"type":"object","properties":{},"additionalProperties":false});
@@ -24,7 +33,10 @@ pub fn args_schema(name: &str) -> Value {
         return json!({"type":"object","properties":{"sessionId":{"type":"string","minLength":1}},"required":["sessionId"],"additionalProperties":false});
     }
     if name == "sessionRead" {
-        return serde_json::to_value(rmcp::schemars::schema_for!(crate::session_usage::session_read::Params)).expect("session read schema");
+        return serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::session_usage::session_read::Params
+        ))
+        .expect("session read schema");
     }
     let string = || json!({"type":"string"});
     if name.starts_with("records.") {
@@ -114,6 +126,7 @@ pub fn args_schema(name: &str) -> Value {
             "ids":{"type":"array","minItems":1,"maxItems":crate::gif::MAX_IDS,"items":{"type":"string","pattern":crate::gif::ID_PATTERN}},
             "limit":{"type":"integer","minimum":1,"maximum":crate::gif::MAX_LIMIT},
             "provider":{"enum":["giphy","klipy"]},
+            "cursor":{"type":"integer","minimum":1},
             "org":string(),"team":string()
         }),
         "gifProvider" => json!({"org":string(),"team":string()}),
@@ -258,7 +271,7 @@ pub fn result_schema(name: &str) -> Value {
                 "previewData":{"type":"string","pattern":"^data:image/(gif|png|webp|jpeg);base64,"}
             },"required":["provider","id","title","url","previewUrl","width","height","autoLoads"]});
             json!({"oneOf":[
-                {"type":"object","properties":{"status":{"const":"ok"},"provider":{"enum":["giphy","klipy"]},"candidates":{"type":"array","maxItems":crate::gif::MAX_LIMIT,"items":candidate}},"required":["status","provider","candidates"]},
+                {"type":"object","properties":{"status":{"const":"ok"},"provider":{"enum":["giphy","klipy"]},"candidates":{"type":"array","maxItems":crate::gif::MAX_LIMIT,"items":candidate},"next":{"type":["integer","null"],"minimum":1}},"required":["status","provider","candidates"]},
                 {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["noProvider","keychainUnavailable","invalidKey","rateLimited","providerUnavailable","badQuery","mediaOff"]},"message":{"type":"string"},"retryAfter":{"type":"integer","minimum":1}},"required":["status","error","message"]}
             ]})
         }

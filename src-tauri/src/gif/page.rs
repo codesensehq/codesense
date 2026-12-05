@@ -4,7 +4,7 @@
 //! fetched for the person's own search, so only the team's remote media Off stops them.
 //! `gifPicked` registers the person's pick with the provider, and `gifProvider` names the
 //! provider a search would use, so the picker asks consent for that one.
-use super::{search, Candidate, GifError, GifService, Provider, SearchArgs};
+use super::{search_paged, Candidate, GifError, GifService, Provider, SearchArgs};
 use crate::media::{preview, Config, Remote};
 use serde::Serialize;
 use std::time::Duration;
@@ -19,8 +19,9 @@ pub(crate) struct PageCandidate {
     pub preview_data: Option<String>,
 }
 
-/// The `gifSearch` result: `{status:"ok", provider, candidates}` with `previewData` on each
-/// candidate whose still loaded within `deadline`, or `{status:"error", error, message}`. With
+/// The `gifSearch` result: `{status:"ok", provider, candidates, next}` with `previewData` on each
+/// candidate whose still loaded within `deadline`, and `next` the `cursor` that asks for the
+/// following page of a `query` search (`null`: there is none), or `{status:"error", error, message}`. With
 /// the team's remote media Off it is `mediaOff`, before any keychain read or network call.
 pub(crate) async fn search_page(
     service: &GifService,
@@ -32,7 +33,7 @@ pub(crate) async fn search_page(
     if config.remote == Remote::Off {
         return GifError::MediaOff.tool_result();
     }
-    let (provider, candidates) = match search(service, Some(config), args).await {
+    let (provider, candidates, next) = match search_paged(service, Some(config), args).await {
         Ok(found) => found,
         Err(failed) => return failed.tool_result(),
     };
@@ -50,6 +51,7 @@ pub(crate) async fn search_page(
         "status": "ok",
         "provider": provider,
         "candidates": candidates,
+        "next": next,
     })
 }
 
@@ -95,7 +97,8 @@ pub async fn gif_provider_page(
 
 /// `gifSearch` from the Inbox pane: exactly one of `query` and `ids`, as `gif_search` takes
 /// them, at the Settings rating ceiling. With `provider`, a search is refused before the key
-/// read when that isn't the active provider. The dispatcher admits it from the pane only.
+/// read when that isn't the active provider. With `cursor`, a `query` search returns the page
+/// that starts there: the `next` an earlier result gave. The dispatcher admits it from the pane only.
 #[tauri::command]
 pub async fn gif_search_page(
     app: tauri::AppHandle,
@@ -104,6 +107,7 @@ pub async fn gif_search_page(
     ids: Option<Vec<String>>,
     limit: Option<i64>,
     provider: Option<String>,
+    cursor: Option<u32>,
 ) -> Result<serde_json::Value, String> {
     let team = crate::commands::dashboard_launch::LaunchTeam::from(team);
     let config = crate::media::config(&app, &team).await?;
@@ -120,6 +124,7 @@ pub async fn gif_search_page(
         ids: ids.as_deref(),
         limit,
         provider: provider.as_deref(),
+        cursor,
         ..Default::default()
     };
     Ok(search_page(&service, &config, args, stills.as_ref(), preview::DEADLINE).await)

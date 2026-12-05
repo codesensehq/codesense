@@ -2287,7 +2287,7 @@
       h("div", { class: "gp-foot" }, now, attr)
     );
     el.append(root);
-    let open = false, generation = 0, provider = GIF_PROVIDERS.includes(guess) ? guess : "giphy", allowed = {}, inert = true, seq = 0, timer = null, wake = null, last = "", retried = null, grid = null, rover = null, candidates = [], flying = null;
+    let open = false, generation = 0, provider = GIF_PROVIDERS.includes(guess) ? guess : "giphy", allowed = {}, inert = true, seq = 0, timer = null, wake = null, last = "", retried = null, grid = null, rover = null, candidates = [], flying = null, cursor = null, loadingMore = false;
     let held = null;
     const words = () => GIF_PROVIDER_COPY[provider];
     const later = (fn, ms) => win.setTimeout(fn, ms);
@@ -2320,6 +2320,8 @@
       }
       grid = null;
       candidates = [];
+      cursor = null;
+      loadingMore = false;
     }
     function alreadyAsked(query) {
       const q = query.trim();
@@ -2460,27 +2462,29 @@
       body.replaceChildren(h("div", { class: "gp-grid", "aria-hidden": "true" }, Array.from({ length: GIF_LIMIT }, () => h("span", { class: "gp-cell skel" }))));
       foot(GIF_COPY.searching(words().name));
     }
-    function showResults(list) {
+    function gifCell(c, i) {
+      const title = c.title || GIF_COPY.untitled;
+      const still = gifStill(c.previewData);
+      const cell = h("div", { id: ids.cell(i), class: "gp-cell", role: "option", "aria-selected": "false", "aria-label": still ? title : `${title} (${GIF_COPY.failedStill})`, "data-index": String(i) });
+      const empty = () => {
+        cell.classList.add("failed");
+        cell.replaceChildren(gifIcon("imageOff"));
+      };
+      if (still) {
+        const img = h("img", { alt: "", src: still, draggable: "false" });
+        img.addEventListener("error", empty);
+        cell.append(img);
+      } else empty();
+      cell.addEventListener("mouseenter", () => foot(` · ${GIF_COPY.hover}`, { bold: title }));
+      cell.addEventListener("click", () => pick(i));
+      return cell;
+    }
+    function showResults(list, next = null) {
       dropGrid();
       candidates = list;
+      cursor = typeof next === "number" ? next : null;
       grid = h("div", { id: ids.grid, class: "gp-grid", role: "listbox", tabindex: "0", "aria-label": GIF_COPY.results });
-      list.forEach((c, i) => {
-        const title = c.title || GIF_COPY.untitled;
-        const still = gifStill(c.previewData);
-        const cell = h("div", { id: ids.cell(i), class: "gp-cell", role: "option", "aria-selected": "false", "aria-label": still ? title : `${title} (${GIF_COPY.failedStill})`, "data-index": String(i) });
-        const empty = () => {
-          cell.classList.add("failed");
-          cell.replaceChildren(gifIcon("imageOff"));
-        };
-        if (still) {
-          const img = h("img", { alt: "", src: still, draggable: "false" });
-          img.addEventListener("error", empty);
-          cell.append(img);
-        } else empty();
-        cell.addEventListener("mouseenter", () => foot(` · ${GIF_COPY.hover}`, { bold: title }));
-        cell.addEventListener("click", () => pick(i));
-        grid.append(cell);
-      });
+      list.forEach((c, i) => grid.append(gifCell(c, i)));
       rover = rovingGrid(grid, { cols: GIF_COLS, onMove: (cell) => {
         const c = candidates[Number(cell.dataset.index)];
         foot(` · ${GIF_COPY.focus}`, { bold: c && c.title || GIF_COPY.untitled });
@@ -2522,7 +2526,7 @@
           foot("");
           return;
         }
-        showResults(result.candidates.slice(0, GIF_LIMIT));
+        showResults(result.candidates.slice(0, GIF_LIMIT), result.next);
         return;
       }
       if (result && result.error === "badQuery") {
@@ -2541,6 +2545,33 @@
       }
       showError(result, q, { hold: true });
     }
+    const nearEnd = () => body.scrollHeight - body.scrollTop - body.clientHeight <= 84;
+    async function loadMore() {
+      if (!grid || cursor === null || loadingMore || !open || inert || !allowed[provider]) return;
+      const mine = grid, at = generation, asked = provider, q = last, from = cursor;
+      loadingMore = true;
+      mine.setAttribute("aria-busy", "true");
+      let result;
+      try {
+        result = await act("gifSearch", { query: q, limit: GIF_LIMIT, provider: asked, cursor: from });
+      } catch (e) {
+        result = null;
+      }
+      if (grid !== mine || at !== generation || !open) return;
+      loadingMore = false;
+      mine.removeAttribute("aria-busy");
+      if (!result || result.status !== "ok" || !Array.isArray(result.candidates)) return;
+      const shown = new Set(candidates.map((c) => String(c.id)));
+      const fresh = result.candidates.slice(0, GIF_LIMIT).filter((c) => !shown.has(String(c.id)));
+      cursor = fresh.length && typeof result.next === "number" ? result.next : null;
+      for (const c of fresh) {
+        candidates.push(c);
+        mine.append(gifCell(c, candidates.length - 1));
+      }
+    }
+    body.addEventListener("scroll", () => {
+      if (nearEnd()) loadMore();
+    });
     function pick(index) {
       const c = candidates[index];
       if (!c) return;

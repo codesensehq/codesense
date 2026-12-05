@@ -946,6 +946,7 @@ Class: read; default grant: inbox:write; MCP twin: The Inbox pane GIF picker's p
 
 ```ts
 gifSearch(args?: {
+      cursor?: number;
       ids?: string[];
       limit?: number;
       org?: string;
@@ -966,6 +967,7 @@ gifSearch(args?: {
         width: number;
         [key: string]: unknown;
       }>;
+      next?: number | null;
       provider: "giphy" | "klipy";
       status: "ok";
       [key: string]: unknown;
