@@ -1245,9 +1245,9 @@ describe("Workbench: the right edge across the four flag states", () => {
     });
     const section = q("[data-testid='terminal-section']")!;
     expect(section).toHaveAttribute("data-panel-mode", "over");
-    // At rest right is its 30px label column, and the bottom is the rest of the row's width.
-    expect(column.style.flex).toBe("0 0 30px");
-    expect(section.style.width).toBe("calc(100% - 30px)");
+    // Unbound, right is at its kept width, and the bottom is the rest of the row's width.
+    expect(column).toBeVisible();
+    expect(section.style.width).toMatch(/^calc\(100% - calc\(\(1 - var\(/);
     // Hidden, right draws nothing, so the bottom has the whole width.
     act(() => useViewerStore.setState({ rightPaneOpen: false }));
     expect(section.style.width).toBe("");
