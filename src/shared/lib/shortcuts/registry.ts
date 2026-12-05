@@ -108,6 +108,11 @@ import {
   toggleRightArea,
 } from "@/features/shell/lib/right-area";
 import { focusedSlotArea } from "@/features/shell/slots/slot-areas";
+import {
+  LEFT_NAV_VIEWS,
+  showNavViewOrCollapse,
+  type LeftNavView,
+} from "@/features/workspaces-nav/lib/left-nav-view";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
@@ -412,6 +417,10 @@ const rightPaneKeyLabel = () =>
   inRightSlot() ? "Toggle Right Area" : tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane";
 
 /** ⌘⇧L's name: Arrange ▾'s cycle with the tiles flag on, else the terminal layout's. */
+/** The nav tab chords, in LEFT_NAV_VIEWS order: ⌥⌘X Context, ⌥⌘I Agents, ⌥⌘S Workspaces. */
+const NAV_VIEW_KEYS = ["X", "I", "S"] as const;
+const navViewActionId = (view: LeftNavView) => `nav.show-${view}`;
+
 const cycleLayoutLabel = () => (tileKeysOn() ? "Cycle Tile Arrangement" : "Cycle Terminal Layout");
 
 const shortcutActions: readonly ShortcutAction[] = [
@@ -697,6 +706,24 @@ const shortcutActions: readonly ShortcutAction[] = [
       toggleNavCollapsed(teamKey);
     },
   },
+  ...LEFT_NAV_VIEWS.map(
+    ({ id: view, label }, i): ShortcutAction => ({
+      id: navViewActionId(view),
+      label: `Show ${label} Tab`,
+      menuPath: ["Go", `Show ${label} Tab`],
+      defaultKeystroke: `CmdOrCtrl+Alt+${NAV_VIEW_KEYS[i]}`,
+      scope: "team",
+      windowScope: "main",
+      // The three views exist with tiles on only.
+      available: tileKeysOn,
+      run: () => {
+        const { teamKey } = getActiveWorkspaceContext();
+        if (teamKey === NO_TEAM_SENTINEL) return;
+        // The chord of the tab already showing collapses the nav, as ⌘B does.
+        showNavViewOrCollapse(teamKey, view);
+      },
+    }),
+  ),
   {
     id: "viewer.toggle-right-pane",
     // With the tiles flag on, ⌘J opens the last-used pin's overlay; the menu and the shortcuts
@@ -1958,6 +1985,12 @@ export const NAV_AXES: readonly NavAxis[] = [
   {
     label: "Team History",
     actionIds: ["nav.context-back", "nav.context-forward"],
+  },
+  {
+    label: "Nav Tab",
+    actionIds: LEFT_NAV_VIEWS.map((v) => navViewActionId(v.id)),
+    // Tiles on only, like the tile tab moves.
+    inNativeMenu: false,
   },
   {
     label: "Story Workspace",
