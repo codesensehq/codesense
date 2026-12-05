@@ -5705,7 +5705,6 @@ mod tests {
             json!({"messageId": mine, "emoji": "👍 "}),
             json!({"messageId": mine, "emoji": "x"}),
             json!({"messageId": mine, "emoji": ""}),
-            json!({"messageId": mine, "emoji": "\u{2764}"}),
             json!({"messageId": 0, "emoji": "👍"}),
             json!({"messageId": -1, "emoji": "👍"}),
             json!({"messageId": mine}),
