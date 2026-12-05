@@ -23,7 +23,7 @@ vi.mock("@/features/viewer/components/file-tab-menu", () => ({
   FileTabMenu: ({ tileKey }: { tileKey: string }) => <div data-file-menu-of={tileKey} />,
 }));
 
-import { controlsOfTab, menuOfTab } from "./cell-tab-parts";
+import { controlsOfTab, menuOfTab, tabMenuOf } from "./cell-tab-parts";
 
 const KEY = "diff:source:wt-demo-63";
 
@@ -97,5 +97,32 @@ describe("a file tab's own items", () => {
       "doc:acme:core/notes.md",
       "doc:acme:core/board.html",
     ]);
+  });
+});
+
+describe("a tab's Move to file area", () => {
+  function menuOf(key: string) {
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button">More</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>{tabMenuOf("acme:core", "cell-1", key)}</DropdownMenuContent>
+      </DropdownMenu>,
+    );
+    openMenu();
+  }
+
+  it("is a live row on a file's tab menu", async () => {
+    menuOf("doc:acme:core/notes.md");
+    const row = await screen.findByRole("menuitem", { name: "Move to file area" });
+    expect(row.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("is disabled with its reason on a page only the area holds", async () => {
+    menuOf("page:settings");
+    const row = await screen.findByRole("menuitem", { name: /^Move to file area/ });
+    expect(row.getAttribute("aria-disabled")).toBe("true");
+    expect(row.textContent).toContain("Settings apply to the whole app");
   });
 });

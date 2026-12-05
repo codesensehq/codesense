@@ -447,3 +447,61 @@ test("with the file area closed, a file tile dragged shows a dim band in the top
   await expect.poll(() => fileArea(page)).toEqual({ tabs: [], active: null });
   expect(await layout(page)).toBe(before);
 });
+
+test("a main tile's tab menu has Move to file area: with the area closed it opens at once with the file shown, and one undo restores the tile and closes it @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await openApp(page);
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  await navRow(page, "guide").click();
+  await areaTab(page, "guide").click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Send to workspace/ }).click();
+  await page.getByRole("menuitem", { name: /^Sprint\s*here/ }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [], active: null });
+  const tile = page.locator(
+    `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${GUIDE}"] [role="tab"]`,
+  );
+  await expect(tile).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("file-area")).toHaveCount(0);
+  const before = await layout(page);
+
+  await tile.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to file area" }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [GUIDE], active: GUIDE });
+  await expect(page.getByTestId("file-area")).toBeVisible();
+  expect(await layout(page)).not.toContain(GUIDE);
+
+  await runShortcut(page, "viewer.undo-tile-layout");
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [], active: null });
+  expect(await layout(page)).toBe(before);
+});
+
+test("a slot workspace tile's tab menu has Move to file area, and the slot's undo puts the tile back @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { bottom, tab } = await guideInBottomSlot(page);
+  const before = await slotLayout(page);
+  await tab.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to file area" }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [NOTES, GUIDE], active: GUIDE });
+  expect(await slotLayout(page)).not.toContain(GUIDE);
+  await expect(bottom.locator(`[data-tile-tab="${GUIDE}"]:visible`)).toHaveCount(0);
+
+  await page.getByTestId("status-line").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [NOTES], active: NOTES });
+  expect(await slotLayout(page)).toBe(before);
+});
+
+test("a global-only tab (Settings) does not offer Move to file area @p0", async ({ page }) => {
+  test.setTimeout(150_000);
+  await openAreaWithTwoFiles(page);
+  await seedSettings(page);
+  await areaTab(page, "Settings").click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: /^Send to workspace/ })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: /Move to file area/ })).toHaveCount(0);
+});

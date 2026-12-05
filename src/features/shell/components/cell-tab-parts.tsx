@@ -6,7 +6,7 @@
  * tabs hand them to the bar by key. In an XS tile a diff's ‹ › fold into its ⋯, first; the picker
  * keeps its place. A tile's + New tab menu comes from here too.
  */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { AgentTileMenu } from "@/features/viewer/components/agent-tile-parts";
 import { diffNavigatorOf } from "@/features/viewer/components/diff-tile-body";
@@ -28,7 +28,12 @@ import {
 } from "@/features/viewer/components/tile-move-menu";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { workspaceLeavesOf } from "@/features/viewer/lib/tile-key-actions";
+import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { globalOnlyReason, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { sendRefusalOf } from "../file-area/file-area-send";
+import { moveTabIntoFileArea } from "./tile-drop-handler";
 import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 
 /** A diff's picker and ‹ ›. Picking a worktree shows its diff in this tab's place. */
@@ -103,6 +108,47 @@ export function menuOfTab(key: string, teamKey: string): ReactNode {
   }
 }
 
+/** Move to file area for the tab `tabKey` of `cell`, in the menus of a file's or an agent's tab: it
+ *  does what a drop on the file area's strip or closed band does. A page that belongs to the whole
+ *  app shows it disabled with why, as Send does. Nothing for any other kind. */
+function MoveToFileAreaItem({
+  teamKey: team,
+  cell,
+  tabKey,
+}: {
+  teamKey: string;
+  cell: string;
+  tabKey: string;
+}) {
+  const id = useId();
+  const teamKey = useViewerStore((s) => scopeHoldingCell(s, team, cell));
+  const kind = tileRefOfKey(tabKey)?.kind;
+  const refusal = sendRefusalOf(tabKey);
+  if (kind !== "file" && kind !== "agent" && !globalOnlyReason(tabKey)) return null;
+  if (workspaceLeavesOf(teamKey).has(cell)) return null;
+  if (refusal) {
+    return (
+      <DropdownMenuItem
+        aria-disabled="true"
+        aria-describedby={`${id}-reason`}
+        data-move-to-area-refused=""
+        className="flex-wrap opacity-60"
+        onSelect={(e) => e.preventDefault()}
+      >
+        Move to file area
+        <span id={`${id}-reason`} className="basis-full max-w-64 text-xs text-muted-foreground">
+          {refusal}
+        </span>
+      </DropdownMenuItem>
+    );
+  }
+  return (
+    <DropdownMenuItem onSelect={() => moveTabIntoFileArea(teamKey, cell, tabKey)}>
+      Move to file area
+    </DropdownMenuItem>
+  );
+}
+
 /** A tab's right-click menu in `teamKey`'s tiles: its moves (Split Right, Split Down, Move to ▸),
  *  Rename… for a shell or an agent, then its kind's own items. */
 export function tabMenuOf(teamKey: string | null, cell: string, key: string): ReactNode {
@@ -111,6 +157,7 @@ export function tabMenuOf(teamKey: string | null, cell: string, key: string): Re
   return (
     <>
       <TabMoveItems teamKey={teamKey} cell={cell} tabKey={key} />
+      <MoveToFileAreaItem teamKey={teamKey} cell={cell} tabKey={key} />
       {canRenameTileTab(key) && (
         <>
           <DropdownMenuSeparator />
@@ -140,6 +187,7 @@ export function tileMenuOf(teamKey: string | null, cell: string, active: string)
           <DropdownMenuSeparator />
         </>
       )}
+      <MoveToFileAreaItem teamKey={teamKey} cell={cell} tabKey={active} />
       <TileMoveItems teamKey={teamKey} cell={cell} />
     </>
   );

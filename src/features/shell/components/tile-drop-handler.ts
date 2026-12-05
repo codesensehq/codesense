@@ -696,7 +696,20 @@ function intoFileArea(
   name: string,
 ) {
   if (source.kind !== "tab" && source.kind !== "tile") return;
-  const taken = takeTab(layoutOf(teamKey), source.cell, key);
+  moveTabIntoFileArea(teamKey, source.cell, key, gap, name);
+}
+
+/** The tab `key` of tile `cell` in `teamKey`'s tree moves to the file area at `gap`, as a drop on
+ *  its strip or its closed band does, and as a tab's Move to file area does (the end of the strip
+ *  by default). */
+export function moveTabIntoFileArea(
+  teamKey: string,
+  cell: string,
+  key: string,
+  gap?: number,
+  name: string = tileNameOf(teamKey, key),
+) {
+  const taken = takeTab(layoutOf(teamKey), cell, key);
   if (!taken || !commitTileLayout(teamKey, taken.rest, { gesture: "tile.moveTo" })) return;
   takeTabIntoFileArea(key, gap);
   announce(teamKey, `Moved ${name} to the file area`);
