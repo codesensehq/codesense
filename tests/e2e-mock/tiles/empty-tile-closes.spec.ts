@@ -169,7 +169,18 @@ test("an agent's close_terminal_tab on a tile's only tab closes the tile and ste
 async function openStoryWithShellOnly(page: Page) {
   await openTiles(page, split("row", [leaf(CONTENT), leaf(STORY)]));
   const story = body(page, STORY);
-  await expect(story.getByRole("tab")).toHaveCount(5);
+  // The bar measures its tabs: those that don't fit fold into "+N", so the five are the ones shown
+  // and the ones listed.
+  await expect
+    .poll(async () => {
+      const shown = await story.getByRole("tab").count();
+      const more = await story
+        .getByRole("button", { name: /^\d+ more tabs/ })
+        .getAttribute("aria-label", { timeout: 500 })
+        .catch(() => null);
+      return shown + Number(more?.match(/^(\d+) more/)?.[1] ?? 0);
+    })
+    .toBe(5);
   // The shell alone in its tile: the four agents end, and the tile stays.
   await page.evaluate(
     (sessions) => sessions.forEach((s) => (window as unknown as MockWindow).__mockTerminalEnd(s)),
