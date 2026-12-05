@@ -43,6 +43,7 @@ import {
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 
+import { focusTileCell } from "../lib/tile-key-actions";
 import { DROPDOWN_MENU_KIT, FaceChoices, RoleChoices } from "./agent-identity-menus";
 import { useSessionEnd } from "./session-status-mark";
 
@@ -85,7 +86,13 @@ function CaptionToolRows({ tab, teamKey }: { tab: TerminalTab; teamKey: string }
         </DropdownMenuItem>
       )}
       {triple && caps?.diffCapable && !diffOpen && (
-        <DropdownMenuItem onSelect={() => toggleSourceDiffShownAction(triple)}>
+        <DropdownMenuItem
+          onSelect={() => {
+            // The diff opens over the focused tile's terminal, so the tile is focused first.
+            focusTileCell(teamKey, triple.workspaceId);
+            toggleSourceDiffShownAction(triple);
+          }}
+        >
           Open diff
         </DropdownMenuItem>
       )}

@@ -6,11 +6,12 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
 import type { WorktreeRow } from "@/tauri/commands";
 
 import { DiffTileBody } from "./diff-tile-body";
-import { DiffWorktreesProvider, storyOfDiffWorktree } from "./diff-worktrees";
+import { DiffWorktreesProvider, storyOfDiffWorktree, workspaceDiffRow } from "./diff-worktrees";
 import { useDiffWorktrees } from "./tile-tab-faces";
 
 const PLACE = { team: null };
@@ -108,6 +109,30 @@ describe("DiffWorktreesProvider", () => {
     );
     expect(screen.getByTestId("diff-pane")).toHaveTextContent("README.md");
     expect(reads.repos.at(-1)).toEqual({ kind: "local", cwd: "/src/wt/demo-63-simplify" });
+  });
+
+  it("shows a worktree no story owns as one row made from the open workspace", () => {
+    const workspaces = {
+      acme: [{ id: "w-notes", kind: "generic", cwd: "/work/notes", status: "ready" }],
+    } as never;
+    expect(workspaceDiffRow([], workspaces, { kind: "source", id: "notes" })).toMatchObject({
+      kind: "source",
+      id: "notes",
+      repo: { kind: "local", cwd: "/work/notes" },
+    });
+    expect(workspaceDiffRow([], workspaces, { kind: "source", id: "other" })).toBeNull();
+    useViewerStore.setState({ workspaces });
+    render(
+      <DiffWorktreesProvider tileKey="diff:source:notes">
+        <DiffTileBody
+          tileKey="diff:source:notes"
+          context={{ visible: true, reportLoading: vi.fn() }}
+          place={PLACE}
+        />
+      </DiffWorktreesProvider>,
+    );
+    expect(screen.getByTestId("diff-pane")).toHaveTextContent("README.md");
+    expect(reads.repos.at(-1)).toEqual({ kind: "local", cwd: "/work/notes" });
   });
 
   it("passes any other tile's children through", () => {

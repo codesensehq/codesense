@@ -87,6 +87,12 @@ describe("DiffTileBody", () => {
     expect(diffNavigatorOf(KEY)).toBeNull();
   });
 
+  it("says it is loading until the changes read", () => {
+    reads.files = null;
+    body();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading changes…");
+  });
+
   it("says so with no changes, or for a worktree that isn't the story's", () => {
     reads.files = [];
     const { unmount } = body();
@@ -113,11 +119,22 @@ describe("DiffTileBody's small forms", () => {
     const view = render(ui(width, height));
     return { ...view, resize: (w: number, h: number) => view.rerender(ui(w, h)) };
   }
-  const list = () => screen.getByRole("list", { name: "Changed files" });
+  const list = () => document.querySelector<HTMLElement>('ul[aria-label="Changed files"]')!;
 
   it.each([250, 319])("at %i px wide shows its file list only, full width", (width) => {
     sized(width);
     expect(list().className).toContain("flex-1");
+    expect(screen.getByTestId("diff-pane").closest("[hidden]")).not.toBeNull();
+  });
+
+  it("at 250 px wide a file press shows its diff, and Files shows the list again", () => {
+    sized(250);
+    fireEvent.click(screen.getByRole("button", { name: "src/a.ts" }));
+    expect(screen.getByTestId("diff-pane").closest("[hidden]")).toBeNull();
+    expect(screen.getByTestId("diff-pane")).toHaveTextContent("src/a.ts");
+    expect(list().hidden).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "‹ Files" }));
+    expect(list().hidden).toBe(false);
     expect(screen.getByTestId("diff-pane").closest("[hidden]")).not.toBeNull();
   });
 

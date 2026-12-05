@@ -102,8 +102,8 @@ export function diffState(input: {
   // The Diff opens a changed worktree, never an unchanged one beside it.
   const changed = ordered.filter((row) => (row.count ?? 0) > 0);
   if (changed.length > 0) {
-    const count = changed.reduce((sum, row) => sum + (row.count ?? 0), 0);
-    return { state: "changes", count, worktree: diffKeyOf(changed[0]) };
+    // The count is the opened worktree's own, as its tile lists it.
+    return { state: "changes", count: changed[0].count ?? 0, worktree: diffKeyOf(changed[0]) };
   }
   if (rows.length > 0) return { state: "clean" };
   const branches = lead?.branches ?? [];

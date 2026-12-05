@@ -29,6 +29,16 @@ vi.mock("@/features/agents/lib/agent-names", async (orig) => ({
 }));
 const editor = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@/features/agents/agents-virtual-tab", () => ({ openAgentEditor: editor.open }));
+const diff = vi.hoisted(() => ({ calls: [] as string[] }));
+vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/cli-workspace/store/terminal-selectors")>()),
+  useSessionHomeWorkspace: () => ({ id: "w-1", kind: "story" }),
+  useSourceDiffShown: () => false,
+  toggleSourceDiffShownAction: () => diff.calls.push("diff"),
+}));
+vi.mock("../lib/tile-key-actions", () => ({
+  focusTileCell: (_team: string, cell: string) => diff.calls.push(`focus:${cell}`),
+}));
 const tileActions = vi.hoisted(() => ({ restart: vi.fn() }));
 vi.mock("@/features/viewer/lib/agent-tile-actions", () => ({
   restartCrashedAgent: tileActions.restart,
@@ -76,6 +86,7 @@ function menu() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  diff.calls = [];
   end.value = null;
   useAgentStateStore.setState({ launchBySession: {}, exitBySession: {} });
 });
@@ -119,5 +130,14 @@ describe("a workspace tile's tab menu", () => {
   it("a builtin agent has no Edit agent", () => {
     agent({ agentRevision: "builtin/claude@13" });
     expect(menu()).not.toContain("Edit agent");
+  });
+});
+
+describe("a workspace tile's Open diff", () => {
+  it("focuses the tile before it opens the diff", () => {
+    agent({});
+    menu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open diff" }));
+    expect(diff.calls).toEqual(["focus:w-1", "diff"]);
   });
 });

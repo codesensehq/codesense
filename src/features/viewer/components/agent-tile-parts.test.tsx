@@ -404,6 +404,21 @@ describe("an agent tile's ⋯", () => {
     });
   });
 
+  it("offers Diff for a folder workspace too, but not for a folder name the tiles refuse", async () => {
+    const setCwd = (kind: string, cwd: string) =>
+      useViewerStore.setState({
+        workspaces: { [TEAM]: [{ id: "w-dev", kind, cwd, status: "ready" }] } as never,
+      });
+    setCwd("generic", "/work/notes");
+    menu();
+    fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Diff" }));
+    expect(useTileCellTabs.getState().byTeam[TEAM]?.get("c1")?.active).toBe("diff:source:notes");
+    cleanup();
+    setCwd("generic", "/work/my notes");
+    menu();
+    expect(within(await openMenu()).queryByRole("menuitem", { name: "Diff" })).toBeNull();
+  });
+
   it("Stop… asks first: nothing stops until the dialog is confirmed", async () => {
     menu();
     fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Stop…" }));

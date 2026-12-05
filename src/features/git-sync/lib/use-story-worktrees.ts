@@ -12,10 +12,8 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { type Workspace, useViewerStore } from "@/shared/stores/viewer-store";
 import type { WorktreeRow } from "@/tauri/commands";
 
-import { getPublishSet } from "./publish-set-source";
 import { useHeadMoves, useShownRead } from "./shown-read";
 import { sourceChangeset } from "./source-redline-source";
-import { publishSetCount } from "./types";
 
 /** One worktree a story uses. Its file count is against main; `count` is absent until
  *  read, while `state` says why none can be read, and when its read failed (`error`). */
@@ -190,15 +188,11 @@ export function useStoryWorktrees(storyId: string, shown: boolean): StoryWorktre
           out.errors[key] = e instanceof Error ? e.message : String(e);
         },
       );
+    // A local row reads the changeset its diff tile reads, so the two always agree.
     const reads = local.map((row) =>
       settle(
         row.key,
-        row.kind === "context"
-          ? // The worktree id picks the checkout; the repo path only has to be non-empty.
-            getPublishSet(orgRoot || row.path, undefined, undefined, null, row.id).then(
-              publishSetCount,
-            )
-          : sourceChangeset({ kind: "local", cwd: row.path }).then((files) => files.length),
+        sourceChangeset({ kind: "local", cwd: row.path }).then((files) => files.length),
       ),
     );
     if (remote?.handle && online)
@@ -214,7 +208,7 @@ export function useStoryWorktrees(storyId: string, shown: boolean): StoryWorktre
       );
     await Promise.all(reads);
     return out;
-  }, [local, orgRoot, remote, online]);
+  }, [local, remote, online]);
   const { value, stale, error: readError } = useShownRead(shown, readKey, read);
 
   const rows = useMemo(() => {
