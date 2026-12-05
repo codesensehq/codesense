@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The file area's state: the tabs a nav file click opens to the right of main's workspace, the
- * one it shows, and the width the person dragged it to. It is window state, kept in the viewer
+ * The file area's state: the tabs a nav file click opens beside main's workspace (on its left, or
+ * on its right when the person moved it there), the one it shows, and the width the person dragged
+ * it to. It is window state, kept in the viewer
  * store beside the right pane's and saved with the window (`fileArea`): it belongs to no
  * workspace, so no layout tree, group file or layout undo ever holds it.
  *
@@ -11,14 +12,19 @@
  * `features/shell/file-area/file-area.ts`.
  */
 
+/** The side of main's workspace the area draws on. */
+export type FileAreaSide = "left" | "right";
+
 export interface FileAreaState {
   /** The tile keys of the area's tabs, in order. */
   tabs: readonly string[];
   /** The tab it shows, one of `tabs`; null while it holds none. */
   active: string | null;
   /** Main's share (0..1) of the row main and the area split, as the divider was last dragged; null
-   *  until it is, which opens the area at half of main's width. */
+   *  until it is, which opens the area at 40% of the row. */
   split: number | null;
+  /** The side of main the area sits on. */
+  side: FileAreaSide;
   /** Hidden: it keeps its tabs, and draws nothing. Never true while it holds none. */
   hidden: boolean;
 }
@@ -27,11 +33,17 @@ export const EMPTY_FILE_AREA: FileAreaState = {
   tabs: [],
   active: null,
   split: null,
+  side: "left",
   hidden: false,
 };
 
-/** Main's share of the row while the area opens at half of main's width. */
-export const FILE_AREA_DEFAULT_SPLIT = 0.5;
+/** Main's share of the row while the area opens at 40% of it. */
+export const FILE_AREA_DEFAULT_SPLIT = 0.6;
+
+/** `area` on `side` of main; its width is kept. */
+export function sideOfFileArea(area: FileAreaState, side: FileAreaSide): FileAreaState {
+  return area.side === side ? area : { ...area, side };
+}
 
 /** Whether the area is open: it holds a tab. */
 export function isFileAreaOpen(area: FileAreaState): boolean {
@@ -105,11 +117,18 @@ export function moveInFileArea(area: FileAreaState, key: string, to: number): Fi
 }
 
 /** A saved `fileArea` as the store keeps it: string tabs once each, a shown tab among them (the
- *  first when the saved one is not), a split inside (0, 1), and hidden only while it holds a tab;
+ *  first when the saved one is not), a split inside (0, 1), a side (the left when the save has
+ *  none, as a window saved before the area could move), and hidden only while it holds a tab;
  *  anything else reads as empty. */
 export function sanitizeFileArea(saved: unknown): FileAreaState {
   if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return EMPTY_FILE_AREA;
-  const raw = saved as { tabs?: unknown; active?: unknown; split?: unknown; hidden?: unknown };
+  const raw = saved as {
+    tabs?: unknown;
+    active?: unknown;
+    split?: unknown;
+    side?: unknown;
+    hidden?: unknown;
+  };
   const tabs = Array.isArray(raw.tabs)
     ? [...new Set(raw.tabs.filter((tab): tab is string => typeof tab === "string" && !!tab))]
     : [];
@@ -119,5 +138,6 @@ export function sanitizeFileArea(saved: unknown): FileAreaState {
     typeof raw.split === "number" && Number.isFinite(raw.split) && raw.split > 0 && raw.split < 1
       ? raw.split
       : null;
-  return { tabs, active, split, hidden: raw.hidden === true && tabs.length > 0 };
+  const side: FileAreaSide = raw.side === "right" ? "right" : "left";
+  return { tabs, active, split, side, hidden: raw.hidden === true && tabs.length > 0 };
 }

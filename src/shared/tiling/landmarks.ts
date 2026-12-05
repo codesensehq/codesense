@@ -92,6 +92,14 @@ export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
   "dock",
 ];
 
+/** `order` with the file area's stop right after the nav's, where the area is drawn when it is on
+ *  main's left: F6 follows the visual order. */
+export function withFileAreaOnLeft(order: readonly LandmarkStop[]): readonly LandmarkStop[] {
+  const rest = order.filter((stop) => stop !== "file-area");
+  const at = rest.indexOf("nav");
+  return at < 0 ? order : [...rest.slice(0, at + 1), "file-area", ...rest.slice(at + 1)];
+}
+
 /** The right slot's stop: the place the right edge had in each order. */
 export const RIGHT_SLOT_STOP: AreaStop = "area:right";
 

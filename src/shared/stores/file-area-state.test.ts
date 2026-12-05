@@ -10,8 +10,10 @@ import {
   isFileAreaShown,
   moveInFileArea,
   openInFileArea,
+  FILE_AREA_DEFAULT_SPLIT,
   restoreInFileArea,
   sanitizeFileArea,
+  sideOfFileArea,
   type FileAreaState,
 } from "./file-area-state";
 
@@ -24,6 +26,7 @@ const area = (
   tabs,
   active,
   split,
+  side: "left",
   hidden,
 });
 
@@ -144,5 +147,30 @@ describe("hiding the area", () => {
     );
     expect(sanitizeFileArea({ tabs: [], hidden: true })).toEqual(EMPTY_FILE_AREA);
     expect(sanitizeFileArea({ tabs: ["a"], hidden: "yes" }).hidden).toBe(false);
+  });
+});
+
+describe("the file area's side and width", () => {
+  it("opens on the left, at 40% of the row", () => {
+    expect(EMPTY_FILE_AREA.side).toBe("left");
+    expect(openInFileArea(EMPTY_FILE_AREA, "a").side).toBe("left");
+    expect(FILE_AREA_DEFAULT_SPLIT).toBe(0.6);
+  });
+
+  it("a saved window with no side opens on the left and keeps its split", () => {
+    const saved = { tabs: ["a", "b"], active: "b", split: 0.7, hidden: false };
+    expect(sanitizeFileArea(saved)).toEqual({ ...area(["a", "b"], "b", 0.7), side: "left" });
+  });
+
+  it("keeps a saved right side, and reads any other side as the left", () => {
+    expect(sanitizeFileArea({ tabs: ["a"], active: "a", side: "right" }).side).toBe("right");
+    expect(sanitizeFileArea({ tabs: ["a"], active: "a", side: "top" }).side).toBe("left");
+  });
+
+  it("moves to a side with its tabs and width kept", () => {
+    const before = area(["a"], "a", 0.7);
+    const moved = sideOfFileArea(before, "right");
+    expect(moved).toEqual({ ...before, side: "right" });
+    expect(sideOfFileArea(moved, "right")).toBe(moved);
   });
 });

@@ -100,6 +100,11 @@ interface SlotEdgeProps {
   format?: (px: number, total: number) => string;
   /** What the hidden edge's label names ("Expand ‹it›"); unset, "‹place› slot". */
   hiddenName?: string;
+  /** The slot sits at the start of its container (a file area on the left): its edge is at the
+   *  slot's far side, so dragging toward the end grows it. Default at the end. */
+  slotOnStart?: boolean;
+  /** A double-click on the edge, as a way back to the default size. */
+  onReset?: () => void;
   "data-testid"?: string;
 }
 
@@ -245,6 +250,8 @@ export function SlotEdge({
   range,
   format,
   hiddenName,
+  slotOnStart = false,
+  onReset,
   "data-testid": testId = "terminal-drag-handle",
 }: SlotEdgeProps) {
   const vertical = axis === "vertical";
@@ -325,7 +332,7 @@ export function SlotEdge({
     getContainerSize: total,
     // From the size the range draws, not the saved ratio: a slot held at its floor drags from there.
     getStartRatio: () => clampMain(mainRatio, total()),
-    getPos: (e) => (vertical ? e.clientY : e.clientX),
+    getPos: (e) => (vertical ? e.clientY : slotOnStart ? -e.clientX : e.clientX),
     // The range is the only limit, as for the keys; a collapsible slot that started above the
     // snap point and is dragged under it previews collapsed.
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) => {
@@ -372,6 +379,7 @@ export function SlotEdge({
       size={size}
       dragHint={snapping ? "Release to collapse" : undefined}
       offsetStart={collapsed ? undefined : offset}
+      onDoubleClick={onReset}
       data-testid={testId}
     />
   );

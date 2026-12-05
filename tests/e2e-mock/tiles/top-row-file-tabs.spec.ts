@@ -219,15 +219,15 @@ test("the cell follows the area while the divider is dragged and the window resi
   await openApp(page);
   await openFiles(page, ["guide", "notes"]);
   await expectOverArea(page);
-  const before = (await box(cell(page))).x;
+  const before = (await box(cell(page))).width;
 
-  // The divider, dragged: the area grows, and its cell with it.
-  await dragEdge(page, -200);
-  await expect.poll(async () => (await box(area(page))).x).toBeLessThan(before - 100);
+  // The divider, dragged (the area is on the left): the area grows, and its cell with it.
+  await dragEdge(page, 200);
+  await expect.poll(async () => (await box(area(page))).width).toBeGreaterThan(before + 100);
   await expectOverArea(page);
   // And back the other way.
-  await dragEdge(page, 300);
-  await expect.poll(async () => (await box(area(page))).x).toBeGreaterThan(before + 50);
+  await dragEdge(page, -300);
+  await expect.poll(async () => (await box(area(page))).width).toBeLessThan(before - 50);
   await expectOverArea(page);
 
   // A narrower window moves both.
@@ -242,7 +242,7 @@ test("a narrow cell folds its pills into +N ⌄ last first; the shown pill never
   await openApp(page);
   await openFiles(page, NAMES);
   // The divider narrows the area until some files fold.
-  await dragEdge(page, 250);
+  await dragEdge(page, -250);
   await expectOverArea(page);
   await expect(fold(page)).toBeVisible();
 
@@ -281,7 +281,7 @@ test("a narrow cell folds its pills into +N ⌄ last first; the shown pill never
   await expect(pill(page, folded[0].replace(/\.md$/, ""))).toHaveAttribute("aria-selected", "true");
 
   // Narrower still: only the shown pill and +N, the pill truncating no lower than 72 px.
-  await dragEdge(page, 1000);
+  await dragEdge(page, -1000);
   await expectOverArea(page);
   await expect(files(page).getByRole("tab")).toHaveCount(1);
   expect((await box(files(page).getByRole("tab"))).width).toBeGreaterThanOrEqual(71.5);

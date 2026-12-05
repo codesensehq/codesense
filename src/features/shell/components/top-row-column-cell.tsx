@@ -22,6 +22,7 @@ export function TopRowColumnCell({
   after,
   testId,
   focused = false,
+  fixed = false,
 }: {
   ref: Ref<HTMLDivElement>;
   column: TopRowColumn;
@@ -30,6 +31,8 @@ export function TopRowColumnCell({
   testId: string;
   /** Focus is in the column: the cell is marked by the top row's focus rule. */
   focused?: boolean;
+  /** The cell keeps its width: the cells after it give way to the row's trailing controls. */
+  fixed?: boolean;
 }) {
   // The divider between the two columns: the cell starts past it, over its own column.
   const gap = after ? Math.max(0, column.left - (after.left + after.width)) : 0;
@@ -40,7 +43,7 @@ export function TopRowColumnCell({
       data-top-row-cell=""
       data-column-focused={focused ? "" : undefined}
       className="flex h-10 min-w-0 items-center border-l border-border"
-      style={{ flex: `0 1 ${column.width}px`, marginLeft: gap }}
+      style={{ flex: `0 ${fixed ? 0 : 1} ${column.width}px`, marginLeft: gap }}
     />
   );
 }

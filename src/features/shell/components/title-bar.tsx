@@ -114,6 +114,9 @@ export function TitleBar() {
   // With the file area open, its tabs sit in a cell over its column, after main's.
   const setTopRowFileTabsSlot = useUiStore((s) => s.setTopRowFileTabsSlot);
   const fileAreaColumn = useUiStore((s) => (topRow ? s.fileAreaColumn : null));
+  // The side the area is on: its cell leads the row's cells on the left, and follows main's on the
+  // right.
+  const areaOnLeft = useViewerStore((s) => s.fileArea.side === "left");
   // A hidden area keeps its tabs behind a button at the end of main's cell (with a workspace
   // open: with none the area fills main and has no hiding).
   const fileAreaHidden = useViewerStore(
@@ -125,9 +128,26 @@ export function TitleBar() {
   );
   // The column holding focus, which the top row marks under its cell.
   const focusedColumn = useFocusedColumn();
-  // The nav cell ends where the first column after the nav begins: main's, else (no workspace
-  // open) the file area's, which then fills main.
-  const firstColumn = mainColumn ?? fileAreaColumn;
+  // The nav cell ends where the first column after the nav begins: the file area's when it is on
+  // the left, else main's, else (no workspace open) the file area's, which then fills main.
+  const firstColumn =
+    areaOnLeft && fileAreaColumn && mainColumn ? fileAreaColumn : (mainColumn ?? fileAreaColumn);
+  // Under the area on the left, main's cell starts past the divider between them.
+  const mainGap =
+    areaOnLeft && fileAreaColumn && mainColumn
+      ? Math.max(0, mainColumn.left - (fileAreaColumn.left + fileAreaColumn.width))
+      : 0;
+  const fileTabsCell = topRow && fileAreaColumn && (
+    // The file area's tabs (its column tab bar, portaled in from the area) over its column.
+    <TopRowColumnCell
+      ref={setTopRowFileTabsSlot}
+      column={fileAreaColumn}
+      after={areaOnLeft ? null : mainColumn}
+      fixed={areaOnLeft && !!mainColumn}
+      testId="title-bar-file-tabs"
+      focused={focusedColumn === "files"}
+    />
+  );
   // The window's first F6 stop.
   const landmarkRef = useLandmark("title-bar");
   // With the tiles flag on, the Inbox's count is here while the Inbox is neither placed nor pinned.
@@ -226,6 +246,7 @@ export function TitleBar() {
           {!isConsole && !mainSlot && (hasTabs || (workspace !== null && tabRepoPath)) && (
             <ViewerTabs repoPath={effectiveTabRepoPath} />
           )}
+          {areaOnLeft && fileTabsCell}
           {topRow && (
             // Main's cell: its workspace pills, portaled in from main's slot, and the hidden file
             // area's button. What the cell leaves of the row (and its own empty space) is title
@@ -233,13 +254,16 @@ export function TitleBar() {
             <div
               data-testid="title-bar-main-cell"
               data-column-focused={focusedColumn === "main" ? "" : undefined}
-              className="flex h-10 min-w-0 items-center"
+              className={`flex h-10 min-w-0 items-center ${areaOnLeft && fileAreaColumn ? "border-l border-border" : ""}`}
               // With the file area's cell after it, it keeps main's width exactly, so that cell
               // starts over the area; with no workspace open the area fills main, and main's
               // cell has no column to sit over.
               style={
                 mainColumn
-                  ? { flex: `0 ${fileAreaColumn ? 0 : 1} ${mainColumn.width}px` }
+                  ? {
+                      flex: `0 ${fileAreaColumn && !areaOnLeft ? 0 : 1} ${mainColumn.width}px`,
+                      marginLeft: mainGap,
+                    }
                   : fileAreaColumn
                     ? { display: "none" }
                     : { flex: "1 1 0px" }
@@ -253,17 +277,7 @@ export function TitleBar() {
               {fileAreaHidden && <FileAreaShowButton teamKey={teamKey} />}
             </div>
           )}
-          {topRow && fileAreaColumn && (
-            // The file area's tabs (its column tab bar, portaled in from the area) over its
-            // column.
-            <TopRowColumnCell
-              ref={setTopRowFileTabsSlot}
-              column={fileAreaColumn}
-              after={mainColumn}
-              testId="title-bar-file-tabs"
-              focused={focusedColumn === "files"}
-            />
-          )}
+          {!areaOnLeft && fileTabsCell}
           {isConsole && (
             <div
               ref={setConsoleSwitcherSlot}

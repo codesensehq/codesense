@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The file area's region, to the right of main's workspace: one tile of the existing file viewer
- * (`FileTilePanels`, through the tile host's bodies) whose tabs are the window's `fileArea`. Its
+ * The file area's region, beside main's workspace (on its left until moved): one tile of the
+ * existing file viewer (`FileTilePanels`, through the tile host's bodies) whose tabs are the
+ * window's `fileArea`. Its
  * tab bar (`TileTabBar`) is a column tab bar, "Open files", in the title bar's cell over the area
  * (`topRowFileTabsSlot`), so the area has no tab row of its own; until that cell is drawn, the
  * bar sits above the file as in any tile. The workbench draws the area while it holds a tab,
@@ -40,6 +41,7 @@ import {
   isFocusInFileArea,
   setFileAreaHidden,
 } from "./file-area";
+import { FileAreaMenuItems } from "./file-area-menu";
 import { SendListMenu, SendToWorkspaceItem } from "./file-area-send-menu";
 
 const NO_REPLACE = () => {};
@@ -73,6 +75,7 @@ export function FileAreaRegion({
   style?: CSSProperties;
 }) {
   const tabs = useViewerStore((s) => s.fileArea.tabs);
+  const side = useViewerStore((s) => s.fileArea.side);
   const active = useViewerStore((s) => s.fileArea.active);
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
   const focused = useFocusInFileArea();
@@ -139,14 +142,20 @@ export function FileAreaRegion({
         ? {
             host: columnCell,
             label: FILE_TABS_LABEL,
+            menu: <FileAreaMenuItems />,
             // With no workspace open the area fills main: nothing to hide it for.
             hide: noWorkspace
               ? undefined
-              : { label: "Hide file area", keys: hideKeys, onHide: () => setFileAreaHidden(true) },
+              : {
+                  label: "Hide file area",
+                  keys: hideKeys,
+                  onHide: () => setFileAreaHidden(true),
+                  side,
+                },
           }
         : undefined,
     };
-  }, [tabs, active, base, teamKey, focused, noWorkspace, columnCell, hideKeys]);
+  }, [tabs, active, base, teamKey, focused, noWorkspace, columnCell, hideKeys, side]);
   return (
     <div
       ref={setRegion}

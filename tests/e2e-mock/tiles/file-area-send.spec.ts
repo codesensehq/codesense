@@ -131,7 +131,7 @@ const seedSettings = (page: Page) =>
   page.evaluate(
     ([settings, guide]) => {
       window.__stores!.useViewerStore.setState({
-        fileArea: { tabs: [guide, settings], active: settings, split: null },
+        fileArea: { tabs: [guide, settings], active: settings, split: null, side: "left" },
       });
     },
     [SETTINGS, GUIDE] as const,

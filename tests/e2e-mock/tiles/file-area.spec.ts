@@ -16,7 +16,7 @@ import {
 
 /**
  * The file area: with main's slot on and a workspace open, a click on a nav file opens the file
- * to the right of main's workspace, at half of main's width, in the file viewer, focused. More
+ * to the left of main's workspace, at 40% of the row, in the file viewer, focused. More
  * clicks add tabs after the shown one, a file already a tab shows again, and the area belongs to
  * no workspace: a workspace switch keeps it and no layout holds it. Closing a tab shows its left
  * neighbour, else its right; closing the last closes the area, main takes its width back and
@@ -123,8 +123,8 @@ const closeShown = (page: Page) =>
 /** The window's file area as the store keeps it. */
 const fileArea = (page: Page) =>
   page.evaluate(() => {
-    const { tabs, active, split } = window.__stores!.useViewerStore.getState().fileArea;
-    return { tabs: [...tabs], active, split };
+    const { tabs, active, split, side } = window.__stores!.useViewerStore.getState().fileArea;
+    return { tabs: [...tabs], active, split, side };
   });
 
 /** Every layout the team's workspaces and foreground keep, serialized. */
@@ -151,7 +151,7 @@ const focusInArea = (page: Page) =>
 
 test.beforeEach(({ page }) => installWorld(page));
 
-test("a nav click opens the file area beside main at half its width, focused; more clicks add tabs, and no workspace holds it @p0", async ({
+test("a nav click opens the file area left of main at 40% of the row, focused; more clicks add tabs, and no workspace holds it @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -164,20 +164,19 @@ test("a nav click opens the file area beside main at half its width, focused; mo
   const mainBefore = await width(page, mainSlot(page));
   const layoutBefore = await layouts(page);
 
-  // The first click: the area opens right of main, half of main's width, the file shown and
-  // focused.
+  // The first click: the area opens left of main, 40% of the row, the file shown and focused.
   await navRow(page, "guide").click();
   await expect(area(page)).toBeVisible();
   await expect(area(page).getByText("Paragraph 1 about lanterns.")).toBeVisible({
     timeout: 30_000,
   });
-  expect(await fileArea(page)).toEqual({ tabs: [GUIDE], active: GUIDE, split: null });
+  expect(await fileArea(page)).toEqual({ tabs: [GUIDE], active: GUIDE, split: null, side: "left" });
   await expect.poll(() => focusInArea(page)).toBe(true);
   const areaBox = (await area(page).boundingBox())!;
   const mainBox = (await mainSlot(page).boundingBox())!;
-  expect(areaBox.x).toBeGreaterThan(mainBox.x + mainBox.width - 2);
-  expect(Math.abs(areaBox.width - mainBefore / 2)).toBeLessThan(4);
-  expect(Math.abs(mainBox.width - mainBefore / 2)).toBeLessThan(4);
+  expect(mainBox.x).toBeGreaterThan(areaBox.x + areaBox.width - 2);
+  expect(Math.abs(areaBox.width - mainBefore * 0.4)).toBeLessThan(4);
+  expect(Math.abs(mainBox.width - mainBefore * 0.6)).toBeLessThan(4);
   // The nav column keeps its width, and the workspace's layout is as it was.
   expect((await row(page).boundingBox())!.x).toBe(rowX);
   expect(await layouts(page)).toBe(layoutBefore);
@@ -269,7 +268,7 @@ test("after a restart the file area comes back with its tabs, shown tab and drag
   for (let i = 0; i < 6; i += 1) await edge.press("ArrowRight");
   await expect.poll(async () => (await fileArea(page)).split).not.toBeNull();
   const saved = await fileArea(page);
-  expect(saved.split).toBeLessThan(0.5);
+  expect(saved.split).toBeLessThan(0.6);
   expect(saved).toMatchObject({ tabs: [GUIDE, NOTES], active: GUIDE });
   const areaWidth = await width(page, area(page));
 
@@ -283,7 +282,7 @@ test("after a restart the file area comes back with its tabs, shown tab and drag
     timeout: 30_000,
   });
   // The mock keeps no workspace through a reload, and with none the area fills main; one opened
-  // again takes the left, and the area has its dragged width beside it.
+  // again takes the right of the area, and the area has its dragged width beside it.
   expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
   await expect.poll(() => width(page, area(page))).toBeCloseTo(areaWidth, -1);
 
@@ -449,12 +448,12 @@ test("hovering a nav file row outlines where the file area will open, only while
   await expect(hint(page)).toHaveCount(0);
   const rowBox = (await row(page).boundingBox())!;
 
-  // Over a nav file row: a dashed outline on the right half of main's row, where B1's area opens.
+  // Over a nav file row: a dashed outline on the left 40% of main's row, where the area opens.
   await navRow(page, "guide").hover();
   await expect(hint(page)).toBeVisible();
   const hintBox = (await hint(page).boundingBox())!;
-  expect(Math.abs(hintBox.x - (rowBox.x + rowBox.width / 2))).toBeLessThan(8);
-  expect(Math.abs(hintBox.x + hintBox.width - (rowBox.x + rowBox.width))).toBeLessThan(8);
+  expect(Math.abs(hintBox.x - rowBox.x)).toBeLessThan(8);
+  expect(Math.abs(hintBox.x + hintBox.width - (rowBox.x + rowBox.width * 0.4))).toBeLessThan(8);
   expect(await hint(page).evaluate((el) => getComputedStyle(el).borderStyle)).toBe("dashed");
   // Nothing moved: main still has the whole row.
   expect(Math.abs((await width(page, mainSlot(page))) - rowBox.width)).toBeLessThan(4);
@@ -472,7 +471,7 @@ test("hovering a nav file row outlines where the file area will open, only while
   await expect(hint(page)).toHaveCount(0);
 });
 
-test("with no workspace open, a nav click opens the file area filling main and makes no workspace; one opened then sits left @p0", async ({
+test("with no workspace open, a nav click opens the file area filling main and makes no workspace; one opened then sits beside the area @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -516,13 +515,13 @@ test("with no workspace open, a nav click opens the file area filling main and m
   const plusBox = (await plus.boundingBox())!;
   expect(plusBox.x).toBeLessThan((await areaTab(page, "guide").boundingBox())!.x);
 
-  // A workspace opened then takes the left; the area keeps its tab on the right.
+  // A workspace opened then takes the right of the area, which keeps its tab.
   await plus.click();
   await expect.poll(async () => (await workspaces()).length).toBe(1);
   await expect(mainSlot(page)).toBeVisible();
   await expect(plus).toHaveCount(0);
   const mainBox = (await mainSlot(page).boundingBox())!;
   const after = (await area(page).boundingBox())!;
-  expect(after.x).toBeGreaterThan(mainBox.x + mainBox.width - 2);
+  expect(mainBox.x).toBeGreaterThan(after.x + after.width - 2);
   expect(await fileArea(page)).toMatchObject({ tabs: [GUIDE], active: GUIDE });
 });
