@@ -17,6 +17,13 @@
  * tab. ⋯ opens the tile's menu (`tileMenu`), else the active tab's. A menu whose tab leaves the
  * bar closes with it.
  *
+ * As a column tab bar (`column`) it draws in a cell of the window's top row over its column, not
+ * above a tile's body: its tabs are 24 px pills, the active one a raised fill with no ring and its
+ * ✕ always shown, and they fold into "+N ⌄" from what they measure against the cell's room
+ * (`useColumnFold`), last first, before any would clip. The active tab never folds; it truncates
+ * down to 72 px. The active tab's controls and ⋯ end the cell and never shrink, and the cell's
+ * empty space drags the window, as the title bar's does.
+ *
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
  *
@@ -42,6 +49,7 @@ import {
   AppWindow,
   Bot,
   BookOpen,
+  ChevronDown,
   FileText,
   GitCompare,
   Inbox,
@@ -72,11 +80,13 @@ import {
 import { AgentTabIcon } from "./agent-tab-face";
 import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
+import { useColumnFold } from "@/features/viewer/lib/use-column-fold";
 import { InlineRename } from "@/shared/components/inline-rename";
 import { StatusMark } from "@/shared/components/status-mark";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
-import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
+import { hasAnyModifier, hasCommandModifier, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { MARK_WORDS } from "@/shared/lib/status-mark";
+import { startDragging } from "@/shared/lib/titlebar";
 import type { TileKind } from "@/shared/tiling/tile-kinds";
 import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 
@@ -162,7 +172,14 @@ export interface TileTabBarProps {
   onRename?: (key: string, name: string) => void;
   /** Whether the tab `key` renames. Default every tab, with `onRename`. */
   canRename?: (key: string) => boolean;
+  /** A column tab bar, in the window's top row over its column; `label` names its tab list.
+   *  Tab from its last control calls `onTabOut`, which moves focus into the column (the bar's
+   *  body, in its tile below) and says whether it did. */
+  column?: { label: string; onTabOut?: () => boolean };
 }
+
+/** The gap between a column bar's pills, and before its "+N". */
+const COLUMN_GAP_PX = 4;
 
 /** How far the tabs past a drop gap slide to open it. */
 const GAP_PX = 24;
@@ -237,12 +254,29 @@ export function TileTabBar({
   dragKey = null,
   onRename,
   canRename = () => true,
+  column,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
   const plusRef = useRef<HTMLButtonElement>(null);
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
-  const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
+  // A column bar measures what fits in its cell; a tile's bar counts it from the tile's size.
+  const laneRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const foldRef = useRef<HTMLButtonElement>(null);
+  const [foldRefs] = useState(() => ({ lane: laneRef, list: listRef, fold: foldRef }));
+  const columnFolded = useColumnFold(
+    column ? allTabs.map((t) => t.key) : null,
+    activeKey,
+    foldRefs,
+    COLUMN_GAP_PX,
+  );
+  const { shown: tabs, folded } = column
+    ? {
+        shown: allTabs.filter((t) => !columnFolded.includes(t.key)),
+        folded: allTabs.filter((t) => columnFolded.includes(t.key)),
+      }
+    : splitFit(allTabs, activeKey, fit.fits);
   // Waiting tabs past what fits fold into +N, which says so.
   const foldedWaiting = folded.filter((t) => t.waiting).length;
   // So do crashed and offline agents', marked with the worse of them.
@@ -384,7 +418,31 @@ export function TileTabBar({
     <div
       data-testid="tile-tab-bar"
       data-tile-bar=""
-      className="flex h-8 min-w-0 flex-shrink-0 items-center gap-0.5 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
+      data-column-bar={column ? "" : undefined}
+      className={
+        column
+          ? "flex h-10 min-w-0 flex-1 items-center gap-1 px-1.5 select-none"
+          : "flex h-8 min-w-0 flex-shrink-0 items-center gap-0.5 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
+      }
+      // A column bar's empty space is the title bar's: it drags the window, and a double-click
+      // zooms it.
+      onMouseDown={column ? startDragging : undefined}
+      // The column is far from its bar in the page: Tab from the bar's last control goes on into
+      // it, as it would from a tile's own bar to its body.
+      onKeyDown={
+        column?.onTabOut &&
+        ((e) => {
+          // ⌥Tab is WebKit's Tab through buttons.
+          if (e.key !== "Tab" || e.shiftKey || hasMod(e)) return;
+          const stops = [
+            ...e.currentTarget.querySelectorAll<HTMLElement>("button, [tabindex]"),
+          ].filter(
+            (el) => el.tabIndex >= 0 && !el.hidden && el.getAttribute("aria-hidden") !== "true",
+          );
+          if (e.target !== stops.at(-1)) return;
+          if (column.onTabOut?.()) e.preventDefault();
+        })
+      }
       // A press anywhere on the bar belongs to the bar (its buttons, the tiles' drag of this
       // tile from its empty part), never the drag of a tile around it.
       onPointerDown={(e) => {
@@ -396,215 +454,247 @@ export function TileTabBar({
       }}
     >
       {leading}
+      {/* A column bar's pills and +N take what its controls leave; a tile's bar lays them out
+          as before. */}
       <div
-        role="tablist"
-        aria-label="Tabs in this tile"
-        className="flex min-w-0 items-center gap-0.5 overflow-hidden"
+        ref={laneRef}
+        className={
+          column
+            ? // Never narrower than the active pill's floor and +N: the controls before ⋯ give
+              // way first.
+              `flex flex-1 items-center gap-1 ${folded.length > 0 ? "min-w-[120px]" : "min-w-[72px]"}`
+            : "contents"
+        }
       >
-        {tabs.map((tab, idx) => {
-          const isActive = tab.key === activeKey;
-          const own = tab.fullName ?? tab.name;
-          const described = details[idx] ? `${own} · ${details[idx]}` : own;
-          const detailed = tab.unloaded ? `${described} · unloaded to save memory` : described;
-          const full = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
-          const Icon = KIND_ICONS[tab.kind];
-          const ids = idsOf?.(tab.key);
-          const lifted = idx === dragFrom;
-          const slides = opens && !lifted && idx >= (dropGap ?? Infinity);
-          return (
-            <div
-              key={tab.key}
-              role="presentation"
-              data-tile-tab={tab.key}
-              data-tile-tab-lifted={lifted ? "" : undefined}
-              data-tile-tab-slid={slides ? "" : undefined}
-              style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
-              className={`group relative flex min-w-0 items-center transition-transform duration-150 ${
-                lifted ? "opacity-40" : ""
-              } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
-                dropGap === tabs.length && idx === tabs.length - 1 ? "border-r-2 border-accent" : ""
-              }`}
-            >
-              {editingKey === tab.key && (
-                <RenameField
-                  name={tab.name}
-                  onRename={(name) => onRename?.(tab.key, name)}
-                  onEnd={(refocus) => endRename(tab.key, refocus)}
-                />
-              )}
-              <button
-                ref={(el) => {
-                  pillRefs.current[idx] = el;
-                }}
-                type="button"
-                role="tab"
-                hidden={editingKey === tab.key}
-                id={ids?.tab}
-                aria-controls={ids?.panel}
-                aria-selected={isActive}
-                aria-label={tab.waiting ? `${full}, waiting for you` : full}
-                aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
-                title={full}
-                tabIndex={tab.key === stopKey ? 0 : -1}
-                data-active={isActive ? "true" : "false"}
-                data-tile-tab-added={tab.addedBy ? "" : undefined}
-                className={`flex h-6 min-w-0 items-center gap-1.5 rounded-[6px] pl-2.5 pr-7 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
-                  isActive
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+        <div
+          ref={listRef}
+          role="tablist"
+          aria-label={column?.label ?? "Tabs in this tile"}
+          className={`flex items-center overflow-hidden ${column ? "min-w-[72px] gap-1" : "min-w-0 gap-0.5"}`}
+        >
+          {tabs.map((tab, idx) => {
+            const isActive = tab.key === activeKey;
+            const own = tab.fullName ?? tab.name;
+            const described = details[idx] ? `${own} · ${details[idx]}` : own;
+            const detailed = tab.unloaded ? `${described} · unloaded to save memory` : described;
+            const full = tab.addedBy ? `${detailed}, added by ${tab.addedBy.agent}` : detailed;
+            const Icon = KIND_ICONS[tab.kind];
+            const ids = idsOf?.(tab.key);
+            const lifted = idx === dragFrom;
+            const slides = opens && !lifted && idx >= (dropGap ?? Infinity);
+            return (
+              <div
+                key={tab.key}
+                role="presentation"
+                data-tile-tab={tab.key}
+                data-tile-tab-lifted={lifted ? "" : undefined}
+                data-tile-tab-slid={slides ? "" : undefined}
+                style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
+                className={`group relative flex items-center transition-transform duration-150 ${
+                  // In a column bar the active tab gives way last, truncating to its 72 px floor;
+                  // the others fold instead of shrinking.
+                  column ? (isActive ? "min-w-[72px] shrink" : "shrink-0") : "min-w-0"
+                } ${
+                  lifted ? "opacity-40" : ""
+                } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
+                  dropGap === tabs.length && idx === tabs.length - 1
+                    ? "border-r-2 border-accent"
+                    : ""
                 }`}
-                onClick={() => onSelect(tab.key)}
-                onFocus={() => setFocusedKey(tab.key)}
-                onBlur={() => setFocusedKey(null)}
-                onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  openTabMenu(tab.key, e.clientX, e.clientY);
-                }}
-                onPointerDown={(e) => {
-                  if (e.button === 0) onDragPress?.(e, tab.key);
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    onClose(tab.key);
-                  }
-                }}
               >
-                <span
-                  className={`flex flex-shrink-0 items-center ${tab.unloaded ? "opacity-50" : ""}`}
-                  data-tile-tab-unloaded={tab.unloaded ? "" : undefined}
-                  aria-hidden
+                {editingKey === tab.key && (
+                  <RenameField
+                    name={tab.name}
+                    onRename={(name) => onRename?.(tab.key, name)}
+                    onEnd={(refocus) => endRename(tab.key, refocus)}
+                  />
+                )}
+                <button
+                  ref={(el) => {
+                    pillRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  hidden={editingKey === tab.key}
+                  id={ids?.tab}
+                  aria-controls={ids?.panel}
+                  aria-selected={isActive}
+                  aria-label={tab.waiting ? `${full}, waiting for you` : full}
+                  aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
+                  title={full}
+                  tabIndex={tab.key === stopKey ? 0 : -1}
+                  data-active={isActive ? "true" : "false"}
+                  data-tile-tab-added={tab.addedBy ? "" : undefined}
+                  className={`flex h-6 min-w-0 items-center gap-1.5 rounded-[6px] pl-2.5 pr-7 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                    isActive
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+                  }`}
+                  onClick={() => onSelect(tab.key)}
+                  onFocus={() => setFocusedKey(tab.key)}
+                  onBlur={() => setFocusedKey(null)}
+                  onKeyDown={(e) => onPillKeyDown(e, tab, idx)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    openTabMenu(tab.key, e.clientX, e.clientY);
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0) onDragPress?.(e, tab.key);
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      onClose(tab.key);
+                    }
+                  }}
                 >
-                  {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
-                </span>
-                <MiddleTruncate
-                  data-tile-tab-name=""
-                  text={fit.folders ? tab.name : leafName(tab.name)}
-                  // In a narrow tile an agent tab not shown is its face and mark; its name stays
-                  // in its tooltip and accessible name.
-                  // A tab waiting on the person names itself in the needs ink.
-                  className={
-                    !fit.agentNames && tab.kind === "agent" && !isActive
-                      ? "sr-only"
-                      : `min-w-0${tab.preview ? " italic" : ""}${tab.waiting ? " text-needs-ink" : ""}`
-                  }
-                  onDoubleClick={
-                    renames(tab.key)
-                      ? (e) => {
-                          e.stopPropagation();
-                          startRename(tab.key);
-                        }
+                  <span
+                    className={`flex flex-shrink-0 items-center ${tab.unloaded ? "opacity-50" : ""}`}
+                    data-tile-tab-unloaded={tab.unloaded ? "" : undefined}
+                    aria-hidden
+                  >
+                    {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
+                  </span>
+                  <MiddleTruncate
+                    data-tile-tab-name=""
+                    data-fit-text={
+                      column ? (fit.folders ? tab.name : leafName(tab.name)) : undefined
+                    }
+                    text={fit.folders ? tab.name : leafName(tab.name)}
+                    // In a narrow tile an agent tab not shown is its face and mark; its name stays
+                    // in its tooltip and accessible name.
+                    // A tab waiting on the person names itself in the needs ink.
+                    className={
+                      !fit.agentNames && tab.kind === "agent" && !isActive
+                        ? "sr-only"
+                        : `min-w-0${tab.preview ? " italic" : ""}${tab.waiting ? " text-needs-ink" : ""}`
+                    }
+                    onDoubleClick={
+                      renames(tab.key)
+                        ? (e) => {
+                            e.stopPropagation();
+                            startRename(tab.key);
+                          }
+                        : undefined
+                    }
+                  />
+                  {tab.folder && fit.folders && (
+                    <MiddleTruncate
+                      data-tile-tab-folder=""
+                      text={tab.folder}
+                      className="min-w-0 shrink-[4] font-normal text-muted-foreground"
+                    />
+                  )}
+                  {tab.badge && (
+                    <span className="flex flex-shrink-0 items-center">{tab.badge}</span>
+                  )}
+                  {tab.addedBy?.background && (
+                    <span
+                      data-tile-tab-added-dot=""
+                      aria-hidden
+                      className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-accent"
+                    />
+                  )}
+                  {tab.chip && (
+                    <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
+                      {tab.chip}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-hidden
+                  tabIndex={-1}
+                  data-tile-tab-close=""
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => onClose(tab.key)}
+                  className={`absolute top-0.5 right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                    tab.dirty || (column && isActive)
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                  }`}
+                >
+                  {tab.dirty ? unsavedDot : <X size={11} />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {folded.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                ref={foldRef}
+                type="button"
+                aria-label={[
+                  `${folded.length} more tabs`,
+                  foldedWaiting > 0 && `${foldedWaiting} waiting for you`,
+                  foldedProblems.length > 0 && `${foldedProblems.length} crashed or offline`,
+                ]
+                  .filter(Boolean)
+                  .join(", ")}
+                data-tile-tab-more=""
+                className={`relative flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground${
+                  // A column bar's +N is a pill with a chevron, outlined at rest.
+                  column
+                    ? " gap-0.5 pr-1 ring-1 ring-border ring-inset data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
+                    : ""
+                }`}
+              >
+                +{folded.length}
+                {column && <ChevronDown size={ICON_SIZE} aria-hidden />}
+                {foldedWaiting > 0 && (
+                  <span
+                    data-tile-tab-more-waiting=""
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
+                  />
+                )}
+                {foldedProblem && (
+                  <StatusMark mark={foldedProblem} size="sm" data-tile-tab-more-problem="" />
+                )}
+                <FoldedTabsMark keys={folded.map((t) => t.key)} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {folded.map((tab) => (
+                <DropdownMenuItem
+                  key={tab.key}
+                  title={tab.fullName ?? tab.name}
+                  aria-label={
+                    tab.waiting || tab.problem
+                      ? [
+                          fit.folders ? tab.name : leafName(tab.name),
+                          tab.problem && MARK_WORDS[tab.problem].toLowerCase(),
+                          tab.waiting && "waiting for you",
+                        ]
+                          .filter(Boolean)
+                          .join(", ")
                       : undefined
                   }
-                />
-                {tab.folder && fit.folders && (
-                  <MiddleTruncate
-                    data-tile-tab-folder=""
-                    text={tab.folder}
-                    className="min-w-0 shrink-[4] font-normal text-muted-foreground"
-                  />
-                )}
-                {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
-                {tab.addedBy?.background && (
-                  <span
-                    data-tile-tab-added-dot=""
-                    aria-hidden
-                    className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-accent"
-                  />
-                )}
-                {tab.chip && (
-                  <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
-                    {tab.chip}
-                  </span>
-                )}
-              </button>
-              <button
-                type="button"
-                aria-hidden
-                tabIndex={-1}
-                data-tile-tab-close=""
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={() => onClose(tab.key)}
-                className={`absolute top-0.5 right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
-                  tab.dirty
-                    ? "opacity-100"
-                    : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
-                }`}
-              >
-                {tab.dirty ? unsavedDot : <X size={11} />}
-              </button>
-            </div>
-          );
-        })}
-      </div>
-      {folded.length > 0 && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={[
-                `${folded.length} more tabs`,
-                foldedWaiting > 0 && `${foldedWaiting} waiting for you`,
-                foldedProblems.length > 0 && `${foldedProblems.length} crashed or offline`,
-              ]
-                .filter(Boolean)
-                .join(", ")}
-              data-tile-tab-more=""
-              className="relative flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-            >
-              +{folded.length}
-              {foldedWaiting > 0 && (
-                <span
-                  data-tile-tab-more-waiting=""
-                  aria-hidden
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
-                />
-              )}
-              {foldedProblem && (
-                <StatusMark mark={foldedProblem} size="sm" data-tile-tab-more-problem="" />
-              )}
-              <FoldedTabsMark keys={folded.map((t) => t.key)} />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            {folded.map((tab) => (
-              <DropdownMenuItem
-                key={tab.key}
-                title={tab.fullName ?? tab.name}
-                aria-label={
-                  tab.waiting || tab.problem
-                    ? [
-                        fit.folders ? tab.name : leafName(tab.name),
-                        tab.problem && MARK_WORDS[tab.problem].toLowerCase(),
-                        tab.waiting && "waiting for you",
-                      ]
-                        .filter(Boolean)
-                        .join(", ")
-                    : undefined
-                }
-                onSelect={() => onSelect(tab.key)}
-              >
-                {/* A waiting tab's row says so in the needs tone, its name and its "?", an agent's
-                    or a terminal's alike. */}
-                <span
-                  data-tile-tab-more-needs-name={tab.waiting ? "" : undefined}
-                  className={tab.waiting ? "text-needs-ink" : undefined}
+                  onSelect={() => onSelect(tab.key)}
                 >
-                  {fit.folders ? tab.name : leafName(tab.name)}
-                </span>
-                {tab.waiting
-                  ? waitingMark
-                  : tab.problem && (
-                      <StatusMark
-                        mark={tab.problem}
-                        size="sm"
-                        data-tile-tab-problem={tab.problem}
-                      />
-                    )}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+                  {/* A waiting tab's row says so in the needs tone, its name and its "?", an agent's
+                    or a terminal's alike. */}
+                  <span
+                    data-tile-tab-more-needs-name={tab.waiting ? "" : undefined}
+                    className={tab.waiting ? "text-needs-ink" : undefined}
+                  >
+                    {fit.folders ? tab.name : leafName(tab.name)}
+                  </span>
+                  {tab.waiting
+                    ? waitingMark
+                    : tab.problem && (
+                        <StatusMark
+                          mark={tab.problem}
+                          size="sm"
+                          data-tile-tab-problem={tab.problem}
+                        />
+                      )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </div>
       {tabMenuItems && (
         <DropdownMenu open onOpenChange={(open) => !open && setTabMenu(null)}>
           <DropdownMenuTrigger asChild>
@@ -689,16 +779,21 @@ export function TileTabBar({
       )}
       <div
         data-tile-controls=""
-        className="ml-auto flex flex-shrink-0 items-center gap-0.5 self-center"
+        className={`ml-auto flex items-center gap-0.5 self-center ${column ? "min-w-0" : "flex-shrink-0"}`}
       >
-        {controls}
+        {column && controls ? (
+          // In a column bar the active tab's controls clip before ⋯, which never does.
+          <span className="flex min-w-0 items-center gap-0.5 overflow-hidden">{controls}</span>
+        ) : (
+          controls
+        )}
         {menu && (
           <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 aria-label={`More for ${activeName}`}
-                className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               >
                 <MoreHorizontal size={ICON_SIZE} />
               </button>
@@ -719,7 +814,8 @@ export function TileTabBar({
             <Minus size={ICON_SIZE} />
           </button>
         )}
-        {active && (
+        {/* A column bar's active pill carries its own ✕. */}
+        {active && !column && (
           <button
             type="button"
             aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}

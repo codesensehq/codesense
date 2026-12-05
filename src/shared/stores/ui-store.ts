@@ -96,6 +96,12 @@ interface UiState {
   /** Main's column as the window lays it out (its left edge and width in CSS px), so the title
    *  bar's cells sit over their columns. `null` while main is not a slot. */
   mainColumn: { left: number; width: number } | null;
+  /** The title bar's cell over the file area's column, that the area's tabs draw in (its column
+   *  tab bar) while it is open. `null` while the title bar draws no such cell. */
+  topRowFileTabsSlot: HTMLElement | null;
+  /** The file area's column as the window lays it out, as `mainColumn`. `null` while it is
+   *  closed. */
+  fileAreaColumn: { left: number; width: number } | null;
   /** SW-UX (app-flow redesign): how the source-repos tab (`virtual://source-repos`)
    *  should open when an entry point requests it — `"add"` expands the add-repo
    *  reserve, `"list"` just focuses the list. `null` once the tab has consumed it.
@@ -135,6 +141,8 @@ interface UiState {
   setConsoleSwitcherSlot: (el: HTMLElement | null) => void;
   setTopRowWorkspaceSlot: (el: HTMLElement | null) => void;
   setMainColumn: (column: { left: number; width: number } | null) => void;
+  setTopRowFileTabsSlot: (el: HTMLElement | null) => void;
+  setFileAreaColumn: (column: { left: number; width: number } | null) => void;
   closeSettings: () => void;
   setSourceReposIntent: (intent: "list" | "add" | null) => void;
   /** SW-LNS-1: bump `leftNavSearchFocusNonce` — the shortcut registry's
@@ -183,6 +191,8 @@ export const useUiStore = create<UiState>((set) => ({
   consoleSwitcherSlot: null,
   topRowWorkspaceSlot: null,
   mainColumn: null,
+  topRowFileTabsSlot: null,
+  fileAreaColumn: null,
   sourceReposIntent: null,
   leftNavSearchFocusNonce: 0,
 
@@ -253,6 +263,9 @@ export const useUiStore = create<UiState>((set) => ({
   setTopRowWorkspaceSlot: (el) => set({ topRowWorkspaceSlot: el }),
   setMainColumn: (column) =>
     set((s) => (sameColumn(s.mainColumn, column) ? s : { mainColumn: column })),
+  setTopRowFileTabsSlot: (el) => set({ topRowFileTabsSlot: el }),
+  setFileAreaColumn: (column) =>
+    set((s) => (sameColumn(s.fileAreaColumn, column) ? s : { fileAreaColumn: column })),
 
   closeSettings: () =>
     set({

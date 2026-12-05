@@ -16,6 +16,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { IdentityMenu } from "@/features/shell/components/identity-menu";
 import { TerminalServersTitleBarNotice } from "@/features/machines/components/terminal-servers-notice";
 import { StatusLine } from "@/features/shell/components/status-line";
+import { TopRowColumnCell } from "@/features/shell/components/top-row-column-cell";
 import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 
@@ -108,6 +109,12 @@ export function TitleBar() {
   const topRow = mainSlot && !isConsole;
   const setTopRowWorkspaceSlot = useUiStore((s) => s.setTopRowWorkspaceSlot);
   const mainColumn = useUiStore((s) => (topRow ? s.mainColumn : null));
+  // With the file area open, its tabs sit in a cell over its column, after main's.
+  const setTopRowFileTabsSlot = useUiStore((s) => s.setTopRowFileTabsSlot);
+  const fileAreaColumn = useUiStore((s) => (topRow ? s.fileAreaColumn : null));
+  // The nav cell ends where the first column after the nav begins: main's, else (no workspace
+  // open) the file area's, which then fills main.
+  const firstColumn = mainColumn ?? fileAreaColumn;
   // The window's first F6 stop.
   const landmarkRef = useLandmark("title-bar");
   // With the tiles flag on, the Inbox's count is here while the Inbox is neither placed nor pinned.
@@ -168,8 +175,8 @@ export function TitleBar() {
             data-testid="title-bar-nav-cell"
             className={`flex h-10 min-w-0 flex-shrink-0 items-center self-start overflow-hidden border-r border-border pr-1.5${trafficLights ? "" : " pl-3"}`}
             style={
-              mainColumn
-                ? { width: Math.max(mainColumn.left, trafficLights ? TRAFFIC_LIGHT_WIDTH : 0) }
+              firstColumn
+                ? { width: Math.max(firstColumn.left, trafficLights ? TRAFFIC_LIGHT_WIDTH : 0) }
                 : undefined
             }
           >
@@ -213,7 +220,26 @@ export function TitleBar() {
               ref={setTopRowWorkspaceSlot}
               data-testid="title-bar-workspaces"
               className="flex h-10 min-w-0 items-center"
-              style={{ flex: mainColumn ? `0 1 ${mainColumn.width}px` : "1 1 0px" }}
+              // With the file area's cell after it, it keeps main's width exactly, so that cell
+              // starts over the area; with no workspace open the area fills main, and main's
+              // cell has no column to sit over.
+              style={
+                mainColumn
+                  ? { flex: `0 ${fileAreaColumn ? 0 : 1} ${mainColumn.width}px` }
+                  : fileAreaColumn
+                    ? { display: "none" }
+                    : { flex: "1 1 0px" }
+              }
+            />
+          )}
+          {topRow && fileAreaColumn && (
+            // The file area's tabs (its column tab bar, portaled in from the area) over its
+            // column.
+            <TopRowColumnCell
+              ref={setTopRowFileTabsSlot}
+              column={fileAreaColumn}
+              after={mainColumn}
+              testId="title-bar-file-tabs"
             />
           )}
           {isConsole && (

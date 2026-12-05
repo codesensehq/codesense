@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 /**
  * The file area's region, to the right of main's workspace: one tile of the existing file viewer
- * (`FileTilePanels`, through the tile host's bodies) with its own tab bar (`TileTabBar`), whose
- * tabs are the window's `fileArea`. The workbench draws it while the area holds a tab, beside
- * main's slot and its divider (`workbench.tsx`).
+ * (`FileTilePanels`, through the tile host's bodies) whose tabs are the window's `fileArea`. Its
+ * tab bar (`TileTabBar`) is a column tab bar, "Open files", in the title bar's cell over the area
+ * (`topRowFileTabsSlot`), so the area has no tab row of its own; until that cell is drawn, the
+ * bar sits above the file as in any tile. The workbench draws the area while it holds a tab,
+ * beside main's slot and its divider (`workbench.tsx`).
  *
  * Its tabs' faces, controls and menus are the ones every tile's bar shows (`useCellTabs`); a
  * select, a close, and the focus edge are the area's own (`file-area.ts`). It has no + New tab,
  * no drag and no Move to ▸: those act on a workspace's tree, which never holds the area.
  */
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type Ref } from "react";
 
 import { controlsOfTab, menuOfTab } from "@/features/shell/components/cell-tab-parts";
 import { FileAreaHost } from "@/features/shell/components/tile-host-mount";
@@ -17,6 +19,7 @@ import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
 import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { NewWorkspaceButton } from "@/features/viewer/components/open-work-strip";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
+import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
 
@@ -47,9 +50,11 @@ function useFocusInFileArea(): boolean {
 }
 
 export function FileAreaRegion({
+  ref,
   teamKey,
   style,
 }: {
+  ref?: Ref<HTMLDivElement>;
   /** The team on screen: tab faces name another team's file by its team. */
   teamKey: string | null;
   style?: CSSProperties;
@@ -61,6 +66,7 @@ export function FileAreaRegion({
   // With no workspace open the area fills main, and its bar leads with + Workspace: the place a
   // workspace will take, left of the area.
   const noWorkspace = useViewerStore((s) => !teamKey || (s.workspaces[teamKey]?.length ?? 0) === 0);
+  const columnCell = useUiStore((s) => s.topRowFileTabsSlot);
   const { view: base } = useCellTabs(teamKey, FILE_AREA_CELL);
   const view = useMemo<TileTabsView>(() => {
     const cells: CellTabsMap = new Map([
@@ -78,10 +84,12 @@ export function FileAreaRegion({
       leadingOf: () =>
         noWorkspace && teamKey ? <NewWorkspaceButton teamKey={teamKey} /> : undefined,
       bannerOf: (key) => <AlsoOpenBar teamKey={teamKey} tileKey={key} />,
+      columnBar: columnCell ? { host: columnCell, label: "Open files" } : undefined,
     };
-  }, [tabs, active, base, teamKey, focused, noWorkspace]);
+  }, [tabs, active, base, teamKey, focused, noWorkspace, columnCell]);
   return (
     <div
+      ref={ref}
       {...{ [FILE_AREA_ATTR]: "" }}
       role="region"
       aria-label="File area"

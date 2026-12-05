@@ -40,6 +40,7 @@ import {
 } from "@/shared/stores/file-area-state";
 import { closedOf } from "@/shared/stores/layout-store-client";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useUiStore } from "@/shared/stores/ui-store";
 import { focusSatelliteHolding, useViewerStore } from "@/shared/stores/viewer-store";
 import { beforeClose, type CloseResult } from "@/shared/tiling/tile-before-close";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
@@ -63,18 +64,27 @@ function write(next: FileAreaState): void {
   useViewerStore.getState().persistState();
 }
 
-/** Whether keyboard focus is inside the file area. */
+/** The title bar's cell over the area, which holds its tabs, while it is drawn. */
+const tabsCell = (): HTMLElement | null => useUiStore.getState().topRowFileTabsSlot;
+
+/** Whether keyboard focus is inside the file area, its tabs in the top row included. */
 export function isFocusInFileArea(): boolean {
   const active = document.activeElement;
-  return active instanceof Element && active.closest(`[${FILE_AREA_ATTR}]`) !== null;
+  return (
+    active instanceof Element &&
+    (active.closest(`[${FILE_AREA_ATTR}]`) !== null || !!tabsCell()?.contains(active))
+  );
 }
 
-/** Focuses the area's shown tab once it has mounted, trying a few frames. */
+/** Focuses the area's shown tab once it has mounted, trying a few frames: in the top row's cell,
+ *  else (before that cell draws) in the area's own bar. */
 function focusFileArea(frames = FOCUS_FRAMES): void {
   requestAnimationFrame(() => {
-    const tab = document.querySelector<HTMLElement>(
-      `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-tile-frame="${FILE_AREA_CELL}"] [role="tab"][aria-selected="true"]`,
-    );
+    const tab =
+      tabsCell()?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+      document.querySelector<HTMLElement>(
+        `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-tile-frame="${FILE_AREA_CELL}"] [role="tab"][aria-selected="true"]`,
+      );
     if (tab) tab.focus();
     else if (frames > 1) focusFileArea(frames - 1);
   });
