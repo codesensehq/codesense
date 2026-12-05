@@ -59,7 +59,7 @@ async function openDiffFromAgent(page: Page, viewport: { width: number; height: 
 
 const diffTile = (page: Page) => page.locator(`[data-tile-body="${DIFF}"]`);
 
-test("an agent tile's ⋯ opens the diff of its folder: files by folder beside the first diff @p0", async ({
+test("an agent tile's ⋯ opens the diff of its folder: history, files by folder and the first diff @p0", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -67,18 +67,15 @@ test("an agent tile's ⋯ opens the diff of its folder: files by folder beside t
   const tile = diffTile(page);
   await expect(tile.getByText("Loading the changes…")).toHaveCount(0);
   await expect(tile.getByText("BUG-142", { exact: true }).first()).toBeVisible();
+  await expect(tile.getByRole("button", { name: "Working changes" })).toBeVisible();
   const list = tile.getByRole("list", { name: "Changed files" });
   await expect(list).toBeVisible();
   await expect(list.getByRole("button").first()).toBeVisible();
   // A file's diff is drawn beside the list, no tap needed.
   await expect(tile.getByRole("button", { name: "Next file" })).toBeVisible();
-  await expect(tile.getByRole("button", { name: "Changes" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
 });
 
-test("a narrow diff tile lists only; a tapped file shows its diff full-width and ‹ Files returns @p0", async ({
+test("a narrow diff tile takes steps: history, files, then a file's diff, each with a way back @p0", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -87,11 +84,14 @@ test("a narrow diff tile lists only; a tapped file shows its diff full-width and
   const box = await tile.boundingBox();
   expect(box?.width ?? 0).toBeLessThan(560);
   const list = tile.getByRole("list", { name: "Changed files" });
+  await expect(list).toHaveCount(0);
+  await tile.getByRole("button", { name: "Working changes" }).click();
   await expect(list).toBeVisible();
-  await expect(tile.getByRole("button", { name: "Next file" })).toHaveCount(0);
   await list.getByRole("button").first().click();
   await expect(tile.getByRole("button", { name: "Next file" })).toBeVisible();
   await expect(list).toHaveCount(0);
   await tile.getByRole("button", { name: "Files" }).click();
   await expect(list).toBeVisible();
+  await tile.getByRole("button", { name: "History" }).click();
+  await expect(tile.getByRole("button", { name: "Working changes" })).toBeVisible();
 });

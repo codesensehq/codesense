@@ -121,3 +121,40 @@ export function DiffFileList({
     </ul>
   );
 }
+
+/** The files column: what it shows named in its header, then the files by folder. `empty` stands
+ *  in for the list when there are none. */
+export function DiffFileColumn({
+  title,
+  note,
+  files,
+  current,
+  onPick,
+  empty,
+  className,
+}: {
+  title: string;
+  note?: string;
+  files: readonly PublishFile[];
+  current: string | null;
+  onPick: (path: string) => void;
+  empty?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`flex min-h-0 min-w-0 flex-col ${className ?? ""}`}>
+      <div
+        className="flex-none truncate border-b px-2 py-1 text-xs"
+        title={`${title} ${note ?? ""}`}
+      >
+        <span className="font-semibold">{title}</span>
+        {note && <span className="text-muted-foreground"> · {note}</span>}
+      </div>
+      {files.length === 0 ? (
+        empty
+      ) : (
+        <DiffFileList files={files} current={current} onPick={onPick} className="min-h-0 flex-1" />
+      )}
+    </div>
+  );
+}

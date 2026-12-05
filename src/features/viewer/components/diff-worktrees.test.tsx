@@ -33,6 +33,11 @@ vi.mock("../lib/use-source-diff", () => ({
     redline: { binary: false, status: "modified", before: "a", after: "b" },
     error: null,
   }),
+  useSourceCommitChangeset: () => ({ files: null, loading: false, error: null }),
+  useSourceCommitRedline: () => ({ redline: null, error: null }),
+}));
+vi.mock("../lib/use-diff-folder-facts", () => ({
+  useDiffFolderFacts: () => ({ branch: null, base: null }),
 }));
 vi.mock("./source-diff-overlay", () => ({
   SourceDiffPane: (p: { filePath: string }) => <div data-testid="diff-pane">{p.filePath}</div>,
