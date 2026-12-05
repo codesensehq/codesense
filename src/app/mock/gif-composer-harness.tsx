@@ -33,7 +33,7 @@ import { GroupChatPane } from "@/features/inbox/components/group-chat";
 import { InboxViewProvider, type InboxView } from "@/features/inbox/components/inbox-view-context";
 import { Bubble } from "@/features/inbox/components/threads-lens";
 import { overlayLayout } from "@/features/inbox/lib/overlay-layout";
-import { HUMAN, buildDirectory, roleSummaries } from "@/features/inbox/model";
+import { HUMAN, buildDirectory, participant, roleSummaries } from "@/features/inbox/model";
 import type { GifAdapter } from "@/features/workspace-chat/lib/gif-act";
 import type { TileTab } from "@/features/viewer/components/tile-tab-bar";
 import {
@@ -131,6 +131,10 @@ const adapterFactory = () => adapter;
 Object.assign(window, { __gifComposer: { calls, size: setSize } });
 
 const dir = buildDirectory([], [], {});
+// The two senders of the story chat each hold the role they are named for.
+for (const handle of ["builder", "reviewer"]) {
+  dir.set(handle, { ...participant(dir, handle), roles: [handle] });
+}
 const view: InboxView = {
   me: HUMAN,
   targets: [],

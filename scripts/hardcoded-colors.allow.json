@@ -540,7 +540,12 @@
     "#a898ff": 1,
     "#e0ac55": 1,
     "#ea6a5a": 1,
-    "#5ec6dc": 1
+    "#5ec6dc": 1,
+    "#a8d64a": 1,
+    "#56d4bc": 1,
+    "#e86aa6": 1,
+    "#9c7cf0": 1,
+    "#e8a63a": 1
   },
   "src/shared/components/agent-session-picker.tsx": {
     "border-amber-500": 1,

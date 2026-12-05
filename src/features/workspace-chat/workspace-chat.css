@@ -122,6 +122,18 @@
   color: var(--wc-handle, var(--wc-fg));
   letter-spacing: -0.005em;
 }
+/* A sender's role: a label tinted by its role colour, mixed toward the text colour so it reads
+   on the light and the dark chat alike. */
+.wc-msg__rolelabel {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--wc-mono);
+  padding: 1px 5px;
+  border-radius: var(--wc-radius-xs);
+  color: color-mix(in oklab, var(--wc-rolelabel) 55%, var(--wc-fg));
+  background: color-mix(in oklab, var(--wc-rolelabel) 16%, transparent);
+}
 .wc-msg__role {
   font-size: 10px;
   text-transform: uppercase;
@@ -184,54 +196,14 @@
 
 /* ───────── Roomy messages ───────── */
 .wc[data-density="b"] .wc-msg {
-  grid-template-columns: 40px 1fr;
-  column-gap: 12px;
+  grid-template-columns: var(--wc-face, 28px) 1fr;
+  column-gap: 10px;
   padding: 8px 16px;
 }
 .wc[data-density="b"] .wc-msg__ava {
-  position: relative;
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
-  background: radial-gradient(
-    circle at 30% 25%,
-    color-mix(in oklab, var(--wc-role) 70%, white) 0%,
-    var(--wc-role) 60%,
-    color-mix(in oklab, var(--wc-role) 60%, black) 100%
-  );
-  color: #0d1117;
-  font-family: var(--wc-mono);
-  font-size: 12.5px;
-  font-weight: 700;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-    0 0 0 2px color-mix(in oklab, var(--wc-role) 25%, var(--wc-surface));
-}
-.wc[data-density="b"] .wc-msg__ava::after {
-  content: "";
-  position: absolute;
-  right: -1px;
-  bottom: -1px;
-  width: 11px;
-  height: 11px;
-  border-radius: 999px;
-  background: var(--wc-mood, var(--wc-faint-fg));
-  border: 2px solid var(--wc-surface);
-}
-.wc[data-density="b"] .wc-msg[data-you] .wc-msg__ava {
-  background: radial-gradient(
-    circle at 30% 25%,
-    color-mix(in oklab, var(--wc-accent) 70%, white) 0%,
-    var(--wc-accent) 60%,
-    color-mix(in oklab, var(--wc-accent) 60%, black) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
-    0 0 0 2px color-mix(in oklab, var(--wc-accent) 30%, var(--wc-surface));
+  display: inline-flex;
+  width: var(--wc-face, 28px);
+  height: var(--wc-face, 28px);
 }
 
 /* System pill — centred, muted. */
