@@ -511,6 +511,43 @@ pub async fn workspace_chat_read(
     })
 }
 
+/// The person reacts to a message in a workspace's chat: `remove` omitted toggles, `Some(false)`
+/// adds, `Some(true)` removes. The emoji is held to the inbox's rule (`weft::reactions`), and the
+/// reaction is kept in the chat's reactions sidecar. Every view re-reads on the updated event; a
+/// reaction is not a post, so nobody is woken or notified.
+#[tauri::command]
+pub async fn workspace_chat_react(
+    app: AppHandle,
+    workspace_id: String,
+    message_id: i64,
+    emoji: String,
+    remove: Option<bool>,
+) -> Result<crate::weft::reactions::ReactOutcome, String> {
+    if is_archived(&app, &workspace_id) {
+        return Err(ChatStoreError::Archived.to_string());
+    }
+    let task_app = app.clone();
+    let ws = workspace_id.clone();
+    let (outcome, head_id) = tauri::async_runtime::spawn_blocking(move || {
+        let store = task_app.state::<WorkspaceChatStore>();
+        let outcome = store.react(&ws, message_id, HUMAN, &emoji, remove)?;
+        Ok::<_, ChatStoreError>((outcome, store.head_id(&ws)))
+    })
+    .await
+    .map_err(|e| format!("join: {e}"))?
+    .map_err(|e| e.to_string())?;
+    if let Err(e) = app.emit(
+        UPDATED_EVENT,
+        &ChatUpdatedPayload {
+            workspace_id,
+            head_id,
+        },
+    ) {
+        log::warn!(target: "workspace_chat", "emit {UPDATED_EVENT}: {e}");
+    }
+    Ok(outcome)
+}
+
 #[tauri::command]
 pub async fn workspace_chat_mark_viewed(
     app: AppHandle,

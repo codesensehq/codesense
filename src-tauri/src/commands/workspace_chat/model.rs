@@ -67,6 +67,11 @@ pub struct WorkspaceChatMessage {
     /// states (fetched, failed, view ping sent) from the media sidecar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::media::Attachment>,
+    /// The emoji reactions on it, grouped by emoji with their distinct reactors, as
+    /// `InboxMessageRow` carries them. Read from the chat's reactions sidecar; the log line
+    /// never holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<crate::weft::reactions::ReactionGroup>,
 
     // ─── chat-specific additions (the ONLY two) ─────────────────────────────
     /// The workspace this message belongs to. Carried **inside** each line so a
@@ -157,6 +162,7 @@ mod tests {
             on_click: None,
             content_type: Some(MessageContentType::Markdown),
             attachments: Vec::new(),
+            reactions: Vec::new(),
             workspace_id: "story:ex-1".to_string(),
             kind: MessageKind::Chat,
             media_team: None,
