@@ -27,6 +27,7 @@ import { StatusMark } from "@/shared/components/status-mark";
 import type { AgentSessionRow } from "@/tauri/commands";
 import { History, Plus } from "lucide-react";
 
+import { LiveAgentsPane } from "./live-agents-pane";
 import { goToSession } from "../lib/go-to-session";
 import { costTextOf } from "../lib/live-model";
 import { readPlaceInput, selectSessionPlace } from "../lib/session-place";
@@ -41,7 +42,16 @@ interface LiveAgentsProps {
 
 const rowCostKey = (row: AgentSessionRow) => row.id ?? row.sessionId ?? row.handle;
 
-export function LiveAgents({
+/** In the nav the list is the built-in agent-list pane; a tile keeps the agents tree. */
+export function LiveAgents(props: LiveAgentsProps): React.JSX.Element {
+  return props.density === "tile" ? (
+    <LiveAgentsTree {...props} />
+  ) : (
+    <LiveAgentsPane teamKey={props.teamKey} active={props.active ?? true} />
+  );
+}
+
+function LiveAgentsTree({
   teamKey,
   density = "nav",
   active = true,
