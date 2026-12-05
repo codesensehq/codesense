@@ -5,8 +5,8 @@
  * worktree picker, ‹ › (through `diffNavigatorOf`) and ⋯.
  *
  * It reads only while its tile shows it, and while shown it watches its worktree, so a commit or
- * an edit there reads again. In an XS tile it shows its file list only, the diff kept mounted
- * and hidden; a short tile keeps both.
+ * an edit there reads again. In an XS tile it shows its file list or its diff, one at a time (a
+ * file press shows the diff, "Files" the list), both kept mounted; a short tile keeps both.
  */
 import { useCallback, useEffect, useState } from "react";
 
@@ -54,6 +54,8 @@ export function DiffTileBody({
   const nonce = localNonce + remoteNonce;
   const { files, loading, error } = useSourceChangeset(repo, row?.baseRef, context.visible, nonce);
   const [picked, setPicked] = useState<string | null>(null);
+  // Which of the two an XS tile shows; a taller tile shows both.
+  const [xsView, setXsView] = useState<"list" | "diff">("list");
   const { xs } = useTileSizeClass();
   const file = files?.find((f) => f.path === picked) ?? files?.[0];
   const { redline, error: redlineError } = useSourceFileRedline(
@@ -92,7 +94,12 @@ export function DiffTileBody({
         {error}
       </div>
     );
-  if (!files) return null;
+  if (!files)
+    return (
+      <div role="status" className={STATUS_NOTE}>
+        Loading changes…
+      </div>
+    );
   if (!file)
     return (
       <div role="status" className={STATUS_NOTE}>
@@ -103,6 +110,7 @@ export function DiffTileBody({
     <div className="flex h-full min-h-0">
       <ul
         aria-label="Changed files"
+        hidden={xs && xsView === "diff"}
         className={`${xs ? "min-w-0 flex-1" : "w-56 flex-shrink-0 border-r"} overflow-auto py-1`}
       >
         {files.map((f) => (
@@ -111,7 +119,10 @@ export function DiffTileBody({
               type="button"
               title={f.path}
               aria-current={f === file ? "true" : undefined}
-              onClick={() => setPicked(f.path)}
+              onClick={() => {
+                setPicked(f.path);
+                setXsView("diff");
+              }}
               className={`w-full truncate px-2 py-0.5 text-left text-xs ${
                 f === file
                   ? "bg-accent text-foreground"
@@ -123,20 +134,33 @@ export function DiffTileBody({
           </li>
         ))}
       </ul>
-      <div hidden={xs} className="min-w-0 flex-1">
-        <SourceDiffPane
-          filePath={file.path}
-          binary={redline?.binary ?? false}
-          status={file.status}
-          badges={file.badges}
-          before={redline?.before ?? null}
-          after={redline?.after ?? null}
-          error={redlineError}
-          inline={false}
-          wordWrap={false}
-          expandAll={false}
-          navRef={navRef}
-        />
+      <div hidden={xs && xsView === "list"} className="min-w-0 flex-1">
+        <div className="flex h-full min-h-0 flex-col">
+          {xs && (
+            <button
+              type="button"
+              onClick={() => setXsView("list")}
+              className="shrink-0 truncate border-b px-2 py-0.5 text-left text-xs text-muted-foreground hover:bg-foreground/5"
+            >
+              ‹ Files
+            </button>
+          )}
+          <div className="min-h-0 flex-1">
+            <SourceDiffPane
+              filePath={file.path}
+              binary={redline?.binary ?? false}
+              status={file.status}
+              badges={file.badges}
+              before={redline?.before ?? null}
+              after={redline?.after ?? null}
+              error={redlineError}
+              inline={false}
+              wordWrap={false}
+              expandAll={false}
+              navRef={navRef}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );

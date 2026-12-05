@@ -29,8 +29,6 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { openAgentFullView, teamAgentPage } from "@/features/inbox/lib/agent-full-view";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
 import { openInEditorFromCwd } from "@/shared/lib/open-in-editor";
-import { basename } from "@/shared/lib/path";
-import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
@@ -51,6 +49,7 @@ import { confirmEnd } from "../lib/terminal-close";
 import { useAgentTileProblem } from "../lib/agent-tile-problem";
 import { agentStopRule, stopItemRule } from "../lib/tile-problems";
 import { tileTabLabelsOf, tileTabSessionsOf } from "../lib/tile-tab-rename";
+import { diffKeyOfWorkspace } from "../lib/workspace-diff-key";
 import { closeTileTab } from "../lib/tile-terminal-close";
 import {
   chooseAgentTileView,
@@ -135,14 +134,6 @@ function useAgentHome(sessionId: string): { ws: Workspace | null; offline: boole
       return { ws: null, offline: false };
     }),
   );
-}
-
-/** The diff key of a story workspace's worktree: a machine's by its id, a local one by its
- *  folder name; null for any other workspace. */
-function diffKeyOfWorkspace(ws: Workspace | null): string | null {
-  if (!ws || ws.kind !== "story") return null;
-  if (isRemoteWorkspace(ws)) return `diff:source:${ws.id}`;
-  return ws.cwd ? `diff:source:${basename(ws.cwd)}` : null;
 }
 
 let requestTileStop: ((row: AgentSessionRow) => void) | null = null;
