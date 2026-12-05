@@ -53,6 +53,9 @@ export interface SavedNamedWorkspace {
   createdAtMs: number;
   savedAtMs: number;
   lastOpenedAtMs: number;
+  /** When it was last used: every landing stamps it. A record from before it existed reads
+   *  `lastOpenedAtMs`. The backend keeps only `lastOpenedAtMs`, so a stamp writes both. */
+  lastUsedAtMs?: number;
   createdBy: NamedWorkspaceCreator;
   agents: NamedWorkspaceAgent[];
   tabs?: NamedWorkspaceTabs;
@@ -68,6 +71,8 @@ export interface NamedWorkspaceRow {
   open: boolean;
   createdBy: NamedWorkspaceCreator;
   lastOpenedAtMs: number;
+  /** The last landing, or `lastOpenedAtMs` for a record that has none. */
+  lastUsedAtMs: number;
   agents: NamedWorkspaceAgent[];
   tabs?: NamedWorkspaceTabs;
 }
@@ -129,19 +134,20 @@ function toRow(e: Entry): NamedWorkspaceRow {
     open: e.open,
     createdBy: record.createdBy,
     lastOpenedAtMs: record.lastOpenedAtMs,
+    lastUsedAtMs: record.lastUsedAtMs ?? record.lastOpenedAtMs,
     agents: record.agents,
     ...(record.tabs ? { tabs: record.tabs } : {}),
   };
 }
 
-/** Open rows first, then saved ones; each most recently opened first. */
+/** Open rows first, then saved ones; each most recently used first. */
 function emit(): void {
   rows = [...entries.values()]
     .map(toRow)
     .sort(
       (a, b) =>
         Number(b.open) - Number(a.open) ||
-        b.lastOpenedAtMs - a.lastOpenedAtMs ||
+        b.lastUsedAtMs - a.lastUsedAtMs ||
         a.name.localeCompare(b.name),
     );
   for (const listener of listeners) listener();
@@ -311,10 +317,24 @@ export function createNamedWorkspace(opts: {
 export function openNamedWorkspace(id: string): NamedWorkspaceAgent[] {
   const entry = entryOf(id);
   entry.open = true;
-  entry.record = { ...entry.record, lastOpenedAtMs: now() };
+  const t = now();
+  entry.record = { ...entry.record, lastOpenedAtMs: t, lastUsedAtMs: t };
   if (entry.saved) void persistence.put(entry.record);
   emit();
   return entry.record.agents;
+}
+
+/** Stamps a landing on workspace `id` (a strip or row click, a key, a tile focus, a close).
+ *  False when there is no such record, so the caller keeps the stamp itself. */
+export function touchNamedWorkspace(id: string): boolean {
+  const entry = entries.get(id);
+  if (!entry) return false;
+  const t = now();
+  if (entry.record.lastUsedAtMs === t) return true;
+  entry.record = { ...entry.record, lastOpenedAtMs: t, lastUsedAtMs: t };
+  if (entry.saved) void persistence.put(entry.record);
+  emit();
+  return true;
 }
 
 /** Saves a workspace's record as it stands; from then on it autosaves. */
@@ -436,6 +456,9 @@ export async function closeNamedWorkspace(
       void persistence.put(entry.record);
     }
     entry.open = false;
+    const t = now();
+    entry.record = { ...entry.record, lastOpenedAtMs: t, lastUsedAtMs: t };
+    void persistence.put(entry.record);
     emit();
     return "closed";
   }

@@ -5,8 +5,16 @@
  * window, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save…
  * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
  */
-import { ArrowRight, BookOpen, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
-import { memo, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowRight, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import {
   DropdownMenu,
@@ -55,7 +63,10 @@ import {
 } from "@/features/viewer/lib/terminal-column";
 import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { showAgent } from "@/features/viewer/lib/show-agent";
-import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
+import { storyPageKey } from "@/features/viewer/lib/story-workspace";
+import { focusTileCell, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { workspaceScopeOf } from "@/features/shell/slots/slot-areas";
+import { useTreeStoryStatusById } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useNow } from "@/shared/hooks/use-now";
@@ -69,6 +80,10 @@ import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { saveNamedWorkspace, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useTileFocus } from "@/shared/stores/tile-focus";
+import { useWorkspaceUse } from "@/shared/stores/workspace-use";
+import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
@@ -76,14 +91,106 @@ import type { AgentSessionRow } from "@/tauri/commands";
 import {
   agentsByWorkspace,
   buildWorkspaceList,
+  parseWorkspaceQuery,
   type PlacedAgent,
+  RECENT_LIMIT,
+  type UsedAt,
   type WorkspaceListRow,
   type WorkspaceSort,
   whenText,
 } from "../lib/workspace-list-model";
+import {
+  type GroupNode,
+  namesOfGroups,
+  type TileNode,
+  useWorkspaceTrees,
+} from "../lib/workspace-tree";
 import { NAV_ROW } from "./nav-row";
 
+const SORTS: readonly WorkspaceSort[] = ["recent", "open", "name"];
+const SORT_LABEL: Record<WorkspaceSort, string> = {
+  recent: "Recent",
+  open: "Open first",
+  name: "Name",
+};
+const sortKey = (teamKey: string) => `codesense.workspaces-sort.${teamKey}`;
+
+/** The list's sort, kept per team across remounts. */
+function useSortChoice(teamKey: string): [WorkspaceSort, (sort: WorkspaceSort) => void] {
+  const [sort, set] = useState<WorkspaceSort>(() => {
+    try {
+      const saved = localStorage.getItem(sortKey(teamKey));
+      return SORTS.find((s) => s === saved) ?? "recent";
+    } catch {
+      return "recent";
+    }
+  });
+  return [
+    sort,
+    (next) => {
+      set(next);
+      try {
+        localStorage.setItem(sortKey(teamKey), next);
+      } catch {
+        // Not kept; the choice still holds for this mount.
+      }
+    },
+  ];
+}
+
+/** `text` with its first match of `find` marked. */
+function Highlight({ text, find }: { text: string; find: string }) {
+  const at = find ? text.toLowerCase().indexOf(find) : -1;
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="rounded-sm bg-primary/25 text-inherit">
+        {text.slice(at, at + find.length)}
+      </mark>
+      {text.slice(at + find.length)}
+    </>
+  );
+}
+
 const NO_AGENTS: readonly AgentSessionRow[] = [];
+const NO_GROUPS: readonly GroupNode[] = [];
+
+/** ↑ and ↓ move focus between the tree's rows (workspaces, groups, tiles and agents). */
+function moveInTree(event: KeyboardEvent<HTMLElement>): void {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if ((event.target as HTMLElement).closest("input, [role=menu]")) return;
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-tree-nav]")];
+  const at = items.indexOf((event.target as HTMLElement).closest("[data-tree-nav]") as HTMLElement);
+  const next = items[event.key === "ArrowDown" ? at + 1 : at - 1];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
+/** The tile that has focus in the active workspace: the list shows it, opening only its own
+ *  ancestors. */
+interface Reveal {
+  id: string;
+  workspaceId: string;
+  cell: string;
+  key: string;
+}
+
+function useReveal(teamKey: string, activeId: string | undefined): Reveal | null {
+  const scope = activeId ? workspaceScopeOf(teamKey, activeId) : null;
+  const cell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? null) : null));
+  const key = useTileCellTabs((s) =>
+    cell ? tabsOf(cellsOfTeam(s.byTeam, teamKey), cell).active : null,
+  );
+  return useMemo(
+    () =>
+      activeId && cell && key
+        ? { id: `${activeId}|${cell}|${key}`, workspaceId: activeId, cell, key }
+        : null,
+    [activeId, cell, key],
+  );
+}
 
 /** Every running agent of the team with the workspace its tab sits in. */
 function placeAgents(nodes: readonly AgentTreeNode[]): PlacedAgent<AgentSessionRow>[] {
@@ -105,7 +212,12 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<WorkspaceSort>("recent");
+  const [sort, setSort] = useSortChoice(teamKey);
+  const [showAll, setShowAll] = useState(false);
+  const usedRecord = useWorkspaceUse((s) => s.usedAt);
+  const usedAt = useMemo<UsedAt>(() => new Map(Object.entries(usedRecord)), [usedRecord]);
+  const [frozen, setFrozen] = useState<UsedAt | null>(null);
+  const holds = useRef({ pointer: false, focus: false });
   const openWorkspaces = useMemo(
     () =>
       workspaces.map((ws) => ({
@@ -126,10 +238,56 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       ),
     [agents],
   );
-  const model = useMemo(
-    () => buildWorkspaceList({ named, openWorkspaces, groups, query, sort, agentNames }),
-    [named, openWorkspaces, groups, query, sort, agentNames],
+  const treeRows = useMemo(() => {
+    const openIds = new Set(openWorkspaces.map((w) => w.id));
+    const namedIds = new Set(named.map((n) => n.id));
+    return [
+      ...named.map((n) => ({
+        id: n.id,
+        name: n.name,
+        open: n.open || openIds.has(n.id),
+        tabs: n.tabs,
+      })),
+      ...openWorkspaces
+        .filter((w) => !namedIds.has(w.id))
+        .map((w) => ({ id: w.id, name: w.name, open: true })),
+    ];
+  }, [named, openWorkspaces]);
+  const trees = useWorkspaceTrees(teamKey, treeRows);
+  const tileNames = useMemo(
+    () => new Map([...trees].map(([id, g]) => [id, namesOfGroups(g)] as const)),
+    [trees],
   );
+  const live = useMemo<UsedAt>(
+    () =>
+      new Map([
+        ...openWorkspaces.map((w) => [w.id, usedAt.get(w.id) ?? 0] as const),
+        ...named.map((n) => [n.id, n.lastUsedAtMs] as const),
+      ]),
+    [usedAt, named, openWorkspaces],
+  );
+  // The list keeps its order while the pointer is over it or it has focus; it re-sorts on leave.
+  const hold = (kind: "pointer" | "focus", on: boolean) => {
+    holds.current[kind] = on;
+    setFrozen(holds.current.pointer || holds.current.focus ? (prev) => prev ?? live : null);
+  };
+  const model = useMemo(
+    () =>
+      buildWorkspaceList({
+        named,
+        openWorkspaces,
+        groups,
+        query,
+        sort,
+        agentNames,
+        tileNames,
+        usedAt,
+        frozen,
+      }),
+    [named, openWorkspaces, groups, query, sort, agentNames, tileNames, usedAt, frozen],
+  );
+  const find = parseWorkspaceQuery(query).text;
+  const reveal = useReveal(teamKey, activeId);
   const waiting = useWaitingSessions(teamPlace(teamKey));
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
 
@@ -140,15 +298,45 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     agents: agents.get(row.id) ?? NO_AGENTS,
     waiting,
     onDelete: setDeleting,
+    groups: trees.get(row.id) ?? NO_GROUPS,
+    find,
+    reveal: reveal?.workspaceId === row.id ? reveal : null,
   });
   const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
   const loose = agents.get(null) ?? NO_AGENTS;
   const searching = query.trim() !== "";
+  const limited = sort === "recent" && !showAll && !searching && model.flat.length > RECENT_LIMIT;
+  const shownFlat = limited ? model.flat.slice(0, RECENT_LIMIT) : model.flat;
+  const openSection = (
+    <SectionHead
+      label={sort === "open" ? "Open" : SORT_LABEL[sort]}
+      count={sort === "open" ? model.open.length : model.flat.length}
+    >
+      <button
+        type="button"
+        aria-label={newLabel}
+        title={newLabel}
+        className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+        onClick={newWorkspace}
+      >
+        <Plus size={12} aria-hidden />
+      </button>
+    </SectionHead>
+  );
 
   return (
-    <div data-testid="workspaces-list" className="flex min-h-0 flex-1 flex-col">
+    <div
+      data-testid="workspaces-list"
+      className="flex min-h-0 flex-1 flex-col"
+      onPointerEnter={() => hold("pointer", true)}
+      onPointerLeave={() => hold("pointer", false)}
+      onFocusCapture={() => hold("focus", true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold("focus", false);
+      }}
+    >
       <div className="flex shrink-0 items-center gap-1 px-2 pb-1">
         <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border px-2 text-xs">
           <Search size={12} aria-hidden className="shrink-0 text-muted-foreground" />
@@ -170,65 +358,83 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         <button
           type="button"
           data-testid="workspaces-sort"
-          aria-label={
-            sort === "recent"
-              ? "Sorted by recent use; sort by name"
-              : "Sorted by name; sort by recent use"
-          }
+          aria-label={`Sorted by ${SORT_LABEL[sort]}; change the sort`}
+          title="Recent, Open first or Name. Rows hold their place while you point at the list."
           className="h-7 shrink-0 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-          onClick={() => setSort(sort === "recent" ? "name" : "recent")}
+          onClick={() => setSort(SORTS[(SORTS.indexOf(sort) + 1) % SORTS.length])}
         >
-          {sort === "recent" ? "Recent" : "Name"}
+          {SORT_LABEL[sort]}
         </button>
       </div>
       <div
         role="tree"
         aria-label="Workspaces"
+        onKeyDown={moveInTree}
         className={`min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 ${UNDER_PANEL_PAD}`}
       >
         {model.noMatch ? (
           <EmptyNote
             title={`No workspace matches “${query.trim()}”`}
-            body="Search looks at names and linked stories; agent:‹name› and kind:story, named or scratch narrow it."
+            body="Search looks at names, tiles and linked stories; agent:‹name› and kind:story, named or scratch narrow it."
           />
         ) : (
           <>
-            <SectionHead label="Open" count={model.open.length}>
-              <button
-                type="button"
-                aria-label={newLabel}
-                title={newLabel}
-                className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                onClick={newWorkspace}
-              >
-                <Plus size={12} aria-hidden />
-              </button>
-            </SectionHead>
-            {model.open.map((row) => (
-              <WorkspaceRow key={row.id} {...rowProps(row)} />
-            ))}
-            {(model.groups.length > 0 || model.saved.length > 0) && (
-              <SectionHead
-                label="Saved"
-                count={model.saved.length + model.groups.reduce((n, g) => n + g.rows.length, 0)}
-              />
-            )}
-            {model.groups.map((group) => (
-              <div key={group.id} role="group" aria-label={group.name}>
-                <GroupHead
-                  teamKey={teamKey}
-                  id={group.id}
-                  name={group.name}
-                  n={group.index < 9 ? group.index + 1 : null}
-                />
-                {group.rows.map((row) => (
-                  <WorkspaceRow key={row.id} {...rowProps(row)} inGroup />
+            {sort === "open" ? (
+              <>
+                {openSection}
+                {model.open.map((row) => (
+                  <WorkspaceRow key={row.id} {...rowProps(row)} />
                 ))}
-              </div>
-            ))}
-            {model.saved.map((row) => (
-              <WorkspaceRow key={row.id} {...rowProps(row)} />
-            ))}
+                {(model.groups.length > 0 || model.saved.length > 0) && (
+                  <SectionHead
+                    label="Saved"
+                    count={model.saved.length + model.groups.reduce((n, g) => n + g.rows.length, 0)}
+                  />
+                )}
+                {model.groups.map((group) => (
+                  <div key={group.id} role="group" aria-label={group.name}>
+                    <GroupHead
+                      teamKey={teamKey}
+                      id={group.id}
+                      name={group.name}
+                      n={group.index < 9 ? group.index + 1 : null}
+                    />
+                    {group.rows.map((row) => (
+                      <WorkspaceRow key={row.id} {...rowProps(row)} inGroup />
+                    ))}
+                  </div>
+                ))}
+                {model.saved.map((row) => (
+                  <WorkspaceRow key={row.id} {...rowProps(row)} />
+                ))}
+              </>
+            ) : (
+              <>
+                {openSection}
+                {shownFlat.map((row) => (
+                  <WorkspaceRow key={row.id} {...rowProps(row)} />
+                ))}
+                {limited && (
+                  <button
+                    type="button"
+                    data-testid="workspaces-show-all"
+                    className="ml-1 mt-1 h-6 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                    onClick={() => setShowAll(true)}
+                  >
+                    Show all ({model.flat.length})
+                  </button>
+                )}
+                {showAll && sort === "recent" && model.flat.length > RECENT_LIMIT && !searching && (
+                  <button
+                    type="button"
+                    className="ml-1 mt-1 h-6 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
+                    onClick={() => setShowAll(false)}
+                  >
+                    Show recent only
+                  </button>
+                )}
+              </>
+            )}
             {model.savedTotal === 0 && !searching && (
               <EmptyNote
                 title="No saved workspaces yet"
@@ -321,30 +527,29 @@ function GroupHead({
   );
 }
 
-/** An icon-only book pill in the story's stage colour, the story id on hover. */
-function StoryBadge({
-  teamKey,
-  storyId,
-  path,
-}: {
-  teamKey: string;
-  storyId: string;
-  path?: string;
-}) {
-  const stage = useStatusState(useTreeStoryStatus(teamKey, path));
+/** The story's stage as a word in the stage's colour, on a button of its own that opens the story
+ *  page. A story with no stage reads "no stage" in grey. */
+function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) {
+  const stage = useStatusState(useTreeStoryStatusById(teamKey, storyId));
+  const word = stage?.label ?? "no stage";
+  const shown = word.length > STAGE_MAX ? `${word.slice(0, STAGE_MAX)}…` : word;
   return (
-    <span
-      role="img"
-      aria-label={`Linked to ${storyId}`}
-      title={`Linked to ${storyId}`}
+    <button
+      type="button"
       data-story-badge={storyId}
-      className="inline-flex shrink-0 items-center rounded-full bg-muted px-1 py-0.5"
+      aria-label={`Story ${storyId}, ${word}. Open story`}
+      title={`${storyId} · ${word}`}
+      className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-accent/60"
       style={stage?.color ? { color: stage.color } : undefined}
+      onClick={() => openKeyInTiles(teamKey, storyPageKey(storyId), { empty: true })}
     >
-      <BookOpen size={10} aria-hidden />
-    </span>
+      {shown}
+    </button>
   );
 }
+
+/** Custom stage names longer than this truncate, with the whole name in the tooltip. */
+const STAGE_MAX = 10;
 
 interface WorkspaceRowProps {
   teamKey: string;
@@ -353,6 +558,12 @@ interface WorkspaceRowProps {
   agents: readonly AgentSessionRow[];
   waiting: ReadonlySet<string>;
   onDelete: (row: WorkspaceListRow) => void;
+  /** The workspace's tile groups and tiles. */
+  groups: readonly GroupNode[];
+  /** The search's free text, marked where it matches. */
+  find: string;
+  /** The focused tile, when it is in this workspace. */
+  reveal: Reveal | null;
   inGroup?: boolean;
 }
 
@@ -375,10 +586,32 @@ const WorkspaceRow = memo(function WorkspaceRow({
   agents,
   waiting,
   onDelete,
+  groups,
+  find,
+  reveal,
   inGroup = false,
 }: WorkspaceRowProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
+  // A focused tile in this workspace opens it, once per focus; the person can close it again.
+  const [seen, setSeen] = useState<string | null>(null);
+  if (reveal && reveal.id !== seen) {
+    setSeen(reveal.id);
+    setOpen(true);
+  }
+  const [all, setAll] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  // A search opens the rows whose tiles match; clearing it puts back what was open.
+  const hits = find ? groups.filter((g) => groupMatches(g, find)) : [];
+  const forced = hits.length > 0;
+  const expanded = open || forced;
+  const setExpanded = (next: boolean) => {
+    setOpen(next);
+    if (!next) setAll(false);
+  };
+  const shownGroups = forced ? hits : groups;
+  const scope = current && row.open ? workspaceScopeOf(teamKey, row.id) : null;
+  // With no tile focused in the store, the active workspace's own tile has focus.
+  const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? row.id) : null));
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
   const unsaved = row.named && !row.saved;
   const name = [
@@ -393,26 +626,34 @@ const WorkspaceRow = memo(function WorkspaceRow({
     if (event.key === "F2" && row.named) {
       event.preventDefault();
       setRenaming(true);
-    } else if (event.key === "ArrowRight" && agents.length > 0) {
+    } else if (event.key === "ArrowRight") {
       setExpanded(true);
+      if (event.altKey) setAll(true);
     } else if (event.key === "ArrowLeft") {
       setExpanded(false);
     }
   };
   return (
-    <div role="treeitem" aria-expanded={agents.length > 0 ? expanded : undefined} aria-label={name}>
+    <div role="treeitem" aria-expanded={expanded} aria-label={name}>
       <div
         data-workspace-row={row.id}
         data-state={unsaved ? "unsaved" : row.open ? "open" : "saved"}
-        className={cn(NAV_ROW, inGroup && "pl-4", current && "cs-workspace-card-selected")}
+        className={cn(
+          NAV_ROW,
+          inGroup && "pl-4",
+          current && "cs-workspace-card-selected",
+          focusedCell && "border-l-2 border-primary",
+        )}
       >
         <button
           type="button"
           tabIndex={-1}
-          aria-label={expanded ? `Hide ${row.name}'s agents` : `Show ${row.name}'s agents`}
-          disabled={agents.length === 0}
-          className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground disabled:invisible"
-          onClick={() => setExpanded(!expanded)}
+          aria-label={expanded ? `Hide ${row.name}'s tiles` : `Show ${row.name}'s tiles`}
+          className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground"
+          onClick={(e) => {
+            setExpanded(!expanded);
+            if (e.altKey) setAll(!expanded);
+          }}
         >
           <ChevronRight
             size={12}
@@ -445,25 +686,32 @@ const WorkspaceRow = memo(function WorkspaceRow({
         ) : (
           <button
             type="button"
+            data-tree-nav=""
             aria-current={current ? "page" : undefined}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
-            onClick={() => openRow(teamKey, row)}
+            onClick={(e) => {
+              openRow(teamKey, row);
+              setExpanded(!expanded);
+              if (e.altKey) setAll(!expanded);
+            }}
             onKeyDown={onKeyDown}
           >
-            <span className="truncate">{row.name}</span>
-            {row.storyId && (
-              <StoryBadge teamKey={teamKey} storyId={row.storyId} path={row.storyFilePath} />
-            )}
+            <span className="truncate">
+              <Highlight text={row.name} find={find} />
+            </span>
           </button>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1 text-xs">
-          {needs && <StatusMark mark="question" size="sm" />}
+          {row.storyId && <StoryBadge teamKey={teamKey} storyId={row.storyId} />}
+          {needs && !expanded && <StatusMark mark="question" size="sm" />}
           {unsaved && (
             <>
-              <span className="text-warning-ink group-hover/ws:hidden">Unsaved</span>
+              <span className="rounded border border-dashed border-muted-foreground px-1 text-muted-foreground group-hover/ws:hidden">
+                Unsaved
+              </span>
               <button
                 type="button"
-                className="hidden rounded px-1 text-warning-ink hover:bg-accent/40 group-hover/ws:inline"
+                className="hidden rounded px-1 text-muted-foreground hover:bg-accent/40 group-hover/ws:inline"
                 onClick={() => save(row.id)}
               >
                 Save…
@@ -482,9 +730,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <ArrowRight size={11} aria-hidden />
             </button>
           )}
-          {!row.open && !row.madeBy && agents.length === 0 && row.lastOpenedAtMs > 0 && (
-            <span className="text-muted-foreground group-hover/ws:hidden">
-              {whenText(row.lastOpenedAtMs)}
+          {!row.madeBy && !unsaved && agents.length === 0 && row.lastUsedAtMs > 0 && (
+            <span
+              className="text-muted-foreground tabular-nums group-hover/ws:hidden"
+              title={new Date(row.lastUsedAtMs).toLocaleString()}
+            >
+              {whenText(row.lastUsedAtMs)}
             </span>
           )}
           <RowMenu
@@ -495,13 +746,166 @@ const WorkspaceRow = memo(function WorkspaceRow({
           />
         </span>
       </div>
-      {expanded &&
-        agents.map((agent) => (
-          <AgentRow key={agent.handle} teamKey={teamKey} row={agent} waiting={waiting} />
-        ))}
+      {expanded && (
+        <div role="group" aria-label={`${row.name}'s tiles`}>
+          {groups.length === 0 && (
+            <p className="py-0.5 pl-9 text-xs text-muted-foreground">No tiles</p>
+          )}
+          {shownGroups.map((group) => (
+            <GroupTreeRow
+              key={group.id || group.name}
+              group={group}
+              find={find}
+              forceOpen={all || (forced && hits.includes(group))}
+              focusedCell={focusedCell}
+              reveal={reveal}
+              onOpenTile={(tile) => openTile(teamKey, row, group, tile)}
+            />
+          ))}
+          {agents.map((agent) => (
+            <AgentRow key={agent.handle} teamKey={teamKey} row={agent} waiting={waiting} />
+          ))}
+        </div>
+      )}
     </div>
   );
 });
+
+const groupMatches = (g: GroupNode, find: string) =>
+  g.name.toLowerCase().includes(find) || g.tiles.some((t) => t.name.toLowerCase().includes(find));
+
+/** Brings a tile forward: shows its workspace (opening a closed one) and focuses its group on it. */
+function openTile(teamKey: string, row: WorkspaceListRow, group: GroupNode, tile: TileNode): void {
+  openRow(teamKey, row);
+  if (!row.open || !group.id) return;
+  const scope = workspaceScopeOf(teamKey, row.id);
+  if (!scope) return;
+  useTileCellTabs.getState().update(teamKey, (c) => activateTab(c, group.id, tile.key));
+  focusTileCell(scope, group.id);
+}
+
+/** A tile group under its workspace, opening to its tiles. */
+function GroupTreeRow({
+  group,
+  find,
+  forceOpen,
+  focusedCell,
+  reveal,
+  onOpenTile,
+}: {
+  group: GroupNode;
+  find: string;
+  forceOpen: boolean;
+  focusedCell: string | null;
+  reveal: Reveal | null;
+  onOpenTile: (tile: TileNode) => void;
+}): ReactNode {
+  const [open, setOpen] = useState(false);
+  const expanded = open || forceOpen;
+  const revealId = reveal && group.id && reveal.cell === group.id ? reveal.id : undefined;
+  const [seen, setSeen] = useState<string | null>(null);
+  if (revealId && revealId !== seen) {
+    setSeen(revealId);
+    setOpen(true);
+  }
+  const tiles =
+    find && !group.name.toLowerCase().includes(find)
+      ? group.tiles.filter((t) => t.name.toLowerCase().includes(find))
+      : group.tiles;
+  return (
+    <div role="treeitem" aria-expanded={expanded} aria-label={`Tile group ${group.name}`}>
+      <button
+        type="button"
+        data-tree-nav=""
+        data-tile-group={group.id || group.name}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight") setOpen(true);
+          else if (e.key === "ArrowLeft") setOpen(false);
+        }}
+        className={cn(NAV_ROW, "w-full pl-8 text-left text-muted-foreground")}
+        onClick={(e) => {
+          setOpen(!expanded);
+          if (e.altKey) setOpen(true);
+        }}
+      >
+        <ChevronRight
+          size={12}
+          aria-hidden
+          className={cn("shrink-0 transition-transform", expanded && "rotate-90")}
+        />
+        <Layers size={12} aria-hidden className="shrink-0" />
+        <span className="truncate">
+          <Highlight text={group.name} find={find} />
+        </span>
+        <span className="ml-auto text-xs tabular-nums">{group.tiles.length}</span>
+      </button>
+      {expanded &&
+        tiles.map((tile) => {
+          const focused = !!group.id && group.id === focusedCell && group.active === tile.key;
+          return (
+            <TileButton
+              key={tile.key}
+              tile={tile}
+              find={find}
+              focused={focused}
+              revealed={revealId !== undefined && reveal?.key === tile.key ? revealId : null}
+              onOpen={() => onOpenTile(tile)}
+            />
+          );
+        })}
+    </div>
+  );
+}
+
+/** One tile row. A revealed one scrolls to the centre and flashes its bar once; with reduced
+ *  motion it holds a still highlight instead. */
+function TileButton({
+  tile,
+  find,
+  focused,
+  revealed,
+  onOpen,
+}: {
+  tile: TileNode;
+  find: string;
+  focused: boolean;
+  /** The id of the focus that revealed this tile, while it is the one revealed. */
+  revealed: string | null;
+  onOpen: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [flashed, setFlashed] = useState<string | null>(null);
+  const flash = revealed !== null && flashed !== revealed;
+  useEffect(() => {
+    if (!revealed) return;
+    ref.current?.scrollIntoView?.({ block: "center" });
+    const timer = setTimeout(() => setFlashed(revealed), 900);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="treeitem"
+      data-revealed={flash ? "true" : undefined}
+      data-tree-nav=""
+      data-tile-row={tile.key}
+      data-focused={focused ? "true" : undefined}
+      aria-current={focused ? "true" : undefined}
+      className={cn(
+        NAV_ROW,
+        "w-full pl-14 text-left",
+        focused && "border-l-2 border-primary bg-accent/40",
+        flash && "ring-1 ring-primary motion-safe:animate-pulse",
+      )}
+      onClick={onOpen}
+    >
+      <span className="truncate">
+        <Highlight text={tile.name} find={find} />
+      </span>
+    </button>
+  );
+}
 
 const save = (id: string) => withErrorToast(saveNamedWorkspace(id), "Couldn't save: ");
 
@@ -678,6 +1082,7 @@ const AgentRow = memo(function AgentRow({
       <button
         type="button"
         role="treeitem"
+        data-tree-nav=""
         data-agent-row={row.handle}
         aria-label={[label, needs ? "needs you" : word].join(", ")}
         title={tooltip}

@@ -187,6 +187,7 @@ describe("the Foreman workspace's record", () => {
     expect(backend.records.get(FOREMAN_WORKSPACE_ID)).toEqual({
       ...record,
       lastOpenedAtMs: expect.any(Number),
+      lastUsedAtMs: expect.any(Number),
     });
   });
 
