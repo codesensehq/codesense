@@ -28,7 +28,16 @@ import {
   TileTabRenameItem,
 } from "@/features/viewer/components/tile-move-menu";
 import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import {
+  refreshDiffTile,
+  setDiffTilePrefs,
+  useDiffTilePrefs,
+} from "@/features/viewer/lib/diff-tile-prefs";
 import { workspaceLeavesOf } from "@/features/viewer/lib/tile-key-actions";
 import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -55,6 +64,34 @@ function DiffTabControls({ tileKey, onPick }: { tileKey: string; onPick(key: str
   );
 }
 
+/** The diff's view rows: Inline or Split, Wrap long lines, Refresh. */
+function DiffViewItems({ tileKey }: { tileKey: string }) {
+  const prefs = useDiffTilePrefs(tileKey);
+  return (
+    <>
+      <DropdownMenuCheckboxItem
+        checked={prefs.inline}
+        onSelect={() => setDiffTilePrefs(tileKey, { inline: true })}
+      >
+        Inline
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem
+        checked={!prefs.inline}
+        onSelect={() => setDiffTilePrefs(tileKey, { inline: false })}
+      >
+        Split
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuCheckboxItem
+        checked={prefs.wrap}
+        onSelect={() => setDiffTilePrefs(tileKey, { wrap: !prefs.wrap })}
+      >
+        Wrap long lines
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuItem onSelect={() => refreshDiffTile(tileKey)}>Refresh</DropdownMenuItem>
+    </>
+  );
+}
+
 function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
   const rows = useDiffWorktrees();
   const { xs } = useTileSizeClass();
@@ -70,6 +107,8 @@ function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
           </DropdownMenuItem>
         </>
       )}
+      <DiffViewItems tileKey={tileKey} />
+      <DropdownMenuSeparator />
       <DiffTabMenu row={rows.find((row) => diffKeyOfRow(row) === tileKey)} />
     </>
   );
