@@ -11,7 +11,7 @@ import { create } from "zustand";
 import { memorableNameFromString } from "@/features/viewer/lib/memorable-name";
 
 /** The longest name, as the group file's closed entry keeps it. */
-export const GROUP_NAME_MAX = 200;
+const GROUP_NAME_MAX = 200;
 
 const STORAGE_KEY = "codesense.tile-group-names";
 
@@ -89,7 +89,7 @@ export function groupNamesOf(
 }
 
 /** `cell`'s default name: its memorable name, with `#2`, `#3`, … on the id until none of `taken`. */
-export function defaultGroupName(cell: string, taken: ReadonlySet<string>): string {
+function defaultGroupName(cell: string, taken: ReadonlySet<string>): string {
   let name = memorableNameFromString(cell);
   for (let n = 2; taken.has(name); n += 1) name = memorableNameFromString(`${cell}#${n}`);
   return name;
