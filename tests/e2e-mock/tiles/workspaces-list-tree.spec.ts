@@ -118,4 +118,9 @@ test("clicking a tile in the list focuses it, and marks it and its workspace @p1
   await expect(tile).toHaveAttribute("data-focused", "true");
   // The workspace holding focus carries the accent bar.
   await expect(row).toHaveClass(/border-l-2/);
+  // ↑ moves from the tile to its group's row.
+  await tile.focus();
+  await expect(tile).toBeFocused();
+  await tile.press("ArrowUp");
+  await expect(list.locator("[data-tile-group]").first()).toBeFocused();
 });

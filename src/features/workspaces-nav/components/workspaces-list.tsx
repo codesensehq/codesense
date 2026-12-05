@@ -156,6 +156,18 @@ function Highlight({ text, find }: { text: string; find: string }) {
 const NO_AGENTS: readonly AgentSessionRow[] = [];
 const NO_GROUPS: readonly GroupNode[] = [];
 
+/** ↑ and ↓ move focus between the tree's rows (workspaces, groups, tiles and agents). */
+function moveInTree(event: KeyboardEvent<HTMLElement>): void {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if ((event.target as HTMLElement).closest("input, [role=menu]")) return;
+  const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-tree-nav]")];
+  const at = items.indexOf((event.target as HTMLElement).closest("[data-tree-nav]") as HTMLElement);
+  const next = items[event.key === "ArrowDown" ? at + 1 : at - 1];
+  if (!next) return;
+  event.preventDefault();
+  next.focus();
+}
+
 /** The tile that has focus in the active workspace: the list shows it, opening only its own
  *  ancestors. */
 interface Reveal {
@@ -357,6 +369,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       <div
         role="tree"
         aria-label="Workspaces"
+        onKeyDown={moveInTree}
         className={`min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 ${UNDER_PANEL_PAD}`}
       >
         {model.noMatch ? (
@@ -673,6 +686,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
         ) : (
           <button
             type="button"
+            data-tree-nav=""
             aria-current={current ? "page" : undefined}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
             onClick={(e) => {
@@ -802,7 +816,12 @@ function GroupTreeRow({
     <div role="treeitem" aria-expanded={expanded} aria-label={`Tile group ${group.name}`}>
       <button
         type="button"
+        data-tree-nav=""
         data-tile-group={group.id || group.name}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight") setOpen(true);
+          else if (e.key === "ArrowLeft") setOpen(false);
+        }}
         className={cn(NAV_ROW, "w-full pl-8 text-left text-muted-foreground")}
         onClick={(e) => {
           setOpen(!expanded);
@@ -869,6 +888,7 @@ function TileButton({
       type="button"
       role="treeitem"
       data-revealed={flash ? "true" : undefined}
+      data-tree-nav=""
       data-tile-row={tile.key}
       data-focused={focused ? "true" : undefined}
       aria-current={focused ? "true" : undefined}
@@ -1062,6 +1082,7 @@ const AgentRow = memo(function AgentRow({
       <button
         type="button"
         role="treeitem"
+        data-tree-nav=""
         data-agent-row={row.handle}
         aria-label={[label, needs ? "needs you" : word].join(", ")}
         title={tooltip}
