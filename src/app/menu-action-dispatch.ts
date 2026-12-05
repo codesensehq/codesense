@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { handlePanelMenuAction } from "@/features/shell/right-pane/panel-menu";
 import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
-import { isDispatchable } from "@/shared/lib/shortcuts/is-dispatchable";
+import { isDispatchable, unavailableHere } from "@/shared/lib/shortcuts/is-dispatchable";
 import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
 import { NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { getActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
@@ -82,10 +82,16 @@ export function dispatchMenuAction(payload: string, source: DispatchSource = "me
     toast(unlisted, { id: `unlisted:${action.id}` });
     return;
   }
-
   // The active team's focused workspace (`focusedWorkspaceOf`), the same read the keyboard
   // handler gates on.
-  const dispatchable = isDispatchable(action, getMenuActionGate());
+  const gate = getMenuActionGate();
+  // One that can't act where focus is, and only for that, says why, as its key does.
+  const reason = unavailableHere(action, gate);
+  if (reason) {
+    toast(reason, { id: `unavailable:${action.id}` });
+    return;
+  }
+  const dispatchable = isDispatchable(action, gate);
   if (!dispatchable) return;
 
   if (isTwinOfLastRun(action.id, source, Date.now())) return;

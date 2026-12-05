@@ -14,6 +14,9 @@ const HOST_FILES = ["slot-frame.tsx", "workspace-slot.tsx", "slot-areas.ts"];
 /** Allowed to key by team: the team foreground's chrome, which keys its hosted CLIs by team by
  *  design until the foreground keys by workspace. */
 const ALLOWED = ["foreground-chrome.tsx"];
+/** What an area's label and empty states read (`use-area-state.ts`): it reads the context repo,
+ *  to leave on a switch, so it is not a host file. */
+const AREA_STATE = ["use-area-state.ts"];
 /** The dashboard and nav slots, which share the folder and are not main's slot. */
 const OTHER = [
   "dashboard-tile-body.tsx",
@@ -24,6 +27,8 @@ const OTHER = [
   "single-slot-dashboard.ts",
   "slot-dashboard-host.tsx",
   "slot-debug.ts",
+  // A first launch's slot defaults, placed through `placeInArea`: it hosts no area.
+  "slot-defaults.ts",
   "slot-fallback-strip.tsx",
   "slot-registry.ts",
 ];
@@ -43,12 +48,12 @@ const NAV_PUBLISHERS = [/dashboard\/lib/, /nav-model/, /\bnavModelPublish\b/];
 
 describe("main's slot guards", () => {
   it("finds its host files and the allowed one", () => {
-    for (const file of [...HOST_FILES, ...ALLOWED])
+    for (const file of [...HOST_FILES, ...ALLOWED, ...AREA_STATE])
       expect(existsSync(resolve(dir, file)), file).toBe(true);
   });
 
   it("names every source file in the folder", () => {
-    const named = new Set([...HOST_FILES, ...ALLOWED, ...OTHER]);
+    const named = new Set([...HOST_FILES, ...ALLOWED, ...AREA_STATE, ...OTHER]);
     const unlisted = readdirSync(dir).filter(
       (file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && !named.has(file),
     );
@@ -60,7 +65,7 @@ describe("main's slot guards", () => {
     for (const pattern of TEAM_READS) expect(source, String(pattern)).not.toMatch(pattern);
   });
 
-  it.each([...HOST_FILES, ...ALLOWED])("%s imports no nav publisher", (file) => {
+  it.each([...HOST_FILES, ...ALLOWED, ...AREA_STATE])("%s imports no nav publisher", (file) => {
     const source = code(file);
     for (const pattern of NAV_PUBLISHERS) expect(source, String(pattern)).not.toMatch(pattern);
   });

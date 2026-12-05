@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
- * The bottom slot's picker rows: every workspace the strip lists, in the strip's slot order, named
+ * A slot's picker rows (the bottom's and the right's): every workspace the strip lists, in the strip's slot order, named
  * as the strip names it, with the strip's ⌘n slot where it has one. The shown workspace is marked
  * "here". A typed filter narrows by name. There is no Saved group, no Empty row and no row for
  * another window.
  */
 import { describe, expect, it } from "vitest";
 
-import { slotPickerItems } from "./slot-picker-items";
+import { isPickable, slotPickerItems } from "./slot-picker-items";
 
 const labels = new Map([
   ["story:431", "431"],
@@ -27,9 +27,9 @@ describe("slotPickerItems", () => {
       query: "",
     });
     expect(rows).toEqual([
-      { id: "story:431", label: "431", slot: 1, here: false },
-      { id: "story:418", label: "418", slot: 2, here: true },
-      { id: "generic:/scratch/notes", label: "notes", slot: 3, here: false },
+      { id: "story:431", label: "431", slot: 1, here: false, elsewhere: null },
+      { id: "story:418", label: "418", slot: 2, here: true, elsewhere: null },
+      { id: "generic:/scratch/notes", label: "notes", slot: 3, here: false, elsewhere: null },
     ]);
   });
 
@@ -98,5 +98,36 @@ describe("slotPickerItems", () => {
     expect(slotPickerItems({ slots: [], labels, shownId: null, numbered: 9, query: "" })).toEqual(
       [],
     );
+  });
+
+  it("says where the other slot's workspace shows, and neither it nor the shown one is pickable", () => {
+    const rows = slotPickerItems({
+      slots: ["story:431", "story:418", "generic:/scratch/notes"],
+      labels,
+      shownId: "story:431",
+      other: { id: "story:418", name: "Right" },
+      numbered: 9,
+      query: "",
+    });
+    expect(rows.map((r) => [r.label, r.here, r.elsewhere, isPickable(r)])).toEqual([
+      ["431", true, null, false],
+      ["418", false, "In Right", false],
+      ["notes", false, null, true],
+    ]);
+  });
+
+  it("gives no row a slot when the picker shows no keys (the right slot's)", () => {
+    const rows = slotPickerItems({
+      slots: ["story:431", "story:418"],
+      labels,
+      shownId: null,
+      other: { id: "story:431", name: "Bottom" },
+      numbered: 0,
+      query: "",
+    });
+    expect(rows.map((r) => [r.slot, r.elsewhere])).toEqual([
+      [null, "In Bottom"],
+      [null, null],
+    ]);
   });
 });

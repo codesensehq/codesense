@@ -56,7 +56,7 @@ import {
   registerLandmark,
 } from "@/shared/tiling/landmarks";
 
-import { slotAreas, unbindArea, useSlotAreas } from "./slot-areas";
+import { focusedSlotArea, slotAreas, unbindArea, useSlotAreas } from "./slot-areas";
 import { SlotFrame } from "./slot-frame";
 import { WINDOW_PICKER_HINT, WINDOW_PICKER_NONE, WorkspaceSlot } from "./workspace-slot";
 
@@ -74,7 +74,7 @@ afterEach(() => {
   saved.rows = [];
   openSavedInArea.mockReset();
   toastError.mockReset();
-  useSlotAreas.setState({ areas: [], bindings: {} });
+  useSlotAreas.setState({ areas: [], bindings: {}, focused: null });
   useUiStore.getState().setWorkspacePaletteOpen(false);
   useViewerStore.setState({
     workspaces: {},
@@ -347,3 +347,38 @@ it.each([
     expect(empty.parentElement!.style.display === "none").toBe(!drawn);
   },
 );
+
+it("as a slot with a pick at rest and nothing bound, it draws the pick, not the empty state", () => {
+  render(
+    <SlotFrame
+      area="test-beside"
+      label="Beside"
+      teamKey={TEAM}
+      asSlot
+      strip={null}
+      rest={<button type="button">Pick</button>}
+    >
+      <WorkspaceSlot teamKey={TEAM} picker="window" />
+    </SlotFrame>,
+  );
+  expect(screen.getByRole("button", { name: "Pick" })).toBeInTheDocument();
+  expect(screen.queryByTestId("test-beside-slot-no-workspace")).toBeNull();
+  const empty = document.querySelector<HTMLElement>("[data-slot-area-empty]")!;
+  expect(empty.parentElement!.style.display).toBe("none");
+});
+
+it("hidden, the area lets focus go, though what held it is still in the page", () => {
+  withWorkspace();
+  const area = (shown: boolean) => (
+    <SlotFrame area="test-fourth" label="Fourth" teamKey={TEAM} asSlot={false} strip={null}>
+      <WorkspaceSlot teamKey={TEAM} shown={shown} />
+    </SlotFrame>
+  );
+  const { rerender } = render(area(true));
+  // Focus is in the area, as a focus move into its stop records it.
+  act(() => useSlotAreas.setState({ focused: "test-fourth" }));
+  expect(focusedSlotArea()).toBe("test-fourth");
+  rerender(area(false));
+  expect(focusedSlotArea()).toBeNull();
+  expect(useSlotAreas.getState().focused).toBeNull();
+});

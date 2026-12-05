@@ -112,6 +112,8 @@ import {
 } from "@/features/shell/right-pane/panel-maximize-boundary";
 import { registerBuiltinPanels } from "@/features/shell/right-pane/builtin-panels";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
+import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { MAIN_FLOOR_VAR } from "@/features/viewer/components/terminal-split-divider";
 import { INBOX_PANEL_ID, SCRATCH_PANEL_ID } from "@/features/shell/right-pane/right-pane-layout";
 
 const A = `${MOCK_ORG_SLUG}:default`;
@@ -708,7 +710,7 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
   });
 });
 
-/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (pushing main up). */
 const bottomMode = (mode: "over" | "push" | undefined) =>
   useViewerStore.setState((s) => ({
     settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
@@ -885,8 +887,17 @@ describe("Workbench: the bottom slot", () => {
     }
   });
 
-  describe("opened over main, its default", () => {
-    beforeEach(() => bottomMode(undefined));
+  it("pushes main up by default", async () => {
+    bottomMode(undefined);
+    seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+    slotOn();
+    await mount();
+    expect(section()).toHaveAttribute("data-panel-mode", "push");
+    expect(section().style.zIndex).toBe("");
+  });
+
+  describe("opened over main, as chosen", () => {
+    beforeEach(() => bottomMode("over"));
     afterEach(() => {
       tilesFlag.on = false;
     });
@@ -1070,10 +1081,10 @@ describe("Workbench: the bottom slot", () => {
       await mount();
       const label = () => document.querySelector("[data-slot-label]");
       await waitFor(() => expect(label()).not.toBeNull());
-      expect(slotLabelMounted()).toBe(true);
+      expect(slotLabelMounted("bottom")).toBe(true);
       act(() => useOrgStore.setState({ activeTeamName: null }));
       expect(label()).toBeNull();
-      expect(slotLabelMounted()).toBe(false);
+      expect(slotLabelMounted("bottom")).toBe(false);
     } finally {
       tilesFlag.on = false;
     }
@@ -1176,6 +1187,79 @@ describe("Workbench: the right edge across the four flag states", () => {
     expect(q("[data-right-bar]")).toBeNull();
     expect(layer).toHaveAttribute("data-tile-area", "bottom");
     expect(useRightBarDock.getState().layer).toBe(layer);
+  });
+
+  /** Each child of `el`: its test id (else its tag) and the styles that place it. */
+  const shape = (el: Element) =>
+    [...el.children].map((child) => {
+      const { flex, display, minHeight } = (child as HTMLElement).style;
+      return [
+        child.getAttribute("data-testid") ?? child.tagName.toLowerCase(),
+        flex,
+        display,
+        minHeight,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+    });
+
+  it.each([
+    ["shown at rest", true],
+    ["hidden", false],
+  ])(
+    "with the right slot on, %s: the upper row holds main, then right (the edge between while hidden); bottom is under it",
+    async (_name, open) => {
+      tilesFlag.on = true;
+      rightFlag.on = true;
+      seed({ layoutMode: null, rightPaneOpen: open, rightAreaSeeded: true });
+      act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+      await mount();
+      const upper = await waitFor(() => {
+        const el = q("[data-testid='workbench-upper-row']");
+        expect(el).not.toBeNull();
+        return el!;
+      });
+      await act(async () => {});
+      // The right area is registered, so a context-repo or team switch unbinds it.
+      expect(useSlotAreas.getState().areas.map((a) => a.id)).toContain("right");
+      // The bottom's layout over main and main's floor are on the upper row, not on main inside it.
+      expect(upper.style.flex).not.toBe("");
+      expect(upper.style.minHeight).toContain(MAIN_FLOOR_VAR);
+      const region = q("[data-testid='workbench-viewer-region']")!;
+      expect(region.style.minHeight).toBe("");
+      expect(region.style.flex).toBe("1 1 0px");
+      expect({
+        column: shape(upper.parentElement!),
+        upper: shape(upper),
+      }).toMatchSnapshot();
+    },
+  );
+
+  it("with the right slot on and the bottom opened over main, the bottom stops at right's left edge; pushing, it spans under both", async () => {
+    tilesFlag.on = true;
+    rightFlag.on = true;
+    bottomMode("over");
+    seed({ layoutMode: null, rightPaneOpen: true, rightAreaSeeded: true });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    const column = await waitFor(() => {
+      const el = q("[data-testid='right-slot-column']");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const section = q("[data-testid='terminal-section']")!;
+    expect(section).toHaveAttribute("data-panel-mode", "over");
+    // At rest right is its 30px label column, and the bottom is the rest of the row's width.
+    expect(column.style.flex).toBe("0 0 30px");
+    expect(section.style.width).toBe("calc(100% - 30px)");
+    // Hidden, right draws nothing, so the bottom has the whole width.
+    act(() => useViewerStore.setState({ rightPaneOpen: false }));
+    expect(section.style.width).toBe("");
+    act(() => useViewerStore.setState({ rightPaneOpen: true }));
+    act(() => bottomMode("push"));
+    expect(section).toHaveAttribute("data-panel-mode", "push");
+    expect(section.style.width).toBe("");
+    bottomMode(undefined);
   });
 });
 

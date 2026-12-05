@@ -15,6 +15,7 @@ import { closeAgentResult } from "@/features/viewer/components/agent-result-pane
 import { isRunOutputFocused } from "@/features/viewer/components/agent-run-output-host";
 import { closeActiveTerminalTab } from "@/features/viewer/lib/terminal-close";
 import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
+import { closeFocusedFileAreaTab } from "@/features/shell/file-area/file-area";
 import { closeActiveFileTab } from "@/shared/lib/close-active-file-tab";
 import { exitTopmostOverlay, isRowPopupFocused, isTerminalFocused } from "@/shared/lib/focus-utils";
 import {
@@ -123,7 +124,8 @@ export function mainCmdWCases(): MainCmdWCases {
     closeNoTeamTab: (tab) => useUiStore.getState().closeNoTeamTab(tab),
     runOutputFocused: isRunOutputFocused,
     closeRunOutput: closeAgentResult,
-    closeFocusedTile: closeFocusedTab,
+    // The file area's shown tab, with focus in the area; else the focused tile's.
+    closeFocusedTile: () => closeFocusedFileAreaTab() || closeFocusedTab(),
     terminalFocused: isTerminalFocused,
     closeTerminalTab: () => void closeActiveTerminalTab(getActiveTeamKey()),
     // The close gates on the active tab alone; `closeActiveFileTab` is the one close every

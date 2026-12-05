@@ -396,6 +396,11 @@ import {
   type WorkspaceLocationChoice,
 } from "@/shared/lib/workspace-location";
 import { localMachineLabel } from "@/shared/lib/local-machine";
+import {
+  EMPTY_FILE_AREA,
+  sanitizeFileArea,
+  type FileAreaState,
+} from "@/shared/stores/file-area-state";
 
 export interface TabState {
   path: string;
@@ -3331,6 +3336,17 @@ export interface ViewerState {
    */
   agentFlipHintSeen: boolean;
   /**
+   * Whether the right slot has shown once (`seedRightArea`): it starts shown the first time it is
+   * on, and from then on `rightPaneOpen` holds the person's choice. Global and persisted
+   * additively, as `cliShortcutsHintSeen`.
+   */
+  rightAreaSeeded: boolean;
+  /**
+   * The file area beside main's workspace: its tabs, the one it shows and its dragged width.
+   * Window state, saved with the window and outside every workspace (`file-area-state.ts`).
+   */
+  fileArea: FileAreaState;
+  /**
    * SW-AGR-19: the out-of-date terminal servers the user dismissed the notice
    * for, as `machineId@build` entries. The notice returns only for a server or
    * build not in this list. Persisted additively (no schemaVersion bump).
@@ -3563,6 +3579,9 @@ export interface ViewerState {
   markWorkspaceTrayCoachmarkSeen: () => void;
   /** OC-17: dismiss the one-time CLI shortcuts hint (persisted). */
   markCliShortcutsHintSeen: () => void;
+  /** The right slot's first showing: shows the right area once, the first time the slot is on,
+   *  so a fresh launch (or a person who never hid it) sees its label; a hide after that stands. */
+  seedRightArea: () => void;
   /** Dismiss the one-time agent tile tip (persisted). */
   markAgentFlipHintSeen: () => void;
   /** SW-AGR-19: dismiss the out-of-date notice for these `machineId@build`
@@ -3732,6 +3751,13 @@ export interface ViewerState {
   deleteNote: (id: string) => Promise<void>;
   setNotePinned: (id: string, pinned: boolean) => Promise<void>;
   // Right-pane visibility + width (hosts the Inbox, notes and panes).
+  /**
+   * Shows or hides the right of the window (`rightPaneOpen`, saved): the right pane, the right
+   * bar, or under the right slot the right area. Every writer of `rightPaneOpen` comes here: the
+   * toggles, ⌘J, the kept edge and an agent's `set_viewer_state`. `loadNotes`: the flag-off pane's
+   * opening, which retries the notes load once.
+   */
+  setRightPaneOpen: (open: boolean, opts?: { loadNotes?: boolean }) => void;
   toggleRightPane: () => void;
   setRightPaneRatio: (ratio: number) => void;
   setRightPaneSplitRatio: (teamKey: string, ratio: number) => void;
@@ -6678,6 +6704,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     workspaceTraySeenCoachmark,
     cliShortcutsHintSeen,
     agentFlipHintSeen,
+    rightAreaSeeded,
+    fileArea,
     dismissedTerminalServers,
     boundWorkspaceKeys,
     rightPaneSplitRatio,
@@ -6861,6 +6889,10 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // dismissed across restarts.
     cliShortcutsHintSeen,
     agentFlipHintSeen,
+    // The right slot's first showing is done once.
+    rightAreaSeeded,
+    // The file area's tabs and width: the window's, outside every workspace.
+    fileArea,
     dismissedTerminalServers,
     // The workspaces a slot area shows, whose trees a launch folds back (`flattenSavedTrees`).
     boundWorkspaceKeys,
@@ -8075,6 +8107,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
   agentFlipHintSeen: false,
+  rightAreaSeeded: false,
+  fileArea: EMPTY_FILE_AREA,
   dismissedTerminalServers: [],
   openingWorkspaces: {},
   maximizedPanel: {},
@@ -8947,6 +8981,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     get().persistState();
   },
 
+  seedRightArea: () => {
+    if (get().rightAreaSeeded) return;
+    set({ rightAreaSeeded: true });
+    if (get().rightPaneOpen) get().persistState();
+    else get().setRightPaneOpen(true);
+  },
+
   markAgentFlipHintSeen: () => {
     if (get().agentFlipHintSeen) return;
     set({ agentFlipHintSeen: true });
@@ -9646,12 +9687,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   setNotePinned: (id, pinned) => writeNoteMeta(id, "pinned", pinned),
 
-  toggleRightPane: () => {
-    // Under the right slot there is no right pane to toggle.
-    if (isRightSlot(get())) return;
-    beginContextNavigation();
-    const isOpen = get().rightPaneOpen;
-    set({ rightPaneOpen: !isOpen });
+  setRightPaneOpen: (open, { loadNotes = false } = {}) => {
+    if (get().rightPaneOpen === open) return;
+    set({ rightPaneOpen: open });
     // R5B-P2: if startup load never completed successfully AND the user
     // hasn't typed anything yet, retry on first open. Recovers from a
     // transient IPC error during `loadPersistedState`. The content-empty
@@ -9660,13 +9698,23 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // loaded their content OR typed during the boot-load gap — either way,
     // we don't want to re-fire the load and replace what's in memory).
     const status = get().scratchNoteLoadStatus;
-    if (!isOpen && status !== "loaded" && get().scratchNoteContent === "") {
+    if (open && loadNotes && status !== "loaded" && get().scratchNoteContent === "") {
       void get().loadNotes();
     }
     get().persistState();
   },
 
+  toggleRightPane: () => {
+    // Under the right slot there is no right pane to toggle. The right area folds only by the
+    // person's toggle (⌘J, its edge, an agent asked through MCP): `setRightAreaOpen`.
+    if (isRightSlot(get())) return;
+    beginContextNavigation();
+    get().setRightPaneOpen(!get().rightPaneOpen, { loadNotes: true });
+  },
+
   setRightPaneRatio: (ratio) => {
+    // A ratio from a container with no size is no width: the kept one stands.
+    if (!Number.isFinite(ratio)) return;
     set({ rightPaneRatio: ratio });
     get().persistState();
   },
@@ -9713,7 +9761,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   // delegate here.
   revealPanelById: (panelId) => {
     const nextLayout = revealPanel(get().rightPaneLayout, panelId);
-    set({ rightPaneOpen: true });
+    get().setRightPaneOpen(true);
     get().setRightPaneLayout(nextLayout);
   },
 
@@ -13636,6 +13684,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           workspaceTraySeenCoachmark: savedWorkspaceTraySeenCoachmark,
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
           agentFlipHintSeen: savedAgentFlipHintSeen,
+          rightAreaSeeded: savedRightAreaSeeded,
+          fileArea: savedFileArea,
           dismissedTerminalServers: savedDismissedTerminalServers,
           boundWorkspaceKeys: savedBoundWorkspaceKeys,
           rightPaneRatio: savedRightPaneRatio,
@@ -14029,6 +14079,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             typeof savedCliShortcutsHintSeen === "boolean" ? savedCliShortcutsHintSeen : false,
           agentFlipHintSeen:
             typeof savedAgentFlipHintSeen === "boolean" ? savedAgentFlipHintSeen : false,
+          rightAreaSeeded: savedRightAreaSeeded === true,
+          fileArea: sanitizeFileArea(savedFileArea),
           dismissedTerminalServers: Array.isArray(savedDismissedTerminalServers)
             ? savedDismissedTerminalServers.filter(
                 (entry): entry is string => typeof entry === "string",
@@ -14480,7 +14532,8 @@ export function applyOwnedViewerPrefs(viewer: Record<string, unknown>, reset = f
           return team in (value as object) || restored.length ? [[team, restored]] : [];
         }),
       );
-    } else if (key in state) patch[key] = value;
+    } else if (key === "fileArea") patch.fileArea = sanitizeFileArea(value);
+    else if (key in state) patch[key] = value;
   }
   if ("openTabs" in patch || "activeTab" in patch) {
     const tabs = (patch.openTabs ?? viewerState.openTabs) as Record<string, TabState[]>;

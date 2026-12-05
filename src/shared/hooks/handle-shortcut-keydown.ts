@@ -5,6 +5,8 @@
  * matching (bindings, terminal chords, editor ownership, the dispatch gate) is one code path.
  * A satellite imports this module, never `use-shortcut-handler.ts` (a `skip` boot row).
  */
+import { toast } from "sonner";
+
 import { matchesKeystroke, namesCtrl, parseKeystroke } from "@/shared/lib/shortcuts/keystroke";
 import { isTerminalBracketKey } from "@/shared/lib/shortcuts/terminal-chord";
 import {
@@ -12,7 +14,11 @@ import {
   resolveBindings,
   type ShortcutAction,
 } from "@/shared/lib/shortcuts/registry";
-import { isDispatchable, type DispatchGateState } from "@/shared/lib/shortcuts/is-dispatchable";
+import {
+  isDispatchable,
+  unavailableHere,
+  type DispatchGateState,
+} from "@/shared/lib/shortcuts/is-dispatchable";
 import {
   isTextEditorTarget,
   editorOwnsShortcut,
@@ -40,6 +46,9 @@ export function handleShortcutKeydown(e: KeyboardEvent, ctx: ShortcutKeydownCont
   const action = matchShortcut(e, ctx.shortcuts, ctx.gate());
   if (!action || (ctx.claims && !ctx.claims(action))) return;
   e.preventDefault();
+  // A key that can't act where focus is says why rather than nothing.
+  const reason = action.unavailableReason?.();
+  if (reason) return void toast(reason, { id: `unavailable:${action.id}` });
   ctx.run(action);
 }
 
@@ -94,8 +103,9 @@ export function matchShortcut(
       continue;
     const macCmdOnly = action.macCmdOnly || (!!action.command && terminal);
     if (!matchesKeystroke(e, keystroke, { macCmdOnly })) continue;
-    // The gate last: a dashboard command's scope check reads frames and the layout.
-    if (!isDispatchable(action, gate)) continue;
+    // The gate last: a dashboard command's scope check reads frames and the layout. An action
+    // that says why it can't act here is still the key's match, so the key says so.
+    if (!isDispatchable(action, gate) && !unavailableHere(action, gate)) continue;
 
     return action;
   }

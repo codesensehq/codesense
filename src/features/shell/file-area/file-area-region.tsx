@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The file area's region, to the right of main's workspace: one tile of the existing file viewer
+ * (`FileTilePanels`, through the tile host's bodies) with its own tab bar (`TileTabBar`), whose
+ * tabs are the window's `fileArea`. The workbench draws it while the area holds a tab, beside
+ * main's slot and its divider (`workbench.tsx`).
+ *
+ * Its tabs' faces, controls and menus are the ones every tile's bar shows (`useCellTabs`); a
+ * select, a close, and the focus edge are the area's own (`file-area.ts`). It has no + New tab,
+ * no drag and no Move to ▸: those act on a workspace's tree, which never holds the area.
+ */
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
+
+import { controlsOfTab, menuOfTab } from "@/features/shell/components/cell-tab-parts";
+import { FileAreaHost } from "@/features/shell/components/tile-host-mount";
+import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
+import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
+import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
+
+import {
+  activateFileAreaTab,
+  closeFileAreaTab,
+  FILE_AREA_ATTR,
+  FILE_AREA_CELL,
+  isFocusInFileArea,
+} from "./file-area";
+
+const NO_REPLACE = () => {};
+
+/** Whether keyboard focus is inside the area, followed as it moves. */
+function useFocusInFileArea(): boolean {
+  const [inside, setInside] = useState(isFocusInFileArea);
+  useEffect(() => {
+    const follow = () => setInside(isFocusInFileArea());
+    document.addEventListener("focusin", follow);
+    document.addEventListener("focusout", follow);
+    return () => {
+      document.removeEventListener("focusin", follow);
+      document.removeEventListener("focusout", follow);
+    };
+  }, []);
+  return inside;
+}
+
+export function FileAreaRegion({
+  teamKey,
+  style,
+}: {
+  /** The team on screen: tab faces name another team's file by its team. */
+  teamKey: string | null;
+  style?: CSSProperties;
+}) {
+  const tabs = useViewerStore((s) => s.fileArea.tabs);
+  const active = useViewerStore((s) => s.fileArea.active);
+  const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
+  const focused = useFocusInFileArea();
+  const { view: base } = useCellTabs(teamKey, FILE_AREA_CELL);
+  const view = useMemo<TileTabsView>(() => {
+    const cells: CellTabsMap = new Map([
+      [FILE_AREA_CELL, { keys: [...tabs], active: active ?? tabs[0] ?? FILE_AREA_CELL }],
+    ]);
+    return {
+      cells,
+      describe: base.describe,
+      identityOf: base.identityOf,
+      onSelect: (_cell, key) => activateFileAreaTab(key),
+      onClose: (_cell, key) => sayIfCloseFails(closeFileAreaTab(key), base.describe(key).name),
+      controlsOf: (key) => controlsOfTab(key, NO_REPLACE),
+      menuOf: (key) => menuOfTab(key, teamKey ?? ""),
+      focused: focused ? FILE_AREA_CELL : null,
+    };
+  }, [tabs, active, base, teamKey, focused]);
+  return (
+    <div
+      {...{ [FILE_AREA_ATTR]: "" }}
+      role="region"
+      aria-label="File area"
+      data-testid="file-area"
+      className="relative min-w-0 overflow-hidden"
+      style={style}
+    >
+      <FileAreaHost cell={FILE_AREA_CELL} teamKey={teamKey} view={view} bodyLayer={bodyLayer} />
+      <div
+        ref={setBodyLayer}
+        data-file-area-layer=""
+        className="pointer-events-none absolute inset-0 z-0"
+      />
+    </div>
+  );
+}

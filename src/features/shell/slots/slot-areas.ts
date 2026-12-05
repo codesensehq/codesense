@@ -17,8 +17,13 @@ import { create } from "zustand";
 
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import { setBoundWorkspaceShower, useViewerStore } from "@/shared/stores/viewer-store";
-import { focusLandmarkStop, type AreaStop } from "@/shared/tiling/landmarks";
-import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
+import {
+  focusLandmarkStop,
+  focusedLandmarkStop,
+  subscribeLandmarkFocus,
+  type AreaStop,
+} from "@/shared/tiling/landmarks";
+import { setFocusedAreaScopeReader, type TileScopeId } from "@/features/viewer/lib/tile-scope";
 
 /** A registered area: exactly these fields. */
 export interface SlotArea {
@@ -27,15 +32,24 @@ export interface SlotArea {
   primary: boolean;
   /** Its F6 stop: `tiles` for the primary area, its own `area:‹id›` stop otherwise. */
   landmark: "tiles" | AreaStop;
+  /** Shows the area when its place can be hidden, so a workspace placed in it is seen. */
+  reveal?: () => void;
 }
 
 interface SlotAreasState {
   areas: readonly SlotArea[];
   /** The workspace each area shows, by area id: a workspace key. */
   bindings: Record<string, TileScopeId>;
+  /** The non-primary area whose stop holds focus, or held it last while focus is outside every
+   *  stop (the command palette, a menu); null for the primary area or any other stop. */
+  focused: string | null;
 }
 
-export const useSlotAreas = create<SlotAreasState>(() => ({ areas: [], bindings: {} }));
+export const useSlotAreas = create<SlotAreasState>(() => ({
+  areas: [],
+  bindings: {},
+  focused: null,
+}));
 
 /** An area's F6 stop, which its id and whether it is primary decide: no two areas share one. */
 export function areaLandmark(id: string, primary: boolean): SlotArea["landmark"] {
@@ -47,17 +61,23 @@ export function areaLandmark(id: string, primary: boolean): SlotArea["landmark"]
  * (`areaLandmark`). A second area with the same id, or a second primary area, is a programming
  * error and throws.
  */
-export function registerSlotArea({ id, primary }: Omit<SlotArea, "landmark">): () => void {
+export function registerSlotArea({ id, primary, reveal }: Omit<SlotArea, "landmark">): () => void {
   const { areas } = useSlotAreas.getState();
   if (areas.some((a) => a.id === id)) throw new Error(`slot area ${id} is already registered`);
   const first = areas.find((a) => a.primary);
   if (primary && first) throw new Error(`slot area ${id}: ${first.id} is already the primary area`);
-  const area: SlotArea = { id, primary, landmark: areaLandmark(id, primary) };
+  const area: SlotArea = {
+    id,
+    primary,
+    landmark: areaLandmark(id, primary),
+    ...(reveal ? { reveal } : {}),
+  };
   hookViewer();
   useSlotAreas.setState((s) => ({ areas: [...s.areas, area] }));
   return () => {
     // An area going away gives its workspace back to the foreground, so nothing is hidden.
     if (useSlotAreas.getState().bindings[id] !== undefined) unbindArea(id);
+    leaveAreaFocus(id);
     useSlotAreas.setState((s) => ({ areas: s.areas.filter((a) => a !== area) }));
   };
 }
@@ -162,6 +182,67 @@ export function unbindArea(areaId: string): void {
 }
 
 let viewerHooked = false;
+/** A popup over the window: focus in one is still the area's it opened from. */
+const POPUP =
+  "[role='dialog'], [role='menu'], [role='listbox'], [data-radix-popper-content-wrapper]";
+/** The element that held focus in the focused area when focus last moved there. */
+let heldBy: Element | null = null;
+/** A focus move that left focus on the page waits for it to land (`followFocus`). */
+let landing = false;
+
+/** Focus is on the page, on nothing: what held it went (an edge that hid, a tile that closed). */
+export const onPage = () => !document.activeElement || document.activeElement === document.body;
+
+/** Focus left the area with what held it: gone, with focus on the page. */
+const heldByGone = () => !!heldBy && !heldBy.isConnected && onPage();
+
+/** The area focus is in, or was last in (see `SlotAreasState.focused`); none once the element that
+ *  held it is gone with focus left on the page (its tile closed under it), which no focus event
+ *  tells. A read: the store lets that area go after it, so what follows `focused` (the native
+ *  menu) hears of it without a write in the middle of whatever read it. */
+export function focusedSlotArea(): string | null {
+  const { focused } = useSlotAreas.getState();
+  if (focused === null || !heldByGone()) return focused;
+  queueMicrotask(() => {
+    if (!heldByGone()) return;
+    heldBy = null;
+    useSlotAreas.setState({ focused: null });
+  });
+  return null;
+}
+
+/** Area `id` no longer holds focus: it hid or went away. */
+export function leaveAreaFocus(id: string): void {
+  if (useSlotAreas.getState().focused !== id) return;
+  heldBy = null;
+  useSlotAreas.setState({ focused: null });
+}
+
+/** Follows a focus move into or out of a stop. Leaving a stop, focus is on the page until it
+ *  lands, so where it went is read once it has (`settleFocus`). */
+function followFocus(): void {
+  if (!onPage()) return settleFocus();
+  if (landing) return;
+  landing = true;
+  setTimeout(() => {
+    landing = false;
+    settleFocus();
+  }, 0);
+}
+
+/** Records the area whose stop holds focus (see `SlotAreasState.focused`): in a popup, the area
+ *  it came from is kept; on the page, or in any other stop, none. */
+function settleFocus(): void {
+  const active = document.activeElement;
+  const stop = focusedLandmarkStop();
+  if (stop === null && !onPage() && active?.closest(POPUP)) return;
+  const focused =
+    stop === null
+      ? null
+      : (useSlotAreas.getState().areas.find((a) => !a.primary && a.landmark === stop)?.id ?? null);
+  heldBy = focused === null ? null : active;
+  if (focused !== useSlotAreas.getState().focused) useSlotAreas.setState({ focused });
+}
 
 /** Hooks the viewer store once, on the first area's registration: until an area registers, no
  *  workspace can be bound, so importing this module reads nothing of the store's. */
@@ -180,6 +261,17 @@ function hookViewer(): void {
         });
       }
     }
+  });
+
+  // The tile keys act on the tree of the area focus is in: a bound area's own tree, else the
+  // foreground. It follows the stops' focus moves (`subscribeLandmarkFocus`). Focus in a popup
+  // over the window (the command palette, a menu) keeps the area it came from, so a command run
+  // there acts where focus was. Focus left on the page (its tile closed under it, a click on
+  // nothing) holds no area: the keys go back to the foreground.
+  subscribeLandmarkFocus(followFocus);
+  setFocusedAreaScopeReader(() => {
+    const focused = focusedSlotArea();
+    return focused === null ? null : (useSlotAreas.getState().bindings[focused] ?? null);
   });
 
   // Activating a workspace an area shows focuses that area.

@@ -135,6 +135,36 @@ describe("live lifecycle through the listed roster", () => {
     expect(isRunningAgent(useAgentStateStore.getState(), "remote")).toBe(false);
   });
 
+  it("keeps the last decided agent while its host's activity is re-read", () => {
+    const snapshot = {
+      session: "kept",
+      identity: { hostBootId: "host", sessionIncarnation: "shell", invocationId: "agent" },
+      revision: 1,
+      turnGeneration: 0,
+      provider: "claude" as const,
+      state: "working" as const,
+      observed: true,
+      limited: false,
+      exit: null,
+      asks: [],
+    };
+    useAgentStateStore.setState({
+      bySession: {},
+      exitBySession: {},
+      activityBySession: {},
+      processAgentBySession: {},
+    });
+    act(() => {
+      useAgentStateStore.getState().recordActivity(snapshot, 0);
+    });
+    expect(isRunningAgent(useAgentStateStore.getState(), "kept")).toBe(true);
+    act(() => useAgentStateStore.getState().activityUnavailable(["kept", "fresh"], "recovering"));
+    expect(isRunningAgent(useAgentStateStore.getState(), "kept")).toBe(true);
+    expect(isRunningAgent(useAgentStateStore.getState(), "fresh")).toBe(false);
+    act(() => useAgentStateStore.getState().activityUnavailable(["kept"]));
+    expect(isRunningAgent(useAgentStateStore.getState(), "kept")).toBe(false);
+  });
+
   it("keeps saved instances separate, idle agents eligible, and launcher identity after exit", () => {
     useAgentStateStore.setState({
       bySession: {},

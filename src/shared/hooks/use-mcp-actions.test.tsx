@@ -37,6 +37,9 @@ import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
+import { RIGHT_AREA } from "@/features/shell/lib/right-area";
+import { areaLandmark } from "@/features/shell/slots/slot-areas";
+import { registerLandmark, type LandmarkStop } from "@/shared/tiling/landmarks";
 import { AGENT_DOC_OPENER, useMcpActions } from "./use-mcp-actions";
 
 // Capture each event's handler so a test can emit a payload the way the Rust
@@ -374,29 +377,66 @@ describe("useMcpActions — an agent's activeTab and openTabs apply per team, as
   });
 });
 
-describe("useMcpActions — with the right slot on there is no right pane to open", () => {
+describe("useMcpActions — rightPaneOpen goes through the one writer", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
   });
 
-  it("drops rightPaneOpen and keeps the rest of the write", () => {
+  it("under the right slot shows the right area through setRightAreaOpen and keeps the rest of the write", () => {
     useViewerStore.setState({ rightPaneOpen: false, navCollapsed: {} });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    const writer = vi.spyOn(useViewerStore.getState(), "setRightPaneOpen");
     renderHook(() => useMcpActions());
     act(() =>
       capturedHandler!({ payload: { rightPaneOpen: true, navCollapsed: { "acme:dev": true } } }),
     );
-    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+    expect(writer).toHaveBeenCalledWith(true);
+    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
     expect(useViewerStore.getState().navCollapsed).toEqual({ "acme:dev": true });
   });
 
-  it("opens the right pane with it off (control)", () => {
+  it("under the right slot, hiding with focus in right moves it to main, as setRightAreaOpen does", async () => {
+    useViewerStore.setState({ rightPaneOpen: true });
+    useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
+    useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
+    /** A stop in the page holding one button, which it returns. */
+    const stop = (name: LandmarkStop) => {
+      const el = document.body.appendChild(document.createElement("div"));
+      const button = el.appendChild(document.createElement("button"));
+      stops.push(registerLandmark(name, el));
+      return button;
+    };
+    const stops: Array<() => void> = [];
+    const right = stop(areaLandmark(RIGHT_AREA, false));
+    const nav = stop("nav");
+    right.focus();
+    renderHook(() => useMcpActions());
+    act(() => capturedHandler!({ payload: { rightPaneOpen: false } }));
+    await act(() => new Promise((r) => requestAnimationFrame(r)));
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+    // Main's stop has it; the store's writer alone leaves it on right's hidden element.
+    expect(nav.parentElement!.contains(document.activeElement)).toBe(true);
+    for (const unregister of stops) unregister();
+    document.body.replaceChildren();
+  });
+
+  it("opens the right pane with it off, through the same writer", () => {
     useViewerStore.setState({ rightPaneOpen: false });
+    const writer = vi.spyOn(useViewerStore.getState(), "setRightPaneOpen");
     renderHook(() => useMcpActions());
     act(() => capturedHandler!({ payload: { rightPaneOpen: true } }));
+    expect(writer).toHaveBeenCalledWith(true);
     expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+  });
+
+  it("drops a value that is not a boolean", () => {
+    useViewerStore.setState({ rightPaneOpen: false });
+    renderHook(() => useMcpActions());
+    act(() => capturedHandler!({ payload: { rightPaneOpen: "yes" } }));
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
   });
 });
 

@@ -210,6 +210,12 @@ describe("scratchNote (F-6 global model)", () => {
     expect(useViewerStore.getState().rightPaneRatio).toBe(0.4);
   });
 
+  it("setRightPaneRatio keeps the kept ratio for a ratio that is no number", () => {
+    useViewerStore.getState().setRightPaneRatio(0.4);
+    for (const bad of [Infinity, -Infinity, NaN]) useViewerStore.getState().setRightPaneRatio(bad);
+    expect(useViewerStore.getState().rightPaneRatio).toBe(0.4);
+  });
+
   it("loadNotes opens the most-recently-opened note", async () => {
     const { listNotes: listCmd, readNote: readCmd } = await import("@/tauri/commands");
     vi.mocked(listCmd).mockResolvedValue([

@@ -34,7 +34,7 @@ export type PanelSettings = Partial<Record<PanelId, Partial<PanelBehaviour>>>;
 export const PANEL_DEFAULTS: Readonly<Record<PanelId, Readonly<PanelBehaviour>>> = {
   nav: { mode: "push", visible: true, size: null, fullscreen: false },
   right: { mode: "push", visible: true, size: null, fullscreen: false },
-  bottom: { mode: "over", visible: true, size: null, fullscreen: false },
+  bottom: { mode: "push", visible: true, size: null, fullscreen: false },
 };
 
 /** The side of main each panel sits on. */

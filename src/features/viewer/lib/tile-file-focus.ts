@@ -16,15 +16,20 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
+import { focusedFileAreaKey } from "@/features/shell/file-area/file-area";
+
 import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
 import { isMarkdownFile, readTileDocFile } from "./tile-doc-file";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
 
-/** The key of the file the focused tile of `teamKey` shows, or null: the flag is off, focus is
+/** The key of the file the file area shows with focus in it, else the focused tile of `teamKey`, or null: the flag is off, focus is
  *  outside the tiles or on a workspace, or the focused tile's shown tab is not a file. */
 export function focusedFileTileKey(teamKey = getActiveTeamKey()): string | null {
+  // Focus in the file area: the file it shows.
+  const inArea = focusedFileAreaKey();
+  if (inArea) return inArea;
   const cell = focusedTabTileOf(teamKey);
   if (!cell) return null;
   const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).active;

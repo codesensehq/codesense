@@ -59,6 +59,8 @@ describe("the ways to the Foreman", () => {
     expect(naming("FOREMAN_WORKSPACE_ID")).toEqual([
       // The mock backend, which refuses its delete.
       "app/mock/handlers/named-workspaces.ts",
+      // The first launch's slot defaults: data the generic applier places (`slot-defaults.ts`).
+      "features/shell/lib/first-launch-slots.ts",
       "features/viewer/lib/named-workspaces-app.ts",
       "shared/lib/foreman-workspace.ts",
       // The store, which makes sure its saved record exists.

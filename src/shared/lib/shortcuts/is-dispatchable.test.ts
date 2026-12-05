@@ -30,9 +30,9 @@ const ITEM_GATED = new Set([
 // The team entry points and the right pane's full screen fire only with tiles off, which this
 // state isn't (`panel-menu.test.ts` and `registry.pane-full-screen.test.ts` pin those gates).
 const TILES_OFF_ONLY = new Set(["nav.open-teams", "viewer.toggle-pane-full-screen"]);
-// The bottom slot's picker opens only while its label is mounted, which this state doesn't
-// mount (`registry.bottom-slot-label.test.ts` pins that gate).
-const LABEL_GATED = new Set(["viewer.change-bottom-workspace"]);
+// A slot's picker opens only while its label is mounted, which this state doesn't mount
+// (`registry.bottom-slot-label.test.ts` pins that gate for both slots).
+const LABEL_GATED = new Set(["viewer.change-bottom-workspace", "viewer.change-right-workspace"]);
 // The bottom panel's mode switch is offered only while the bottom is a workspace slot, which this
 // state isn't (`panel-behaviour.test.ts` pins that gate).
 const BOTTOM_SLOT_GATED = new Set(["viewer.panel-mode-bottom"]);

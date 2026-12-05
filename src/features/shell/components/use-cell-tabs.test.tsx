@@ -250,14 +250,14 @@ describe("a file tab's preview in the cell tabs", () => {
 });
 
 describe("+ New tab in the cell tabs", () => {
-  it("is the team's own tree's: a shown workspace's tree has no + New tab", () => {
+  it("is every tree's: the team's, and a shown workspace's own", () => {
     const team = renderHook(() => useCellTabs(TEAM)).result.current.view;
     expect(team.onNewTab).toBeTypeOf("function");
     expect(team.newTabMenuOf).toBeTypeOf("function");
     const shown = renderHook(() => useCellTabs(TEAM, `${TEAM}|w1`)).result.current.view;
-    expect(shown.onNewTab).toBeUndefined();
-    expect(shown.newTabMenuOf).toBeUndefined();
-    expect(shown.onNewTabRequest).toBeUndefined();
+    expect(shown.onNewTab).toBeTypeOf("function");
+    expect(shown.newTabMenuOf).toBeTypeOf("function");
+    expect(shown.onNewTabRequest).toBeTypeOf("function");
   });
 });
 

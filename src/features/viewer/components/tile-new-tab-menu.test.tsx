@@ -54,6 +54,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useUiStore } from "@/shared/stores/ui-store";
+import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 
 import { TileTabFrame, TileTabsContext } from "./tile-tab-frame";
 
@@ -61,8 +62,8 @@ const TEAM = "acme:default";
 const PLAN = "doc:acme:default/plan.md";
 const BOARD = "doc:acme:default/board.html";
 
-function Tile({ tileKey = PLAN }: { tileKey?: string }) {
-  const { view } = useCellTabs(TEAM);
+function Tile({ tileKey = PLAN, scopeId }: { tileKey?: string; scopeId?: string }) {
+  const { view } = useCellTabs(TEAM, scopeId);
   return (
     <TileTabsContext.Provider value={view}>
       <TileTabFrame tileKey={tileKey}>
@@ -100,6 +101,27 @@ beforeEach(() => {
 });
 afterEach(() => {
   useTileNewTabRequest.setState({ request: null });
+});
+
+describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
+  const SCOPE = `${TEAM}|w1`;
+
+  it("lists only what opens into that tree: Note and Inbox", async () => {
+    render(<Tile scopeId={SCOPE} />);
+    await userEvent.click(plus());
+    expect(rowNames()).toEqual(["Note", "Inbox"]);
+    expect(menu()).toHaveTextContent("Joins this tile as a tab");
+  });
+
+  it("a pick focuses the tile in that tree and opens the key there, not in the team's", async () => {
+    render(<Tile scopeId={SCOPE} />);
+    await userEvent.click(plus());
+    await userEvent.click(row("Note"));
+    expect(focusOfTeam(useTileFocus.getState().byTeam, SCOPE).focused).toBe(PLAN);
+    expect(focusedTile()).toBeNull();
+    expect(opens.key).toHaveBeenCalledWith(SCOPE, tileKeyOf({ kind: "notes" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 });
 
 describe("+ New tab on a tile's bar", () => {

@@ -29,32 +29,33 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { TileHostMount } from "@/features/shell/components/tile-host-mount";
 import { openSavedInArea } from "@/features/viewer/lib/named-workspaces-app";
-import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { AppButton } from "@/shared/components/app-button";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { ForegroundChrome } from "./foreground-chrome";
 import {
   areaLandmark,
   areaScope,
+  leaveAreaFocus,
   registerSlotArea,
   sendWorkspaceToArea,
   useSlotAreas,
   type SlotArea,
 } from "./slot-areas";
 import { useFrameArea } from "./slot-frame";
+import { useMainIsSlot, useMainWorkspaceId, useOpenWorkspaces } from "./use-area-state";
 
 export function WorkspaceSlot({
   primary = false,
   teamKey,
   shown = true,
   picker = "team",
+  reveal,
 }: {
   primary?: boolean;
   /** The team the window shows: the primary area draws its foreground. */
@@ -64,16 +65,22 @@ export function WorkspaceSlot({
   /** What its empty state offers: the team's open workspaces, or the window's open and saved
    *  ones but the foreground's. */
   picker?: "team" | "window";
+  /** Shows its place when it is hidden: a stable function, as it is part of the registration. */
+  reveal?: () => void;
 }) {
   const area = useFrameArea();
   const landmark = areaLandmark(area, primary);
-  useLayoutEffect(() => registerSlotArea({ id: area, primary }), [area, primary]);
+  useLayoutEffect(() => registerSlotArea({ id: area, primary, reveal }), [area, primary, reveal]);
+  // Hidden, it holds no focus: the tile keys go back to the foreground, whichever path hid it.
+  useLayoutEffect(() => {
+    if (!shown) leaveAreaFocus(area);
+  }, [area, shown]);
   // The primary area's scope is the team's from its first draw; its registration lands after.
   const scope = useSlotAreas((s) => (primary ? teamKey : areaScope(s, area, teamKey)));
   const [bodyLayer, setBodyLayer] = useState<HTMLElement | null>(null);
   // With main's slot off, the bottom is the one area and draws as it always has: no area tag and
   // no column of its own.
-  const areas = useViewerStore(isMainSlot);
+  const areas = useMainIsSlot();
   if (!primary && !shown) return null;
   if (!primary && !scope)
     return picker === "window" ? (
@@ -113,8 +120,6 @@ export function WorkspaceSlot({
   );
 }
 
-const NO_WORKSPACES: Workspace[] = [];
-
 /** An area with nothing to show, its own F6 stop: it offers the team's open workspaces, and the
  *  one picked opens here. With none open it opens the workspace palette, where one comes from;
  *  with no team there is no palette, so it says where a workspace comes from. */
@@ -128,7 +133,7 @@ function AreaEmptyState({
   teamKey: string | null;
 }) {
   const landmarkRef = useLandmark(landmark);
-  const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
+  const open = useOpenWorkspaces(teamKey);
   const openPalette = useUiStore((s) => s.setWorkspacePaletteOpen);
   return (
     <div
@@ -194,8 +199,8 @@ function WindowPickerEmptyState({
   teamKey: string | null;
 }) {
   const landmarkRef = useLandmark(landmark);
-  const open = useViewerStore((s) => (teamKey ? s.workspaces[teamKey] : null) ?? NO_WORKSPACES);
-  const inMain = useViewerStore((s) => (teamKey ? s.activeWorkspace[teamKey] : undefined));
+  const open = useOpenWorkspaces(teamKey);
+  const inMain = useMainWorkspaceId(teamKey);
   const saved = useNamedWorkspaces();
   const openHere = open.filter((ws) => ws.id !== inMain);
   const savedHere = saved.filter((row) => !row.open && !open.some((ws) => ws.id === row.id));

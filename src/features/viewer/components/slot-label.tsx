@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: MIT
 /**
- * The bottom slot's label, leading the strip's row: BOTTOM, the shown workspace's name as its
- * strip chip names it (with the chip's never-saved mark), and ▾. It opens a picker above itself:
- * a Find field over a listbox of the workspaces the strip lists, in its order, with their ⌘n
- * keys. The shown one is marked "here" and isn't picked. Picking one shows it in the slot and
- * focuses it, as a strip click does; the one shown before stays open. With nothing open the
- * picker offers the empty slot's two actions. Esc closes it back to the label.
+ * A slot's label (`slot`: the bottom's, leading the strip's row, or the right's, heading its
+ * column): BOTTOM or RIGHT, the shown workspace's name as its strip chip names it (with the chip's
+ * never-saved mark), and ▾. It opens a picker beside itself (above the bottom's, left of the
+ * right's): a Find field over a listbox of the workspaces the strip lists, in its order, the
+ * bottom's with their ⌘n keys. The one this slot shows reads "here" and the one the other slot
+ * shows "In Bottom"/"In Right": both take arrow focus, read as unavailable and can't be picked.
+ * Picking one shows it in the slot and focuses it; the one shown before stays open. Whenever no
+ * row can be picked the picker offers Open workspace… and Start agent…. Esc closes it back to the
+ * label.
  *
- * While focus is anywhere in the slot (its strip, header, tiles or dock) the label draws a 3px
- * bar. ⌘K's "Bottom slot: change workspace…" opens the picker through `slot-label-picker`.
+ * While focus is anywhere in the slot the label draws a 3px bar. ⌘K's "‹Slot› slot: change
+ * workspace…" opens the picker through `slot-label-picker`. The right's label is its slot's F6
+ * entry; at rest (`upright`, nothing bound) it is the slot's whole 30px column: no text is
+ * drawn sideways (`no-vertical-text.guard`), so there it is the slot's mark and ▾, stacked, its
+ * name in its tooltip and accessible name.
  *
- * Mounted by the strip's tray with tiles and the bottom slot on and main's slot off, in the main
- * window, so only with a context repo open.
+ * The bottom's is mounted by the strip's tray with tiles and the bottom slot on and main's slot
+ * off, the right's by the workbench's right column, both in the main window and only with a
+ * context repo open.
  */
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, PanelRight } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -33,34 +40,82 @@ import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import {
+  RIGHT_SLOT_STOP,
   focusedLandmarkStop,
+  registerLandmarkEntry,
   subscribeLandmarkFocus,
   type LandmarkStop,
 } from "@/shared/tiling/landmarks";
 
+import { placeInRightSlot, RIGHT_AREA } from "@/features/shell/lib/right-area";
+import { useBoundWorkspace } from "@/features/shell/slots/use-area-state";
+
 import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { placeInBottomSlot } from "../lib/group-menu";
-import { registerSlotLabelOpener } from "../lib/slot-label-picker";
-import { slotPickerItems, type SlotPickerRow } from "../lib/slot-picker-items";
+import { registerSlotLabelOpener, type LabelledSlot } from "../lib/slot-label-picker";
+import { isPickable, slotPickerItems, type SlotPickerRow } from "../lib/slot-picker-items";
+import { isMainSlot } from "../lib/terminal-column";
 import { syncStripSlots } from "../stores/strip-slots-store";
 import { NUMBERED, UnsavedName, joinName, useUnsaved } from "./open-work-strip";
 import { pillLabelNow, usePillLabel } from "./workspace-pill";
 
-/** The F6 stops that are the bottom slot's: focus in any of them draws the label's bar. */
-const SLOT_STOPS: ReadonlySet<LandmarkStop> = new Set([
-  "strip",
-  "workspace-header",
-  "tiles",
-  "dock",
-]);
+/** What tells one slot's label from the other's: its text, its name, where its picker opens, the
+ *  F6 stops whose focus draws its bar, whether its rows show ⌘n keys, the stop whose entry it is
+ *  when drawn outside that stop (`entryOf`), the slot whose workspace its picker marks as taken
+ *  (`other`), and what a pick does (`place`). */
+interface SlotSpec {
+  text: string;
+  name: string;
+  side: "top" | "left";
+  stops: ReadonlySet<LandmarkStop>;
+  keys: boolean;
+  entryOf?: LandmarkStop;
+  other: LabelledSlot;
+  place: (teamKey: string, workspaceId: string) => void;
+}
+
+/** The bottom slot's area id, as main's slot registers it. */
+const BOTTOM_AREA = "bottom";
+
+const SLOTS: Record<LabelledSlot, SlotSpec> = {
+  bottom: {
+    text: "BOTTOM",
+    name: "Bottom",
+    side: "top",
+    stops: new Set(["strip", "workspace-header", "tiles", "dock"]),
+    keys: true,
+    other: "right",
+    place: (_teamKey, workspaceId) => placeInBottomSlot(workspaceId),
+  },
+  right: {
+    text: "RIGHT",
+    name: "Right",
+    side: "left",
+    stops: new Set([RIGHT_SLOT_STOP]),
+    keys: false,
+    entryOf: RIGHT_SLOT_STOP,
+    other: "bottom",
+    place: (teamKey, workspaceId) => placeInRightSlot(teamKey, workspaceId),
+  },
+};
 
 const LABEL_CLASS =
   "relative flex h-6 max-w-64 shrink-0 items-center gap-1.5 rounded pr-1.5 pl-3 text-xs text-muted-foreground whitespace-nowrap hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent/60";
 
-export function SlotLabel({ teamKey }: { teamKey: string }) {
+export function SlotLabel({
+  teamKey,
+  slot = "bottom",
+  upright = false,
+}: {
+  teamKey: string;
+  slot?: LabelledSlot;
+  /** At rest: the right slot's whole column, read top to bottom. */
+  upright?: boolean;
+}) {
+  const spec = SLOTS[slot];
   const workspaces = useTeamWorkspaces(teamKey);
-  const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
-  const shown = workspaces.find((ws) => ws.id === activeId);
+  const { shownId, other } = useShownIds(slot, teamKey);
+  const shown = workspaces.find((ws) => ws.id === shownId);
   const [open, setOpen] = useState(false);
   const labelRef = useRef<HTMLButtonElement>(null);
   // A pick moves focus into the slot, so closing then leaves focus where the pick put it.
@@ -68,16 +123,23 @@ export function SlotLabel({ teamKey }: { teamKey: string }) {
 
   useEffect(
     () =>
-      registerSlotLabelOpener(() => {
+      registerSlotLabelOpener(slot, () => {
         labelRef.current?.focus();
         setOpen(true);
       }),
-    [],
+    [slot],
   );
+  // A label drawn outside its slot's stop (the right's, above its tiles) is that stop's F6 entry.
+  const entryOf = spec.entryOf;
+  useEffect(() => {
+    const el = labelRef.current;
+    if (!entryOf || !el) return;
+    return registerLandmarkEntry(entryOf, el);
+  }, [entryOf, upright, shown]);
 
   const stop = useSyncExternalStore(subscribeLandmarkFocus, focusedLandmarkStop);
   // The open picker is the slot's too, though it draws outside every stop.
-  const focused = open || (stop !== null && SLOT_STOPS.has(stop));
+  const focused = open || (stop !== null && spec.stops.has(stop));
 
   const close = useCallback((afterPick: boolean) => {
     picked.current = afterPick;
@@ -85,7 +147,7 @@ export function SlotLabel({ teamKey }: { teamKey: string }) {
   }, []);
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "ArrowDown") return;
+    if (event.key !== (spec.side === "left" ? "ArrowLeft" : "ArrowDown")) return;
     event.preventDefault();
     setOpen(true);
   };
@@ -94,22 +156,26 @@ export function SlotLabel({ teamKey }: { teamKey: string }) {
     ref: labelRef,
     focused,
     onKeyDown,
+    spec,
+    upright,
   };
+
+  const pick = (wsId: string) => spec.place(teamKey, wsId);
 
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          {shown ? (
+          {shown && !upright ? (
             <ShownLabel workspace={shown} {...labelProps} />
           ) : (
             <EmptyLabel {...labelProps} />
           )}
         </PopoverTrigger>
         <PopoverContent
-          side="top"
+          side={spec.side}
           align="start"
-          data-slot-label-picker=""
+          data-slot-label-picker={slot}
           className="w-72 gap-1.5 p-1.5"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -129,22 +195,50 @@ export function SlotLabel({ teamKey }: { teamKey: string }) {
               teamKey={teamKey}
               workspaces={workspaces}
               shownId={shown?.id ?? null}
+              other={other}
+              keys={spec.keys}
+              onPick={pick}
               close={close}
             />
           ) : (
-            <NothingOpen teamKey={teamKey} close={close} />
+            <NothingOpen teamKey={teamKey} close={close} heading="No workspaces are open." />
           )}
         </PopoverContent>
       </Popover>
-      <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+      {slot === "bottom" && <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />}
     </>
   );
+}
+
+/** The workspace `slot` shows and the one the other slot shows, with its name: the bottom's is
+ *  the foreground's active workspace (main the team view), the right's its bound workspace. */
+function useShownIds(
+  slot: LabelledSlot,
+  teamKey: string,
+): { shownId: string | null; other: { id: string; name: string } | null } {
+  const activeId = useViewerStore((s) => s.activeWorkspace[teamKey] ?? null);
+  const mainSlot = useViewerStore(isMainSlot);
+  const right = useBoundWorkspace(RIGHT_AREA, teamKey)?.id ?? null;
+  // With main a slot too, the bottom is an area of its own and shows its bound workspace.
+  const bound = useBoundWorkspace(BOTTOM_AREA, teamKey)?.id ?? null;
+  const shown: Record<LabelledSlot, string | null> = {
+    bottom: mainSlot ? bound : activeId,
+    right,
+  };
+  const other = SLOTS[slot].other;
+  const theirs = shown[other];
+  return {
+    shownId: shown[slot],
+    other: theirs === null ? null : { id: theirs, name: SLOTS[other].name },
+  };
 }
 
 interface LabelProps {
   ref: Ref<HTMLButtonElement>;
   focused: boolean;
   onKeyDown: (event: KeyboardEvent) => void;
+  spec: SlotSpec;
+  upright: boolean;
 }
 
 /** The label naming the shown workspace as its chip does. Radix's trigger props pass through. */
@@ -154,7 +248,7 @@ function ShownLabel({ workspace, ...props }: LabelProps & { workspace: Workspace
   return (
     <LabelButton
       {...props}
-      ariaLabel={`Bottom slot: ${joinName(name, unsaved && "unsaved")}. Change workspace`}
+      ariaLabel={`${props.spec.name} slot: ${joinName(name, unsaved && "unsaved")}. Change workspace`}
     >
       <span className="flex min-w-0 items-center gap-1 font-semibold text-foreground">
         <UnsavedName label={name} unsaved={unsaved} />
@@ -165,16 +259,24 @@ function ShownLabel({ workspace, ...props }: LabelProps & { workspace: Workspace
 
 function EmptyLabel(props: LabelProps) {
   return (
-    <LabelButton {...props} ariaLabel="Bottom slot: no workspace. Pick a workspace">
-      <span className="truncate font-medium text-foreground">Pick a workspace</span>
+    <LabelButton {...props} ariaLabel={`${props.spec.name} slot: no workspace. Pick a workspace`}>
+      {!props.upright && (
+        <span className="truncate font-medium text-foreground">Pick a workspace</span>
+      )}
     </LabelButton>
   );
 }
+
+/** The right slot's label at rest: its whole column, its mark and ▾ stacked at the top. */
+const UPRIGHT_CLASS =
+  "relative flex w-full flex-1 flex-col items-center justify-start gap-1 py-3 text-muted-foreground hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-accent/60";
 
 function LabelButton({
   ref,
   focused,
   ariaLabel,
+  spec,
+  upright,
   children,
   ...rest
 }: LabelProps & { ariaLabel: string; children: ReactNode }) {
@@ -184,19 +286,28 @@ function LabelButton({
       ref={ref}
       {...rest}
       data-slot-label=""
+      data-slot-label-at-rest={upright ? "" : undefined}
       data-slot-focused={focused ? "true" : undefined}
       aria-label={ariaLabel}
       aria-haspopup="listbox"
       title={ariaLabel}
-      className={LABEL_CLASS}
+      className={upright ? UPRIGHT_CLASS : LABEL_CLASS}
     >
       {focused && (
         <span
           aria-hidden
-          className="absolute top-1.5 bottom-1.5 left-1 w-[3px] rounded-full bg-ring"
+          className={
+            upright
+              ? "absolute top-1 right-1.5 left-1.5 h-[3px] rounded-full bg-ring"
+              : "absolute top-1.5 bottom-1.5 left-1 w-[3px] rounded-full bg-ring"
+          }
         />
       )}
-      <span className="text-[11px] tracking-wide">BOTTOM</span>
+      {upright ? (
+        <PanelRight aria-hidden size={14} className="shrink-0" data-slot-label-mark="" />
+      ) : (
+        <span className="text-[11px] tracking-wide">{spec.text}</span>
+      )}
       {children}
       <ChevronDown aria-hidden size={12} className="shrink-0" data-slot-label-chevron="" />
     </button>
@@ -220,11 +331,18 @@ function Picker({
   teamKey,
   workspaces,
   shownId,
+  other,
+  keys,
+  onPick,
   close,
 }: {
   teamKey: string;
   workspaces: readonly Workspace[];
   shownId: string | null;
+  other: { id: string; name: string } | null;
+  /** Whether rows show their ⌘n keys. */
+  keys: boolean;
+  onPick: (wsId: string) => void;
   close: (afterPick: boolean) => void;
 }) {
   const id = useId();
@@ -244,21 +362,22 @@ function Picker({
   const byId = useMemo(() => new Map(workspaces.map((ws) => [ws.id, ws])), [workspaces]);
   const slots = useMemo(() => syncStripSlots(teamKey, openIds), [teamKey, openIds]);
   const rowsFor = (q: string) =>
-    slotPickerItems({ slots, labels, shownId, numbered: NUMBERED, query: q });
+    slotPickerItems({ slots, labels, shownId, other, numbered: keys ? NUMBERED : 0, query: q });
   const rows = rowsFor(query);
-  const pickable = rows.filter((row) => !row.here);
+  const pickable = rows.filter(isPickable);
   const noMatch = rows.length === 0 && query !== "";
-  const activeRow = pickable.find((row) => row.id === active);
+  // Every row takes arrow focus, the unavailable ones too; only a pickable one is picked.
+  const activeRow = rows.find((row) => row.id === active);
 
   const pick = (wsId: string) => {
     close(true);
-    placeInBottomSlot(wsId);
+    onPick(wsId);
   };
 
   const move = (step: 1 | -1) => {
-    if (pickable.length === 0) return;
-    const at = activeRow ? pickable.indexOf(activeRow) : step > 0 ? -1 : pickable.length;
-    setActive(pickable[(at + step + pickable.length) % pickable.length].id);
+    if (rows.length === 0) return;
+    const at = activeRow ? rows.indexOf(activeRow) : step > 0 ? -1 : rows.length;
+    setActive(rows[(at + step + rows.length) % rows.length].id);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -270,7 +389,7 @@ function Picker({
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       const target = activeRow ?? pickable[0];
-      if (target) pick(target.id);
+      if (target && isPickable(target)) pick(target.id);
     }
   };
 
@@ -303,7 +422,7 @@ function Picker({
         onChange={(event) => {
           const next = event.target.value;
           setQuery(next);
-          setActive(rowsFor(next).find((row) => !row.here)?.id ?? null);
+          setActive(rowsFor(next).find(isPickable)?.id ?? null);
         }}
         onKeyDown={onKeyDown}
         className="h-7 w-full rounded border border-input bg-transparent px-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -339,6 +458,10 @@ function Picker({
       <p role="status" className={noMatch ? "px-1.5 text-xs text-muted-foreground" : "sr-only"}>
         {noMatch ? "No open workspace matches." : ""}
       </p>
+      {/* Nothing here can be picked: where another workspace comes from. */}
+      {query === "" && pickable.length === 0 && (
+        <NothingOpen teamKey={teamKey} close={close} heading="No other workspace is open." />
+      )}
     </>
   );
 }
@@ -362,25 +485,27 @@ function PickerRow({
   const keyText = useJumpKeyText(row.slot ?? 0);
   const key = row.slot !== null ? keyText : "";
   const unsaved = useUnsaved(workspace);
+  const where = row.here ? "here" : row.elsewhere;
+  const pickable = isPickable(row);
   return (
     <div
       id={id}
       role="option"
-      // Named as its chip is: the name, unsaved, then here or its key.
-      aria-label={joinName(row.label, unsaved && "unsaved", row.here ? "here" : key)}
+      // Named as its chip is: the name, unsaved, then where it shows or its key.
+      aria-label={joinName(row.label, unsaved && "unsaved", where ?? key)}
       data-slot-picker-row={row.id}
       aria-selected={active}
-      aria-disabled={row.here || undefined}
+      aria-disabled={!pickable || undefined}
       // Keeps focus in the Find field.
       onMouseDown={(event) => event.preventDefault()}
-      onClick={row.here ? undefined : onPick}
+      onClick={pickable ? onPick : undefined}
       className={ROW_CLASS}
     >
       <span data-slot-picker-name="" className="flex min-w-0 flex-1 items-center gap-1">
         <UnsavedName label={row.label} unsaved={unsaved} />
       </span>
-      {row.here ? (
-        <span className="text-xs text-muted-foreground">here</span>
+      {where ? (
+        <span className="text-xs text-muted-foreground">{where}</span>
       ) : (
         key && <span className="text-xs text-muted-foreground tabular-nums">{key}</span>
       )}
@@ -388,8 +513,16 @@ function PickerRow({
   );
 }
 
-/** With nothing open: says so and offers the empty slot's two actions, as options. */
-function NothingOpen({ teamKey, close }: { teamKey: string; close: (afterPick: boolean) => void }) {
+/** With nothing to pick: says so (`heading`) and offers the empty slot's two actions, as options. */
+function NothingOpen({
+  teamKey,
+  close,
+  heading,
+}: {
+  teamKey: string;
+  close: (afterPick: boolean) => void;
+  heading: string;
+}) {
   const id = useId();
   const setWorkspacePaletteOpen = useUiStore((s) => s.setWorkspacePaletteOpen);
   // `movesFocus`: the palette takes focus; a starting agent may never, so focus goes back.
@@ -415,7 +548,7 @@ function NothingOpen({ teamKey, close }: { teamKey: string; close: (afterPick: b
   return (
     <>
       <p id={`${id}-heading`} className="px-1.5 pt-1 text-xs text-muted-foreground">
-        No workspaces are open.
+        {heading}
       </p>
       <div
         role="listbox"

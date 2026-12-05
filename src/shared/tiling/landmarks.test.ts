@@ -3,10 +3,13 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
+  MAIN_RIGHT_SLOT_LANDMARK_ORDER,
   MAIN_SLOT_LANDMARK_ORDER,
+  RIGHT_SLOT_LANDMARK_ORDER,
   focusLandmark,
   focusedLandmarkStop,
   registerLandmark,
+  registerLandmarkEntry,
   registerLandmarkPart,
   type LandmarkStop,
 } from "./landmarks";
@@ -73,6 +76,89 @@ describe("the F6 landmarks", () => {
     // Back again, the bottom before the right edge.
     const back = [1, 2, 3].map(() => (focusLandmark(-1, MAIN_SLOT_LANDMARK_ORDER), at()));
     expect(back).toEqual(["dock", "area:bottom", "pinned-edge"]);
+  });
+
+  it("with the right slot, visits right after main and before the bottom, and back", () => {
+    region("dock");
+    region("tiles");
+    region("workspace-header");
+    region("strip");
+    region("area:right");
+    region("nav");
+    region("title-bar");
+    const seen = [1, 2, 3, 4, 5, 6, 7].map(
+      () => (focusLandmark(1, RIGHT_SLOT_LANDMARK_ORDER), at()),
+    );
+    expect(seen).toEqual([
+      "title-bar",
+      "nav",
+      "area:right",
+      "strip",
+      "workspace-header",
+      "tiles",
+      "dock",
+    ]);
+    const back = [1, 2, 3].map(() => (focusLandmark(-1, RIGHT_SLOT_LANDMARK_ORDER), at()));
+    expect(back).toEqual(["tiles", "workspace-header", "strip"]);
+  });
+
+  it("with main a slot too, right takes the right edge's place: main, its dividers, right, then the bottom", () => {
+    region("dock");
+    region("area:bottom");
+    region("area:right");
+    region("dividers");
+    region("tiles");
+    region("strip");
+    region("nav");
+    region("title-bar");
+    const seen = [1, 2, 3, 4, 5, 6, 7, 8].map(
+      () => (focusLandmark(1, MAIN_RIGHT_SLOT_LANDMARK_ORDER), at()),
+    );
+    expect(seen).toEqual([
+      "title-bar",
+      "nav",
+      "strip",
+      "tiles",
+      "dividers",
+      "area:right",
+      "area:bottom",
+      "dock",
+    ]);
+  });
+
+  it("enters a stop at its entry drawn outside it (a slot's label), and counts focus there as the stop's", () => {
+    region("nav");
+    const right = region("area:right");
+    region("tiles");
+    const label = document.body.appendChild(document.createElement("button"));
+    label.textContent = "label";
+    unregisters.push(registerLandmarkEntry("area:right", label));
+    buttonOf(right).focus();
+    focusLandmark(1, RIGHT_SLOT_LANDMARK_ORDER);
+    focusLandmark(-1, RIGHT_SLOT_LANDMARK_ORDER);
+    // The entry first, not where focus last was in the stop.
+    expect(document.activeElement).toBe(label);
+    expect(focusedLandmarkStop()).toBe("area:right");
+    focusLandmark(1, RIGHT_SLOT_LANDMARK_ORDER);
+    expect(at()).toBe("tiles");
+  });
+
+  it("keeps a stop whose element is hidden in the walk while its entry shows (a slot at rest)", () => {
+    region("nav");
+    region("area:right").hidden = true;
+    region("tiles");
+    const label = document.body.appendChild(document.createElement("button"));
+    unregisters.push(registerLandmarkEntry("area:right", label));
+    focusLandmark(1, RIGHT_SLOT_LANDMARK_ORDER);
+    focusLandmark(1, RIGHT_SLOT_LANDMARK_ORDER);
+    expect(document.activeElement).toBe(label);
+    expect(focusedLandmarkStop()).toBe("area:right");
+    focusLandmark(1, RIGHT_SLOT_LANDMARK_ORDER);
+    expect(at()).toBe("tiles");
+    // With neither shown, it is skipped.
+    label.remove();
+    focusLandmark(-1, RIGHT_SLOT_LANDMARK_ORDER);
+    expect(at()).toBe("nav");
   });
 
   it("visits an area's own stop after the dividers, or after the tiles in an order without them", () => {

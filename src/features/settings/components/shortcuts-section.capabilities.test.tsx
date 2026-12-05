@@ -165,23 +165,26 @@ describe("Settings → Shortcuts with the bottom slot", () => {
 });
 
 describe("Settings → Shortcuts with the right slot", () => {
-  const BAR = ["viewer.toggle-right-pane", "viewer.toggle-pane-full-screen"];
+  const FULL_SCREEN = "viewer.toggle-pane-full-screen";
+  const TOGGLE = "viewer.toggle-right-pane";
   afterEach(() => {
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
   });
 
-  it("lists no row for the right bar's toggle or the pane full screen", () => {
+  it("lists ⌘J as the right area's toggle and no row for the pane full screen", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     useViewerStore.getState().applyLayout({ kind: "rightSlot", on: true });
     render(<ShortcutsSection query="" />);
-    for (const id of BAR) expect(screen.queryByTestId(`shortcut-row-${id}`), id).toBeNull();
+    expect(screen.queryByTestId(`shortcut-row-${FULL_SCREEN}`)).toBeNull();
+    expect(screen.getByTestId(`shortcut-row-${TOGGLE}`)).toHaveTextContent("Toggle Right Area");
     expect(screen.getByTestId(EXPORT_ROW)).toBeInTheDocument();
   });
 
   it("lists them with the bottom slot alone", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     render(<ShortcutsSection query="" />);
-    for (const id of BAR) expect(screen.getByTestId(`shortcut-row-${id}`), id).toBeInTheDocument();
+    for (const id of [TOGGLE, FULL_SCREEN])
+      expect(screen.getByTestId(`shortcut-row-${id}`), id).toBeInTheDocument();
   });
 });

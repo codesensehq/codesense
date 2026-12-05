@@ -36,8 +36,13 @@ interface Dependencies {
 interface MemberRecovery {
   target: RuntimeMemberTarget;
   authority?: string;
+  /** The target and authority: a change stops the member and re-reads the host. */
   signature: string;
+  /** The tabs: a change updates `sessions` in place and reads only unread sessions. */
+  tabs: string;
   sessions: string[];
+  /** Sessions a completed read covered, whether or not it held their activity. */
+  read: Set<string>;
   baseline: Map<string, ActivitySnapshot>;
   pending: { snapshot: ActivitySnapshot; receivedAt: number }[];
   loading: boolean;
@@ -90,7 +95,7 @@ export function createActivityRecovery(deps: Dependencies) {
     member.baseline.set(snapshot.session, snapshot);
     deps.apply(snapshot, sentAt, receivedAt);
   }
-  function fetch(member: MemberRecovery) {
+  function fetch(member: MemberRecovery, recovering = member.sessions) {
     if (!current(member) || member.loading || member.pendingRequest) return;
     clearTimeout(member.retry);
     member.loading = true;
@@ -98,7 +103,8 @@ export function createActivityRecovery(deps: Dependencies) {
     const attempt = ++member.attempt;
     member.pendingRequest = attempt;
     const sentAt = deps.sequence();
-    deps.unavailable(member.sessions, "recovering");
+    const asked = member.sessions;
+    deps.unavailable(recovering, "recovering");
     member.deadline = setTimeout(() => {
       if (current(member) && member.attempt === attempt) {
         member.attempt++;
@@ -121,6 +127,7 @@ export function createActivityRecovery(deps: Dependencies) {
             unavailable(member);
             return;
           }
+          member.read = new Set(asked);
           if (reply.availability === "upgrade-required") {
             member.loading = false;
             member.ready = true;
@@ -206,6 +213,27 @@ export function createActivityRecovery(deps: Dependencies) {
     if (snapshot.revision <= previous.revision) return;
     apply(member, snapshot, deps.sequence(), receivedAt);
   }
+  /** A tab change on an unchanged target: the sessions already read keep their
+   * activity, and only the ones no read has covered are fetched and marked recovering. */
+  function retab(member: MemberRecovery, tabs: string, admitted: string[]) {
+    member.tabs = tabs;
+    member.sessions = admitted;
+    // A session that leaves and comes back is read again.
+    for (const id of [...member.read])
+      if (!admitted.includes(id)) {
+        member.read.delete(id);
+        member.baseline.delete(id);
+      }
+    const unread = admitted.filter((id) => !member.read.has(id));
+    if (unread.length === 0) return;
+    if (member.loading || member.pendingRequest !== null) {
+      // The read in flight may predate these sessions: follow it with one more.
+      deps.unavailable(unread, "recovering");
+      member.resyncRequested = true;
+    } else {
+      fetch(member, unread);
+    }
+  }
   function reconcile() {
     if (disposed) return;
     const layout = deps.layout();
@@ -225,21 +253,25 @@ export function createActivityRecovery(deps: Dependencies) {
         continue;
       }
       active.add(key);
-      const signature = JSON.stringify([
-        held.target,
-        held.privateAuthorityEpoch,
+      const signature = JSON.stringify([held.target, held.privateAuthorityEpoch]);
+      const tabs = JSON.stringify(
         Object.values(held.workspaces).flatMap((ws) =>
           ws.tabs.map((tab) => [tab.session, tab.state]),
         ),
-      ]);
+      );
       let member = members.get(key);
-      if (member?.signature === signature) continue;
+      if (member?.signature === signature) {
+        if (member.tabs !== tabs) retab(member, tabs, admitted);
+        continue;
+      }
       if (member) stop(member);
       member = {
         target: held.target,
         authority: held.privateAuthorityEpoch,
         signature,
+        tabs,
         sessions: admitted,
+        read: new Set(),
         baseline: new Map(),
         pending: [],
         loading: false,

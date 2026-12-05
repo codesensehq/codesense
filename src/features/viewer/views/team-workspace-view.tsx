@@ -94,6 +94,7 @@ import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
 import { openFileInTiles } from "../lib/tile-key-actions";
+import { openNavFileInFileArea } from "@/features/shell/file-area/file-area";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
 import {
@@ -926,6 +927,25 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     [navRepoPath, teamKey, privateFiles],
   );
 
+  // A nav file click opens the file in the file area beside main's workspace; where the area
+  // doesn't take it (or the click asks for an anchor, a new tab or the layout kept), as today.
+  const handleNavFileSelect = useCallback(
+    (
+      filePath: string,
+      options?: { openInNewTab?: boolean; hash?: string; keepLayout?: boolean },
+    ) => {
+      if (
+        !options?.hash &&
+        !options?.keepLayout &&
+        !options?.openInNewTab &&
+        openNavFileInFileArea(teamKey, filePath, privateFiles.get(filePath))
+      )
+        return;
+      handleFileSelect(filePath, options);
+    },
+    [handleFileSelect, teamKey, privateFiles],
+  );
+
   // SLW-FX-22: ⌘P forwarded from a focused HTML iframe (which swallows the
   // keydown) reaches the SAME quick-open the parent keydown handler fires —
   // html↔markdown parity. Memoized (like handleFileSelect) so the HtmlViewer
@@ -1619,7 +1639,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
                   }
                   repoPath={navRepoPath}
                   selectedPath={activeTabPath}
-                  onFileSelect={handleFileSelect}
+                  onFileSelect={handleNavFileSelect}
                   onFileDoubleClick={handleFileDoubleClick}
                   onDrillPathChange={handleDrillPathChange}
                   onStatusChange={handleNavStatusChange}

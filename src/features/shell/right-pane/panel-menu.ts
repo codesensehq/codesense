@@ -11,7 +11,11 @@ import { useEffect } from "react";
 import { logger } from "@/shared/lib/logger";
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { readTileKeysFlag, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
-import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import {
+  NAV_MENU_ITEMS,
+  SHORTCUT_ACTIONS,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { rebuildMenu, type NavMenuEntry, type PanelMenuEntry } from "@/tauri/commands";
@@ -22,6 +26,8 @@ import {
   usePanelRegistry,
   type PanelDefinition,
 } from "./panel-registry";
+import { useSlotAreas } from "../slots/slot-areas";
+
 import { addPanelToRightPane, removePanelFromRightPane } from "./right-pane-actions";
 import { findPanelLocation } from "./right-pane-layout";
 
@@ -59,10 +65,11 @@ export function buildPanelMenuEntries(): PanelMenuEntry[] {
 /** Build the curated nav entries for the native Go submenu: the registry's
  *  authoritative {@link NAV_MENU_ITEMS} with each id's live effective accelerator
  *  resolved at build time, so a rebind/relabel in Settings flows through on the
- *  next rebuild with no Rust change and no duplicated keystroke. A `hidden` action is left out. */
+ *  next rebuild with no Rust change and no duplicated keystroke. A `hidden` action, or one that
+ *  can't act where focus is (`unavailableReason`), is left out. */
 export function buildNavMenuEntries(): NavMenuEntry[] {
   return NAV_MENU_ITEMS.filter(
-    (item) => !SHORTCUT_ACTIONS.find((action) => action.id === item.id)?.hidden?.(),
+    (item) => !leftOut(SHORTCUT_ACTIONS.find((action) => action.id === item.id)),
   ).map((item) => ({
     id: item.id,
     label: item.label,
@@ -84,10 +91,16 @@ export function buildMenuLabels(): Record<string, string> {
   );
 }
 
-/** The registry actions gone for this session (`hidden`), so their native items are left out:
- *  the right bar's toggles under the right slot. */
+/** Whether an action's native item is left out now: gone for this session (`hidden`), or unable
+ *  to act where focus is (`unavailableReason`). */
+function leftOut(action: ShortcutAction | undefined): boolean {
+  return !!action && (!!action.hidden?.() || !!action.unavailableReason?.());
+}
+
+/** The registry actions whose native items are left out now (`leftOut`): the right bar's toggles
+ *  under the right slot, Arrange and Even sizes while the right slot has focus. */
 function buildMenuHidden(): string[] {
-  return SHORTCUT_ACTIONS.filter((action) => action.hidden?.()).map((action) => action.id);
+  return SHORTCUT_ACTIONS.filter(leftOut).map((action) => action.id);
 }
 
 /** Rebuild the native menu with the current shortcut overrides + panels + nav + names + the
@@ -139,7 +152,7 @@ function menuMembershipSignature(): string {
     .filter((p) => findPanelLocation(layout, p.id) !== null)
     .map((p) => p.id);
   const slot = isRightSlot(useViewerStore.getState()) ? "right-slot" : "";
-  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}|${slot}`;
+  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}|${slot}|${buildMenuHidden().join(",")}`;
 }
 
 /** Keep the native Panels submenu in sync with the registry + layout
@@ -171,10 +184,17 @@ export function useRightPaneMenuSync(): void {
     };
     const unsubRegistry = usePanelRegistry.subscribe(onChange);
     const unsubViewer = useViewerStore.subscribe(onChange);
+    // The area focus is in decides which actions can act (`unavailableReason`): only a change of
+    // it is read, and the signature rebuilds the menu only when what it leaves out flips (focus
+    // moving into or out of right), not on every focus move.
+    const unsubAreas = useSlotAreas.subscribe((s, was) => {
+      if (s.focused !== was.focused) onChange();
+    });
     return () => {
       live = false;
       unsubRegistry();
       unsubViewer();
+      unsubAreas();
     };
   }, []);
 }

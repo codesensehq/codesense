@@ -103,7 +103,24 @@ describe("InboxSplit", () => {
     expect(rail).toContainElement(screen.getByTestId("card"));
   });
 
-  it("hides during recovery without remounting the selected conversation", async () => {
+  it("stays shown through a re-read without remounting the selected conversation", async () => {
+    const snapshot = (revision: number) => ({
+      session: TAB.sessionId,
+      identity: {
+        hostBootId: "split-host",
+        sessionIncarnation: "split-shell",
+        invocationId: "split-agent",
+      },
+      revision,
+      turnGeneration: 0,
+      provider: "codex" as const,
+      state: "idle" as const,
+      observed: true,
+      limited: false,
+      exit: null,
+      asks: [],
+    });
+    act(() => useAgentStateStore.getState().recordActivity(snapshot(1), 0));
     render(
       <div data-surface="terminal">
         <InboxSplit tab={TAB} teamKey="o:t">
@@ -120,28 +137,10 @@ describe("InboxSplit", () => {
     );
     fireEvent.click(screen.getByText("Select conversation"));
     act(() => useAgentStateStore.getState().activityUnavailable([TAB.sessionId], "recovering"));
-    expect(rail).not.toBeVisible();
-    act(() =>
-      useAgentStateStore.getState().recordActivity(
-        {
-          session: TAB.sessionId,
-          identity: {
-            hostBootId: "split-host",
-            sessionIncarnation: "split-shell",
-            invocationId: crypto.randomUUID(),
-          },
-          revision: 1,
-          turnGeneration: 0,
-          provider: "codex",
-          state: "idle",
-          observed: true,
-          limited: false,
-          exit: null,
-          asks: [],
-        },
-        0,
-      ),
-    );
+    expect(screen.getByTestId("chat-overlay")).toBe(rail);
+    expect(rail).toBeVisible();
+    expect(screen.getByText("Selected conversation")).toBeVisible();
+    act(() => useAgentStateStore.getState().recordActivity(snapshot(2), 0));
     expect(screen.getByTestId("chat-overlay")).toBe(rail);
     expect(rail).toBeVisible();
     expect(screen.getByText("Selected conversation")).toBeVisible();

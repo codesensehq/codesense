@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The file area's state: the tabs a nav file click opens to the right of main's workspace, the
+ * one it shows, and the width the person dragged it to. It is window state, kept in the viewer
+ * store beside the right pane's and saved with the window (`fileArea`): it belongs to no
+ * workspace, so no layout tree, group file or layout undo ever holds it.
+ *
+ * The area is open while it holds a tab: closing the last tab closes it, and its width stays for
+ * the next time it opens. The ops here are pure; the actions that write the store are
+ * `features/shell/file-area/file-area.ts`.
+ */
+
+export interface FileAreaState {
+  /** The tile keys of the area's tabs, in order. */
+  tabs: readonly string[];
+  /** The tab it shows, one of `tabs`; null while it holds none. */
+  active: string | null;
+  /** Main's share (0..1) of the row main and the area split, as the divider was last dragged; null
+   *  until it is, which opens the area at half of main's width. */
+  split: number | null;
+}
+
+export const EMPTY_FILE_AREA: FileAreaState = { tabs: [], active: null, split: null };
+
+/** Main's share of the row while the area opens at half of main's width. */
+export const FILE_AREA_DEFAULT_SPLIT = 0.5;
+
+/** Whether the area is open: it holds a tab. */
+export function isFileAreaOpen(area: FileAreaState): boolean {
+  return area.tabs.length > 0;
+}
+
+/** `area` with `key` shown: activated where it is a tab already, else added after the shown tab. */
+export function openInFileArea(area: FileAreaState, key: string): FileAreaState {
+  if (area.tabs.includes(key)) return area.active === key ? area : { ...area, active: key };
+  const at = area.active === null ? area.tabs.length : area.tabs.indexOf(area.active) + 1;
+  return { ...area, tabs: [...area.tabs.slice(0, at), key, ...area.tabs.slice(at)], active: key };
+}
+
+/** `area` with `key` shown at `index` (clamped), as a closed tab comes back; activated where it is
+ *  a tab already. */
+export function restoreInFileArea(area: FileAreaState, key: string, index: number): FileAreaState {
+  if (area.tabs.includes(key)) return openInFileArea(area, key);
+  const at = Math.max(0, Math.min(index, area.tabs.length));
+  return { ...area, tabs: [...area.tabs.slice(0, at), key, ...area.tabs.slice(at)], active: key };
+}
+
+/** `area` with `key`'s tab closed. A shown tab hands over to its left neighbour, else its right;
+ *  the last tab leaves the area closed, its width kept. */
+export function closeInFileArea(area: FileAreaState, key: string): FileAreaState {
+  const index = area.tabs.indexOf(key);
+  if (index < 0) return area;
+  const tabs = area.tabs.filter((tab) => tab !== key);
+  if (area.active !== key) return { ...area, tabs };
+  const next = tabs[index - 1] ?? tabs[index] ?? null;
+  return { ...area, tabs, active: next };
+}
+
+/** `area` showing `key`, one of its tabs. */
+export function activateInFileArea(area: FileAreaState, key: string): FileAreaState {
+  return area.tabs.includes(key) && area.active !== key ? { ...area, active: key } : area;
+}
+
+/** A saved `fileArea` as the store keeps it: string tabs once each, a shown tab among them (the
+ *  first when the saved one is not), and a split inside (0, 1); anything else reads as empty. */
+export function sanitizeFileArea(saved: unknown): FileAreaState {
+  if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return EMPTY_FILE_AREA;
+  const raw = saved as { tabs?: unknown; active?: unknown; split?: unknown };
+  const tabs = Array.isArray(raw.tabs)
+    ? [...new Set(raw.tabs.filter((tab): tab is string => typeof tab === "string" && !!tab))]
+    : [];
+  const active =
+    typeof raw.active === "string" && tabs.includes(raw.active) ? raw.active : (tabs[0] ?? null);
+  const split =
+    typeof raw.split === "number" && Number.isFinite(raw.split) && raw.split > 0 && raw.split < 1
+      ? raw.split
+      : null;
+  return { tabs, active, split };
+}
