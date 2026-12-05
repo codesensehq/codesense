@@ -398,6 +398,27 @@ describe("an agent tab in a narrow tile", () => {
 
   it("+N wears the most urgent mark of the tabs folded into it", async () => {
     barWidth = 250;
+    // The fold is measured: each tab 100 px, "+N" 40, and a lane of 180 px holds only the shown one.
+    const rect = (width: number) => ({
+      width,
+      height: 24,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: 24,
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.hasAttribute("data-tile-tab")) return rect(100) as DOMRect;
+      if (this.hasAttribute("data-tile-tab-more")) return rect(40) as DOMRect;
+      return rect(0) as DOMRect;
+    });
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.querySelector(":scope > [role='tablist']") ? 180 : 0;
+    });
     useManagedSessionStore.setState({
       pendingAsks: { q1: { sessionId: "so", question: "Ship it?" } },
     } as never);
@@ -407,6 +428,7 @@ describe("an agent tab in a narrow tile", () => {
     expect(more.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("question");
     act(() => useManagedSessionStore.setState({ pendingAsks: {} }));
     expect(more.querySelector('[data-mark="question"]')).toBeNull();
+    vi.restoreAllMocks();
   });
 
   it("+N wears no mark while every folded tab is a file's", async () => {

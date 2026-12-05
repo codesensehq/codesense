@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -332,7 +332,33 @@ describe("TileTabBar under the tiles' drag", () => {
   });
 });
 
+/** Each tab draws 100 px wide, "+N" 40 px, and the lane `room` px. */
+function layOut(room: number) {
+  const rect = (width: number) => ({
+    width,
+    height: 24,
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: 24,
+  });
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this.hasAttribute("data-tile-tab")) return rect(100) as DOMRect;
+    if (this.hasAttribute("data-tile-tab-more")) return rect(40) as DOMRect;
+    return rect(0) as DOMRect;
+  });
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return this.querySelector(":scope > [role='tablist']") ? room : 0;
+  });
+}
+
 describe("TileTabBar in a narrow tile", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   const tab = (n: number, name = `docs/plans/tab-${n}.md`): TileTab => ({
     key: `doc:acme:core/tab-${n}.md`,
     kind: "file",
@@ -344,7 +370,9 @@ describe("TileTabBar in a narrow tile", () => {
     name: "a very long agent name that cannot fit",
     chip: <span>Team 2</span>,
   };
+  // The lane keeps what the bar's controls leave of the tile's width: 70 px here.
   function narrow(width: number, props: Partial<Parameters<typeof TileTabBar>[0]> = {}) {
+    layOut(width - 70);
     const tabs = props.tabs ?? [tab(1), tab(2), tab(3), tab(4)];
     return render(
       <TooltipProvider>
@@ -454,15 +482,15 @@ describe("TileTabBar in a narrow tile", () => {
     expect(items[1].querySelector('[data-tile-tab-problem="crashed"]')).not.toBeNull();
   });
 
-  it("at 420 px the waiting tabs take the slots after the active one, ahead of the others", () => {
+  it("folds by what is measured: a wide tab takes the room two would, and +N says who waits", () => {
     const tabs = [tab(1), tab(2), tab(3), waitingTab("dev")];
     narrow(420, { tabs });
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
       "docs/plans/tab-1.md",
       "docs/plans/tab-2.md",
-      "dev, waiting for you",
+      "docs/plans/tab-3.md",
     ]);
-    expect(screen.getByRole("button", { name: "1 more tabs" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "1 more tabs, 1 waiting for you" })).toBeTruthy();
   });
 
   it("+N lists the folded tabs and picks one through onSelect", async () => {

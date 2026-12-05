@@ -215,6 +215,8 @@ export interface TileTabBarProps {
 
 /** The gap between a column bar's pills, and before its "+N". */
 const COLUMN_GAP_PX = 4;
+/** The gap between a tile bar's tabs (`gap-0.5`). */
+const TILE_GAP_PX = 2;
 
 /** How far the tabs past a drop gap slide to open it. */
 const GAP_PX = 24;
@@ -252,22 +254,6 @@ const PLUS =
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
-/** The tabs drawn in a bar that fits `fits`: the active one, then the waiting ones, then the
- *  first others, as many as fit (always the active one), in bar order; and the rest, for +N. */
-function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
-  if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
-  const first = [
-    ...tabs.filter((t) => t.key === activeKey),
-    ...tabs.filter((t) => t.key !== activeKey && t.waiting),
-    ...tabs.filter((t) => t.key !== activeKey && !t.waiting),
-  ];
-  const keep = new Set(first.slice(0, Math.max(1, fits)).map((t) => t.key));
-  return {
-    shown: tabs.filter((t) => keep.has(t.key)),
-    folded: tabs.filter((t) => !keep.has(t.key)),
-  };
-}
-
 export function TileTabBar({
   tabs: allTabs,
   activeKey,
@@ -299,11 +285,17 @@ export function TileTabBar({
   const plusRef = useRef<HTMLButtonElement>(null);
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
-  // A column bar measures what fits in its cell; a tile's bar counts it from the tile's size.
+  // Both bars measure what fits in their lane, the room their controls leave.
   const laneRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const foldRef = useRef<HTMLButtonElement>(null);
-  const [foldRefs] = useState(() => ({ lane: laneRef, list: listRef, fold: foldRef }));
+  const plusWrapRef = useRef<HTMLDivElement>(null);
+  const [foldRefs] = useState(() => ({
+    lane: laneRef,
+    list: listRef,
+    fold: foldRef,
+    after: plusWrapRef,
+  }));
   // A column bar's hide button moves into ⋯ when the cell cannot hold both.
   const barRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -315,18 +307,14 @@ export function TileTabBar({
     hide: hideRef,
   }));
   const hideInMenu = useHideInMenu(!!column?.hide, hideRefs, COLUMN_GAP_PX);
-  const columnFolded = useColumnFold(
-    column ? allTabs.map((t) => t.key) : null,
+  const foldedKeys = useColumnFold(
+    allTabs.map((t) => t.key),
     activeKey,
     foldRefs,
-    COLUMN_GAP_PX,
+    column ? COLUMN_GAP_PX : TILE_GAP_PX,
   );
-  const { shown: tabs, folded } = column
-    ? {
-        shown: allTabs.filter((t) => !columnFolded.includes(t.key)),
-        folded: allTabs.filter((t) => columnFolded.includes(t.key)),
-      }
-    : splitFit(allTabs, activeKey, fit.fits);
+  const tabs = allTabs.filter((t) => !foldedKeys.includes(t.key));
+  const folded = allTabs.filter((t) => foldedKeys.includes(t.key));
   // Waiting tabs past what fits fold into +N, which says so.
   const foldedWaiting = folded.filter((t) => t.waiting).length;
   // So do crashed and offline agents', marked with the worse of them.
@@ -483,6 +471,63 @@ export function TileTabBar({
     pillRefs.current[to]?.focus();
   };
 
+  const newTab = newTabMenu ? (
+    <Popover open={newTabOpen} onOpenChange={onNewTabOpenChange}>
+      <InfoTip label="New tab" side="top">
+        <PopoverAnchor asChild>
+          <button
+            ref={plusRef}
+            type="button"
+            aria-label="New tab"
+            aria-haspopup="dialog"
+            aria-expanded={newTabOpen}
+            onClick={() => {
+              if (newTabOpen) onNewTabOpenChange?.(false);
+              else if (onNewTab) onNewTab();
+              else onNewTabOpenChange?.(true);
+            }}
+            className={PLUS}
+          >
+            <Plus size={ICON_SIZE} />
+          </button>
+        </PopoverAnchor>
+      </InfoTip>
+      <PopoverContent
+        align="start"
+        aria-label="New tab in this tile"
+        className="w-60 gap-0 p-1"
+        // A press on + itself toggles the menu shut through its click.
+        onInteractOutside={(e) => {
+          if (plusRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        onEscapeKeyDown={() => {
+          newTabEscRef.current = true;
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault();
+          if (newTabEscRef.current) plusRef.current?.focus();
+          newTabEscRef.current = false;
+        }}
+      >
+        {newTabMenu}
+      </PopoverContent>
+    </Popover>
+  ) : (
+    onNewTab && (
+      <InfoTip label="New tab" side="top">
+        <button
+          type="button"
+          aria-label="New tab"
+          aria-haspopup="dialog"
+          onClick={onNewTab}
+          className={PLUS}
+        >
+          <Plus size={ICON_SIZE} />
+        </button>
+      </InfoTip>
+    )
+  );
+
   return (
     <div
       ref={barRef}
@@ -540,7 +585,9 @@ export function TileTabBar({
             ? // Never narrower than the active pill's floor and +N: the controls before ⋯ give
               // way first.
               `flex flex-1 items-end gap-1 ${folded.length > 0 ? "min-w-[120px]" : "min-w-[72px]"}`
-            : "contents"
+            : // A tile's lane takes what its controls leave, so its tabs are measured against it;
+              // its + sits in the lane, after +N.
+              "flex min-w-0 flex-1 items-center gap-0.5"
         }
       >
         <div
@@ -663,9 +710,7 @@ export function TileTabBar({
                   </span>
                   <MiddleTruncate
                     data-tile-tab-name=""
-                    data-fit-text={
-                      column ? (fit.folders ? tab.name : leafName(tab.name)) : undefined
-                    }
+                    data-fit-text={fit.folders ? tab.name : leafName(tab.name)}
                     text={fit.folders ? tab.name : leafName(tab.name)}
                     // In a narrow tile an agent tab not shown is its face and mark; its name stays
                     // in its tooltip and accessible name.
@@ -804,6 +849,11 @@ export function TileTabBar({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        {!column && newTab && (
+          <div ref={plusWrapRef} className="flex flex-shrink-0 items-center">
+            {newTab}
+          </div>
+        )}
       </div>
       {tabMenuItems && (
         <DropdownMenu open onOpenChange={(open) => !open && setTabMenu(null)}>
@@ -823,62 +873,7 @@ export function TileTabBar({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {newTabMenu ? (
-        <Popover open={newTabOpen} onOpenChange={onNewTabOpenChange}>
-          <InfoTip label="New tab" side="top">
-            <PopoverAnchor asChild>
-              <button
-                ref={plusRef}
-                type="button"
-                aria-label="New tab"
-                aria-haspopup="dialog"
-                aria-expanded={newTabOpen}
-                onClick={() => {
-                  if (newTabOpen) onNewTabOpenChange?.(false);
-                  else if (onNewTab) onNewTab();
-                  else onNewTabOpenChange?.(true);
-                }}
-                className={PLUS}
-              >
-                <Plus size={ICON_SIZE} />
-              </button>
-            </PopoverAnchor>
-          </InfoTip>
-          <PopoverContent
-            align="start"
-            aria-label="New tab in this tile"
-            className="w-60 gap-0 p-1"
-            // A press on + itself toggles the menu shut through its click.
-            onInteractOutside={(e) => {
-              if (plusRef.current?.contains(e.target as Node)) e.preventDefault();
-            }}
-            onEscapeKeyDown={() => {
-              newTabEscRef.current = true;
-            }}
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              if (newTabEscRef.current) plusRef.current?.focus();
-              newTabEscRef.current = false;
-            }}
-          >
-            {newTabMenu}
-          </PopoverContent>
-        </Popover>
-      ) : (
-        onNewTab && (
-          <InfoTip label="New tab" side="top">
-            <button
-              type="button"
-              aria-label="New tab"
-              aria-haspopup="dialog"
-              onClick={onNewTab}
-              className={PLUS}
-            >
-              <Plus size={ICON_SIZE} />
-            </button>
-          </InfoTip>
-        )
-      )}
+      {column && newTab}
       {editingGroup && onRenameGroup && (
         <GroupNameField
           name={groupName?.() ?? ""}

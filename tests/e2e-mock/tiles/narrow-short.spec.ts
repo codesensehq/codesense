@@ -32,8 +32,9 @@ test("a tile goes narrow, short and back on one body node, its frame loaded once
   await host.call("sizes", [], [37, 63]);
   await expect.poll(size).toBe("xs");
   const bar = page.locator('[data-tile-frame="ws-a"] [data-testid="tile-tab-bar"]');
-  await expect(bar.getByRole("tab")).toHaveCount(1);
-  await expect(bar.getByRole("button", { name: "2 more tabs" })).toBeVisible();
+  // The bar measures its tabs: the two that fit show, and the third folds into +N.
+  await expect(bar.getByRole("tab")).toHaveCount(2);
+  await expect(bar.getByRole("button", { name: "1 more tabs" })).toBeVisible();
   const axe = await new AxeBuilder({ page })
     .include('[data-tile-frame="ws-a"] [data-testid="tile-tab-bar"]')
     .withTags(["wcag2a", "wcag2aa"])
