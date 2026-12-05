@@ -97,7 +97,7 @@ const NUMBERED = SHORTCUT_ACTIONS.filter((a) => /^viewer\.jump-workspace-\d+$/.t
 const anyWorking = (counts: MarkCounts | undefined) =>
   (counts?.thinking ?? 0) + (counts?.tool ?? 0) > 0;
 
-export const CHIP_CLASS =
+const CHIP_CLASS =
   "flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded px-1.5 hover:bg-accent/40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
 
 /** A pill in the title bar: a segment of the nav switch's track, text only. */
