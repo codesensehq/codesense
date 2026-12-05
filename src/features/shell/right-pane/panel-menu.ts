@@ -78,8 +78,9 @@ export function buildNavMenuEntries(): NavMenuEntry[] {
 }
 
 /** The native menu items whose name follows app state, each pushed with the registry's name for
- *  it now: ⌘J's reads "Toggle Right Bar" with the tiles flag on. */
-const NAMED_MENU_ITEMS = ["viewer.toggle-right-pane"];
+ *  it now: ⌘J's reads "Toggle Right Bar" with the tiles flag on, and ⌥⌘B's "Show File Area"
+ *  while the area is hidden. */
+const NAMED_MENU_ITEMS = ["viewer.toggle-right-pane", "viewer.toggle-file-area"];
 
 /** Each {@link NAMED_MENU_ITEMS} id's name in the registry, for the native menu. */
 export function buildMenuLabels(): Record<string, string> {
@@ -152,7 +153,8 @@ function menuMembershipSignature(): string {
     .filter((p) => findPanelLocation(layout, p.id) !== null)
     .map((p) => p.id);
   const slot = isRightSlot(useViewerStore.getState()) ? "right-slot" : "";
-  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}|${slot}|${buildMenuHidden().join(",")}`;
+  const fileArea = useViewerStore.getState().fileArea.hidden ? "area-hidden" : "";
+  return `${labels.slice().sort().join(",")}|${present.slice().sort().join(",")}|${slot}|${fileArea}|${buildMenuHidden().join(",")}`;
 }
 
 /** Keep the native Panels submenu in sync with the registry + layout

@@ -6,7 +6,8 @@
  * workspace, so no layout tree, group file or layout undo ever holds it.
  *
  * The area is open while it holds a tab: closing the last tab closes it, and its width stays for
- * the next time it opens. The ops here are pure; the actions that write the store are
+ * the next time it opens. An open area can be hidden, which keeps its tabs: it draws nothing until
+ * it is shown again, by the button that says so, ⌥⌘B, or a nav file click. The ops here are pure; the actions that write the store are
  * `features/shell/file-area/file-area.ts`.
  */
 
@@ -18,9 +19,16 @@ export interface FileAreaState {
   /** Main's share (0..1) of the row main and the area split, as the divider was last dragged; null
    *  until it is, which opens the area at half of main's width. */
   split: number | null;
+  /** Hidden: it keeps its tabs, and draws nothing. Never true while it holds none. */
+  hidden: boolean;
 }
 
-export const EMPTY_FILE_AREA: FileAreaState = { tabs: [], active: null, split: null };
+export const EMPTY_FILE_AREA: FileAreaState = {
+  tabs: [],
+  active: null,
+  split: null,
+  hidden: false,
+};
 
 /** Main's share of the row while the area opens at half of main's width. */
 export const FILE_AREA_DEFAULT_SPLIT = 0.5;
@@ -30,11 +38,30 @@ export function isFileAreaOpen(area: FileAreaState): boolean {
   return area.tabs.length > 0;
 }
 
-/** `area` with `key` shown: activated where it is a tab already, else added after the shown tab. */
+/** Whether the area draws: it is open and not hidden. With no workspace open it fills main, so
+ *  hiding it does nothing there (`noWorkspace`). */
+export function isFileAreaShown(area: FileAreaState, noWorkspace: boolean): boolean {
+  return isFileAreaOpen(area) && (!area.hidden || noWorkspace);
+}
+
+/** `area` hidden (or shown again), its tabs kept. An area with no tab has nothing to hide. */
+export function hideInFileArea(area: FileAreaState, hidden: boolean): FileAreaState {
+  const next = hidden && isFileAreaOpen(area);
+  return area.hidden === next ? area : { ...area, hidden: next };
+}
+
+/** `area` with `key` shown: activated where it is a tab already, else added after the shown tab.
+ *  Opening a file shows a hidden area. */
 export function openInFileArea(area: FileAreaState, key: string): FileAreaState {
-  if (area.tabs.includes(key)) return area.active === key ? area : { ...area, active: key };
+  if (area.tabs.includes(key))
+    return area.active === key && !area.hidden ? area : { ...area, active: key, hidden: false };
   const at = area.active === null ? area.tabs.length : area.tabs.indexOf(area.active) + 1;
-  return { ...area, tabs: [...area.tabs.slice(0, at), key, ...area.tabs.slice(at)], active: key };
+  return {
+    ...area,
+    tabs: [...area.tabs.slice(0, at), key, ...area.tabs.slice(at)],
+    active: key,
+    hidden: false,
+  };
 }
 
 /** `area` with `key` shown at `index` (clamped), as a closed tab comes back; activated where it is
@@ -42,7 +69,12 @@ export function openInFileArea(area: FileAreaState, key: string): FileAreaState 
 export function restoreInFileArea(area: FileAreaState, key: string, index: number): FileAreaState {
   if (area.tabs.includes(key)) return openInFileArea(area, key);
   const at = Math.max(0, Math.min(index, area.tabs.length));
-  return { ...area, tabs: [...area.tabs.slice(0, at), key, ...area.tabs.slice(at)], active: key };
+  return {
+    ...area,
+    tabs: [...area.tabs.slice(0, at), key, ...area.tabs.slice(at)],
+    active: key,
+    hidden: false,
+  };
 }
 
 /** `area` with `key`'s tab closed. A shown tab hands over to its left neighbour, else its right;
@@ -51,9 +83,10 @@ export function closeInFileArea(area: FileAreaState, key: string): FileAreaState
   const index = area.tabs.indexOf(key);
   if (index < 0) return area;
   const tabs = area.tabs.filter((tab) => tab !== key);
-  if (area.active !== key) return { ...area, tabs };
+  const hidden = area.hidden && tabs.length > 0;
+  if (area.active !== key) return { ...area, tabs, hidden };
   const next = tabs[index - 1] ?? tabs[index] ?? null;
-  return { ...area, tabs, active: next };
+  return { ...area, tabs, active: next, hidden };
 }
 
 /** `area` showing `key`, one of its tabs. */
@@ -72,10 +105,11 @@ export function moveInFileArea(area: FileAreaState, key: string, to: number): Fi
 }
 
 /** A saved `fileArea` as the store keeps it: string tabs once each, a shown tab among them (the
- *  first when the saved one is not), and a split inside (0, 1); anything else reads as empty. */
+ *  first when the saved one is not), a split inside (0, 1), and hidden only while it holds a tab;
+ *  anything else reads as empty. */
 export function sanitizeFileArea(saved: unknown): FileAreaState {
   if (saved === null || typeof saved !== "object" || Array.isArray(saved)) return EMPTY_FILE_AREA;
-  const raw = saved as { tabs?: unknown; active?: unknown; split?: unknown };
+  const raw = saved as { tabs?: unknown; active?: unknown; split?: unknown; hidden?: unknown };
   const tabs = Array.isArray(raw.tabs)
     ? [...new Set(raw.tabs.filter((tab): tab is string => typeof tab === "string" && !!tab))]
     : [];
@@ -85,5 +119,5 @@ export function sanitizeFileArea(saved: unknown): FileAreaState {
     typeof raw.split === "number" && Number.isFinite(raw.split) && raw.split > 0 && raw.split < 1
       ? raw.split
       : null;
-  return { tabs, active, split };
+  return { tabs, active, split, hidden: raw.hidden === true && tabs.length > 0 };
 }

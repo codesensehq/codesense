@@ -77,6 +77,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "viewer.flip-last-workspace",
   "viewer.reopen-closed-tab",
   "viewer.send-to-workspace",
+  "viewer.toggle-file-area",
   "viewer.focus-landmark-next",
   "viewer.focus-landmark-prev",
   "story.launch-agent",

@@ -173,10 +173,12 @@ test("the file area's tabs sit in the top row over the area, ⋯ at the cell's e
   await expectOverArea(page);
   await expect(area(page).locator("[data-tile-bar]")).toHaveCount(0);
   await expect(area(page).getByRole("tab")).toHaveCount(0);
-  // ⋯ ends the cell.
+  // ⋯ and the hide button after it end the cell.
   const cellBox = await box(cell(page));
   const moreBox = await box(more(page));
-  expect(cellBox.x + cellBox.width - (moreBox.x + moreBox.width)).toBeLessThan(10);
+  const hideBox = await box(cell(page).getByRole("button", { name: "Hide file area" }));
+  expect(hideBox.x).toBeGreaterThanOrEqual(moreBox.x + moreBox.width);
+  expect(cellBox.x + cellBox.width - (hideBox.x + hideBox.width)).toBeLessThan(10);
   // Tabs, as main's viewer tabs: the shown one 32 px, joined to the file below, with no ring.
   expect((await box(pill(page, "notes"))).height).toBe(32);
   expect(await pill(page, "notes").evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");

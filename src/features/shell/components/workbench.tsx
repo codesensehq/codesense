@@ -93,7 +93,7 @@ import {
   usePanelSize,
 } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
-import { FILE_AREA_DEFAULT_SPLIT, isFileAreaOpen } from "@/shared/stores/file-area-state";
+import { FILE_AREA_DEFAULT_SPLIT, isFileAreaShown } from "@/shared/stores/file-area-state";
 import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import {
@@ -279,17 +279,18 @@ export function Workbench() {
   // their row is the divider's last drag, else half each.
   const fileAreaRowRef = useRef<HTMLDivElement>(null);
   const tilesOn = useTilesFlag();
-  const fileAreaShown = useViewerStore(
-    (s) => tilesOn === true && mainSlot && isFileAreaOpen(s.fileArea),
-  );
-  const fileAreaSplit = useViewerStore((s) => s.fileArea.split ?? FILE_AREA_DEFAULT_SPLIT);
-  // With no team on screen, main's slot and the file area beside it hide.
-  const mainHidden = cliTeam && !showTeamEmptyState ? {} : { display: "none" };
   // With no workspace open the area fills main's row: main's slot keeps its place, hidden, and
   // a workspace opened then takes the left again.
   const noWorkspace = useViewerStore(
     (s) => cliTeam === null || (s.workspaces[cliTeam]?.length ?? 0) === 0,
   );
+  // A hidden area keeps its tabs and draws nothing (but fills main with no workspace beside it).
+  const fileAreaShown = useViewerStore(
+    (s) => tilesOn === true && mainSlot && isFileAreaShown(s.fileArea, noWorkspace),
+  );
+  const fileAreaSplit = useViewerStore((s) => s.fileArea.split ?? FILE_AREA_DEFAULT_SPLIT);
+  // With no team on screen, main's slot and the file area beside it hide.
+  const mainHidden = cliTeam && !showTeamEmptyState ? {} : { display: "none" };
   const fileAreaFills = fileAreaShown && noWorkspace;
   // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
   // layouts are restored and the org is known; a second org's when it is first shown.

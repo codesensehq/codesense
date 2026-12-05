@@ -12,6 +12,8 @@ import { isMainSlot } from "@/features/viewer/lib/terminal-column";
 import { useActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-path";
+import { FileAreaShowButton } from "@/features/shell/file-area/file-area-show-button";
+import { useFocusedColumn } from "@/features/shell/lib/use-focused-column";
 import { useLandmark } from "@/shared/tiling/landmarks";
 import { IdentityMenu } from "@/features/shell/components/identity-menu";
 import { TerminalServersTitleBarNotice } from "@/features/machines/components/terminal-servers-notice";
@@ -112,6 +114,17 @@ export function TitleBar() {
   // With the file area open, its tabs sit in a cell over its column, after main's.
   const setTopRowFileTabsSlot = useUiStore((s) => s.setTopRowFileTabsSlot);
   const fileAreaColumn = useUiStore((s) => (topRow ? s.fileAreaColumn : null));
+  // A hidden area keeps its tabs behind a button at the end of main's cell (with a workspace
+  // open: with none the area fills main and has no hiding).
+  const fileAreaHidden = useViewerStore(
+    (s) =>
+      topRow &&
+      s.fileArea.hidden &&
+      s.fileArea.tabs.length > 0 &&
+      (s.workspaces[teamKey]?.length ?? 0) > 0,
+  );
+  // The column holding focus, which the top row marks under its cell.
+  const focusedColumn = useFocusedColumn();
   // The nav cell ends where the first column after the nav begins: main's, else (no workspace
   // open) the file area's, which then fills main.
   const firstColumn = mainColumn ?? fileAreaColumn;
@@ -173,6 +186,7 @@ export function TitleBar() {
           // The nav cell: over the nav's column, so the repo's name truncates only with the nav.
           <div
             data-testid="title-bar-nav-cell"
+            data-column-focused={focusedColumn === "nav" ? "" : undefined}
             className={`flex h-10 min-w-0 flex-shrink-0 items-center self-start overflow-hidden border-r border-border pr-1.5${trafficLights ? "" : " pl-3"}`}
             style={
               firstColumn
@@ -213,12 +227,12 @@ export function TitleBar() {
             <ViewerTabs repoPath={effectiveTabRepoPath} />
           )}
           {topRow && (
-            // Main's workspace pills, portaled in from main's slot, in a cell over main's column.
-            // What the cell leaves of the row (and its own empty space) is title bar: it drags
-            // the window.
+            // Main's cell: its workspace pills, portaled in from main's slot, and the hidden file
+            // area's button. What the cell leaves of the row (and its own empty space) is title
+            // bar: it drags the window.
             <div
-              ref={setTopRowWorkspaceSlot}
-              data-testid="title-bar-workspaces"
+              data-testid="title-bar-main-cell"
+              data-column-focused={focusedColumn === "main" ? "" : undefined}
               className="flex h-10 min-w-0 items-center"
               // With the file area's cell after it, it keeps main's width exactly, so that cell
               // starts over the area; with no workspace open the area fills main, and main's
@@ -230,7 +244,14 @@ export function TitleBar() {
                     ? { display: "none" }
                     : { flex: "1 1 0px" }
               }
-            />
+            >
+              <div
+                ref={setTopRowWorkspaceSlot}
+                data-testid="title-bar-workspaces"
+                className="flex h-10 min-w-0 flex-1 items-center"
+              />
+              {fileAreaHidden && <FileAreaShowButton teamKey={teamKey} />}
+            </div>
           )}
           {topRow && fileAreaColumn && (
             // The file area's tabs (its column tab bar, portaled in from the area) over its
@@ -240,6 +261,7 @@ export function TitleBar() {
               column={fileAreaColumn}
               after={mainColumn}
               testId="title-bar-file-tabs"
+              focused={focusedColumn === "files"}
             />
           )}
           {isConsole && (

@@ -50,8 +50,10 @@ import {
   openPageInFileArea,
   reopenFileAreaTab,
   resetFileAreaForTests,
+  setFileAreaHidden,
   setFileAreaSplit,
   showInWorkspace,
+  toggleFileArea,
 } from "./file-area";
 
 const TEAM = "acme/widgets:default";
@@ -95,7 +97,12 @@ afterEach(() => {
 describe("a nav file click", () => {
   it("opens the file area on the file, saved with the window and in no layout undo", () => {
     expect(openNavFileInFileArea(TEAM, `${ROOT}/a.md`)).toBe(true);
-    expect(area()).toEqual({ tabs: [key("a.md")], active: key("a.md"), split: null });
+    expect(area()).toEqual({
+      tabs: [key("a.md")],
+      active: key("a.md"),
+      split: null,
+      hidden: false,
+    });
     expect(useViewerStore.getState().persistState).toHaveBeenCalled();
     expect(nextLayoutUndo(`foreground:${TEAM}`)).toBeNull();
     expect(useViewerStore.getState().foregroundLayout[TEAM]).toBeUndefined();
@@ -220,7 +227,7 @@ describe("closing the file area's tabs", () => {
     useTileFocus.getState().focusTile(TEAM, "ws:0");
     useTileFocus.getState().blurTiles(TEAM);
     for (const name of ["a.md", "b.md", "c.md"]) await closeFileAreaTab(key(name));
-    expect(area()).toEqual({ tabs: [], active: null, split: 0.4 });
+    expect(area()).toEqual({ tabs: [], active: null, split: 0.4, hidden: false });
     expect(keys.refocusTileCell).toHaveBeenCalledTimes(1);
     expect(keys.refocusTileCell).toHaveBeenCalledWith(TEAM, "ws:0");
   });
@@ -267,5 +274,52 @@ describe("⇧⌘T", () => {
     // Main reopened its own: the area's close is the newest again.
     closed.list = [];
     expect(reopenFileAreaTab()).toBe(true);
+  });
+});
+
+describe("hiding the area", () => {
+  const openTwo = () => {
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    openNavFileInFileArea(TEAM, `${ROOT}/b.md`);
+  };
+
+  it("keeps its tabs while it is hidden, and ⌥⌘B shows it again", () => {
+    openTwo();
+    expect(setFileAreaHidden(true)).toBe(true);
+    expect(area()).toMatchObject({ hidden: true, tabs: [key("a.md"), key("b.md")] });
+    expect(toggleFileArea()).toBe(true);
+    expect(area().hidden).toBe(false);
+    expect(toggleFileArea()).toBe(true);
+    expect(area().hidden).toBe(true);
+  });
+
+  it("does nothing with no workspace open, or no tab to hide", () => {
+    expect(toggleFileArea()).toBe(false);
+    openTwo();
+    mainWithWorkspace({ workspaces: 0 });
+    useViewerStore.setState({ fileArea: { ...area(), tabs: [key("a.md")], active: key("a.md") } });
+    expect(toggleFileArea()).toBe(false);
+    expect(area().hidden).toBe(false);
+  });
+
+  it("shows again on a nav file click, and a page open", () => {
+    openTwo();
+    setFileAreaHidden(true);
+    openNavFileInFileArea(TEAM, `${ROOT}/c.md`);
+    expect(area().hidden).toBe(false);
+    setFileAreaHidden(true);
+    openPageInFileArea(TEAM, "page:settings", false);
+    expect(area().hidden).toBe(false);
+  });
+
+  it("goes back to main's tile when focus was in the area", () => {
+    openTwo();
+    const tab = document.createElement("button");
+    tab.setAttribute("data-file-area", "");
+    document.body.append(tab);
+    tab.focus();
+    useTileFocus.setState({ byTeam: { [TEAM]: { focused: "cell-1", last: "cell-1" } } as never });
+    setFileAreaHidden(true);
+    expect(keys.refocusTileCell).toHaveBeenCalledWith(TEAM, "cell-1");
   });
 });

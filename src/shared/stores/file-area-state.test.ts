@@ -5,7 +5,9 @@ import {
   activateInFileArea,
   closeInFileArea,
   EMPTY_FILE_AREA,
+  hideInFileArea,
   isFileAreaOpen,
+  isFileAreaShown,
   moveInFileArea,
   openInFileArea,
   restoreInFileArea,
@@ -17,10 +19,12 @@ const area = (
   tabs: string[],
   active: string | null,
   split: number | null = null,
+  hidden = false,
 ): FileAreaState => ({
   tabs,
   active,
   split,
+  hidden,
 });
 
 describe("the file area's tabs", () => {
@@ -103,5 +107,42 @@ describe("moving a tab along the strip", () => {
     const three = area(["a", "b", "c"], "b");
     expect(moveInFileArea(three, "b", 1)).toBe(three);
     expect(moveInFileArea(three, "z", 0)).toBe(three);
+  });
+});
+
+describe("hiding the area", () => {
+  it("keeps the tabs and shows nothing, except where the area fills main", () => {
+    const hidden = hideInFileArea(area(["a", "b"], "b", 0.4), true);
+    expect(hidden).toEqual(area(["a", "b"], "b", 0.4, true));
+    expect(isFileAreaOpen(hidden)).toBe(true);
+    expect(isFileAreaShown(hidden, false)).toBe(false);
+    // With no workspace open there is nothing to give the room to.
+    expect(isFileAreaShown(hidden, true)).toBe(true);
+    expect(hideInFileArea(hidden, false)).toEqual(area(["a", "b"], "b", 0.4));
+  });
+
+  it("has nothing to hide with no tab", () => {
+    expect(hideInFileArea(EMPTY_FILE_AREA, true)).toBe(EMPTY_FILE_AREA);
+    expect(isFileAreaShown(EMPTY_FILE_AREA, false)).toBe(false);
+  });
+
+  it("shows again on a nav open, a reopen, and a file already a tab", () => {
+    const hidden = area(["a", "b"], "a", null, true);
+    expect(openInFileArea(hidden, "c")).toEqual(area(["a", "c", "b"], "c"));
+    expect(openInFileArea(hidden, "a")).toEqual(area(["a", "b"], "a"));
+    expect(restoreInFileArea(hidden, "z", 0)).toEqual(area(["z", "a", "b"], "z"));
+  });
+
+  it("closes with its last tab", () => {
+    expect(closeInFileArea(area(["a"], "a", 0.3, true), "a")).toEqual(area([], null, 0.3));
+    expect(closeInFileArea(area(["a", "b"], "a", null, true), "b").hidden).toBe(true);
+  });
+
+  it("is saved with the tabs, and only while there are some", () => {
+    expect(sanitizeFileArea({ tabs: ["a"], active: "a", hidden: true })).toEqual(
+      area(["a"], "a", null, true),
+    );
+    expect(sanitizeFileArea({ tabs: [], hidden: true })).toEqual(EMPTY_FILE_AREA);
+    expect(sanitizeFileArea({ tabs: ["a"], hidden: "yes" }).hidden).toBe(false);
   });
 });

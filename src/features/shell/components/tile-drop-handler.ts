@@ -42,6 +42,7 @@ import { pinKeyOf, pinTileToEdge } from "@/features/viewer/lib/tile-menu-moves";
 import {
   fileAreaBarEl,
   FILE_AREA_CELL,
+  FILE_AREA_SHOW_ATTR,
   reorderFileAreaTab,
   sendFileAreaTabAway,
   takeTabIntoFileArea,
@@ -368,6 +369,9 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   let areaBar: { rect: DOMRect; tabs: BarTab[] } | null = null;
   // The band that stands for the file area while it is closed.
   let closedBand: AreaBand | null = null;
+  // The hidden area's "‹n› tabs" button, while it draws: a tile dropped on it joins the area, which
+  // shows again.
+  let showButton: DOMRect | null = null;
   const bar = (source.kind === "tab" || outside) && press.bar ? barTabs(press.bar) : null;
   const name = press.name ?? nameOfSource(scope, start, source);
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
@@ -410,6 +414,15 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     // Checked before the zones: it holds the top row only, where no tile has any.
     if (closedBand && inside(closedBand.hit, point))
       return { gap: 0, join: null, zone: null, tiles: [], pin: null, area: true, band: true };
+    if (showButton && inside(showButton, point))
+      return {
+        gap: useViewerStore.getState().fileArea.tabs.length,
+        join: null,
+        zone: null,
+        tiles: [],
+        pin: null,
+        area: true,
+      };
     const join = bars.find((b) => inside(b.rect, point)) ?? null;
     if (join)
       return { gap: reorderGap(point.x, join.tabs), join, zone: null, tiles: [], pin: null };
@@ -485,6 +498,9 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         const shownBar = intoArea ? fileAreaBar() : null;
         areaBar = shownBar ? barTabs(shownBar) : null;
         closedBand = intoArea && !shownBar ? closedAreaBand(teamKey, pinEdgeSlot() !== null) : null;
+        showButton = intoArea
+          ? (document.querySelector(`[${FILE_AREA_SHOW_ATTR}]`)?.getBoundingClientRect() ?? null)
+          : null;
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
         // save that rebuilds the same tree is no change. So does a dragged terminal ending,
         // exiting or hidden.

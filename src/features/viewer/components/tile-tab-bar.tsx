@@ -60,6 +60,7 @@ import {
   LayoutDashboard,
   MoreHorizontal,
   Minus,
+  PanelRight,
   Plus,
   StickyNote,
   TerminalSquare,
@@ -71,6 +72,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
@@ -84,7 +87,7 @@ import {
 import { AgentTabIcon } from "./agent-tab-face";
 import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
-import { useColumnFold } from "@/features/viewer/lib/use-column-fold";
+import { useColumnFold, useHideInMenu } from "@/features/viewer/lib/use-column-fold";
 import { InlineRename } from "@/shared/components/inline-rename";
 import { StatusMark } from "@/shared/components/status-mark";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
@@ -192,7 +195,13 @@ export interface TileTabBarProps {
   /** A column tab bar, in the window's top row over its column; `label` names its tab list.
    *  Tab from its last control calls `onTabOut`, which moves focus into the column (the bar's
    *  body, in its tile below) and says whether it did. */
-  column?: { label: string; onTabOut?: () => boolean };
+  column?: {
+    label: string;
+    onTabOut?: () => boolean;
+    /** A hide button after ⋯, which takes it into ⋯ as its last row when the cell is too narrow
+     *  for both, +N and the active pill. `keys` is its shortcut, as the tooltip shows it. */
+    hide?: { label: string; keys: string; onHide: () => void };
+  };
   /** The group's name now, read when its edit opens. Set with `onRenameGroup`. */
   groupName?: () => string;
   /** Renames the group; returns why it can't, else null. Unset, the group has no rename. */
@@ -291,6 +300,17 @@ export function TileTabBar({
   const listRef = useRef<HTMLDivElement>(null);
   const foldRef = useRef<HTMLButtonElement>(null);
   const [foldRefs] = useState(() => ({ lane: laneRef, list: listRef, fold: foldRef }));
+  // A column bar's hide button moves into ⋯ when the cell cannot hold both.
+  const barRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const hideRef = useRef<HTMLButtonElement>(null);
+  const [hideRefs] = useState(() => ({
+    bar: barRef,
+    fold: foldRef,
+    more: moreRef,
+    hide: hideRef,
+  }));
+  const hideInMenu = useHideInMenu(!!column?.hide, hideRefs, COLUMN_GAP_PX);
   const columnFolded = useColumnFold(
     column ? allTabs.map((t) => t.key) : null,
     activeKey,
@@ -329,7 +349,22 @@ export function TileTabBar({
     : (tabs[activeIdx]?.key ?? tabs[0]?.key);
   const active = tabs[activeIdx];
   const activeName = active ? (active.fullName ?? active.name) : "";
-  const menu = tileMenu ?? (active && menuOf?.(active.key));
+  const ownMenu = tileMenu ?? (active && menuOf?.(active.key));
+  // Too narrow for the hide button, its row ends ⋯.
+  const hide = column?.hide;
+  const menu =
+    hide && hideInMenu ? (
+      <>
+        {ownMenu}
+        {ownMenu && <DropdownMenuSeparator />}
+        <DropdownMenuItem onSelect={hide.onHide}>
+          {hide.label}
+          <DropdownMenuShortcut>{hide.keys}</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </>
+    ) : (
+      ownMenu
+    );
   // The tab whose menu a right-click opened, and where.
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   // A menu whose tab has left the bar is forgotten, so it does not come back with the tab.
@@ -446,6 +481,7 @@ export function TileTabBar({
 
   return (
     <div
+      ref={barRef}
       data-testid="tile-tab-bar"
       data-tile-bar=""
       data-column-bar={column ? "" : undefined}
@@ -865,6 +901,7 @@ export function TileTabBar({
           <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
             <DropdownMenuTrigger asChild>
               <button
+                ref={moreRef}
                 type="button"
                 aria-label={`More for ${activeName}`}
                 className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
@@ -876,6 +913,19 @@ export function TileTabBar({
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>
+        )}
+        {hide && !hideInMenu && (
+          <InfoTip label={`${hide.label} ${hide.keys}`} side="bottom">
+            <button
+              ref={hideRef}
+              type="button"
+              aria-label={hide.label}
+              onClick={hide.onHide}
+              className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            >
+              <PanelRight size={ICON_SIZE} />
+            </button>
+          </InfoTip>
         )}
         {onMinimize && (
           <button

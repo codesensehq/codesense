@@ -68,3 +68,18 @@
   --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
   --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
 }
+
+/* The window's top row marks the column holding focus (`data-column-focused` on its cell, from
+   `use-focused-column.ts`): one 2 px rule in the focus colour along the cell's lower edge, under
+   its part of the row, following focus from the nav to main to the file area. */
+[data-column-focused] {
+  position: relative;
+}
+[data-column-focused]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 2px;
+  background-color: var(--ring);
+  pointer-events: none;
+}

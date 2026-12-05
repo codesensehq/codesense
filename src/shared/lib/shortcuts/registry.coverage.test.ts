@@ -127,7 +127,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // The right area's ▾: + 1 (viewer.change-right-workspace — unbound, its picker).
     // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
     // The file area's Send: + 1 (viewer.send-to-workspace — ⇧⌘S).
-    expect(SHORTCUT_ACTIONS).toHaveLength(120);
+    // Hide or show the file area: + 1 (viewer.toggle-file-area — ⌥⌘B).
+    expect(SHORTCUT_ACTIONS).toHaveLength(121);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

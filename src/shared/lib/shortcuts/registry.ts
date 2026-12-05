@@ -90,7 +90,7 @@ import {
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
-import { reopenFileAreaTab } from "@/features/shell/file-area/file-area";
+import { reopenFileAreaTab, toggleFileArea } from "@/features/shell/file-area/file-area";
 import { requestSendList } from "@/features/shell/file-area/file-area-send";
 import {
   focusActiveWorkspaceTerminal,
@@ -322,6 +322,9 @@ const landmarkOrder = () => {
   if (right) return RIGHT_SLOT_LANDMARK_ORDER;
   return inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER;
 };
+/** ⌥⌘B's name: Hide File Area while the area shows, Show File Area while it is hidden. */
+const fileAreaToggleLabel = () =>
+  useViewerStore.getState().fileArea.hidden ? "Show File Area" : "Hide File Area";
 /** While the right slot holds focus, why Arrange and Even sizes do nothing there yet: they act
  *  on main's tiles only. */
 export const ARRANGE_NOT_IN_RIGHT =
@@ -1344,7 +1347,7 @@ const shortcutActions: readonly ShortcutAction[] = [
   {
     id: "viewer.focus-landmark-next",
     label: "Focus Next Region",
-    menuPath: ["Go", "Focus Next Region"],
+    menuPath: ["View", "Next Region"],
     defaultKeystroke: "F6",
     scope: "team",
     available: tileKeysOn,
@@ -1358,7 +1361,7 @@ const shortcutActions: readonly ShortcutAction[] = [
   {
     id: "viewer.focus-landmark-prev",
     label: "Focus Previous Region",
-    menuPath: ["Go", "Focus Previous Region"],
+    menuPath: ["View", "Previous Region"],
     defaultKeystroke: "Shift+F6",
     scope: "team",
     available: tileKeysOn,
@@ -1791,6 +1794,24 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: tileKeysOn,
     run: () => {
       requestSendList();
+    },
+  },
+  {
+    // ⌥⌘B: hides the file area, keeping its tabs, or shows it again. With no workspace open there
+    // is nothing beside it to give the room to, so it does nothing.
+    id: "viewer.toggle-file-area",
+    get label() {
+      return fileAreaToggleLabel();
+    },
+    menuPath: ["View", "Hide File Area"],
+    defaultKeystroke: "CmdOrCtrl+Alt+B",
+    scope: "team",
+    windowScope: "focused",
+    palette: "View",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      toggleFileArea();
     },
   },
   {

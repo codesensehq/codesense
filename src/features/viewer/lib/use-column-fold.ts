@@ -15,6 +15,11 @@ import { foldToFit } from "./top-row-fold";
 /** What "+N ⌄" takes before it is measured. */
 const FOLD_GUESS_PX = 44;
 
+/** What the active pill keeps at least (it truncates down to it), and what ⋯ and the hide button
+ *  take before they are measured. */
+const ACTIVE_FLOOR_PX = 72;
+const ICON_BUTTON_GUESS_PX = 24;
+
 export interface ColumnFoldRefs {
   /** The pills' and "+N"'s room: its width is what they may take. */
   lane: RefObject<HTMLElement | null>;
@@ -119,4 +124,47 @@ function naturalWidth(el: HTMLElement): number {
     hidden += Math.max(0, name.scrollWidth - name.clientWidth, full - name.clientWidth);
   }
   return el.getBoundingClientRect().width + hidden;
+}
+
+export interface HideFitRefs {
+  /** The bar as a whole: its width is the room. */
+  bar: RefObject<HTMLElement | null>;
+  /** "+N", ⋯ and the hide button, while each draws. */
+  fold: RefObject<HTMLElement | null>;
+  more: RefObject<HTMLElement | null>;
+  hide: RefObject<HTMLElement | null>;
+}
+
+/** Whether a column bar's hide button moves into its ⋯ menu: when the bar's room no longer holds
+ *  the active pill at its floor, "+N", ⋯ and the hide button together. Each control's width is
+ *  measured as it draws and kept while it is not drawn, so the answer does not flip as the button
+ *  leaves the row. `on` false (the bar has no hide button) is never. */
+export function useHideInMenu(on: boolean, refs: HideFitRefs, gap: number): boolean {
+  const widths = useRef({
+    fold: FOLD_GUESS_PX,
+    more: ICON_BUTTON_GUESS_PX,
+    hide: ICON_BUTTON_GUESS_PX,
+  });
+  const [inMenu, setInMenu] = useState(false);
+  useLayoutEffect(() => {
+    const bar = refs.bar.current;
+    if (!on || !bar) return;
+    const decide = () => {
+      for (const name of ["fold", "more", "hide"] as const) {
+        const el = refs[name].current;
+        if (el) widths.current[name] = el.getBoundingClientRect().width;
+      }
+      const style = getComputedStyle(bar);
+      const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const { fold, more, hide } = widths.current;
+      const needed = padding + ACTIVE_FLOOR_PX + fold + more + hide + gap * 3;
+      setInMenu(bar.clientWidth < needed);
+    };
+    decide();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(decide);
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [on, refs, gap]);
+  return on && inMenu;
 }
