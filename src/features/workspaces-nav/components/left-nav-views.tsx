@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import type { LeftNavView } from "../lib/left-nav-view";
 import { LeftNavToggle } from "./left-nav-toggle";
 import { NAV_ROW } from "./nav-row";
-import { NavAgentsView } from "./nav-agents-view";
+import { NavAgentsSection } from "./nav-agents-section";
 import { WorkspacesList } from "./workspaces-list";
 
 const PANE = "flex min-h-0 flex-1 flex-col";
@@ -41,7 +41,7 @@ export function LeftNavViews({
       {on && <LeftNavToggle view={view} onChange={onChange} />}
       {on && shown.has("agents") && (
         <div className={PANE} data-nav-pane="agents" hidden={view !== "agents"}>
-          <NavAgentsView />
+          <NavAgentsSection teamKey={teamKey} />
         </div>
       )}
       <div className={PANE} data-nav-pane="context" hidden={on && view !== "context"}>

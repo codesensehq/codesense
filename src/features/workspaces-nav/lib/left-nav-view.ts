@@ -87,3 +87,9 @@ export function useNavViewsOn(): boolean | null {
   }, []);
   return on;
 }
+
+/** Show `view` in the nav from outside it (a toast, a reveal path), for the active profile. */
+export function showLeftNavView(view: LeftNavView): void {
+  const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;
+  useLeftNavViewStore.getState().setView(principal, view);
+}

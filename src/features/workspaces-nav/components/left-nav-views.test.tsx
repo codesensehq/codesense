@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mounts = vi.hoisted(() => ({ agents: 0, workspaces: 0, context: 0 }));
 
-vi.mock("./nav-agents-view", () => ({
-  NavAgentsView: () => {
+vi.mock("./nav-agents-section", () => ({
+  NavAgentsSection: () => {
     useEffect(() => void mounts.agents++, []);
     return <p>agents</p>;
   },
