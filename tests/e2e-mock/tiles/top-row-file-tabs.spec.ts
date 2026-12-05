@@ -177,8 +177,8 @@ test("the file area's tabs sit in the top row over the area, ⋯ at the cell's e
   const cellBox = await box(cell(page));
   const moreBox = await box(more(page));
   expect(cellBox.x + cellBox.width - (moreBox.x + moreBox.width)).toBeLessThan(10);
-  // 24 px pills; the shown one a raised fill with no ring.
-  expect((await box(pill(page, "notes"))).height).toBe(24);
+  // Tabs, as main's viewer tabs: the shown one 32 px, joined to the file below, with no ring.
+  expect((await box(pill(page, "notes"))).height).toBe(32);
   expect(await pill(page, "notes").evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
 
   // Select and close act on the area's tabs, as in any tile.

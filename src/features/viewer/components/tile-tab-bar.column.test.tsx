@@ -14,7 +14,6 @@ import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
 import { bodyCounts, FakeBody, leaf } from "@/shared/tiling/tile-host.test-util";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { openTab } from "@/shared/tiling/tile-tabs";
-import { declared } from "@/test/declared-css";
 
 import { foldedKeys } from "../lib/use-column-fold";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -139,13 +138,16 @@ describe("a column tab bar", () => {
     expect(wrap(TABS[0].key)).toContain("shrink-0");
   });
 
-  it("its active pill is a raised fill with no ring", () => {
+  it("draws its tabs as tabs: the active one joins the file below, the rest sit flat", () => {
     layOut(1000);
     columnBar();
     const active = screen.getByRole("tab", { name: "ux.md" });
-    const css = (prop: string) => declared("src/styles/tile-focus.css", active, prop);
-    expect(css("--cs-tab-ring")).toBe("none");
-    expect(css("--cs-tab-fill")).toContain("var(--foreground) 9%");
+    expect(active.className).toContain("cs-tab-item-active");
+    expect(active.className).toContain("-mb-px");
+    expect(active.className).not.toContain("rounded-[6px]");
+    expect(screen.getAllByRole("tab").filter((t) => t !== active)[0].className).toContain(
+      "cs-tab-item",
+    );
   });
 });
 

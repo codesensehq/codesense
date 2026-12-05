@@ -131,6 +131,18 @@ export interface TileTab {
   addedBy?: { agent: string; background: boolean };
 }
 
+/** A column bar's unsaved dot: the editor strip's, which ✕ replaces on hover. */
+const columnDot = (
+  <>
+    <span
+      data-tile-tab-dot=""
+      aria-hidden
+      className="size-2 rounded-full bg-foreground/70 group-hover:hidden group-focus-within:hidden"
+    />
+    <X size={11} className="hidden group-hover:block group-focus-within:block" />
+  </>
+);
+
 /** The unsaved dot, in ✕'s place. */
 const unsavedDot = (
   <span data-tile-tab-dot="" aria-hidden className="h-1.5 w-1.5 rounded-full bg-foreground" />
@@ -439,7 +451,7 @@ export function TileTabBar({
       data-column-bar={column ? "" : undefined}
       className={
         column
-          ? "flex h-10 min-w-0 flex-1 items-center gap-1 px-1.5 select-none"
+          ? "flex h-10 min-w-0 flex-1 items-end gap-1 px-1.5 select-none"
           : "flex h-8 min-w-0 flex-shrink-0 items-center gap-0.5 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
       }
       // A column bar's empty space is the title bar's: it drags the window, and a double-click
@@ -487,7 +499,7 @@ export function TileTabBar({
           column
             ? // Never narrower than the active pill's floor and +N: the controls before ⋯ give
               // way first.
-              `flex flex-1 items-center gap-1 ${folded.length > 0 ? "min-w-[120px]" : "min-w-[72px]"}`
+              `flex flex-1 items-end gap-1 ${folded.length > 0 ? "min-w-[120px]" : "min-w-[72px]"}`
             : "contents"
         }
       >
@@ -495,10 +507,12 @@ export function TileTabBar({
           ref={listRef}
           role="tablist"
           aria-label={column?.label ?? "Tabs in this tile"}
-          className={`flex items-center overflow-hidden ${column ? "min-w-[72px] gap-1" : "min-w-0 gap-0.5"}`}
+          className={`flex ${column ? "items-end min-w-[72px] gap-0 overflow-x-clip" : "items-center min-w-0 gap-0.5 overflow-hidden"}`}
         >
           {tabs.map((tab, idx) => {
             const isActive = tab.key === activeKey;
+            // As main's viewer tabs: no divider beside the active tab.
+            const hideRightDivider = isActive || idx === activeIdx - 1;
             const own = tab.fullName ?? tab.name;
             const described = details[idx] ? `${own} · ${details[idx]}` : own;
             const detailed = tab.unloaded ? `${described} · unloaded to save memory` : described;
@@ -516,12 +530,19 @@ export function TileTabBar({
                 data-tile-tab-lifted={lifted ? "" : undefined}
                 data-tile-tab-placeholder={placeholder ? "" : undefined}
                 data-tile-tab-slid={slides ? "" : undefined}
-                style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
-                className={`group relative flex items-center transition-transform duration-150 ${
+                style={{
+                  ...(slides ? { transform: `translateX(${GAP_PX}px)` } : null),
+                  ...(column && !hideRightDivider
+                    ? { borderColor: "var(--cs-tab-border, var(--border))" }
+                    : null),
+                }}
+                className={`group relative flex transition-transform duration-150 ${
                   // In a column bar the active tab gives way last, truncating to its 72 px floor;
                   // the others fold instead of shrinking. A tile's tabs clip at 56 px, which keeps
                   // the ✕ (right-1, 20 px) off the pill's centre, where a click lands.
-                  column ? (isActive ? "min-w-[72px] shrink" : "shrink-0") : "min-w-14"
+                  column
+                    ? `items-end ${isActive ? "min-w-[72px] shrink" : "shrink-0"}${hideRightDivider ? "" : " border-r"}`
+                    : "items-center min-w-14"
                 } ${lifted ? "opacity-40" : ""} ${
                   placeholder
                     ? "rounded-[6px] outline-1 -outline-offset-1 outline-dashed outline-border"
@@ -555,10 +576,24 @@ export function TileTabBar({
                   tabIndex={tab.key === stopKey ? 0 : -1}
                   data-active={isActive ? "true" : "false"}
                   data-tile-tab-added={tab.addedBy ? "" : undefined}
-                  className={`flex h-6 min-w-0 items-center gap-1.5 rounded-[6px] pl-2.5 pr-7 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
-                    isActive
-                      ? "font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+                  style={
+                    column && isActive
+                      ? { borderColor: "var(--cs-tab-border, var(--border))" }
+                      : undefined
+                  }
+                  className={`flex min-w-0 items-center gap-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                    column
+                      ? // Main's viewer tabs: the active one joins the file below it.
+                        `pl-3 pr-7 ${
+                          isActive
+                            ? "cs-tab-item-active relative z-10 -mb-px h-8 rounded-t-md border-x border-t font-medium"
+                            : "cs-tab-item mx-0.5 mb-0.5 h-7"
+                        }`
+                      : `h-6 rounded-[6px] pl-2.5 pr-7 ${
+                          isActive
+                            ? "font-medium text-foreground"
+                            : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground"
+                        }`
                   }`}
                   onClick={() => onSelect(tab.key)}
                   onFocus={() => setFocusedKey(tab.key)}
@@ -636,13 +671,15 @@ export function TileTabBar({
                   data-tile-tab-close=""
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => onClose(tab.key)}
-                  className={`absolute top-0.5 right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                  className={`absolute right-1 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                    column ? (isActive ? "bottom-[5px]" : "bottom-1.5") : "top-0.5"
+                  } ${
                     tab.dirty || (column && isActive)
                       ? "opacity-100"
                       : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
                   }`}
                 >
-                  {tab.dirty ? unsavedDot : <X size={11} />}
+                  {tab.dirty ? column ? columnDot : unsavedDot : <X size={11} />}
                 </button>
               </div>
             );
@@ -662,7 +699,7 @@ export function TileTabBar({
                   .filter(Boolean)
                   .join(", ")}
                 data-tile-tab-more=""
-                className={`relative flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground${
+                className={`relative flex h-6 flex-shrink-0 items-center gap-1 rounded px-1.5 ${column ? "mb-1 self-end" : "self-center"} text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground${
                   // A column bar's +N is a pill with a chevron, outlined at rest.
                   column
                     ? " gap-0.5 pr-1 ring-1 ring-border ring-inset data-[state=open]:bg-foreground/[0.07] data-[state=open]:text-foreground"
@@ -816,7 +853,7 @@ export function TileTabBar({
       )}
       <div
         data-tile-controls=""
-        className={`ml-auto flex items-center gap-0.5 self-center ${column ? "min-w-0" : "flex-shrink-0"}`}
+        className={`ml-auto flex gap-0.5 ${column ? "mb-1 min-w-0 items-center self-end" : "flex-shrink-0 items-center self-center"}`}
       >
         {column && controls ? (
           // In a column bar the active tab's controls clip before ⋯, which never does.

@@ -25,11 +25,16 @@
   pointer-events: none;
   z-index: 20;
 }
+/* The file area's tabs are over it in the top row: its focus ring has no top edge, so the shown tab
+   joins the file below. */
+[data-file-area] .cs-tile-frame[data-tile-focused]::after {
+  border-top-width: 0;
+}
 .cs-tile-frame[data-tile-focused] > [data-tile-bar] {
   background-color: color-mix(in srgb, var(--ring) 18%, var(--background));
 }
 
-[data-tile-bar] [role="tab"][aria-selected="true"],
+[data-tile-bar]:not([data-column-bar]) [role="tab"][aria-selected="true"],
 [data-terminal-tabs] [role="tab"][aria-selected="true"],
 [data-editor-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-fill: var(--background);
@@ -40,32 +45,26 @@
 .cs-terminal-tabbar [data-terminal-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-ring: inset 0 0 0 1px var(--foreground);
 }
-.cs-tile-frame[data-tile-focused] [data-tile-bar] [role="tab"][aria-selected="true"],
+.cs-tile-frame[data-tile-focused]
+  [data-tile-bar]:not([data-column-bar])
+  [role="tab"][aria-selected="true"],
 .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
 .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--background));
   --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 80%, var(--foreground));
 }
-.dark [data-tile-bar] [role="tab"][aria-selected="true"],
+.dark [data-tile-bar]:not([data-column-bar]) [role="tab"][aria-selected="true"],
 .dark [data-terminal-tabs] [role="tab"][aria-selected="true"],
 .dark [data-editor-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-fill: var(--theme-surface-viewer-raised);
   --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 15%, transparent);
 }
-.dark .cs-tile-frame[data-tile-focused] [data-tile-bar] [role="tab"][aria-selected="true"],
+.dark
+  .cs-tile-frame[data-tile-focused]
+  [data-tile-bar]:not([data-column-bar])
+  [role="tab"][aria-selected="true"],
 .dark .cs-terminal-tabbar[data-focused] [data-terminal-tabs] [role="tab"][aria-selected="true"],
 .dark .cs-tile-frame[data-tile-focused] [data-editor-tabs] [role="tab"][aria-selected="true"] {
   --cs-tab-fill: color-mix(in srgb, var(--ring) 14%, var(--theme-surface-viewer-raised));
   --cs-tab-ring: inset 0 0 0 1px color-mix(in srgb, var(--ring) 55%, transparent);
-}
-
-/* A column tab bar's selected tab, in the window's top row over its column: a raised fill with no
-   ring, so it reads apart from the workspace pills' bordered segment beside it. */
-[data-column-bar] [role="tab"][aria-selected="true"] {
-  --cs-tab-fill: color-mix(in srgb, var(--foreground) 9%, var(--background));
-  --cs-tab-ring: none;
-}
-.dark [data-column-bar] [role="tab"][aria-selected="true"] {
-  --cs-tab-fill: var(--theme-surface-viewer-raised);
-  --cs-tab-ring: none;
 }
