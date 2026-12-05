@@ -10357,6 +10357,8 @@ export interface WorkspaceChatMessage {
   mediaTeam?: InboxTeam;
   /** Where the image stands on this Mac. */
   mediaState?: WorkspaceChatMediaState;
+  /** The emoji reactions on it, grouped by emoji in first-seen order, as the inbox rows carry them. */
+  reactions?: InboxReaction[];
 }
 
 /** A chat message's image on this Mac: admitted to load and not fetched yet, held for a
@@ -10488,6 +10490,21 @@ export const workspaceChatRead = (
     workspaceId,
     since: since ?? null,
     limit: limit ?? null,
+  });
+
+/** The person reacts to a message in a workspace's chat: `remove` omitted toggles, `false` adds,
+ *  `true` removes. Resolves to what it did; a refused emoji or message rejects. */
+export const workspaceChatReact = (
+  workspaceId: string,
+  messageId: number,
+  emoji: string,
+  remove: boolean | null = null,
+) =>
+  invoke<"added" | "removed" | "unchanged">("workspace_chat_react", {
+    workspaceId,
+    messageId,
+    emoji,
+    remove,
   });
 
 export const workspaceChatMarkViewed = (workspaceId: string, throughId: number) =>
