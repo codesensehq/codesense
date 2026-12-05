@@ -416,7 +416,14 @@
           "label": "Send to Workspace…",
           "mac": "⌘⇧S",
           "winLinux": "Ctrl+Shift+S",
-          "menu": "Send to workspace on a file area tab's menu"
+          "menu": "View → Send to Workspace…"
+        },
+        {
+          "id": "viewer.toggle-file-area",
+          "label": "Hide File Area",
+          "mac": "⌥⌘B",
+          "winLinux": "Ctrl+Alt+B",
+          "menu": "View → Hide File Area"
         },
         {
           "id": "viewer.minimize-tile-group",
@@ -451,14 +458,14 @@
           "label": "Focus Next Region",
           "mac": "F6",
           "winLinux": "F6",
-          "menu": "(not in menu)"
+          "menu": "View → Next Region"
         },
         {
           "id": "viewer.focus-landmark-prev",
           "label": "Focus Previous Region",
           "mac": "⇧F6",
           "winLinux": "Shift+F6",
-          "menu": "(not in menu)"
+          "menu": "View → Previous Region"
         },
         {
           "id": "viewer.jump-root-workspace",
