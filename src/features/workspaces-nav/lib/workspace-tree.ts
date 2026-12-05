@@ -78,7 +78,13 @@ export function useWorkspaceTrees(
         );
       } else {
         const own = row.open ? cells.get(row.id) : undefined;
-        out.set(row.id, groupsOfSavedTabs(own ?? row.tabs, row.name));
+        // An open workspace's own tile is the cell its joined tabs sit in.
+        out.set(
+          row.id,
+          groupsOfSavedTabs(own ?? row.tabs, row.name).map((g) =>
+            row.open ? { ...g, id: row.id } : g,
+          ),
+        );
       }
     }
     return out;

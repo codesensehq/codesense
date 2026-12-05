@@ -95,3 +95,27 @@ test("a workspace expands to its tile groups and tiles, and the search finds a t
   await list.getByRole("searchbox", { name: "Find a workspace" }).press("Escape");
   await expect(list.locator("[data-tile-row]")).toHaveCount(0);
 });
+
+test("clicking a tile in the list focuses it, and marks it and its workspace @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const list = await openList(page);
+  await page.evaluate(
+    (teamKey) =>
+      window.__stores!.useViewerStore.getState().openFile(teamKey, "", "/mock/lantern-notes.md"),
+    RIVERSIDE,
+  );
+  const active = await page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey],
+    RIVERSIDE,
+  );
+  const row = list.locator(`[data-workspace-row='${active}']`);
+  await row.getByRole("button", { name: /^Show .*'s tiles$/ }).click();
+  await list.locator("[data-tile-group]").first().click();
+  const tile = list.locator("[data-tile-row]").first();
+  await tile.click();
+  await expect(tile).toHaveAttribute("data-focused", "true");
+  // The workspace holding focus carries the accent bar.
+  await expect(row).toHaveClass(/border-l-2/);
+});

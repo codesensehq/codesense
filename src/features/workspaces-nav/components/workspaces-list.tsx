@@ -6,7 +6,15 @@
  * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
  */
 import { ArrowRight, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
-import { memo, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 
 import {
   DropdownMenu,
@@ -72,10 +80,10 @@ import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { saveNamedWorkspace, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
-import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useWorkspaceUse } from "@/shared/stores/workspace-use";
-import { activateTab } from "@/shared/tiling/tile-tabs";
+import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
@@ -147,6 +155,30 @@ function Highlight({ text, find }: { text: string; find: string }) {
 
 const NO_AGENTS: readonly AgentSessionRow[] = [];
 const NO_GROUPS: readonly GroupNode[] = [];
+
+/** The tile that has focus in the active workspace: the list shows it, opening only its own
+ *  ancestors. */
+interface Reveal {
+  id: string;
+  workspaceId: string;
+  cell: string;
+  key: string;
+}
+
+function useReveal(teamKey: string, activeId: string | undefined): Reveal | null {
+  const scope = activeId ? workspaceScopeOf(teamKey, activeId) : null;
+  const cell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? null) : null));
+  const key = useTileCellTabs((s) =>
+    cell ? tabsOf(cellsOfTeam(s.byTeam, teamKey), cell).active : null,
+  );
+  return useMemo(
+    () =>
+      activeId && cell && key
+        ? { id: `${activeId}|${cell}|${key}`, workspaceId: activeId, cell, key }
+        : null,
+    [activeId, cell, key],
+  );
+}
 
 /** Every running agent of the team with the workspace its tab sits in. */
 function placeAgents(nodes: readonly AgentTreeNode[]): PlacedAgent<AgentSessionRow>[] {
@@ -243,6 +275,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     [named, openWorkspaces, groups, query, sort, agentNames, tileNames, usedAt, frozen],
   );
   const find = parseWorkspaceQuery(query).text;
+  const reveal = useReveal(teamKey, activeId);
   const waiting = useWaitingSessions(teamPlace(teamKey));
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
 
@@ -255,6 +288,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     onDelete: setDeleting,
     groups: trees.get(row.id) ?? NO_GROUPS,
     find,
+    reveal: reveal?.workspaceId === row.id ? reveal : null,
   });
   const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
@@ -515,6 +549,8 @@ interface WorkspaceRowProps {
   groups: readonly GroupNode[];
   /** The search's free text, marked where it matches. */
   find: string;
+  /** The focused tile, when it is in this workspace. */
+  reveal: Reveal | null;
   inGroup?: boolean;
 }
 
@@ -539,9 +575,16 @@ const WorkspaceRow = memo(function WorkspaceRow({
   onDelete,
   groups,
   find,
+  reveal,
   inGroup = false,
 }: WorkspaceRowProps) {
   const [open, setOpen] = useState(false);
+  // A focused tile in this workspace opens it, once per focus; the person can close it again.
+  const [seen, setSeen] = useState<string | null>(null);
+  if (reveal && reveal.id !== seen) {
+    setSeen(reveal.id);
+    setOpen(true);
+  }
   const [all, setAll] = useState(false);
   const [renaming, setRenaming] = useState(false);
   // A search opens the rows whose tiles match; clearing it puts back what was open.
@@ -554,7 +597,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
   };
   const shownGroups = forced ? hits : groups;
   const scope = current && row.open ? workspaceScopeOf(teamKey, row.id) : null;
-  const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? null) : null));
+  // With no tile focused in the store, the active workspace's own tile has focus.
+  const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? row.id) : null));
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
   const unsaved = row.named && !row.saved;
   const name = [
@@ -700,6 +744,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               find={find}
               forceOpen={all || (forced && hits.includes(group))}
               focusedCell={focusedCell}
+              reveal={reveal}
               onOpenTile={(tile) => openTile(teamKey, row, group, tile)}
             />
           ))}
@@ -731,16 +776,24 @@ function GroupTreeRow({
   find,
   forceOpen,
   focusedCell,
+  reveal,
   onOpenTile,
 }: {
   group: GroupNode;
   find: string;
   forceOpen: boolean;
   focusedCell: string | null;
+  reveal: Reveal | null;
   onOpenTile: (tile: TileNode) => void;
 }): ReactNode {
   const [open, setOpen] = useState(false);
   const expanded = open || forceOpen;
+  const revealId = reveal && group.id && reveal.cell === group.id ? reveal.id : undefined;
+  const [seen, setSeen] = useState<string | null>(null);
+  if (revealId && revealId !== seen) {
+    setSeen(revealId);
+    setOpen(true);
+  }
   const tiles =
     find && !group.name.toLowerCase().includes(find)
       ? group.tiles.filter((t) => t.name.toLowerCase().includes(find))
@@ -771,27 +824,66 @@ function GroupTreeRow({
         tiles.map((tile) => {
           const focused = !!group.id && group.id === focusedCell && group.active === tile.key;
           return (
-            <button
+            <TileButton
               key={tile.key}
-              type="button"
-              role="treeitem"
-              data-tile-row={tile.key}
-              data-focused={focused ? "true" : undefined}
-              aria-current={focused ? "true" : undefined}
-              className={cn(
-                NAV_ROW,
-                "w-full pl-14 text-left",
-                focused && "border-l-2 border-primary bg-accent/40",
-              )}
-              onClick={() => onOpenTile(tile)}
-            >
-              <span className="truncate">
-                <Highlight text={tile.name} find={find} />
-              </span>
-            </button>
+              tile={tile}
+              find={find}
+              focused={focused}
+              revealed={revealId !== undefined && reveal?.key === tile.key ? revealId : null}
+              onOpen={() => onOpenTile(tile)}
+            />
           );
         })}
     </div>
+  );
+}
+
+/** One tile row. A revealed one scrolls to the centre and flashes its bar once; with reduced
+ *  motion it holds a still highlight instead. */
+function TileButton({
+  tile,
+  find,
+  focused,
+  revealed,
+  onOpen,
+}: {
+  tile: TileNode;
+  find: string;
+  focused: boolean;
+  /** The id of the focus that revealed this tile, while it is the one revealed. */
+  revealed: string | null;
+  onOpen: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [flashed, setFlashed] = useState<string | null>(null);
+  const flash = revealed !== null && flashed !== revealed;
+  useEffect(() => {
+    if (!revealed) return;
+    ref.current?.scrollIntoView?.({ block: "center" });
+    const timer = setTimeout(() => setFlashed(revealed), 900);
+    return () => clearTimeout(timer);
+  }, [revealed]);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="treeitem"
+      data-revealed={flash ? "true" : undefined}
+      data-tile-row={tile.key}
+      data-focused={focused ? "true" : undefined}
+      aria-current={focused ? "true" : undefined}
+      className={cn(
+        NAV_ROW,
+        "w-full pl-14 text-left",
+        focused && "border-l-2 border-primary bg-accent/40",
+        flash && "ring-1 ring-primary motion-safe:animate-pulse",
+      )}
+      onClick={onOpen}
+    >
+      <span className="truncate">
+        <Highlight text={tile.name} find={find} />
+      </span>
+    </button>
   );
 }
 
