@@ -955,12 +955,13 @@
 /* A scroller at main's foot ends in a spacer as tall as the part of main a
    panel opening over it covers (`--cs-under-bottom`, set on main while the
    bottom slot opens over it), so its last row scrolls into view above the
-   panel. Nothing covers main: no spacer. See `UNDER_PANEL_PAD`. */
+   panel. A tile that stops short of main's foot (`--cs-tile-foot`, set on its body) is covered
+   by that much less. Nothing covers main: no spacer. See `UNDER_PANEL_PAD`. */
 .cs-under-bottom-pad::after {
   content: "";
   display: block;
   flex: none;
-  height: var(--cs-under-bottom, 0px);
+  height: max(0px, calc(var(--cs-under-bottom, 0px) - var(--cs-tile-foot, 0px)));
 }
 
 /* The terminal tile's tab-bar row. `--cs-tile-terminal-bg` is set inline from

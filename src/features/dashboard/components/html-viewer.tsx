@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { ReloadStateCapture } from "../lib/reload-state";
+import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import { useOwningScope } from "@/shared/lib/warm-scopes";
 import { basename, isAbsolute, join } from "@/shared/lib/path";
 import { FrameOutbox } from "../lib/frame-outbox";
@@ -2492,7 +2493,7 @@ export function HtmlViewer({
     <div
       ref={firstPaint.ref}
       style={embedded ? firstPaint.style : { ...firstPaint.style, colorScheme: undefined }}
-      className="flex h-full w-full flex-col"
+      className={`flex h-full w-full flex-col ${hostedFrame ? "" : UNDER_PANEL_PAD}`}
     >
       {/* SW-SD-1: universal Snapshot affordance — freeze the current render into
           the git-versioned context repo. Hidden on a baseline render: its
