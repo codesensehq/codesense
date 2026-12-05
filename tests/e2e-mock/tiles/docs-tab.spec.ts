@@ -148,3 +148,30 @@ test("the docs tab is an ordinary tab: it closes, and Docs again starts fresh at
   });
   await expect(docsFrame(page).getByRole("button", { name: "Back" })).toBeDisabled();
 });
+
+test("the Docs row sits below the nav's list, and in a short nav gives way instead of covering a row @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await open(page);
+  const box = (selector: string) =>
+    page.evaluate((selector) => {
+      const element = [...document.querySelectorAll(selector)].find(
+        (e) => e.getBoundingClientRect().width > 0,
+      );
+      const { top, bottom, height } = element!.getBoundingClientRect();
+      return { top, bottom, height };
+    }, selector);
+  for (const view of ["Context", "Workspaces", "Agents"]) {
+    await page.getByRole("radio", { name: view }).click();
+    for (const height of [950, 420]) {
+      await page.setViewportSize({ width: 1600, height });
+      const docs = await box('[data-testid="left-nav-docs"]');
+      const pane = await box(`[data-nav-pane="${view.toLowerCase()}"]`);
+      // The footer starts where the list ends, or is clipped to nothing: it never overlaps the list.
+      expect(docs.top, `${view} at ${height}px`).toBeGreaterThanOrEqual(pane.bottom - 1);
+      // The list keeps room for its header and a row (4.5rem), however short the nav is.
+      expect(pane.height, `${view} at ${height}px`).toBeGreaterThanOrEqual(72);
+    }
+  }
+});

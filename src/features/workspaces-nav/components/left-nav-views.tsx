@@ -18,7 +18,9 @@ import { NAV_ROW } from "./nav-row";
 import { NavAgentsSection } from "./nav-agents-section";
 import { WorkspacesList } from "./workspaces-list";
 
-const PANE = "flex min-h-0 flex-1 flex-col";
+/** A view keeps room for its header and one row, so the Docs row at the foot gives way to it in a
+ *  short nav (it shrinks and the nav clips it) instead of squeezing the list away. */
+const PANE = "flex min-h-18 flex-1 flex-col";
 
 export function LeftNavViews({
   on,
@@ -53,7 +55,7 @@ export function LeftNavViews({
         </div>
       )}
       {on && (
-        <div className="shrink-0 border-t border-border px-2 py-1">
+        <div className="min-h-0 shrink overflow-hidden border-t border-border px-2 py-1">
           <button
             type="button"
             data-testid="left-nav-docs"
