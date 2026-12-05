@@ -55,6 +55,8 @@ export interface TileRect {
   y: number;
   width: number;
   height: number;
+  /** How far the body's bottom edge sits above the layer's foot. */
+  foot: number;
   folded: boolean;
 }
 
@@ -187,6 +189,7 @@ const sameRect = (a: TileRect | undefined, b: TileRect) =>
   a.y === b.y &&
   a.width === b.width &&
   a.height === b.height &&
+  a.foot === b.foot &&
   a.folded === b.folded;
 
 /** The host's state outside React: cells, rects, body elements and owner listeners. */
@@ -280,6 +283,7 @@ class TileHostStore implements TileHostHandle {
         y: box.top - origin.top,
         width: box.width,
         height: box.height,
+        foot: origin.height - (box.top - origin.top + box.height),
         folded: box.width === 0 || box.height === 0,
       };
     };
@@ -743,6 +747,9 @@ const TileBody = memo(function TileBody({
       style.top = `${rect.y}px`;
       style.width = `${rect.width}px`;
       style.height = `${rect.height}px`;
+      // How far this body stops short of the layer's foot: what a panel over the foot covers of
+      // it is the panel's cover less this (`--cs-under-bottom` readers subtract it).
+      style.setProperty("--cs-tile-foot", `${Math.max(0, rect.foot)}px`);
       // A folded tile's body stays mounted, out of sight. One that never had a size has none to
       // hide.
       style.display = rect.folded && rect.width > 0 && rect.height > 0 ? "none" : "";

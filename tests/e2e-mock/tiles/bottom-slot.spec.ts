@@ -7,12 +7,13 @@ import {
   docPath,
   longMarkdown,
   openFileTiles,
+  serveHtmlFrames,
   shownFrame,
 } from "./fixtures/file-tiles";
 import type { Locator } from "@playwright/test";
 
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
-import { leaf } from "./fixtures/tile-host";
+import { leaf, split } from "./fixtures/tile-host";
 
 /**
  * The bottom of the window as a workspace slot (`tilesBottomSlot`, with tiles on): the open-work
@@ -837,6 +838,56 @@ test("opened over main's slot, a Markdown tile and a code tile in main scroll th
   const scroller = frame.locator(".cm-scroller");
   await expect(scroller).toBeVisible({ timeout: 30_000 });
   await clearsTheSlot(scroller, frame.locator(".cm-line", { hasText: "const line199 = 199;" }));
+});
+
+test("opened over main's slot, an HTML tile ends above it, and a tile that stops short of main's foot is not padded @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const guide = docKey("guide.md");
+  const html = docKey("page.html");
+  const notes = docKey("notes.md");
+  await openFileTiles(
+    page,
+    split("row", [leaf(html), split("column", [leaf(guide), leaf(notes)])]),
+    {
+      "guide.md": longMarkdown("Guide", "lanterns", 80),
+      "notes.md": longMarkdown("Notes", "reeds", 10),
+    },
+    {
+      before: () => serveHtmlFrames(page, `<p id="last" style="margin-top:3000px">Last row</p>`),
+    },
+  );
+  await expect.poll(() => slotOn(page)).toBe(true);
+  if (!(await mainSlotOn(page))) await page.unrouteAll({ behavior: "ignoreErrors" });
+  test.skip(!(await mainSlotOn(page)), "main's tiles draw in main's slot only with it on");
+  await openOverMain(page);
+  await expect(section(page)).toBeVisible();
+  const slotTop = (await section(page).boundingBox())!.y;
+
+  const top = shownFrame(page, guide);
+  const foot = shownFrame(page, html);
+  await expect(top.getByText("Paragraph 0 about lanterns.")).toBeVisible({ timeout: 30_000 });
+  const iframe = page.locator(`[data-tile-body="${html}"] [data-tile-frame="${html}"] iframe`);
+  await expect(iframe).toBeVisible({ timeout: 30_000 });
+
+  // The tile at main's foot runs under the slot; its frame ends above it.
+  expect((await foot.boundingBox())!.y + (await foot.boundingBox())!.height).toBeGreaterThan(
+    slotTop + 40,
+  );
+  await expect(async () => {
+    const box = (await iframe.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(slotTop + 1);
+  }).toPass({ timeout: 15_000 });
+
+  // The tile above it stops short of the slot, so nothing of the slot's height pads it.
+  const above = await top.boundingBox();
+  expect(above!.y + above!.height).toBeLessThan(slotTop);
+  const spacer = await top
+    .locator(".cs-under-bottom-pad")
+    .first()
+    .evaluate((el) => getComputedStyle(el, "::after").height);
+  expect(spacer).toBe("0px");
 });
 
 /** Boots with these CLI settings saved. */
