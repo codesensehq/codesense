@@ -260,6 +260,20 @@ export function paneHandlers(
       currentOrg = String(args.org);
       return sources.read(args);
     },
+    // Only the built-in agent list, and only once a spec has served it as `agent-list`, so the
+    // mock's other windows keep to their native lists.
+    list_builtin_panes: async (args) => {
+      const listing = await listPanes(String(args.org), String(args.team));
+      return {
+        ...listing,
+        panes: listing.panes
+          .filter((pane) => pane.id === "agent-list")
+          .map((pane) => ({
+            ...pane,
+            dashboardRef: { scope: "built-in" as const, org: String(args.org), id: "agent-list" },
+          })),
+      };
+    },
     live_hub_subscribe: (args) => {
       if (args.topic === "profile" || args.topic === "workspaceConfig" || args.topic === "prefs") {
         if (args.subscriptionId)

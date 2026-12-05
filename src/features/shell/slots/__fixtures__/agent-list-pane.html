@@ -50,11 +50,8 @@
         --al-failed: var(--cs-danger);
         --al-face-ring: color-mix(in oklab, var(--al-fg) 14%, transparent);
         /* Crew connectors: the lowest neutral mix that keeps >=1.5:1 on plain, hover, current and
-           waiting rows in every bundled theme (36% light, 28% dark). Never a state hue. */
-        --al-tree: light-dark(
-          color-mix(in srgb, var(--al-fg) 36%, var(--al-bg)),
-          color-mix(in srgb, var(--al-fg) 28%, var(--al-bg))
-        );
+           waiting rows in every bundled theme (36%). Never a state hue. */
+        --al-tree: color-mix(in srgb, var(--al-fg) 36%, var(--al-bg));
         --al-l1: 20px;
         --al-l2: 16px;
         position: relative;
@@ -968,6 +965,67 @@
         top: 26px;
         bottom: 0;
         border-left-width: 1px;
+      }
+      /* Below the third indent level the trunk is dashed and the row says which level it is. */
+      .al-tree[data-deep] {
+        border-style: dashed;
+      }
+      .al-from {
+        flex: 0 1 auto;
+        min-width: 0;
+        margin-left: 6px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 11px;
+        color: var(--al-faint);
+      }
+      @container (max-width: 260px) {
+        .al-from {
+          display: none;
+        }
+      }
+      .al-mw {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        height: 26px;
+        padding-right: 8px;
+        font-size: 11.5px;
+        color: var(--al-muted);
+        text-align: left;
+      }
+      .al-mw:hover {
+        background: var(--al-hover);
+        color: var(--al-fg);
+      }
+      .al-mw-name {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 500;
+      }
+      .al-mw-count {
+        flex: none;
+        font-variant-numeric: tabular-nums;
+        color: var(--al-faint);
+      }
+      .al-lvl {
+        flex: none;
+        margin-right: 4px;
+        font-size: 10px;
+        font-weight: 500;
+        line-height: 1;
+        color: var(--al-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      /* The doing column gives way first; the status mark and the tooltip keep what it said. */
+      @container (max-width: 260px) {
+        .al-state:not([data-tone="offline"]) {
+          display: none;
+        }
       }
       .al-fold {
         position: absolute;
@@ -1932,7 +1990,7 @@
         box = document.getElementById("list");
       // Geometry from src/features/viewer/components/agents-tree-view.tsx.
       const TREE_INDENT_PX = 18,
-        MAX_INDENT_LEVELS = 4;
+        MAX_INDENT_LEVELS = 3;
       const WORDS = {
         running: "Working",
         thinking: "Thinking",
@@ -2199,7 +2257,7 @@
         return row.pinnedCopy
           ? 6
           : 6 +
-              (row.manager ? 16 : row.inWorkspace ? 12 : 0) +
+              (row.manager || row.managers ? 16 : row.inWorkspace ? 12 : 0) +
               Math.min(row.depth || 0, MAX_INDENT_LEVELS) * TREE_INDENT_PX;
       }
       function agentHeight(row) {
@@ -2626,7 +2684,7 @@
           }
         const teams = metadata.teamOrder || [...new Set(references.map((r) => r.teamKey))],
           manager = ui.arrange === "manager";
-        function agent(ref, parentField, inWorkspace) {
+        function agent(ref, parentField, inWorkspace, managers = false) {
           const s = sessions.get(ref.sessionRef);
           if (!s) return;
           let depth = 0,
@@ -2635,17 +2693,32 @@
             depth++;
             parent = byId.get(parent[parentField]);
           }
-          const all = manager ? descendants(ref, children) : [],
+          const all = manager || managers ? descendants(ref, children) : [],
             key = managerKey(ref.teamKey, s.handle),
             canFold = manager && all.length > 0,
             isFolded = !includeFolded && canFold && folded(key);
           const hiddenNeeds = isFolded ? all.filter(attention).length : 0,
             text = lines(s);
+          // A manager lives outside any workspace; the workspaces it manages are those its launch
+          // tree reaches. Nothing is stored for it.
+          const managed = new Map();
+          if (managers)
+            for (const d of all) {
+              if (!d.workspaceRef) continue;
+              if (!managed.has(d.workspaceRef))
+                managed.set(d.workspaceRef, { workspace: d.workspaceRef, info: d.workspace, refs: [] });
+              managed.get(d.workspaceRef).refs.push(d);
+            }
+          const mgrKey = managed.size ? "#managed:" + ref.teamKey + "|" + s.handle : null,
+            mgrOpen = !!mgrKey && ui.folds?.[mgrKey] === false;
           out.push({
             id: ref.id,
             kind: "agent",
             depth,
             manager,
+            managers,
+            mgrKey,
+            mgrOpen,
             inWorkspace,
             foldKey: canFold ? key : null,
             folded: isFolded,
@@ -2672,6 +2745,20 @@
             ref,
             text,
           });
+          if (mgrOpen)
+            for (const m of managed.values())
+              out.push({
+                id: "managed:" + ref.id + "|" + m.workspace,
+                kind: "managed",
+                team: ref.teamKey,
+                workspace: m.workspace,
+                info: m.info,
+                count: m.refs.length,
+                needs: m.refs.filter(attention).length,
+                depth,
+                managers: true,
+                height: 26,
+              });
         }
         if (ui.arrange === "status") {
           for (const [rank, label] of [
@@ -2746,6 +2833,15 @@
               if (!groups.has(id)) groups.set(id, []);
               groups.get(id).push(ref);
             }
+            // Agents outside any workspace (the main, right or bottom area) are managers: they sit
+            // above the cards, with no label, and the crew they launched hangs under them.
+            const outside = groups.get("");
+            groups.delete("");
+            if (outside)
+              for (const ref of [...outside].sort(
+                (a, b) => (a.crewOrder ?? a.order) - (b.crewOrder ?? b.order),
+              ))
+                agent(ref, "crewParentId", false, true);
             // Workspace and crew ranks are supplied by the host.
             for (const [workspace, members] of [...groups].sort(
               (a, b) => a[1][0].workspaceRank - b[1][0].workspaceRank,
@@ -3083,17 +3179,32 @@
         const laterAt = (i, depth) => {
           for (
             let j = i + 1;
-            j < rows.length && rows[j].kind === "agent" && !rows[j].pinnedCopy;
+            j < rows.length && ["agent", "managed"].includes(rows[j].kind) && !rows[j].pinnedCopy;
             j++
           ) {
+            if (rows[j].kind === "managed") continue;
             if (rows[j].depth < depth) return false;
             if (rows[j].depth === depth) return true;
           }
           return false;
         };
+        // The agent row that follows, past a manager's list of managed workspaces.
+        const nextAgent = (i) => {
+          let j = i + 1;
+          while (rows[j]?.kind === "managed") j++;
+          return rows[j];
+        };
         rows.forEach((row, i) => {
+          if (row.kind === "managed") {
+            const next = nextAgent(i);
+            row.tree =
+              next?.kind === "agent" && !next.pinnedCopy && next.depth > row.depth
+                ? { d: 0, pass: [row.depth + 1], tee: false, stem: false }
+                : null;
+            return;
+          }
           if (row.kind !== "agent" || row.pinnedCopy) return;
-          const next = rows[i + 1],
+          const next = nextAgent(i),
             d = row.depth || 0,
             pass = [];
           for (let level = 1; level < d; level++) if (laterAt(i, level)) pass.push(level);
@@ -3105,22 +3216,25 @@
         // Avatar left edge at depth d is base + 18d; its centre is the trunk for depth d + 1.
         const base = 6 + rowInset({ ...row, depth: 0 }),
           at = (level) => base + (Math.min(level, MAX_INDENT_LEVELS) - 1) * TREE_INDENT_PX + 10,
-          line = (k, left, width) =>
+          line = (k, left, width, deep) =>
             h("span", {
               class: "al-tree",
               "data-k": k,
+              "data-deep": deep,
               "aria-hidden": "true",
               style: `left:${left}px${width ? `;width:${width}px` : ""}`,
             });
         const { d, pass, tee, stem } = row.tree,
-          out = pass.map((level) => line("pass", at(level)));
+          // A trunk that serves children at level 4 or deeper is drawn dashed.
+          out = pass.map((level) => line("pass", at(level), 0, level >= MAX_INDENT_LEVELS));
         if (d) {
           const x = at(d),
-            child = base + Math.min(d, MAX_INDENT_LEVELS) * TREE_INDENT_PX;
-          if (tee) out.push(line("pass", x));
-          out.push(line("elbow", x, child - x - 3));
+            child = base + Math.min(d, MAX_INDENT_LEVELS) * TREE_INDENT_PX,
+            deep = d >= MAX_INDENT_LEVELS;
+          if (tee) out.push(line("pass", x, 0, deep));
+          out.push(line("elbow", x, child - x - 3, deep));
         }
-        if (stem) out.push(line("stem", at(d + 1)));
+        if (stem) out.push(line("stem", at(d + 1), 0, d + 1 >= MAX_INDENT_LEVELS));
         return out;
       }
       function wsTail(t) {
@@ -3274,6 +3388,42 @@
             );
           return item;
         }
+        if (row.kind === "managed") {
+          item.classList.add("al-managed");
+          if (row.tree) item.append(...connectors(row));
+          item.append(
+            h(
+              "button",
+              {
+                type: "button",
+                class: "al-mw",
+                "data-cs-focus-key": "managed",
+                style: `padding-left:${rowInset(row) + 8}px`,
+                title: `Go to ${row.info?.label || "its workspace"}`,
+                onclick: () => jumpToWorkspace(row.team, row.workspace),
+              },
+              icon("layout-dashboard"),
+              h("span", { class: "al-mw-name", text: row.info?.label || "Workspace" }),
+              h("span", {
+                class: "al-mw-count",
+                text: `${row.count} ${row.count === 1 ? "agent" : "agents"}`,
+              }),
+              row.needs
+                ? h(
+                    "span",
+                    {
+                      class: "al-hot",
+                      role: "img",
+                      "data-needs": true,
+                      "aria-label": `${row.needs} ${row.needs === 1 ? "agent needs" : "agents need"} you`,
+                    },
+                    mark("question", 9),
+                  )
+                : null,
+            ),
+          );
+          return item;
+        }
         if (row.kind === "workspace") {
           const title = row.info?.label || "No workspace",
             tally = tallyOf(row.members.map((id) => sessions.get(id)));
@@ -3365,10 +3515,31 @@
           button.style.left = `${2 + depth * TREE_INDENT_PX}px`;
           root.append(button);
         }
+        if (row.mgrKey) {
+          const button = h(
+            "button",
+            {
+              type: "button",
+              class: "al-fold",
+              "data-cs-focus-key": "fold",
+              "data-managers": true,
+              "aria-expanded": String(row.mgrOpen),
+              "aria-label": `${row.mgrOpen ? "Hide" : "Show"} the workspaces ${label} manages`,
+              onclick: () => fold(row.mgrKey, row.mgrOpen),
+            },
+            foldChevron(),
+          );
+          button.toggleAttribute("data-folded", !row.mgrOpen);
+          button.style.left = `${2 + depth * TREE_INDENT_PX}px`;
+          root.append(button);
+        }
         const subs = subagentsWorking(s) ? s.subagents : 0;
         const title = h(
           "span",
           { class: "al-line-title" },
+          row.depth >= MAX_INDENT_LEVELS
+            ? h("span", { class: "al-lvl", "aria-hidden": "true", text: "L" + (row.depth + 1) })
+            : null,
           h("span", { class: "al-name", title: s.rowNames?.full || label, text: label }),
         );
         const state = live.word ? stateEl(live) : null;
@@ -3477,7 +3648,7 @@
           );
         } else {
           const via = viaPill();
-          if (via) title.append(via);
+          if (via) title.append(h("span", { class: "al-from", text: "from " + launcher }), via);
         }
         const main = h(
           "button",
@@ -4422,7 +4593,7 @@
           title = `No ${ui.agentFilter.name} sessions running`;
         else if (!references.length && !railScope && !everyHidden) {
           title = "No agents running";
-          sentence = "Agents you or other agents launch show here, grouped by team and workspace.";
+          sentence = "Launch one from Agents.";
           actions = [action("Launch an agent", () => $("al-launch").click())];
         } else if (everyHidden) {
           title = "Every team is hidden";
@@ -4895,7 +5066,7 @@
             return snapshot;
           });
         agentViewRead.catch((error) => {
-          if (agentView === view) report(error);
+          if (agentView === view) loadFailed(error);
         });
         return agentViewRead;
       }
@@ -4976,6 +5147,14 @@
         paint();
         return ref;
       }
+      // A managed workspace's chip goes to its card, unfolded.
+      function jumpToWorkspace(team, workspace) {
+        temporary.clear();
+        temporary.add(teamKey(team));
+        temporary.add(workspaceKey(team, workspace));
+        pendingReveal = "workspace:" + team + "|" + workspace;
+        paint();
+      }
       function revealAgent(id) {
         if (!unfoldTo(id)) return;
         const s = sessions.get(id);
@@ -5019,6 +5198,9 @@
           if (row.foldKey) {
             event.preventDefault();
             if (!event.repeat) fold(row.foldKey, event.key === "ArrowLeft");
+          } else if (row.mgrKey) {
+            event.preventDefault();
+            if (!event.repeat) fold(row.mgrKey, event.key === "ArrowLeft");
           }
           return;
         }
@@ -5204,18 +5386,49 @@
         schedule();
       }
       window.addEventListener("resize", viewportChanged);
-      const ready = Promise.all(
-        ["sessions", "inbox", "ui:dock"].map((topic) =>
-          cs.subscribe?.(topic, { onChange: (snapshot, delta) => receive(topic, snapshot, delta) }),
-        ),
-      )
-        .then(() => syncAgentView())
-        .then(() => {
-          initialReady = true;
-          paint();
-          cs.ready?.();
-        })
-        .catch(report);
+      // A list that cannot be read says so and offers a retry, instead of an empty or forever-loading
+      // body.
+      function loadFailed(error) {
+        if (box.querySelector("[data-load-error]")) return;
+        console.warn("Agents list could not load", error);
+        box.querySelector(".al-loading")?.remove();
+        box.querySelector(".al-empty")?.remove();
+        box.append(
+          h(
+            "div",
+            { class: "al-empty", role: "alert", "data-load-error": "true" },
+            h("span", { class: "al-empty-icon", "aria-hidden": "true" }, icon("users")),
+            h("b", { text: "Couldn't load agents" }),
+            h("div", { class: "al-links" }, [
+              h("button", { type: "button", class: "al-link", text: "Try again", onclick: retry }),
+            ]),
+          ),
+        );
+      }
+      function retry() {
+        box.querySelector("[data-load-error]")?.remove();
+        if (agentView) cs.unsubscribe?.("agentList", agentView.changed, agentView.options);
+        agentView = null;
+        agentViewRead = null;
+        void start();
+      }
+      function start() {
+        return Promise.all(
+          ["sessions", "inbox", "ui:dock"].map((topic) =>
+            cs.subscribe?.(topic, {
+              onChange: (snapshot, delta) => receive(topic, snapshot, delta),
+            }),
+          ),
+        )
+          .then(() => syncAgentView())
+          .then(() => {
+            initialReady = true;
+            paint();
+            cs.ready?.();
+          })
+          .catch(loadFailed);
+      }
+      const ready = start();
     </script>
   </body>
 </html>

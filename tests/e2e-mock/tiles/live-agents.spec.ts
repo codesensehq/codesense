@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
+import { installAgentListPane, routeAgentListKit } from "../agent-list-support";
 import { skipForemanLanding } from "./fixtures/app-layout";
 
 /**
- * The left nav's Agents section: Agent management and Live agents, two lists. A Live row goes to
- * its session's tab where it is, and opens no dock, bottom pane or terminal. Live lists the open
- * context repo flat (no team word), draws no iframe, and its foot row opens the finished runs.
- * Runs with the bottom slot on, on both slot projects.
+ * The left nav's Agents section: Agent management and Live agents, two lists. Live is the built-in
+ * agent-list pane, mounted in the nav like the dock mounts it. A Live row goes to its session's tab
+ * where it is, and opens no dock, bottom pane or terminal; the pane's own header opens the finished
+ * runs. Runs with the bottom slot on, on both slot projects.
  */
+const PANE_SOURCE = "src/features/shell/slots/__fixtures__/agent-list-pane.html";
 
 const TEAM_KEY = "acme/widgets:default";
 const AGENT = "sess-notify-spec";
@@ -16,6 +18,8 @@ const HANDLE = "BUG-151#spec";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("mock.tilesBottomSlot", "on"));
+  await routeAgentListKit(page);
+  await installAgentListPane(page, PANE_SOURCE, "agent-list");
 });
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
@@ -91,16 +95,24 @@ test("the Agents section has two tabs, each its own list, and the badge counts w
   await expect(page.getByTestId("nav-agents-view")).toBeHidden();
 });
 
-test("Live lists the running sessions flat, with a cost cell, and no page or team word @p0", async ({
+const paneRow = (page: Page) =>
+  page
+    .getByTestId("live-agents")
+    .frameLocator("iframe")
+    .locator(`.al-row[data-handle="${HANDLE}"]`);
+
+test("Live is the built-in agent-list pane, in one iframe, with the rows as workspace cards @p0", async ({
   page,
 }) => {
   await openLive(page);
   const live = page.getByTestId("live-agents");
-  await expect(live.locator(`[data-agent-handle="${HANDLE}"]`)).toBeVisible();
-  await expect(live.getByTestId("agent-cost").first()).toHaveText("—");
-  await expect(live.locator("iframe")).toHaveCount(0);
-  await expect(live.locator("[data-team], .ag-team-head, .ag-team-name")).toHaveCount(0);
-  await expect(live.getByTestId("agent-row-pin")).toHaveCount(0);
+  // The pane is its own page: the first paint waits for its frame to load.
+  await expect(paneRow(page)).toBeVisible({ timeout: 20_000 });
+  await expect(live.locator("iframe")).toHaveCount(1);
+  const pane = live.frameLocator("iframe");
+  await expect(pane.locator(".al-ws-card").first()).toBeVisible({ timeout: 20_000 });
+  // Its own header carries the title, the arrangement and the run history.
+  await expect(pane.getByRole("button", { name: "Run history" })).toBeVisible();
 });
 
 test("a Live row goes to its session's tab and opens nothing else @p0", async ({ page }) => {
@@ -120,7 +132,7 @@ test("a Live row goes to its session's tab and opens nothing else @p0", async ({
   await expect.poll(() => activeWorkspace(page)).not.toBe(b);
   const before = await untouched(page);
   const docks = await page.getByTestId("agents-dock").count();
-  await page.getByTestId("live-agents").locator(`[data-agent-handle="${HANDLE}"]`).click();
+  await paneRow(page).locator(".al-main").click();
   await expect.poll(() => activeWorkspace(page)).toBe(b);
   await expect.poll(() => agentTab(page)).toEqual({ workspaceId: b, selected: true });
   expect(await untouched(page)).toEqual(before);
@@ -130,14 +142,19 @@ test("a Live row goes to its session's tab and opens nothing else @p0", async ({
   await expect(page.locator("[data-tile-blank], [data-testid='blank-pane']")).toHaveCount(0);
 });
 
-test("the foot row opens the run history and back @p1", async ({ page }) => {
+test("the pane's run history button opens the finished runs and back @p1", async ({ page }) => {
   await openLive(page);
-  const live = page.getByTestId("live-agents");
-  await live.getByTestId("live-history-foot").click();
-  await expect(live.getByRole("region", { name: "Run history" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(live.getByRole("region", { name: "Run history" })).toHaveCount(0);
-  await expect(live.locator(`[data-agent-handle="${HANDLE}"]`)).toBeVisible();
+  const pane = page.getByTestId("live-agents").frameLocator("iframe");
+  await expect(paneRow(page)).toBeVisible({ timeout: 20_000 });
+  await pane.getByRole("button", { name: "Run history" }).click();
+  const back = pane.getByRole("button", { name: "Back to agents" });
+  await expect(back).toHaveAttribute("aria-pressed", "true");
+  await back.click();
+  await expect(pane.getByRole("button", { name: "Run history" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  await expect(paneRow(page)).toBeVisible({ timeout: 20_000 });
 });
 
 test("with the bottom slot on, there is no Agents column or toggle; the Agents control reveals Live @p0", async ({
