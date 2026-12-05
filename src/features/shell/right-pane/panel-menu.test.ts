@@ -143,6 +143,7 @@ describe("the native menu's names", () => {
     renderHook(() => useRightPaneMenuSync());
     expect(vi.mocked(rebuildMenu).mock.calls[0][3]).toEqual({
       "viewer.toggle-right-pane": "Toggle Right Pane",
+      "viewer.toggle-file-area": "Hide File Area",
     });
     await new Promise((resolve) => setTimeout(resolve));
     expect(rebuildMenu).toHaveBeenCalledTimes(1);
@@ -154,8 +155,19 @@ describe("the native menu's names", () => {
     await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(2));
     expect(vi.mocked(rebuildMenu).mock.calls[1][3]).toEqual({
       "viewer.toggle-right-pane": "Toggle Right Bar",
+      "viewer.toggle-file-area": "Hide File Area",
     });
-    expect(buildMenuLabels()).toEqual({ "viewer.toggle-right-pane": "Toggle Right Bar" });
+    expect(buildMenuLabels()).toEqual({
+      "viewer.toggle-right-pane": "Toggle Right Bar",
+      "viewer.toggle-file-area": "Hide File Area",
+    });
+  });
+
+  it("names ⌥⌘B Show File Area while the area is hidden", () => {
+    const area = useViewerStore.getState().fileArea;
+    useViewerStore.setState({ fileArea: { ...area, tabs: ["a"], active: "a", hidden: true } });
+    expect(buildMenuLabels()["viewer.toggle-file-area"]).toBe("Show File Area");
+    useViewerStore.setState({ fileArea: area });
   });
 
   it("drops the Panels submenu once the flag reads on: the pinned edge takes the pane's place", async () => {

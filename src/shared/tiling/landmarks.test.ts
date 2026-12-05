@@ -3,9 +3,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   BOTTOM_SLOT_LANDMARK_ORDER,
+  LANDMARK_ORDER,
   MAIN_RIGHT_SLOT_LANDMARK_ORDER,
   MAIN_SLOT_LANDMARK_ORDER,
   RIGHT_SLOT_LANDMARK_ORDER,
+  RIGHT_SLOT_STOP,
   focusLandmark,
   focusedLandmarkStop,
   registerLandmark,
@@ -76,6 +78,71 @@ describe("the F6 landmarks", () => {
     // Back again, the bottom before the right edge.
     const back = [1, 2, 3].map(() => (focusLandmark(-1, MAIN_SLOT_LANDMARK_ORDER), at()));
     expect(back).toEqual(["dock", "area:bottom", "pinned-edge"]);
+  });
+
+  it("visits the file area after main's tiles and dividers and before the right slot and the bottom, and skips it while hidden", () => {
+    region("dock");
+    region("area:bottom");
+    region(RIGHT_SLOT_STOP);
+    const fileArea = region("file-area");
+    region("dividers");
+    region("tiles");
+    region("strip");
+    region("nav");
+    region("title-bar");
+    const walk = () =>
+      [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
+        () => (focusLandmark(1, MAIN_RIGHT_SLOT_LANDMARK_ORDER), at()),
+      );
+    expect(walk()).toEqual([
+      "title-bar",
+      "nav",
+      "strip",
+      "tiles",
+      "dividers",
+      "file-area",
+      "area:right",
+      "area:bottom",
+      "dock",
+    ]);
+    // The classic order places it after the dividers too.
+    expect(LANDMARK_ORDER.indexOf("file-area")).toBe(LANDMARK_ORDER.indexOf("dividers") + 1);
+    // Hidden (the area draws nothing), it is skipped both ways.
+    fileArea.hidden = true;
+    focusLandmark(1, MAIN_SLOT_LANDMARK_ORDER);
+    const around = [1, 2].map(() => (focusLandmark(-1, MAIN_RIGHT_SLOT_LANDMARK_ORDER), at()));
+    expect(around).not.toContain("file-area");
+  });
+
+  it("enters the file area at its shown tab, drawn in the top row outside it", () => {
+    const area = region("file-area");
+    unregisters.pop()?.();
+    unregisters.push(
+      registerLandmark("file-area", area, { entry: "[role=tab][aria-selected=true]" }),
+    );
+    const cell = document.body.appendChild(document.createElement("div"));
+    const other = cell.appendChild(document.createElement("button"));
+    other.setAttribute("role", "tab");
+    other.setAttribute("aria-selected", "false");
+    const shown = cell.appendChild(document.createElement("button"));
+    shown.setAttribute("role", "tab");
+    shown.setAttribute("aria-selected", "true");
+    unregisters.push(registerLandmarkPart("file-area", cell));
+    expect(focusLandmark(1)).toBe(true);
+    expect(document.activeElement).toBe(shown);
+    expect(focusedLandmarkStop()).toBe("file-area");
+  });
+
+  it("counts focus in a part drawn inside another stop's element as the part's stop", () => {
+    const bar = region("title-bar");
+    region("file-area");
+    const cell = bar.appendChild(document.createElement("div"));
+    const tab = cell.appendChild(document.createElement("button"));
+    unregisters.push(registerLandmarkPart("file-area", cell));
+    tab.focus();
+    expect(focusedLandmarkStop()).toBe("file-area");
+    buttonOf(bar).focus();
+    expect(focusedLandmarkStop()).toBe("title-bar");
   });
 
   it("with the right slot, visits right after main and before the bottom, and back", () => {

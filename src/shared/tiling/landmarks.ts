@@ -9,14 +9,16 @@
  * is the innermost one, and a stop remembers only focus that no stop inside it holds.
  *
  * A stop can have parts drawn outside its element (the tile bodies, drawn in one layer over the
- * main row): focus in a part counts as focus in the stop.
+ * main row; the file area's tabs, in the title bar's cell): focus in a part counts as focus in the
+ * stop, even where the part sits inside another stop's element.
  *
  * A stop can be only some elements inside its own (`only`, a selector: the tiles' dividers): focus
  * elsewhere in it is the enclosing stop's, entering it with no last focus focuses the first shown
  * one, and with none shown it is skipped.
  *
- * A stop can have an entry (`entry`, a selector: the bottom slot's label in its strip): entering
- * the stop focuses its first shown entry before anywhere focus last was in it. An entry drawn
+ * A stop can have an entry (`entry`, a selector, matched in its element and its parts: the bottom
+ * slot's label in its strip, the file area's shown tab in the top row): entering the stop focuses
+ * its first shown entry before anywhere focus last was in it. An entry drawn
  * outside the stop's element (a slot's label above its tiles) registers itself
  * (`registerLandmarkEntry`): it is a part of the stop, entered first, and keeps the stop in the
  * walk while the stop's own element is hidden (the slot at rest, only its label drawn).
@@ -41,6 +43,7 @@ export const LANDMARK_ORDER = [
   "workspace-header",
   "tiles",
   "dividers",
+  "file-area",
   "pinned-edge",
   "strip",
   "cli",
@@ -72,7 +75,8 @@ export const BOTTOM_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
 const AREA_STOPS: AreaStop = "area:*";
 
 /** The main window's stops with main a workspace slot beside the bottom: main's strip, header,
- *  tiles and their dividers, then the right edge, then the area stops (the bottom's) and the
+ *  tiles and their dividers, then the file area (its stop is skipped while it is hidden or
+ *  closed), then the right edge, then the area stops (the bottom's) and the
  *  Agents dock beside the bottom. The bottom is an area stop of its own, never a second `tiles`,
  *  and its dividers are inside its stop. */
 export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
@@ -82,6 +86,7 @@ export const MAIN_SLOT_LANDMARK_ORDER: readonly LandmarkStop[] = [
   "workspace-header",
   "tiles",
   "dividers",
+  "file-area",
   "pinned-edge",
   AREA_STOPS,
   "dock",
@@ -258,12 +263,14 @@ export function focusedLandmarkStop(): LandmarkStop | null {
 /** The innermost shown stop holding `el`, or null; in a part, the stop that draws it. */
 function innermostOf(el: Element): HTMLElement | null {
   const inner = innermostRegionOf(el);
-  if (inner) return inner;
+  // A part drawn inside another stop's element (the file area's tabs, in the title bar) is the
+  // more particular stop.
   for (const [part, stop] of parts) {
     const region = regions.get(stop);
-    if (part.contains(el) && region && stopShown(stop, region)) return region;
+    if (part.contains(el) && region && stopShown(stop, region) && (!inner || inner.contains(part)))
+      return region;
   }
-  return null;
+  return inner;
 }
 
 function innermostRegionOf(el: Element): HTMLElement | null {
@@ -292,6 +299,12 @@ function isShown(el: HTMLElement): boolean {
   );
 }
 
+/** The parts drawn outside `region`, for the stop it is. */
+function partsOf(region: HTMLElement): HTMLElement[] {
+  const stop = [...regions].find(([, el]) => el === region)?.[0];
+  return stop === undefined ? [] : [...parts].filter(([, of]) => of === stop).map(([part]) => part);
+}
+
 /** Focuses `region`'s first shown entry when it has one, else where focus last was in it, else `region` itself (the first shown of its `only`
  *  elements when it has them); false if none took it. A last focus that a stop registered since
  *  inside `region` holds is that stop's, not this. */
@@ -303,7 +316,12 @@ function enter(region: HTMLElement): boolean {
     if (document.activeElement === own) return true;
   }
   const entry = entryOf.get(region);
-  const first = entry && [...region.querySelectorAll<HTMLElement>(entry)].find(isShown);
+  // An entry can be in a part of the stop drawn outside its element (the file area's tabs).
+  const first =
+    entry &&
+    [region, ...partsOf(region)]
+      .flatMap((root) => [...root.querySelectorAll<HTMLElement>(entry)])
+      .find(isShown);
   if (first) {
     first.focus();
     if (document.activeElement === first) return true;

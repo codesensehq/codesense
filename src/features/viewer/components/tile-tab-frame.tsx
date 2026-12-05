@@ -78,7 +78,12 @@ export interface TileTabsView {
   onDragPress?(cell: string, key: string | null, e: PointerEvent<HTMLElement>): void;
   /** The cells' bar draws as a column tab bar in `host`, a cell of the window's top row over
    *  their column, labelled `label`, and not above their bodies. */
-  columnBar?: { host: HTMLElement; label: string };
+  columnBar?: {
+    host: HTMLElement;
+    label: string;
+    /** The bar's hide button, as `TileTabBar`'s `column.hide`. */
+    hide?: { label: string; keys: string; onHide: () => void };
+  };
 }
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
@@ -239,7 +244,11 @@ function CellFrame({
           }
         : {})}
       column={
-        columnBar && { label: columnBar.label, onTabOut: () => focusFirstStop(frameRef.current) }
+        columnBar && {
+          label: columnBar.label,
+          onTabOut: () => focusFirstStop(frameRef.current),
+          hide: columnBar.hide,
+        }
       }
     />
   );

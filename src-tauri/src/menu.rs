@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! macOS menu bar for C.16.
 //!
-//! Menu structure: `CodeSense | Edit | View | Go | Window | Help`. The app (`CodeSense`)
+//! Menu structure: `CodeSense | File | Edit | View | Go | Window | Help`. The `File` menu is the
+//! tiles' alone (it holds Send to Workspace…), so it is left out with them off. The app (`CodeSense`)
 //! submenu hosts `Settings…` between About and Services, per macOS
 //! HIG. The hardcoded item ids in `MENU_ITEMS` mirror `SHORTCUT_ACTIONS`
 //! in `src/shared/lib/shortcuts/registry.ts` and MUST stay in sync.
@@ -83,6 +84,21 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
         "Toggle Right Pane",
         "CmdOrCtrl+J",
     ),
+    // The file area and the window's regions, with tiles on: ⌥⌘B hides or shows the area (its
+    // label follows the area, pushed), ⇧⌘S sends its shown tab (also in File), F6 and ⇧F6 move
+    // focus between the regions.
+    (
+        "viewer.toggle-file-area",
+        "Hide File Area",
+        "CmdOrCtrl+Alt+B",
+    ),
+    (
+        "viewer.send-to-workspace",
+        "Send to Workspace…",
+        "CmdOrCtrl+Shift+S",
+    ),
+    ("viewer.focus-landmark-next", "Next Region", "F6"),
+    ("viewer.focus-landmark-prev", "Previous Region", "Shift+F6"),
     ("viewer.toggle-pane-full-screen", "Toggle Pane Full Screen", ""),
     // SW-EW-35: full-screen / console toggle (rebindable). Replaced the dead
     // `nav.switch-workspace` entry (retired from the TS registry in SW-EW-33 —
@@ -264,9 +280,27 @@ fn build_nav_items<R: Runtime>(
 const VIEW_ITEM_IDS: &[&str] = &[
     "viewer.toggle-terminal",
     "viewer.toggle-right-pane",
+    "viewer.toggle-file-area",
+    "viewer.send-to-workspace",
+    "viewer.focus-landmark-next",
+    "viewer.focus-landmark-prev",
     "viewer.toggle-pane-full-screen",
     "viewer.toggle-console",
     "viewer.open-story-dashboard",
+];
+
+/// The File menu's items, in order: the tiles' Send to Workspace….
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FILE_ITEM_IDS: &[&str] = &["viewer.send-to-workspace"];
+
+/// The items only the tiles have: the file area's toggle and Send, and F6's regions. Left out with
+/// tiles off, where there is no area and no region to move between.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TILES_ONLY_ITEM_IDS: &[&str] = &[
+    "viewer.toggle-file-area",
+    "viewer.send-to-workspace",
+    "viewer.focus-landmark-next",
+    "viewer.focus-landmark-prev",
 ];
 
 /// Whether the View menu lists Toggle Pane Full Screen: not with tiles on, which have no right
@@ -287,6 +321,18 @@ pub fn visible_menu_ids(hidden: &[String], tiles: bool) -> Vec<&'static str> {
         .copied()
         .filter(|id| !hidden.iter().any(|h| h == id))
         .filter(|id| *id != "viewer.toggle-pane-full-screen" || pane_full_screen_listed(tiles))
+        .filter(|id| tiles || !TILES_ONLY_ITEM_IDS.contains(id))
+        .collect()
+}
+
+/// The File items a build draws: Send to Workspace… with tiles on, unless the frontend says it is
+/// gone; none (and so no File menu) with them off.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn visible_file_ids(hidden: &[String], tiles: bool) -> Vec<&'static str> {
+    FILE_ITEM_IDS
+        .iter()
+        .copied()
+        .filter(|id| tiles && !hidden.iter().any(|h| h == id))
         .collect()
 }
 
@@ -296,6 +342,14 @@ fn view_item_ids<R: Runtime>(app: &AppHandle<R>, hidden: &[String]) -> Vec<&'sta
     let tiles =
         tauri::Manager::try_state::<crate::flags::TilesFlag>(app).is_some_and(|flag| flag.is_on());
     visible_menu_ids(hidden, tiles)
+}
+
+/// The File items `app`'s menu draws, with the session's tiles flag as for the View items.
+#[cfg(target_os = "macos")]
+fn file_item_ids<R: Runtime>(app: &AppHandle<R>, hidden: &[String]) -> Vec<&'static str> {
+    let tiles =
+        tauri::Manager::try_state::<crate::flags::TilesFlag>(app).is_some_and(|flag| flag.is_on());
+    visible_file_ids(hidden, tiles)
 }
 
 /// Build the full menu tree from `MENU_ITEMS` + the user's overrides and
@@ -351,6 +405,17 @@ fn build_menu_internal<R: Runtime>(
         .select_all()
         .build()?;
 
+    // The File menu, the tiles' alone: it holds the items they add.
+    let file_ids = file_item_ids(app, hidden);
+    let file_sub = if file_ids.is_empty() {
+        None
+    } else {
+        let mut file_builder = SubmenuBuilder::new(app, "File");
+        for id in file_ids {
+            file_builder = file_builder.item(&build_item(app, id, items)?);
+        }
+        Some(file_builder.build()?)
+    };
     // The View items, less those gone for this session.
     let mut view_builder = SubmenuBuilder::new(app, "View");
     for id in view_item_ids(app, hidden) {
@@ -407,8 +472,11 @@ fn build_menu_internal<R: Runtime>(
         .item(&build_item(app, "help.docs", items)?)
         .build()?;
 
-    MenuBuilder::new(app)
-        .item(&app_sub)
+    let mut menu_builder = MenuBuilder::new(app).item(&app_sub);
+    if let Some(ref sub) = file_sub {
+        menu_builder = menu_builder.item(sub);
+    }
+    menu_builder
         .item(&edit_sub)
         .item(&view_sub)
         .item(&go_sub)
@@ -527,6 +595,10 @@ mod items {
                 "settings.open",
                 "viewer.toggle-terminal",
                 "viewer.toggle-right-pane",
+                "viewer.toggle-file-area",
+                "viewer.send-to-workspace",
+                "viewer.focus-landmark-next",
+                "viewer.focus-landmark-prev",
                 "viewer.toggle-pane-full-screen",
                 "viewer.toggle-console",
                 "viewer.open-story-dashboard",
@@ -549,6 +621,34 @@ mod items {
                 "viewer.open-story-dashboard",
             ],
         );
+    }
+
+    #[test]
+    fn visible_menu_ids_adds_the_file_area_items_beside_the_slot_toggles_with_tiles_on() {
+        assert_eq!(
+            visible_menu_ids(&[], true),
+            vec![
+                "viewer.toggle-terminal",
+                "viewer.toggle-right-pane",
+                "viewer.toggle-file-area",
+                "viewer.send-to-workspace",
+                "viewer.focus-landmark-next",
+                "viewer.focus-landmark-prev",
+                "viewer.toggle-console",
+                "viewer.open-story-dashboard",
+            ],
+        );
+    }
+
+    #[test]
+    fn the_file_menu_holds_send_to_workspace_with_tiles_on_and_nothing_with_them_off() {
+        assert_eq!(
+            visible_file_ids(&[], true),
+            vec!["viewer.send-to-workspace"]
+        );
+        assert!(visible_file_ids(&[], false).is_empty());
+        let hidden = ["viewer.send-to-workspace".to_string()];
+        assert!(visible_file_ids(&hidden, true).is_empty());
     }
 
     #[test]
@@ -576,15 +676,7 @@ mod items {
 
     #[test]
     fn visible_menu_ids_leaves_out_the_pane_full_screen_with_tiles_on() {
-        assert_eq!(
-            visible_menu_ids(&[], true),
-            vec![
-                "viewer.toggle-terminal",
-                "viewer.toggle-right-pane",
-                "viewer.toggle-console",
-                "viewer.open-story-dashboard",
-            ],
-        );
+        assert!(!visible_menu_ids(&[], true).contains(&"viewer.toggle-pane-full-screen"));
     }
 
     #[test]
@@ -706,8 +798,10 @@ mod tests {
     #[test]
     fn every_bound_default_accelerator_uses_cmd_or_ctrl() {
         for (id, _, accel) in MENU_ITEMS {
+            // F6 and ⇧F6 move focus between regions: function keys take no modifier of their own.
+            let function_key = accel.trim_start_matches("Shift+").starts_with('F');
             assert!(
-                accel.is_empty() || accel.starts_with("CmdOrCtrl"),
+                accel.is_empty() || accel.starts_with("CmdOrCtrl") || function_key,
                 "{id}: accelerator {accel:?} should start with CmdOrCtrl",
             );
         }

@@ -13,7 +13,7 @@
  * with Send to workspace ▸ (`file-area-send-menu.tsx`), and a tab drags out to a workspace's
  * tiles as every tab drags, or along the strip to reorder (`tile-drop-handler.ts`).
  */
-import { useEffect, useMemo, useState, type CSSProperties, type Ref } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type Ref } from "react";
 
 import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { controlsOfTab, menuOfTab } from "@/features/shell/components/cell-tab-parts";
@@ -23,8 +23,11 @@ import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
 import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { NewWorkspaceButton } from "@/features/viewer/components/open-work-strip";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
 import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { AlsoOpenBar } from "./also-open-bar";
@@ -34,10 +37,14 @@ import {
   FILE_AREA_ATTR,
   FILE_AREA_CELL,
   isFocusInFileArea,
+  setFileAreaHidden,
 } from "./file-area";
 import { SendListMenu, SendToWorkspaceItem } from "./file-area-send-menu";
 
 const NO_REPLACE = () => {};
+
+/** The area's shown tab, in its bar wherever that draws: F6 enters the area on it. */
+const SHOWN_TAB = '[data-tile-bar] [role="tab"][aria-selected="true"]';
 
 /** Whether keyboard focus is inside the area, followed as it moves. */
 function useFocusInFileArea(): boolean {
@@ -72,6 +79,21 @@ export function FileAreaRegion({
   // workspace will take, left of the area.
   const noWorkspace = useViewerStore((s) => !teamKey || (s.workspaces[teamKey]?.length ?? 0) === 0);
   const columnCell = useUiStore((s) => s.topRowFileTabsSlot);
+  const hideKeys = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-file-area"));
+  // An F6 stop, with the area's shown tab as its entry, and its tabs in the top row part of it.
+  const landmarkRef = useLandmark("file-area", true, SHOWN_TAB);
+  const setRegion = useCallback(
+    (el: HTMLDivElement | null) => {
+      landmarkRef(el);
+      if (typeof ref === "function") ref(el);
+      else if (ref) ref.current = el;
+    },
+    [landmarkRef, ref],
+  );
+  useEffect(
+    () => (columnCell ? registerLandmarkPart("file-area", columnCell) : undefined),
+    [columnCell],
+  );
   const { view: base } = useCellTabs(teamKey, FILE_AREA_CELL);
   const view = useMemo<TileTabsView>(() => {
     const cells: CellTabsMap = new Map([
@@ -111,12 +133,21 @@ export function FileAreaRegion({
       leadingOf: () =>
         noWorkspace && teamKey ? <NewWorkspaceButton teamKey={teamKey} /> : undefined,
       bannerOf: (key) => <AlsoOpenBar teamKey={teamKey} tileKey={key} />,
-      columnBar: columnCell ? { host: columnCell, label: "Open files" } : undefined,
+      columnBar: columnCell
+        ? {
+            host: columnCell,
+            label: "Open files",
+            // With no workspace open the area fills main: nothing to hide it for.
+            hide: noWorkspace
+              ? undefined
+              : { label: "Hide file area", keys: hideKeys, onHide: () => setFileAreaHidden(true) },
+          }
+        : undefined,
     };
-  }, [tabs, active, base, teamKey, focused, noWorkspace, columnCell]);
+  }, [tabs, active, base, teamKey, focused, noWorkspace, columnCell, hideKeys]);
   return (
     <div
-      ref={ref}
+      ref={setRegion}
       {...{ [FILE_AREA_ATTR]: "" }}
       role="region"
       aria-label="File area"

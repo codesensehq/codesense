@@ -116,6 +116,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.split-terminal", "CmdOrCtrl+D", "CmdOrCtrl+Shift+D"],
   ["viewer.reopen-closed-tab", "CmdOrCtrl+Shift+T", ""],
   ["viewer.send-to-workspace", "CmdOrCtrl+Shift+S", "CmdOrCtrl+Shift+S"],
+  ["viewer.toggle-file-area", "CmdOrCtrl+Alt+B", "CmdOrCtrl+Alt+B"],
   ["viewer.rename-terminal-tab", "F2", "F2"],
   ["viewer.focus-landmark-next", "F6", "F6"],
   ["viewer.focus-landmark-prev", "Shift+F6", "Shift+F6"],

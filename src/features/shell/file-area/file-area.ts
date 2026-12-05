@@ -34,6 +34,7 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import {
   activateInFileArea,
   closeInFileArea,
+  hideInFileArea,
   isFileAreaOpen,
   moveInFileArea,
   openInFileArea,
@@ -53,6 +54,9 @@ export const FILE_AREA_CELL = "file-area";
 
 /** The attribute the area's region carries, so focus inside it is found. */
 export const FILE_AREA_ATTR = "data-file-area";
+
+/** The attribute the hidden area's "‹n› tabs" button carries, so a dragged tile finds it. */
+export const FILE_AREA_SHOW_ATTR = "data-file-area-show";
 
 /** The label of the area's tab list, in the title bar's cell over the area. */
 export const FILE_TABS_LABEL = "Open files";
@@ -181,6 +185,30 @@ export function showInWorkspace(teamKey: string, workspaceId: string, key: strin
 /** Shows `key`, one of the area's tabs. */
 export function activateFileAreaTab(key: string): void {
   write(activateInFileArea(areaNow(), key));
+}
+
+/** Whether the active team has a workspace open: the area sits beside one, and only then hides. */
+function hasWorkspace(): boolean {
+  const teamKey = getActiveTeamKey();
+  return !!teamKey && (useViewerStore.getState().workspaces[teamKey]?.length ?? 0) > 0;
+}
+
+/** Hides the area, keeping its tabs, or shows it again; focus follows, back to main's tile when
+ *  it was in the area, else to the area's shown tab. False (nothing changes) with no workspace
+ *  open, or no tab to hide. ⌥⌘B, the hide button and the "‹n› tabs" button. */
+export function setFileAreaHidden(hidden: boolean): boolean {
+  const area = areaNow();
+  if (!isFileAreaOpen(area) || (hidden && !hasWorkspace())) return false;
+  const hadFocus = isFocusInFileArea();
+  write(hideInFileArea(area, hidden));
+  if (!hidden) focusFileArea();
+  else if (hadFocus) refocusMain();
+  return true;
+}
+
+/** ⌥⌘B: hides the area while it shows, shows it while it is hidden. */
+export function toggleFileArea(): boolean {
+  return setFileAreaHidden(!areaNow().hidden);
 }
 
 /** Keeps main's share of the row main and the area split, as the divider was dragged. */
