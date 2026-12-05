@@ -286,6 +286,12 @@ describe("ChatOverlay contrast and focus (inbox.css)", () => {
     );
   });
 
+  it("spans the reaction picker's box across the row, so the kit's right-aligned picker has room", () => {
+    const pick = ruleOf(".ibx-rx-pick");
+    expect(pick).toContain("left: 0");
+    expect(pick).toContain("right: 0");
+  });
+
   it("draws the story pin's parts only inside the story pin, in the inbox's colour tokens", () => {
     expect(INBOX_CSS).not.toMatch(/\n\.ibx-pk-(m|stage) \{/);
     expect(ruleOf(".ibx-pk-story .ibx-pk-m")).toContain("grid-area: m");
