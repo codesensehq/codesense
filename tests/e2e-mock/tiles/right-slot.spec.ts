@@ -152,7 +152,7 @@ test("⌘J hides right to its edge and brings it back at the same width @p0", as
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
   const before = await width(page);
 
-  await page.locator("body").click({ position: { x: 5, y: 400 } });
+  await page.locator("body").click({ position: { x: 600, y: 150 } });
   await page.keyboard.press("Meta+j");
   await expect(column(page)).toBeHidden();
   await expect(expand(page)).toBeVisible();
@@ -225,7 +225,7 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
   expect(bound).not.toBeNull();
   expect(await stillHeld(page)).toBe(held);
 
-  await page.locator("body").click({ position: { x: 5, y: 400 } });
+  await page.locator("body").click({ position: { x: 600, y: 150 } });
   await page.keyboard.press("Meta+j");
   await expect(column(page)).toBeHidden();
   expect(await stillHeld(page)).toBe(held);
