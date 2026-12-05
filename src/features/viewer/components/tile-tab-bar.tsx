@@ -166,7 +166,8 @@ export interface TileTabBarProps {
   /** Where a tab dragged along this bar would drop: the gap before the drawn tab at this
    *  place, or after the last. The tabs from the gap on slide aside to open it. */
   dropGap?: number | null;
-  /** The tab dragged along this bar, drawn lifted while it has a gap. */
+  /** The tab dragged from this bar, wherever it goes: its pill stays as a dashed placeholder until
+   *  the drop, and is drawn lifted while it has a gap along this bar. */
   dragKey?: string | null;
   /** Renames a tab's label. Unset, no tab renames, and the bar takes no rename request. */
   onRename?: (key: string, name: string) => void;
@@ -481,6 +482,7 @@ export function TileTabBar({
             const Icon = KIND_ICONS[tab.kind];
             const ids = idsOf?.(tab.key);
             const lifted = idx === dragFrom;
+            const placeholder = tab.key === dragKey;
             const slides = opens && !lifted && idx >= (dropGap ?? Infinity);
             return (
               <div
@@ -488,14 +490,17 @@ export function TileTabBar({
                 role="presentation"
                 data-tile-tab={tab.key}
                 data-tile-tab-lifted={lifted ? "" : undefined}
+                data-tile-tab-placeholder={placeholder ? "" : undefined}
                 data-tile-tab-slid={slides ? "" : undefined}
                 style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
                 className={`group relative flex items-center transition-transform duration-150 ${
                   // In a column bar the active tab gives way last, truncating to its 72 px floor;
                   // the others fold instead of shrinking.
                   column ? (isActive ? "min-w-[72px] shrink" : "shrink-0") : "min-w-0"
-                } ${
-                  lifted ? "opacity-40" : ""
+                } ${lifted ? "opacity-40" : ""} ${
+                  placeholder
+                    ? "rounded-[6px] outline-1 -outline-offset-1 outline-dashed outline-border"
+                    : ""
                 } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
                   dropGap === tabs.length && idx === tabs.length - 1
                     ? "border-r-2 border-accent"

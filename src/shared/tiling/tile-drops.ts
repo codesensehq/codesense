@@ -23,12 +23,14 @@ import {
   type ZoneTile,
 } from "./zones";
 
-/** What a drag holds: a tile's tab, the tile itself, or a terminal pressed by its caption in a
- *  workspace tile's panes (`cell`, the workspace; `key`, the terminal's tile key). */
+/** What a drag holds: a tile's tab, the tile itself, a terminal pressed by its caption in a
+ *  workspace tile's panes (`cell`, the workspace; `key`, the terminal's tile key), or a tab from
+ *  outside every tree (`cell`, the bar that holds it, which is no leaf: the file area's). */
 export type TileDragSource =
   | { kind: Extract<TileDragKind, "tab">; cell: string; key: string }
   | { kind: Extract<TileDragKind, "tile">; cell: string }
-  | { kind: "terminal"; cell: string; key: string };
+  | { kind: "terminal"; cell: string; key: string }
+  | { kind: "outside"; cell: string; key: string };
 
 /** Where a drag is dropped: a tile and one of its zones. */
 export interface TileDropZone {
@@ -61,7 +63,9 @@ export function dropAt(
 ): TileDrop | null {
   const { tree } = layout;
   const { tileId, side } = zone;
-  if (!tree || !findLeafPath(tree, source.cell) || !findLeafPath(tree, tileId)) return null;
+  if (!tree || !findLeafPath(tree, tileId)) return null;
+  if (source.kind === "outside") return dropOutside(layout, source.key, zone);
+  if (!findLeafPath(tree, source.cell)) return null;
   if (source.kind === "terminal") return dropTerminal(layout, source.key, source.cell, zone);
   if (source.kind === "tile") {
     if (tileId === source.cell) return null;
@@ -147,6 +151,26 @@ function dropTerminal(
     return null;
   if (side === "center") {
     if (tileId === from) return null;
+    const opened = openTab(cells, tileId, key);
+    if (opened === cells) return null;
+    return { layout: { tree, cells: opened }, cell: tileId, closed: null, renamed: null };
+  }
+  const { axis, side: at } = EDGE_SPLIT[side];
+  const next = splitAt(tree, tileId, axis, at, key);
+  return { layout: { tree: next, cells }, cell: key, closed: null, renamed: null };
+}
+
+/** A tab from outside every tree, dropped as a new tab: it joins a tile's centre, shown there, or
+ *  splits off into a tile of its own on an edge. Refused where the layout already holds its key. */
+function dropOutside(
+  layout: TileLayout,
+  key: string,
+  { tileId, side }: TileDropZone,
+): TileDrop | null {
+  const { tree, cells } = layout;
+  if (!tree || findLeafPath(tree, key) || [...cells.values()].some((t) => t.keys.includes(key)))
+    return null;
+  if (side === "center") {
     const opened = openTab(cells, tileId, key);
     if (opened === cells) return null;
     return { layout: { tree, cells: opened }, cell: tileId, closed: null, renamed: null };

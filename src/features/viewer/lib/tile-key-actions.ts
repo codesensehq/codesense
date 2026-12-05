@@ -77,6 +77,7 @@ import {
   type TileLayout,
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
+import { dropAt } from "@/shared/tiling/tile-drops";
 import { activateTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
@@ -447,6 +448,7 @@ export function undoTileLayout(
     closes: minimizedSyncOps(scope, now, to),
   });
   reopenFoldedTabs(scope.teamKey, scope.layout, back);
+  layoutRestored?.(scope.teamKey, tabKeysOf(scope.layout), tabKeysOf(back));
   // A step that moved the active workspace (a workspace tile's close) moves it back.
   const store = useViewerStore.getState();
   if (to.active && store.activeWorkspace[scope.teamKey] !== to.active) {
@@ -455,6 +457,30 @@ export function undoTileLayout(
   // Expand, full width and full height are steps too: their view comes back with the tree.
   if (!sameView(now.view, to.view)) useTileExpand.getState().show(scope.id, to.view ?? null);
   return true;
+}
+
+/** Every tab key the layout's tiles hold. */
+function tabKeysOf(layout: TileLayout): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const leaf of leafWorkspaceIds(layout.tree)) {
+    for (const key of tabsOf(layout.cells, leaf).keys) keys.add(key);
+  }
+  return keys;
+}
+
+/** What hears an undo or a redo put a layout back: the tab keys the tiles held before and after.
+ *  The file area's, which keeps a file a send or a drag moved with its step. */
+type LayoutRestored = (
+  teamKey: string,
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>,
+) => void;
+
+let layoutRestored: LayoutRestored | null = null;
+
+/** Installs what hears a layout step undone or redone (`file-area.ts`); null removes it. */
+export function setLayoutRestoredListener(listener: LayoutRestored | null): void {
+  layoutRestored = listener;
 }
 
 /** ⌥⇧⌘Z: redoes `scopeId`'s last undone layout step, as `undoTileLayout` undoes one. */
@@ -687,6 +713,8 @@ export function tryOpenKeyInTiles(
     by = PERSON,
     onScreenOnly = false,
     replace,
+    carry = false,
+    into,
   }: {
     preview?: boolean;
     empty?: boolean;
@@ -694,6 +722,11 @@ export function tryOpenKeyInTiles(
     by?: LayoutActor;
     onScreenOnly?: boolean;
     replace?: string;
+    /** The key comes from another place with its file state (unsaved edits): keep it. */
+    carry?: boolean;
+    /** The workspace the key joins when no tile takes it, as a send names it: never the
+     *  Foreman's redirect. */
+    into?: string;
   } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
@@ -722,11 +755,12 @@ export function tryOpenKeyInTiles(
   const item = itemKeyOfTileTab(teamKey, key);
   if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
-  let join = currentWorkspaceOf(scope, recent);
+  const named = into && leafWorkspaceIds(scope.layout.tree).includes(into) ? into : null;
+  let join = named ?? currentWorkspaceOf(scope, recent);
   // A person's open that would join the Foreman's workspace goes to another one instead, which it
   // brings on screen; one that asks for `onScreenOnly` joins only one already there.
   let quietlyAway = false;
-  if (join && isForemanWorkspaceId(join) && !tileTakes(scope, key, recent)) {
+  if (!named && join && isForemanWorkspaceId(join) && !tileTakes(scope, key, recent)) {
     if (takeFocus) {
       const away = awayFromForeman(scopeId, join);
       if (away) ({ scope, join } = away);
@@ -765,7 +799,7 @@ export function tryOpenKeyInTiles(
       : placeKey(layout, key, focus, workspaces, join, { showJoin: takeFocus || !onScreenOnly });
   // With no other workspace on screen, it has nowhere to go: the caller opens it elsewhere.
   if (!placed) return quietlyAway && !join ? "off" : "full";
-  if (!open) forgetFileTileState(key);
+  if (!open && !carry) forgetFileTileState(key);
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open, by });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
@@ -807,6 +841,31 @@ export function openKeyBesideKey(
   if (!commit(scope, drop.layout, { gesture: "docTile.openSide" }, undefined, { by })) return false;
   if (focus) focusCell({ ...scope, layout: drop.layout }, drop.cell);
   return true;
+}
+
+/**
+ * Opens `key`, which no tile holds, as a new tile right of scope `scopeId`'s focused tile (else
+ * the one focused last, else the workspace on screen), as Open to the Side does, so it never hides
+ * the tile in use. One layout undo step. The key comes with its file state. The tile it opened as,
+ * or null with the flag off, no tile on screen or no room for a new tile (the caller then opens
+ * it as a tab).
+ */
+export function openKeyAsNewTile(scopeId: TileScopeId, key: string): string | null {
+  const scope = scopeOf(scopeId, { workspacesOnly: true });
+  if (!scope) return null;
+  const leaves = leafWorkspaceIds(scope.layout.tree);
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scopeId);
+  const beside = scope.focused ?? recent.find((c) => leaves.includes(c)) ?? leaves[0];
+  if (!beside) return null;
+  const dropped = dropAt(
+    scope.layout,
+    { kind: "outside", cell: "", key },
+    { tileId: beside, side: "right" },
+  );
+  if (!dropped) return null;
+  if (!commit(scope, dropped.layout, { gesture: "tile.dragSplit" })) return null;
+  focusCell({ ...scope, layout: dropped.layout }, dropped.cell);
+  return dropped.cell;
 }
 
 /** Opens and shows a new "Untitled ‹n›" in a team, for an open with no workspace to join. */

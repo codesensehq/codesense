@@ -86,6 +86,7 @@ import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import { reopenFileAreaTab } from "@/features/shell/file-area/file-area";
+import { requestSendList } from "@/features/shell/file-area/file-area-send";
 import { openSlotLabelPicker, slotLabelMounted } from "@/features/viewer/lib/slot-label-picker";
 import {
   focusActiveWorkspaceTerminal,
@@ -1765,6 +1766,20 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
+    // ⇧⌘S: the file area's shown tab goes to a workspace, picked from a list under its pill.
+    id: "viewer.send-to-workspace",
+    label: "Send to Workspace…",
+    menuPath: ["View", "Send to Workspace…"],
+    defaultKeystroke: "CmdOrCtrl+Shift+S",
+    scope: "team",
+    windowScope: "focused",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      requestSendList();
+    },
+  },
+  {
     // F2 on a focused tab pill. Not claimed from the terminal itself, where F2
     // belongs to the program running there (htop, mc, nano).
     id: "viewer.rename-terminal-tab",
@@ -1942,6 +1957,7 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.close-tile",
       "viewer.minimize-tile-group",
       "viewer.restore-minimized-tile",
+      "viewer.send-to-workspace",
       "viewer.undo-tile-layout",
       "viewer.redo-tile-layout",
     ],

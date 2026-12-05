@@ -20,6 +20,7 @@ import {
   openFileInTiles,
   openKeyInTiles,
   refocusTileCell,
+  setLayoutRestoredListener,
   teamFileKeyOfPrivate,
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -34,6 +35,7 @@ import {
   activateInFileArea,
   closeInFileArea,
   isFileAreaOpen,
+  moveInFileArea,
   openInFileArea,
   restoreInFileArea,
   type FileAreaState,
@@ -51,6 +53,29 @@ export const FILE_AREA_CELL = "file-area";
 
 /** The attribute the area's region carries, so focus inside it is found. */
 export const FILE_AREA_ATTR = "data-file-area";
+
+/** The label of the area's tab list, in the title bar's cell over the area. */
+export const FILE_TABS_LABEL = "Open files";
+
+/** The area's tab bar as drawn: in the title bar's cell over it, else (no cell) above its body. */
+export function fileAreaBarEl(): HTMLElement | null {
+  const list = document.querySelector(`[role="tablist"][aria-label="${FILE_TABS_LABEL}"]`);
+  return (
+    list?.closest<HTMLElement>("[data-testid='tile-tab-bar']") ??
+    document.querySelector<HTMLElement>(
+      `[${FILE_AREA_ATTR}] [data-tile-body][data-tile-shown="true"] [data-testid='tile-tab-bar']`,
+    )
+  );
+}
+
+/** The pill of the area's tab `key`, in its bar. */
+export function fileAreaPillEl(key: string): HTMLElement | null {
+  return (
+    fileAreaBarEl()?.querySelector<HTMLElement>(
+      `[data-tile-tab="${CSS.escape(key)}"] [role="tab"]`,
+    ) ?? null
+  );
+}
 
 /** How many frames a focus move waits for the area's tab to mount. */
 const FOCUS_FRAMES = 3;
@@ -252,7 +277,57 @@ export function focusedFileAreaKey(): string | null {
   return active && isFocusInFileArea() && tileKindOf(active) === "file" ? active : null;
 }
 
+/** Moves the area's tab `key` to place `to`, as a tab dragged along the strip lands. */
+export function reorderFileAreaTab(key: string, to: number): void {
+  write(moveInFileArea(areaNow(), key, to));
+}
+
+/** Files a send or a drag moved between the area and a workspace's tiles, so the step's undo and
+ *  redo put each back where it was (`reconcileMoved`). Window-local and never saved. */
+const moved = new Set<string>();
+
+/** An undo or a redo changed which tab keys the tiles hold: a moved file the tiles lost comes
+ *  back to the area as its shown tab, which opens the area if it closed; one they got back leaves
+ *  it. */
+function reconcileMoved(
+  _teamKey: string,
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>,
+): void {
+  for (const key of before) {
+    if (after.has(key) || !moved.has(key) || areaNow().tabs.includes(key)) continue;
+    write(restoreInFileArea(areaNow(), key, areaNow().tabs.length));
+  }
+  for (const key of after) {
+    if (before.has(key) || !moved.has(key) || !areaNow().tabs.includes(key)) continue;
+    write(closeInFileArea(areaNow(), key));
+  }
+}
+
+/** Remembers that the tab `key` moved between the area and a workspace, for its step's undo. */
+function markMoved(key: string): void {
+  if (moved.size === 0) setLayoutRestoredListener(reconcileMoved);
+  moved.add(key);
+}
+
+/** The area's tab `key` leaves it for a workspace's tiles: no close checks, since the file goes
+ *  on, with its edits, where it lands. The area closes with its last tab. */
+export function sendFileAreaTabAway(key: string): void {
+  markMoved(key);
+  write(closeInFileArea(areaNow(), key));
+}
+
+/** A tab of a workspace's tiles joins the area at place `at`, shown and focused there; it opens
+ *  the area if it was closed. */
+export function takeTabIntoFileArea(key: string, at: number = areaNow().tabs.length): void {
+  markMoved(key);
+  write(restoreInFileArea(areaNow(), key, at));
+  focusFileArea();
+}
+
 /** Forgets what the area closed, so each test starts with nothing to reopen. */
 export function resetFileAreaForTests(): void {
   closedTabs = [];
+  moved.clear();
+  setLayoutRestoredListener(null);
 }

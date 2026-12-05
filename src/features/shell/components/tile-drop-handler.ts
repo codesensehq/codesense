@@ -39,6 +39,14 @@ import {
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import { pinKeyOf, pinTileToEdge } from "@/features/viewer/lib/tile-menu-moves";
+import {
+  fileAreaBarEl,
+  FILE_AREA_CELL,
+  reorderFileAreaTab,
+  sendFileAreaTabAway,
+  takeTabIntoFileArea,
+} from "@/features/shell/file-area/file-area";
+import { sayWhySendRefused, sendRefusalOf } from "@/features/shell/file-area/file-area-send";
 import { droppedBeside, movedText } from "@/features/viewer/lib/tile-move-hint";
 import { onceTerminalShown } from "@/features/viewer/lib/tile-shown-wait";
 import {
@@ -47,6 +55,7 @@ import {
   type TileTarget,
 } from "@/features/viewer/lib/tile-terminals";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { teamOfScope } from "@/features/viewer/lib/tile-scope";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import {
@@ -58,7 +67,7 @@ import {
 } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
-  selectForegroundTileRoot,
+  selectScopeTileRoot,
   useViewerStore,
   type ViewerState,
 } from "@/shared/stores/viewer-store";
@@ -80,7 +89,7 @@ import {
   type TileDragSource,
   type TileDropZone,
 } from "@/shared/tiling/tile-drops";
-import type { TileLayout } from "@/shared/tiling/tile-keys";
+import { takeTab, type TileLayout } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import {
@@ -242,7 +251,39 @@ interface DragTarget {
   zone: DragZoneHit | null;
   tiles: ZoneTile[];
   pin: PinEdgeHit;
+  /** `gap` is among the file area's tabs, not the source's own bar or another tile's. */
+  area?: boolean;
 }
+
+/** The scopes a drag from outside every tree can drop in: the team's foreground and the own tree
+ *  of each workspace a slot area shows. */
+function dropScopesOf(teamKey: string): string[] {
+  const state = useViewerStore.getState();
+  const slots = Object.keys(state.workspaceTileLayout).filter(
+    (id) => teamOfScope(id) === teamKey && state.workspaceTileLayout[id] !== null,
+  );
+  return [teamKey, ...slots];
+}
+
+/** The file area's tab bar as drawn, or null while it draws none. */
+function fileAreaBar(): HTMLElement | null {
+  return fileAreaBarEl();
+}
+
+/** The key a drag of `source` would put in the file area: a file or an agent, as a tab or as a
+ *  tile holding that one tab; null for anything else, a workspace and a terminal included. */
+function fileAreaKeyOf(teamKey: string, layout: TileLayout, source: TileDragSource): string | null {
+  if (source.kind === "terminal" || source.kind === "outside") return null;
+  if (workspaceLeavesOf(teamKey).has(source.cell)) return null;
+  const { keys, active } = tabsOf(layout.cells, source.cell);
+  if (source.kind === "tile" && keys.length !== 1) return null;
+  const key = source.kind === "tab" ? source.key : active;
+  const kind = tileRefOfKey(key)?.kind;
+  return (kind === "file" || kind === "agent") && sendRefusalOf(key) === null ? key : null;
+}
+
+/** Why a drag of the file area's tab leaves nowhere to drop, shown with the not-allowed cursor. */
+const NOT_ALLOWED_CURSOR = "not-allowed";
 
 /**
  * Follows `press` as a tile drag. Resolves to the drag's handle, or null with the flag off. A
@@ -255,7 +296,18 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const { teamKey, source } = press;
   const start = layoutOf(teamKey);
   const blocked = blockedOf(teamKey, source);
-  const bar = source.kind === "tab" && press.bar ? barTabs(press.bar) : null;
+  const outside = source.kind === "outside";
+  // A tab from the file area drops in every tree on screen; any other drag, in the team's own.
+  const scopes = outside ? dropScopesOf(teamKey) : [teamKey];
+  const starts = new Map(scopes.map((id) => [id, id === teamKey ? start : layoutOf(id)]));
+  // The scope each zone's tile is in.
+  const scopeOfTile = new Map<string, string>();
+  // A tab only a window holds, not a workspace, goes to no tile.
+  const refusal = outside ? sendRefusalOf(source.key) : null;
+  // The file area's own tab bar: a tile's file dropped on it becomes a tab there.
+  const intoArea = fileAreaKeyOf(teamKey, start, source);
+  let areaBar: { rect: DOMRect; tabs: BarTab[] } | null = null;
+  const bar = (source.kind === "tab" || outside) && press.bar ? barTabs(press.bar) : null;
   const name = press.name ?? nameOfSource(teamKey, start, source);
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
   const drag = source.kind === "tile" ? "tile" : "tab";
@@ -280,45 +332,64 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   /** Where `point` drops: a gap in the source's own bar or in a bar it joins, the pinned edge,
    *  else a zone. A tab at the edge over no zone is refused there. */
   const targetAt = (point: DragPoint): DragTarget => {
-    if (bar && source.kind === "tab" && inside(bar.rect, point))
+    if (bar && (source.kind === "tab" || outside) && inside(bar.rect, point))
       return { gap: reorderGap(point.x, bar.tabs), join: null, zone: null, tiles: [], pin: null };
+    if (areaBar && inside(areaBar.rect, point))
+      return {
+        gap: reorderGap(point.x, areaBar.tabs),
+        join: null,
+        zone: null,
+        tiles: [],
+        pin: null,
+        area: true,
+      };
     const join = bars.find((b) => inside(b.rect, point)) ?? null;
     if (join)
       return { gap: reorderGap(point.x, join.tabs), join, zone: null, tiles: [], pin: null };
     const edge = pinEdgeZoneAt(point, windowRect(), { drag, tilesOn });
     if (edge === "pin" && pinnable) return { gap: null, join: null, zone: null, tiles, pin: "pin" };
-    const zone = remoteRefusal ? null : resolveZoneAt(point, tiles, { drag });
+    const zone = remoteRefusal || refusal ? null : resolveZoneAt(point, tiles, { drag });
     // A window with no pinned edge has no edge to refuse a tab at.
     const refused = !zone && edge === "refused" && pinEdgeSlot() !== null;
     return { gap: null, join: null, zone, tiles, pin: refused ? "refused" : null };
   };
 
   const show = (point: DragPoint) => {
-    const { gap, join, zone, tiles, pin } = targetAt(point);
+    const { gap, join, zone, tiles, pin, area } = targetAt(point);
+    document.body.style.cursor = refusal && gap === null ? NOT_ALLOWED_CURSOR : "";
     setTileDragView({
       source,
       name,
       point,
       tiles,
       zone,
-      gap: gap === null ? null : { cell: join?.cell ?? source.cell, index: gap },
+      gap:
+        gap === null
+          ? null
+          : { cell: area ? FILE_AREA_CELL : (join?.cell ?? source.cell), index: gap },
       pinEdge: pinnable
         ? { rect: pinEdgeBand(windowRect()), live: pin === "pin", label: pinLabel }
         : null,
     });
     if (join) showHint(`Join as tab: ${tileNameOf(teamKey, join.cell)}`);
+    else if (area) showHint(`Move ${name} to the file area`);
     else if (gap !== null) showHint(`Move ${name} here`);
+    else if (refusal) showHint(refusal);
     else if (pin === "pin") showHint(pinLabel);
     else if (remoteRefusal) showHint(remoteRefusal);
     else if (pin === "refused") showHint(PIN_TILE_ONLY);
-    else if (zone) showHint(`${zoneLabel(zone)}: ${tileNameOf(teamKey, zone.tileId)}`);
-    else showHint(`Moving ${name}: Esc cancels`);
+    else if (zone) {
+      showHint(
+        `${zoneLabel(zone)}: ${tileNameOf(scopeOfTile.get(zone.tileId) ?? teamKey, zone.tileId)}`,
+      );
+    } else showHint(`Moving ${name}: Esc cancels`);
   };
 
   const end = () => {
     unsubscribe();
     if (current === handle) current = null;
     if (getTileDragView()?.source === source) setTileDragView(null);
+    document.body.style.cursor = "";
     clearStatusLine(STATUS_LINE_HINT_KEY);
     releaseStatusLine();
   };
@@ -328,14 +399,26 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     {
       onStart: (point) => {
         holdStatusLine();
-        tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
-        bars = joinBars(teamKey, start, source);
+        tiles = [];
+        for (const [id, layout] of starts) {
+          if (refusal) break;
+          const own = dragZoneTiles(layout, source, tileRects(layout), { blocked });
+          for (const tile of own) scopeOfTile.set(tile.id, id);
+          tiles.push(...own);
+        }
+        bars = outside ? [] : joinBars(teamKey, start, source);
+        const shownBar = intoArea ? fileAreaBar() : null;
+        areaBar = shownBar ? barTabs(shownBar) : null;
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
         // save that rebuilds the same tree is no change. So does a dragged terminal ending,
         // exiting or hidden.
         const state = stateOfSource(useViewerStore.getState(), source);
         const offViewer = useViewerStore.subscribe((s) => {
-          if (!sameTree(selectForegroundTileRoot(s, teamKey), start.tree)) handle.cancel();
+          const moved = [...starts].some(
+            ([id, layout]) => !sameTree(selectScopeTileRoot(s, id), layout.tree),
+          );
+          // The tab dragged out of the file area must still be one of its tabs.
+          if (moved || (outside && !s.fileArea.tabs.includes(source.key))) handle.cancel();
           else if (stateOfSource(s, source) !== state) handle.cancel();
         });
         const offCells = useTileCellTabs.subscribe((s) => {
@@ -349,13 +432,23 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       },
       onMove: show,
       onDrop: (point) => {
-        const { gap, join, zone, pin } = targetAt(point);
+        const { gap, join, zone, pin, area } = targetAt(point);
         end();
         if (join && gap !== null)
           joinBar(teamKey, source, join.cell, barIndex(start, join, gap), name);
+        else if (area && gap !== null && intoArea)
+          intoFileArea(teamKey, source, intoArea, gap, name);
         else if (pin === "pin" && source.kind === "tile") void pinTileToEdge(teamKey, source.cell);
-        else if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
-        else if (zone && source.kind === "terminal") dropTerminal(teamKey, source, zone, name);
+        else if (gap !== null && source.kind === "outside" && bar) {
+          reorderInFileArea(source.key, bar.tabs, gap);
+        } else if (gap !== null && source.kind === "tab" && bar)
+          reorder(press, bar.tabs, gap, name);
+        else if (source.kind === "outside") {
+          // A tab no workspace can hold snaps back and says why; any other lands in its zone.
+          if (refusal) sayWhySendRefused(source.key);
+          else if (zone)
+            outOfFileArea(scopeOfTile.get(zone.tileId) ?? teamKey, teamKey, source, zone, name);
+        } else if (zone && source.kind === "terminal") dropTerminal(teamKey, source, zone, name);
         else if (zone) drop(teamKey, source, zone, name);
       },
       onCancel: end,
@@ -475,6 +568,58 @@ function dropTerminal(
       if (undoTileLayout(teamKey) && session) void returnToTray({ teamKey, tabId: session });
     });
   });
+}
+
+/** A tab dropped in a gap of the file area's own strip: it takes that place among the tabs, the
+ *  gap read among the tabs the strip draws, so one folded into +N keeps its place. */
+function reorderInFileArea(key: string, shown: readonly BarTab[], gap: number) {
+  const { tabs } = useViewerStore.getState().fileArea;
+  const before = shown.slice(gap).find((t) => tabs.includes(t.key))?.key;
+  const last = shown.filter((t) => tabs.includes(t.key)).at(-1)?.key;
+  const at = before ? tabs.indexOf(before) : last ? tabs.indexOf(last) + 1 : tabs.length;
+  const to = reorderIndex(tabs.indexOf(key), at);
+  if (to !== null) reorderFileAreaTab(key, to);
+}
+
+/** A tab of the file area dropped on a tile's zone of `owner`'s tree: the file moves there, joining
+ *  that tile or in a tile of its own, and leaves the area. One layout step in that tree, so its
+ *  undo gives the file back to the area. */
+function outOfFileArea(
+  owner: string,
+  teamKey: string,
+  source: Extract<TileDragSource, { kind: "outside" }>,
+  zone: DragZoneHit,
+  name: string,
+) {
+  const layout = layoutOf(owner);
+  const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
+  const dropped = dropAt(layout, source, at);
+  if (!dropped || blockedOf(teamKey, source)(at.tileId).includes(at.side)) return;
+  const cause: LayoutCause = {
+    gesture: at.side === "center" ? "tile.dragJoin" : "tile.dragSplit",
+  };
+  if (!commitTileLayout(owner, dropped.layout, cause)) return;
+  sendFileAreaTabAway(source.key);
+  focusTileCell(owner, dropped.cell);
+  const target = tileNameOf(owner, droppedBeside(dropped, at.tileId));
+  announce(owner, movedText(name, target, at.side), () => void undoTileLayout(owner));
+}
+
+/** A file's tab, or its tile of one tab, dropped on the file area's strip at `gap`: it leaves its
+ *  tile and becomes the area's tab there, which opens the area. One layout step in the tile's
+ *  tree, so its undo puts the file back. */
+function intoFileArea(
+  teamKey: string,
+  source: TileDragSource,
+  key: string,
+  gap: number,
+  name: string,
+) {
+  if (source.kind !== "tab" && source.kind !== "tile") return;
+  const taken = takeTab(layoutOf(teamKey), source.cell, key);
+  if (!taken || !commitTileLayout(teamKey, taken.rest, { gesture: "tile.moveTo" })) return;
+  takeTabIntoFileArea(key, gap);
+  announce(teamKey, `Moved ${name} to the file area`);
 }
 
 /** The gesture a drop is, and the one kit op it is when it is one. */

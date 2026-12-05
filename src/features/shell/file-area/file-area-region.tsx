@@ -8,13 +8,17 @@
  * beside main's slot and its divider (`workbench.tsx`).
  *
  * Its tabs' faces, controls and menus are the ones every tile's bar shows (`useCellTabs`); a
- * select, a close, and the focus edge are the area's own (`file-area.ts`). It has no + New tab,
- * no drag and no Move to ▸: those act on a workspace's tree, which never holds the area.
+ * select, a close, and the focus edge are the area's own (`file-area.ts`). It has no + New tab
+ * and no Move to ▸: those act on a workspace's tree, which never holds the area. Its menus end
+ * with Send to workspace ▸ (`file-area-send-menu.tsx`), and a tab drags out to a workspace's
+ * tiles as every tab drags, or along the strip to reorder (`tile-drop-handler.ts`).
  */
 import { useEffect, useMemo, useState, type CSSProperties, type Ref } from "react";
 
+import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { controlsOfTab, menuOfTab } from "@/features/shell/components/cell-tab-parts";
 import { FileAreaHost } from "@/features/shell/components/tile-host-mount";
+import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
 import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { NewWorkspaceButton } from "@/features/viewer/components/open-work-strip";
@@ -31,6 +35,7 @@ import {
   FILE_AREA_CELL,
   isFocusInFileArea,
 } from "./file-area";
+import { SendListMenu, SendToWorkspaceItem } from "./file-area-send-menu";
 
 const NO_REPLACE = () => {};
 
@@ -79,7 +84,29 @@ export function FileAreaRegion({
       onSelect: (_cell, key) => activateFileAreaTab(key),
       onClose: (_cell, key) => sayIfCloseFails(closeFileAreaTab(key), base.describe(key).name),
       controlsOf: (key) => controlsOfTab(key, NO_REPLACE),
-      menuOf: (key) => menuOfTab(key, teamKey ?? ""),
+      menuOf: (key) => {
+        const own = menuOfTab(key, teamKey ?? "");
+        if (!teamKey) return own;
+        return (
+          <>
+            {own}
+            {own && <DropdownMenuSeparator />}
+            <SendToWorkspaceItem teamKey={teamKey} tabKey={key} />
+          </>
+        );
+      },
+      // A pill, by its key: out to a workspace's tiles, or along the strip to reorder.
+      onDragPress: (cell, key, e) => {
+        if (!teamKey || key === null) return;
+        void startTileDrag({
+          teamKey,
+          source: { kind: "outside", cell, key },
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          bar: e.currentTarget.closest<HTMLElement>("[data-testid='tile-tab-bar']"),
+        });
+      },
       focused: focused ? FILE_AREA_CELL : null,
       leadingOf: () =>
         noWorkspace && teamKey ? <NewWorkspaceButton teamKey={teamKey} /> : undefined,
@@ -98,6 +125,7 @@ export function FileAreaRegion({
       style={style}
     >
       <FileAreaHost cell={FILE_AREA_CELL} teamKey={teamKey} view={view} bodyLayer={bodyLayer} />
+      {teamKey && <SendListMenu teamKey={teamKey} tabKey={active} />}
       <div
         ref={setBodyLayer}
         data-file-area-layer=""

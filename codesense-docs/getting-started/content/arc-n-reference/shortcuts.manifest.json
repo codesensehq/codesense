@@ -412,6 +412,13 @@
           "menu": "Close tile on the tile's ⋯ menu"
         },
         {
+          "id": "viewer.send-to-workspace",
+          "label": "Send to Workspace…",
+          "mac": "⌘⇧S",
+          "winLinux": "Ctrl+Shift+S",
+          "menu": "Send to workspace on a file area tab's menu"
+        },
+        {
           "id": "viewer.minimize-tile-group",
           "label": "Minimize Group",
           "mac": "⌘⌥⇧M",
