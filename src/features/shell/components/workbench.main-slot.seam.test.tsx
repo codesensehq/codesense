@@ -128,7 +128,7 @@ const slotsOn = () =>
 /** The backend's commands, as called: a publish from main's frame would show here. */
 const invoked: string[] = [];
 
-/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (pushing main up). */
 const bottomMode = (mode: "over" | "push" | undefined) =>
   useViewerStore.setState((s) => ({
     settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
@@ -303,9 +303,9 @@ describe("Workbench: main's slot", () => {
     expect(region().style.minHeight).toBe("");
   });
 
-  it("opened over main, its default, the bottom covers main and its tile bodies; pushing, it doesn't", async () => {
+  it("opened over main, as chosen, the bottom covers main and its tile bodies; pushing, it doesn't", async () => {
     tiles.on = true;
-    bottomMode(undefined);
+    bottomMode("over");
     seed();
     slotsOn();
     await mount();

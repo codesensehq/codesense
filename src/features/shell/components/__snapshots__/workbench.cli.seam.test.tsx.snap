@@ -3,9 +3,9 @@
 exports[`Workbench: the right edge across the four flag states > with the right slot on, hidden: the upper row holds main, then right (the edge between while hidden); bottom is under it 1`] = `
 {
   "column": [
-    "workbench-upper-row | 1 1 0px | var(--cs-main-floor, 80px)",
+    "workbench-upper-row | var(--cs-term-split, 0.6) | var(--cs-main-floor, 80px)",
     "div",
-    "terminal-section | var(--cs-slot-floor, 160px)",
+    "terminal-section | 1 1 calc(1 - var(--cs-term-split, 0.6)) | var(--cs-slot-floor, 160px)",
     "section",
   ],
   "upper": [
@@ -20,9 +20,9 @@ exports[`Workbench: the right edge across the four flag states > with the right 
 exports[`Workbench: the right edge across the four flag states > with the right slot on, shown at rest: the upper row holds main, then right (the edge between while hidden); bottom is under it 1`] = `
 {
   "column": [
-    "workbench-upper-row | 1 1 0px | var(--cs-main-floor, 80px)",
+    "workbench-upper-row | var(--cs-term-split, 0.6) | var(--cs-main-floor, 80px)",
     "div",
-    "terminal-section | var(--cs-slot-floor, 160px)",
+    "terminal-section | 1 1 calc(1 - var(--cs-term-split, 0.6)) | var(--cs-slot-floor, 160px)",
     "section",
   ],
   "upper": [
