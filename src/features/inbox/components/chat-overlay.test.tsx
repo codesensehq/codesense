@@ -1941,6 +1941,51 @@ describe("ChatOverlay: the person pins a message", () => {
     expect(within(row(3)).queryByRole("button", { name: "Undo" })).toBeNull();
   });
 
+  it("reacts to a message from its strip through the human react command, and shows it at once", async () => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd: string, args?: unknown) =>
+      cmd === "react_as_human"
+        ? { status: "reacted", messageId: 4, emoji: "✅", outcome: "added" }
+        : base(cmd, args as Record<string, unknown>),
+    );
+    await renderOverlay(420, 700);
+    await screen.findByTestId("chat-overlay-pin-3");
+    const add = within(row(4)).getByRole("button", { name: /^React to/ });
+    fireEvent.click(add);
+    fireEvent.click(
+      await waitFor(() => {
+        const b = row(4).querySelector<HTMLElement>('.ibx-rx-strip button[data-e="✅"]');
+        expect(b).not.toBeNull();
+        return b!;
+      }),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+        "react_as_human",
+        expect.objectContaining({ messageId: 4, emoji: "✅", remove: false }),
+      ),
+    );
+    await waitFor(() => expect(row(4).querySelector('.rx-chip[data-e="✅"]')).not.toBeNull());
+  });
+
+  it("unpins from the pinned bar, without finding the message, and its Undo puts the pin back", async () => {
+    await renderOverlay(420, 700);
+    await screen.findByTestId("chat-overlay-pin-3");
+    fireEvent.click(screen.getByTestId("chat-overlay-unpin-3"));
+    await waitFor(() => expect(screen.queryByTestId("chat-overlay-pin-3")).toBeNull());
+    // The Undo is in the bar, not under the message the person never looked for.
+    const bar = screen.getByRole("group", { name: /^Pinned/ });
+    const undo = await within(bar).findByRole("button", { name: "Undo" });
+    expect(within(row(3)).queryByRole("button", { name: "Undo" })).toBeNull();
+    fireEvent.click(undo);
+    await screen.findByTestId("chat-overlay-pin-3");
+    expect(ops()).toEqual([
+      ["unpin", 3],
+      ["restore", 3],
+    ]);
+    expect(within(bar).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
   it("your pin previews its message: a quote card for text, a name card for HTML, each with a glyph", async () => {
     arrive(msg(5, LEAD, "human", "<title>Merge board</title><p>x</p>", { contentType: "html" }));
     await renderOverlay(300, 700);

@@ -54,6 +54,8 @@ import type { PersonPins } from "../hooks/use-person-pins";
 import { useThreadPins } from "../hooks/use-thread-pins";
 import { pinTitleOf } from "../lib/person-pins";
 import { PinButton, PinFoot, PinLive } from "./person-pin";
+import { MessageReactions } from "./message-reactions";
+import { reactAsHuman } from "@/tauri/commands";
 
 import { GroupRow, GroupChatPane, groupKey, type GroupRoom } from "./group-chat";
 /** The latest message `key` sent, which a Reply to them answers. */
@@ -1000,6 +1002,18 @@ export const Bubble = memo(function Bubble({
         )}
         <MessageBody m={m} liveDashboards={me === HUMAN && !view.self} />
       </div>
+      {!send && (
+        <MessageReactions
+          messageKey={msgKey(m)}
+          reactions={m.reactions}
+          label={(reactor) => labelOf(dir, reactor)}
+          whose={out ? "your message" : `${labelOf(dir, m.from)}'s message`}
+          onReact={async (emoji, remove) => {
+            const r = await reactAsHuman(m.team, m.id, emoji, remove);
+            if (r.status !== "reacted") throw new Error(r.message);
+          }}
+        />
+      )}
       {send?.status === "failed" && (
         <div className="ibx-sendfail" role="alert" data-testid="ibx-send-row-failed">
           <span>Not sent{send.error ? `: ${send.error.replace(/[\s.]+$/, "")}` : ""}</span>

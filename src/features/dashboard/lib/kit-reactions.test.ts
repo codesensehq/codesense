@@ -91,7 +91,11 @@ describe("the strip", () => {
 });
 
 describe("the toggle", () => {
-  const setup = (react = vi.fn(async () => undefined)) => {
+  const setup = (
+    react: (k: string, e: string, remove: boolean) => Promise<unknown> = vi.fn(
+      async () => undefined,
+    ),
+  ) => {
     const onChange = vi.fn();
     const remember = vi.fn();
     const announce = vi.fn();
