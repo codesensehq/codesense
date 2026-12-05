@@ -495,8 +495,9 @@ export function TileTabBar({
                 style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
                 className={`group relative flex items-center transition-transform duration-150 ${
                   // In a column bar the active tab gives way last, truncating to its 72 px floor;
-                  // the others fold instead of shrinking.
-                  column ? (isActive ? "min-w-[72px] shrink" : "shrink-0") : "min-w-0"
+                  // the others fold instead of shrinking. A tile's tabs clip at 56 px, which keeps
+                  // the ✕ (right-1, 20 px) off the pill's centre, where a click lands.
+                  column ? (isActive ? "min-w-[72px] shrink" : "shrink-0") : "min-w-14"
                 } ${lifted ? "opacity-40" : ""} ${
                   placeholder
                     ? "rounded-[6px] outline-1 -outline-offset-1 outline-dashed outline-border"
