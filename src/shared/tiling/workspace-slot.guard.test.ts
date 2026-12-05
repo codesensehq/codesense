@@ -155,7 +155,7 @@ describe("every area is the same code", () => {
   it("right mounts the same WorkspaceSlot in its own frame, with no right-only renderer", () => {
     const workbench = strip(read("src/features/shell/components/workbench.tsx"));
     expect(workbench).toMatch(
-      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*<WorkspaceSlot\s+teamKey=\{cliTeam\}[^>]*\/>\s*<\/SlotFrame>/,
+      /<SlotFrame\s+area=\{RIGHT_AREA\}[\s\S]*?>\s*(?:<RightFullScreen\b[^>]*>\s*)?<WorkspaceSlot\s+teamKey=\{cliTeam\}[^>]*\/>\s*(?:<\/RightFullScreen>\s*)?<\/SlotFrame>/,
     );
     const rightOnly = files("src").filter((file) =>
       /<TileHost(?:Mount)?\b[^>]*\b(?:right|RIGHT_AREA)\b/.test(strip(read(file))),
