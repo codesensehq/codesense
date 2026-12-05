@@ -235,3 +235,52 @@ test("F6 and ⇧F6 walk nav → main → file area, skip the area while hidden, 
     );
   }
 });
+
+test("a file tile's tab dragged onto the hidden area's \"‹n› tabs\" button shows the area with the file as its active tab @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await openApp(page);
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  await navRow(page, "guide").click();
+  await expect.poll(() => fileAreaState(page)).toEqual({ tabs: [GUIDE], hidden: false });
+  await hideButton(page).click();
+  await expect(showButton(page)).toHaveText("1 tab");
+
+  // notes opens as a tile of the workspace main shows, not in the area.
+  await page.evaluate(
+    async ([app, team, path]) => {
+      const { openFileInTiles } = await import(/* @vite-ignore */ app);
+      openFileInTiles(team, path);
+    },
+    ["/src/features/viewer/lib/tile-key-actions.ts", TEAM_KEY, docPath("notes.md")] as const,
+  );
+  const pill = page.locator(`[data-workspace-slot='main'] [data-tile-tab="${NOTES}"] [role=tab]`);
+  await expect(pill).toBeVisible();
+  const from = (await pill.boundingBox())!;
+  const to = (await showButton(page).boundingBox())!;
+  await page.mouse.move(from.x + 20, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 20, from.y + 60, { steps: 6 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await expect(page.getByTestId("status-line")).toContainText("to the file area");
+  await page.mouse.up();
+
+  await expect(page.getByTestId("file-area")).toBeVisible();
+  await expect(showButton(page)).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const { tabs, active, hidden } = window.__stores!.useViewerStore.getState().fileArea;
+        return { tabs: [...tabs], active, hidden };
+      }),
+    )
+    .toEqual({ tabs: [GUIDE, NOTES], active: NOTES, hidden: false });
+  await expect(areaTabs(page).getByRole("tab", { name: /^notes/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
