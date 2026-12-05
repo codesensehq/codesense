@@ -29,6 +29,7 @@ import {
   type PaneListing,
 } from "@/tauri/commands";
 
+import { LoadingWithReload } from "../components/loading-with-reload";
 import type { TilePlace } from "../components/tile-body-kinds";
 import { paneListingCache, usePaneStore } from "../right-pane/panes/pane-store";
 import { inboxOfListing } from "./reveal-slot";
@@ -139,7 +140,7 @@ export function DashboardTileBody({
         </Button>
       </div>
     );
-  if (listing === undefined) return null;
+  if (listing === undefined) return <LoadingWithReload quiet onReload={retry} />;
   if (!entry)
     return (
       <div role="status" className={STATUS_NOTE}>
