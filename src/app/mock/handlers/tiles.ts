@@ -3,9 +3,10 @@ import { landTile, orgOfTileKey } from "@/features/groups/landing";
 import { FOREMAN_AGENT } from "@/shared/lib/foreman-workspace";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
 import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
-import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
+import { applyClosed, applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
   parseMosaicNode,
   serializeMosaicNode,
@@ -69,6 +70,8 @@ function isSubFlagWorld(
 interface Head {
   rev: number;
   tree: SavedMosaicNode | null;
+  /** What closed or was minimized, newest last, as the group file keeps it. */
+  closed?: readonly ClosedEntry[];
 }
 
 /** What a `group` hub view holds: the file's head as one row, keyed as the window watches it. */
@@ -76,7 +79,9 @@ const groupView = (viewKey: string, head: Head | undefined) => ({
   topic: "group",
   viewKey,
   rev: head?.rev ?? 0,
-  snapshot: head ? [{ id: viewKey, file: { rev: head.rev, root: head.tree } }] : [],
+  snapshot: head
+    ? [{ id: viewKey, file: { rev: head.rev, root: head.tree, closed: head.closed ?? [] } }]
+    : [],
   total: head ? 1 : 0,
 });
 
@@ -118,12 +123,14 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       const head = heads.get(key) ?? { rev: 0, tree: null };
       if (args.baseRev !== head.rev) return { conflict: { currentRevision: head.rev } };
       let tree = parseMosaicNode(head.tree);
+      let closed = head.closed ?? [];
       for (const op of args.ops as KitOp[]) {
         const next = applyKitOp(tree, op);
         if (next === KIT_OP_FAILED) return { conflict: { currentRevision: head.rev } };
         tree = next;
+        closed = applyClosed(closed, op);
       }
-      setHead(key, { rev: head.rev + 1, tree: serializeMosaicNode(tree) });
+      setHead(key, { rev: head.rev + 1, tree: serializeMosaicNode(tree), closed });
       return { rev: head.rev + 1 };
     },
     window_pins_read: () => pins,

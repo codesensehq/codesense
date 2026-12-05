@@ -32,6 +32,7 @@ import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosa
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
 import { openTab } from "@/shared/tiling/tile-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
+import { minimizedTileKeys } from "@/shared/stores/layout-store-client";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
@@ -249,6 +250,8 @@ export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null):
   const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, [
     ...keysHeldElsewhere(),
     ...movingTileKeys,
+    // A minimized group keeps its terminals running, parked in the bottom bar.
+    ...minimizedTileKeys(),
   ]);
   for (const orphan of orphanedTiledTerminals(s, held, rows))
     if (!endingTileKeys.has(orphan.tabId)) void returnToTray(orphan);

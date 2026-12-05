@@ -26,7 +26,7 @@ import {
   swapLeaves,
   type MosaicNode,
 } from "./mosaic-tree";
-import type { ClosedEntry } from "./tile-keys";
+import { isMinimizedEntry, type ClosedEntry } from "./tile-keys";
 
 /** The result of an op that can't run on the tree it was given. */
 export const KIT_OP_FAILED = Symbol("kit op failed");
@@ -71,8 +71,14 @@ const isSizes = (v: unknown) =>
   v.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0);
 const isIndex = (v: unknown) =>
   typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= INDEX_MAX;
-const hasKeys = (v: unknown, keys: string[]): v is Record<string, unknown> =>
-  isRecord(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
+const hasKeys = (
+  v: unknown,
+  keys: string[],
+  optional: string[] = [],
+): v is Record<string, unknown> =>
+  isRecord(v) &&
+  keys.every((k) => Object.hasOwn(v, k)) &&
+  Object.keys(v).every((k) => keys.includes(k) || optional.includes(k));
 
 /** Why `place` is not a closed tile's place: its split's path, its index, axis and sizes. */
 function placeProblem(place: unknown): string | null {
@@ -99,8 +105,15 @@ function entryProblem(entry: unknown): string | null {
     return isIndex(entry.index) ? null : '"index" is a whole number from 0 to 4096';
   }
   if (kind !== "tile") return '"entry" is a closed tile or tab';
-  if (!hasKeys(entry, ["kind", "tileKey", "tabs", "active", "place"])) {
+  if (!hasKeys(entry, ["kind", "tileKey", "tabs", "active", "place"], ["minimized", "name"])) {
     return "a closed tile holds kind, tileKey, tabs, active, place";
+  }
+  if (Object.hasOwn(entry, "minimized") && entry.minimized !== true) return '"minimized" is true';
+  if (
+    Object.hasOwn(entry, "name") &&
+    !(typeof entry.name === "string" && entry.name !== "" && [...entry.name].length <= 200)
+  ) {
+    return '"name" is text of 1 to 200 characters';
   }
   const { tabs } = entry;
   if (!Array.isArray(tabs) || tabs.length === 0 || tabs.length > INDEX_MAX || !tabs.every(isRef)) {
@@ -298,14 +311,32 @@ function sameEntry(a: ClosedEntry, b: ClosedEntry): boolean {
         p.axis === q.axis &&
         sameList(p.parent, q.parent) &&
         sameList(p.sizes, q.sizes);
-  return a.tileKey === b.tileKey && a.active === b.active && sameList(a.tabs, b.tabs) && samePlace;
+  return (
+    a.tileKey === b.tileKey &&
+    a.active === b.active &&
+    sameList(a.tabs, b.tabs) &&
+    samePlace &&
+    (a.minimized ?? false) === (b.minimized ?? false) &&
+    (a.name ?? "") === (b.name ?? "")
+  );
+}
+
+/** `closed` with the oldest past {@link CLOSED_KEPT} dropped, never a tile parked in the bottom
+ *  bar. */
+function keepNewest(closed: readonly ClosedEntry[]): readonly ClosedEntry[] {
+  let over = closed.length - CLOSED_KEPT;
+  return closed.filter((entry) => {
+    if (over <= 0 || isMinimizedEntry(entry)) return true;
+    over -= 1;
+    return false;
+  });
 }
 
 /** `closed` after `op`: the entry it remembers added as the newest (the oldest past
  *  {@link CLOSED_KEPT} dropped), or the newest copy of the one it forgets or reopens dropped. Any
  *  other op returns `closed` itself. */
 export function applyClosed(closed: readonly ClosedEntry[], op: KitOp): readonly ClosedEntry[] {
-  if (op.op === "remember") return [...closed, op.entry].slice(-CLOSED_KEPT);
+  if (op.op === "remember") return keepNewest([...closed, op.entry]);
   if (op.op !== "forget" && op.op !== "reopen") return closed;
   for (let at = closed.length - 1; at >= 0; at--) {
     if (sameEntry(closed[at], op.entry)) return closed.filter((_, i) => i !== at);

@@ -1401,6 +1401,7 @@ fn closed_entry_problem(entry: &ClosedEntry) -> Option<String> {
             tabs,
             active,
             place,
+            ..
         } => {
             if let Some(why) = leaf_ref_problem(tile_key, Layer::Private) {
                 return Some(why);
@@ -1587,8 +1588,18 @@ fn closed_of(value: Option<&serde_json::Value>) -> Vec<ClosedEntry> {
         .filter_map(|entry| Result::ok(serde_json::from_value(entry.clone())))
         .filter(|entry| closed_entry_problem(entry).is_none())
         .collect();
-    let over = entries.len().saturating_sub(CLOSED_KEPT);
-    entries.into_iter().skip(over).collect()
+    // The oldest past the cap go, but never a minimized tile (`ops::apply_closed`).
+    let mut over = entries.len().saturating_sub(CLOSED_KEPT);
+    entries
+        .into_iter()
+        .filter(|entry| {
+            if over > 0 && !matches!(entry, ClosedEntry::Tile { minimized: true, .. }) {
+                over -= 1;
+                return false;
+            }
+            true
+        })
+        .collect()
 }
 
 /// `node` with its structurally invalid leaves dropped, its splits collapsed as the kit's

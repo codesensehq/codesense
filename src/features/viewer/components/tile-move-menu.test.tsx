@@ -241,8 +241,11 @@ describe("the tile menu's Swap with and Even out sizes", () => {
     const even = screen.getByRole("menuitem", { name: "Even out sizes" });
     expect(note.nextElementSibling).toBe(even);
     expect(even.textContent).toMatch(/⌘⌥=$/);
+    const minimize = screen.getByRole("menuitem", { name: "Minimize group" });
+    expect(even.nextElementSibling).toBe(minimize);
+    expect(minimize.textContent).toMatch(/⌘⇧⌥M$/);
     const close = screen.getByRole("menuitem", { name: "Close tile" });
-    expect(even.nextElementSibling).toBe(close);
+    expect(minimize.nextElementSibling).toBe(close);
     expect(close.textContent).toMatch(/⌘⇧⌥W$/);
   });
 

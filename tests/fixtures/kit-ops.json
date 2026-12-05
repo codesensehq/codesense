@@ -626,6 +626,75 @@
       "valid": true
     },
     {
+      "name": "remember a minimized tile",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "minimized": true,
+          "name": "Witty Raven"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "remember a tile with a minimized flag off",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "minimized": false
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "remember a tile with an empty name",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "name": ""
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "remember a tile with a name that isn't text",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null,
+          "name": 3
+        }
+      },
+      "valid": false
+    },
+    {
       "name": "remember a tile of two tabs",
       "op": {
         "op": "remember",
@@ -4871,6 +4940,56 @@
           ],
           "active": "ws-a",
           "place": null
+        }
+      ]
+    },
+    {
+      "name": "a minimized tile is remembered and forgotten like any other",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null,
+          "minimized": true,
+          "name": "Misty Reef"
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null,
+          "minimized": true,
+          "name": "Misty Reef"
         }
       ]
     }

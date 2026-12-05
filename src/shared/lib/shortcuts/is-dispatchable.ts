@@ -95,6 +95,8 @@ export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
   "viewer.full-height-tile-up",
   "viewer.full-height-tile-down",
   "viewer.close-tile",
+  "viewer.minimize-tile-group",
+  "viewer.restore-minimized-tile",
   "viewer.undo-tile-layout",
   "viewer.redo-tile-layout",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),

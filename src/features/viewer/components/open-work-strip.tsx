@@ -99,11 +99,11 @@ export const NUMBERED = SHORTCUT_ACTIONS.filter((a) =>
 const anyWorking = (counts: MarkCounts | undefined) =>
   (counts?.thinking ?? 0) + (counts?.tool ?? 0) > 0;
 
-const CHIP_CLASS =
+export const CHIP_CLASS =
   "flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded px-1.5 hover:bg-accent/40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
 
 /** A pill in the title bar: a segment of the nav switch's track, text only. */
-const SEGMENT_CLASS = cn(
+export const SEGMENT_CLASS = cn(
   "flex min-w-0 items-center gap-1 whitespace-nowrap px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
   SWITCH_SEGMENT,
 );

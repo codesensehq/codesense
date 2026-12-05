@@ -60,7 +60,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(action.scope).toBe("global");
   });
 
-  it("contains exactly 87 configurable actions", () => {
+  it("contains exactly 89 configurable actions", () => {
     // SW-EW-33: 17 − 1 (viewer.toggle-workspace-panel) + 9 (viewer.jump-workspace-1..9)
     // + 1 (viewer.flip-last-workspace) + 1 (viewer.hard-close-workspace)
     // − 1 (nav.switch-workspace retired) + 1 (nav.open-workspace)
@@ -121,11 +121,12 @@ describe("SHORTCUT_ACTIONS", () => {
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
     // and viewer.close-tile — ⌥⇧⌘W).
     // + 2 (viewer.undo-tile-layout / viewer.redo-tile-layout — ⌥⌘Z and ⌥⇧⌘Z).
+    // + 2 (viewer.minimize-tile-group / viewer.restore-minimized-tile — ⌥⇧⌘M and ⌥⌘U).
     // The bottom slot's label: + 1 (viewer.change-bottom-workspace — unbound, its picker).
     // The bottom panel's mode: + 1 (viewer.panel-mode-bottom — unbound, over main or push).
     // The right slot's label: + 1 (viewer.change-right-workspace — unbound, its picker).
     // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
-    expect(SHORTCUT_ACTIONS).toHaveLength(117);
+    expect(SHORTCUT_ACTIONS).toHaveLength(119);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -200,6 +201,8 @@ describe("SHORTCUT_ACTIONS", () => {
       "viewer.full-height-tile-up": "Ctrl+CmdOrCtrl+Shift+ArrowUp",
       "viewer.full-height-tile-down": "Ctrl+CmdOrCtrl+Shift+ArrowDown",
       "viewer.close-tile": "CmdOrCtrl+Alt+Shift+W",
+      "viewer.minimize-tile-group": "CmdOrCtrl+Alt+Shift+M",
+      "viewer.restore-minimized-tile": "CmdOrCtrl+Alt+U",
     };
     for (const [id, keystroke] of Object.entries(keys)) {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === id);

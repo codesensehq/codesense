@@ -141,6 +141,36 @@ describe("the closed list", () => {
     expect(closed.at(-1)).toEqual(tab(CLOSED_KEPT + 2));
   });
 
+  it("never drops a minimized tile for the cap, and drops the oldest others instead", () => {
+    const parked: ClosedEntry = {
+      kind: "tile",
+      tileKey: "ws-a",
+      tabs: ["doc:acme:core/p.md"],
+      active: "doc:acme:core/p.md",
+      place: null,
+      minimized: true,
+      name: "calm-otter",
+    };
+    let closed: readonly ClosedEntry[] = applyClosed([], { op: "remember", entry: parked });
+    for (let n = 0; n < CLOSED_KEPT + 3; n++) {
+      closed = applyClosed(closed, { op: "remember", entry: tab(n) });
+    }
+    expect(closed[0]).toEqual(parked);
+    expect(closed).toHaveLength(CLOSED_KEPT);
+    expect(closed.at(1)).toEqual(tab(4));
+    // Forgetting it takes it off the list, as for any entry.
+    expect(applyClosed(closed, { op: "forget", entry: parked })).not.toContain(parked);
+  });
+
+  it("refuses a minimized entry whose flag is false or whose name is empty", () => {
+    const entry = { kind: "tile", tileKey: "a", tabs: ["a"], active: "a", place: null };
+    expect(
+      kitOpProblem({ op: "remember", entry: { ...entry, minimized: true, name: "x" } }),
+    ).toBeNull();
+    expect(kitOpProblem({ op: "remember", entry: { ...entry, minimized: false } })).not.toBeNull();
+    expect(kitOpProblem({ op: "remember", entry: { ...entry, name: "" } })).not.toBeNull();
+  });
+
   it("hands back the list it was given when nothing in it changes", () => {
     const none = [tab(2)];
     expect(applyClosed(none, { op: "forget", entry: tab(1) })).toBe(none);
