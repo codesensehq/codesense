@@ -6,7 +6,7 @@
  */
 import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
 
-import { CommitGraphRail } from "./commit-graph-rail";
+import { CommitGraphRail, type WorkingSummary } from "./commit-graph-rail";
 
 export interface DiffHistoryViewProps {
   repo: SourceRepo;
@@ -15,9 +15,18 @@ export interface DiffHistoryViewProps {
   onSelect: (sha: string | null) => void;
   /** The tile is narrow: list only, the picked commit's diff full-width. */
   narrow: boolean;
+  /** The working changes' totals for the top row; null hides it (nothing uncommitted). Left
+   *  out, the row shows without a summary. */
+  working?: WorkingSummary | null;
 }
 
-export function DiffHistoryView({ repo, selected, onSelect, narrow }: DiffHistoryViewProps) {
+export function DiffHistoryView({
+  repo,
+  selected,
+  onSelect,
+  narrow,
+  working,
+}: DiffHistoryViewProps) {
   if (repo.kind === "remote") {
     return (
       <div
@@ -42,6 +51,8 @@ export function DiffHistoryView({ repo, selected, onSelect, narrow }: DiffHistor
         selected={selected}
         onSelect={onSelect}
         compact={narrow}
+        history
+        working={working}
       />
     </div>
   );

@@ -56,7 +56,13 @@ const entry = (sha: string, parents: string[]): SourceCommitGraphEntry => ({
 
 // merge m has two parents (a, b); both fork from root.
 const entries = [
-  entry("mmmmmmm0", ["aaaaaaa1", "bbbbbbb2"]),
+  {
+    ...entry("mmmmmmm0", ["aaaaaaa1", "bbbbbbb2"]),
+    refs: [
+      { name: "HEAD", kind: "head" as const },
+      { name: "feat/x", kind: "local" as const },
+    ],
+  },
   entry("aaaaaaa1", ["rrrrrrr3"]),
   entry("bbbbbbb2", ["rrrrrrr3"]),
   entry("rrrrrrr3", []),
@@ -120,10 +126,56 @@ describe("DiffHistoryView", () => {
     const { rerender } = render(
       <DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />,
     );
-    expect(screen.getByText("mmmmmmm")).toBeInTheDocument();
+    expect(screen.getByText(/· mmmmmmm$/)).toBeInTheDocument();
     rerender(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow />);
-    expect(screen.queryByText("mmmmmmm")).not.toBeInTheDocument();
+    expect(screen.queryByText(/mmmmmmm$/)).not.toBeInTheDocument();
     expect(screen.getByText("subject mmmmmmm0")).toBeInTheDocument();
     expect(screen.getByTestId("diff-history-view")).toHaveAttribute("data-narrow", "true");
+  });
+
+  it("shows the working changes' totals, and hides the row when there are none", () => {
+    const { rerender } = render(
+      <DiffHistoryView
+        repo={local}
+        selected={null}
+        onSelect={vi.fn()}
+        narrow={false}
+        working={{ files: 6, added: 103, removed: 46 }}
+      />,
+    );
+    expect(screen.getByText("Working changes")).toBeInTheDocument();
+    expect(screen.getByText(/6 files · \+103 −46 · not committed/)).toBeInTheDocument();
+    rerender(
+      <DiffHistoryView
+        repo={local}
+        selected="aaaaaaa1"
+        onSelect={vi.fn()}
+        narrow={false}
+        working={null}
+      />,
+    );
+    expect(screen.queryByTestId("commit-row-working")).not.toBeInTheDocument();
+    expect(screen.getByTestId("commit-row-aaaaaaa1")).toBeInTheDocument();
+  });
+
+  it("marks a merge commit, names the lanes, and keeps rows 40 px", () => {
+    render(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />);
+    expect(screen.getByTestId("commit-row-mmmmmmm0")).toHaveAttribute("data-merge", "true");
+    expect(screen.getByTestId("commit-row-aaaaaaa1")).not.toHaveAttribute("data-merge");
+    expect(screen.getByTestId("commit-graph-legend")).toHaveTextContent("All branches");
+    expect(screen.getByTestId("commit-graph-legend")).toHaveTextContent("feat/x");
+    expect(screen.getByTestId("commit-row-aaaaaaa1").querySelector("svg")).toHaveAttribute(
+      "height",
+      "40",
+    );
+  });
+
+  it("reads a HEAD no branch points at as detached", () => {
+    graphMock.mockReturnValue({
+      ...graphMock(),
+      entries: [{ ...entry("ddddddd9", []), refs: [{ name: "HEAD", kind: "head" as const }] }],
+    });
+    render(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />);
+    expect(screen.getByText("HEAD (detached)")).toBeInTheDocument();
   });
 });
