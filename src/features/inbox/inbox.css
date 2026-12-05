@@ -3600,9 +3600,12 @@ button.ibx-media-open {
   font-size: 11px;
   color: var(--ibx-mfg);
 }
+/* The picker sits on this box's top edge, at its right (the kit's own placement), so the box
+   spans the row: at zero width, "right" is the row's left edge and the picker is off the list. */
 .ibx-rx-pick {
   position: absolute;
   left: 0;
+  right: 0;
   top: 0;
 }
 
