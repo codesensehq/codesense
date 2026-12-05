@@ -118,6 +118,7 @@ import {
   letTileTabGo,
   moveFocusedTabToward,
   openChangeInTiles,
+  forgetFileTileState,
   openFileInTiles,
   hiddenWorkspaceHolding,
   openKeyBesideKey,
@@ -152,6 +153,7 @@ import {
 } from "./tile-file-panels";
 import { openToTheSide } from "./tile-menu-moves";
 import { openAppliedCanvas } from "./open-applied-canvas";
+import { pageHistoryState, pushPageHistory } from "./tile-page-history";
 import { isPreviewIn, resetTilePreviewsForTests, tilePreviews } from "./tile-preview";
 import {
   resetTilePrivateOverridesForTests,
@@ -1850,6 +1852,38 @@ describe("a file opened with the tiles on", () => {
     // Without it, the scope's team keys it by its absolute path.
     expect(openFileInTiles(TEAM, runbook)).toBe(true);
     expect(tabsOf(cells(), PLAN).active).toBe(`docpath:acme:default/${runbook}`);
+  });
+
+  it("swaps a tab for the file it replaces, in the same cell and place, with no new tab", () => {
+    seed(TREE, BOARD);
+    const was = tabsOf(cells(), BOARD);
+    expect(openFileInTiles(TEAM, `${content}/docs/next.html`, undefined, { replace: NOTES })).toBe(
+      true,
+    );
+    expect(tabsOf(cells(), BOARD)).toEqual({
+      keys: was.keys.map((k) => (k === NOTES ? "doc:acme:default/docs/next.html" : k)),
+      active: "doc:acme:default/docs/next.html",
+    });
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("hands the replaced tab's page history to the new key, and forgets it when that tab closes", () => {
+    seed(TREE, BOARD);
+    const next = "doc:acme:default/docs/next.html";
+    pushPageHistory(NOTES, "/was.html", "/now.html");
+    openFileInTiles(TEAM, `${content}/docs/next.html`, undefined, { replace: NOTES });
+    expect(pageHistoryState(NOTES).canBack).toBe(false);
+    expect(pageHistoryState(next).canBack).toBe(true);
+    forgetFileTileState(next);
+    expect(pageHistoryState(next).canBack).toBe(false);
+  });
+
+  it("opens as any file when the tab it replaces is not on screen", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, `${content}/docs/next.html`, undefined, { replace: SPEC })).toBe(
+      true,
+    );
+    expect(tabsOf(cells(), PLAN).keys).toContain("doc:acme:default/docs/next.html");
   });
 
   it("focuses a file a workspace's own tree holds there, the bottom's say, and adds no tab in main", () => {

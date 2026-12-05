@@ -6,6 +6,7 @@
  *     mount (or into a <nav class="cs-topnav"> that is empty).
  *   - Highlight the current page by reading `document.body.dataset.page`.
  *   - Mount the ⌘K / Ctrl+K command palette.
+ *   - Inside CodeSense, draw ‹ › for the tab's page history and take ⌘[ / ⌘] for it (§ 4b).
  *   - Lazy-load `generated/search-index.json` on first palette open.
  *   - Stay theme-aware: subscribe to the viewer's codesense.onTheme when
  *     available; fall back to `prefers-color-scheme` otherwise. Theme toggles
@@ -123,6 +124,8 @@
     ),
     moon: svg('<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>'),
     arrow: svg('<path d="M5 12h14M13 6l6 6-6 6"/>', 12),
+    back: svg('<path d="M15 6l-6 6 6 6"/>'),
+    forward: svg('<path d="M9 6l6 6-6 6"/>'),
   };
 
   // ---------------------------------------------------------------------------
@@ -173,6 +176,14 @@
     }).join("");
 
     mount.innerHTML =
+      '<span class="cs-topnav__history" data-cs-history hidden>' +
+      '<button class="cs-topnav__theme" type="button" aria-label="Back" data-cs-history-op="back" disabled>' +
+      ICON.back +
+      "</button>" +
+      '<button class="cs-topnav__theme" type="button" aria-label="Forward" data-cs-history-op="forward" disabled>' +
+      ICON.forward +
+      "</button>" +
+      "</span>" +
       '<a class="cs-topnav__brand" href="' + rootHref("./README.html") + '" aria-label="CodeSense docs home">' +
       '<span class="cs-topnav__brand-mark" aria-hidden="true"></span>' +
       "<span>CodeSense</span>" +
@@ -579,6 +590,62 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 4b · Page history — ‹ › and ⌘[ / ⌘]
+  // Inside CodeSense each docs tab keeps its own history of the pages it showed. The host answers
+  // a state request with {history: {canBack, canForward}}, or null when this page is not a docs
+  // tab; any other answer, or none (a plain browser), leaves ‹ › hidden and ⌘[ / ⌘] untouched.
+  // ---------------------------------------------------------------------------
+  var pageHistory = null;
+  var answered = false;
+  function askHost(op) {
+    var proxy = window.__codesenseProxy;
+    if (!proxy || !proxy.token) return;
+    window.parent.postMessage({ token: proxy.token, type: "codesense:page-history", op: op }, "*");
+  }
+  function drawPageHistory() {
+    var groups = document.querySelectorAll("[data-cs-history]");
+    for (var i = 0; i < groups.length; i++) {
+      groups[i].hidden = !pageHistory;
+      var back = groups[i].querySelector('[data-cs-history-op="back"]');
+      var forward = groups[i].querySelector('[data-cs-history-op="forward"]');
+      if (back) back.disabled = !pageHistory || !pageHistory.canBack;
+      if (forward) forward.disabled = !pageHistory || !pageHistory.canForward;
+    }
+  }
+  function wirePageHistory() {
+    window.addEventListener("message", function (e) {
+      var d = e.data;
+      if (e.source !== window.parent || !d || d.type !== "codesense:page-history-state") return;
+      var h = d.history;
+      answered = true;
+      pageHistory =
+        h && typeof h.canBack === "boolean" && typeof h.canForward === "boolean" ? h : null;
+      drawPageHistory();
+    });
+    document.addEventListener("click", function (e) {
+      var button = e.target.closest("[data-cs-history-op]");
+      if (button && !button.disabled) askHost(button.getAttribute("data-cs-history-op"));
+    });
+    document.addEventListener("keydown", function (e) {
+      var mod = isMac ? e.metaKey : e.ctrlKey;
+      if (!pageHistory || !mod || e.shiftKey || e.altKey) return;
+      if (e.key !== "[" && e.key !== "]") return;
+      // Consumed here, so the app's own ⌘[ / ⌘] (context back / forward) never see them.
+      e.preventDefault();
+      var op = e.key === "[" ? "back" : "forward";
+      if (op === "back" ? pageHistory.canBack : pageHistory.canForward) askHost(op);
+    });
+    // The host binds its listener as the frame mounts, so a first ask can land before it: ask
+    // again until it answers (a plain browser has no host and never asks).
+    var asks = 0;
+    (function ask() {
+      if (answered || ++asks > 8) return;
+      askHost("state");
+      setTimeout(ask, 400);
+    })();
+  }
+
+  // ---------------------------------------------------------------------------
   // 5 · Entry
   // ---------------------------------------------------------------------------
   function initDocsNav() {
@@ -596,6 +663,7 @@
     document.body.setAttribute("data-nav-ready", "true");
 
     wireShortcuts();
+    wirePageHistory();
     wireThemeAwareness();
   }
 

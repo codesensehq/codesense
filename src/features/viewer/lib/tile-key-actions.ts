@@ -77,7 +77,7 @@ import {
   type TileLayout,
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { activateTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
@@ -89,6 +89,7 @@ import {
 } from "./focus-cascade";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { setTileFileChange } from "./tile-file-change";
+import { forgetPageHistory, movePageHistory } from "./tile-page-history";
 import {
   focusedScopeId,
   resolveScope,
@@ -638,6 +639,7 @@ function placeKeyInTiles(
     focus?: boolean;
     by?: LayoutActor;
     onScreenOnly?: boolean;
+    replace?: string;
   },
 ): TileOpen {
   const opened = tryOpenKeyInTiles(scopeId, key, options);
@@ -684,12 +686,14 @@ export function tryOpenKeyInTiles(
     focus: takeFocus = true,
     by = PERSON,
     onScreenOnly = false,
+    replace,
   }: {
     preview?: boolean;
     empty?: boolean;
     focus?: boolean;
     by?: LayoutActor;
     onScreenOnly?: boolean;
+    replace?: string;
   } = {},
 ): TileOpen {
   // A tree of workspaces alone takes the key too: it joins the current workspace.
@@ -737,6 +741,23 @@ export function tryOpenKeyInTiles(
   const lastFocused = recent.find((c) => leaves.includes(c) && !workspaces.has(c)) ?? null;
   const focus = { focused: focusedTile(scope), lastFocused };
   const open = leaves.some((cell) => tabsOf(layout.cells, cell).keys.includes(key));
+  const replaceCell = replace && !open ? cellHoldingKey(layout, replace) : null;
+  if (replace && replaceCell) {
+    // A page change in place: the new key takes the old one's cell, place and focus.
+    forgetFileTileState(key);
+    const cells = activateTab(
+      replaceTab(layout.cells, replaceCell, replace, key),
+      replaceCell,
+      key,
+    );
+    const swapped = { ...layout, cells };
+    commit(scope, swapped, { gesture: "tile.open" }, undefined, { record: false, by });
+    // The history goes with the tab once the key is on screen, so a kept-alive page redraws it.
+    movePageHistory(replace, key);
+    forgetFileTileState(replace);
+    if (takeFocus) focusCell({ ...scope, layout: swapped }, replaceCell);
+    return "opened";
+  }
   const asPreview = preview && !open;
   const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
     asPreview && leaves.length > 0
@@ -873,6 +894,7 @@ export function forgetFileTileState(key: string): void {
   pinTilePreview(key);
   closeTileFilePanels(key);
   setTileFileEditing(key, false);
+  forgetPageHistory(key);
 }
 
 /** Where a preview open of `key` lands in `layout`, as `placeKey` tries cells: the focused tile,
@@ -943,6 +965,8 @@ export function openFileInTiles(
     by?: LayoutActor;
     onScreenOnly?: boolean;
     besideKey?: string;
+    /** The key of the tab this file takes the place of; see `tryOpenKeyInTiles`. */
+    replace?: string;
   },
 ): boolean {
   if (!tileKeysOn()) return false;
