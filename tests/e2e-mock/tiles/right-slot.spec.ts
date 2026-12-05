@@ -106,6 +106,12 @@ const stillHeld = (page: Page) =>
     () => (window as unknown as { __held: Element[] }).__held.filter((el) => el.isConnected).length,
   );
 
+/** The right tile's + opens the New tab menu; its Terminal row opens a terminal there. */
+async function newTerminal(page: Page) {
+  await column(page).getByRole("button", { name: "New tab", exact: true }).click();
+  await page.locator('[data-new-tab-row="Terminal"]').click();
+}
+
 /** Picks the first workspace the picker offers (the bottom's own is offered disabled). */
 async function pickFirst(page: Page) {
   await label(page).click();
@@ -174,7 +180,7 @@ test("in right, + opens a terminal; main's tree is unchanged @p0", async ({ page
   const mainBefore = await main();
 
   // The workspace's tile: its + opens a terminal in it, as main's does.
-  await column(page).getByRole("button", { name: "New tab", exact: true }).click();
+  await newTerminal(page);
   await expect(column(page).getByRole("tab", { name: /Terminal/ })).toBeVisible();
   expect(await main()).toBe(mainBefore);
 });
@@ -266,7 +272,7 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
   expect(await sessionCalls(page)).toEqual([]);
 
   // The reverse: right's terminal, then a pick in bottom.
-  await column(page).getByRole("button", { name: "New tab", exact: true }).click();
+  await newTerminal(page);
   await expect(column(page).locator(".xterm").first()).toBeVisible();
   const rightHeld = await holdDisplays(page, "[data-testid='right-slot-column']");
   const withRight = await sessions(page);

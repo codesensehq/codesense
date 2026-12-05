@@ -52,7 +52,9 @@ test("closing a story's chip ends no agent and keeps its sessions @p0", async ({
   const strip = page.getByRole("navigation", { name: "Open work" });
   const chip = strip.locator(`[data-strip-chip="${STORY}"]`);
   await expect(chip).toHaveCount(1);
-  const slot = (await chip.locator("[data-strip-key]").textContent())?.replace(/\D/g, "");
+  // The pill's name ends in its slot's chord ("BUG-142, Ctrl+3, ...").
+  const slot = (await chip.getAttribute("aria-label"))?.match(/\+(\d+)/)?.[1];
+  expect(slot).toBeTruthy();
   const later = strip.locator("[data-strip-chip]").last();
   const laterName = await later.getAttribute("aria-label");
   const before = await storySessions(page);
@@ -71,8 +73,10 @@ test("closing a story's chip ends no agent and keeps its sessions @p0", async ({
     };
   });
 
-  await chip.hover();
-  await strip.getByRole("button", { name: `Close ${STORY}` }).click();
+  // The pill's ✕ shows on hover and is the pill's own, outside the accessibility tree.
+  const pill = strip.locator(`[data-strip-item="chip"][data-strip-label="${STORY}"]`);
+  await pill.hover();
+  await pill.locator("[data-strip-close]").click();
   await expect(chip).toHaveCount(0);
 
   const ipc = await page.evaluate(() => (window as unknown as { __stripIpc: string[] }).__stripIpc);
