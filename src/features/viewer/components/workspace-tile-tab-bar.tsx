@@ -32,6 +32,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { tabTimerTarget, useTabTimers } from "@/features/viewer/hooks/use-session-timers";
 import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
 import { useSessionHomeWorkspace } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
@@ -72,10 +73,15 @@ import { SessionTimersPopover } from "./session-timers-popover";
 import { RemoteTabBadge, TabMailGlyph, TabTimersGlyph, useTabFace } from "./terminal-tab-bar";
 import { TileNewTabMenu } from "./tile-new-tab-menu";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
+import { MinimizeGroupItem } from "./tile-move-menu";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
-import { canCloseWorkspaceTile, closeWorkspaceTile } from "@/features/viewer/lib/tile-key-actions";
+import {
+  canCloseWorkspaceTile,
+  closeWorkspaceTile,
+  minimizeTileGroup,
+} from "@/features/viewer/lib/tile-key-actions";
 import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
 import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
 
@@ -362,10 +368,23 @@ export function WorkspaceTileTabBar({
       <WorkspaceTabMenu tab={tab} teamKey={teamKey} actions={actions} onRemind={setRemindTabId} />
     ) : null;
   };
+  // The tile's ⋯ is the shown tab's rows, then Minimize group: the – parks the same tile.
+  // Not on the only tile: the active workspace stays drawn.
+  const canMinimize = useViewerStore(() => canCloseWorkspaceTile(teamKey, workspaceId));
+  const shownMenu = menuOf(activeKey);
+  const tileMenu = canMinimize ? (
+    <>
+      {shownMenu}
+      {shownMenu && <DropdownMenuSeparator />}
+      <MinimizeGroupItem teamKey={teamKey} cell={workspaceId} />
+    </>
+  ) : undefined;
   return (
     <>
       <TileTabBar
         leading={leading}
+        tileMenu={tileMenu}
+        onMinimize={canMinimize ? () => void minimizeTileGroup(teamKey, workspaceId) : undefined}
         tabs={tileTabs}
         activeKey={activeKey}
         onSelect={(key) => {

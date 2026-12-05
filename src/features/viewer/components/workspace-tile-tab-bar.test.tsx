@@ -37,6 +37,13 @@ vi.mock("./session-chat-cli-switch", () => ({
   ),
 }));
 
+const minimize = vi.hoisted(() => ({ run: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  minimizeTileGroup: minimize.run,
+  canCloseWorkspaceTile: () => true,
+}));
+
 const party = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@/features/viewer/lib/open-party-tab", () => ({ openPartyChat: party.open }));
 
@@ -99,6 +106,12 @@ const tabs = () =>
 const activeTab = () => selectActiveTerminalTab(s(), TEAM, W);
 
 describe("WorkspaceTileTabBar", () => {
+  it("draws the – Minimize group button, which minimizes this workspace's tile", () => {
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "Minimize group" }));
+    expect(minimize.run).toHaveBeenCalledWith(TEAM, W);
+  });
+
   it("draws one tab per terminal of the workspace, in strip order", () => {
     renderBar();
     expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Beta", "Gamma"]);
