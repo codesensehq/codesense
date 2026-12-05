@@ -121,12 +121,15 @@ test("Agents, Settings and machine settings open as file-area tabs beside a nav 
     });
 
   // Each keeps its view, in the area, and wears its icon on the tab.
-  for (const [name, tab] of [
-    ["agents", /^Agents/],
-    ["settings", /^Settings/],
-    ["machines", /^Machines/],
+  for (const [name, title] of [
+    ["agents", "Agents"],
+    ["settings", "Settings"],
+    ["machines", "Machines"],
   ] as const) {
-    const t = area(page).getByRole("tab", { name: tab });
+    // The area's own tab, by its title: a view's inner tabs may share its name.
+    const t = area(page)
+      .getByRole("tab", { name: title, exact: true })
+      .and(page.locator(`[title="${title}"]`));
     await t.click();
     await expect(area(page).locator(`[data-tile-body="page:${name}"]`).first()).toBeVisible();
     await expect(t.locator("svg").first()).toBeVisible();
