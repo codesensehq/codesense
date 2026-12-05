@@ -59,6 +59,7 @@ function CommitRow({
   isHead,
   selected,
   onSelect,
+  compact,
 }: {
   entry: SourceCommitGraphEntry;
   row: CommitGraphRow;
@@ -66,6 +67,7 @@ function CommitRow({
   isHead: boolean;
   selected: boolean;
   onSelect: () => void;
+  compact: boolean;
 }) {
   const draw = commitRowDraw(row);
   const width = Math.max(1, laneCount) * LANE_W;
@@ -113,9 +115,11 @@ function CommitRow({
           geometry (`cy = y * ROW_H`) assumes it, and variable height would clip
           the content + misalign the node dot on ref-decorated rows (review r1). */}
       <span className="flex min-w-0 items-center gap-1.5">
-        <code className="shrink-0 text-[0.65rem] text-[var(--node-text-muted)]">
-          {entry.shortSha}
-        </code>
+        {!compact && (
+          <code className="shrink-0 text-[0.65rem] text-[var(--node-text-muted)]">
+            {entry.shortSha}
+          </code>
+        )}
         {entry.refs.map((r) => (
           <RefPill key={`${r.kind}:${r.name}`} label={r} />
         ))}
@@ -138,11 +142,20 @@ export function CommitGraphRail({
   ws,
   worktreeNonce,
   activeTabSessionId,
+  selected,
+  onSelect,
+  compact = false,
 }: {
   ws: { id: string; cwd: string };
   worktreeNonce: number;
   /** SW-TP CAP-3: the active tab's sessionId — selected-sha state is per-tab now. */
   activeTabSessionId: string | undefined;
+  /** Controlled mode (the diff tile): the picked sha (null = Working tree) and its
+   *  setter replace the per-tab store selection. Both come together or not at all. */
+  selected?: string | null;
+  onSelect?: (sha: string | null) => void;
+  /** A narrow host: drop the short sha column and keep the subject. */
+  compact?: boolean;
 }) {
   const { entries, loading, loadingMore, error, hasMore, loadMore } = useSourceCommitGraph(
     ws.id,
@@ -157,10 +170,19 @@ export function CommitGraphRail({
   );
   const { layout, layoutFailed } = useAsyncGraphLayout(laneInput);
 
-  const selectedSha = useViewerStore((s) =>
+  const storeSha = useViewerStore((s) =>
     activeTabSessionId ? (s.sourceDiffSelectedSha[activeTabSessionId] ?? null) : null,
   );
-  const setSelectedSha = useViewerStore((s) => s.setSourceDiffSelectedSha);
+  const setStoreSha = useViewerStore((s) => s.setSourceDiffSelectedSha);
+  const controlled = onSelect !== undefined;
+  const selectedSha = controlled ? (selected ?? null) : storeSha;
+  const setSelectedSha = useCallback(
+    (_sessionId: string, sha: string | null) => {
+      if (onSelect) onSelect(sha);
+      else setStoreSha(_sessionId, sha);
+    },
+    [onSelect, setStoreSha],
+  );
 
   const headIndex = useMemo(
     () => entries.findIndex((e) => e.refs.some((r) => r.kind === "head")),
@@ -236,6 +258,7 @@ export function CommitGraphRail({
           isHead={item.index === headIndex}
           selected={selectedSha === item.entry.sha}
           onSelect={() => setSelectedSha(activeTabSessionId ?? "", item.entry.sha)}
+          compact={compact}
         />
       );
     },
@@ -245,6 +268,7 @@ export function CommitGraphRail({
       setSelectedSha,
       laneCount,
       headIndex,
+      compact,
       loadMore,
       loadingMore,
       entries.length,

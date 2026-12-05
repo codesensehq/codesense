@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MIT
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import type { ReactNode } from "react";
+
+import type { SourceCommitGraphEntry } from "@/features/git-sync/lib/types";
+
+const graphMock = vi.fn();
+vi.mock("../lib/use-source-diff", () => ({
+  useSourceCommitGraph: (...a: unknown[]) => graphMock(...a),
+}));
+
+// The real layout runs in a worker; use the pure layout function synchronously so a merge
+// really draws its lanes.
+vi.mock("@/shared/lib/commit-graph/use-async-graph-layout", async () => {
+  const { layoutCommitGraph } = await import("@/shared/lib/commit-graph/layout");
+  return {
+    useAsyncGraphLayout: (input: Parameters<typeof layoutCommitGraph>[0]) => ({
+      layout: layoutCommitGraph(input),
+      layoutPending: false,
+      layoutFailed: false,
+      layoutRefreshing: false,
+      retryLayout: vi.fn(),
+    }),
+  };
+});
+
+// happy-dom has no layout, so a real virtualizer would mount no rows.
+vi.mock("@/shared/components/virtual-list", () => ({
+  VirtualList: ({
+    items,
+    renderItem,
+  }: {
+    items: unknown[];
+    renderItem: (item: unknown, vr: unknown) => ReactNode;
+  }) => (
+    <div>
+      {items.map((it, i) => (
+        <div key={i}>{renderItem(it, { index: i })}</div>
+      ))}
+    </div>
+  ),
+}));
+
+import { DiffHistoryView } from "./diff-history-view";
+
+const entry = (sha: string, parents: string[]): SourceCommitGraphEntry => ({
+  sha,
+  shortSha: sha.slice(0, 7),
+  parents,
+  refs: [],
+  subject: `subject ${sha}`,
+  author: "t",
+  committedAt: 0,
+});
+
+// merge m has two parents (a, b); both fork from root.
+const entries = [
+  entry("mmmmmmm0", ["aaaaaaa1", "bbbbbbb2"]),
+  entry("aaaaaaa1", ["rrrrrrr3"]),
+  entry("bbbbbbb2", ["rrrrrrr3"]),
+  entry("rrrrrrr3", []),
+];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  graphMock.mockReturnValue({
+    entries,
+    loading: false,
+    loadingMore: false,
+    error: null,
+    hasMore: false,
+    loadMore: vi.fn(),
+  });
+});
+
+const local = { kind: "local", cwd: "/folder" } as const;
+
+describe("DiffHistoryView", () => {
+  it("puts the working-tree row on top of the commits", () => {
+    render(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />);
+    const rows = screen.getAllByTestId(/^commit-row-/).map((r) => r.dataset.testid);
+    expect(rows[0]).toBe("commit-row-working");
+    expect(rows).toHaveLength(entries.length + 1);
+    expect(screen.getByTestId("commit-row-working")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("draws two lanes for a merge", () => {
+    render(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />);
+    const svg = screen.getByTestId("commit-row-mmmmmmm0").querySelector("svg");
+    expect(Number(svg?.getAttribute("width"))).toBeGreaterThanOrEqual(28);
+    // the merge node reaches both parent lanes
+    expect(svg?.querySelectorAll("line").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("reports a picked commit and the working-tree row", () => {
+    const onSelect = vi.fn();
+    render(<DiffHistoryView repo={local} selected="aaaaaaa1" onSelect={onSelect} narrow={false} />);
+    expect(screen.getByTestId("commit-row-aaaaaaa1")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("commit-row-bbbbbbb2"));
+    expect(onSelect).toHaveBeenLastCalledWith("bbbbbbb2");
+    fireEvent.click(screen.getByTestId("commit-row-working"));
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  it("says history isn't available for a remote folder and reads no graph", () => {
+    render(
+      <DiffHistoryView
+        repo={{ kind: "remote", machineId: "m", handle: "h" }}
+        selected={null}
+        onSelect={vi.fn()}
+        narrow={false}
+      />,
+    );
+    expect(screen.getByText("History isn't available for remote folders yet")).toBeInTheDocument();
+    expect(graphMock).not.toHaveBeenCalled();
+  });
+
+  it("narrow drops the sha column but keeps the subject", () => {
+    const { rerender } = render(
+      <DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow={false} />,
+    );
+    expect(screen.getByText("mmmmmmm")).toBeInTheDocument();
+    rerender(<DiffHistoryView repo={local} selected={null} onSelect={vi.fn()} narrow />);
+    expect(screen.queryByText("mmmmmmm")).not.toBeInTheDocument();
+    expect(screen.getByText("subject mmmmmmm0")).toBeInTheDocument();
+    expect(screen.getByTestId("diff-history-view")).toHaveAttribute("data-narrow", "true");
+  });
+});

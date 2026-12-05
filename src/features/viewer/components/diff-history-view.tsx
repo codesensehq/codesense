@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 /**
- * The diff tile's history view: a folder's commits, the working tree on top. This is the stub the
- * tile mounts, with the working-changes row only; the real view replaces its body and keeps its
- * props.
+ * The diff tile's history view: a folder's commits drawn as a graph, the working tree on top.
+ * Picking a row reports it through `onSelect`; the tile's diff pane shows that row's changes
+ * (see `useDiffSelection`). Remote folders have no commit graph command yet.
  */
 import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
+
+import { CommitGraphRail } from "./commit-graph-rail";
 
 export interface DiffHistoryViewProps {
   repo: SourceRepo;
@@ -15,18 +17,32 @@ export interface DiffHistoryViewProps {
   narrow: boolean;
 }
 
-export function DiffHistoryView({ selected, onSelect }: DiffHistoryViewProps) {
-  return (
-    <div data-testid="diff-history-stub" className="flex h-full flex-col p-1 text-xs">
-      <div className="px-1 pb-1 font-semibold text-muted-foreground">History</div>
-      <button
-        type="button"
-        aria-current={selected === null ? "true" : undefined}
-        onClick={() => onSelect(null)}
-        className={`rounded px-2 py-1 text-left ${selected === null ? "bg-accent" : "hover:bg-foreground/5"}`}
+export function DiffHistoryView({ repo, selected, onSelect, narrow }: DiffHistoryViewProps) {
+  if (repo.kind === "remote") {
+    return (
+      <div
+        role="status"
+        data-testid="diff-history-remote"
+        className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground"
       >
-        Working changes
-      </button>
+        History isn&apos;t available for remote folders yet
+      </div>
+    );
+  }
+  return (
+    <div
+      data-testid="diff-history-view"
+      data-narrow={narrow}
+      className="flex h-full min-h-0 flex-col p-1"
+    >
+      <CommitGraphRail
+        ws={{ id: repo.cwd, cwd: repo.cwd }}
+        worktreeNonce={0}
+        activeTabSessionId={undefined}
+        selected={selected}
+        onSelect={onSelect}
+        compact={narrow}
+      />
     </div>
   );
 }
