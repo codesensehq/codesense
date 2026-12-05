@@ -250,15 +250,27 @@ test("a file tile's tab dragged onto the hidden area's \"‹n› tabs\" button s
   await hideButton(page).click();
   await expect(showButton(page)).toHaveText("1 tab");
 
-  // notes opens as a tile of the workspace main shows, not in the area.
+  // notes opens as a tile of its own, right of the focused one.
   await page.evaluate(
-    async ([app, team, path]) => {
-      const { openFileInTiles } = await import(/* @vite-ignore */ app);
-      openFileInTiles(team, path);
+    async ([app, team, key]) => {
+      const { openToTheSide } = await import(/* @vite-ignore */ app);
+      openToTheSide(team, key);
     },
-    ["/src/features/viewer/lib/tile-key-actions.ts", TEAM_KEY, docPath("notes.md")] as const,
+    ["/src/features/viewer/lib/tile-menu-moves.ts", TEAM_KEY, NOTES] as const,
   );
-  const pill = page.locator(`[data-workspace-slot='main'] [data-tile-tab="${NOTES}"] [role=tab]`);
+  // Split it off to the right edge of the workspace, so the file is a tile of its own.
+  const first = (await page.getByRole("tab", { name: /^notes/ }).boundingBox())!;
+  const body = (await page
+    .locator("[data-tile-body][data-tile-shown='true']")
+    .first()
+    .boundingBox())!;
+  await page.mouse.move(first.x + 20, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 20, first.y + 80, { steps: 6 });
+  await page.mouse.move(body.x + body.width - 20, body.y + body.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.getByRole("tab", { name: /^Terminal/ })).toBeVisible();
+  const pill = page.getByRole("tab", { name: /^notes/ });
   await expect(pill).toBeVisible();
   const from = (await pill.boundingBox())!;
   const to = (await showButton(page).boundingBox())!;
