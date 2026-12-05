@@ -484,7 +484,7 @@ async function hostOfSession(
 /** Show `teamKey`'s workspace `workspaceId` without swapping out what the focused tile holds:
  *  a minimized one reopens as a tile of its own (never in place of the focused tile, as a tray
  *  chip click would), and one already on screen is focused by the tray's rule. */
-function showWorkspaceBeside(teamKey: string, workspaceId: string): void {
+export function showWorkspaceBeside(teamKey: string, workspaceId: string): void {
   const store = useViewerStore.getState();
   if (store.softClosedWorkspaces[teamKey]?.[workspaceId]) {
     store.reopenSoftClosedWorkspace(teamKey, workspaceId);
@@ -597,9 +597,10 @@ function releaseBackgroundSlot(handle: string, after?: () => void): void {
     .finally(() => after?.());
 }
 
-function focusTab(teamKey: string, preserveFocus = false): void {
+function focusTab(teamKey: string, preserveFocus = false, keepTerminal = false): void {
   const store = useViewerStore.getState();
-  store.expandTerminalOnOpen(teamKey);
+  // Live's Open tab here leaves the terminal column as it is.
+  if (!keepTerminal) store.expandTerminalOnOpen(teamKey);
   if (preserveFocus) activateAndFocus({ teamKey, focus: "preserve-focus" });
   else focusActiveWorkspaceTerminal(teamKey);
 }
@@ -622,6 +623,8 @@ export interface ShowOptions {
   /** The workspace a tabless session is adopted into, in place of the one its directory or
    *  story picks. */
   into?: string;
+  /** Never show a hidden terminal column to focus the tab (Live's Open tab here). */
+  keepTerminal?: boolean;
 }
 
 let openRunHistory: (() => void) | null = null;
@@ -712,13 +715,13 @@ export async function runShowPlan(
       if (!isCurrent()) return "superseded";
       if (!switchToTeam(teamKey, target ?? undefined)) return "refused";
     }
-    if (mayFocus(teamKey)) focusTab(teamKey, opts.preserveFocus);
+    if (mayFocus(teamKey)) focusTab(teamKey, opts.preserveFocus, opts.keepTerminal);
     return true;
   };
   switch (plan.kind) {
     case "tab": {
       if (!switchToTeam(plan.teamKey, plan.workspaceId, plan.tabId)) return refused();
-      if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, opts.preserveFocus);
+      if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, opts.preserveFocus, opts.keepTerminal);
       const shown = plan.minimized ? "restored" : "tab";
       if (!plan.held) return { shown };
       const notice = heldNotice(plan.held, opts.name);
@@ -730,7 +733,7 @@ export async function runShowPlan(
         .getState()
         .restoreHiddenTerminalTab(plan.teamKey, plan.workspaceId, plan.tabId);
       if (!switchToTeam(plan.teamKey, plan.workspaceId, plan.tabId)) return refused();
-      if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, opts.preserveFocus);
+      if (mayFocus(plan.teamKey)) focusTab(plan.teamKey, opts.preserveFocus, opts.keepTerminal);
       if (mayFocus(plan.teamKey)) releaseBackgroundSlot(row.handle, opts.onAfterForeground);
       return { shown: "restored" };
     }

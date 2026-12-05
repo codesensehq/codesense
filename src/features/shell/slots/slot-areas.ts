@@ -36,7 +36,7 @@ export interface SlotArea {
   reveal?: () => void;
 }
 
-interface SlotAreasState {
+export interface SlotAreasState {
   areas: readonly SlotArea[];
   /** The workspace each area shows, by area id: a workspace key. */
   bindings: Record<string, TileScopeId>;
@@ -121,7 +121,8 @@ export function areaOfWorkspace(teamKey: string, workspaceId: string): string | 
   return key ? areaShowing(useSlotAreas.getState(), key) : null;
 }
 
-function areaShowing(state: SlotAreasState, key: TileScopeId): string | null {
+/** The area `state` binds the workspace `key` to, or null (the primary area draws it). */
+export function areaShowing(state: SlotAreasState, key: TileScopeId): string | null {
   return Object.entries(state.bindings).find(([, bound]) => bound === key)?.[0] ?? null;
 }
 

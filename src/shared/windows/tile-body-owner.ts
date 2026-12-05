@@ -83,7 +83,7 @@ function subscribe(listener: (keys: readonly string[]) => void): () => void {
 }
 
 /** The label of the window holding `tile`'s live body, or null when this window holds it. */
-function tileOwnerElsewhere(tile: string): string | null {
+export function tileOwnerElsewhere(tile: string): string | null {
   const owner = ownerOf(tile);
   return owner === currentWindowLabel() ? null : owner;
 }

@@ -1,0 +1,13 @@
+// A Live row that draws a team: the guard must flag every rule below.
+import { frame } from "@/features/dashboard/lib/frame";
+
+export function Row({ team, teamName }: { team: string; teamName: string }) {
+  return (
+    <li data-team={team}>
+      <TeamChip name={teamName} />
+      <span>{teamLabelOf(team)}</span>
+      <input placeholder="team:ops" />
+      <iframe src="live.html" />
+    </li>
+  );
+}

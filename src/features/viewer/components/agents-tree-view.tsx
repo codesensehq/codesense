@@ -240,6 +240,8 @@ interface RowActions {
   onMessage?: (session: AgentSessionRow) => void;
   /** Open this agent's per-tab inbox rail on messages (no composer focus). */
   onOpenInbox?: (session: AgentSessionRow) => void;
+  /** Select the agent's saved definition in Agent management (Live's menu offers it). */
+  onShowInManagement?: (session: AgentSessionRow) => void;
   /** Open the quick-send popup for this row's agent (of `teamKey`), anchored to the row's button. */
   onQuickSend?: (
     session: AgentSessionRow,
@@ -367,7 +369,19 @@ export interface AgentsTreeViewProps extends RowActions {
   pinned?: readonly PinnedEntry[];
   workspaceReveal: { teamKey: string; workspaceId: string; nonce: number } | null;
   onWorkspaceRevealDone: () => void;
+  /** Live offers no Pin: rows draw no Pin button or menu item. Default true. */
+  pinning?: boolean;
+  /** A session's cost cell on its second line: its text ("$2.05", or {@link UNPRICED_COST}), or
+   *  undefined for none (the dock draws none). */
+  costOf?: (row: AgentSessionRow) => string | undefined;
+  /** A plain click on a row with no tab of its own opens its quick view, which offers to open
+   *  the tab, rather than showing the agent. */
+  quickViewWhenTabless?: boolean;
 }
+
+/** A session cost cell with no price to show. */
+export const UNPRICED_COST = "—";
+export const UNPRICED_COST_HINT = "No rate for this session's model yet";
 
 /** How long a via chip's reveal or an arrow key's focus waits for its row to be drawn. */
 const ROW_REQUEST_MS = 1000;
@@ -400,6 +414,9 @@ const ARRANGE_OPTIONS: readonly { id: AgentListArrange; label: string }[] = [
 const TEAMLESS_ARRANGE_OPTIONS = ARRANGE_OPTIONS.filter((o) => o.id !== "teams");
 
 export function AgentsTreeView({
+  pinning = true,
+  costOf,
+  quickViewWhenTabless = false,
   teamKey,
   launchTeamKey,
   teams,
@@ -1012,6 +1029,7 @@ export function AgentsTreeView({
     launchUnder: actions.onLaunchUnder !== undefined,
     message: actions.onMessage !== undefined,
     openInbox: actions.onOpenInbox !== undefined,
+    showInManagement: actions.onShowInManagement !== undefined,
   };
   const rowActions = useMemo((): RowActions => {
     const now = () => latest.current.actions;
@@ -1046,10 +1064,19 @@ export function AgentsTreeView({
         : undefined,
       onMessage: offers.message ? (row) => now().onMessage?.(row) : undefined,
       onOpenInbox: offers.openInbox ? (row) => now().onOpenInbox?.(row) : undefined,
+      onShowInManagement: offers.showInManagement
+        ? (row) => now().onShowInManagement?.(row)
+        : undefined,
       onQuickSend: (row, rowTeam, anchor, ask) => openPopup("cli", row, rowTeam, anchor, ask),
       onChat: (row, rowTeam, anchor, ask) => openPopup("chat", row, rowTeam, anchor, ask),
     };
-  }, [offers.hideTab, offers.launchUnder, offers.message, offers.openInbox]);
+  }, [
+    offers.hideTab,
+    offers.launchUnder,
+    offers.message,
+    offers.openInbox,
+    offers.showInManagement,
+  ]);
   const stableSelectHandle = useCallback(
     (handle: string, managerTeam: string) => selectHandleRef.current(handle, managerTeam),
     [],
@@ -1135,7 +1162,9 @@ export function AgentsTreeView({
     statusOf,
     actions: rowActions,
     onSelectHandle: stableSelectHandle,
-    onTogglePin: togglePin,
+    onTogglePin: pinning ? togglePin : undefined,
+    costOf,
+    quickViewWhenTabless,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
     multiTeam: teams.length > 1 && !teamless,
@@ -1733,6 +1762,8 @@ function PaneRowView({
                   inPinned
                   onSelectHandle={tree.onSelectHandle}
                   onTogglePin={tree.onTogglePin}
+                  cost={tree.costOf?.(node.row)}
+                  quickViewWhenTabless={tree.quickViewWhenTabless}
                   {...tree.actions}
                 />
               </li>
@@ -1835,6 +1866,8 @@ function PaneRowView({
           launcherName={launcherNameOf(tree, row.node)}
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
+          cost={tree.costOf?.(row.node.row)}
+          quickViewWhenTabless={tree.quickViewWhenTabless}
           {...tree.actions}
         />
       );
@@ -1877,6 +1910,8 @@ function PaneRowView({
           launcherName={launcherNameOf(tree, row.node)}
           onSelectHandle={tree.onSelectHandle}
           onTogglePin={tree.onTogglePin}
+          cost={tree.costOf?.(row.node.row)}
+          quickViewWhenTabless={tree.quickViewWhenTabless}
           {...tree.actions}
         />
       );
@@ -2714,8 +2749,10 @@ interface TreeProps {
   /** A via chip selects its manager row, in that row's team (scrolling only if it is off screen).
    *  Stable. */
   onSelectHandle?: (handle: string, teamKey: string) => void;
-  /** Pin a row's session, or unpin it. Stable. */
-  onTogglePin: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** Pin a row's session, or unpin it. Stable; absent, rows offer no Pin. */
+  onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  costOf?: (row: AgentSessionRow) => string | undefined;
+  quickViewWhenTabless: boolean;
   /** A listed agent's name by team and handle, for the via chip. */
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
   /** The list spans more than one team, so a Status row names its team. */
@@ -3055,8 +3092,12 @@ type AgentListRowProps = {
   launcherName?: string;
   /** A click on the "via <launcher>" chip selects that manager row. */
   onSelectHandle?: (handle: string, teamKey: string) => void;
-  /** Pin the row's session, or unpin it. */
-  onTogglePin: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** Pin the row's session, or unpin it; absent, the row offers no Pin. */
+  onTogglePin?: (teamKey: string, row: AgentSessionRow, label: string) => void;
+  /** The cost cell's text; absent, the row has none. */
+  cost?: string;
+  /** A plain click on a tabless row opens its quick view. */
+  quickViewWhenTabless?: boolean;
 } & RowActions;
 
 // Non-stalled rows keep a stable clock prop and render on elapsed-string changes.
@@ -3084,6 +3125,7 @@ const AgentListRow = memo(function AgentListRow({
   onLaunchUnder,
   onMessage,
   onOpenInbox,
+  onShowInManagement,
   onQuickSend,
   onChat,
   inPinned = false,
@@ -3092,6 +3134,8 @@ const AgentListRow = memo(function AgentListRow({
   launcherName,
   onSelectHandle,
   onTogglePin,
+  cost,
+  quickViewWhenTabless = false,
 }: AgentListRowProps): React.JSX.Element {
   const { row, story } = node;
   const inboxEligible = useAgentChatEligible(row);
@@ -3138,7 +3182,7 @@ const AgentListRow = memo(function AgentListRow({
   // The hover actions drawn: Quick view (not while the machine is offline), Messages (when the
   // list offers the chat) and Pin.
   const actionCount = showActions
-    ? (quickSendFn ? 1 : 0) + (inboxEligible && onChat ? 1 : 0) + 1
+    ? (quickSendFn ? 1 : 0) + (inboxEligible && onChat ? 1 : 0) + (onTogglePin ? 1 : 0)
     : 0;
   const subagents = useSubagentsOpen(row.sessionId);
   // An unreachable machine's row hides its status word; the prompt it was started with stays.
@@ -3337,6 +3381,12 @@ const AgentListRow = memo(function AgentListRow({
               // offline agent Option-click does nothing (no popup, no show).
               if (e.altKey) {
                 quickSendFn?.(row, rowTeam, e.currentTarget, waiting ?? undefined);
+                return;
+              }
+              // Live: a session with no tab of its own shows its quick view, which offers to open
+              // the tab (Open tab), rather than adopting it on a plain click.
+              if (quickViewWhenTabless && quickSendFn && (facts.tabless || hidden)) {
+                quickSendFn(row, rowTeam, e.currentTarget, waiting ?? undefined);
                 return;
               }
               onReveal(row);
@@ -3553,6 +3603,17 @@ const AgentListRow = memo(function AgentListRow({
                     Not joined: {row.queueRole}
                   </span>
                 )}
+                {cost !== undefined && (
+                  <span
+                    className="ml-auto shrink-0 pl-2 tabular-nums"
+                    data-testid="agent-cost"
+                    data-unpriced={cost === UNPRICED_COST || undefined}
+                    title={cost === UNPRICED_COST ? UNPRICED_COST_HINT : undefined}
+                    aria-label={cost === UNPRICED_COST ? `Cost: ${UNPRICED_COST_HINT}` : undefined}
+                  >
+                    {cost}
+                  </span>
+                )}
               </span>
               {activity && (
                 // Up to two lines, so a status note reads whole; the hover shows anything longer.
@@ -3628,22 +3689,24 @@ const AgentListRow = memo(function AgentListRow({
                   </button>
                 </span>
               )}
-              <span className="ag-row-action" title={pinHint}>
-                <button
-                  type="button"
-                  aria-label={pinLabel}
-                  aria-description={pinHint}
-                  aria-pressed={pinned}
-                  data-testid="agent-row-pin"
-                  onClick={() => onTogglePin(rowTeam, row, label)}
-                >
-                  {pinned ? (
-                    <PinOff className="size-3.5" aria-hidden />
-                  ) : (
-                    <Pin className="size-3.5" aria-hidden />
-                  )}
-                </button>
-              </span>
+              {onTogglePin && (
+                <span className="ag-row-action" title={pinHint}>
+                  <button
+                    type="button"
+                    aria-label={pinLabel}
+                    aria-description={pinHint}
+                    aria-pressed={pinned}
+                    data-testid="agent-row-pin"
+                    onClick={() => onTogglePin(rowTeam, row, label)}
+                  >
+                    {pinned ? (
+                      <PinOff className="size-3.5" aria-hidden />
+                    ) : (
+                      <Pin className="size-3.5" aria-hidden />
+                    )}
+                  </button>
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -3677,6 +3740,7 @@ const AgentListRow = memo(function AgentListRow({
           onTogglePin={onTogglePin}
           onMessage={onMessage}
           onOpenInbox={onOpenInbox}
+          onShowInManagement={onShowInManagement}
           onOpenStory={story ? () => onOpenStory(story) : undefined}
           onLaunchUnder={onLaunchUnder}
           onStop={onStop}
