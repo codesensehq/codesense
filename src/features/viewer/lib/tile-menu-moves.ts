@@ -25,13 +25,13 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, pruneLeaf } from "@/shared/tiling/mosaic-tree";
 import type { TileDrop } from "@/shared/tiling/tile-drops";
 import { tileNeighbour, type TileDirection, type TileLayout } from "@/shared/tiling/tile-keys";
-import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
 import { moveTileToWindow, type MoveOutcome } from "@/shared/windows/cross-window-move";
 import { windowMoveTargets } from "@/tauri/commands";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
-import { menuDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
+import { menuDropOf, sideDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
 import {
   commitTileLayout,
   focusedTabTileOf,
@@ -141,27 +141,6 @@ export function splitTileTab(
   );
 }
 
-/** `key` joined to `cell` unshown, so `cell` still shows what it showed, then split off right of
- *  it. Null when `cell` takes no more tabs. */
-function sideDropOf(
-  teamKey: string,
-  layout: TileLayout,
-  cell: string,
-  key: string,
-): TileDrop | null {
-  const cells = openTab(layout.cells, cell, key, { activate: false });
-  if (cells === layout.cells) return null;
-  const joined = { ...layout, cells };
-  const to: MoveTarget = { tileId: cell, side: "right" };
-  return menuDropOf(
-    joined,
-    workspaceLeavesOf(teamOfScope(teamKey)),
-    cell,
-    { kind: "tab", key },
-    to,
-  );
-}
-
 /**
  * Open to the side: `key` in a new tile right of the focused tile, focused there, by Split
  * Right's own split. The open and the split are one commit, so one layout undo step takes both
@@ -176,7 +155,7 @@ export function openToTheSide(teamKey: string, key: string): boolean {
     tabsOf(layout.cells, c).keys.includes(key),
   );
   const cell = open ? null : focusedTabTileOf(teamKey);
-  const drop = cell ? sideDropOf(teamKey, layout, cell, key) : null;
+  const drop = cell ? sideDropOf(layout, workspaceLeavesOf(teamOfScope(teamKey)), cell, key) : null;
   if (!drop) return openKeyInTiles(teamKey, key);
   forgetFileTileState(key);
   if (!commitTileLayout(teamKey, drop.layout, { gesture: "docTile.openSide" })) return false;

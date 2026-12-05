@@ -3931,7 +3931,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Post a progress note to the chat surface bound to your session and to the agent-updates store, available to dashboards through codesense.updates(). Notes do not appear in the native human Inbox. To send the human a report there, use send_message to human with kind update. Fire-and-forget: emits a UI event and returns immediately — for a blocking question, use ask_user instead. Inputs: `sessionId` (your `$CODESENSE_TAB_SESSION_ID`, stamped into your PTY at spawn), `text`. Optional: `role` (default \"agent\"). The render tripwire may route long or artifact-bearing messages to a doc or artifact pane; pass `subclass` (your Weft subclass: `review`/`research`/`impl`/`planning`) and `hasArtifacts: true` after a report_artifact call for better routing. For a DrillDoc target, `openDocPath` is the absolute context-repo path to open in the viewer (absent → DrillDoc rule skipped); it opens without moving focus. `focus: true`: set only when the person asked to be taken to the doc."
+        description = "Post a progress note to the chat surface bound to your session and to the agent-updates store, available to dashboards through codesense.updates(). Notes do not appear in the native human Inbox. To send the human a report there, use send_message to human with kind update. Fire-and-forget: emits a UI event and returns immediately — for a blocking question, use ask_user instead. Inputs: `sessionId` (your `$CODESENSE_TAB_SESSION_ID`, stamped into your PTY at spawn), `text`. Optional: `role` (default \"agent\"). The render tripwire may route long or artifact-bearing messages to a doc or artifact pane; pass `subclass` (your Weft subclass: `review`/`research`/`impl`/`planning`) and `hasArtifacts: true` after a report_artifact call for better routing. For a DrillDoc target, `openDocPath` is the absolute context-repo path to open in the viewer (absent → DrillDoc rule skipped); it opens without moving focus. `focus: true`: set only when the person asked to be taken to the doc. `beside: true`: open the doc beside your own tile (the tile to its right, else a new one split off to its right), so the person can read it while still talking to you."
     )]
     async fn post_agent_message(
         &self,
@@ -4095,7 +4095,11 @@ impl CodesenseHandler {
                 (Some(doc_path), Some(tk)) => {
                     let path_str = doc_path.to_string_lossy().to_string();
                     let focus = params.focus.unwrap_or(false);
-                    match emit_drill_doc(&self.app_handle, tk, &path_str, focus) {
+                    let beside = params
+                        .beside
+                        .unwrap_or(false)
+                        .then_some(params.session_id.as_str());
+                    match emit_drill_doc(&self.app_handle, tk, &path_str, focus, beside) {
                         Ok(emitted) => emitted.map_err(emit_err)?,
                         Err(e) => {
                             log::debug!(
@@ -12696,14 +12700,24 @@ fn emit_err(e: impl std::fmt::Display) -> ErrorData {
 /// The `mcp:set-viewer-state` patch a DrillDoc post emits: the doc to open for
 /// `team_key`, never a tab list, so the main window opens it by its own open rule
 /// (a tile tab with tiles on, one more viewer tab with them off) and every other
-/// tab stays. `openDocFocus` is there only when the agent set `focus`. It is an
-/// action, not state: nothing merges it into `McpViewerState`.
-fn drill_doc_patch(team_key: &str, path: &str, focus: bool) -> serde_json::Value {
+/// tab stays. `openDocFocus` is there only when the agent set `focus`, and
+/// `openDocBeside`, the posting session, only when it set `beside`: the main
+/// window then opens the doc beside that session's tile. It is an action, not
+/// state: nothing merges it into `McpViewerState`.
+fn drill_doc_patch(
+    team_key: &str,
+    path: &str,
+    focus: bool,
+    beside: Option<&str>,
+) -> serde_json::Value {
     let mut open_doc = serde_json::Map::new();
     open_doc.insert(team_key.to_owned(), serde_json::json!(path));
     let mut patch = serde_json::json!({ "openDoc": open_doc });
     if focus {
         patch["openDocFocus"] = serde_json::json!(true);
+    }
+    if let Some(session_id) = beside {
+        patch["openDocBeside"] = serde_json::json!(session_id);
     }
     patch
 }
@@ -12716,23 +12730,24 @@ fn emit_drill_doc<R: tauri::Runtime>(
     team_key: &str,
     path: &str,
     focus: bool,
+    beside: Option<&str>,
 ) -> Result<tauri::Result<()>, String> {
     commands::files::validate_context_path_owned(path, app)?;
     Ok(app.emit(
         "mcp:set-viewer-state",
-        drill_doc_patch(team_key, path, focus),
+        drill_doc_patch(team_key, path, focus, beside),
     ))
 }
 
-/// Why `set_viewer_state` refuses `patch`, or `None`. `openDoc` and
-/// `openDocFocus` are only a DrillDoc post's (`drill_doc_patch`), whose path the
-/// handler has sandbox-checked.
+/// Why `set_viewer_state` refuses `patch`, or `None`. `openDoc`, `openDocFocus`
+/// and `openDocBeside` are only a DrillDoc post's (`drill_doc_patch`), whose path
+/// the handler has sandbox-checked.
 fn viewer_patch_refusal(
     patch: &serde_json::Value,
     current: &serde_json::Value,
     tiles: bool,
 ) -> Option<String> {
-    ["openDoc", "openDocFocus"]
+    ["openDoc", "openDocFocus", "openDocBeside"]
         .into_iter()
         .find(|key| patch.get(key).is_some())
         .map(|key| format!("{key}: not a viewer state key; post_agent_message opens a doc"))
@@ -15355,6 +15370,12 @@ pub struct PostAgentMessageParams {
     /// `false`, the doc opens without moving focus.
     #[serde(default)]
     pub focus: Option<bool>,
+    /// Set `true` to open the DrillDoc beside your own tile, so the person reads
+    /// it while still talking to you: in the tile to its right, else a new tile
+    /// split off to its right. Absent or `false`, or with your tile not on
+    /// screen, the doc opens as it does without it.
+    #[serde(default)]
+    pub beside: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -19792,7 +19813,7 @@ pub(crate) mod tests {
 
     #[test]
     fn drill_doc_patch_names_the_doc_not_the_tab_list() {
-        let patch = drill_doc_patch("acme:dev", "/ctx/acme/dev/content/report.md", false);
+        let patch = drill_doc_patch("acme:dev", "/ctx/acme/dev/content/report.md", false, None);
         assert_eq!(
             patch,
             serde_json::json!({ "openDoc": { "acme:dev": "/ctx/acme/dev/content/report.md" } })
@@ -19804,12 +19825,32 @@ pub(crate) mod tests {
     #[test]
     fn drill_doc_patch_carries_focus_only_when_set() {
         let path = "/ctx/acme/dev/content/report.md";
-        assert!(drill_doc_patch("acme:dev", path, false)
+        assert!(drill_doc_patch("acme:dev", path, false, None)
             .get("openDocFocus")
             .is_none());
         assert_eq!(
-            drill_doc_patch("acme:dev", path, true),
+            drill_doc_patch("acme:dev", path, true, None),
             serde_json::json!({ "openDoc": { "acme:dev": path }, "openDocFocus": true })
+        );
+    }
+
+    #[test]
+    fn drill_doc_patch_carries_beside_only_when_set() {
+        let path = "/ctx/acme/dev/content/report.md";
+        assert!(drill_doc_patch("acme:dev", path, false, None)
+            .get("openDocBeside")
+            .is_none());
+        assert_eq!(
+            drill_doc_patch("acme:dev", path, false, Some("tab-7")),
+            serde_json::json!({ "openDoc": { "acme:dev": path }, "openDocBeside": "tab-7" })
+        );
+        assert_eq!(
+            drill_doc_patch("acme:dev", path, true, Some("tab-7")),
+            serde_json::json!({
+                "openDoc": { "acme:dev": path },
+                "openDocFocus": true,
+                "openDocBeside": "tab-7",
+            })
         );
     }
 
@@ -19827,7 +19868,13 @@ pub(crate) mod tests {
             captured.lock().unwrap().push(event.payload().to_owned());
         });
         let outside = std::env::temp_dir().join("drill-doc-outside.md");
-        let refused = emit_drill_doc(app.handle(), "acme:dev", &outside.to_string_lossy(), true);
+        let refused = emit_drill_doc(
+            app.handle(),
+            "acme:dev",
+            &outside.to_string_lossy(),
+            true,
+            None,
+        );
         assert!(
             refused.is_err(),
             "a path outside the contexts root is refused"
@@ -19835,7 +19882,7 @@ pub(crate) mod tests {
         let root = crate::commands::system::contexts_dir_path(app.handle()).unwrap();
         let inside = root.join("acme/api/dev/content/report.md");
         let inside = inside.to_string_lossy();
-        emit_drill_doc(app.handle(), "acme:dev", &inside, false)
+        emit_drill_doc(app.handle(), "acme:dev", &inside, false, None)
             .expect("a path under the contexts root passes")
             .unwrap();
         let payloads: Vec<serde_json::Value> = received
@@ -19844,7 +19891,10 @@ pub(crate) mod tests {
             .iter()
             .map(|p| serde_json::from_str(p).unwrap())
             .collect();
-        assert_eq!(payloads, vec![drill_doc_patch("acme:dev", &inside, false)]);
+        assert_eq!(
+            payloads,
+            vec![drill_doc_patch("acme:dev", &inside, false, None)]
+        );
     }
 
     #[test]
@@ -19869,6 +19919,21 @@ pub(crate) mod tests {
             viewer_patch_refusal(&serde_json::json!({ "navCollapsed": {} }), &current, true),
             None
         );
+    }
+
+    #[test]
+    fn set_viewer_state_refuses_open_doc_beside() {
+        let current = serde_json::json!({});
+        for patch in [
+            serde_json::json!({ "openDocBeside": "tab-7" }),
+            serde_json::json!({ "navCollapsed": { "acme:dev": true }, "openDocBeside": "tab-7" }),
+        ] {
+            for tiles in [false, true] {
+                let message = viewer_patch_refusal(&patch, &current, tiles)
+                    .expect("a patch with openDocBeside is refused");
+                assert!(message.starts_with("openDocBeside"), "{message}");
+            }
+        }
     }
 
     #[test]
