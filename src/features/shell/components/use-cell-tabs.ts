@@ -17,6 +17,7 @@ import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey, withPrivateOverride } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
+import type { FileCopy } from "@/features/viewer/lib/tile-file-edit";
 import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview";
 import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
 import {
@@ -81,6 +82,7 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
 export function useCellTabs(
   teamKey: string | null,
   scopeId: string | null = teamKey,
+  copy: FileCopy = "tiles",
 ): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
@@ -94,7 +96,7 @@ export function useCellTabs(
     [teamKey, update],
   );
   const [badges, setBadges] = useState(NO_BADGES);
-  const dirtyFiles = useDirtyTileFiles();
+  const dirtyFiles = useDirtyTileFiles(copy);
   // Tabs the keep-alive unloaded while hidden: each reloads when it shows.
   const evicted = useEvictedKeys();
   const privateShown = usePrivateShownTiles();
@@ -169,7 +171,7 @@ export function useCellTabs(
       },
       onMinimize: scopeId ? (cell) => void minimizeTileGroup(scopeId, cell) : undefined,
       controlsOf: (key, cell) =>
-        controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
+        controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to)), copy),
       identityOf: identityOfTab,
       // The tile host mounts only with the flag on; + New tab still asks it. In a shown
       // workspace's own tree it offers only the rows that open into that tree.
@@ -225,6 +227,7 @@ export function useCellTabs(
     teamName,
     teamKey,
     scopeId,
+    copy,
     onNewTabRequest,
   ]);
   return { view, reportBadge };

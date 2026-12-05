@@ -19,7 +19,7 @@ import { FILE_AREA_CELL, FILE_AREA_SHOW_ATTR, setFileAreaHidden } from "./file-a
 export function FileAreaShowButton({ teamKey }: { teamKey: string | null }) {
   const tabs = useViewerStore((s) => s.fileArea.tabs);
   const keys = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-file-area"));
-  const { view } = useCellTabs(teamKey, FILE_AREA_CELL);
+  const { view } = useCellTabs(teamKey, FILE_AREA_CELL, "area");
   const count = `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
   return (
     <div className="flex h-10 flex-shrink-0 items-center" data-testid="file-area-show-group">

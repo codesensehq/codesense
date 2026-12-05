@@ -106,7 +106,7 @@ import {
   undoKeyOf,
   type TileScopeId,
 } from "./tile-scope";
-import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
+import { isTileFileEditingInAnyCopy, setTileFileEditing, type FileCopy } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
 import { sideDropOf } from "./tile-menu-drop";
 import { pinTilePreview, placePreviewKey, setTilePreview, tilePreviews } from "./tile-preview";
@@ -959,15 +959,18 @@ function currentWorkspaceOf(scope: KeyScope, recent: readonly string[]): string 
  * with no panel open. A file with unsaved edits keeps it all: its body is kept alive with them
  * (its leaf left with no close), so it comes back as it was. A file outside the team's content
  * (`docpath:`) is only ever read, so it keeps only its preview mark. A key of any other kind has
- * none.
+ * none. `copy` is the copy that closed or opened anew (the tiles', by default): a file the file
+ * area still holds keeps its tab state, and only the tiles' own edit mode goes; the area's copy
+ * and its unsaved edits are never touched from the tiles.
  */
-export function forgetFileTileState(key: string): void {
+export function forgetFileTileState(key: string, copy: FileCopy = "tiles"): void {
   const kind = tileKindOf(key);
-  if ((kind !== "file" && kind !== "path") || isTileFileDirty(key)) return;
+  if ((kind !== "file" && kind !== "path") || isTileFileDirty(key, copy)) return;
+  setTileFileEditing(key, false, copy);
+  if (copy === "tiles" && useViewerStore.getState().fileArea.tabs.includes(key)) return;
   setTilePrivateOverride(key, null);
   pinTilePreview(key);
   closeTileFilePanels(key);
-  setTileFileEditing(key, false);
   forgetPageHistory(key);
 }
 
@@ -1063,7 +1066,7 @@ export function openFileInTiles(
     });
   const placed = beside ? "opened" : placeKeyInTiles(scopeId, key, options);
   if (placed === "off") return false;
-  if (placed === "opened" && !isTileFileEditing(key)) {
+  if (placed === "opened" && !isTileFileEditingInAnyCopy(key)) {
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
     else showTilePrivateVersion(key, false);
   }

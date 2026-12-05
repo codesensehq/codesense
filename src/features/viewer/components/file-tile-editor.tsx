@@ -13,6 +13,7 @@ import { fileViewKey } from "@/shared/lib/view-snapshot";
 
 import { setTileFileDirty } from "../lib/tile-dirty-guard";
 import { setTileFileEditing, useTileEditDoneAsk } from "../lib/tile-file-edit";
+import { useFileCopy } from "../lib/tile-file-copy";
 import { ContextEditorInset } from "./context-editor-inset";
 
 export function FileTileEditor({
@@ -27,15 +28,16 @@ export function FileTileEditor({
   const repoPath = useTeamPipelineRepoPath(null, teamKey);
   const refreshKey = useFileRefreshStore((s) => s.contentRefreshKeys[repoPath] ?? 0);
   const changedPaths = useFileRefreshStore((s) => s.lastChangedContextFile[repoPath] ?? null);
-  const exitAsk = useTileEditDoneAsk(tileKey);
+  const copy = useFileCopy();
+  const exitAsk = useTileEditDoneAsk(tileKey, copy);
   const onDirtyChange = useCallback(
-    (dirty: boolean) => setTileFileDirty(tileKey, dirty),
-    [tileKey],
+    (dirty: boolean) => setTileFileDirty(tileKey, dirty, copy),
+    [tileKey, copy],
   );
   const onExit = useCallback(() => {
-    setTileFileDirty(tileKey, false);
-    setTileFileEditing(tileKey, false);
-  }, [tileKey]);
+    setTileFileDirty(tileKey, false, copy);
+    setTileFileEditing(tileKey, false, copy);
+  }, [tileKey, copy]);
   return (
     <ContextEditorInset
       filePath={filePath}
@@ -44,7 +46,7 @@ export function FileTileEditor({
       changedPaths={changedPaths}
       onExit={onExit}
       onDirtyChange={onDirtyChange}
-      viewStateKey={fileViewKey(teamKey, tileKey)}
+      viewStateKey={fileViewKey(teamKey, tileKey, copy)}
       exitAsk={exitAsk}
     />
   );

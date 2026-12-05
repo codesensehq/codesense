@@ -81,7 +81,12 @@ import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { renderViewer } from "@/shared/lib/render-viewer";
-import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
+import {
+  setTileFileEditing,
+  useTileFileEditing,
+  type FileCopy,
+} from "@/features/viewer/lib/tile-file-edit";
+import { FileCopyContext, useFileCopy } from "@/features/viewer/lib/tile-file-copy";
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
@@ -297,9 +302,11 @@ function ViewerPath({ filePath, children }: { filePath: string; children: ReactN
  *  its tile's panels: the Metadata band and the relate picker its tab's ⋯ opens. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const file = useTileDocFile(tileKey);
-  const editing = useTileFileEditing(tileKey);
+  const copy = useFileCopy();
+  const editing = useTileFileEditing(tileKey, copy);
   const hash = useTileFileHash(file?.filePath);
-  useEffect(() => () => setTileFileEditing(tileKey, false), [tileKey]);
+  // Only this copy's edit mode goes: the file's other copy keeps its own.
+  useEffect(() => () => setTileFileEditing(tileKey, false, copy), [tileKey, copy]);
   if (!file) return null;
   return (
     <FileTilePanels tileKey={tileKey} file={file}>
@@ -863,12 +870,14 @@ function ScopeHost({
  *  workspace leaves, where an HTML file's badge goes, and the tabs with their actions. Every host
  *  draws its tree through it, with the same bodies, frames, owner gate and window source. */
 function HostTiles({
+  copy = "tiles",
   place,
   leaves,
   reportBadge,
   tabs,
   ...host
 }: {
+  copy?: FileCopy;
   place: TilePlace;
   leaves: Leaves;
   reportBadge(key: string, badge: DocBadge | null): void;
@@ -884,24 +893,26 @@ function HostTiles({
   | "renderSurface"
 >) {
   return (
-    <PlaceContext.Provider value={place}>
-      <LeavesContext.Provider value={leaves}>
-        <DocBadgeContext.Provider value={reportBadge}>
-          <TileTabsContext.Provider value={tabs}>
-            <TileHost
-              {...host}
-              renderBody={renderBody}
-              renderSkeleton={renderSkeleton}
-              wrapBody={TabFrame}
-              cellTabs={tabs.cells}
-              ownerGate={TILE_OWNER_GATE}
-              windowShown={WINDOW_SHOWN}
-              renderSurface={renderShowingElsewhere}
-            />
-          </TileTabsContext.Provider>
-        </DocBadgeContext.Provider>
-      </LeavesContext.Provider>
-    </PlaceContext.Provider>
+    <FileCopyContext.Provider value={copy}>
+      <PlaceContext.Provider value={place}>
+        <LeavesContext.Provider value={leaves}>
+          <DocBadgeContext.Provider value={reportBadge}>
+            <TileTabsContext.Provider value={tabs}>
+              <TileHost
+                {...host}
+                renderBody={renderBody}
+                renderSkeleton={renderSkeleton}
+                wrapBody={TabFrame}
+                cellTabs={tabs.cells}
+                ownerGate={TILE_OWNER_GATE}
+                windowShown={WINDOW_SHOWN}
+                renderSurface={renderShowingElsewhere}
+              />
+            </TileTabsContext.Provider>
+          </DocBadgeContext.Provider>
+        </LeavesContext.Provider>
+      </PlaceContext.Provider>
+    </FileCopyContext.Provider>
   );
 }
 
@@ -953,6 +964,7 @@ export function FileAreaHost({
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <HostTiles
+        copy="area"
         place={place}
         leaves={leaves}
         reportBadge={NO_BADGE}
