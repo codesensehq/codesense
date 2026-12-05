@@ -107,6 +107,8 @@ import { pinEdgeBand, pinEdgeZoneAt, type PinEdgeHit } from "@/features/shell/li
 /** A press that may become a tile drag. */
 export interface TileDragPress {
   teamKey: string;
+  /** The tree the press is in, when it is a slot workspace's own, not the team's. */
+  scopeId?: string;
   source: TileDragSource;
   pointerId: number;
   x: number;
@@ -293,13 +295,16 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const tilesOn = await tilesEnabled();
   if (!tilesOn) return null;
   current?.cancel();
-  const { teamKey, source } = press;
-  const start = layoutOf(teamKey);
+  const { source } = press;
+  // The tree the press is in: the team's own, or the own tree of a workspace a slot area shows.
+  const scope = press.scopeId ?? press.teamKey;
+  const teamKey = press.teamKey;
+  const start = layoutOf(scope);
   const blocked = blockedOf(teamKey, source);
   const outside = source.kind === "outside";
   // A tab from the file area drops in every tree on screen; any other drag, in the team's own.
-  const scopes = outside ? dropScopesOf(teamKey) : [teamKey];
-  const starts = new Map(scopes.map((id) => [id, id === teamKey ? start : layoutOf(id)]));
+  const scopes = outside ? dropScopesOf(teamKey) : [scope];
+  const starts = new Map(scopes.map((id) => [id, id === scope ? start : layoutOf(id)]));
   // The scope each zone's tile is in.
   const scopeOfTile = new Map<string, string>();
   // A tab only a window holds, not a workspace, goes to no tile.
@@ -308,14 +313,17 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const intoArea = fileAreaKeyOf(teamKey, start, source);
   let areaBar: { rect: DOMRect; tabs: BarTab[] } | null = null;
   const bar = (source.kind === "tab" || outside) && press.bar ? barTabs(press.bar) : null;
-  const name = press.name ?? nameOfSource(teamKey, start, source);
+  const name = press.name ?? nameOfSource(scope, start, source);
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
   const drag = source.kind === "tile" ? "tile" : "tab";
   const remoteRefusal =
     source.kind === "terminal" ? remoteRefusalOf(teamKey, source.cell, name) : null;
   // The pinned edge takes a one-tab tile, while one is in the window.
   const pinnable =
-    source.kind === "tile" && pinEdgeSlot() !== null && pinKeyOf(teamKey, source.cell) !== null;
+    scope === teamKey &&
+    source.kind === "tile" &&
+    pinEdgeSlot() !== null &&
+    pinKeyOf(teamKey, source.cell) !== null;
   const pinLabel = `Pin ${name} to the right edge`;
   let hint = "";
   let unsubscribe = () => {};
@@ -371,7 +379,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         ? { rect: pinEdgeBand(windowRect()), live: pin === "pin", label: pinLabel }
         : null,
     });
-    if (join) showHint(`Join as tab: ${tileNameOf(teamKey, join.cell)}`);
+    if (join) showHint(`Join as tab: ${tileNameOf(scope, join.cell)}`);
     else if (area) showHint(`Move ${name} to the file area`);
     else if (gap !== null) showHint(`Move ${name} here`);
     else if (refusal) showHint(refusal);
@@ -380,7 +388,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     else if (pin === "refused") showHint(PIN_TILE_ONLY);
     else if (zone) {
       showHint(
-        `${zoneLabel(zone)}: ${tileNameOf(scopeOfTile.get(zone.tileId) ?? teamKey, zone.tileId)}`,
+        `${zoneLabel(zone)}: ${tileNameOf(scopeOfTile.get(zone.tileId) ?? scope, zone.tileId)}`,
       );
     } else showHint(`Moving ${name}: Esc cancels`);
   };
@@ -435,21 +443,20 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         const { gap, join, zone, pin, area } = targetAt(point);
         end();
         if (join && gap !== null)
-          joinBar(teamKey, source, join.cell, barIndex(start, join, gap), name);
-        else if (area && gap !== null && intoArea)
-          intoFileArea(teamKey, source, intoArea, gap, name);
+          joinBar(scope, source, join.cell, barIndex(start, join, gap), name);
+        else if (area && gap !== null && intoArea) intoFileArea(scope, source, intoArea, gap, name);
         else if (pin === "pin" && source.kind === "tile") void pinTileToEdge(teamKey, source.cell);
         else if (gap !== null && source.kind === "outside" && bar) {
           reorderInFileArea(source.key, bar.tabs, gap);
         } else if (gap !== null && source.kind === "tab" && bar)
-          reorder(press, bar.tabs, gap, name);
+          reorder(scope, source, bar.tabs, gap, name);
         else if (source.kind === "outside") {
           // A tab no workspace can hold snaps back and says why; any other lands in its zone.
           if (refusal) sayWhySendRefused(source.key);
           else if (zone)
-            outOfFileArea(scopeOfTile.get(zone.tileId) ?? teamKey, teamKey, source, zone, name);
+            outOfFileArea(scopeOfTile.get(zone.tileId) ?? scope, teamKey, source, zone, name);
         } else if (zone && source.kind === "terminal") dropTerminal(teamKey, source, zone, name);
-        else if (zone) drop(teamKey, source, zone, name);
+        else if (zone) drop(scope, source, zone, name);
       },
       onCancel: end,
     },
@@ -469,8 +476,13 @@ function announce(teamKey: string, text: string, undo = () => void undoTileLayou
 }
 
 /** A tab dropped in a gap of its own bar. */
-function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, name: string) {
-  const { teamKey, source } = press;
+function reorder(
+  teamKey: string,
+  source: TileDragSource,
+  shown: readonly BarTab[],
+  gap: number,
+  name: string,
+) {
   if (source.kind !== "tab") return;
   const layout = layoutOf(teamKey);
   const { keys } = tabsOf(layout.cells, source.cell);

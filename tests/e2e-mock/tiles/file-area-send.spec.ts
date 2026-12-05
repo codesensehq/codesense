@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "./fixtures/terminal-renderer";
+import { expect, test, type Locator, type Page } from "./fixtures/terminal-renderer";
 
 import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
 import { runShortcut } from "./fixtures/run-shortcut";
@@ -295,4 +295,103 @@ test("a file tile dragged onto the file tabs becomes a tab, and the workspace's 
   await runShortcut(page, "viewer.undo-tile-layout");
   await expect.poll(() => fileArea(page)).toEqual({ tabs: [NOTES], active: NOTES });
   expect(await layout(page)).toContain(GUIDE);
+});
+
+/** Two workspaces: Sprint shown in main, Review shown in the bottom slot, with guide sent into
+ *  Review's own tiles, where it is a tab of the bottom's tile. */
+async function guideInBottomSlot(page: Page) {
+  await openAreaWithTwoFiles(page);
+  expect(await newWorkspace(page, "Review")).toBe("ws:review");
+  await page.evaluate(
+    ([teamKey, id]) => {
+      const areas = window.__slotAreas!;
+      areas.sendWorkspaceToArea(areas.workspaceScopeOf(teamKey, id)!, "bottom");
+    },
+    [TEAM_KEY, "ws:review"] as const,
+  );
+  const bottom = page.locator("[data-tile-area='bottom']");
+  await expect(bottom.locator("[data-tile-host-mount]")).toBeVisible({ timeout: 30_000 });
+  await areaTab(page, "guide").click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Send to workspace/ }).click();
+  await page.getByRole("menuitem", { name: /^Bottom/ }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [NOTES], active: NOTES });
+  const tab = bottom.locator(`[data-tile-tab="${GUIDE}"]:visible`).first();
+  await expect(tab).toBeVisible({ timeout: 30_000 });
+  return { bottom, tab };
+}
+
+const slotLayout = (page: Page) =>
+  page.evaluate(() =>
+    JSON.stringify(window.__stores!.useViewerStore.getState().workspaceTileLayout),
+  );
+
+/** Presses at `from`, moves in steps to `to` and, unless `hold`, releases there. */
+async function dragBetween(
+  page: Page,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  hold = false,
+) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 40, from.y + 50, { steps: 6 });
+  await page.mouse.move(to.x, to.y, { steps: 12 });
+  if (!hold) await page.mouse.up();
+}
+
+/** Drags guide's tab out of the bottom's workspace tile to the tiles' right edge, where it
+ *  becomes a tile of its own. */
+async function dragGuideOutToEdge(page: Page, bottom: Locator, tab: Locator, hold = false) {
+  const from = (await tab.boundingBox())!;
+  const body = (await bottom.locator("[data-tile-host-mount]").boundingBox())!;
+  await dragBetween(
+    page,
+    { x: from.x + 20, y: from.y + from.height / 2 },
+    { x: body.x + body.width - 12, y: body.y + body.height / 2 },
+    hold,
+  );
+}
+
+test("a file tile in a slot's workspace dragged onto the file tabs becomes a tab, and the slot's undo puts it back @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { bottom, tab } = await guideInBottomSlot(page);
+  // The tab splits off as a tile of the slot's own tree, then that tile goes to the strip.
+  await dragGuideOutToEdge(page, bottom, tab);
+  const tile = bottom.locator(`[data-tile-frame="${GUIDE}"] [role="tab"]:visible`).first();
+  await expect(tile).toBeVisible({ timeout: 30_000 });
+  const afterSplit = await slotLayout(page);
+  const from = (await tile.boundingBox())!;
+  const strip = (await areaTab(page, "notes").boundingBox())!;
+  await dragBetween(
+    page,
+    { x: from.x + 20, y: from.y + from.height / 2 },
+    { x: strip.x + strip.width + 40, y: strip.y + strip.height / 2 },
+  );
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [NOTES, GUIDE], active: GUIDE });
+  expect(await slotLayout(page)).not.toContain(GUIDE);
+
+  // The drop's Undo, on the status line, undoes the slot's own tree.
+  await page.getByTestId("status-line").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [NOTES], active: NOTES });
+  expect(await slotLayout(page)).toBe(afterSplit);
+});
+
+test("a file tab in a slot's workspace dragged onto a drop zone of its tiles splits off as a tile, in one undoable step @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { bottom, tab } = await guideInBottomSlot(page);
+  const before = await slotLayout(page);
+  await dragGuideOutToEdge(page, bottom, tab, true);
+  await expect(page.locator("[data-tile-drag-layer] [data-drop-landing]").first()).toBeVisible();
+  await expect(page.getByTestId("status-line")).toContainText("right");
+  await page.mouse.up();
+  await expect.poll(() => slotLayout(page)).not.toBe(before);
+  expect(await slotLayout(page)).toContain(GUIDE);
+
+  // The drop's Undo, on the status line, undoes the slot's own tree.
+  await page.getByTestId("status-line").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => slotLayout(page)).toBe(before);
 });

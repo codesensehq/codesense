@@ -74,8 +74,8 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
  *  tab closes as ⌘W does (`closeTabInTiles`): the last tab closes the tile, and ⇧⌘T reopens
  *  it. A terminal's close prunes the tile it empties (`tile-terminal-close.ts`). Closing the
  *  last tab of any other kind leaves the cell as it is: the tree is the team view's to change.
- *  A drag is the team's own tree's only; a shown workspace's + New tab offers what opens into its
- *  own tree. */
+ *  A drag runs in the tree of `scopeId`, a shown workspace's own included; its + New tab offers
+ *  what opens into that tree. */
 export function useCellTabs(
   teamKey: string | null,
   scopeId: string | null = teamKey,
@@ -189,9 +189,10 @@ export function useCellTabs(
       },
       // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
       onDragPress: (cell, key, e) => {
-        if (!teamKey || scopeId !== teamKey) return;
+        if (!teamKey || !scopeId) return;
         void startTileDrag({
           teamKey,
+          scopeId,
           source: key === null ? { kind: "tile", cell } : { kind: "tab", cell, key },
           pointerId: e.pointerId,
           x: e.clientX,
