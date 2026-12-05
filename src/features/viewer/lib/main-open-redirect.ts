@@ -10,11 +10,12 @@ import {
   openFileInTiles,
   openKeyInTiles,
 } from "@/features/viewer/lib/tile-key-actions";
+import { openPageInFileArea } from "@/features/shell/file-area/file-area";
 import { privateFile } from "@/shared/lib/private-file";
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { isVirtualTabPath } from "@/shared/lib/virtual-viewer-registry";
 import { postStatusLine } from "@/shared/stores/status-line-store";
-import { pageTileKey } from "@/shared/tiling/tile-kinds";
+import { isFileAreaPageKey, pageTileKey } from "@/shared/tiling/tile-kinds";
 import { useViewerStore, type MainOpenRedirect } from "@/shared/stores/viewer-store";
 
 /** Said when a private file can't open as a tile: the hidden viewer is no place to open it. */
@@ -38,7 +39,8 @@ function refused(text: string): true {
 
 /**
  * Opens `filePath` as a tile in main, the active team's foreground, and says whether it did: a
- * virtual page (Settings, Agents, a dashboard…) as a `page:` tile, a file as a file tile. A
+ * virtual page (a dashboard…) as a `page:` tile, Agents, Settings and a machine's settings in the
+ * file area, a file as a file tile. A
  * file of another team opens there too, keyed by its own team's content (`doc:`), with no team
  * switch. An anchor is dropped: the file opens at its top. An open the user did not ask for
  * (`keepLayout`) leaves the keyboard where it is, unless main has no workspace to open it in:
@@ -58,7 +60,10 @@ export const openInMain: MainOpenRedirect = (
   if (isVirtualTabPath(filePath)) {
     const key = pageTileKey(filePath);
     if (key === null) return refused(UNKEYED_PAGE_OFF);
-    open = (focus) => openKeyInTiles(active, key, { preview, focus, by });
+    // Agents, Settings and a machine's settings open in the file area, beside nav files.
+    open = isFileAreaPageKey(key)
+      ? (focus) => openPageInFileArea(active, key, focus)
+      : (focus) => openKeyInTiles(active, key, { preview, focus, by });
   } else {
     const keyTeam = teamKey || active;
     open = (focus) =>

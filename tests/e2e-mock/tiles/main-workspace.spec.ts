@@ -98,7 +98,7 @@ test("a file open lands as a tile in main, never as a viewer tab @p0", async ({ 
   await expect(page.getByTestId("title-bar-middle").getByRole("tab")).toHaveCount(0);
 });
 
-test("Settings (through its shortcuts row) and Agents from the palette open as page tiles in main @p0", async ({
+test("Settings (through its shortcuts row) and Agents from the palette open as tabs of the file area @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -113,9 +113,9 @@ test("Settings (through its shortcuts row) and Agents from the palette open as p
     await page.getByRole("option", { name: option }).first().click();
     // The page's key, with any argument (Settings opens on its Shortcuts section).
     const opened = async () =>
-      Object.values(await cellTabs(page))
-        .flat()
-        .find((k) => k === key || k.startsWith(`${key}/`));
+      (
+        await page.evaluate(() => [...window.__stores!.useViewerStore.getState().fileArea.tabs])
+      ).find((k) => k === key || k.startsWith(`${key}/`));
     await expect.poll(opened).toBeTruthy();
     await expect(page.locator(`[data-tile-body="${await opened()}"]`).first()).toBeVisible();
   }

@@ -120,6 +120,22 @@ export function openNavFileInFileArea(
   return true;
 }
 
+/**
+ * A page that opens in the file area (Agents, Settings, a machine's settings): `key`, its page tile
+ * key, shows here, with the keyboard moving to it when `focus` says so. A page that is a tab
+ * shows; one a tile on screen holds is focused there, as every open of a tab already open is; any
+ * other becomes a tab after the shown one. False when the area doesn't take it (the tiles keys are
+ * off), so the caller opens it as today.
+ */
+export function openPageInFileArea(teamKey: string, key: string, focus: boolean): boolean {
+  if (!tileKeysOn() || !isMainSlot(useViewerStore.getState())) return false;
+  if (!areaNow().tabs.includes(key) && isKeyInTiles(teamKey, key))
+    return openKeyInTiles(teamKey, key, { focus });
+  write(openInFileArea(areaNow(), key));
+  if (focus) focusFileArea();
+  return true;
+}
+
 /** Show in ‹workspace›, from a tab's "Also open in" bar: main switches to workspace `workspaceId`
  *  of `teamKey`, which holds `key`, and the key's tab there shows and takes focus. */
 export function showInWorkspace(teamKey: string, workspaceId: string, key: string): void {

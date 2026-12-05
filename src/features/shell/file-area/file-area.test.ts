@@ -46,6 +46,7 @@ import {
   closeFileAreaTab,
   closeFocusedFileAreaTab,
   openNavFileInFileArea,
+  openPageInFileArea,
   reopenFileAreaTab,
   resetFileAreaForTests,
   setFileAreaSplit,
@@ -152,6 +153,36 @@ describe("a nav file click", () => {
   ])("opens as today when %s", (_name, arrange) => {
     arrange();
     expect(openNavFileInFileArea(TEAM, `${ROOT}/a.md`)).toBe(false);
+    expect(area()).toEqual(EMPTY_FILE_AREA);
+  });
+});
+
+describe("a page that opens in the file area", () => {
+  it("opens as a tab beside the nav files, and shows its tab again rather than adding a second", () => {
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    expect(openPageInFileArea(TEAM, "page:settings", true)).toBe(true);
+    expect(openPageInFileArea(TEAM, "page:agents", true)).toBe(true);
+    expect(area().tabs).toEqual([key("a.md"), "page:settings", "page:agents"]);
+    openPageInFileArea(TEAM, "page:settings", true);
+    expect(area().tabs).toEqual([key("a.md"), "page:settings", "page:agents"]);
+    expect(area().active).toBe("page:settings");
+  });
+
+  it("opens the area when it is closed, and focuses a page a tile on screen holds there", () => {
+    openPageInFileArea(TEAM, "page:machines", false);
+    expect(area()).toMatchObject({ tabs: ["page:machines"], active: "page:machines" });
+    keys.inTiles.add("page:agents");
+    openPageInFileArea(TEAM, "page:agents", true);
+    expect(keys.openKeyInTiles).toHaveBeenCalledWith(TEAM, "page:agents", { focus: true });
+    expect(area().tabs).toEqual(["page:machines"]);
+  });
+
+  it.each([
+    ["the tile keys are off", () => (keys.on = false)],
+    ["main's slot is off", () => mainWithWorkspace({ mainSlot: false })],
+  ])("opens as today when %s", (_name, arrange) => {
+    arrange();
+    expect(openPageInFileArea(TEAM, "page:settings", true)).toBe(false);
     expect(area()).toEqual(EMPTY_FILE_AREA);
   });
 });

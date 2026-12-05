@@ -11,6 +11,9 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => ({
   openFileInTiles: vi.fn(() => h.opened),
   openKeyInTiles: vi.fn(() => h.opened),
 }));
+vi.mock("@/features/shell/file-area/file-area", () => ({
+  openPageInFileArea: vi.fn(() => true),
+}));
 vi.mock("@/shared/lib/team-key", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/lib/team-key")>()),
   getActiveTeamKey: () => h.active,
@@ -32,6 +35,7 @@ import {
   openFileInTiles,
   openKeyInTiles,
 } from "@/features/viewer/lib/tile-key-actions";
+import { openPageInFileArea } from "@/features/shell/file-area/file-area";
 import { openManagementTab } from "@/shared/lib/open-management-tab";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -52,6 +56,7 @@ function mainSlot(on: boolean, bottom = on) {
 const tabs = () => useViewerStore.getState().openTabs;
 const tiles = vi.mocked(openFileInTiles);
 const pages = vi.mocked(openKeyInTiles);
+const areaPages = vi.mocked(openPageInFileArea);
 
 beforeEach(() => {
   setMainOpenRedirect(openInMain);
@@ -68,6 +73,7 @@ afterEach(() => {
   mainSlot(false);
   tiles.mockClear();
   pages.mockClear();
+  areaPages.mockClear();
   Object.assign(h, { active: "acme:core", opened: true, switches: [] });
   resetStatusLineForTests();
 });
@@ -183,17 +189,7 @@ describe("viewer opens with main's slot on", () => {
 describe("virtual pages with main's slot on", () => {
   // The management pages' paths (Settings, Agents, Workspaces, Machines, Teams, Source repos,
   // Dashboards, Scratch, Routines), as their openers pass them to `openManagementTab`.
-  const PAGES = [
-    "settings",
-    "agents",
-    "workspaces",
-    "machines",
-    "manage-teams",
-    "source-repos",
-    "dashboards",
-    "scratch",
-    "routines",
-  ];
+  const PAGES = ["workspaces", "manage-teams", "source-repos", "dashboards", "scratch", "routines"];
 
   it.each(PAGES)("virtual://%s opens as a page tile in main, with no viewer tab", (name) => {
     mainSlot(true);
@@ -205,13 +201,28 @@ describe("virtual pages with main's slot on", () => {
     expect(tabs()).toEqual({});
   });
 
+  it.each(["settings", "agents", "machines"])(
+    "virtual://%s opens in the file area, not in main's tiles, with no viewer tab",
+    (name) => {
+      mainSlot(true);
+      openManagementTab(`virtual://${name}`);
+      expect(areaPages.mock.calls).toEqual([["acme:core", `page:${name}`, true]]);
+      expect(pages).not.toHaveBeenCalled();
+      expect(tabs()).toEqual({});
+    },
+  );
+
   it("a page with an argument keeps it in its key, and a keepLayout open leaves the keyboard alone", () => {
     mainSlot(true);
     useViewerStore.getState().openFile("acme:core", "", "virtual://settings", { keepLayout: true });
     useViewerStore.getState().openFilePreview("acme:core", "", "virtual://agents/scout");
+    useViewerStore.getState().openFile("acme:core", "", "virtual://scratch", { keepLayout: true });
+    expect(areaPages.mock.calls).toEqual([
+      ["acme:core", "page:settings", false],
+      ["acme:core", "page:agents/scout", true],
+    ]);
     expect(pages.mock.calls).toEqual([
-      ["acme:core", "page:settings", { preview: false, focus: false }],
-      ["acme:core", "page:agents/scout", { preview: true, focus: true }],
+      ["acme:core", "page:scratch", { preview: false, focus: false }],
     ]);
     expect(tabs()).toEqual({});
   });
