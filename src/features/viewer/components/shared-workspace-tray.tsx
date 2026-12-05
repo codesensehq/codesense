@@ -7,11 +7,13 @@ import { computeTeamGlyphMap } from "@/shared/lib/team-key";
 import { useIsLightViewerTheme } from "@/shared/lib/viewer-theme";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useTilesFlag } from "@/features/shell/components/tile-host-mount";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useWorkspaceBarCallbacks } from "../hooks/use-workspace-bar-callbacks";
 import { useTeamTree } from "../lib/team-surface-store";
+import { isMainSlot } from "../lib/terminal-column";
 import { AgentsDockToggle } from "./agents-dock-toggle";
 import { CliBottomChrome } from "./cli-bottom-chrome";
 import { OpenWorkStrip } from "./open-work-strip";

@@ -43,6 +43,9 @@ for (const { area, Area, flags } of AREAS) {
       await page.setViewportSize({ width: 1600, height: 950 });
       await page.goto("/?agents=team&tiles=on");
       await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+      // Unbound, right starts on its reopen edge: showing it draws its empty row, led by ▾.
+      const edge = page.getByRole("button", { name: /^Expand right area/ });
+      if (area === "right") await edge.click();
       await expect(switcher(page)).toBeVisible();
     }
 

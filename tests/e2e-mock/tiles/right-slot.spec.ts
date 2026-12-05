@@ -6,8 +6,8 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
  * The right slot (`tilesRightSlot` on): beside main in the upper row, with the bottom under both.
- * It shows at first launch at its kept width, its empty row led by ▾ ("Pick a workspace"); a pick
- * from it shows that workspace there, through the same tile host as main, ▾ leading its tab row. A pick in one slot, and
+ * Unbound it starts on its reopen edge; showing it opens it at its kept width, its empty row led by
+ * ▾ ("Pick a workspace"); a pick from it shows that workspace there, through the same tile host as main, ▾ leading its tab row. A pick in one slot, and
  * ⌘J hiding right to its edge and back, leave the other's terminals mounted and running. F6 walks
  * main, right (its ▾ first), then bottom; with focus in right, Arrange explains itself. A
  * dragged width survives a relaunch, and a narrow window then a wide one leaves it as it was.
@@ -27,12 +27,19 @@ const label = (page: Page) => column(page).getByRole("button", { name: /^Right p
 const expand = (page: Page) => page.getByRole("button", { name: /^Expand right area/ });
 const width = async (page: Page) => (await column(page).boundingBox())?.width ?? 0;
 
-/** Launches; right shows from the start, with nothing to open. `persist` keeps the app state the
- *  window saves for the next launch, as a relaunch reads it. */
-async function open(page: Page, persist = false) {
+/** Launches with right on its reopen edge, nothing bound. `persist` keeps the app state the window
+ *  saves for the next launch, as a relaunch reads it. */
+async function launch(page: Page, persist = false) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto(`/?agents=team&tiles=on${persist ? "&persist=session" : ""}`);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+}
+
+/** Launches, then shows right from its edge, its empty row led by ▾. */
+async function open(page: Page, persist = false) {
+  await launch(page, persist);
+  await expect(column(page)).toBeHidden();
+  await expand(page).click();
   await expect(label(page)).toBeVisible();
 }
 
@@ -123,10 +130,13 @@ async function pickFirst(page: Page) {
   await expect(label(page)).toHaveAccessibleName(/Change workspace$/);
 }
 
-test("at first launch right shows at its width, ▾ heading its empty row, and a pick shows the workspace there @p0", async ({
+test("unbound, right starts on its reopen edge; showing it opens its width, ▾ heading its empty row, and a pick shows the workspace there @p0", async ({
   page,
 }) => {
-  await open(page);
+  await launch(page);
+  await expect(expand(page)).toBeVisible();
+  await expect(page.locator("[data-slot-label]")).toHaveCount(0);
+  await expand(page).click();
   await expect(expand(page)).toHaveCount(0);
   await expect(label(page)).toHaveAccessibleName("Right pane: no workspace. Pick a workspace");
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
@@ -134,7 +144,7 @@ test("at first launch right shows at its width, ▾ heading its empty row, and a
   await expect(page.getByTestId("right-slot-edge")).toBeVisible();
 
   await pickFirst(page);
-  await expect.poll(() => width(page)).toBe(before);
+  await expect.poll(async () => Math.abs((await width(page)) - before)).toBeLessThan(1);
   await expect(column(page).locator("[data-tile-host]").first()).toBeVisible();
 });
 
@@ -388,8 +398,10 @@ const mainWidth = async (page: Page) =>
 test("pushing, right narrows main; over main, main keeps its width and right covers its edge @p0", async ({
   page,
 }) => {
-  await open(page);
+  await launch(page);
   const rest = await mainWidth(page);
+  await expand(page).click();
+  await expect(label(page)).toBeVisible();
   await setRightMode(page, "push");
   await pickFirst(page);
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);

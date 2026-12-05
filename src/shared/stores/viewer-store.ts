@@ -3336,8 +3336,9 @@ export interface ViewerState {
    */
   agentFlipHintSeen: boolean;
   /**
-   * Whether the right slot has shown once (`seedRightArea`): it starts shown the first time it is
-   * on, and from then on `rightPaneOpen` holds the person's choice. Global and persisted
+   * Whether the right slot has shown once (`seedRightArea`): it is marked the first time it is
+   * on, and from then on `rightPaneOpen` holds the person's choice (hidden until a workspace is
+   * placed there, or ⌘J). Global and persisted
    * additively, as `cliShortcutsHintSeen`.
    */
   rightAreaSeeded: boolean;
@@ -3579,8 +3580,8 @@ export interface ViewerState {
   markWorkspaceTrayCoachmarkSeen: () => void;
   /** OC-17: dismiss the one-time CLI shortcuts hint (persisted). */
   markCliShortcutsHintSeen: () => void;
-  /** The right slot's first showing: shows the right area once, the first time the slot is on,
-   *  so a fresh launch (or a person who never hid it) sees its label; a hide after that stands. */
+  /** The right slot's first showing: marks it seen the first time the slot is on. Nothing is
+   *  bound yet, so the area stays on its reopen edge until a workspace is placed or ⌘J. */
   seedRightArea: () => void;
   /** Dismiss the one-time agent tile tip (persisted). */
   markAgentFlipHintSeen: () => void;
@@ -8984,8 +8985,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   seedRightArea: () => {
     if (get().rightAreaSeeded) return;
     set({ rightAreaSeeded: true });
-    if (get().rightPaneOpen) get().persistState();
-    else get().setRightPaneOpen(true);
+    get().persistState();
   },
 
   markAgentFlipHintSeen: () => {
