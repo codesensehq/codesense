@@ -32,7 +32,7 @@ const AGENT: TileTab = {
 };
 const DOC: TileTab = { key: "doc:acme:default/plan.md", kind: "file", name: "plan.md" };
 
-function bar(onRename = vi.fn()) {
+function bar(onRename = vi.fn(), onRevealTab = vi.fn()) {
   render(
     <TooltipProvider>
       <TileTabBar
@@ -42,6 +42,7 @@ function bar(onRename = vi.fn()) {
         onClose={vi.fn()}
         onRename={onRename}
         canRename={(key) => key !== DOC.key}
+        onRevealTab={onRevealTab}
         menuOf={(key) => canRenameTileTab(key) && <TileTabRenameItem tabKey={key} />}
       />
     </TooltipProvider>,
@@ -111,6 +112,25 @@ describe("rename in place on a tile tab", () => {
     fireEvent.doubleClick(nameOf(DOC));
     expect(screen.queryByRole("textbox", { name: "Tab name" })).toBeNull();
     expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it("a double-click on a file tab's pill reveals it, whether on its name or off it", () => {
+    const onReveal = vi.fn();
+    bar(vi.fn(), onReveal);
+    fireEvent.doubleClick(nameOf(DOC));
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "plan.md" }));
+    expect(onReveal).toHaveBeenCalledTimes(2);
+    expect(onReveal).toHaveBeenCalledWith(DOC.key);
+  });
+
+  it("a double-click on a shell's or an agent's pill renames it and reveals nothing", () => {
+    const onReveal = vi.fn();
+    bar(vi.fn(), onReveal);
+    fireEvent.doubleClick(nameOf(SHELL));
+    expect(field().value).toBe("Terminal 2");
+    fireEvent.keyDown(field(), { key: "Escape" });
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "default/dev · acme" }));
+    expect(onReveal).not.toHaveBeenCalled();
   });
 
   it("a shell's or an agent's menu has Rename…, which edits in place; a file's has none", async () => {

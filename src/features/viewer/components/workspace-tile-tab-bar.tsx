@@ -392,6 +392,9 @@ export function WorkspaceTileTabBar({
         onNewTabOpenChange={setNewTabOpen}
         onRename={actions.onRenameTab}
         canRename={(key) => !isJoined(key)}
+        onRevealTab={(key) => {
+          if (isJoined(key)) view?.onRevealTab?.(key);
+        }}
         onDragPress={(e, key) => {
           if (key && isJoined(key)) return view?.onDragPress?.(workspaceId, key, e);
           // Only this Mac's terminals move into its tiles.

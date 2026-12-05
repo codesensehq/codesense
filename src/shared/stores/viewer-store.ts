@@ -32,7 +32,9 @@ import {
   isTerminalColumnShown,
   isTerminalVisible,
 } from "@/features/viewer/lib/terminal-column";
+import { teamAllContextId } from "@/shared/lib/context-model";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
 import type { PaneType } from "@/shared/lib/focus-utils";
@@ -3481,6 +3483,11 @@ export interface ViewerState {
   setTerminalVisible: (visible: boolean) => void;
   /** SW-FX-8: set the left-nav collapsed state for a team. */
   setNavCollapsed: (teamKey: string, collapsed: boolean) => void;
+  /** Shows `filePath` in `teamKey`'s nav: expands its folders, bumps the reveal counter so the
+   *  tree scrolls to it, and puts the nav on its files view with no lens filter hiding it. With
+   *  `expand`, a nav the person collapsed opens too. Nothing changes for a file the nav can't
+   *  show (another source, or no content root). Returns whether it was revealed. */
+  revealInNav: (teamKey: string, filePath: string, opts?: { expand?: boolean }) => boolean;
   /** Open a changed file on its Changes: a preview tab (single click) or a pinned one. */
   openChangeTab: (teamKey: string, repoPath: string, filePath: string, pin: boolean) => void;
   /** Open a file on one commit's change to it, in an ordinary tab named `file @ sha`. */
@@ -5064,19 +5071,19 @@ function revealOpenedFile(
   filePath: string,
   set: (partial: Partial<ViewerState> | ((s: ViewerState) => Partial<ViewerState>)) => void,
   get: () => ViewerState,
-): void {
+): boolean {
   // A private file carries its own root; teamKey still owns the nav slices.
   const source = resolveFileSource(filePath, resolveContentSource(repoPath));
   const state = get();
   const navSource = normalizeNavLens(
     readTeamKeyed(state.navLens, teamKey, DEFAULT_NAV_LENS),
   ).source;
-  if (source.source.kind !== navSource.kind) return;
-  if (!source.orgRoot) return;
+  if (source.source.kind !== navSource.kind) return false;
+  if (!source.orgRoot) return false;
 
   // PTS-2: tree root is the Rust-resolved per-team content dir.
   const treeRoot = source.contentRoot;
-  if (!treeRoot) return;
+  if (!treeRoot) return false;
   const owner = (node: DerivedPipelineTree): string | null =>
     node.docs?.find((doc) => doc.filePath === filePath)?.sourceTeam ??
     node.subEpics.map(owner).find((team) => team !== null) ??
@@ -5086,7 +5093,7 @@ function revealOpenedFile(
   const navigationPath = isWithin(treeRoot, filePath)
     ? filePath
     : teamContentNavigationPath(teamKey, filePath, useOrgStore.getState().orgs, sourceTeam);
-  if (!navigationPath) return;
+  if (!navigationPath) return false;
 
   const currentDrill = readTeamKeyed(state.drillPaths, teamKey, treeRoot);
   const currentScope = readTeamKeyed(state.pipelineScope, teamKey, "");
@@ -5133,6 +5140,7 @@ function revealOpenedFile(
   if (Object.keys(partial).length > 0) {
     set(partial);
   }
+  return true;
 }
 
 /**
@@ -8567,6 +8575,20 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       navCollapsed: updateTeamKeyed(s.navCollapsed, teamKey, collapsed),
     }));
     get().persistState();
+  },
+
+  revealInNav: (teamKey, filePath, opts) => {
+    // The team's own content context, which needs no workspace or source repo of its own.
+    const { orgSlug, teamName } = parseTeamKey(teamKey);
+    if (!teamName) return false;
+    const repoPath = teamAllContextId(orgSlug, teamName);
+    if (!revealOpenedFile(repoPath, teamKey, filePath, set, get)) return false;
+    const lens = normalizeNavLens(readTeamKeyed(get().navLens, teamKey, DEFAULT_NAV_LENS));
+    if (lens.view !== "files" || lens.lens !== "everything" || lens.storiesOnly) {
+      get().setNavLens(teamKey, { view: "files", lens: "everything", storiesOnly: false });
+    }
+    if (opts?.expand && navDrawnCollapsed(get(), teamKey)) get().setNavCollapsed(teamKey, false);
+    return true;
   },
 
   openChangeTab: (teamKey, repoPath, filePath, pin) => {

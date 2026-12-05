@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { FileNavSlotMount } from "@/features/shell/slots/file-nav-slot-host";
+import { selectNavClick, useNavFollow } from "@/features/viewer/lib/nav-follow";
+import { useNavFollowedFile } from "@/shared/stores/nav-followed-file";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useRetiringFrames } from "@/features/dashboard/components/use-retiring-frames";
 import { hasLiveFrames, type LiveFrame } from "@/features/dashboard/lib/frame-lifecycle";
@@ -223,7 +226,18 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
   const rootDisplayName = repoName;
 
   // T.4 Phase 5: file-tab slices are team-keyed; use `teamKey`.
-  const activeTabPath = useViewerStore((s) => s.activeTab[teamKey]) ?? "";
+  const activeViewerTab = useViewerStore((s) => s.activeTab[teamKey]) ?? "";
+  // With tiles on, the nav selects the file the person last focused, or revealed from a tab; a
+  // viewer tab opened since is the selection again.
+  const tilesOn = useTilesFlag() === true;
+  const navFollowed = useNavFollowedFile((s) => s.byTeam[teamKey]);
+  useEffect(() => {
+    useNavFollowedFile.getState().setFollowed(teamKey, null);
+  }, [teamKey, activeViewerTab]);
+  const onScreen = useActiveTeamKey() === teamKey;
+  useNavFollow(teamKey, tilesOn && onScreen);
+  const activeTabPath = activeViewerTab;
+  const navSelectedPath = (tilesOn && navFollowed) || activeTabPath;
   const privateFiles = usePrivateNavFiles(
     teamKey,
     isPrivate
@@ -934,14 +948,18 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       filePath: string,
       options?: { openInNewTab?: boolean; hash?: string; keepLayout?: boolean },
     ) => {
-      if (
-        !options?.hash &&
-        !options?.keepLayout &&
-        !options?.openInNewTab &&
-        openNavFileInFileArea(teamKey, filePath, privateFiles.get(filePath))
-      )
-        return;
-      handleFileSelect(filePath, options);
+      // The row clicked is already in view: it is selected, and the nav does not follow the focus
+      // the open moves (which would expand a dashboard folder under the click).
+      selectNavClick(teamKey, filePath, () => {
+        if (
+          !options?.hash &&
+          !options?.keepLayout &&
+          !options?.openInNewTab &&
+          openNavFileInFileArea(teamKey, filePath, privateFiles.get(filePath))
+        )
+          return;
+        handleFileSelect(filePath, options);
+      });
     },
     [handleFileSelect, teamKey, privateFiles],
   );
@@ -978,8 +996,10 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
       // SW-FX-10: open-or-switch (pins a preview tab). Single-click
       // (`onFileSelect`) and meta-click (terminal) are unchanged; only
       // double-click routes here. With tiles on, it opens in the tiles.
-      if (openFileInTiles(teamKey, filePath, privateFiles.get(filePath))) return;
-      useViewerStore.getState().openFile(teamKey, navRepoPath, filePath);
+      selectNavClick(teamKey, filePath, () => {
+        if (openFileInTiles(teamKey, filePath, privateFiles.get(filePath))) return;
+        useViewerStore.getState().openFile(teamKey, navRepoPath, filePath);
+      });
     },
     [navRepoPath, teamKey, privateFiles],
   );
@@ -1614,7 +1634,11 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
               </Button>
             </div>
           )}
-          <FileNavSlotMount teamKey={teamKey} selected={activeTabPath} native={navViewsOn === true}>
+          <FileNavSlotMount
+            teamKey={teamKey}
+            selected={navSelectedPath}
+            native={navViewsOn === true}
+          >
             {
               displayedNavTree ? (
                 <PipelineStatusNav
@@ -1638,7 +1662,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
                       : pipelineGraph) ?? undefined
                   }
                   repoPath={navRepoPath}
-                  selectedPath={activeTabPath}
+                  selectedPath={navSelectedPath}
                   onFileSelect={handleNavFileSelect}
                   onFileDoubleClick={handleFileDoubleClick}
                   onDrillPathChange={handleDrillPathChange}

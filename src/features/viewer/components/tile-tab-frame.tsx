@@ -68,6 +68,8 @@ export interface TileTabsView {
   /** Renames a tab's label in place (a shell's or an agent's, as `canRename` says). */
   onRename?(cell: string, key: string, name: string): void;
   canRename?(key: string): boolean;
+  /** A double-click on the pill of a tab that doesn't rename: reveals its file in the nav. */
+  onRevealTab?(key: string): void;
   /** `cell`'s group name now, read when its edit opens. */
   groupNameOf?(cell: string): string | null;
   /** Renames `cell`'s group (an empty name puts the default back); why it can't, else null. */
@@ -236,6 +238,7 @@ function CellFrame({
       dragKey={dragKey}
       onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
       canRename={view.canRename}
+      onRevealTab={view.onRevealTab}
       {...(shown && view.onRenameGroup
         ? {
             groupName: () => view.groupNameOf?.(cell) ?? "",
