@@ -21,6 +21,7 @@ vi.mock("@/features/git-sync/lib/publish-set-source", () => ({
 }));
 vi.mock("@/features/git-sync/lib/source-redline-source", () => ({
   sourceChangeset: vi.fn(() => new Promise(() => {})),
+  sourceCommitGraph: vi.fn(() => new Promise(() => {})),
 }));
 const reads = vi.hoisted(() => ({ repos: [] as unknown[] }));
 vi.mock("../lib/use-source-diff", () => ({
