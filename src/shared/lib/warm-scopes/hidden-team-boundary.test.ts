@@ -88,9 +88,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
       "the open pin's overlay only: keydown (Esc), a capture pointerdown and window blur that collapse it, and one lookup of its own body by tile key, which is unique to the window; mounted once by the workbench, outside every team, and attached only while an overlay is open.",
   },
   "src/features/shell/components/tile-drop-handler.ts": {
-    count: 2,
+    count: 3,
     reason:
-      "two lookups of the window's one title bar and one file-area row by test id, read once at drop time for the user's own drag; both exist once per window, outside every team, so no hidden team can answer.",
+      "three lookups of the window's one title bar, one file-area row and the hidden area's \"‹n› tabs\" show button by test id, read once at drop time for the user's own drag; all exist once per window, outside every team, so no hidden team can answer.",
   },
   "src/features/shell/components/workbench.tsx": {
     count: 1,
