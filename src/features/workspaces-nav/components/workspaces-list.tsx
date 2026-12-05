@@ -5,7 +5,7 @@
  * window, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save…
  * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
  */
-import { ArrowRight, BookOpen, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
+import { ArrowRight, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
 import { memo, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import {
@@ -55,9 +55,10 @@ import {
 } from "@/features/viewer/lib/terminal-column";
 import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { showAgent } from "@/features/viewer/lib/show-agent";
-import { focusTileCell } from "@/features/viewer/lib/tile-key-actions";
+import { storyPageKey } from "@/features/viewer/lib/story-workspace";
+import { focusTileCell, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { workspaceScopeOf } from "@/features/shell/slots/slot-areas";
-import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
+import { useTreeStoryStatusById } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useNow } from "@/shared/hooks/use-now";
@@ -479,30 +480,29 @@ function GroupHead({
   );
 }
 
-/** An icon-only book pill in the story's stage colour, the story id on hover. */
-function StoryBadge({
-  teamKey,
-  storyId,
-  path,
-}: {
-  teamKey: string;
-  storyId: string;
-  path?: string;
-}) {
-  const stage = useStatusState(useTreeStoryStatus(teamKey, path));
+/** The story's stage as a word in the stage's colour, on a button of its own that opens the story
+ *  page. A story with no stage reads "no stage" in grey. */
+function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) {
+  const stage = useStatusState(useTreeStoryStatusById(teamKey, storyId));
+  const word = stage?.label ?? "no stage";
+  const shown = word.length > STAGE_MAX ? `${word.slice(0, STAGE_MAX)}…` : word;
   return (
-    <span
-      role="img"
-      aria-label={`Linked to ${storyId}`}
-      title={`Linked to ${storyId}`}
+    <button
+      type="button"
       data-story-badge={storyId}
-      className="inline-flex shrink-0 items-center rounded-full bg-muted px-1 py-0.5"
+      aria-label={`Story ${storyId}, ${word}. Open story`}
+      title={`${storyId} · ${word}`}
+      className="shrink-0 rounded-full bg-muted px-1.5 text-[11px] leading-4 text-muted-foreground hover:bg-accent/60"
       style={stage?.color ? { color: stage.color } : undefined}
+      onClick={() => openKeyInTiles(teamKey, storyPageKey(storyId), { empty: true })}
     >
-      <BookOpen size={10} aria-hidden />
-    </span>
+      {shown}
+    </button>
   );
 }
+
+/** Custom stage names longer than this truncate, with the whole name in the tooltip. */
+const STAGE_MAX = 10;
 
 interface WorkspaceRowProps {
   teamKey: string;
@@ -641,12 +641,10 @@ const WorkspaceRow = memo(function WorkspaceRow({
             <span className="truncate">
               <Highlight text={row.name} find={find} />
             </span>
-            {row.storyId && (
-              <StoryBadge teamKey={teamKey} storyId={row.storyId} path={row.storyFilePath} />
-            )}
           </button>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1 text-xs">
+          {row.storyId && <StoryBadge teamKey={teamKey} storyId={row.storyId} />}
           {needs && !expanded && <StatusMark mark="question" size="sm" />}
           {unsaved && (
             <>
