@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 
 import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
 import { slotRoot } from "./fixtures/slot-root";
+import { sessionCalls, sessions, watchIpc } from "./fixtures/slot-sessions";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
@@ -11,6 +12,7 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
  * the picker below it; a pick shows that workspace in the slot. ⌘K's "‹Area› pane: change
  * workspace…" opens the same picker. The open picker passes axe. (Which tile of a split leads
  * with ▾ is `switcherTileOf`'s, tested on its own.) Bottom gets ▾ only beside main's slot; right always does.
+ * Hiding bottom (⌘\) leaves only the shared reopen edge, no ▾, its workspace and terminals kept.
  */
 
 const TEAM_KEY = "acme/widgets:default";
@@ -19,6 +21,8 @@ const AREAS = [
   { area: "right", Area: "Right", flags: ["mock.tilesRightSlot"] },
   { area: "bottom", Area: "Bottom", flags: ["mock.tilesBottomSlot", "mock.tilesMainWorkspace"] },
 ] as const;
+
+const SLOT_AREAS = "/src/features/shell/slots/slot-areas.ts";
 
 const listed = (violations: Array<{ id: string; nodes: Array<{ target: unknown }> }>) =>
   violations.map((v) => `${v.id}: ${v.nodes.map((n) => String(n.target)).join(" | ")}`);
@@ -110,5 +114,44 @@ for (const { area, Area, flags } of AREAS) {
       await expect(page.getByRole("combobox", { name: "Find a workspace" })).toBeFocused();
       await expect(picker(page)).toBeVisible();
     });
+
+    if (area === "bottom") {
+      test("bottom: ⌘\\ hides it to the shared reopen edge alone, workspace and terminals kept; reopening brings ▾ back @p0", async ({
+        page,
+      }) => {
+        await open(page);
+        await pickOther(page);
+        const bound = () =>
+          page.evaluate(
+            async (module) =>
+              (await import(/* @vite-ignore */ module)).useSlotAreas.getState().bindings.bottom ??
+              null,
+            SLOT_AREAS,
+          );
+        const edge = page.getByRole("button", { name: /^Expand bottom slot/ });
+        const before = await sessions(page, TEAM_KEY);
+        const scope = await bound();
+        expect(scope).not.toBeNull();
+        await watchIpc(page);
+
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await page.keyboard.press("ControlOrMeta+Backslash");
+        // Hidden, only the reopen edge draws: no ▾, name or label.
+        await expect(edge).toBeVisible();
+        await expect(edge).toHaveAttribute("aria-expanded", "false");
+        await expect(switcher(page)).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^Bottom pane:/ })).toHaveCount(0);
+        await expect(page.locator("[data-slot-label]")).toHaveCount(0);
+        expect(await bound()).toBe(scope);
+        expect(await sessions(page, TEAM_KEY)).toEqual(before);
+
+        await page.keyboard.press("ControlOrMeta+Backslash");
+        await expect(switcher(page)).toHaveCount(1);
+        await expect(switcher(page)).toBeVisible();
+        expect(await bound()).toBe(scope);
+        expect(await sessions(page, TEAM_KEY)).toEqual(before);
+        expect(await sessionCalls(page)).toEqual([]);
+      });
+    }
   });
 }

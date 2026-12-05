@@ -2,6 +2,7 @@
 import AxeBuilder from "@axe-core/playwright";
 
 import { activeTeamKey, skipForemanLanding } from "./fixtures/app-layout";
+import { sessions as sessionsOf, sessionCalls, watchIpc } from "./fixtures/slot-sessions";
 import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 /**
@@ -43,61 +44,12 @@ async function open(page: Page, persist = false) {
   await expect(label(page)).toBeVisible();
 }
 
-const STORE = "/src/shared/stores/viewer-store.ts";
-
 /** The right area's bound workspace scope, or null. */
 const rightBound = (page: Page) =>
   page.evaluate(async (module) => {
     const { useSlotAreas } = await import(/* @vite-ignore */ module);
     return (useSlotAreas.getState().bindings.right as string | undefined) ?? null;
   }, "/src/features/shell/slots/slot-areas.ts");
-
-/** Every open workspace's terminal sessions, shown and hidden, by workspace. */
-const sessions = (page: Page) =>
-  page.evaluate(
-    async ([store, teamKey]) => {
-      const { selectWorkspaceTabs, selectHiddenTerminalTabs } = await import(
-        /* @vite-ignore */ store
-      );
-      const s = window.__stores!.useViewerStore.getState();
-      return Object.fromEntries(
-        (s.workspaces[teamKey] ?? []).map((ws: { id: string }) => [
-          ws.id,
-          [
-            ...selectWorkspaceTabs(s, teamKey, ws.id),
-            ...selectHiddenTerminalTabs(s, teamKey, ws.id),
-          ].map((tab: { sessionId: string }) => tab.sessionId),
-        ]),
-      );
-    },
-    [STORE, TEAM_KEY] as const,
-  );
-
-/** The backend calls that start or end a session or its process. */
-const SESSION_CALLS = /^(terminal_|kill_session|end_unowned_terminal_session|spawn)/;
-
-/** Records every backend call from now on into `window.__rightIpc`. */
-const watchIpc = (page: Page) =>
-  page.evaluate(() => {
-    const w = window as unknown as {
-      __TAURI_INTERNALS__: { invoke: (cmd: string, ...rest: unknown[]) => unknown };
-      __rightIpc: string[];
-    };
-    w.__rightIpc = [];
-    const invoke = w.__TAURI_INTERNALS__.invoke.bind(w.__TAURI_INTERNALS__);
-    w.__TAURI_INTERNALS__.invoke = (cmd, ...rest) => {
-      w.__rightIpc.push(cmd);
-      return invoke(cmd, ...rest);
-    };
-  });
-const sessionCalls = (page: Page) =>
-  page.evaluate(
-    (calls) =>
-      (window as unknown as { __rightIpc: string[] }).__rightIpc.filter((cmd) =>
-        new RegExp(calls).test(cmd),
-      ),
-    SESSION_CALLS.source,
-  );
 
 /** Holds every terminal display drawn now, to check later that none was remounted. */
 const holdDisplays = (page: Page, under: string) =>
@@ -263,7 +215,7 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
   // Bottom's terminals, drawn (in the shared tile layer) and running, before right shows
   // anything: every display then.
   await expect(page.locator(".xterm").first()).toBeVisible();
-  const before = await sessions(page);
+  const before = await sessionsOf(page, TEAM_KEY);
   const held = await holdDisplays(page, "body");
   expect(held).toBeGreaterThan(0);
   await watchIpc(page);
@@ -282,14 +234,14 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
   await expect(column(page)).toBeVisible();
   expect(await stillHeld(page)).toBe(held);
   expect(await rightBound(page)).toBe(bound);
-  expect(await sessions(page)).toEqual(before);
+  expect(await sessionsOf(page, TEAM_KEY)).toEqual(before);
   expect(await sessionCalls(page)).toEqual([]);
 
   // The reverse: right's terminal, then a pick in bottom.
   await newTerminal(page);
   await expect(column(page).locator(".xterm").first()).toBeVisible();
   const rightHeld = await holdDisplays(page, "[data-testid='right-slot-column']");
-  const withRight = await sessions(page);
+  const withRight = await sessionsOf(page, TEAM_KEY);
   await watchIpc(page);
   const shownBottom = await page.evaluate(
     (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey] ?? null,
@@ -303,7 +255,7 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
   await other.click();
   expect(await stillHeld(page)).toBe(rightHeld);
   expect(await rightBound(page)).toBe(bound);
-  expect(await sessions(page)).toEqual(withRight);
+  expect(await sessionsOf(page, TEAM_KEY)).toEqual(withRight);
   expect(await sessionCalls(page)).toEqual([]);
 });
 
