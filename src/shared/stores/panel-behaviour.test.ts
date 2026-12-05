@@ -20,16 +20,16 @@ describe("the panel mode setter", () => {
   });
 
   it("saves one panel's mode in the settings, keyed by panel, and toggles it", () => {
-    expect(getPanelMode("bottom")).toBe("over");
-    setPanelMode("bottom", "push");
-    expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "push" } });
+    expect(getPanelMode("bottom")).toBe("push");
+    setPanelMode("bottom", "over");
+    expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "over" } });
     setPanelMode("nav", "over");
     expect(useViewerStore.getState().settings.panels).toEqual({
-      bottom: { mode: "push" },
+      bottom: { mode: "over" },
       nav: { mode: "over" },
     });
     togglePanelMode("bottom");
-    expect(getPanelMode("bottom")).toBe("over");
+    expect(getPanelMode("bottom")).toBe("push");
     expect(getPanelMode("nav")).toBe("over");
     expect(getPanelMode("right")).toBe("push");
   });
@@ -40,9 +40,9 @@ describe("the panel mode setter", () => {
     expect(action.available?.()).toBe(false);
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     expect(action.available?.()).toBe(true);
-    expect(action.paletteLabel?.()).toBe("Bottom slot: Pushes main up");
-    action.run();
-    expect(getPanelMode("bottom")).toBe("push");
     expect(action.paletteLabel?.()).toBe("Bottom slot: Opens over main");
+    action.run();
+    expect(getPanelMode("bottom")).toBe("over");
+    expect(action.paletteLabel?.()).toBe("Bottom slot: Pushes main up");
   });
 });

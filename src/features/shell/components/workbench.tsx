@@ -275,12 +275,17 @@ export function Workbench() {
   // edge's range: `right-width.ts`), else its upright label in a 30px column with no edge; hidden
   // (`rightPaneOpen` off) it stays mounted and its edge is the way back.
   const rightSlot = edgeShown === "slot";
-  const upperRowRef = useRef<HTMLDivElement>(null);
   const setRightPaneRatio = useViewerStore((s) => s.setRightPaneRatio);
   const rightBound = useAreaState(RIGHT_AREA, cliTeam).bound !== null;
   // Right's share of the upper row, which spans the main row: `rightWidth` of the kept ratio.
   const rowPx = useRightBarDock((s) => s.mainRow);
   const rightDrawn = rightShare(rowPx, navPx, rightPaneRatio);
+  // Right's column width, a share of the upper row (the left column's width): while its edge is
+  // dragged, the drag's share. Opened over main, the bottom stops at its left edge, never over it.
+  const rightWidth = rightBound
+    ? `calc((1 - var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})) * 100%)`
+    : `${RIGHT_AT_REST_PX}px`;
+  const bottomBesideRight = bottomOver && rightSlot && rightPaneOpen;
   // The first time the right slot is on, right shows (its label); a hide after that stands. The
   // saved state is loaded: the app mounts the workbench only once it is.
   useEffect(() => {
@@ -460,7 +465,6 @@ export function Workbench() {
               CLI shows as a pane. */}
             {rightSlot ? (
               <div
-                ref={upperRowRef}
                 data-testid="workbench-upper-row"
                 className="relative flex flex-row overflow-hidden min-h-0"
                 style={upperStyle}
@@ -471,7 +475,9 @@ export function Workbench() {
                   nothing to show and ⌘J does nothing, so there is no edge either. */}
                 {cliTeam && (rightBound || !rightPaneOpen) && (
                   <SlotEdge
-                    containerRef={upperRowRef}
+                    // The left column, as wide as the upper row: its drag share reaches the
+                    // bottom too, which stops at right's edge while it opens over main.
+                    containerRef={leftColumnRef}
                     axis="horizontal"
                     place="right"
                     mainRatio={1 - rightDrawn}
@@ -492,9 +498,7 @@ export function Workbench() {
                   className="flex min-h-0 overflow-hidden"
                   style={{
                     // Drawn at `rightWidth`; while the edge is dragged, at the drag's share.
-                    flex: rightBound
-                      ? `0 0 calc((1 - var(${RIGHT_SPLIT_VAR}, ${1 - rightDrawn})) * 100%)`
-                      : `0 0 ${RIGHT_AT_REST_PX}px`,
+                    flex: `0 0 ${rightWidth}`,
                     display: rightPaneOpen ? undefined : "none",
                   }}
                 >
@@ -581,7 +585,11 @@ export function Workbench() {
                     : isConsole
                       ? { flex: 1 }
                       : bottomShown
-                        ? { ...bottomLayout.panel, minHeight: SLOT_FLOOR }
+                        ? {
+                            ...bottomLayout.panel,
+                            minHeight: SLOT_FLOOR,
+                            ...(bottomBesideRight ? { width: `calc(100% - ${rightWidth})` } : {}),
+                          }
                         : {
                             flex: terminalSplitShown
                               ? `calc(1 - var(${TERM_SPLIT_VAR}, ${splitRatio}))`

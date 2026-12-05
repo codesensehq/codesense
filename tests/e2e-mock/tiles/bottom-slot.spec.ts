@@ -63,7 +63,7 @@ async function openSlot(page: Page, query = "") {
   await expect.poll(() => slotOn(page)).toBe(true);
 }
 
-/** Boots with the bottom panel's mode saved: over main, its default, or pushing main up. */
+/** Boots with the bottom panel's mode saved: pushing main up, its default, or over main. */
 const savedBottomMode = (page: Page, mode: "over" | "push") =>
   page.addInitScript((mode) => {
     const w = window as unknown as { __mockAppState?: (state: string) => string };
@@ -76,6 +76,16 @@ const savedBottomMode = (page: Page, mode: "over" | "push") =>
     };
   }, mode);
 const bottomMode = (page: Page) => section(page).getAttribute("data-panel-mode");
+
+/** Switches the bottom to open over main through its edge's menu, as a person does. */
+async function openOverMain(page: Page) {
+  await edge(page).click({ button: "right" });
+  await page
+    .getByTestId("panel-mode-menu-bottom")
+    .getByRole("menuitemradio", { name: "Opens over main" })
+    .click();
+  await expect.poll(() => bottomMode(page)).toBe("over");
+}
 
 const section = (page: Page) => page.getByTestId("terminal-section");
 const mainFrame = (page: Page) => page.locator("[data-workspace-slot='main']");
@@ -339,11 +349,12 @@ test("its top edge resizes it within both floors, and the size survives a relaun
   await expect.poll(() => height(page, "workbench-viewer-region")).toBeLessThan(MAIN_FLOOR + 3);
 });
 
-test("by default it opens over main: main keeps the column, the slot draws over its foot @p0", async ({
+test("by default it pushes main up; opened over main, main keeps the column, the slot draws over its foot @p0", async ({
   page,
 }) => {
   await openSlot(page);
-  await expect.poll(() => bottomMode(page)).toBe("over");
+  await expect.poll(() => bottomMode(page)).toBe("push");
+  await openOverMain(page);
   // The column less the edge's 1px line, which stays in the flow.
   const column = async () => {
     const main = page.getByTestId("workbench-viewer-region");
@@ -410,7 +421,7 @@ test("by default it opens over main: main keeps the column, the slot draws over 
   expect(await height(page, "workbench-viewer-region")).toBeCloseTo(await column(), 0);
 });
 
-test("its edge's menu switches it to push main up and back, saved @p1", async ({ page }) => {
+test("its edge's menu switches it to open over main and back, saved @p1", async ({ page }) => {
   await openSlot(page);
   await recordSaves(page);
   // The column less the edge's 1px line, which stays in the flow.
@@ -420,11 +431,23 @@ test("its edge's menu switches it to push main up and back, saved @p1", async ({
       .evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
   await edge(page).click({ button: "right" });
   const menu = page.getByTestId("panel-mode-menu-bottom");
-  await expect(menu.getByRole("menuitemradio", { name: "Opens over main" })).toHaveAttribute(
+  await expect(menu.getByRole("menuitemradio", { name: "Pushes main up" })).toHaveAttribute(
     "aria-checked",
     "true",
   );
-  await menu.getByRole("menuitemradio", { name: "Pushes main up" }).click();
+  await menu.getByRole("menuitemradio", { name: "Opens over main" }).click();
+  await expect.poll(() => bottomMode(page)).toBe("over");
+  // Main keeps the column.
+  await expect.poll(() => height(page, "workbench-viewer-region")).toBeCloseTo(column, 0);
+  await expect
+    .poll(async () => JSON.parse(await savedState(page)).viewer?.settings?.panels)
+    .toEqual({ bottom: { mode: "over" } });
+
+  await edge(page).click({ button: "right" });
+  await page
+    .getByTestId("panel-mode-menu-bottom")
+    .getByRole("menuitemradio", { name: "Pushes main up" })
+    .click();
   await expect.poll(() => bottomMode(page)).toBe("push");
   // Main gives the slot its place.
   const slot = await height(page, "terminal-section");
@@ -432,14 +455,6 @@ test("its edge's menu switches it to push main up and back, saved @p1", async ({
   await expect
     .poll(async () => JSON.parse(await savedState(page)).viewer?.settings?.panels)
     .toEqual({ bottom: { mode: "push" } });
-
-  await edge(page).click({ button: "right" });
-  await page
-    .getByTestId("panel-mode-menu-bottom")
-    .getByRole("menuitemradio", { name: "Opens over main" })
-    .click();
-  await expect.poll(() => bottomMode(page)).toBe("over");
-  await expect.poll(() => height(page, "workbench-viewer-region")).toBeCloseTo(column, 0);
 });
 
 /** The tile keys under the bottom slot, and the workspace it is bound to. */
@@ -565,7 +580,7 @@ test("opened over main, it draws over what main layers over its own content @p1"
   page,
 }) => {
   await openSlot(page);
-  await expect.poll(() => bottomMode(page)).toBe("over");
+  await openOverMain(page);
   // A layer of main's own, as an overlay or a corner card is, high in main's stacking order and
   // reaching past main's foot.
   await page.getByTestId("workbench-viewer-region").evaluate((main) => {
@@ -617,7 +632,7 @@ test("opened over main and grown to main's floor, a shorter window leaves main i
   page,
 }) => {
   await openSlot(page);
-  await expect.poll(() => bottomMode(page)).toBe("over");
+  await openOverMain(page);
   // What main shows above the slot, and how far the slot runs past the column's foot.
   const shown = () =>
     page.evaluate(() => {
@@ -658,8 +673,8 @@ test("a terminal opens into the slot, echoes, moves with its session and asks be
   await expect(display).toHaveCount(1);
   expect(await inSlot(page, display)).toBe(true);
 
-  // Typed keys reach its PTY. Clicked at its top: beside main's slot the tile is main's, and the
-  // empty bottom, open over main, covers main's lower part.
+  // Typed keys reach its PTY. Clicked at its top: beside main's slot the tile is main's, clear of
+  // the bottom even when it opens over main's lower part.
   await display.click({ position: { x: 20, y: 10 } });
   await page.keyboard.type("ls");
   await expect
@@ -785,7 +800,7 @@ test("opened over main's slot, a Markdown tile and a code tile in main scroll th
   await expect.poll(() => slotOn(page)).toBe(true);
   // Only with main as a slot do main's tile bodies draw outside main, in the body layer.
   test.skip(!(await mainSlotOn(page)), "main's tiles draw in main's slot only with it on");
-  await expect.poll(() => bottomMode(page)).toBe("over");
+  await openOverMain(page);
   await expect(section(page)).toBeVisible();
   const frame = shownFrame(page, paper);
 

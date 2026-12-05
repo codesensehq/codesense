@@ -159,7 +159,7 @@ test("in main, a terminal's tile takes the terminal keys, and ⌘` from outside 
   );
   expect(opened.status).toBe("opened");
   const tile = page.locator(`[data-tile-area="main"] [data-tile-body="${SHELL}"]`);
-  // At its top: the empty bottom, open over main, covers main's lower part.
+  // At its top: clear of the bottom even when it opens over main's lower part.
   await tile.locator(".xterm").click({ position: { x: 20, y: 10 } });
   await expect.poll(() => focusInMainTiles(page)).toBe(true);
 

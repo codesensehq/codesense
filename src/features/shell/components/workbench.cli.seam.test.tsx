@@ -710,7 +710,7 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
   });
 });
 
-/** Sets the bottom panel's mode, as its Settings row does; unset, its default (over main). */
+/** Sets the bottom panel's mode, as its Settings row does; unset, its default (pushing main up). */
 const bottomMode = (mode: "over" | "push" | undefined) =>
   useViewerStore.setState((s) => ({
     settings: { ...s.settings, panels: mode ? { bottom: { mode } } : undefined },
@@ -887,8 +887,17 @@ describe("Workbench: the bottom slot", () => {
     }
   });
 
-  describe("opened over main, its default", () => {
-    beforeEach(() => bottomMode(undefined));
+  it("pushes main up by default", async () => {
+    bottomMode(undefined);
+    seed({ lastTerminalMode: "shared", terminalSplitRatio: 0.6 });
+    slotOn();
+    await mount();
+    expect(section()).toHaveAttribute("data-panel-mode", "push");
+    expect(section().style.zIndex).toBe("");
+  });
+
+  describe("opened over main, as chosen", () => {
+    beforeEach(() => bottomMode("over"));
     afterEach(() => {
       tilesFlag.on = false;
     });
@@ -1225,6 +1234,33 @@ describe("Workbench: the right edge across the four flag states", () => {
       }).toMatchSnapshot();
     },
   );
+
+  it("with the right slot on and the bottom opened over main, the bottom stops at right's left edge; pushing, it spans under both", async () => {
+    tilesFlag.on = true;
+    rightFlag.on = true;
+    bottomMode("over");
+    seed({ layoutMode: null, rightPaneOpen: true, rightAreaSeeded: true });
+    act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
+    await mount();
+    const column = await waitFor(() => {
+      const el = q("[data-testid='right-slot-column']");
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const section = q("[data-testid='terminal-section']")!;
+    expect(section).toHaveAttribute("data-panel-mode", "over");
+    // At rest right is its 30px label column, and the bottom is the rest of the row's width.
+    expect(column.style.flex).toBe("0 0 30px");
+    expect(section.style.width).toBe("calc(100% - 30px)");
+    // Hidden, right draws nothing, so the bottom has the whole width.
+    act(() => useViewerStore.setState({ rightPaneOpen: false }));
+    expect(section.style.width).toBe("");
+    act(() => useViewerStore.setState({ rightPaneOpen: true }));
+    act(() => bottomMode("push"));
+    expect(section).toHaveAttribute("data-panel-mode", "push");
+    expect(section.style.width).toBe("");
+    bottomMode(undefined);
+  });
 });
 
 describe("Workbench: the pinned tiles' return at launch", () => {

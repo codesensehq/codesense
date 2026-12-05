@@ -11,7 +11,8 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
  * ⌘J hiding right to its edge and back, leave the other's terminals mounted and running. F6 walks
  * main, right (its label first), then bottom; with focus in right, Arrange explains itself. A
  * dragged width survives a relaunch, and a narrow window then a wide one leaves it as it was.
- * Right passes axe at rest, with its picker open and bound.
+ * Right passes axe at rest, with its picker open and bound. Opened over main, the bottom stops at
+ * right's left edge, so right's label keeps its clicks.
  */
 
 test.beforeEach(async ({ page }) => {
@@ -130,6 +131,37 @@ test("at first launch right shows, at rest as its label in a 30px column, and a 
   await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
   await expect(page.getByTestId("right-slot-edge")).toBeVisible();
   await expect(column(page).locator("[data-tile-host]").first()).toBeVisible();
+});
+
+test("opened over main, the bottom stops at right's left edge, and right takes its clicks @p0", async ({
+  page,
+}) => {
+  await open(page);
+  const bottom = page.getByTestId("terminal-section");
+  await expect(bottom).toHaveAttribute("data-panel-mode", "push");
+  await page.getByRole("separator", { name: "Resize bottom" }).click({ button: "right" });
+  await page
+    .getByTestId("panel-mode-menu-bottom")
+    .getByRole("menuitemradio", { name: "Opens over main" })
+    .click();
+  await expect(bottom).toHaveAttribute("data-panel-mode", "over");
+  const right = (await column(page).boundingBox())!;
+  await expect
+    .poll(async () => {
+      const box = (await bottom.boundingBox())!;
+      return Math.round(box.x + box.width);
+    })
+    .toBeLessThanOrEqual(Math.round(right.x));
+  // At rest, then bound at its width.
+  await pickFirst(page);
+  await expect.poll(() => width(page)).toBeGreaterThanOrEqual(240);
+  const bound = (await column(page).boundingBox())!;
+  await expect
+    .poll(async () => {
+      const box = (await bottom.boundingBox())!;
+      return Math.round(box.x + box.width);
+    })
+    .toBeLessThanOrEqual(Math.round(bound.x));
 });
 
 test("in right, + opens a terminal; main's tree is unchanged @p0", async ({ page }) => {

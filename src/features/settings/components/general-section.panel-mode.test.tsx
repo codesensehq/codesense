@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * The "Bottom slot" row: the bottom panel's mode, Pushes main up | Opens over main, default over
+ * The "Bottom slot" row: the bottom panel's mode, Pushes main up | Opens over main, default pushing
  * main with nothing saved, written through the panel behaviour module; off, with its reason, while
  * the bottom isn't a workspace slot.
  */
@@ -36,26 +36,26 @@ describe("GeneralSection — the bottom panel's mode", () => {
   });
   afterEach(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
 
-  it("is found by 'overlay', defaults to over main, and writes the chosen mode", () => {
+  it("is found by 'overlay', defaults to pushing main, and writes the chosen mode", () => {
     render(<GeneralSection query="overlay" />);
     expect(screen.getByText("Bottom slot")).toBeInTheDocument();
     expect(screen.getByTestId("settings-panel-mode-bottom-push")).toHaveTextContent(
       "Pushes main up",
     );
-    expect(checked("over")).toBe("true");
-    fireEvent.click(screen.getByTestId("settings-panel-mode-bottom-push"));
-    expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "push" } });
     expect(checked("push")).toBe("true");
     fireEvent.click(screen.getByTestId("settings-panel-mode-bottom-over"));
     expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "over" } });
+    expect(checked("over")).toBe("true");
+    fireEvent.click(screen.getByTestId("settings-panel-mode-bottom-push"));
+    expect(useViewerStore.getState().settings.panels).toEqual({ bottom: { mode: "push" } });
   });
 
-  it("shows a saved push", () => {
+  it("shows a saved over", () => {
     useViewerStore.setState((s) => ({
-      settings: { ...s.settings, panels: { bottom: { mode: "push" } } },
+      settings: { ...s.settings, panels: { bottom: { mode: "over" } } },
     }));
     render(<GeneralSection query="bottom slot" />);
-    expect(checked("push")).toBe("true");
+    expect(checked("over")).toBe("true");
   });
 
   it("is off with its reason while the bottom isn't a workspace slot, as ⌘K's switch is", () => {
@@ -64,8 +64,8 @@ describe("GeneralSection — the bottom panel's mode", () => {
     const group = screen.getByTestId("settings-panel-mode-bottom");
     expect(group).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByText("Applies while the bottom is a workspace slot.")).toBeInTheDocument();
-    expect(checked("over")).toBe("true");
-    fireEvent.click(screen.getByTestId("settings-panel-mode-bottom-push"));
+    expect(checked("push")).toBe("true");
+    fireEvent.click(screen.getByTestId("settings-panel-mode-bottom-over"));
     expect(useViewerStore.getState().settings.panels).toBeUndefined();
   });
 });

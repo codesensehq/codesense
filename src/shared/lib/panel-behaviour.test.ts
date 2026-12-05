@@ -17,7 +17,7 @@ import {
 } from "./panel-behaviour";
 
 describe("panel behaviour, keyed by panel", () => {
-  it("has mode, visibility, size and full screen for every panel; the nav and the right push, the bottom opens over", () => {
+  it("has mode, visibility, size and full screen for every panel; each pushes main by default", () => {
     expect(PANELS).toEqual(["nav", "right", "bottom"]);
     for (const panel of PANELS) {
       expect(Object.keys(PANEL_DEFAULTS[panel]).sort(), panel).toEqual([
@@ -29,18 +29,18 @@ describe("panel behaviour, keyed by panel", () => {
     }
     expect(panelMode(undefined, "nav")).toBe("push");
     expect(panelMode(undefined, "right")).toBe("push");
-    expect(panelMode(undefined, "bottom")).toBe("over");
+    expect(panelMode(undefined, "bottom")).toBe("push");
   });
 
   it("reads a saved choice over the panel's defaults, and sets one panel's without touching another's", () => {
-    const saved = withPanelMode(undefined, "bottom", "push");
-    expect(saved).toEqual({ bottom: { mode: "push" } });
-    expect(panelMode(saved, "bottom")).toBe("push");
+    const saved = withPanelMode(undefined, "bottom", "over");
+    expect(saved).toEqual({ bottom: { mode: "over" } });
+    expect(panelMode(saved, "bottom")).toBe("over");
     expect(panelMode(saved, "nav")).toBe("push");
     const both = withPanelMode(saved, "nav", "over");
     expect(panelMode(both, "nav")).toBe("over");
-    expect(panelMode(both, "bottom")).toBe("push");
-    expect(panelBehaviour(both, "bottom")).toEqual({ ...PANEL_DEFAULTS.bottom, mode: "push" });
+    expect(panelMode(both, "bottom")).toBe("over");
+    expect(panelBehaviour(both, "bottom")).toEqual({ ...PANEL_DEFAULTS.bottom, mode: "over" });
   });
 
   it("reads a corrupted save as the defaults, keeping only valid parts of known panels", () => {
@@ -54,7 +54,7 @@ describe("panel behaviour, keyed by panel", () => {
         nav: 3,
       }),
     ).toEqual({ bottom: { size: 0.4, fullscreen: true }, right: { mode: "over" } });
-    expect(panelMode({ bottom: { mode: "sideways" as never } }, "bottom")).toBe("over");
+    expect(panelMode({ bottom: { mode: "sideways" as never } }, "bottom")).toBe("push");
   });
 
   it("names the modes for the panel's side", () => {
