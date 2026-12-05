@@ -11,6 +11,7 @@ import {
   docPath,
   longMarkdown,
   serveFiles,
+  serveHtmlFrames,
   tabsOfCell,
 } from "./fixtures/file-tiles";
 
@@ -130,4 +131,125 @@ test("tiles off: a click on a Context file row opens a viewer tab and no tile @p
     .toContainEqual({ path: docPath("guide.md"), preview: true });
   await expect(page.getByText("Paragraph 1 about lanterns.")).toBeVisible({ timeout: 30_000 });
   expect(Object.values(await cellTabs(page)).flat()).not.toContain(GUIDE);
+});
+
+// -- A folder with a manifest is one dashboard file in the list ------------------------------
+
+const BOARD = `${CONTENT_ROOT}/demo-board`;
+const PLAIN = `${CONTENT_ROOT}/plain-site`;
+const entry = (path: string, over: Record<string, unknown> = {}) => ({
+  name: path.split("/").pop(),
+  path,
+  is_dir: false,
+  extension: path.includes(".") ? path.split(".").pop() : null,
+  size: 10,
+  ...over,
+});
+const dir = (path: string, over: Record<string, unknown> = {}) =>
+  entry(path, { is_dir: true, extension: null, size: null, ...over });
+
+/** The team's content root lists a dashboard folder, a plain site folder and a file. */
+async function listDashboardFolders(page: Page) {
+  const listings = {
+    [CONTENT_ROOT]: [
+      dir(BOARD, { has_manifest: true }),
+      dir(PLAIN),
+      entry(`${CONTENT_ROOT}/settings.json`),
+    ],
+    [BOARD]: [entry(`${BOARD}/dashboard.yml`), entry(`${BOARD}/index.html`)],
+    [PLAIN]: [entry(`${PLAIN}/index.html`)],
+  };
+  await page.addInitScript(
+    ([root, listings]) => {
+      type Internals = {
+        invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+      let installed: Internals;
+      Object.defineProperty(window, "__TAURI_INTERNALS__", {
+        configurable: true,
+        get: () => installed,
+        set: (internals: Internals) => {
+          installed = internals;
+          const original = internals.invoke.bind(internals);
+          internals.invoke = (command, args = {}) => {
+            if (command === "list_directory" && String(args.dirPath) in listings)
+              return Promise.resolve(listings[String(args.dirPath)]);
+            if (command === "scan_pipeline_tree" && args.teamContentPath === root)
+              return Promise.resolve({
+                dirPath: "",
+                dirName: "",
+                absoluteDirPath: root,
+                stories: [],
+                docs: [],
+                subEpics: [],
+                orderError: null,
+                mainDoc: null,
+              });
+            return original(command, args);
+          };
+        },
+      });
+    },
+    [CONTENT_ROOT, listings] as const,
+  );
+}
+
+const rowOf = (page: Page, path: string) => page.locator(`[data-filepath="${path}"]`);
+const BOARD_KEY = docKey("demo-board/index.html");
+
+test("a folder with a manifest is one dashboard file: it opens its page, and expands to its files @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await serveHtmlFrames(page, "<h1>Demo board</h1>");
+  await listDashboardFolders(page);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+
+  // One file row with the dashboard icon and no chevron, among the files; the plain folder stays one.
+  const board = rowOf(page, BOARD);
+  await expect(board).toBeVisible({ timeout: 30_000 });
+  await expect(board.locator('[data-file-kind="dashboard"]')).toHaveCount(1);
+  await expect(board.locator("[aria-expanded]")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "plain-site", exact: true })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+
+  // A click opens its entry page as one HTML tab.
+  await board.getByRole("button", { name: "demo-board" }).click();
+  await expect.poll(async () => Object.values(await cellTabs(page)).flat()).toContain(BOARD_KEY);
+  await expect(
+    page.frameLocator('[data-tile-shown="true"] iframe[src*="index.html"]').getByText("Demo board"),
+  ).toBeVisible({ timeout: 30_000 });
+  expect(
+    Object.values(await cellTabs(page))
+      .flat()
+      .filter((k) => k === BOARD_KEY),
+  ).toHaveLength(1);
+
+  // ⌥-click lists its files without opening another tab; the menu then reads Hide Contents.
+  await board.getByRole("button", { name: "demo-board" }).click({ modifiers: ["Alt"] });
+  await expect(rowOf(page, `${BOARD}/dashboard.yml`)).toBeVisible();
+  await board.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide Contents" }).click();
+  await expect(rowOf(page, `${BOARD}/dashboard.yml`)).toHaveCount(0);
+
+  // Show Contents lists them again, and the expanded state is kept for a restart.
+  await board.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Show Contents" }).click();
+  await expect(rowOf(page, `${BOARD}/dashboard.yml`)).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ([store, teamKey]) =>
+          import(/* @vite-ignore */ store).then(
+            ({ useViewerStore }) =>
+              useViewerStore.getState().statusNavExpandedPaths[teamKey] as string[],
+          ),
+        [STORES.viewer, TEAM_KEY] as const,
+      ),
+    )
+    .toContain(BOARD);
 });

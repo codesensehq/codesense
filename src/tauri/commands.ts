@@ -3381,6 +3381,8 @@ export interface FileEntry {
    *  SLW-WDE-1 §B: lets the in-app editor gate an oversized file to a
    *  placeholder before reading it. */
   size: number | null;
+  /** A directory holding `dashboard.yml`: the nav shows it as one dashboard file. Absent when false. */
+  has_manifest?: boolean;
 }
 
 export const checkPathExists = (path: string) => invoke<boolean>("check_path_exists", { path });

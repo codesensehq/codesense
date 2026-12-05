@@ -603,6 +603,109 @@ describe("flattenNavTree", () => {
 });
 
 // ----- SW-LNS-1: left-nav search overlay ----------------------------------
+// -- A folder with a manifest is one file of its type, among the files ---------
+describe("typed folders: a dir with a manifest sits in the file run", () => {
+  const root = "/ctx/content";
+  const dir = (name: string, parent = root, has_manifest = false) =>
+    makeEntry(name, parent, {
+      is_dir: true,
+      extension: null,
+      ...(has_manifest ? { has_manifest } : {}),
+    });
+  const labels = (items: FlatNavItem[]) =>
+    items.map((i) => {
+      if (i.type === "generic-dir" || i.type === "generic-file") return `${i.type}:${i.entry.name}`;
+      return i.type;
+    });
+
+  it("lists a manifest dir with the files by name, after the plain folders", () => {
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root }),
+        viewerRootEntries: [
+          dir("assets"),
+          dir("demo-board", root, true),
+          makeEntry("config.yaml", root, { extension: "yaml" }),
+          makeEntry("zeta.json", root, { extension: "json" }),
+        ],
+      }),
+    );
+    expect(labels(out)).toEqual([
+      "generic-dir:assets",
+      "generic-file:config.yaml",
+      "generic-dir:demo-board",
+      "generic-file:zeta.json",
+    ]);
+  });
+
+  it("keeps a dir that only holds an index.html an ordinary folder", () => {
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root }),
+        viewerRootEntries: [dir("plain-site"), makeEntry("a.json", root, { extension: "json" })],
+      }),
+    );
+    expect(labels(out)).toEqual(["generic-dir:plain-site", "generic-file:a.json"]);
+  });
+
+  it("shows a manifest dir the scanner made a sub-epic of as the typed row, not a folder header", () => {
+    const board = buildTree("demo-board", {
+      absoluteDirPath: `${root}/demo-board`,
+      dirPath: "demo-board",
+    });
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root, subEpics: [board] }),
+        viewerRootEntries: [dir("demo-board", root, true)],
+      }),
+    );
+    expect(labels(out)).toEqual(["generic-dir:demo-board"]);
+  });
+
+  it("lists a manifest dir among the files of an expanded folder, and lists its own files when expanded", () => {
+    const outer = dir("outer");
+    const board = dir("demo-board", outer.path, true);
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root }),
+        viewerRootEntries: [outer],
+        genericExpandedPaths: new Set([outer.path, board.path]),
+        genericChildrenByPath: new Map([
+          [
+            outer.path,
+            [
+              dir("zeta-folder", outer.path),
+              board,
+              makeEntry("notes.json", outer.path, { extension: "json" }),
+            ],
+          ],
+          [board.path, [makeEntry("dashboard.yml", board.path, { extension: "yml" })]],
+        ]),
+      }),
+    );
+    expect(labels(out)).toEqual([
+      "generic-dir:outer",
+      "generic-dir:zeta-folder",
+      "generic-dir:demo-board",
+      "generic-file:dashboard.yml",
+      "generic-file:notes.json",
+    ]);
+    expect(out.map((i) => ("depth" in i ? i.depth : -1))).toEqual([0, 1, 1, 2, 1]);
+    const typed = out.find((i) => i.type === "generic-dir" && i.entry.name === "demo-board");
+    expect(typed).toMatchObject({ expanded: true });
+  });
+
+  it("shows no typed row for a manifest dir when the nav is drilled into another folder", () => {
+    const out = flattenNavTree(
+      defaultArgs({
+        isDrilledIn: true,
+        viewerRootEntries: [dir("demo-board", root, true)],
+      }),
+    );
+    expect(out).toEqual([]);
+  });
+});
+
 describe("buildNavSearchFilter + flattenNavTree(search)", () => {
   it("returns null for an empty / whitespace-only query", () => {
     const tree = buildTree("");

@@ -28,9 +28,8 @@ import {
   buildNavSearchFilter,
   collectPinTargets,
   collectTreePinTargets,
-  prependPinnedSection,
 } from "@/features/dashboard/lib/flatten-nav-tree";
-import { partitionPinnedNav, normalizePinPath } from "@/features/dashboard/lib/nav-pins";
+import { normalizePinPath } from "@/features/dashboard/lib/nav-pins";
 import { useGenericChildrenByPath } from "@/features/dashboard/lib/use-generic-children-by-path";
 import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import { normalizeStatus } from "@/shared/lib/pipeline-graph/pipeline-utils";
@@ -402,22 +401,9 @@ export function useNavItems({
       new Map([...collectTreePinTargets(tree, toRel), ...collectPinTargets(baseFlatItems, toRel)]),
     [tree, baseFlatItems, toRel],
   );
-  // Merge team + personal into the ordered/deduped/stale-aware section, then prepend.
-  const pinnedItems = useMemo(
-    () => (pinsEnabled ? partitionPinnedNav(teamPins, personalPins, pinResolvable) : []),
-    [pinsEnabled, teamPins, personalPins, pinResolvable],
-  );
-  // SW-LNS-1: while searching, hide the Pinned shortcut section — pins are a
-  // one-click jump, not search results, and leaving them stacked above the match
-  // list reads as noise. The pin maps + toggles are still built so the context
-  // menu's pin/unpin item stays accurate on the matched rows.
-  const flatItems = useMemo(
-    () =>
-      search || byStage || changesView
-        ? baseFlatItems
-        : prependPinnedSection(baseFlatItems, pinnedItems, pinnedCollapsed),
-    [baseFlatItems, pinnedItems, pinnedCollapsed, search, byStage, changesView],
-  );
+  // The context view is one normal file list: the Pinned section is no longer prepended to it.
+  // Pins stay in the data and the API (the menu's pin/unpin, the rows' pin state).
+  const flatItems = baseFlatItems;
 
   // Is the row currently team- / personally-pinned? (drives the menu's pin vs unpin).
   const teamPinSet = useMemo(() => new Set(teamPins.map(normalizePinPath)), [teamPins]);

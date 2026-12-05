@@ -18,9 +18,18 @@ function fileEntry(path: string, content: string): FileEntry {
   return { name, path, is_dir: false, extension: extensionOf(name), size: content.length };
 }
 
-function dirEntry(path: string): FileEntry {
+function dirEntry(state: MockState, path: string): FileEntry {
   const name = path.slice(path.lastIndexOf("/") + 1);
-  return { name, path, is_dir: true, extension: null, size: null };
+  // As the real listing: a folder holding `dashboard.yml` carries the flag, and others omit it.
+  const hasManifest = state.contentFiles.get(`${path}/dashboard.yml`) != null;
+  return {
+    name,
+    path,
+    is_dir: true,
+    extension: null,
+    size: null,
+    ...(hasManifest ? { has_manifest: true } : {}),
+  };
 }
 
 /** Project the flat path→content store into a single directory listing: the
@@ -41,7 +50,7 @@ function listDirectory(state: MockState, dirPath: string): FileEntry[] {
       const dirName = rest.slice(0, slash);
       if (!seenDirs.has(dirName)) {
         seenDirs.add(dirName);
-        entries.push(dirEntry(`${prefix}${dirName}`));
+        entries.push(dirEntry(state, `${prefix}${dirName}`));
       }
     }
   }

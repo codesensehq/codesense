@@ -1080,21 +1080,22 @@ it("can leave Private through the Source picker after its initial scan stalls", 
   expect(useViewerStore.getState().navLens[key].source).toEqual({ kind: "clone" });
 });
 
-it("hides clone pins in Private and preserves them when the source is cleared", async () => {
+it("keeps the clone's pins, but draws no Pinned section, in Private and after the source is cleared", async () => {
   useViewerStore.setState({ statusNavPinnedPaths: { [key]: ["team-handbook.md"] } });
   render(
     <TooltipProvider>
       <TeamWorkspaceView teamKey={key} />
     </TooltipProvider>,
   );
-  await screen.findByTestId("pinned-row");
+  await screen.findAllByText("team-handbook");
+  expect(screen.queryByTestId("pinned-row")).toBeNull();
   act(() => selectPrivate());
   await screen.findByText("secret");
-  expect(screen.queryByTestId("pinned-row")).toBeNull();
   expect(screen.queryByRole("button", { name: "Unpin" })).toBeNull();
   expect(useViewerStore.getState().statusNavPinnedPaths[key]).toEqual(["team-handbook.md"]);
   fireEvent.click(screen.getByRole("button", { name: "Clear Private" }));
-  await screen.findByTestId("pinned-row");
+  await screen.findAllByText("team-handbook");
+  expect(screen.queryByTestId("pinned-row")).toBeNull();
   expect(useViewerStore.getState().statusNavPinnedPaths[key]).toEqual(["team-handbook.md"]);
 });
 

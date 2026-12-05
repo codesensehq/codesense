@@ -1447,7 +1447,7 @@ describe("PipelineStatusNav", () => {
     expect(screen.queryByTestId("pinned-section-header")).toBeNull();
   });
 
-  it("renders a personal pin as a leaf row at the top of the nav", () => {
+  it("adds no Pinned section to the context view, though a path is pinned", () => {
     mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
     render(
       <PipelineStatusNav
@@ -1457,113 +1457,10 @@ describe("PipelineStatusNav", () => {
         onFileSelect={onFileSelect}
       />,
     );
-    expect(screen.getByTestId("pinned-section-header")).toBeInTheDocument();
-    const rows = screen.getAllByTestId("pinned-row");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toHaveTextContent("fixes");
-    // Personal pin → no "Pinned for the team" marker.
-    expect(rows[0].querySelector('[aria-label="Pinned for the team"]')).toBeNull();
-  });
-
-  it("clicking a pinned DIR reveals the folder by drilling into it (not open-as-file)", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-        onDrillPathChange={onDrillPathChange}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("pinned-row"));
-    expect(onDrillPathChange).toHaveBeenCalledWith("/repo/fixes");
-    // A dir must NOT be routed through onFileSelect (would try to open a dir as a file).
-    expect(onFileSelect).not.toHaveBeenCalled();
-  });
-
-  it("clicking a pinned FILE opens it (onFileSelect with the abs path)", () => {
-    // A top-level doc is a file pin target.
-    const tree = makeTree({ docs: [{ fileName: "readme.md", filePath: "/repo/readme.md" }] });
-    mockStatusNavPinnedPaths = { "/repo": ["readme.md"] };
-    render(
-      <PipelineStatusNav
-        tree={tree}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-        onDrillPathChange={onDrillPathChange}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("pinned-row"));
-    expect(onFileSelect).toHaveBeenCalledWith("/repo/readme.md");
-    expect(onDrillPathChange).not.toHaveBeenCalled();
-  });
-
-  it("a pin whose target is gone renders dimmed (stale)", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["ghost/epic"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    const row = screen.getByTestId("pinned-row");
-    expect(row).toHaveTextContent("epic");
-    expect(row.className).toContain("opacity-50");
-  });
-
-  it("the hover unpin icon on a personal pin toggles it off", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
-    expect(mockToggleStatusNavPinPersonal).toHaveBeenCalledWith("/repo", "fixes");
-  });
-
-  it("collapsing the Pinned section hides the rows but keeps a count badge", () => {
-    mockStatusNavPinnedPaths = { "/repo": ["fixes"] };
-    render(
-      <PipelineStatusNav
-        tree={treeWithFixes()}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    expect(screen.getAllByTestId("pinned-row")).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("pinned-section-header"));
+    expect(screen.queryByTestId("pinned-section-header")).toBeNull();
     expect(screen.queryByTestId("pinned-row")).toBeNull();
-    // Count badge (collapsed) shows "1".
-    expect(screen.getByTestId("pinned-section-header")).toHaveTextContent("1");
-  });
-
-  it("right-clicking a pinned FILE row shows unpin only — no tree gestures (Delete/Rename)", () => {
-    const tree = makeTree({ docs: [{ fileName: "readme.md", filePath: "/repo/readme.md" }] });
-    mockStatusNavPinnedPaths = { "/repo": ["readme.md"] };
-    render(
-      <PipelineStatusNav
-        tree={tree}
-        repoPath="/repo"
-        selectedPath={null}
-        onFileSelect={onFileSelect}
-      />,
-    );
-    fireEvent.contextMenu(screen.getByTestId("pinned-row"));
-    // The pinned-row menu offers Unpin, and NOT the tree-row gestures that would
-    // misfire on a repo-relative pin path.
-    expect(screen.getByText("Unpin")).toBeInTheDocument();
-    expect(screen.queryByText("Delete")).toBeNull();
-    expect(screen.queryByText("Rename…")).toBeNull();
-    expect(screen.queryByText("Pin for me only")).toBeNull();
+    // The folder is still one ordinary row of the list.
+    expect(screen.getByText("fixes")).toBeInTheDocument();
   });
 
   it('context menu on a dir row offers "Pin for me only" and writes the personal pin', () => {

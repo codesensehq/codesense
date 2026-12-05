@@ -75,6 +75,7 @@ import {
 
 import { ScopeBadge, SourceRepoTint, type NavProvenance } from "../scope-badge";
 import { resolveFileScope } from "@/features/dashboard/lib/file-scope";
+import { resolveDashboardEntry } from "@/features/dashboard/lib/dashboard-entry";
 import { FileKindIcon, fileKindOf, type FileKind } from "@/shared/lib/icons/file-kind";
 import { useNavChange } from "@/features/git-sync/store/use-context-git-store";
 import { CHANGE_KIND_WORD, type NavChange } from "@/features/git-sync/lib/nav-changes";
@@ -262,6 +263,18 @@ export function renderRow(item: FlatNavItem, cb: RowInteractionModel): React.Rea
         />
       );
     case "generic-dir":
+      if (item.entry.has_manifest) {
+        return (
+          <DashboardDirRow
+            entry={item.entry}
+            isSelected={cb.selectedPath?.startsWith(`${item.entry.path}/`) ?? false}
+            onFileSelect={cb.onFileSelect}
+            onFileDoubleClick={cb.onFileDoubleClick}
+            onToggleExpand={cb.toggleGenericExpand}
+            onContextMenu={cb.onContextMenu}
+          />
+        );
+      }
       return (
         <GenericDirRow
           entry={item.entry}
@@ -1247,6 +1260,8 @@ function FileRowBase({
   showChangeLines,
   changeAction,
   starter,
+  kind,
+  onAltClick,
 }: {
   filePath: string;
   label: string;
@@ -1254,6 +1269,10 @@ function FileRowBase({
   onSelect: (filePath: string) => void;
   onFileDoubleClick?: (filePath: string) => void;
   onContextMenu?: (e: React.MouseEvent, filePath: string) => void;
+  /** The icon, when it isn't the one the file's name gives. */
+  kind?: FileKind;
+  /** ⌥-click: instead of opening. */
+  onAltClick?: () => void;
   /** Right-aligned badges (scope / shadow / metadata). Omitted ⇒ no badge span. */
   rightSlot?: React.ReactNode;
   /** The file's change against GitHub, if any: tints the name. */
@@ -1277,6 +1296,10 @@ function FileRowBase({
         type="button"
         className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer outline-none"
         onClick={(e) => {
+          if (onAltClick && e.altKey) {
+            onAltClick();
+            return;
+          }
           if (hasPlatformMod(e)) {
             sendTextToTerminal(filePath);
             return;
@@ -1285,7 +1308,7 @@ function FileRowBase({
         }}
         onDoubleClick={onFileDoubleClick ? () => onFileDoubleClick(filePath) : undefined}
       >
-        <FileKindIcon kind={fileKindOf(filePath)} className="cs-nav-ink" />
+        <FileKindIcon kind={kind ?? fileKindOf(filePath)} className="cs-nav-ink" />
         <span className={cn("truncate", changeNameClass(change))} data-change={change?.kind}>
           {label}
         </span>
@@ -1457,6 +1480,42 @@ const GenericDirRow = memo(function GenericDirRow({
         </button>
       )}
     </div>
+  );
+});
+
+/**
+ * A folder carrying a manifest, as one dashboard file of the list (no chevron). A click opens its
+ * entry page, as a file does; ⌥-click, or Show Contents in its menu, lists its files like a folder's.
+ */
+const DashboardDirRow = memo(function DashboardDirRow({
+  entry,
+  isSelected,
+  onFileSelect,
+  onFileDoubleClick,
+  onToggleExpand,
+  onContextMenu,
+}: {
+  entry: FileEntry;
+  isSelected: boolean;
+  onFileSelect: (filePath: string) => void;
+  onFileDoubleClick?: (filePath: string) => void;
+  onToggleExpand: (absolutePath: string) => void;
+  onContextMenu: (e: React.MouseEvent, filePath: string) => void;
+}) {
+  const openEntry = (open?: (path: string) => void) => () =>
+    void resolveDashboardEntry(entry.path).then((page) => open?.(page));
+  return (
+    <FileRowBase
+      filePath={entry.path}
+      label={entry.name}
+      kind="dashboard"
+      isSelected={isSelected}
+      // The path the row stands for is the folder (its menu, its drag); a click opens its entry.
+      onSelect={openEntry(onFileSelect)}
+      onFileDoubleClick={onFileDoubleClick ? openEntry(onFileDoubleClick) : undefined}
+      onAltClick={() => onToggleExpand(entry.path)}
+      onContextMenu={onContextMenu}
+    />
   );
 });
 
