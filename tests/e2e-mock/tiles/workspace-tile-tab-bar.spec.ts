@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 /**
  * With tiles on a workspace tile draws its terminals' tab bar: a workspace running three agents
  * shows three tabs, its active terminal's selected. A press on another tab shows that terminal,
- * and + New tab opens a fourth terminal in the workspace, selected.
+ * and + New tab's Terminal row opens a fourth terminal in the workspace, selected.
  */
 
 // The mock's second team, whose story workspace runs three agents.
@@ -88,8 +88,9 @@ test("a workspace tile draws a tab per terminal, shows one on a press and opens 
     "true",
   );
 
-  // + New tab opens a fourth terminal in the workspace, selected.
+  // + New tab's menu, Terminal row: a fourth terminal in the workspace, selected.
   await bar.getByRole("button", { name: "New tab" }).click();
+  await page.locator('[data-new-tab-row="Terminal"]').click();
   await expect(tabs).toHaveCount(4);
   const after = await workspaceOf(page, LEAD);
   expect(after.tabs).toHaveLength(4);

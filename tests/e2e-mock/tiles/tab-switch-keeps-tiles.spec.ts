@@ -148,6 +148,7 @@ test("picking a tab in one tile keeps the other tiles and their bodies @p0", asy
 test("+ New tab in one tile keeps the other tiles and their bodies @p0", async ({ page }) => {
   const shown = await open(page);
   await shown.bar.getByRole("button", { name: "New tab" }).click();
+  await page.locator('[data-new-tab-row="Terminal"]').click();
   await expect(shown.bar.getByRole("tab")).toHaveCount(3);
   await expectOthersKept(page, shown);
 });

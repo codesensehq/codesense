@@ -9,8 +9,8 @@
  * one waiting, crashed or offline and folded into +N gives +N its mark, as an agent tile's tab
  * does. A tab's tooltip adds its live folder and git branch, and an agent's its model and what it
  * is doing now. A press on a tab shows that terminal, ✕ and middle-click close it with the CLI
- * area's close verb (Hide when running, End when idle), + New tab opens a new terminal in the
- * workspace, and a double-click or F2 renames it. ⋯ and a right-click on a terminal's tab show
+ * area's close verb (Hide when running, End when idle), + New tab opens the menu every tile has (Terminal
+ * starts one in the workspace, Party opens its chat), and a double-click or F2 renames it. ⋯ and a right-click on a terminal's tab show
  * its menu (`WorkspaceTabMenu`); a joined tab's is its own. Every action is the CLI area's own,
  * for this tile's workspace (`useTileTabActions`).
  *
@@ -51,6 +51,7 @@ import {
   showAgentCli,
   useAgentChatShown,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { useCliInputNeeded } from "./agent-activity-row";
@@ -62,6 +63,7 @@ import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 import { SessionStatusMark } from "./session-status-mark";
 import { SessionTimersPopover } from "./session-timers-popover";
 import { RemoteTabBadge, TabMailGlyph, TabTimersGlyph, useTabFace } from "./terminal-tab-bar";
+import { TileNewTabMenu } from "./tile-new-tab-menu";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
@@ -272,6 +274,9 @@ export function WorkspaceTileTabBar({
   const problems = useProblemMarks(tabs);
   const problemsKey = problems.join();
   const view = useContext(TileTabsContext);
+  // + New tab opens the menu every tile has; its Terminal row starts a shell in this workspace.
+  const [newTabOpen, setNewTabOpen] = useState(false);
+  const workspace = useViewerStore((s) => s.workspaces[teamKey]?.find((w) => w.id === workspaceId));
   const dropGap = useTileDropGap(workspaceId);
   // The tile's cell: the workspace's own tab, then the tabs joined to it.
   const cell = view ? tabsOf(view.cells, workspaceId) : null;
@@ -340,7 +345,19 @@ export function WorkspaceTileTabBar({
         onClose={(key) =>
           isJoined(key) ? view?.onClose(workspaceId, key) : void actions.onCloseTab(key)
         }
-        onNewTab={actions.onNewShell}
+        onNewTab={workspace ? undefined : actions.onNewShell}
+        newTabMenu={
+          workspace && (
+            <TileNewTabMenu
+              teamKey={teamKey}
+              cell={workspaceId}
+              own={{ workspace, onNewShell: actions.onNewShell }}
+              onDone={() => setNewTabOpen(false)}
+            />
+          )
+        }
+        newTabOpen={newTabOpen}
+        onNewTabOpenChange={setNewTabOpen}
         onRename={actions.onRenameTab}
         canRename={(key) => !isJoined(key)}
         onDragPress={(e, key) => {

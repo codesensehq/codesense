@@ -239,6 +239,7 @@ async function build(page: Page, { secondTerminal = true } = {}) {
   const bar = barOf(page, ws);
   if (secondTerminal) {
     await bar.getByRole("button", { name: "New tab" }).click();
+    await page.locator('[data-new-tab-row="Terminal"]').click();
     await expect(bar.getByRole("tab")).toHaveCount(2);
   }
   await bar.getByRole("tab").first().click();

@@ -15,6 +15,7 @@ import {
   useNewTabAgents,
   useTileNewTabRows,
   type NewTabRow,
+  type WorkspaceTileRows,
 } from "@/features/viewer/lib/tile-new-tab-rows";
 
 const ROW =
@@ -41,12 +42,15 @@ export function TileNewTabMenu({
   teamKey,
   scopeId = teamKey,
   cell,
+  own,
   onDone,
 }: {
   teamKey: string;
   /** The tree the tile is in: the team's, or a shown workspace's own. */
   scopeId?: string;
   cell: string;
+  /** A workspace tile's: its terminal opens in the workspace, and the menu adds Party. */
+  own?: WorkspaceTileRows;
   /** A pick was made: the menu closes. */
   onDone(): void;
 }) {
@@ -61,6 +65,7 @@ export function TileNewTabMenu({
           teamKey={teamKey}
           scopeId={scopeId}
           cell={cell}
+          own={own}
           onAgents={() => setView("agents")}
           onDone={onDone}
           focusAgents={view === "back"}
@@ -77,6 +82,7 @@ function KindRows({
   teamKey,
   scopeId,
   cell,
+  own,
   onAgents,
   onDone,
   focusAgents,
@@ -84,12 +90,13 @@ function KindRows({
   teamKey: string;
   scopeId: string;
   cell: string;
+  own?: WorkspaceTileRows;
   onAgents(): void;
   onDone(): void;
   /** Focus Agent… on mount. */
   focusAgents: boolean;
 }) {
-  const rows = useTileNewTabRows(teamKey, cell, scopeId);
+  const rows = useTileNewTabRows(teamKey, cell, scopeId, own);
   const agentsRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusAgents) agentsRef.current?.focus();

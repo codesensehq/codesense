@@ -88,3 +88,38 @@ test("a folder workspace has no header row; ⌥⌘G opens its room among the cel
   await expect(partyTab.getByRole("tab")).toHaveAttribute("aria-selected", "true");
   await expect(composer).toBeFocused();
 });
+
+test("a workspace tile's + New tab menu opens its Party room as a tab @p0", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
+  await expect(page.locator("[data-strip-chip]").first()).toBeVisible();
+
+  const shellTab = page.locator('[data-tile-tab="demo-shell"]:visible');
+  const bar = page.getByRole("tablist").filter({ has: shellTab });
+  const plus = page.getByRole("button", { name: "New tab" }).first();
+
+  // + opens the menu every tile has: Terminal first-class with ⌘T, Party dimmed with no agent in.
+  await plus.click();
+  const menu = page.locator("[data-tile-new-tab-menu]");
+  await expect(menu.locator('[data-new-tab-row="Terminal"]')).toBeVisible();
+  await expect(menu.locator('[data-new-tab-row="Party"]')).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Escape");
+
+  const { room } = await seatInActiveRoom(page);
+  await plus.click();
+  const party = menu.locator('[data-new-tab-row="Party"]');
+  await expect(party).not.toHaveAttribute("aria-disabled", "true");
+  await expect(party).toContainText("G");
+  await party.click();
+
+  const partyTab = page.locator(`[data-tile-tab="party:${room}"]:visible`);
+  await expect(partyTab).toHaveCount(1);
+  await expect(partyTab.getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  await expect(bar.locator('[data-tile-tab="demo-shell"]')).toHaveCount(1);
+  await expect(
+    page.locator(
+      `[data-tile-body="party:${room}"][data-tile-shown="true"] textarea[aria-label="Compose message"]`,
+    ),
+  ).toBeFocused();
+});
