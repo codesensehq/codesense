@@ -67,9 +67,11 @@ test("main holds the tiles beside the nav, its strip in the title row, and the e
   await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
     1,
   );
-  // The bottom keeps its split, its Agents list beside it; under its line, the one CLI host holds
+  // The bottom keeps its split, its Agents list beside it; under its ▾ row, the one CLI host holds
   // its empty state, which says what it can show.
-  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  await expect(
+    page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
+  ).toBeVisible();
   const section = page.getByTestId("terminal-section");
   await expect
     .poll(async () => (await section.boundingBox())?.height)
@@ -322,7 +324,9 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
       ),
     )
     .toBe(w);
-  await expect(page.getByTestId("bottom-slot-no-workspace")).toHaveText("Bottom · No workspace");
+  await expect(
+    page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
+  ).toBeVisible();
   await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
   await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
 });
