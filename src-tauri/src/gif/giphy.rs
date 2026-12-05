@@ -2,7 +2,7 @@
 //! The GIPHY adapter: `/v1/gifs/search` and `/v1/gifs?ids=`, straight from this machine with the
 //! user's own key, every request carrying the rating.
 use super::transport::{classify, Transport};
-use super::{Found, GifError, GifProvider, Pingbacks, Provider, Rating, Rendition};
+use super::{Found, GifError, GifProvider, Page, Pingbacks, Provider, Rating, Rendition};
 use crate::commands::credential_store::Secret;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -12,6 +12,8 @@ const API: &str = "https://api.giphy.com/v1/gifs";
 /// The most results one search asks for: twice the limit, so results dropped by the rating or
 /// the rendition rule still leave enough.
 const MAX_FETCH: usize = 25;
+/// The largest `offset` GIPHY's search takes.
+const MAX_OFFSET: u32 = 4999;
 
 /// GIPHY with one key. `now_ms` dates a `Retry-After` given as an HTTP-date.
 pub(crate) struct Giphy {
@@ -42,6 +44,38 @@ impl Giphy {
         url
     }
 
+    /// One page of a search at `offset` (`None`: the first page, sent without one). GIPHY
+    /// over-fetches and drops results above the rating, so the next offset advances by the
+    /// results fetched, not by the ones kept; a page that came back short was the last.
+    async fn search_page(
+        &self,
+        query: &str,
+        rating: Rating,
+        limit: usize,
+        cursor: Option<u32>,
+    ) -> Result<Page, GifError> {
+        let fetch = (limit * 2).min(MAX_FETCH);
+        let fetch_text = fetch.to_string();
+        let offset = cursor.unwrap_or(0).min(MAX_OFFSET);
+        let offset_text = offset.to_string();
+        let mut pairs = vec![("q", query), ("limit", fetch_text.as_str())];
+        if cursor.is_some() {
+            pairs.push(("offset", offset_text.as_str()));
+        }
+        let data = self
+            .api_data(self.api_url("/search", &pairs, rating))
+            .await?;
+        let next = (data.len() >= fetch)
+            .then(|| offset.saturating_add(u32::try_from(data.len()).unwrap_or(u32::MAX)))
+            .filter(|next| *next <= MAX_OFFSET);
+        let found = data
+            .iter()
+            .filter_map(|gif| found(gif, rating))
+            .take(limit)
+            .collect();
+        Ok(Page { found, next })
+    }
+
     /// The `data` array of a GET, or the typed error. Log lines name the status or the failure,
     /// never the URL, which holds the key.
     async fn api_data(&self, url: url::Url) -> Result<Vec<Value>, GifError> {
@@ -70,19 +104,19 @@ impl GifProvider for Giphy {
         limit: usize,
     ) -> BoxFuture<'a, Result<Vec<Found>, GifError>> {
         Box::pin(async move {
-            let fetch = (limit * 2).min(MAX_FETCH).to_string();
-            let url = self.api_url(
-                "/search",
-                &[("q", query), ("limit", fetch.as_str())],
-                rating,
-            );
-            let data = self.api_data(url).await?;
-            Ok(data
-                .iter()
-                .filter_map(|gif| found(gif, rating))
-                .take(limit)
-                .collect())
+            let page = self.search_page(query, rating, limit, None).await?;
+            Ok(page.found)
         })
+    }
+
+    fn search_gifs_page<'a>(
+        &'a self,
+        query: &'a str,
+        rating: Rating,
+        limit: usize,
+        cursor: Option<u32>,
+    ) -> BoxFuture<'a, Result<Page, GifError>> {
+        Box::pin(self.search_page(query, rating, limit, cursor))
     }
 
     fn lookup_gifs<'a>(

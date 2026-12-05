@@ -10585,7 +10585,13 @@ export interface GifPageCandidate {
   previewData?: string;
 }
 export type GifSearchPageResult =
-  | { status: "ok"; provider: GifProvider; candidates: GifPageCandidate[] }
+  | {
+      status: "ok";
+      provider: GifProvider;
+      candidates: GifPageCandidate[];
+      /** The `cursor` of the next page of the same `query` search; null when there is none. */
+      next: number | null;
+    }
   | {
       status: "error";
       error:
@@ -10601,14 +10607,15 @@ export type GifSearchPageResult =
     };
 /** The Inbox pane's GIF search: exactly one of `query` and `ids`, as `gif_search` takes them.
  *  With `provider`, it is refused as `badQuery` before the key read unless that provider is
- *  still the active one. */
+ *  still the active one. With `cursor`, a `query` search returns the page starting there. */
 export const gifSearchPage = (
   team: InboxTeam,
   query: string | null,
   ids: string[] | null,
   limit: number | null,
   provider: GifProvider | null = null,
-) => invoke<GifSearchPageResult>("gif_search_page", { team, query, ids, limit, provider });
+  cursor: number | null = null,
+) => invoke<GifSearchPageResult>("gif_search_page", { team, query, ids, limit, provider, cursor });
 
 export type GifProviderPageResult =
   | { status: "ok"; provider: GifProvider }

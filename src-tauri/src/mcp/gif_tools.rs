@@ -68,6 +68,7 @@ pub(crate) async fn search_with(
         limit: params.limit,
         rating: params.rating.as_deref(),
         provider: params.provider.as_deref(),
+        cursor: None,
     };
     match gif::search(service, config, args).await {
         Ok((provider, candidates)) => serde_json::json!({

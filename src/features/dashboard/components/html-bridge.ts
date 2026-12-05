@@ -1587,12 +1587,13 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     return inboxWrite(ctx, "loadMedia", a, (team) => loadInboxMedia(team, id));
   },
   // The Inbox pane's GIF search; the host refuses it from any other frame. Resolves to
-  // `{status:"ok", candidates}`, each still as `previewData`, or `{status:"error", error}`.
+  // `{status:"ok", candidates, next}`, each still as `previewData` and `next` the `cursor` for the
+  // following page (null: none), or `{status:"error", error}`.
   gifSearch: async (args, ctx) => {
     const a = argObject(args, "gifSearch");
-    const { query, ids, limit, provider } = gifSearchArgs(a, "gifSearch");
+    const { query, ids, limit, provider, cursor } = gifSearchArgs(a, "gifSearch");
     return inboxWrite(ctx, "gifSearch", a, (team) =>
-      gifSearchPage(team, query, ids, limit, provider),
+      gifSearchPage(team, query, ids, limit, provider, cursor),
     );
   },
   // The provider the Inbox pane's GIF search would use, from the settings alone (no key read,

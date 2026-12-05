@@ -97,9 +97,9 @@ export const nativeGifAdapter: GifAdapterFactory = (team) => ({
         if (!currentOwner()) return { status: "error", error: "failed", message: NO_OWNER_MESSAGE };
         return gifProviderPage(team);
       case "gifSearch": {
-        const { query, limit, provider } = gifSearchArgs(a, verb);
+        const { query, limit, provider, cursor } = gifSearchArgs(a, verb);
         if (query === null) throw new Error("gifSearch: the composer searches by {query}");
-        return gifSearchPage(team, query, null, limit, granted(provider, verb));
+        return gifSearchPage(team, query, null, limit, granted(provider, verb), cursor);
       }
       case "gifPicked": {
         const { provider, id } = gifPickedArgs(a, verb);

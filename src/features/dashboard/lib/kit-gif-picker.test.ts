@@ -1139,3 +1139,159 @@ describe("kit.chat GIFs and Reduce Motion", () => {
     },
   );
 });
+
+describe("kit.chat.gifPicker: next page on scroll", () => {
+  const page = (ids: string[], next: number | null): Row => ({
+    status: "ok",
+    provider: "giphy",
+    candidates: ids.map((id) => candidate(id)),
+    next,
+  });
+  /** The results body as the browser would lay it out: 1000 px of grid in a 300 px window,
+   *  scrolled `top` px. The end is within one row (84 px) from 616. */
+  const scrollTo = (w: ReturnType<typeof world>, top: number) => {
+    const body = w.$(".gp-body")!;
+    Object.defineProperty(body, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(body, "clientHeight", { value: 300, configurable: true });
+    Object.defineProperty(body, "scrollTop", { value: top, configurable: true });
+    body.dispatchEvent(new Event("scroll"));
+  };
+  const cellIds = (w: ReturnType<typeof world>) =>
+    [...w.picker.root.querySelectorAll<HTMLElement>("[role=option]")].map((c) => c.id);
+  const searchesWithCursor = (w: ReturnType<typeof world>) =>
+    w.calls("gifSearch").filter(([, args]) => args?.cursor !== undefined);
+  const results = async (search: Row[]) => {
+    const w = world({ search });
+    w.picker.open();
+    await settle();
+    w.type("cat");
+    await pause();
+    return w;
+  };
+
+  it("fetches the next page once near the end, with the cursor, and appends it below", async () => {
+    const w = await results([page(["a1", "a2"], 2), page(["a3", "a2", "a4"], 5)]);
+    expect(w.calls("gifSearch")).toEqual([
+      ["gifSearch", { query: "cat", limit: 10, provider: "giphy" }],
+    ]);
+    scrollTo(w, 100);
+    expect(w.calls("gifSearch")).toHaveLength(1);
+    let answer!: (value: Row) => void;
+    w.act.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    scrollTo(w, 700);
+    scrollTo(w, 710);
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    expect(w.calls("gifSearch")[1]).toEqual([
+      "gifSearch",
+      { query: "cat", limit: 10, provider: "giphy", cursor: 2 },
+    ]);
+    answer(page(["a3", "a2", "a4"], 5));
+    await settle();
+    const cells = w.picker.root.querySelectorAll("[role=option]");
+    expect(cells).toHaveLength(4);
+    expect(w.picker.root.querySelectorAll("[role=listbox]")).toHaveLength(1);
+    // Clicking an appended cell stages that GIF.
+    cells[2].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(w.onStage.mock.calls[0][0].id).toBe("a3");
+  });
+
+  it("carries on from the cursor each page returns, then stops when none is returned", async () => {
+    const w = await results([page(["a1"], 2), page(["a2"], 3), page(["a3"], null)]);
+    scrollTo(w, 700);
+    await settle();
+    scrollTo(w, 700);
+    await settle();
+    expect(searchesWithCursor(w).map(([, args]) => args!.cursor)).toEqual([2, 3]);
+    expect(cellIds(w)).toHaveLength(3);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(3);
+  });
+
+  it("stops on an empty page, even when it names a cursor", async () => {
+    const w = await results([page(["a1", "a2"], 2), page([], 3)]);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    expect(cellIds(w)).toHaveLength(2);
+  });
+
+  it("stops on a page of GIFs already shown", async () => {
+    const w = await results([page(["a1", "a2"], 2), page(["a1", "a2"], 3)]);
+    scrollTo(w, 700);
+    await settle();
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    expect(cellIds(w)).toHaveLength(2);
+  });
+
+  it("asks for no next page when the first has no cursor", async () => {
+    const w = await results([page(["a1", "a2"], null)]);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch")).toHaveLength(1);
+  });
+
+  it("keeps the results on a failed fetch, doesn't loop, and a later scroll retries", async () => {
+    const w = await results([page(["a1", "a2"], 2), page(["a3"], null)]);
+    w.act.mockImplementationOnce(async () => {
+      throw new Error("offline");
+    });
+    scrollTo(w, 700);
+    await settle();
+    expect(cellIds(w)).toHaveLength(2);
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.calls("gifSearch")).toHaveLength(2);
+    w.act.mockImplementationOnce(async () => ({
+      status: "error",
+      error: "rateLimited",
+      message: "slow down",
+    }));
+    scrollTo(w, 710);
+    await settle();
+    expect(cellIds(w)).toHaveLength(2);
+    scrollTo(w, 720);
+    await settle();
+    expect(searchesWithCursor(w).map(([, args]) => args!.cursor)).toEqual([2, 2, 2]);
+    expect(cellIds(w)).toHaveLength(3);
+  });
+
+  it("a new query starts again from the first page, and a late page for the old one is dropped", async () => {
+    const w = await results([page(["a1", "a2"], 2)]);
+    let late!: (value: Row) => void;
+    w.act.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+    scrollTo(w, 700);
+    w.act.mockImplementationOnce(async () => page(["b1"], 2));
+    w.type("dog");
+    await pause();
+    late(page(["a9"], 3));
+    await settle();
+    expect(w.calls("gifSearch").at(-1)).toEqual([
+      "gifSearch",
+      { query: "dog", limit: 10, provider: "giphy" },
+    ]);
+    expect(cellIds(w)).toHaveLength(1);
+    scrollTo(w, 700);
+    await settle();
+    expect(w.calls("gifSearch").at(-1)).toEqual([
+      "gifSearch",
+      { query: "dog", limit: 10, provider: "giphy", cursor: 2 },
+    ]);
+  });
+
+  it("closing drops a page that lands late", async () => {
+    const w = await results([page(["a1", "a2"], 2)]);
+    let late!: (value: Row) => void;
+    w.act.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+    scrollTo(w, 700);
+    w.picker.close();
+    late(page(["a3"], 3));
+    await settle();
+    expect(cellIds(w)).toHaveLength(2);
+  });
+});
