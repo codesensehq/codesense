@@ -50,7 +50,8 @@ export interface TileTabsView {
   /** Calls `open` for each request (+ New tab, ⌥⇧⌘N) for `cell`'s + New tab menu, now and until
    *  the returned unsubscribe. */
   onNewTabRequest?(cell: string, open: () => void): () => void;
-  /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`). */
+  /** Before `cell`'s tabs in its bar (`TileTabBar`'s `leading`), drawn by its shown tab's frame
+   *  only: an area's workspace ▾, the file area's + Workspace. */
   leadingOf?(cell: string): ReactNode;
   /** A one-line bar at the top of `key`'s tab, under the tab bar and above the body's own panels
    *  (find): where else the file is open, for the file area's tabs. */
@@ -66,9 +67,6 @@ export interface TileTabsView {
   /** Renames a tab's label in place (a shell's or an agent's, as `canRename` says). */
   onRename?(cell: string, key: string, name: string): void;
   canRename?(key: string): boolean;
-  /** What starts `cell`'s tab row, before its tabs: an area's workspace ▾ on the tile that
-   *  carries it. */
-  leadingOf?(cell: string): ReactNode;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
   focused?: string | null;
   /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
@@ -216,7 +214,7 @@ function CellFrame({
       newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
       newTabOpen={newTabOpen}
       onNewTabOpenChange={setNewTabOpen}
-      leading={view.leadingOf?.(cell)}
+      leading={leading}
       controls={view.controlsOf?.(tabs.active, cell)}
       identity={view.identityOf?.(tabs.active)}
       menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
