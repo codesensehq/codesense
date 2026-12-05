@@ -4,6 +4,7 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 
 test.beforeEach(async ({ page }) => {
   await skipForemanLanding(page);
+  await seedLongChat(page);
   await page.addInitScript(() => {
     localStorage.setItem("mock.tilesBottomSlot", "on");
     localStorage.setItem("mock.tilesMainWorkspace", "on");
@@ -12,8 +13,109 @@ test.beforeEach(async ({ page }) => {
 
 /**
  * An agent's chat in a tile of main keeps its composer, and the hint line under it, at the foot of
- * the tile body: through a window resize and while the activity row above the composer changes.
+ * the tile body: through a window resize and while the activity row above the composer changes,
+ * and after Jump to latest scrolls its conversation back down, in main and in the bottom slot.
  */
+
+type Internals = {
+  invoke: (c: string, a?: Record<string, unknown>) => Promise<unknown>;
+  runCallback: (id: number, p: unknown) => void;
+};
+declare global {
+  interface Window {
+    __chatLast: number;
+    __emitInbox: (messageIds: number[]) => void;
+  }
+}
+
+/** Every thread read answers with a long log (enough rows to overflow a tile), and
+ *  `window.__chatLast` / `__emitInbox` land newer mail. */
+const seedLongChat = (page: Page) =>
+  page.addInitScript(() => {
+    window.__chatLast = 60;
+    const now = Date.now();
+    const make = (handle: string) => ({
+      handle,
+      roles: [],
+      messages: Array.from({ length: window.__chatLast }, (_, i) => {
+        const mine = (i + 1) % 3 === 0;
+        return {
+          id: i + 1,
+          team: { org: "acme", team: "widgets" },
+          from: mine ? "human" : handle,
+          fromName: mine ? "You" : "Scout",
+          to: mine ? handle : "human",
+          toName: mine ? "Scout" : "You",
+          toRole: null,
+          text: `line ${i + 1}: ${"lorem ipsum dolor sit amet ".repeat(((i + 1) % 4) * 3 + 1)}`,
+          contentType: "markdown",
+          createdAtMs: now - (100 - i) * 60_000,
+          inReplyTo: null,
+          via: null,
+          replyTo: null,
+          summary: null,
+          unread: false,
+          delivery: null,
+        };
+      }),
+    });
+    let inner: Internals | undefined;
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      get: () => inner,
+      set: (v: Internals) => {
+        const orig = v.invoke.bind(v);
+        const handlers: number[] = [];
+        window.__emitInbox = (messageIds) =>
+          handlers.forEach((h) =>
+            v.runCallback(h, {
+              event: "agent-inbox-changed",
+              id: 1,
+              payload: { changes: [{ team: { org: "acme", team: "widgets" }, messageIds }] },
+            }),
+          );
+        v.invoke = (cmd, args) => {
+          if (cmd === "plugin:event|listen" && args?.event === "agent-inbox-changed")
+            handlers.push(Number(args.handler));
+          if (cmd === "list_role_chat") return Promise.resolve(undefined);
+          return cmd === "list_session_inbox" || cmd === "list_thread_inbox"
+            ? Promise.resolve(make(String(args?.handle ?? args?.session ?? "x")))
+            : orig(cmd, args);
+        };
+        inner = v;
+      },
+    });
+  });
+
+/** Scrolls the chat up, lands newer mail, and clicks Jump to latest: the chat is back at its end. */
+async function jumpToLatest(page: Page) {
+  const msgs = tile(page).getByTestId("ibx-msgs");
+  await expect(msgs).toBeVisible();
+  await expect
+    .poll(() => msgs.evaluate((el) => el.scrollHeight > el.clientHeight + 200))
+    .toBe(true);
+  // The reader's scroll up has to hold: a layout settling as the chat loads can put it back.
+  await expect
+    .poll(async () => {
+      await msgs.evaluate((el) => (el.scrollTop = 0));
+      return msgs.evaluate((el) => el.scrollTop);
+    })
+    .toBe(0);
+  await page.waitForTimeout(300);
+  await expect.poll(() => msgs.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.evaluate(() => {
+    const ids = [window.__chatLast + 1, window.__chatLast + 2];
+    window.__chatLast += 2;
+    window.__emitInbox(ids);
+  });
+  const jump = tile(page).getByRole("button", { name: /Jump to latest/ });
+  await expect(jump).toBeVisible();
+  await jump.click();
+  await expect(jump).toBeHidden();
+  await expect
+    .poll(() => msgs.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThanOrEqual(1);
+}
 
 const TEAM_KEY = "acme/widgets:default";
 const ORG = "acme/widgets";
@@ -35,6 +137,19 @@ const gapBelowHint = (page: Page) =>
     if (!hint) return Number.NaN;
     return body.getBoundingClientRect().bottom - hint.getBoundingClientRect().bottom;
   });
+
+/** Opens the worker's agent in a tile beside main's content, as a Move to ▸ or a drop does. */
+const openScout = (page: Page) =>
+  page.evaluate(
+    async ([tiles, sessions, teamKey, org, beside]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+      const ref = { kind: "agent", org, team: "default", name: "scout" };
+      const rows = useInboxSessionsStore.getState().sessions;
+      openTerminalInTile(teamKey, ref, { beside, axis: "row", side: "after" }, rows);
+    },
+    [TILES, SESSIONS, TEAM_KEY, ORG, CONTENT_WS] as const,
+  );
 
 const expectAtFoot = async (page: Page) => {
   await expect(tile(page).getByPlaceholder("Message Scout")).toBeVisible();
@@ -67,16 +182,7 @@ test("a main tile's chat keeps its composer at the tile's foot through resizes a
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
   await holdLayout(page, TEAM_KEY);
-  await page.evaluate(
-    async ([tiles, sessions, teamKey, org, beside]) => {
-      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
-      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
-      const ref = { kind: "agent", org, team: "default", name: "scout" };
-      const rows = useInboxSessionsStore.getState().sessions;
-      openTerminalInTile(teamKey, ref, { beside, axis: "row", side: "after" }, rows);
-    },
-    [TILES, SESSIONS, TEAM_KEY, ORG, CONTENT_WS] as const,
-  );
+  await openScout(page);
   await expectAtFoot(page);
 
   for (const size of [
@@ -110,5 +216,39 @@ test("a main tile's chat keeps its composer at the tile's foot through resizes a
     body.querySelector(".ibx-split-term")!.appendChild(probe);
     probe.scrollIntoView({ block: "end" });
   });
+  await expectAtFoot(page);
+});
+
+test("Jump to latest in a main tile's chat leaves the composer at the tile's foot @p0", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1600, height: 1300 });
+  await page.goto(WORLD);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+  await holdLayout(page, TEAM_KEY);
+  await openScout(page);
+  await expectAtFoot(page);
+  await jumpToLatest(page);
+  await expectAtFoot(page);
+});
+
+test("Jump to latest in a bottom-slot tile's chat leaves the composer at the tile's foot @p0", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  // Main off, so the tiles draw in the bottom slot.
+  await page.addInitScript(() => localStorage.removeItem("mock.tilesMainWorkspace"));
+  await page.setViewportSize({ width: 1600, height: 1300 });
+  await page.goto(WORLD);
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+  expect(await mainSlotOn(page)).toBe(false);
+  await holdLayout(page, TEAM_KEY);
+  await page.evaluate(() => window.__stores!.useViewerStore.getState().setTerminalSplitRatio(0.1));
+  await openScout(page);
+  await expect(tile(page)).toHaveCount(1);
+  await expectAtFoot(page);
+  await jumpToLatest(page);
   await expectAtFoot(page);
 });
