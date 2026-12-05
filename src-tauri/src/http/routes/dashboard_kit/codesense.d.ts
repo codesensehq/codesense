@@ -1552,6 +1552,7 @@ declare namespace CodesenseSdk {
     }>;
     /** read · inbox:write */
     gifSearch(args?: {
+      cursor?: number;
       ids?: string[];
       limit?: number;
       org?: string;
@@ -1572,6 +1573,7 @@ declare namespace CodesenseSdk {
         width: number;
         [key: string]: unknown;
       }>;
+      next?: number | null;
       provider: "giphy" | "klipy";
       status: "ok";
       [key: string]: unknown;
