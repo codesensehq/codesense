@@ -15,6 +15,7 @@ import {
 import { usePaneFileDrop } from "../hooks/use-pane-file-drop";
 import { deliverMenuAction } from "./menu-action-delivery";
 import { hostedMenuRect } from "./hosted-menu-rect";
+import { useFrameShown } from "./use-frame-shown";
 import { HostMenuContext, type HostMenuRequest } from "@/features/shell/host-menu-context";
 import {
   registerFrame,
@@ -300,25 +301,6 @@ function dispatchFrameKey(
 /** What a doc's `sessions()` would return now, as a comparable key. Every live
  *  viewer asks on every roster write (heartbeats included), so the key is built
  *  once per change of either store, not once per viewer. */
-/** Whether `frame` is laid out on screen: false while it or an ancestor is
- *  `display:none` (an inactive kept-alive tab, a collapsed section) or it has no
- *  area. True where
- *  the browser can't tell. */
-function useFrameShown(frame: HTMLIFrameElement | null): boolean {
-  const [shown, setShown] = useState(true);
-  useEffect(() => {
-    if (!frame || typeof IntersectionObserver !== "function") return;
-    const observer = new IntersectionObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      if (entry)
-        setShown(entry.boundingClientRect.width > 0 && entry.boundingClientRect.height > 0);
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, [frame]);
-  return shown;
-}
-
 /** Whether the app window itself is on screen. */
 function useDocumentVisible(): boolean {
   const [shown, setShown] = useState(() => document.visibilityState !== "hidden");
