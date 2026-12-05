@@ -948,12 +948,14 @@
 /* The run-start avatar of the other side's messages, in a column the rest of the run keeps. */
 .ibx-m.in.av {
   position: relative;
-  padding-left: 28px;
+  padding-left: calc(var(--ibx-ov-av, 20px) + 8px);
 }
 .ibx-m.in.av > .ibx-av {
   position: absolute;
   left: 0;
   top: 0;
+  width: var(--ibx-ov-av, 20px);
+  height: var(--ibx-ov-av, 20px);
 }
 /* The record line's story link. */
 .ibx-ov-story {
@@ -963,9 +965,19 @@
 .ibx-ov-story:hover {
   text-decoration: underline;
 }
-/* XS or short: no avatar column; the sender's name and time lead the text. */
-.ibx-ov[data-avatars="false"] .ibx-m .ibx-av {
-  display: none;
+/* The avatar grows with the chat: small when XS, S or short, then 26 px at M and 34 px at L. */
+.ibx-ov[data-avatars="md"] {
+  --ibx-ov-av: 26px;
+}
+.ibx-ov[data-avatars="lg"] {
+  --ibx-ov-av: 34px;
+}
+.ibx-ov[data-avatars="md"] .ibx-m > .ibx-av {
+  font-size: 10.5px;
+}
+.ibx-ov[data-avatars="lg"] .ibx-m > .ibx-av {
+  font-size: 12.5px;
+  border-radius: 8px;
 }
 
 /* ---------- rail header ---------- */

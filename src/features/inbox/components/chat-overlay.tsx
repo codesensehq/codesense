@@ -515,7 +515,7 @@ export function ChatOverlay({
         data-head={layout.head}
         data-record={layout.record}
         data-pins={pinShape}
-        data-avatars={layout.avatars ? "true" : "false"}
+        data-avatars={layout.avatars}
         data-text={layout.textPx}
         style={{ ...style, fontSize: layout.textPx }}
         onFocus={(e) => {
@@ -730,7 +730,7 @@ export function ChatOverlay({
                 request={null}
                 defaultTo={handle}
                 quick
-                avatars={layout.avatars}
+                avatars
                 compact={compact}
                 threadHidden={composerOnly}
                 aboveComposer={activity}
