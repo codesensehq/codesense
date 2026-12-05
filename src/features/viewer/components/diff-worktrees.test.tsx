@@ -21,6 +21,7 @@ vi.mock("@/features/git-sync/lib/publish-set-source", () => ({
 }));
 vi.mock("@/features/git-sync/lib/source-redline-source", () => ({
   sourceChangeset: vi.fn(() => new Promise(() => {})),
+  sourceCommitGraph: vi.fn(() => new Promise(() => {})),
 }));
 const reads = vi.hoisted(() => ({ repos: [] as unknown[] }));
 vi.mock("../lib/use-source-diff", () => ({
@@ -29,6 +30,14 @@ vi.mock("../lib/use-source-diff", () => ({
     const files = enabled ? [{ path: "README.md", status: "modified" }] : null;
     return { files, loading: false, error: null, reload: () => {} };
   },
+  useSourceCommitGraph: () => ({
+    entries: [],
+    loading: false,
+    loadingMore: false,
+    error: null,
+    hasMore: false,
+    loadMore: () => {},
+  }),
   useSourceFileRedline: () => ({
     redline: { binary: false, status: "modified", before: "a", after: "b" },
     error: null,

@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { cn } from "@/lib/utils";
+import { useNow } from "@/shared/hooks/use-now";
+import { formatAgo } from "@/shared/lib/format-updated-ago";
 import { VirtualList, type VirtualListHandle } from "@/shared/components/virtual-list";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useAsyncGraphLayout } from "@/shared/lib/commit-graph/use-async-graph-layout";
@@ -12,8 +14,28 @@ import type { RefLabel, SourceCommitGraphEntry } from "@/features/git-sync/lib/t
 import { useSourceCommitGraph } from "../lib/use-source-diff";
 
 const ROW_H = 46;
+/** The diff tile's history rows: fixed 40 px so the rails of neighbouring rows line up. */
+const HISTORY_ROW_H = 40;
+const LANE_COLORS = [
+  "#58a6ff",
+  "#bc8cff",
+  "#f0883e",
+  "#39c5cf",
+  "#f778ba",
+  "#56d4bc",
+  "#8b9eff",
+  "#a5d6ff",
+];
+const WORKING_COLOR = "var(--cs-warning, #ffb900)";
+const laneColor = (lane: number) => LANE_COLORS[lane % LANE_COLORS.length];
 const LANE_W = 14;
 const NODE_R = 4;
+
+export interface WorkingSummary {
+  files: number;
+  added: number;
+  removed: number;
+}
 
 /** The pinned Working-tree node (index 0), the commits, then a load-more sentinel. */
 type RailItem =
@@ -51,7 +73,9 @@ function RefPill({ label }: { label: RefLabel }) {
   );
 }
 
-/** One commit row: the per-row SVG lanes + node dot, then sha / subject / refs. */
+/** One commit row: the per-row SVG lanes + node dot, then sha / subject / refs. In the
+ *  history variant the rows are 40 px, coloured by lane, two lines (subject, then
+ *  author · time · sha and the ref chips), and a merge commit's dot is hollow. */
 function CommitRow({
   entry,
   row,
@@ -59,6 +83,10 @@ function CommitRow({
   isHead,
   selected,
   onSelect,
+  compact,
+  history,
+  detached,
+  now,
 }: {
   entry: SourceCommitGraphEntry;
   row: CommitGraphRow;
@@ -66,17 +94,29 @@ function CommitRow({
   isHead: boolean;
   selected: boolean;
   onSelect: () => void;
+  compact: boolean;
+  history: boolean;
+  detached: boolean;
+  now: number;
 }) {
   const draw = commitRowDraw(row);
+  const rowH = history ? HISTORY_ROW_H : ROW_H;
   const width = Math.max(1, laneCount) * LANE_W;
   const cx = (lane: number) => (lane + 0.5) * LANE_W;
-  const cy = (y: number) => y * ROW_H;
+  const cy = (y: number) => y * rowH;
+  const isMerge = entry.parents.length > 1;
+  const nodeColor = history
+    ? laneColor(draw.nodeLane)
+    : isHead
+      ? "var(--primary)"
+      : "var(--foreground)";
   return (
     <button
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
       data-testid={`commit-row-${entry.sha}`}
+      data-merge={isMerge || undefined}
       className={cn(
         "flex h-full w-full items-stretch gap-2 rounded px-1 text-left transition-colors",
         selected ? "bg-[var(--muted)]" : "hover:bg-[var(--muted)]/50",
@@ -84,7 +124,7 @@ function CommitRow({
     >
       <svg
         width={width}
-        height={ROW_H}
+        height={rowH}
         className="shrink-0"
         aria-hidden
         style={{ overflow: "visible" }}
@@ -96,7 +136,7 @@ function CommitRow({
             y1={cy(s.y1)}
             x2={cx(s.x2)}
             y2={cy(s.y2)}
-            stroke="var(--border)"
+            stroke={history ? laneColor(Math.max(s.x1, s.x2)) : "var(--border)"}
             strokeWidth={1.5}
           />
         ))}
@@ -104,25 +144,47 @@ function CommitRow({
           cx={cx(draw.nodeLane)}
           cy={cy(0.5)}
           r={NODE_R}
-          fill={isHead ? "var(--primary)" : "var(--foreground)"}
-          stroke={isHead ? "var(--primary)" : "var(--background)"}
-          strokeWidth={isHead ? 2 : 1}
+          fill={history && isMerge ? "var(--background)" : nodeColor}
+          stroke={history && isMerge ? nodeColor : isHead ? "var(--primary)" : "var(--background)"}
+          strokeWidth={history && isMerge ? 2 : isHead ? 2 : 1}
         />
       </svg>
-      {/* One line so the row height stays a fixed ROW_H — the per-row SVG lane
-          geometry (`cy = y * ROW_H`) assumes it, and variable height would clip
-          the content + misalign the node dot on ref-decorated rows (review r1). */}
-      <span className="flex min-w-0 items-center gap-1.5">
-        <code className="shrink-0 text-[0.65rem] text-[var(--node-text-muted)]">
-          {entry.shortSha}
-        </code>
-        {entry.refs.map((r) => (
-          <RefPill key={`${r.kind}:${r.name}`} label={r} />
-        ))}
-        <span className="truncate text-xs text-[var(--foreground)]" title={entry.subject}>
-          {entry.subject}
+      {history ? (
+        <span className="flex min-w-0 flex-col justify-center">
+          <span className="truncate text-xs text-[var(--foreground)]" title={entry.subject}>
+            {entry.subject}
+          </span>
+          <span className="flex min-w-0 items-center gap-1.5 text-[0.65rem] text-[var(--node-text-muted)]">
+            <span className="truncate">
+              {entry.author} · {formatAgo(entry.committedAt * 1000, now)}
+              {compact ? "" : ` · ${entry.shortSha}`}
+            </span>
+            {isHead && detached && <span className="shrink-0">HEAD (detached)</span>}
+            {entry.refs
+              .filter((r) => !(r.kind === "head" && detached))
+              .map((r) => (
+                <RefPill key={`${r.kind}:${r.name}`} label={r} />
+              ))}
+          </span>
         </span>
-      </span>
+      ) : (
+        /* One line so the row height stays a fixed ROW_H — the per-row SVG lane
+           geometry (`cy = y * rowH`) assumes it, and variable height would clip
+           the content + misalign the node dot on ref-decorated rows (review r1). */
+        <span className="flex min-w-0 items-center gap-1.5">
+          {!compact && (
+            <code className="shrink-0 text-[0.65rem] text-[var(--node-text-muted)]">
+              {entry.shortSha}
+            </code>
+          )}
+          {entry.refs.map((r) => (
+            <RefPill key={`${r.kind}:${r.name}`} label={r} />
+          ))}
+          <span className="truncate text-xs text-[var(--foreground)]" title={entry.subject}>
+            {entry.subject}
+          </span>
+        </span>
+      )}
     </button>
   );
 }
@@ -138,11 +200,28 @@ export function CommitGraphRail({
   ws,
   worktreeNonce,
   activeTabSessionId,
+  selected,
+  onSelect,
+  compact = false,
+  history = false,
+  working,
 }: {
   ws: { id: string; cwd: string };
   worktreeNonce: number;
   /** SW-TP CAP-3: the active tab's sessionId — selected-sha state is per-tab now. */
   activeTabSessionId: string | undefined;
+  /** Controlled mode (the diff tile): the picked sha (null = Working tree) and its
+   *  setter replace the per-tab store selection. Both come together or not at all. */
+  selected?: string | null;
+  onSelect?: (sha: string | null) => void;
+  /** A narrow host: drop the short sha column and keep the subject. */
+  compact?: boolean;
+  /** The diff tile's drawing: 40 px two-line rows, lane colours, hollow merge dots, a lane
+   *  legend and the working-changes row with its summary. */
+  history?: boolean;
+  /** History only: the working changes' totals; `null` hides the row (nothing uncommitted);
+   *  `undefined` keeps it without a summary. */
+  working?: WorkingSummary | null;
 }) {
   const { entries, loading, loadingMore, error, hasMore, loadMore } = useSourceCommitGraph(
     ws.id,
@@ -157,16 +236,27 @@ export function CommitGraphRail({
   );
   const { layout, layoutFailed } = useAsyncGraphLayout(laneInput);
 
-  const selectedSha = useViewerStore((s) =>
+  const storeSha = useViewerStore((s) =>
     activeTabSessionId ? (s.sourceDiffSelectedSha[activeTabSessionId] ?? null) : null,
   );
-  const setSelectedSha = useViewerStore((s) => s.setSourceDiffSelectedSha);
+  const setStoreSha = useViewerStore((s) => s.setSourceDiffSelectedSha);
+  const controlled = onSelect !== undefined;
+  const selectedSha = controlled ? (selected ?? null) : storeSha;
+  const setSelectedSha = useCallback(
+    (_sessionId: string, sha: string | null) => {
+      if (onSelect) onSelect(sha);
+      else setStoreSha(_sessionId, sha);
+    },
+    [onSelect, setStoreSha],
+  );
 
   const headIndex = useMemo(
     () => entries.findIndex((e) => e.refs.some((r) => r.kind === "head")),
     [entries],
   );
 
+  const now = useNow(history, 60_000);
+  const hideWorking = history && working === null;
   const listRef = useRef<VirtualListHandle>(null);
   // RD-7: jump to HEAD ONCE on open (after the first layout settles), not on every
   // re-layout / page append — those must not yank the user's scroll.
@@ -177,53 +267,72 @@ export function CommitGraphRail({
     // (HEAD on a non-tip branch), leave it un-latched so a later page that brings
     // HEAD in still recenters (review r1). +1 for the pinned Working node at row 0.
     if (headIndex >= 0) {
-      listRef.current?.scrollToIndex(headIndex + 1, { align: "center" });
+      listRef.current?.scrollToIndex(headIndex + (hideWorking ? 0 : 1), { align: "center" });
       jumpedRef.current = true;
     }
-  }, [loading, entries.length, headIndex]);
+  }, [loading, entries.length, headIndex, hideWorking]);
+
+  // HEAD on a commit no local branch points at is a detached HEAD.
+  const detached = headIndex >= 0 && !entries[headIndex].refs.some((r) => r.kind === "local");
+  const rowH = history ? HISTORY_ROW_H : ROW_H;
 
   const items = useMemo<RailItem[]>(() => {
-    const rows: RailItem[] = [{ kind: "working" }];
+    const rows: RailItem[] = hideWorking ? [] : [{ kind: "working" }];
     entries.forEach((entry, index) =>
       rows.push({ kind: "commit", entry, row: layout.rows[index] ?? null, index }),
     );
     if (hasMore) rows.push({ kind: "sentinel" });
     return rows;
-  }, [entries, layout, hasMore]);
+  }, [entries, layout, hasMore, hideWorking]);
 
   const laneCount = Math.max(1, layout.width);
 
+  const renderWorking = useCallback(
+    () => (
+      <button
+        type="button"
+        onClick={() => setSelectedSha(activeTabSessionId ?? "", null)}
+        aria-pressed={selectedSha === null}
+        data-testid="commit-row-working"
+        className={cn(
+          "flex h-full w-full items-center gap-2 rounded px-1 text-left text-xs transition-colors",
+          selectedSha === null ? "bg-[var(--muted)]" : "hover:bg-[var(--muted)]/50",
+        )}
+      >
+        <span className="shrink-0" style={{ width: LANE_W }} aria-hidden>
+          <svg width={LANE_W} height={rowH}>
+            <circle
+              cx={LANE_W / 2}
+              cy={rowH / 2}
+              r={NODE_R}
+              fill="none"
+              stroke={history ? WORKING_COLOR : "var(--foreground)"}
+              strokeWidth={1.5}
+              strokeDasharray="2 2"
+            />
+          </svg>
+        </span>
+        {history ? (
+          <span className="flex min-w-0 flex-col justify-center">
+            <span className="font-medium text-[var(--foreground)]">Working changes</span>
+            {working && (
+              <span className="truncate text-[0.65rem] text-[var(--node-text-muted)]">
+                {working.files} {working.files === 1 ? "file" : "files"} · +{working.added} −
+                {working.removed} · not committed
+              </span>
+            )}
+          </span>
+        ) : (
+          <span className="font-medium text-[var(--foreground)]">Working tree</span>
+        )}
+      </button>
+    ),
+    [activeTabSessionId, selectedSha, setSelectedSha, history, working, rowH],
+  );
+
   const renderItem = useCallback(
     (item: RailItem) => {
-      if (item.kind === "working") {
-        return (
-          <button
-            type="button"
-            onClick={() => setSelectedSha(activeTabSessionId ?? "", null)}
-            aria-pressed={selectedSha === null}
-            data-testid="commit-row-working"
-            className={cn(
-              "flex h-full w-full items-center gap-2 rounded px-1 text-left text-xs transition-colors",
-              selectedSha === null ? "bg-[var(--muted)]" : "hover:bg-[var(--muted)]/50",
-            )}
-          >
-            <span className="shrink-0" style={{ width: LANE_W }} aria-hidden>
-              <svg width={LANE_W} height={ROW_H}>
-                <circle
-                  cx={LANE_W / 2}
-                  cy={ROW_H / 2}
-                  r={NODE_R}
-                  fill="none"
-                  stroke="var(--foreground)"
-                  strokeWidth={1.5}
-                  strokeDasharray="2 2"
-                />
-              </svg>
-            </span>
-            <span className="font-medium text-[var(--foreground)]">Working tree</span>
-          </button>
-        );
-      }
+      if (item.kind === "working") return renderWorking();
       if (item.kind === "sentinel") {
         return <LoadMoreSentinel onReach={loadMore} count={entries.length} loading={loadingMore} />;
       }
@@ -236,27 +345,44 @@ export function CommitGraphRail({
           isHead={item.index === headIndex}
           selected={selectedSha === item.entry.sha}
           onSelect={() => setSelectedSha(activeTabSessionId ?? "", item.entry.sha)}
+          compact={compact}
+          history={history}
+          detached={detached}
+          now={now}
         />
       );
     },
     [
-      activeTabSessionId,
+      renderWorking,
       selectedSha,
+      activeTabSessionId,
       setSelectedSha,
       laneCount,
       headIndex,
+      compact,
+      history,
+      detached,
+      now,
       loadMore,
       loadingMore,
       entries.length,
     ],
   );
 
+  // The history variant keeps its working-changes row above the graph's own states: what is
+  // uncommitted doesn't depend on the commit graph loading.
+  const pinnedWorking =
+    history && !hideWorking ? <div style={{ height: rowH }}>{renderWorking()}</div> : null;
+
   if (loading) {
     return (
-      <div className="space-y-1.5 p-1" aria-hidden data-testid="commit-graph-skeleton">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className="h-8 animate-pulse rounded bg-[var(--muted)]/50" />
-        ))}
+      <div>
+        {pinnedWorking}
+        <div className="space-y-1.5 p-1" aria-hidden data-testid="commit-graph-skeleton">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-8 animate-pulse rounded bg-[var(--muted)]/50" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -267,9 +393,12 @@ export function CommitGraphRail({
   // appending (the sentinel's key is stable on error, so it won't retry-loop).
   if (error && entries.length === 0) {
     return (
-      <p className="px-1 py-1 text-xs text-[var(--destructive)]" data-testid="commit-graph-error">
-        Couldn’t load the commit graph.
-      </p>
+      <div>
+        {pinnedWorking}
+        <p className="px-1 py-1 text-xs text-[var(--destructive)]" data-testid="commit-graph-error">
+          Couldn’t load the commit graph.
+        </p>
+      </div>
     );
   }
 
@@ -280,10 +409,11 @@ export function CommitGraphRail({
           Showing a linear view.
         </p>
       )}
+      {history && <LaneLegend entries={entries} layout={layout.rows} />}
       <VirtualList<RailItem>
         ref={listRef}
         items={items}
-        estimateSize={ROW_H}
+        estimateSize={rowH}
         overscan={8}
         getKey={(item) =>
           item.kind === "commit"
@@ -296,6 +426,43 @@ export function CommitGraphRail({
         data-testid={`commit-graph-rail-${ws.id}`}
         renderItem={renderItem}
       />
+    </div>
+  );
+}
+
+/** "All branches" and each local branch's lane colour, so a rail can be read by name. */
+function LaneLegend({
+  entries,
+  layout,
+}: {
+  entries: SourceCommitGraphEntry[];
+  layout: CommitGraphRow[];
+}) {
+  const lanes = useMemo(() => {
+    const out: { name: string; lane: number }[] = [];
+    entries.forEach((e, i) => {
+      for (const r of e.refs) {
+        if (r.kind === "local") out.push({ name: r.name, lane: layout[i]?.lane ?? 0 });
+      }
+    });
+    return out;
+  }, [entries, layout]);
+  return (
+    <div
+      data-testid="commit-graph-legend"
+      className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-1 pb-1 text-[0.65rem] text-[var(--node-text-muted)]"
+    >
+      <span>All branches</span>
+      {lanes.map((l) => (
+        <span key={l.name} className="inline-flex items-center gap-1">
+          <i
+            aria-hidden
+            className="inline-block h-0.5 w-3"
+            style={{ background: laneColor(l.lane) }}
+          />
+          {l.name}
+        </span>
+      ))}
     </div>
   );
 }
