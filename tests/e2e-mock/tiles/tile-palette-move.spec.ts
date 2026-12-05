@@ -118,7 +118,7 @@ test("the palette moves the acting tile's tab: Move Tab to… and Split Tab Righ
   await menu.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
-    .getByRole("menuitem", { name: /'s tile$/ })
+    .getByRole("menuitem", { name: /^(?!New tile)/ })
     .click();
 
   await expect.poll(async () => leavesOf(await shownTree(page))).toEqual([CONTENT_WS, INBOX]);

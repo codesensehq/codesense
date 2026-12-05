@@ -142,7 +142,10 @@ mod group_tool_tests {
         assert_eq!(by_name.0, "tile.minimize");
         let by_id = group_request("tile_restore", Some("t2"), None, "s").unwrap();
         assert_eq!(by_id.0, "tile.restore");
-        assert_eq!(group_request("tile_list", None, None, "s").unwrap().0, "tile.list");
+        assert_eq!(
+            group_request("tile_list", None, None, "s").unwrap().0,
+            "tile.list"
+        );
     }
 
     #[test]
