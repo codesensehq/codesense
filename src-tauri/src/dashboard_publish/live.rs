@@ -5701,7 +5701,6 @@ mod tests {
 
         // Free text, multi-grapheme, non-allowlisted, missing or extra args never reach the store.
         for bad in [
-            json!({"messageId": mine, "emoji": "🐙"}),
             json!({"messageId": mine, "emoji": "👍👍"}),
             json!({"messageId": mine, "emoji": "👍 "}),
             json!({"messageId": mine, "emoji": "x"}),
@@ -5729,6 +5728,9 @@ mod tests {
         assert_eq!(react(json!({"messageId": mine, "emoji": "👍"})).await["result"]["on"], false);
         assert_eq!(react(json!({"messageId": mine, "emoji": "👍", "remove": true})).await["result"]["on"], false);
         assert_eq!(reactions(&["reactions"]).await, json!([]));
+        // Any single emoji reaches the store, not only the quick strip's.
+        assert_eq!(react(json!({"messageId": mine, "emoji": "🐙"})).await["result"]["on"], true);
+        assert_eq!(react(json!({"messageId": mine, "emoji": "🐙"})).await["result"]["on"], false);
         for emoji in super::super::inbox::QUICK_REACTIONS {
             assert_eq!(react(json!({"messageId": mine, "emoji": emoji})).await["result"]["on"], true, "{emoji}");
         }

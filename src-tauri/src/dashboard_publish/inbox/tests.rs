@@ -1633,3 +1633,22 @@ async fn owner_actions_answer_failed_while_the_index_is_not_ready() {
         "not_found"
     );
 }
+
+#[test]
+fn react_args_accept_any_single_emoji_and_refuse_the_rest() {
+    for emoji in ["👍", "🦀", "🐙", "\u{2764}\u{FE0F}", "1\u{FE0F}\u{20E3}"] {
+        let args = ReactArgs::parse(json!({"messageId": 7, "emoji": emoji})).unwrap();
+        assert_eq!((args.message_id, args.emoji.as_str()), (7, emoji));
+    }
+    for bad in [
+        json!({"messageId": 7, "emoji": "👍👍"}),
+        json!({"messageId": 7, "emoji": "👍 "}),
+        json!({"messageId": 7, "emoji": "x"}),
+        json!({"messageId": 7, "emoji": ""}),
+        json!({"messageId": 0, "emoji": "🦀"}),
+        json!({"messageId": 7}),
+        json!({"messageId": 7, "emoji": "🦀", "reactor": "agent"}),
+    ] {
+        assert_eq!(ReactArgs::parse(bad.clone()).err(), Some("invalid_args"), "{bad}");
+    }
+}

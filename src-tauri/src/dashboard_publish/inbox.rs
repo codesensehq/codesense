@@ -512,7 +512,7 @@ pub(crate) async fn deliver(
 // ---- SV-INP-28: the owner's reactions (tapbacks) ----
 
 pub const REACT_PER_HOUR: u32 = 120;
-/// The quick six the phone page offers; free emoji text is never accepted.
+/// The quick six the phone page offers first; any single emoji `validate_emoji` accepts may be reacted.
 pub const QUICK_REACTIONS: [&str; 6] = ["😂", "\u{2764}\u{FE0F}", "👍", "😮", "🎉", "🔥"];
 
 // Serializes reaction reservations, apart from sends, so a slow send never holds a tapback.
@@ -532,7 +532,6 @@ impl ReactArgs {
         if args.message_id <= 0
             || args.message_id > 9_007_199_254_740_991
             || crate::weft::reactions::validate_emoji(&args.emoji).is_err()
-            || !QUICK_REACTIONS.contains(&args.emoji.as_str())
         {
             return Err("invalid_args");
         }
