@@ -91,6 +91,27 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "nav.show-context",
+          "label": "Show Context Tab",
+          "mac": "⌘⌥X",
+          "winLinux": "Ctrl+Alt+X",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-agents",
+          "label": "Show Agents Tab",
+          "mac": "⌘⌥I",
+          "winLinux": "Ctrl+Alt+I",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-workspaces",
+          "label": "Show Workspaces Tab",
+          "mac": "⌘⌥S",
+          "winLinux": "Ctrl+Alt+S",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "nav.open-note-switcher",
           "label": "Open Note Switcher",
           "mac": "⌘O",

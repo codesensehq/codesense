@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-import { LEFT_NAV_VIEWS, readNavViews, useLeftNavViewStore } from "./left-nav-view";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import {
+  LEFT_NAV_VIEWS,
+  readNavViews,
+  showNavViewOrCollapse,
+  useLeftNavViewStore,
+} from "./left-nav-view";
 
 describe("LEFT_NAV_VIEWS", () => {
   it("shows Context first, then Agents, then Workspaces", () => {
@@ -38,5 +45,41 @@ describe("useLeftNavViewStore", () => {
       p1: "agents",
       p2: "workspaces",
     });
+  });
+});
+
+describe("showNavViewOrCollapse", () => {
+  const TEAM = "org:team";
+  const navCollapsed = () => useViewerStore.getState().navCollapsed[TEAM] ?? false;
+  const shown = () => useLeftNavViewStore.getState().byProfile[""];
+
+  beforeEach(() => {
+    useViewerStore.setState({ navCollapsed: {} });
+    useLeftNavViewStore.setState({ byProfile: {} });
+  });
+
+  it("opens a collapsed nav on the tab", () => {
+    useViewerStore.getState().setNavCollapsed(TEAM, true);
+    showNavViewOrCollapse(TEAM, "agents");
+    expect(navCollapsed()).toBe(false);
+    expect(shown()).toBe("agents");
+  });
+
+  it("switches an open nav to another tab without collapsing it", () => {
+    showNavViewOrCollapse(TEAM, "workspaces");
+    expect(navCollapsed()).toBe(false);
+    expect(shown()).toBe("workspaces");
+  });
+
+  it("collapses an open nav that already shows the tab", () => {
+    showNavViewOrCollapse(TEAM, "agents");
+    showNavViewOrCollapse(TEAM, "agents");
+    expect(navCollapsed()).toBe(true);
+    expect(shown()).toBe("agents");
+  });
+
+  it("collapses on Context, the default tab, with nothing chosen yet", () => {
+    showNavViewOrCollapse(TEAM, "context");
+    expect(navCollapsed()).toBe(true);
   });
 });

@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-05T05:50:41.381Z",
+  "generatedAt": "2026-12-05T19:12:39.386Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 106,
+  "totalCount": 109,
   "groups": [
     {
       "slug": "global",
@@ -90,6 +90,27 @@
           "label": "Quick Open File",
           "mac": "⌘P",
           "winLinux": "Ctrl+P",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-context",
+          "label": "Show Context Tab",
+          "mac": "⌘⌥X",
+          "winLinux": "Ctrl+Alt+X",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-agents",
+          "label": "Show Agents Tab",
+          "mac": "⌘⌥I",
+          "winLinux": "Ctrl+Alt+I",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "nav.show-workspaces",
+          "label": "Show Workspaces Tab",
+          "mac": "⌘⌥S",
+          "winLinux": "Ctrl+Alt+S",
           "menu": "(not in menu)"
         },
         {

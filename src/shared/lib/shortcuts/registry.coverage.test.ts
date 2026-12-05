@@ -128,7 +128,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
     // The file area's Send: + 1 (viewer.send-to-workspace — ⇧⌘S).
     // Hide or show the file area: + 1 (viewer.toggle-file-area — ⌥⌘B).
-    expect(SHORTCUT_ACTIONS).toHaveLength(121);
+    // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
+    expect(SHORTCUT_ACTIONS).toHaveLength(124);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -708,6 +709,8 @@ describe("NAV_AXES", () => {
     expect(NAV_AXES.map((a) => a.label)).toEqual([
       // SV-3: back and forward over the teams and workspaces switched between.
       "Team History",
+      // Tiles on: ⌥⌘X, ⌥⌘I and ⌥⌘S show the nav's Context, Agents and Workspaces tab.
+      "Nav Tab",
       "Story Workspace",
       "Terminal Tab",
       "Epic Group",

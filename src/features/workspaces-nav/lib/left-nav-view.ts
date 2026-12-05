@@ -9,6 +9,8 @@ import { create } from "zustand";
 
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
+import { navDrawnCollapsed } from "@/shared/stores/nav-drawn";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 export type LeftNavView = "agents" | "context" | "workspaces";
 
@@ -92,4 +94,21 @@ export function useNavViewsOn(): boolean | null {
 export function showLeftNavView(view: LeftNavView): void {
   const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;
   useLeftNavViewStore.getState().setView(principal, view);
+}
+
+/**
+ * The nav hotkeys' one move: `view` is already showing in an open nav, so collapse it (the ⌘B
+ * path); otherwise open the nav if it was collapsed and show `view`.
+ */
+export function showNavViewOrCollapse(teamKey: string, view: LeftNavView): void {
+  const viewer = useViewerStore.getState();
+  const principal = useLocalProfileStore.getState().status?.active?.principal ?? NO_PROFILE;
+  const shown = useLeftNavViewStore.getState().byProfile[principal] ?? DEFAULT_VIEW;
+  const collapsed = navDrawnCollapsed(viewer, teamKey);
+  if (!collapsed && shown === view) {
+    viewer.setNavCollapsed(teamKey, true);
+    return;
+  }
+  if (collapsed) viewer.setNavCollapsed(teamKey, false);
+  showLeftNavView(view);
 }

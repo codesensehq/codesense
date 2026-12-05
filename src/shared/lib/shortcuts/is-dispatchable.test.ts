@@ -61,6 +61,9 @@ const registered = (id: string): ShortcutAction => {
 const TEAM_ALLOWED_ON_SETTINGS = [
   "nav.open-workspace",
   "nav.quick-open",
+  "nav.show-context",
+  "nav.show-agents",
+  "nav.show-workspaces",
   "nav.open-note-switcher",
   "nav.focus-left-search",
   "viewer.toggle-terminal",
