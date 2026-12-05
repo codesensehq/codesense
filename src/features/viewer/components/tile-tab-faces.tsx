@@ -7,14 +7,17 @@
  *
  * Faces are pure: the window reads a tab's data and hands it in.
  */
-import { createContext, useContext } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import {
+  Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
   Lock,
+  Monitor,
   PenTool,
+  Settings,
   Users,
 } from "lucide-react";
 
@@ -34,7 +37,7 @@ import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { isExcalidrawFile, isImageFile } from "@/features/viewer/lib/tile-doc-file";
 import { basename, dirname } from "@/shared/lib/path";
 import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
-import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { pageNameOfKey, tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
 import { MiddleTruncate } from "./middle-truncate";
@@ -208,10 +211,18 @@ export function tabFaceOfKey(
       // A page faces as its viewer tab did: the title its registration gives.
       const ref = tileRefOfKey(key);
       const path = ref?.kind === "page" ? ref.path : key;
-      return { key, kind, name: resolveVirtualTabTitle(path) ?? path };
+      const icon = PAGE_ICONS[pageNameOfKey(key) ?? ""];
+      return { key, kind, name: resolveVirtualTabTitle(path) ?? path, ...(icon ? { icon } : {}) };
     }
   }
 }
+
+/** The icons the file area's pages wear on their tabs: the ones their menu rows show. */
+const PAGE_ICONS: Record<string, ReactNode> = {
+  agents: <Bot size={12} className="opacity-70" />,
+  settings: <Settings size={12} className="opacity-70" />,
+  machines: <Monitor size={12} className="opacity-70" />,
+};
 
 const SEVERITY_CLASS: Record<DocBadgeSeverity, string> = {
   info: "bg-muted text-muted-foreground",

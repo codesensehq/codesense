@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  globalOnlyReason,
+  isFileAreaPageKey,
   checkTileOpen,
   LIVE_ELSEWHERE_REASON,
   PAGE_REF_REASON,
@@ -368,4 +370,24 @@ describe("a file outside its team's content", () => {
       expect(parseTileRef({ ...ref, path }).ok).toBe(false);
     },
   );
+});
+
+describe("the pages that open in the file area", () => {
+  it("are Agents, Settings and machine settings, with or without an argument", () => {
+    for (const key of ["page:agents", "page:agents/scout", "page:settings", "page:machines"])
+      expect(isFileAreaPageKey(key), key).toBe(true);
+    for (const key of ["page:scratch", "page:workspaces", "inbox:acme", "page:"])
+      expect(isFileAreaPageKey(key), key).toBe(false);
+  });
+
+  it("mark Settings and machine settings as global-only, with the reason", () => {
+    expect(globalOnlyReason("page:settings")).toBe(
+      "Settings apply to the whole app, so they open here only.",
+    );
+    expect(globalOnlyReason("page:machines")).toBe(
+      "Machine settings apply to this Mac, so they open here only.",
+    );
+    expect(globalOnlyReason("page:agents")).toBeNull();
+    expect(globalOnlyReason("doc:acme:core/a.md")).toBeNull();
+  });
 });

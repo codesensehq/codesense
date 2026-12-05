@@ -124,6 +124,36 @@ export function tileKeyOf(ref: TileRef): string {
   }
 }
 
+/** The name of the page a page tile key holds (`page:agents/scout` is `agents`), or null for a
+ *  key that is not a page's. */
+export function pageNameOfKey(key: string): string | null {
+  if (!key.startsWith("page:")) return null;
+  const [name = ""] = key.slice("page:".length).split("/");
+  return name || null;
+}
+
+/** The pages that open in the file area, beside nav files, rather than in main's workspace. */
+const FILE_AREA_PAGES: ReadonlySet<string> = new Set(["agents", "settings", "machines"]);
+
+/** Whether a page tile key opens in the file area. */
+export function isFileAreaPageKey(key: string): boolean {
+  const name = pageNameOfKey(key);
+  return name !== null && FILE_AREA_PAGES.has(name);
+}
+
+/** The pages that belong to the whole app or this Mac, so they stay in the file area: the reason
+ *  line says so where a send or drag would move one into a workspace. */
+const GLOBAL_ONLY_PAGES: Readonly<Record<string, string>> = {
+  settings: "Settings apply to the whole app, so they open here only.",
+  machines: "Machine settings apply to this Mac, so they open here only.",
+};
+
+/** Why the tab `key` is global-only (it opens in the file area only), or null when it is not. */
+export function globalOnlyReason(key: string): string | null {
+  const name = pageNameOfKey(key);
+  return name === null ? null : (GLOBAL_ONLY_PAGES[name] ?? null);
+}
+
 const VIRTUAL_PAGE = /^virtual:\/\/([a-z0-9][a-z0-9-]{0,63})(.*)$/s;
 
 /**
