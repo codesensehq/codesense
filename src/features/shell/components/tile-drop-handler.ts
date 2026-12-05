@@ -103,6 +103,7 @@ import {
 } from "@/shared/tiling/zones";
 
 import { pinEdgeBand, pinEdgeZoneAt, type PinEdgeHit } from "@/features/shell/lib/pin-edge-zone";
+import { FILE_AREA_DEFAULT_SPLIT, isFileAreaOpen } from "@/shared/stores/file-area-state";
 
 /** A press that may become a tile drag. */
 export interface TileDragPress {
@@ -255,6 +256,8 @@ interface DragTarget {
   pin: PinEdgeHit;
   /** `gap` is among the file area's tabs, not the source's own bar or another tile's. */
   area?: boolean;
+  /** `area` is the closed area's band in the top row, which has no strip to mark a gap in. */
+  band?: boolean;
 }
 
 /** The scopes a drag from outside every tree can drop in: the team's foreground and the own tree
@@ -270,6 +273,57 @@ function dropScopesOf(teamKey: string): string[] {
 /** The file area's tab bar as drawn, or null while it draws none. */
 function fileAreaBar(): HTMLElement | null {
   return fileAreaBarEl();
+}
+
+/** The drop band's labelled width: a narrower band shows no label, and the status line names the
+ *  drop. */
+const AREA_BAND_LABEL_PX = 96;
+const AREA_BAND_INSET = 4;
+
+/** The closed file area as a drop target: the band in the top row over main's right half, where
+ *  the area's tabs sit once it opens, its hit box (the whole row over that half) and the outline of
+ *  the space the area takes. Null while the area is open, or the row or title bar isn't drawn. */
+interface AreaBand {
+  rect: ZoneRect;
+  hit: DOMRect;
+  landing: ZoneRect;
+  label: string;
+}
+
+function closedAreaBand(teamKey: string, pinned: boolean): AreaBand | null {
+  const state = useViewerStore.getState();
+  if (isFileAreaOpen(state.fileArea)) return null;
+  const row = document.querySelector<HTMLElement>("[data-testid='main-file-area-row']");
+  const title = document.querySelector<HTMLElement>("[data-testid='title-bar']");
+  const r = row?.getBoundingClientRect();
+  const t = title?.getBoundingClientRect();
+  if (!r || !t || r.width <= 0 || t.height <= 0) return null;
+  // The area fills main with no workspace open, else it takes main's right share of the row.
+  const noWorkspace = (state.workspaces[teamKey]?.length ?? 0) === 0;
+  const left = noWorkspace
+    ? r.left
+    : r.left + (state.fileArea.split ?? FILE_AREA_DEFAULT_SPLIT) * r.width;
+  // With a pinned edge in the window the band stops where its band starts.
+  const right = pinned ? Math.min(r.right, pinEdgeBand(windowRect()).left) : r.right;
+  const width = right - left - AREA_BAND_INSET;
+  if (width <= 0) return null;
+  const x = left + AREA_BAND_INSET;
+  return {
+    rect: {
+      left: x,
+      top: t.top + AREA_BAND_INSET,
+      width,
+      height: t.height - 2 * AREA_BAND_INSET,
+    },
+    hit: new DOMRect(left, t.top, right - left, t.height),
+    landing: {
+      left: x,
+      top: r.top + AREA_BAND_INSET,
+      width: r.right - AREA_BAND_INSET - x,
+      height: r.height - 2 * AREA_BAND_INSET,
+    },
+    label: width >= AREA_BAND_LABEL_PX ? "Move to file area" : "",
+  };
 }
 
 /** The key a drag of `source` would put in the file area: a file or an agent, as a tab or as a
@@ -312,6 +366,8 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   // The file area's own tab bar: a tile's file dropped on it becomes a tab there.
   const intoArea = fileAreaKeyOf(teamKey, start, source);
   let areaBar: { rect: DOMRect; tabs: BarTab[] } | null = null;
+  // The band that stands for the file area while it is closed.
+  let closedBand: AreaBand | null = null;
   const bar = (source.kind === "tab" || outside) && press.bar ? barTabs(press.bar) : null;
   const name = press.name ?? nameOfSource(scope, start, source);
   // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
@@ -351,6 +407,9 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         pin: null,
         area: true,
       };
+    // Checked before the zones: it holds the top row only, where no tile has any.
+    if (closedBand && inside(closedBand.hit, point))
+      return { gap: 0, join: null, zone: null, tiles: [], pin: null, area: true, band: true };
     const join = bars.find((b) => inside(b.rect, point)) ?? null;
     if (join)
       return { gap: reorderGap(point.x, join.tabs), join, zone: null, tiles: [], pin: null };
@@ -363,7 +422,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   };
 
   const show = (point: DragPoint) => {
-    const { gap, join, zone, tiles, pin, area } = targetAt(point);
+    const { gap, join, zone, tiles, pin, area, band } = targetAt(point);
     document.body.style.cursor = refusal && gap === null ? NOT_ALLOWED_CURSOR : "";
     setTileDragView({
       source,
@@ -372,11 +431,19 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
       tiles,
       zone,
       gap:
-        gap === null
+        gap === null || band
           ? null
           : { cell: area ? FILE_AREA_CELL : (join?.cell ?? source.cell), index: gap },
       pinEdge: pinnable
         ? { rect: pinEdgeBand(windowRect()), live: pin === "pin", label: pinLabel }
+        : null,
+      areaBand: closedBand
+        ? {
+            rect: closedBand.rect,
+            live: !!band,
+            label: closedBand.label,
+            landing: band ? closedBand.landing : null,
+          }
         : null,
     });
     if (join) showHint(`Join as tab: ${tileNameOf(scope, join.cell)}`);
@@ -417,6 +484,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         bars = outside ? [] : joinBars(teamKey, start, source);
         const shownBar = intoArea ? fileAreaBar() : null;
         areaBar = shownBar ? barTabs(shownBar) : null;
+        closedBand = intoArea && !shownBar ? closedAreaBand(teamKey, pinEdgeSlot() !== null) : null;
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
         // save that rebuilds the same tree is no change. So does a dragged terminal ending,
         // exiting or hidden.

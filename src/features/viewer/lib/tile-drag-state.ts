@@ -25,6 +25,10 @@ export interface TileDragView {
   /** The pinned edge, offered to a one-tab tile while a pinned edge is in the window: its band,
    *  live while the pointer is in it, and what a drop there does. Absent otherwise. */
   pinEdge?: { rect: ZoneRect; live: boolean; label: string } | null;
+  /** The closed file area, offered to a file while the area is closed: a band in the top row
+   *  over where the area will open, live while the pointer is on it, with the landing outline
+   *  of the area then. Absent otherwise. */
+  areaBand?: { rect: ZoneRect; live: boolean; label: string; landing: ZoneRect | null } | null;
 }
 
 let view: TileDragView | null = null;

@@ -395,3 +395,55 @@ test("a file tab in a slot's workspace dragged onto a drop zone of its tiles spl
   await page.getByTestId("status-line").getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => slotLayout(page)).toBe(before);
 });
+
+test("with the file area closed, a file tile dragged shows a dim band in the top row, lit and labelled over it; the drop opens the area with the file, and undo closes it @p0", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await openApp(page);
+  expect(await newWorkspace(page, "Sprint")).toBe("ws:sprint");
+  await expect(page.locator(`[data-filepath="${docPath("guide.md")}"]`)).toBeVisible({
+    timeout: 30_000,
+  });
+  // Guide as a tile of Sprint: open it in the area, send it to the workspace, close the area.
+  await navRow(page, "guide").click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [GUIDE], active: GUIDE });
+  await areaTab(page, "guide").click({ button: "right" });
+  await page.getByRole("menuitem", { name: /^Send to workspace/ }).click();
+  await page.getByRole("menuitem", { name: /^Sprint\s*here/ }).click();
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [], active: null });
+  const tile = page.locator(
+    `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${GUIDE}"] [role="tab"]`,
+  );
+  await expect(tile).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("file-area")).toHaveCount(0);
+  const before = await layout(page);
+  const from = (await tile.boundingBox())!;
+  const row = (await page.getByTestId("main-file-area-row").boundingBox())!;
+  const title = (await page.getByTestId("title-bar").boundingBox())!;
+
+  await page.mouse.move(from.x + 20, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 60, from.y + 60, { steps: 6 });
+  // Dim from the start of the drag, with no landing outline yet.
+  const band = page.locator("[data-area-drop-band]");
+  await expect(band).toHaveAttribute("data-live", "false");
+  await expect(page.locator("[data-area-landing]")).toHaveCount(0);
+  // The pointer on the row over main's right half lights it, with the area's landing outline.
+  await page.mouse.move(row.x + row.width * 0.75, title.y + title.height / 2, { steps: 12 });
+  await expect(band).toHaveAttribute("data-live", "true");
+  await expect(band).toHaveText("Move to file area");
+  await expect(page.locator("[data-area-landing]")).toBeVisible();
+  await expect(page.getByTestId("status-line")).toContainText("file area");
+  await page.mouse.up();
+
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [GUIDE], active: GUIDE });
+  await expect(page.getByTestId("file-area")).toBeVisible();
+  expect(await layout(page)).not.toContain(GUIDE);
+  await expect(band).toHaveCount(0);
+
+  // One step: the undo restores the tile and closes the area.
+  await runShortcut(page, "viewer.undo-tile-layout");
+  await expect.poll(() => fileArea(page)).toEqual({ tabs: [], active: null });
+  expect(await layout(page)).toBe(before);
+});
