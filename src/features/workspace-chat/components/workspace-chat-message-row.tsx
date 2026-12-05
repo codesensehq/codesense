@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { memo } from "react";
 
+import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import type { PendingSend } from "@/shared/lib/pending-sends";
 import { MessageMedia } from "@/features/inbox/components/message-media";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
@@ -9,7 +10,9 @@ import { MessageReactions } from "@/features/inbox/components/message-reactions"
 
 import type { ChatIdentity } from "./workspace-chat-body";
 import { chatMediaAttachment, chatMediaLoader } from "../lib/chat-media-loader";
+import type { ChatFaceSize } from "../lib/chat-face-size";
 import { formatMessageTime } from "../lib/format-time";
+import { roleLabelColour } from "../lib/role-colour";
 import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 /** How tall a media-only message's image may be; click it for the full size. A message with
@@ -23,6 +26,8 @@ export interface WorkspaceChatMessageRowProps {
   isHuman: boolean;
   avatarGlyph: string;
   roleColour: string;
+  /** The side of the sender's face, in px; the chat sets it from its own width. */
+  faceSize?: ChatFaceSize;
   /** The person's send this row stands for while the log does not show it yet. */
   send?: PendingSend;
   onRetry?: (clientId: string) => void;
@@ -50,6 +55,7 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
   isHuman,
   avatarGlyph,
   roleColour,
+  faceSize = 28,
   send,
   onRetry,
   onDismiss,
@@ -61,7 +67,9 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
   const style: React.CSSProperties = {
     ["--wc-role" as string]: identity?.color ?? roleColour,
     ["--wc-handle" as string]: identity?.color ?? roleColour,
+    ["--wc-face" as string]: `${faceSize}px`,
   };
+  const role = identity?.role?.trim();
 
   const media = chatMediaAttachment(message);
   const hasText = message.text.trim() !== "";
@@ -90,11 +98,29 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
       {...dataAttrs}
     >
       <span className="wc-msg__ava" aria-hidden="true">
-        {identity?.initials ?? avatarGlyph}
+        <AgentFaceView
+          face={
+            identity?.face ?? {
+              kind: "mark",
+              text: identity?.initials ?? avatarGlyph,
+              color: isHuman ? "var(--wc-accent)" : (identity?.color ?? roleColour),
+            }
+          }
+          size={faceSize}
+        />
       </span>
       <div className="wc-msg__body">
         <div className="wc-msg__hdr">
           <span className="wc-msg__handle">{name}</span>
+          {role && (
+            <span
+              className="wc-msg__rolelabel"
+              data-testid="workspace-chat-role"
+              style={{ ["--wc-rolelabel" as string]: roleLabelColour(role, message.from) }}
+            >
+              {role}
+            </span>
+          )}
           {identity ? (
             <>
               {identity.tag && <span className="wc-msg__tag">{identity.tag}</span>}

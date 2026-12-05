@@ -11,6 +11,7 @@ import {
 import { WorkspaceChatCompose } from "@/features/workspace-chat/components/workspace-chat-compose";
 import { WorkspaceChatArchiveBanner } from "@/features/workspace-chat/components/workspace-chat-archive-banner";
 import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
+import { resolveAgentFace } from "@/features/viewer/lib/agent-list-view";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useWorkspaceChatActions } from "@/features/workspace-chat/hooks/use-workspace-chat-actions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
@@ -53,6 +54,14 @@ export function chatIdentity(
     name,
     color: p.color,
     initials: initials(name),
+    face:
+      p.kind === "human"
+        ? undefined
+        : resolveAgentFace(
+            { avatar: undefined, agentRevision: undefined, handle: from, displayName: name },
+            { name },
+          ),
+    role: p.roles[0],
     tag: view.me === from ? "this session" : undefined,
     machine: p.machine,
   };

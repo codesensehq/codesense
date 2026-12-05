@@ -4,6 +4,9 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PendingSend } from "@/shared/lib/pending-sends";
 import type { WorkspaceChatMessage } from "@/tauri/commands";
 
+import { faceKey, type AgentFace } from "@/features/viewer/lib/agent-list-view";
+
+import { useChatFaceSize } from "../lib/chat-face-size";
 import type { ChatDensity } from "../lib/chat-density";
 import { colourForHandle, initialForHandle } from "../lib/role-colour";
 
@@ -16,6 +19,10 @@ export interface ChatIdentity {
   name: string;
   color: string;
   initials: string;
+  /** The sender's face; without one, the row draws its initials as a mark. */
+  face?: AgentFace;
+  /** The role the sender holds, shown as a coloured label by its name. */
+  role?: string;
   tag?: string;
   machine?: string;
 }
@@ -96,6 +103,8 @@ function useStableIdentify(identify: WorkspaceChatBodyProps["identify"]) {
       prev.name === next.name &&
       prev.color === next.color &&
       prev.initials === next.initials &&
+      prev.role === next.role &&
+      (prev.face ? faceKey(prev.face) : null) === (next.face ? faceKey(next.face) : null) &&
       prev.tag === next.tag &&
       prev.machine === next.machine
     )
@@ -151,6 +160,8 @@ export function WorkspaceChatBody({
     return first?.messageId ?? null;
   }, [messages, unreadAfter, unreadExclude]);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyEl, setBodyEl] = useState<HTMLDivElement | null>(null);
+  const faceSize = useChatFaceSize(bodyEl);
   // Was the FIRST paint for this message set still pending? The near-bottom
   // threshold below is right for incremental appends but wrong for the first
   // paint of a long log, where scrollTop = 0 but we must land on the newest
@@ -223,7 +234,10 @@ export function WorkspaceChatBody({
   return (
     <div
       className="wc-body"
-      ref={bodyRef}
+      ref={(el) => {
+        bodyRef.current = el;
+        setBodyEl(el);
+      }}
       tabIndex={0}
       role="log"
       aria-live="polite"
@@ -276,6 +290,7 @@ export function WorkspaceChatBody({
               isHuman={isHuman}
               avatarGlyph={initialForHandle(msg.from, msg.fromName)}
               roleColour={colourForHandle(msg.from)}
+              faceSize={faceSize}
               send={send}
               onRetry={onRetry}
               onDismiss={onDismiss}
