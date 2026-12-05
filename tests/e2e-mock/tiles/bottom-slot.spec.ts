@@ -963,8 +963,7 @@ test("a saved full screen CLI still shows the slot at its saved size, and opens 
   expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
 });
 
-// fixme: new workspace never took focus, pre-existing (it passed only while the + sat in the place).
-test.fixme("the strip's + opens a new workspace in the slot, focused @p1", async ({ page }) => {
+test("the strip's + opens a new workspace in the slot, focused @p1", async ({ page }) => {
   await openSlot(page);
   const active = () =>
     page.evaluate(
@@ -978,20 +977,20 @@ test.fixme("the strip's + opens a new workspace in the slot, focused @p1", async
   expect(await active()).not.toBe(before);
   const strip = page.getByRole("navigation", { name: "Open work" });
   await expect(strip.getByRole("button", { name: /Untitled/ }).first()).toBeVisible();
-  // It shows in the place's tile host, the only one, and focus is in the place.
+  // It shows in the place's tile host, the only one, and focus is in the new workspace's tile.
   expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
+  const id = (await active())!;
   await expect
-    .poll(async () => {
-      const box = await (await place(page)).boundingBox();
-      const focus = await page.evaluate(() => {
-        const el = document.activeElement;
-        if (!el || el === document.body) return null;
-        const r = el.getBoundingClientRect();
-        return { y: r.y, bottom: r.bottom };
-      });
-      return Boolean(
-        box && focus && focus.y >= box.y - 1 && focus.bottom <= box.y + box.height + 1,
-      );
-    })
+    .poll(() =>
+      page.evaluate(
+        (ws) => document.activeElement?.closest(`[data-tile-body="${ws}"]`) != null,
+        id,
+      ),
+    )
     .toBe(true);
+  const box = await (await place(page)).boundingBox();
+  const tile = await page.locator(`[data-tile-body="${id}"]`).boundingBox();
+  expect(box && tile && tile.y >= box.y - 1 && tile.y + tile.height <= box.y + box.height + 1).toBe(
+    true,
+  );
 });

@@ -74,7 +74,7 @@ import {
 import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 
 import { useAgentListProjectionStore } from "./agent-list-projection";
-import { focusActiveWorkspaceTerminal } from "./focus-cascade";
+import { activateAndFocus, focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
 import { rememberAgentLaunch } from "./agent-launch-retry";
 import { openInMain } from "./main-open-redirect";
@@ -153,6 +153,9 @@ export async function newNamedWorkspace(
     createdBy,
   });
   showInViewer(teamKey, id, cwd, createdBy === "person");
+  // A person's open asks for the focus, as a pill's press does: the tile's own mount-time focus
+  // yields to a control that holds it, such as the + that was pressed.
+  if (createdBy === "person") activateAndFocus({ teamKey, workspaceId: id });
   return id;
 }
 
