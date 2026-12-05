@@ -7,6 +7,13 @@ import { cn } from "@/lib/utils";
 
 import { LEFT_NAV_VIEWS, type LeftNavView } from "../lib/left-nav-view";
 
+/** The switch's track, and a segment on it, off and on: main's workspace pills in the title bar
+ *  wear exactly these, so the two read as one kind of control. */
+export const SWITCH_TRACK = "gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]";
+export const SWITCH_SEGMENT = "h-6 rounded px-1";
+export const SWITCH_SEGMENT_ON = "bg-background font-medium text-foreground shadow-sm";
+export const SWITCH_SEGMENT_OFF = "text-muted-foreground hover:text-foreground";
+
 /**
  * The left nav's switch: Context, Agents or Workspaces, one radio group (arrow keys move and
  * choose). Agents carries the Inbox's needs-you count, so it shows from any view.
@@ -35,7 +42,7 @@ export function LeftNavToggle({
         role="radiogroup"
         aria-label="Nav: Context, Agents or Workspaces"
         data-testid="left-nav-toggle"
-        className="grid w-full grid-cols-3 gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]"
+        className={cn("grid w-full grid-cols-3", SWITCH_TRACK)}
         onKeyDown={onKeyDown}
       >
         {LEFT_NAV_VIEWS.map(({ id, label }, i) => {
@@ -54,10 +61,9 @@ export function LeftNavToggle({
               data-nav-view={id}
               aria-label={count ? `${label}, ${count} need you` : label}
               className={cn(
-                "flex h-6 min-w-0 items-center justify-center gap-1 rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                on
-                  ? "bg-background font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
+                "flex min-w-0 items-center justify-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                SWITCH_SEGMENT,
+                on ? SWITCH_SEGMENT_ON : SWITCH_SEGMENT_OFF,
               )}
               onClick={() => onChange(id)}
             >

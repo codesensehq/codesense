@@ -46,6 +46,12 @@ export const TRAFFIC_LIGHT_WIDTH = 78;
  *     layout preset · full-screen EXIT · epic-repos) ride here behind a divider
  *     so the EXIT toggle is always visible top-right.
  *
+ * With main a slot (tiles on, `tilesMainWorkspace`) the row is the window's top row, in cells over
+ * the columns below: the nav cell (traffic lights and the repo) spans the nav's column, so the
+ * repo truncates only with it, and the next cell spans main's column and holds main's workspace
+ * pills (`OpenWorkStrip`, portaled in from main's slot). There is no separate strip row. What the
+ * cells leave of the row stays title bar, room for a later cell.
+ *
  * Drag region: the outer container is `titlebar-drag` + `startDragging`;
  * interactive children are auto-excluded from drag via the
  * `-webkit-app-region: no-drag` CSS rule on `.titlebar-drag button`.
@@ -97,6 +103,11 @@ export function TitleBar() {
   const setConsoleSwitcherSlot = useUiStore((s) => s.setConsoleSwitcherSlot);
   // The traffic lights overlay the row only on macOS.
   const trafficLights = isMac();
+  // With main a slot, main's workspace pills sit in this row, in a cell over main's column, and
+  // the nav cell (window controls and repo) spans the nav's column.
+  const topRow = mainSlot && !isConsole;
+  const setTopRowWorkspaceSlot = useUiStore((s) => s.setTopRowWorkspaceSlot);
+  const mainColumn = useUiStore((s) => (topRow ? s.mainColumn : null));
   // The window's first F6 stop.
   const landmarkRef = useLandmark("title-bar");
   // With the tiles flag on, the Inbox's count is here while the Inbox is neither placed nor pinned.
@@ -108,6 +119,30 @@ export function TitleBar() {
       live = false;
     };
   }, []);
+
+  // The window controls' clearance and the identity menu, in the nav cell or at the row's start.
+  const navParts = (
+    <>
+      {/* macOS traffic-light clearance. */}
+      {trafficLights && (
+        <div
+          data-testid="title-bar-traffic-lights"
+          style={{ width: TRAFFIC_LIGHT_WIDTH }}
+          className="flex-shrink-0 h-10"
+          aria-hidden="true"
+        />
+      )}
+
+      {/* SW-OC-28: whose space you're in, anchored where macOS users look for it;
+          tabs or pills flow from it to the right. Capped so a long name can't
+          starve the lane — it truncates instead. Pinned to row 1. */}
+      <div
+        className={`flex min-w-0 max-w-64 ${topRow ? "flex-shrink" : "flex-shrink-0"} h-10 items-center self-start`}
+      >
+        <IdentityMenu />
+      </div>
+    </>
+  );
 
   return (
     <div
@@ -125,27 +160,32 @@ export function TitleBar() {
           if (trafficLights && e.clientX < TRAFFIC_LIGHT_WIDTH) return;
           startDragging(e);
         }}
-        className={`@container/titlebar min-h-10 flex items-start${trafficLights ? "" : " pl-3"}`}
+        className={`@container/titlebar min-h-10 flex items-start${trafficLights || topRow ? "" : " pl-3"}`}
       >
-        {/* macOS traffic-light clearance. */}
-        {trafficLights && (
+        {topRow ? (
+          // The nav cell: over the nav's column, so the repo's name truncates only with the nav.
           <div
-            data-testid="title-bar-traffic-lights"
-            style={{ width: TRAFFIC_LIGHT_WIDTH }}
-            className="flex-shrink-0 h-10"
-            aria-hidden="true"
-          />
+            data-testid="title-bar-nav-cell"
+            className={`flex h-10 min-w-0 flex-shrink-0 items-center self-start overflow-hidden border-r border-border pr-1.5${trafficLights ? "" : " pl-3"}`}
+            style={
+              mainColumn
+                ? { width: Math.max(mainColumn.left, trafficLights ? TRAFFIC_LIGHT_WIDTH : 0) }
+                : undefined
+            }
+          >
+            {navParts}
+          </div>
+        ) : (
+          <>
+            {navParts}
+            <div
+              className="mx-1.5 flex-shrink-0 h-10 self-start flex items-center"
+              aria-hidden="true"
+            >
+              <div className="h-4 w-px bg-border/70" />
+            </div>
+          </>
         )}
-
-        {/* SW-OC-28: whose space you're in, anchored where macOS users look for it;
-            tabs or pills flow from it to the right. Capped so a long name can't
-            starve the lane — it truncates instead. Pinned to row 1. */}
-        <div className="flex min-w-0 max-w-64 flex-shrink-0 h-10 items-center self-start">
-          <IdentityMenu />
-        </div>
-        <div className="mx-1.5 flex-shrink-0 h-10 self-start flex items-center" aria-hidden="true">
-          <div className="h-4 w-px bg-border/70" />
-        </div>
 
         {/* Middle region — doc tabs (viewer/shared) OR, in console, the slot the
             single WorkspaceTray is portaled into (the workspace switcher). The
@@ -153,7 +193,7 @@ export function TitleBar() {
             menu, so the lane gets the rest of the row. */}
         <div
           data-testid="title-bar-middle"
-          className={`flex-1 min-w-0 min-h-10 flex ${isConsole ? "items-start" : "items-end"}`}
+          className={`flex-1 min-w-0 min-h-10 flex ${isConsole || topRow ? "items-start" : "items-end"}`}
         >
           {/* SLW-FX-11 (bug 2): the `ViewerTabs` strip mounts when there's
               something to show — a resolved repo (`tabRepoPath`) OR persisted open
@@ -164,6 +204,17 @@ export function TitleBar() {
               (SW-EW-24 AC-6). */}
           {!isConsole && !mainSlot && (hasTabs || (workspace !== null && tabRepoPath)) && (
             <ViewerTabs repoPath={effectiveTabRepoPath} />
+          )}
+          {topRow && (
+            // Main's workspace pills, portaled in from main's slot, in a cell over main's column.
+            // What the cell leaves of the row (and its own empty space) is title bar: it drags
+            // the window.
+            <div
+              ref={setTopRowWorkspaceSlot}
+              data-testid="title-bar-workspaces"
+              className="flex h-10 min-w-0 items-center"
+              style={{ flex: mainColumn ? `0 1 ${mainColumn.width}px` : "1 1 0px" }}
+            />
           )}
           {isConsole && (
             <div

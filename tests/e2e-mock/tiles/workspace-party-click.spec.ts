@@ -5,10 +5,10 @@ import { skipForemanLanding } from "./fixtures/app-layout";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A folder workspace's Party (`?tiles=on`): once a live session's room is the workspace's, the
- * header (drawn with its name before anyone joins) shows Party, and a click opens the room as a
- * Party tab among the workspace cell's own tabs, its composer focused. A second click selects
- * that tab: never a second one.
+ * A folder workspace's Party (`?tiles=on`): it has no header row (its strip pill names it), so
+ * Party chat opens from ⌥⌘G. Once a live session's room is the workspace's, the key opens the room
+ * as a Party tab among the workspace cell's own tabs, its composer focused. Pressed again it
+ * selects that tab: never a second one.
  */
 
 // The agents world's team, whose active workspace is the team's content folder.
@@ -50,30 +50,30 @@ const seatInActiveRoom = (page: Page) =>
     return { room, workspaceId: ws.id, kind: ws.kind };
   }, TEAM_KEY);
 
-test("a folder workspace's Party opens its room among the cell's tabs, then focuses it @p0", async ({
+test("a folder workspace has no header row; ⌥⌘G opens its room among the cell's tabs, then focuses it @p0", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
   await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
-  await expect(page.getByTestId("workspace-header-title")).toBeVisible();
-  await expect(page.getByTestId("workspace-header-party")).toHaveCount(0);
+  await expect(page.locator("[data-strip-chip]").first()).toBeVisible();
+  await expect(page.getByTestId("workspace-header")).toHaveCount(0);
 
   const { room, kind } = await seatInActiveRoom(page);
   expect(kind).toBe("generic");
   expect(room).toMatch(/^generic:\//);
-  const party = page.getByTestId("workspace-header-party");
-  await expect(party).toBeVisible();
-  await expect(party).toHaveAttribute("aria-pressed", "false");
+  // Still no header, and no Party button: the room is one key away.
+  await expect(page.getByTestId("workspace-header-party")).toHaveCount(0);
 
-  await party.click();
+  const shell = page.locator('[data-tile-tab="demo-shell"]:visible').getByRole("tab");
+  await shell.focus();
+  await page.keyboard.press("ControlOrMeta+Alt+KeyG");
   const partyTab = page.locator(`[data-tile-tab="party:${room}"]:visible`);
   await expect(partyTab).toHaveCount(1);
   await expect(partyTab.getByRole("tab")).toHaveAttribute("aria-selected", "true");
   // It sits in the workspace cell's own tab bar, beside the workspace's terminals.
   const bar = page.getByRole("tablist").filter({ has: partyTab });
   await expect(bar.locator('[data-tile-tab="demo-shell"]')).toHaveCount(1);
-  await expect(party).toHaveAttribute("aria-pressed", "true");
   // The room's composer takes the keys.
   const composer = page.locator(
     `[data-tile-body="party:${room}"][data-tile-shown="true"] textarea[aria-label="Compose message"]`,
@@ -83,7 +83,7 @@ test("a folder workspace's Party opens its room among the cell's tabs, then focu
   // Away to a terminal and back: the same tab is focused, never a second.
   await bar.locator('[data-tile-tab="demo-shell"]').getByRole("tab").click();
   await expect(partyTab.getByRole("tab")).toHaveAttribute("aria-selected", "false");
-  await party.click();
+  await page.keyboard.press("ControlOrMeta+Alt+KeyG");
   await expect(partyTab).toHaveCount(1);
   await expect(partyTab.getByRole("tab")).toHaveAttribute("aria-selected", "true");
   await expect(composer).toBeFocused();

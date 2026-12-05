@@ -18,8 +18,18 @@
  * changing on one item draws that chip again and no other. The strip is the window's `strip` F6
  * stop.
  */
-import { BookOpen, Layers, PenLine, Plus, Terminal, X } from "lucide-react";
-import { memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { BookOpen, ChevronDown, Layers, PenLine, Plus, Terminal, X } from "lucide-react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -29,6 +39,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import {
+  SWITCH_SEGMENT,
+  SWITCH_SEGMENT_OFF,
+  SWITCH_SEGMENT_ON,
+  SWITCH_TRACK,
+} from "@/features/workspaces-nav/components/left-nav-toggle";
 import {
   useInboxSessionsStore,
   useWatchInboxSessions,
@@ -38,6 +55,7 @@ import { useSlotAreas } from "@/features/shell/slots/slot-areas";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
+import { startDragging } from "@/shared/lib/titlebar";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -65,6 +83,7 @@ import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { useTeamSurfaceStore, useTreeStoryStatus } from "../lib/team-surface-store";
 import { hideWorkspace } from "../lib/terminal-close";
 import { overflowLabel } from "../lib/tile-chrome-fit";
+import { foldToFit } from "../lib/top-row-fold";
 import type { WorkspaceGroup } from "../lib/workspace-groups";
 import { storyNeeds, type NeedsYouRow } from "../lib/workspace-header-model";
 import { publishStripOrder, syncStripSlots } from "../stores/strip-slots-store";
@@ -83,6 +102,12 @@ const anyWorking = (counts: MarkCounts | undefined) =>
 const CHIP_CLASS =
   "flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded px-1.5 hover:bg-accent/40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
 
+/** A pill in the title bar: a segment of the nav switch's track, text only. */
+const SEGMENT_CLASS = cn(
+  "flex min-w-0 items-center gap-1 whitespace-nowrap px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  SWITCH_SEGMENT,
+);
+
 export interface OpenWorkStripProps {
   teamKey: string;
   /** A satellite window's strip: its one workspace, selected. */
@@ -91,6 +116,9 @@ export interface OpenWorkStripProps {
   leading?: ReactNode;
   /** Controls pinned to the strip's right end (the CLI's, in the pane). */
   trailing?: ReactNode;
+  /** Main's workspace pills in the title bar: the items as a segmented group, text only, that
+   *  folds into "+N" from what fits in its cell. */
+  topRow?: boolean;
 }
 
 /** Closes `ws`'s tiles and keeps its agents: a story's workspace closes and keeps its
@@ -114,11 +142,20 @@ export function joinName(...words: Array<string | false | null | undefined>): st
   return words.filter(Boolean).join(", ");
 }
 
-/** A workspace's name as its chip draws it: a never-saved one gets a pen and italics. */
-export function UnsavedName({ label, unsaved }: { label: string; unsaved: boolean }) {
+/** A workspace's name as its chip draws it: a never-saved one gets a pen (unless `pen` is off, for
+ *  a text-only pill) and italics. */
+export function UnsavedName({
+  label,
+  unsaved,
+  pen = true,
+}: {
+  label: string;
+  unsaved: boolean;
+  pen?: boolean;
+}) {
   return (
     <>
-      {unsaved && (
+      {unsaved && pen && (
         <PenLine
           aria-hidden
           size={10}
@@ -155,6 +192,7 @@ export function OpenWorkStrip({
   satellite = false,
   leading,
   trailing,
+  topRow = false,
 }: OpenWorkStripProps) {
   // F6 enters the strip at the bottom slot's label, when it leads the row.
   const landmarkRef = useLandmark("strip", true, "[data-slot-label]");
@@ -190,6 +228,36 @@ export function OpenWorkStrip({
     .slice(NUMBERED)
     .flatMap((id) => (id !== null && byId.has(id) ? [byId.get(id)!] : []));
 
+  if (topRow) {
+    return (
+      <nav
+        ref={landmarkRef}
+        aria-label="Open work"
+        data-testid="open-work-strip"
+        data-top-row=""
+        className="flex h-10 min-w-0 flex-1 items-center gap-1 overflow-hidden px-1.5 text-xs"
+        // Its empty space is the title bar's: it drags the window, as the rest of the row does.
+        onMouseDown={startDragging}
+      >
+        {leading}
+        <TopRowPills
+          teamKey={teamKey}
+          slots={shown}
+          byId={byId}
+          activeId={activeId}
+          groups={groups}
+          pastNumbered={folded}
+          marks={marks}
+          after={bottomSlot ? <NewWorkspaceButton teamKey={teamKey} /> : null}
+        />
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          <GroupMenuButton teamKey={teamKey} />
+          {trailing}
+        </span>
+      </nav>
+    );
+  }
+
   return (
     <nav
       ref={landmarkRef}
@@ -221,7 +289,9 @@ export function OpenWorkStrip({
             n={i < GROUP_KEY_COUNT ? i + 1 : null}
           />
         ))}
-      {!satellite && folded.length > 0 && <MoreMenu teamKey={teamKey} items={folded} />}
+      {!satellite && folded.length > 0 && (
+        <MoreMenu teamKey={teamKey} rows={folded.map((ws) => ({ key: ws.id, ws }))} />
+      )}
       {(!satellite || trailing) && (
         <span className="ml-auto flex items-center gap-1">
           {!satellite && bottomSlot && <NewWorkspaceButton teamKey={teamKey} />}
@@ -241,6 +311,8 @@ interface StripChipProps {
   active: boolean;
   needs: boolean;
   busy: boolean;
+  /** A tab of the title bar's segmented group: text only, its key and marks in its name. */
+  segment?: boolean;
 }
 
 /** A numbered item's chip: a button named with its key and marks, and its ×. */
@@ -251,6 +323,7 @@ const StripChip = memo(function StripChip({
   active,
   needs,
   busy,
+  segment = false,
 }: StripChipProps) {
   const label = usePillLabel(workspace);
   const unsaved = useUnsaved(workspace);
@@ -284,6 +357,59 @@ const StripChip = memo(function StripChip({
     event.preventDefault();
     void closeChip(teamKey, workspace);
   };
+  const select = () => {
+    leaveGroupFor(teamKey, workspace.id);
+    activateAndFocusTrayWorkspace(teamKey, workspace.id);
+  };
+  if (segment) {
+    return (
+      <span
+        role="presentation"
+        data-strip-item="chip"
+        data-strip-label={label}
+        className={cn(
+          "group relative flex items-center",
+          // The active pill gives way last, truncating to its floor; the others fold instead.
+          active ? "min-w-[72px] shrink" : "shrink-0",
+        )}
+      >
+        <button
+          type="button"
+          role="tab"
+          data-strip-chip={workspace.id}
+          aria-selected={active}
+          aria-label={name}
+          title={name}
+          className={cn(
+            SEGMENT_CLASS,
+            "w-full",
+            !stays && "pr-5",
+            active ? SWITCH_SEGMENT_ON : SWITCH_SEGMENT_OFF,
+          )}
+          onClick={select}
+          onKeyDown={onKeyDown}
+        >
+          <span data-fit-text="" className="min-w-0 truncate">
+            <UnsavedName label={label} unsaved={unsaved} pen={false} />
+          </span>
+          {needs && <StatusMark mark="question" size="sm" />}
+        </button>
+        {!stays && (
+          <button
+            type="button"
+            aria-hidden
+            tabIndex={-1}
+            title={`Close ${label}: its agents keep running`}
+            data-strip-close=""
+            className="absolute right-0.5 flex h-4 w-4 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground"
+            onClick={() => void closeChip(teamKey, workspace)}
+          >
+            <X size={10} aria-hidden />
+          </button>
+        )}
+      </span>
+    );
+  }
   return (
     <span
       data-strip-item="chip"
@@ -297,10 +423,7 @@ const StripChip = memo(function StripChip({
         aria-current={active ? "page" : undefined}
         title={name}
         className={CHIP_CLASS}
-        onClick={() => {
-          leaveGroupFor(teamKey, workspace.id);
-          activateAndFocusTrayWorkspace(teamKey, workspace.id);
-        }}
+        onClick={select}
         onKeyDown={onKeyDown}
       >
         {key && (
@@ -348,13 +471,22 @@ const StripChip = memo(function StripChip({
 });
 
 /** A slot whose item closed: muted, named, and never a focus stop. */
-const EmptySlot = memo(function EmptySlot({ n }: { n: number }) {
+const EmptySlot = memo(function EmptySlot({
+  n,
+  segment = false,
+}: {
+  n: number;
+  segment?: boolean;
+}) {
   const key = useSlotKey(n);
   return (
     <span
       data-strip-item="empty"
       data-strip-label={String(n)}
-      className="flex h-6 shrink-0 items-center px-1.5 text-muted-foreground/60"
+      className={cn(
+        "flex shrink-0 items-center text-muted-foreground/60",
+        segment ? cn(SWITCH_SEGMENT, "px-2") : "h-6 px-1.5",
+      )}
     >
       <span aria-hidden>{`${key} empty`}</span>
       <span className="sr-only">{`Slot ${n}, empty`}</span>
@@ -367,15 +499,36 @@ const GroupChip = memo(function GroupChip({
   teamKey,
   group,
   n,
+  segment = false,
 }: {
   teamKey: string;
   group: WorkspaceGroup;
   /** Its ⌃⌘ number, or null past the ninth group. */
   n: number | null;
+  /** A tab of the title bar's segmented group: text only, its key in its name. */
+  segment?: boolean;
 }) {
   const key = useGroupKeyText(n);
   const shown = useViewerStore((s) => shownGroupIdIn(s, teamKey) === group.id);
   const name = [group.name, key].filter(Boolean).join(", ");
+  if (segment) {
+    return (
+      <button
+        type="button"
+        role="tab"
+        data-strip-item="group"
+        data-strip-label={group.name}
+        data-strip-group={group.id}
+        aria-label={name}
+        aria-selected={shown}
+        title={name}
+        className={cn(SEGMENT_CLASS, "shrink-0", shown ? SWITCH_SEGMENT_ON : SWITCH_SEGMENT_OFF)}
+        onClick={() => void switchToGroup(teamKey, group.id)}
+      >
+        <span data-fit-text="">{group.name}</span>
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -420,30 +573,237 @@ function MoreRow({ teamKey, ws }: { teamKey: string; ws: Workspace }) {
   );
 }
 
-/** "+N": the numbered items past nine, as a menu that mounts when it opens. */
-function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspace[] }) {
-  const label = overflowLabel(items.length, ["open item", "open items"]);
+/** "+N": the numbered items past nine, as a menu that mounts when it opens. In the title bar
+ *  (`segment`) it is "+N ⌄", the track's last segment, outlined at rest, and lists the folded
+ *  groups too, each a row that shows it. */
+function MoreMenu({
+  ref,
+  teamKey,
+  rows,
+  segment = false,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  teamKey: string;
+  rows: readonly FoldedRow[];
+  segment?: boolean;
+}) {
+  const label = overflowLabel(rows.length, ["open item", "open items"]);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
+          ref={ref}
           type="button"
           data-strip-item="more"
-          data-strip-label={`+${items.length}`}
+          data-strip-label={`+${rows.length}`}
           aria-label={label}
           title={label}
-          className={CHIP_CLASS}
+          className={
+            segment
+              ? cn(
+                  SEGMENT_CLASS,
+                  SWITCH_SEGMENT_OFF,
+                  "shrink-0 gap-0.5 ring-1 ring-border ring-inset data-[state=open]:bg-background",
+                )
+              : CHIP_CLASS
+          }
         >
-          {`+${items.length}`}
+          {`+${rows.length}`}
+          {segment && <ChevronDown size={12} aria-hidden />}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {items.map((ws) => (
-          <MoreRow key={ws.id} teamKey={teamKey} ws={ws} />
-        ))}
+      <DropdownMenuContent align={segment ? "start" : "end"}>
+        {rows.map((row) =>
+          "ws" in row ? (
+            <MoreRow key={row.key} teamKey={teamKey} ws={row.ws} />
+          ) : (
+            <DropdownMenuItem
+              key={row.key}
+              onSelect={() => void switchToGroup(teamKey, row.group.id)}
+            >
+              <Layers size={12} aria-hidden />
+              {row.group.name}
+            </DropdownMenuItem>
+          ),
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** One item of the title bar's group: a workspace's tab, a closed slot, or a group's tab. */
+type TopRowItem =
+  | { key: string; kind: "chip"; ws: Workspace; n: number }
+  | { key: string; kind: "empty"; n: number }
+  | { key: string; kind: "group"; group: WorkspaceGroup; n: number | null };
+
+/** A row of "+N"'s menu: a folded workspace, or a folded group. */
+type FoldedRow = { key: string; ws: Workspace } | { key: string; group: WorkspaceGroup };
+
+/** What "+N" takes before it is measured: its pill with two digits and its chevron. */
+const FOLD_GUESS_PX = 44;
+
+/**
+ * Main's workspace pills in the title bar: the strip's items as a tab list, "Workspaces", on the
+ * nav switch's track, then "+N" as the track's last segment, then `after` (+ new workspace),
+ * which never shrinks. Each item's width is measured as it draws, and the cell's room decides
+ * which fit: the active item never folds, the others fold into "+N" last first before any would
+ * clip, and the active one truncates to its 72px floor only when nothing else fits beside it.
+ * "+N" lists the folded items in tab order, then those past the numbered slots.
+ */
+function TopRowPills({
+  teamKey,
+  slots,
+  byId,
+  activeId,
+  groups,
+  pastNumbered,
+  marks,
+  after,
+}: {
+  teamKey: string;
+  slots: readonly (string | null)[];
+  byId: ReadonlyMap<string, Workspace>;
+  activeId: string | undefined;
+  groups: readonly WorkspaceGroup[];
+  pastNumbered: readonly Workspace[];
+  marks: (ws: Workspace) => { needs: boolean; busy: boolean };
+  after: ReactNode;
+}) {
+  const shownGroup = useViewerStore((s) => shownGroupIdIn(s, teamKey));
+  const items: TopRowItem[] = [
+    ...slots.map((id, i): TopRowItem => {
+      const ws = id === null ? undefined : byId.get(id);
+      return ws
+        ? { key: ws.id, kind: "chip", ws, n: i + 1 }
+        : { key: `empty-${i + 1}`, kind: "empty", n: i + 1 };
+    }),
+    ...groups.map(
+      (group, i): TopRowItem => ({
+        key: `group:${group.id}`,
+        kind: "group",
+        group,
+        n: i < GROUP_KEY_COUNT ? i + 1 : null,
+      }),
+    ),
+  ];
+  const activeKey = shownGroup ? `group:${shownGroup}` : activeId;
+
+  const laneRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const afterRef = useRef<HTMLSpanElement>(null);
+  const foldRef = useRef<HTMLButtonElement>(null);
+  // Each item's natural width, kept while it is folded; and the fold's own.
+  const widths = useRef(new Map<string, number>());
+  const foldWidth = useRef(FOLD_GUESS_PX);
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  // Bumped when the cell or a drawn item changes size, so the fit is decided again.
+  const [measure, setMeasure] = useState(0);
+
+  const shownItems = items.filter((item) => !folded.has(item.key));
+  const itemsKey = items.map((item) => item.key).join("\n");
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const lane = laneRef.current;
+    if (!list || !lane) return;
+    const drawn = [...list.children] as HTMLElement[];
+    drawn.forEach((el, i) => {
+      const item = shownItems[i];
+      if (item) widths.current.set(item.key, naturalWidth(el));
+    });
+    if (foldRef.current) foldWidth.current = naturalWidth(foldRef.current);
+    const afterPx = afterRef.current?.getBoundingClientRect().width ?? 0;
+    // The lane's gap before `after`, and the track's padding on each side.
+    const room = lane.clientWidth - (afterPx > 0 ? afterPx + 4 : 0) - 4;
+    const fits = foldToFit({
+      widths: items.map((item) => widths.current.get(item.key) ?? null),
+      active: items.findIndex((item) => item.key === activeKey),
+      room,
+      gap: 2,
+      foldWidth: foldWidth.current,
+    });
+    const keep = new Set(fits.map((i) => items[i].key));
+    const next = items.filter((item) => !keep.has(item.key)).map((item) => item.key);
+    if (next.length !== folded.size || next.some((key) => !folded.has(key))) {
+      setFolded(new Set(next));
+    }
+    // `itemsKey` stands for `items` and `shownItems`, new arrays on every render; `measure` moves
+    // when the cell or a drawn item resizes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemsKey, activeKey, folded, measure]);
+
+  // A change in the cell's width, or in a drawn item's (its name, its marks), decides again.
+  useEffect(() => {
+    const lane = laneRef.current;
+    const list = listRef.current;
+    if (!lane || !list) return;
+    const observer = new ResizeObserver(() => setMeasure((n) => n + 1));
+    observer.observe(lane);
+    for (const el of list.children) observer.observe(el);
+    return () => observer.disconnect();
+  }, [shownItems.length, measure]);
+
+  const foldedRows: FoldedRow[] = [
+    ...items.flatMap((item): FoldedRow[] => {
+      if (!folded.has(item.key) || item.kind === "empty") return [];
+      return item.kind === "chip"
+        ? [{ key: item.key, ws: item.ws }]
+        : [{ key: item.key, group: item.group }];
+    }),
+    ...pastNumbered.map((ws) => ({ key: ws.id, ws })),
+  ];
+
+  return (
+    <div ref={laneRef} className="flex min-w-0 flex-1 items-center gap-1">
+      <div
+        data-testid="top-row-workspace-group"
+        className={cn("flex min-w-0 items-center", SWITCH_TRACK)}
+      >
+        <div
+          ref={listRef}
+          role="tablist"
+          aria-label="Workspaces"
+          className="flex min-w-0 items-center gap-0.5"
+        >
+          {shownItems.map((item) =>
+            item.kind === "chip" ? (
+              <StripChip
+                key={item.key}
+                teamKey={teamKey}
+                workspace={item.ws}
+                slot={item.n}
+                active={item.key === activeKey}
+                segment
+                {...marks(item.ws)}
+              />
+            ) : item.kind === "empty" ? (
+              <EmptySlot key={item.key} n={item.n} segment />
+            ) : (
+              <GroupChip key={item.key} teamKey={teamKey} group={item.group} n={item.n} segment />
+            ),
+          )}
+        </div>
+        {foldedRows.length > 0 && (
+          <MoreMenu ref={foldRef} teamKey={teamKey} rows={foldedRows} segment />
+        )}
+      </div>
+      {after && (
+        <span ref={afterRef} className="flex shrink-0 items-center">
+          {after}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** An element's width as it would draw with room: its own, plus what its truncated text hides. */
+function naturalWidth(el: HTMLElement): number {
+  let hidden = 0;
+  for (const text of el.querySelectorAll<HTMLElement>("[data-fit-text]")) {
+    hidden += Math.max(0, text.scrollWidth - text.clientWidth);
+  }
+  return el.getBoundingClientRect().width + hidden;
 }
 
 /** The strip's + as the bottom slot: a new "Untitled ‹n›" workspace, opened focused in the slot.
