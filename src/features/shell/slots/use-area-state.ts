@@ -47,23 +47,26 @@ export function useBoundWorkspace(area: string, teamKey: string | null): Workspa
 }
 
 /** The team's open workspaces another area than `area` shows, each by the id of the area showing
- *  it. */
+ *  it: a bound one by its area, the foreground by the primary area. */
 export function useShownElsewhere(
   area: string,
   teamKey: string | null,
 ): ReadonlyMap<string, string> {
   const bindings = useSlotAreas((s) => s.bindings);
+  const primary = useSlotAreas((s) => s.areas.find((a) => a.primary)?.id ?? null);
+  const foreground = useMainWorkspaceId(teamKey);
   const open = useOpenWorkspaces(teamKey);
   return useMemo(() => {
     const where = new Map<string, string>();
     if (!teamKey) return where;
+    if (primary !== null && primary !== area && foreground) where.set(foreground, primary);
     for (const [other, key] of Object.entries(bindings)) {
       if (other === area) continue;
       const ws = open.find((w) => workspaceKey(teamKey, w) === key);
       if (ws) where.set(ws.id, other);
     }
     return where;
-  }, [area, teamKey, bindings, open]);
+  }, [area, teamKey, bindings, primary, foreground, open]);
 }
 
 /** The team's open workspaces; none with no team. */

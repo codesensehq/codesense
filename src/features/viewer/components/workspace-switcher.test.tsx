@@ -26,7 +26,7 @@ import {
 } from "@/shared/stores/named-workspaces";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { type Workspace } from "@/shared/stores/viewer-store";
-import { useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { registerSlotArea, useSlotAreas } from "@/features/shell/slots/slot-areas";
 import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { focusLandmarkStop, registerLandmark } from "@/shared/tiling/landmarks";
@@ -231,6 +231,25 @@ describe("the picker", () => {
   const trigger = () => screen.getByRole("button", { name: /^Right pane:/ });
   const renderSwitcher = () =>
     render(<WorkspaceSwitcher area="right" label="Right" teamKey={TEAM} />);
+
+  it("marks the primary area's foreground workspace in it, not to be picked", async () => {
+    const all = [storyWs("431"), storyWs("418"), shellWs("notes")];
+    seedStrip(all, { active: all[1]!.id });
+    const unregister = registerSlotArea({ id: "main", primary: true });
+    const user = userEvent.setup();
+    render(
+      <>
+        <SlotFrame area="main" label="Main" teamKey={null} asSlot={false}>
+          {null}
+        </SlotFrame>
+        <WorkspaceSwitcher area="right" label="Right" teamKey={TEAM} />
+      </>,
+    );
+    await user.click(trigger());
+    expect(options()).toEqual(["431", "418, In Main", "notes"]);
+    expect(screen.getByRole("option", { name: /^418/ })).toHaveAttribute("aria-disabled", "true");
+    unregister();
+  });
 
   it("says nothing matches, out loud, only once a query matches nothing", async () => {
     seedThree();
