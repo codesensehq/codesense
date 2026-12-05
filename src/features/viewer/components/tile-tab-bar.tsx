@@ -36,6 +36,10 @@
  * a rename request for it (F2, its menu's Rename…; `requestTabRename`), opens the edit with the
  * text selected. Return keeps the new name and Esc the old one, focus back on the tab; clicking
  * away keeps it too.
+ *
+ * With `onRenameGroup`, the tile's group name edits the same way: a double-click on the bar's empty
+ * part, or a rename request for `groupRequestId` (its ⋯ menu's Rename group…), opens the edit in
+ * the bar's empty part with the name from `groupName`. An empty name asks for the default back.
  */
 import {
   useEffect,
@@ -177,6 +181,12 @@ export interface TileTabBarProps {
    *  Tab from its last control calls `onTabOut`, which moves focus into the column (the bar's
    *  body, in its tile below) and says whether it did. */
   column?: { label: string; onTabOut?: () => boolean };
+  /** The group's name now, read when its edit opens. Set with `onRenameGroup`. */
+  groupName?: () => string;
+  /** Renames the group; returns why it can't, else null. Unset, the group has no rename. */
+  onRenameGroup?: (name: string) => string | null;
+  /** The id a rename request for the group names (`groupRequestIdOf`, in `tile-group-names.ts`). */
+  groupRequestId?: string;
 }
 
 /** The gap between a column bar's pills, and before its "+N". */
@@ -256,6 +266,9 @@ export function TileTabBar({
   onRename,
   canRename = () => true,
   column,
+  groupName,
+  onRenameGroup,
+  groupRequestId,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
   const plusRef = useRef<HTMLButtonElement>(null);
@@ -322,7 +335,8 @@ export function TileTabBar({
   const [refocusKey, setRefocusKey] = useState<string | null>(null);
   const renames = (key: string) => !!onRename && canRename(key);
   const startRename = (key: string) => {
-    if (renames(key)) setEditingKey(key);
+    if (groupRenames && key === groupRequestId) setEditingGroup(true);
+    else if (renames(key)) setEditingKey(key);
   };
   const endRename = (key: string, refocus: boolean) => {
     setEditingKey((current) => (current === key ? null : current));
@@ -336,9 +350,12 @@ export function TileTabBar({
   // A rename request (F2, a menu's Rename…) for a tab of this bar opens its edit, once.
   const tabKeys = allTabs.map((t) => t.key).join("\n");
   const takesRenames = !!onRename;
+  const [editingGroup, setEditingGroup] = useState(false);
+  const groupRenames = !!onRenameGroup && !!groupRequestId;
   useEffect(() => {
-    if (!takesRenames) return;
-    const keys = new Set(tabKeys.split("\n"));
+    if (!takesRenames && !groupRenames) return;
+    const keys = new Set(takesRenames ? tabKeys.split("\n") : []);
+    if (groupRenames && groupRequestId) keys.add(groupRequestId);
     const take = ({ request }: ReturnType<typeof useTabRenameRequestStore.getState>) => {
       if (!request || !keys.has(request.tabId)) return;
       useTabRenameRequestStore.setState({ request: null });
@@ -350,7 +367,7 @@ export function TileTabBar({
     take(useTabRenameRequestStore.getState());
     return useTabRenameRequestStore.subscribe(take);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys and the flag are the trigger; `startRename` reads this render's props
-  }, [tabKeys, takesRenames]);
+  }, [tabKeys, takesRenames, groupRenames, groupRequestId]);
   // A tab menu request (the palette's Move Tab to…) for a tab of this bar opens that tab's menu
   // under it, once.
   const takesMenus = !!menuOf;
@@ -377,7 +394,7 @@ export function TileTabBar({
   const keepRenameFocus = (e: Event) => {
     const pending = pendingRenameRef.current;
     pendingRenameRef.current = null;
-    if (pending !== null && renames(pending)) {
+    if (pending !== null && (renames(pending) || (groupRenames && pending === groupRequestId))) {
       e.preventDefault();
       startRename(pending);
     } else if (editingRef.current !== null) e.preventDefault();
@@ -452,6 +469,13 @@ export function TileTabBar({
         if (!e.currentTarget.contains(e.target as Node)) return;
         const onControl = (e.target as Element).closest("button, a, input, [role='menuitem']");
         if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
+      }}
+      // A double-click on the bar's empty part renames the group; on a tab's name, the tab.
+      onDoubleClick={(e) => {
+        if (!groupRenames) return;
+        if ((e.target as Element).closest("button, a, input, [role='tab'], [role='menuitem']"))
+          return;
+        setEditingGroup(true);
       }}
     >
       {leading}
@@ -775,6 +799,13 @@ export function TileTabBar({
           </InfoTip>
         )
       )}
+      {editingGroup && onRenameGroup && (
+        <GroupNameField
+          name={groupName?.() ?? ""}
+          onRename={onRenameGroup}
+          onEnd={() => setEditingGroup(false)}
+        />
+      )}
       {identity && (
         <span
           data-tile-identity=""
@@ -865,6 +896,39 @@ function RenameField({
           onEnd(byKey.current);
         }}
         onCancel={() => onEnd(byKey.current)}
+      />
+    </span>
+  );
+}
+
+/** A group's name being edited, in the bar's empty part: Return keeps it, Esc and a click away
+ *  leave it as it was; an empty name asks for the default back. */
+function GroupNameField({
+  name,
+  onRename,
+  onEnd,
+}: {
+  name: string;
+  onRename(name: string): string | null;
+  onEnd(): void;
+}) {
+  return (
+    <span
+      data-tile-group-name=""
+      className="flex h-6 min-w-[120px] max-w-64 flex-1 items-center px-2 text-xs"
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <InlineRename
+        value={name}
+        ariaLabel="Group name"
+        allowEmpty
+        className="w-full min-w-[40px] rounded bg-background/60 px-1 text-xs text-inherit outline-none ring-1 ring-border"
+        onSubmit={async (next) => {
+          const problem = onRename(next);
+          if (!problem) onEnd();
+          return problem;
+        }}
+        onCancel={onEnd}
       />
     </span>
   );

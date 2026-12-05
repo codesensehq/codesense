@@ -20,7 +20,13 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-client";
-import { memorableNameFromString } from "@/features/viewer/lib/memorable-name";
+import {
+  groupNamesOf,
+  isDefaultGroupName,
+  renamesOf,
+  tileGroupNameProblem,
+  useTileGroupNames,
+} from "@/features/viewer/lib/tile-group-names";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { postStatusLine, statusLinePosts } from "@/shared/stores/status-line-store";
@@ -267,7 +273,9 @@ function snapshot(scope: KeyScope, layout: TileLayout): LayoutSnapshot {
   // The view as it shows over `layout`: one whose cell left, or that hides nothing there, ends.
   const view = useTileExpand.getState().byTeam[scope.id];
   const shown = view && tileViewZoomOf(layout.tree, view.cell, view.mode) ? { view } : {};
-  return { key: scope.layoutKey, tree: layout.tree, tabs, ...shown };
+  const renamed = renamesOf(scope.id, Object.keys(tabs));
+  const names = Object.keys(renamed).length > 0 ? { names: renamed } : {};
+  return { key: scope.layoutKey, tree: layout.tree, tabs, ...names, ...shown };
 }
 
 /** The person's layout gestures whose step the status line offers to undo. */
@@ -453,6 +461,12 @@ export function undoTileLayout(
   const store = useViewerStore.getState();
   if (to.active && store.activeWorkspace[scope.teamKey] !== to.active) {
     store.switchWorkspace(scope.teamKey, to.active);
+  }
+  // Renames are steps too: the names of the tiles the step touched come back with it.
+  for (const cell of new Set([...leafWorkspaceIds(now.tree), ...leafWorkspaceIds(to.tree)])) {
+    const was = now.names?.[cell] ?? null;
+    const name = to.names?.[cell] ?? null;
+    if (was !== name) useTileGroupNames.getState().set(scope.id, cell, name);
   }
   // Expand, full width and full height are steps too: their view comes back with the tree.
   if (!sameView(now.view, to.view)) useTileExpand.getState().show(scope.id, to.view ?? null);
@@ -1581,13 +1595,107 @@ const sameGroup = (a: ClosedEntry, b: ClosedEntry) =>
   a.tileKey === b.tileKey &&
   a.tabs.join() === b.tabs.join();
 
-/** The name for a group minimized from `cell`: its memorable name, made unique among the scope's
- *  minimized groups with `#2`, `#3`, … on the tile id. */
-function minimizedNameOf(scopeId: TileScopeId, cell: string): string {
-  const taken = new Set(minimizedGroupsOf(scopeId).map((g) => g.name));
-  let name = memorableNameFromString(cell);
-  for (let n = 2; taken.has(name); n += 1) name = memorableNameFromString(`${cell}#${n}`);
-  return name;
+/** The names of the groups on screen in `scope`: a rename, else a default no other group, open or
+ *  minimized, has. A workspace's tile is no group and has none. */
+function groupNamesIn(scope: KeyScope): Map<string, string> {
+  const cells = leafWorkspaceIds(scope.layout.tree).filter((cell) => !scope.workspaces.has(cell));
+  const parked = minimizedGroupsOf(scope.id).flatMap((g) => (g.name ? [g.name] : []));
+  return groupNamesOf(scope.id, cells, parked);
+}
+
+/** One tile group as an agent reads it: `tile_list`'s row. */
+export interface TileGroupRow {
+  tileId: string;
+  name: string;
+  nameIsDefault: boolean;
+  minimized: boolean;
+}
+
+/** The groups of scope `scopeId`, on screen in tree order and then the minimized ones, oldest
+ *  first. Null with the tile keys off or no tile layout there. */
+export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroupRow[] | null {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  if (!scope) return null;
+  const renamed = renamesOf(scope.id, leafWorkspaceIds(scope.layout.tree));
+  const open = [...groupNamesIn(scope)].map(([tileId, name]) => ({
+    tileId,
+    name,
+    nameIsDefault: renamed[tileId] === undefined,
+    minimized: false,
+  }));
+  const parked = minimizedGroupsOf(scope.id).map((g) => ({
+    tileId: g.tileKey,
+    name: g.name ?? "",
+    nameIsDefault: isDefaultGroupName(g.tileKey, g.name ?? ""),
+    minimized: true,
+  }));
+  return [...open, ...parked];
+}
+
+/** The name group `cell` of scope `scopeId` shows in menus and chips: its rename, else its
+ *  default. Null for a tile that is not a group on screen. */
+export function groupNameOfTile(scopeId: TileScopeId, cell: string): string | null {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  return (scope && groupNamesIn(scope).get(cell)) ?? null;
+}
+
+/** What a group rename did: the name now shown, or why nothing changed. */
+export type GroupRenameResult =
+  | { ok: true; name: string; nameIsDefault: boolean }
+  | { ok: false; reason: string };
+
+/**
+ * Names group `cell` of scope `scopeId` `name`; an empty name puts its default back. One layout
+ * undo step, by `by` (the person by default). Never moves focus. A name another group has, or a
+ * tile that is no group on screen, changes nothing.
+ */
+export function renameTileGroup(
+  scopeId: TileScopeId,
+  cell: string,
+  name: string,
+  by: LayoutActor = PERSON,
+): GroupRenameResult {
+  const scope = scopeOf(scopeId, { anyTree: true });
+  if (!scope) return { ok: false, reason: "tiles are off" };
+  if (!groupNamesIn(scope).has(cell)) {
+    return {
+      ok: false,
+      reason: `${cell} is not a group on screen (restore a minimized one first)`,
+    };
+  }
+  const next = name.trim();
+  const problem = tileGroupNameProblem(next);
+  if (problem) return { ok: false, reason: problem };
+  const names = useTileGroupNames.getState();
+  const before = snapshot(scope, scope.layout);
+  names.set(scope.id, cell, next === "" ? null : next);
+  const shown = groupNamesIn(scope);
+  const mine = shown.get(cell) ?? next;
+  if (next !== "" && [...shown].some(([other, label]) => other !== cell && label === mine)) {
+    names.set(scope.id, cell, before.names?.[cell] ?? null);
+    return { ok: false, reason: `another group is already named ${mine}` };
+  }
+  if (recordLayoutChange(before, snapshot(scope, scope.layout), by) && by.kind === "person") {
+    offerLayoutUndo(scope.id);
+  }
+  return { ok: true, name: mine, nameIsDefault: next === "" };
+}
+
+/** The group of scope `scopeId` that `tileId` or the exact `name` names; why none, or more than
+ *  one, does. */
+export function findTileGroup(
+  scopeId: TileScopeId,
+  { tileId, name }: { tileId?: string; name?: string },
+): { ok: true; group: TileGroupRow } | { ok: false; reason: string } {
+  if (!tileId && !name) return { ok: false, reason: "give a tileId or a name" };
+  const groups = tileGroupsOf(scopeId);
+  if (!groups) return { ok: false, reason: "tiles are off or no tile is on screen" };
+  const hits = groups.filter((g) => (tileId ? g.tileId === tileId : g.name === name));
+  if (hits.length === 0) {
+    return { ok: false, reason: `no group ${tileId ? `with tileId ${tileId}` : `named ${name}`}` };
+  }
+  if (hits.length > 1) return { ok: false, reason: `more than one group is named ${name}` };
+  return { ok: true, group: hits[0] };
 }
 
 /**
@@ -1598,7 +1706,7 @@ function minimizedNameOf(scopeId: TileScopeId, cell: string): string {
 export function minimizeTileGroup(scopeId: TileScopeId, cell: string): boolean {
   const scope = scopeOf(scopeId, { anyTree: true });
   if (!scope || scope.workspaces.has(cell)) return false;
-  const closed = minimizeTile(scope.layout, cell, minimizedNameOf(scope.id, cell));
+  const closed = minimizeTile(scope.layout, cell, groupNamesIn(scope).get(cell) ?? cell);
   if (!closed) return false;
   const entry = closed.entry as MinimizedGroup;
   const kept = [...(everMinimized.get(scope.id) ?? []), entry].slice(-EVER_KEPT);
@@ -1721,6 +1829,12 @@ function reopenEntry(
   // The ref it puts back: a tab's own, or the tile's it comes back named for.
   const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
   const op: KitOp = { op: "reopen", entry, leafId };
+  // A minimized group comes back under the name it waited under.
+  if (entry.kind === "tile" && entry.minimized && entry.name) {
+    if (!isDefaultGroupName(reopened.cell, entry.name)) {
+      useTileGroupNames.getState().set(scope.id, reopened.cell, entry.name);
+    }
+  }
   // A tab back in a tile changes no tree, so its reopen rides with the forgets.
   const moves = reopened.layout.tree !== scope.layout.tree;
   commit(scope, reopened.layout, cause, moves ? op : undefined, {

@@ -87,12 +87,6 @@ describe("the agent tile's chat parts have tile-only callers", () => {
       "src/features/inbox/components/chat-overlay-extras.ts",
       [`${V}/agent-tile-body.tsx`, `${V}/workspace-terminal-panels.tsx`],
     ],
-    [
-      "the agent tile's switch",
-      /\bAgentTileSwitch\b/,
-      `${V}/agent-tile-parts.tsx`,
-      ["src/features/shell/components/cell-tab-parts.tsx"],
-    ],
   ])("%s", (_part, pattern, home, callers) => {
     expect(usersOf(pattern, home)).toEqual(callers);
   });

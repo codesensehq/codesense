@@ -8,7 +8,7 @@
  * keeps it; under an override the switch takes no choice. Opening the ⋯ re-renders no other
  * tile. Under 480 px the bar holds no Summary, Editor or Diff: they stay in ⋯.
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -133,20 +133,18 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { projectSessionStatus, resetSessionProjection } from "@/test/session-projection-fixture";
-
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import {
   chooseAgentTileView,
-  flipAgentTile,
   OVERRIDDEN_VIEW_REASON,
   resetAgentTileViewsForTests,
   setAgentTileViewOverride,
   storedAgentTileView,
 } from "../stores/agent-tile-view";
 import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
-import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
+import { AgentActivityRow } from "./agent-activity-row";
+import { AgentTileMenu, AgentTileStopHost } from "./agent-tile-parts";
 import { TileTabBar } from "./tile-tab-bar";
 
 const TEAM = "acme:default";
@@ -218,7 +216,7 @@ function menu(onSiblingRender?: () => void) {
     <>
       <AgentTileStopHost />
       <Profiler id="sibling" onRender={() => onSiblingRender?.()}>
-        <AgentTileSwitch tileKey={QA} />
+        <AgentActivityRow tileKey={QA} sessionId="sid-qa" live={false} />
       </Profiler>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -265,120 +263,79 @@ describe("an agent tile's Sessions rows", () => {
   });
 });
 
-describe("an agent tile's switch", () => {
-  it("is an icon-only radio group with its state exposed, named Chat or CLI, titled with ⌘I", () => {
-    render(<AgentTileSwitch tileKey={DEV} />);
-    const group = screen.getByRole("radiogroup", { name: "Chat or CLI" });
-    expect(group.dataset.iconOnly).toBe("true");
-    const chat = within(group).getByRole("radio", { name: "Chat" });
-    const cli = within(group).getByRole("radio", { name: "CLI" });
+describe("an agent tile's Chat and CLI rows", () => {
+  const rows = async () => {
+    menu();
+    const list = await openMenu();
+    return {
+      list,
+      chat: within(list).getByRole("menuitemcheckbox", { name: /^Chat/ }),
+      cli: within(list).getByRole("menuitemcheckbox", { name: /^CLI/ }),
+    };
+  };
+
+  it("are the first two rows, the tile's view checked, the other row showing ⌘I", async () => {
+    const { list, chat, cli } = await rows();
+    expect(list.querySelector('[role^="menuitem"]')).toBe(chat);
+    expect(chat.nextElementSibling).toBe(cli);
     expect(chat.getAttribute("aria-checked")).toBe("false");
     expect(cli.getAttribute("aria-checked")).toBe("true");
-    expect(chat.title).toMatch(/^Chat, .*I$/);
-    // No label at any width: only the icons draw.
-    expect(group.textContent).toBe("");
+    expect(chat.querySelector('[data-slot="dropdown-menu-shortcut"]')?.textContent).toMatch(/I$/);
+    expect(cli.querySelector('[data-slot="dropdown-menu-shortcut"]')).toBeNull();
+  });
 
+  it("a pick keeps the choice by tile and hands the keyboard to the chosen view", async () => {
+    const { chat } = await rows();
     fireEvent.click(chat);
-    expect(chat.getAttribute("aria-checked")).toBe("true");
     expect(storedAgentTileView(DEV)).toBe("chat");
+    expect(useAgentInboxRailStore.getState().bySession["sid-dev"]?.composeRequest).toBeGreaterThan(
+      0,
+    );
   });
 
-  it("a click hands the keyboard to the chosen view; an arrow key keeps it on the switch", () => {
-    render(<AgentTileSwitch tileKey={DEV} />);
-    const compose = () => useAgentInboxRailStore.getState().bySession["sid-dev"]?.composeRequest;
-    const radio = (name: string) => screen.getByRole("radio", { name });
-    fireEvent.keyDown(radio("CLI"), { key: "ArrowLeft" });
-    expect(radio("Chat").getAttribute("aria-checked")).toBe("true");
-    expect(compose() ?? 0).toBe(0);
-    fireEvent.keyDown(radio("Chat"), { key: "ArrowRight" });
-    expect(radio("CLI").getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(radio("Chat"));
-    expect(compose()).toBeGreaterThan(0);
-  });
-
-  it("under an override shows its view, takes no choice, and clearing it restores the view kept before", () => {
+  it("under an override are both disabled with its reason, and take no choice", async () => {
     chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
-    render(<AgentTileSwitch tileKey={DEV} />);
     act(() => setAgentTileViewOverride(DEV, "cli"));
-    const chat = screen.getByRole("radio", { name: "Chat" });
-    const cli = screen.getByRole("radio", { name: "CLI" });
+    const { chat, cli } = await rows();
     expect(cli.getAttribute("aria-checked")).toBe("true");
-    expect((chat as HTMLButtonElement).disabled).toBe(true);
-    expect(chat.title).toContain(OVERRIDDEN_VIEW_REASON);
+    expect(chat.getAttribute("aria-disabled")).toBe("true");
+    expect(cli.getAttribute("aria-disabled")).toBe("true");
+    expect(chat.title).toBe(OVERRIDDEN_VIEW_REASON);
     fireEvent.click(chat);
-    act(() => flipAgentTile(DEV, "sid-dev"));
-    act(() => chooseAgentTileView(DEV, "sid-dev", "cli", "keep"));
     expect(storedAgentTileView(DEV)).toBe("chat");
-    expect(useAgentInboxRailStore.getState().bySession["sid-dev"]?.shown).toBe(true);
     act(() => setAgentTileViewOverride(DEV, null));
-    expect(chat.getAttribute("aria-checked")).toBe("true");
-    expect((chat as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("flags its covered CLI from the needs-you set, as the activity row reads it", () => {
+  it("say Input needed on a covered CLI from the needs-you set, a question not counting", async () => {
     chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
-    const view = render(<AgentTileSwitch tileKey={DEV} />);
-    const cli = () => screen.getByRole("radio", { name: /^CLI/ });
-    expect(cli()).not.toHaveAttribute("data-needs");
-    // A permission ask: the row's Input needed, answered only in the CLI.
     openItem.kind = "permission";
-    view.rerender(<AgentTileSwitch tileKey={DEV} />);
-    expect(cli()).toHaveAttribute("data-needs", "true");
-    // A question is answered in the chat: the CLI is not flagged.
+    let { cli } = await rows();
+    expect(cli.textContent).toContain("Input needed");
+    cleanup();
     openItem.kind = "question";
-    view.rerender(<AgentTileSwitch tileKey={DEV} />);
-    expect(cli()).not.toHaveAttribute("data-needs");
+    ({ cli } = await rows());
+    expect(cli.textContent).not.toContain("Input needed");
   });
 
-  it("is not flagged by what the viewer alone says the CLI needs", () => {
-    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
-    act(() => {
-      projectSessionStatus("sid-dev", "paused", { needsYouKind: "permission" });
-    });
-    render(<AgentTileSwitch tileKey={DEV} />);
-    expect(screen.getByRole("radio", { name: /^CLI/ })).not.toHaveAttribute("data-needs");
-    resetSessionProjection();
-  });
-
-  it("flags a CLI the host lists as stuck on a startup screen, which the needs-you set leaves out", () => {
-    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
-    act(() => {
-      projectSessionStatus("sid-dev", "dropped", { needsYouKind: "startup" });
-    });
-    render(<AgentTileSwitch tileKey={DEV} />);
-    expect(screen.getByRole("radio", { name: /^CLI/ })).toHaveAttribute("data-needs", "true");
-    resetSessionProjection();
-  });
-
-  it("draws nothing for an agent that is not running", () => {
-    seed({ exited: true });
-    const { container } = render(<AgentTileSwitch tileKey={DEV} />);
-    expect(container.textContent).toBe("");
-    expect(screen.queryByRole("radiogroup")).toBeNull();
-  });
-});
-
-describe("an agent tile's Chat count", () => {
-  const withMail = (row: Partial<SessionListRow>) =>
+  it("count the mail to the agent alone on Chat, not its group chat", async () => {
     useInboxSessionsStore.setState((s) => ({
       sessions: s.sessions!.map((r) =>
-        r.sessionId === "sid-dev" ? ({ ...r, ...row } as SessionListRow) : r,
+        r.sessionId === "sid-dev"
+          ? ({ ...r, chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 7 } as SessionListRow)
+          : r,
       ),
     }));
-  const chat = () => screen.getByRole("radio", { name: /^Chat/ });
-
-  it("has no Party badge: the room's count is on the workspace header alone", () => {
-    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 0 });
     setRoomUnread({ "story:S-1": 4 });
-    render(<AgentTileSwitch tileKey={DEV} />);
-    expect(chat().querySelector("[data-party-count]")).toBeNull();
-    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
+    const { chat } = await rows();
+    expect(chat.textContent).toContain("1 unread");
+    expect(chat.textContent).not.toContain("7");
   });
 
-  it("counts the mail to the agent alone, not its group chat", () => {
-    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 7 });
-    render(<AgentTileSwitch tileKey={DEV} />);
-    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
+  it("are not drawn for an agent that is not running", async () => {
+    seed({ exited: true });
+    menu();
+    const list = await openMenu();
+    expect(within(list).queryByRole("menuitemcheckbox")).toBeNull();
   });
 });
 
@@ -391,7 +348,7 @@ describe("an agent tile's ⋯", () => {
       .map((item) => item.textContent);
     expect(items).toEqual(["Summary", expect.any(String), "Diff", "Agent page", "Stop…"]);
     const children = [...list.children];
-    const separator = children.findIndex((el) => el.getAttribute("role") === "separator");
+    const separator = children.map((el) => el.getAttribute("role")).lastIndexOf("separator");
     expect(separator).toBe(children.length - 2);
   });
 
@@ -487,7 +444,8 @@ describe("an agent tile's ⋯", () => {
     menu();
     const list = await openMenu();
     expect(within(list).queryByRole("menuitem", { name: /Stop/ })).toBeNull();
-    expect(within(list).queryByRole("separator")).toBeNull();
+    // The only separator is the one under the Chat and CLI rows.
+    expect(within(list).queryAllByRole("separator")).toHaveLength(1);
     expect(within(list).getByRole("menuitem", { name: "Agent page" })).toBeTruthy();
   });
 
@@ -518,7 +476,7 @@ describe("an agent tile's ⋯", () => {
 
 describe("an agent tile's bar under 480 px", () => {
   // Summary, Editor and Diff fold into the tab's ⋯. In a tile they live there at every width, so a
-  // narrow bar holds only the tab, the switch, ⋯ and ✕.
+  // narrow bar holds only the tab, ⋯ and ✕.
   it.each([AGENT_BAR_FOLD_BELOW_PX - 1, TILE_FLOOR_PX])(
     "at %i px keeps Summary, Editor and Diff in ⋯ and none in the bar",
     async (width) => {
@@ -530,7 +488,6 @@ describe("an agent tile's bar under 480 px", () => {
               activeKey={DEV}
               onSelect={vi.fn()}
               onClose={vi.fn()}
-              controls={<AgentTileSwitch tileKey={DEV} />}
               menuOf={(key) => <AgentTileMenu tileKey={key} teamKey={TEAM} />}
             />
           </TabBarFitContext.Provider>
@@ -538,7 +495,7 @@ describe("an agent tile's bar under 480 px", () => {
       );
       const inBar = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
       expect(inBar.filter((name) => /Summary|Editor|Diff|Code/i.test(name ?? ""))).toEqual([]);
-      expect(screen.getByRole("radiogroup", { name: "Chat or CLI" })).toBeTruthy();
+      expect(screen.queryByRole("radiogroup", { name: "Chat or CLI" })).toBeNull();
 
       fireEvent.pointerDown(screen.getByRole("button", { name: "More for dev" }), {
         button: 0,

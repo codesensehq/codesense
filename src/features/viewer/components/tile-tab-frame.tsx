@@ -32,6 +32,7 @@ import { clearAgentOpen } from "@/features/groups/agent-opens-store";
 import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
+import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
 import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
 export interface TileTabsView {
@@ -67,6 +68,10 @@ export interface TileTabsView {
   /** Renames a tab's label in place (a shell's or an agent's, as `canRename` says). */
   onRename?(cell: string, key: string, name: string): void;
   canRename?(key: string): boolean;
+  /** `cell`'s group name now, read when its edit opens. */
+  groupNameOf?(cell: string): string | null;
+  /** Renames `cell`'s group (an empty name puts the default back); why it can't, else null. */
+  onRenameGroup?(cell: string, name: string): string | null;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
   focused?: string | null;
   /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
@@ -226,6 +231,13 @@ function CellFrame({
       dragKey={dragKey}
       onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
       canRename={view.canRename}
+      {...(shown && view.onRenameGroup
+        ? {
+            groupName: () => view.groupNameOf?.(cell) ?? "",
+            onRenameGroup: (name: string) => view.onRenameGroup?.(cell, name) ?? null,
+            groupRequestId: groupRequestIdOf(cell),
+          }
+        : {})}
       column={
         columnBar && { label: columnBar.label, onTabOut: () => focusFirstStop(frameRef.current) }
       }

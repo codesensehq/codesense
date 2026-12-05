@@ -52,6 +52,108 @@ pub struct GroupGetParams {
     pub window: Option<u32>,
 }
 
+/// `tile_list` inputs: none.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileListParams {}
+
+/// `tile_rename` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileRenameParams {
+    /// The group's `tileId`, from tile_list.
+    pub tile_id: String,
+    /// The new name; empty puts the default back.
+    pub name: String,
+}
+
+/// `tile_minimize` and `tile_restore` inputs: a group by `tileId` or by its exact `name`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileGroupParams {
+    /// The group's `tileId`, from tile_list.
+    #[serde(default)]
+    pub tile_id: Option<String>,
+    /// The group's exact name, as tile_list shows it.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// The viewer's request op and arguments for a tile-group tool, or why the call is invalid.
+pub fn group_request(
+    tool: &str,
+    tile_id: Option<&str>,
+    name: Option<&str>,
+    session: &str,
+) -> Result<(&'static str, Value), String> {
+    let has = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
+    match tool {
+        "tile_list" => Ok(("tile.list", json!({}))),
+        "tile_rename" => {
+            if !has(tile_id) {
+                return Err("give the tileId of the group to rename".into());
+            }
+            Ok((
+                "tile.rename",
+                json!({ "tileId": tile_id, "name": name.unwrap_or(""), "session": session }),
+            ))
+        }
+        "tile_minimize" | "tile_restore" => {
+            if !has(tile_id) && !has(name) {
+                return Err("give a tileId or a name".into());
+            }
+            let op = if tool == "tile_minimize" {
+                "tile.minimize"
+            } else {
+                "tile.restore"
+            };
+            Ok((op, json!({ "tileId": tile_id, "name": name })))
+        }
+        other => Err(format!("{other} is not a tile group tool")),
+    }
+}
+
+/// A viewer failure as the tool's reply: `validation` with the viewer's message.
+pub fn group_reply(result: Result<Value, String>) -> Value {
+    match result {
+        Ok(result) => json!({ "status": "ok", "result": result }),
+        Err(message) => json!({ "status": "validation", "message": message }),
+    }
+}
+
+#[cfg(test)]
+mod group_tool_tests {
+    use super::*;
+
+    #[test]
+    fn rename_needs_a_tile_id_and_passes_an_empty_name_through() {
+        assert!(group_request("tile_rename", None, Some("x"), "s").is_err());
+        let (op, args) = group_request("tile_rename", Some("t1"), Some(""), "s1").unwrap();
+        assert_eq!(op, "tile.rename");
+        assert_eq!(args["name"], "");
+        assert_eq!(args["session"], "s1");
+    }
+
+    #[test]
+    fn minimize_and_restore_take_an_id_or_a_name() {
+        assert!(group_request("tile_minimize", None, None, "s").is_err());
+        assert!(group_request("tile_restore", Some(" "), None, "s").is_err());
+        let by_name = group_request("tile_minimize", None, Some("calm-fox"), "s").unwrap();
+        assert_eq!(by_name.0, "tile.minimize");
+        let by_id = group_request("tile_restore", Some("t2"), None, "s").unwrap();
+        assert_eq!(by_id.0, "tile.restore");
+        assert_eq!(group_request("tile_list", None, None, "s").unwrap().0, "tile.list");
+    }
+
+    #[test]
+    fn a_viewer_failure_is_a_validation_reply() {
+        let reply = group_reply(Err("no group named x".into()));
+        assert_eq!(reply["status"], "validation");
+        assert_eq!(reply["message"], "no group named x");
+        assert_eq!(group_reply(Ok(json!({"a": 1})))["status"], "ok");
+    }
+}
+
 /// Where `tile_open` lands, when the agent names it.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

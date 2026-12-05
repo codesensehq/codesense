@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
+import { handleTileGroupRequest } from "@/features/viewer/lib/tile-group-requests";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { logger } from "@/shared/lib/logger";
@@ -115,6 +116,7 @@ export async function handleNamedWorkspaceRequest(
       return { id: row.id, status: outcome };
     }
     default:
+      if (op.startsWith("tile.")) return handleTileGroupRequest(op, args);
       throw new Error(`Unknown workspace request ${op}`);
   }
 }

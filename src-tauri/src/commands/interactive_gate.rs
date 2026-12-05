@@ -131,6 +131,9 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // so deliberately absent from `crate::weft::WV_INTERACTIVE_VERBS` (the cross-check is
     // one-way). Gated at their `mcp/handler.rs` dispatch branches.
     "tile_open",
+    "tile_rename",
+    "tile_minimize",
+    "tile_restore",
     "pane_open",
     "reorder_workspace",
     // Named workspaces: list, save and close (creator-only discard).

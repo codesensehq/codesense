@@ -21,7 +21,6 @@ test.beforeEach(async ({ page }) => {
 const TEAM_KEY = "acme/widgets:default";
 const ORG = "acme/widgets";
 const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
-const SESSION = "sess-team-scout";
 const KEY = `agent:${ORG}:default/scout`;
 const WORLD = "/?agents=team&tiles=on&worker=1";
 const TILES = "/src/features/viewer/lib/tile-terminals.ts";
@@ -40,11 +39,19 @@ const openAgent = (page: Page, target: Record<string, unknown>) =>
   );
 
 const tile = (page: Page) => page.locator(`[data-tile-body="${KEY}"]`);
-const radio = (page: Page, view: "chat" | "cli") =>
-  page.getByTestId(`chat-cli-switch-${SESSION}-${view}`);
 
 async function expectView(page: Page, view: "chat" | "cli") {
-  await expect(radio(page, view)).toHaveAttribute("aria-checked", "true");
+  // The tile's ⋯ rows, Chat and CLI first, check the view it shows.
+  await page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.locator(`[data-tile-tab="${KEY}"]`) })
+    .getByRole("button", { name: /^More for/ })
+    .click();
+  await expect(
+    page.getByRole("menuitemcheckbox", { name: view === "chat" ? /^Chat/ : /^CLI/ }),
+  ).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
   const composer = tile(page).getByPlaceholder("Message Scout");
   if (view === "chat") await expect(composer).toBeVisible();
   else await expect(composer).toBeHidden();
