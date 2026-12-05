@@ -84,7 +84,9 @@ export interface TileTabsView {
     host: HTMLElement;
     label: string;
     /** The bar's hide button, as `TileTabBar`'s `column.hide`. */
-    hide?: { label: string; keys: string; onHide: () => void };
+    hide?: { label: string; keys: string; onHide: () => void; side?: "left" | "right" };
+    /** The column's own rows at the end of its ⋯, as `TileTabBar`'s `column.menu`. */
+    menu?: ReactNode;
   };
 }
 
@@ -251,6 +253,7 @@ function CellFrame({
           label: columnBar.label,
           onTabOut: () => focusFirstStop(frameRef.current),
           hide: columnBar.hide,
+          menu: columnBar.menu,
         }
       }
     />

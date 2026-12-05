@@ -5,6 +5,7 @@ import {
   BOTTOM_SLOT_LANDMARK_ORDER,
   LANDMARK_ORDER,
   MAIN_RIGHT_SLOT_LANDMARK_ORDER,
+  withFileAreaOnLeft,
   MAIN_SLOT_LANDMARK_ORDER,
   RIGHT_SLOT_LANDMARK_ORDER,
   RIGHT_SLOT_STOP,
@@ -429,5 +430,13 @@ describe("the F6 landmarks", () => {
 
   it("does nothing with no stop registered", () => {
     expect(focusLandmark(1)).toBe(false);
+  });
+
+  it("puts the file area's stop right after the nav's when the area is on main's left", () => {
+    const left = withFileAreaOnLeft(MAIN_RIGHT_SLOT_LANDMARK_ORDER);
+    expect(left.slice(0, 4)).toEqual(["title-bar", "nav", "file-area", "strip"]);
+    expect(left.filter((stop) => stop === "file-area")).toHaveLength(1);
+    // An order with no nav (none here) is left as it is.
+    expect(withFileAreaOnLeft(["tiles", "file-area"])).toEqual(["tiles", "file-area"]);
   });
 });

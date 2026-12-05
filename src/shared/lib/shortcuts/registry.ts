@@ -121,6 +121,7 @@ import {
   RIGHT_SLOT_LANDMARK_ORDER,
   focusLandmark,
   LANDMARK_ORDER,
+  withFileAreaOnLeft,
 } from "@/shared/tiling/landmarks";
 import {
   BOTTOM_AREA,
@@ -322,8 +323,12 @@ const slotHasNoFullScreen = () =>
  *  the slot, main's stops lead, then the right edge, then the bottom's. */
 const landmarkOrder = () => {
   const right = inRightSlot();
-  if (isMainSlot(useViewerStore.getState()))
-    return right ? MAIN_RIGHT_SLOT_LANDMARK_ORDER : MAIN_SLOT_LANDMARK_ORDER;
+  const state = useViewerStore.getState();
+  if (isMainSlot(state)) {
+    const order = right ? MAIN_RIGHT_SLOT_LANDMARK_ORDER : MAIN_SLOT_LANDMARK_ORDER;
+    // The file area on main's left is visited right after the nav.
+    return state.fileArea.side === "left" ? withFileAreaOnLeft(order) : order;
+  }
   if (right) return RIGHT_SLOT_LANDMARK_ORDER;
   return inBottomSlot() ? BOTTOM_SLOT_LANDMARK_ORDER : LANDMARK_ORDER;
 };

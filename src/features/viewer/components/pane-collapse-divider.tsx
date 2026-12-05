@@ -101,6 +101,8 @@ interface PaneCollapseDividerProps {
   /** How much further the open edge sits back from its place in the flow (a CSS length): a panel
    *  that opens over main has its edge out at its far side, over main. */
   offsetStart?: string;
+  /** A double-click on the divider, typically a way back to the default size. */
+  onDoubleClick?: () => void;
   "data-testid"?: string;
 }
 
@@ -153,6 +155,7 @@ export function PaneCollapseDivider({
   collapsedBadge,
   slotEdge = false,
   offsetStart,
+  onDoubleClick,
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
   const collapsed = !slotEdge && collapsedProp;
@@ -336,6 +339,7 @@ export function PaneCollapseDivider({
           data-dragging={dragging || undefined}
           onKeyDown={onKeyDown}
           onClick={resizeOnly ? undefined : handleToggle}
+          onDoubleClick={onDoubleClick}
           data-testid={testId}
           // Arm handlers always wired (see destructure); drag handlers only when
           // expanded — a collapsed pane has nothing to size.

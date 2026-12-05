@@ -60,6 +60,7 @@ import {
   LayoutDashboard,
   MoreHorizontal,
   Minus,
+  PanelLeft,
   PanelRight,
   Plus,
   StickyNote,
@@ -203,7 +204,9 @@ export interface TileTabBarProps {
     onTabOut?: () => boolean;
     /** A hide button after ⋯, which takes it into ⋯ as its last row when the cell is too narrow
      *  for both, +N and the active pill. `keys` is its shortcut, as the tooltip shows it. */
-    hide?: { label: string; keys: string; onHide: () => void };
+    hide?: { label: string; keys: string; onHide: () => void; side?: "left" | "right" };
+    /** The column's own rows (`DropdownMenuItem`s) at the end of ⋯, after the active tab's. */
+    menu?: ReactNode;
   };
   /** The group's name now, read when its edit opens. Set with `onRenameGroup`. */
   groupName?: () => string;
@@ -344,18 +347,29 @@ export function TileTabBar({
   const ownMenu = tileMenu ?? (active && menuOf?.(active.key));
   // Too narrow for the hide button, its row ends ⋯.
   const hide = column?.hide;
+  const columnMenu = column?.menu;
+  const withColumn =
+    ownMenu && columnMenu ? (
+      <>
+        {ownMenu}
+        <DropdownMenuSeparator />
+        {columnMenu}
+      </>
+    ) : (
+      (ownMenu ?? columnMenu)
+    );
   const menu =
     hide && hideInMenu ? (
       <>
-        {ownMenu}
-        {ownMenu && <DropdownMenuSeparator />}
+        {withColumn}
+        {withColumn && <DropdownMenuSeparator />}
         <DropdownMenuItem onSelect={hide.onHide}>
           {hide.label}
           <DropdownMenuShortcut>{hide.keys}</DropdownMenuShortcut>
         </DropdownMenuItem>
       </>
     ) : (
-      ownMenu
+      withColumn
     );
   // The tab whose menu a right-click opened, and where.
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
@@ -925,7 +939,11 @@ export function TileTabBar({
               onClick={hide.onHide}
               className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
-              <PanelRight size={ICON_SIZE} />
+              {hide.side === "left" ? (
+                <PanelLeft size={ICON_SIZE} />
+              ) : (
+                <PanelRight size={ICON_SIZE} />
+              )}
             </button>
           </InfoTip>
         )}

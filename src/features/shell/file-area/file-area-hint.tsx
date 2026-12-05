@@ -30,19 +30,27 @@ function usePointerOnNavFile(): boolean {
 }
 
 /**
- * The outline, inside main's row, from `left` (a CSS length: where main's share ends, or 0 when
- * the area will fill main) to the row's right edge. Drawn only while `on` and the pointer is on a
- * nav file row.
+ * The outline, inside main's row, on the side the area will open on, `share` (a CSS length) of the
+ * row wide: the whole row when the area will fill main. Drawn only while `on` and the pointer is on
+ * a nav file row.
  */
-export function FileAreaHint({ on, left }: { on: boolean; left: string }) {
+export function FileAreaHint({
+  on,
+  side,
+  share,
+}: {
+  on: boolean;
+  side: "left" | "right";
+  share: string;
+}) {
   const over = usePointerOnNavFile();
   if (!on || !over) return null;
   return (
     <div
       aria-hidden
       data-testid="file-area-hint"
-      className="pointer-events-none absolute inset-y-1 right-1 z-20 rounded-md border border-dashed border-muted-foreground/50"
-      style={{ left: `calc(${left} + 4px)` }}
+      className={`pointer-events-none absolute inset-y-1 z-20 rounded-md border border-dashed border-muted-foreground/50 ${side === "left" ? "left-1" : "right-1"}`}
+      style={{ width: `calc(${share} - 8px)` }}
     />
   );
 }

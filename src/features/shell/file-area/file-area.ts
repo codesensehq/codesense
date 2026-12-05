@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The file area's actions: a nav file click opens its file here, to the right of main's
- * workspace, a tab closes by the area's rules, ⌘W closes the shown tab while focus is in the
+ * The file area's actions: a nav file click opens its file here, beside main's
+ * workspace (on its left until moved), a tab closes by the area's rules, ⌘W closes the shown tab while focus is in the
  * area, and ⇧⌘T brings back a tab the area closed when that is what closed last. Each writes the
  * window's `fileArea` (`file-area-state.ts`) and saves it with the window; none touches a layout
  * tree, a group file or layout undo, so a workspace never holds the area.
@@ -44,6 +44,8 @@ import {
   moveInFileArea,
   openInFileArea,
   restoreInFileArea,
+  sideOfFileArea,
+  type FileAreaSide,
   type FileAreaState,
 } from "@/shared/stores/file-area-state";
 import { closedOf } from "@/shared/stores/layout-store-client";
@@ -220,6 +222,28 @@ export function toggleFileArea(): boolean {
 export function setFileAreaSplit(split: number): void {
   const area = areaNow();
   if (area.split !== split) write({ ...area, split });
+}
+
+/** Moves the area to `side` of main, its width and tabs kept. */
+export function setFileAreaSide(side: FileAreaSide): void {
+  const area = areaNow();
+  const next = sideOfFileArea(area, side);
+  if (next !== area) write(next);
+}
+
+/** Back to the default width, 40% of the row. */
+export function resetFileAreaWidth(): void {
+  const area = areaNow();
+  if (area.split !== null) write({ ...area, split: null });
+}
+
+/** Closes the area: every tab goes, and the first closes ask about unsaved edits as a tab's
+ *  close does. Stops at the first tab that stays open. */
+export async function closeFileArea(): Promise<void> {
+  for (const key of [...areaNow().tabs]) {
+    const result = await closeFileAreaTab(key);
+    if (!result.closed) return;
+  }
 }
 
 /** Where main's closed list stood when a tab of the area closed: its group file, and the entry

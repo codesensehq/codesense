@@ -6,7 +6,7 @@
  * Settings included). It is a drop target for a dragged tile (`tile-drop-handler.ts`). It is a
  * trailing control of the row, so it never folds.
  */
-import { PanelRight } from "lucide-react";
+import { PanelLeft, PanelRight } from "lucide-react";
 
 import { InfoTip } from "@/components/ui/tooltip";
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
@@ -18,6 +18,7 @@ import { FILE_AREA_CELL, FILE_AREA_SHOW_ATTR, setFileAreaHidden } from "./file-a
 
 export function FileAreaShowButton({ teamKey }: { teamKey: string | null }) {
   const tabs = useViewerStore((s) => s.fileArea.tabs);
+  const onLeft = useViewerStore((s) => s.fileArea.side === "left");
   const keys = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-file-area"));
   const { view } = useCellTabs(teamKey, FILE_AREA_CELL, "area");
   const count = `${tabs.length} ${tabs.length === 1 ? "tab" : "tabs"}`;
@@ -45,7 +46,11 @@ export function FileAreaShowButton({ teamKey }: { teamKey: string | null }) {
           onClick={() => setFileAreaHidden(false)}
           className="flex h-6 flex-shrink-0 items-center gap-1.5 rounded pl-1.5 pr-2 text-xs text-foreground hover:bg-foreground/5"
         >
-          <PanelRight size={12} className="text-muted-foreground" aria-hidden />
+          {onLeft ? (
+            <PanelLeft size={12} className="text-muted-foreground" aria-hidden />
+          ) : (
+            <PanelRight size={12} className="text-muted-foreground" aria-hidden />
+          )}
           {count}
         </button>
       </InfoTip>

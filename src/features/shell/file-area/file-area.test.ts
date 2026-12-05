@@ -44,13 +44,16 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { nextLayoutUndo } from "@/shared/tiling/layout-undo";
 
 import {
+  closeFileArea,
   closeFileAreaTab,
   closeFocusedFileAreaTab,
   openNavFileInFileArea,
   openPageInFileArea,
   reopenFileAreaTab,
   resetFileAreaForTests,
+  resetFileAreaWidth,
   setFileAreaHidden,
+  setFileAreaSide,
   setFileAreaSplit,
   showInWorkspace,
   toggleFileArea,
@@ -101,11 +104,34 @@ describe("a nav file click", () => {
       tabs: [key("a.md")],
       active: key("a.md"),
       split: null,
+      side: "left",
       hidden: false,
     });
     expect(useViewerStore.getState().persistState).toHaveBeenCalled();
     expect(nextLayoutUndo(`foreground:${TEAM}`)).toBeNull();
     expect(useViewerStore.getState().foregroundLayout[TEAM]).toBeUndefined();
+  });
+
+  it("opens on the left, and the side and width actions keep the tabs", () => {
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    expect(area().side).toBe("left");
+    setFileAreaSplit(0.7);
+    setFileAreaSide("right");
+    expect(area()).toMatchObject({ tabs: [key("a.md")], side: "right", split: 0.7 });
+    setFileAreaSide("left");
+    expect(area().side).toBe("left");
+    resetFileAreaWidth();
+    expect(area()).toMatchObject({ tabs: [key("a.md")], split: null });
+  });
+
+  it("closes every tab of the area, and stops at a tab that stays", async () => {
+    for (const name of ["a.md", "b.md"]) openNavFileInFileArea(TEAM, `${ROOT}/${name}`);
+    close.result = { closed: false } as never;
+    await closeFileArea();
+    expect(area().tabs).toHaveLength(2);
+    close.result = { closed: true };
+    await closeFileArea();
+    expect(area().tabs).toEqual([]);
   });
 
   it("adds a tab after the shown one, and shows a file already a tab", () => {
@@ -227,7 +253,7 @@ describe("closing the file area's tabs", () => {
     useTileFocus.getState().focusTile(TEAM, "ws:0");
     useTileFocus.getState().blurTiles(TEAM);
     for (const name of ["a.md", "b.md", "c.md"]) await closeFileAreaTab(key(name));
-    expect(area()).toEqual({ tabs: [], active: null, split: 0.4, hidden: false });
+    expect(area()).toEqual({ tabs: [], active: null, split: 0.4, side: "left", hidden: false });
     expect(keys.refocusTileCell).toHaveBeenCalledTimes(1);
     expect(keys.refocusTileCell).toHaveBeenCalledWith(TEAM, "ws:0");
   });

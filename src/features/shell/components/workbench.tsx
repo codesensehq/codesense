@@ -4,7 +4,7 @@ import { DockSlotHost } from "../slots/dock-slot-host";
 import { NO_WORKSPACE_LINE_PX, SlotFrame } from "../slots/slot-frame";
 import { useSlotAreas } from "../slots/slot-areas";
 import { WorkspaceSlot } from "../slots/workspace-slot";
-import { setFileAreaSplit } from "../file-area/file-area";
+import { resetFileAreaWidth, setFileAreaSplit } from "../file-area/file-area";
 import { FileAreaHint } from "../file-area/file-area-hint";
 import { FileAreaRegion } from "../file-area/file-area-region";
 import { useTilesFlag } from "../lib/use-tiles-flag";
@@ -288,6 +288,7 @@ export function Workbench() {
     (s) => tilesOn === true && mainSlot && isFileAreaShown(s.fileArea, noWorkspace),
   );
   const fileAreaSplit = useViewerStore((s) => s.fileArea.split ?? FILE_AREA_DEFAULT_SPLIT);
+  const fileAreaOnLeft = useViewerStore((s) => s.fileArea.side === "left");
   // With no team on screen, main's slot and the file area beside it hide.
   const mainHidden = cliTeam && !showTeamEmptyState ? {} : { display: "none" };
   const fileAreaFills = fileAreaShown && noWorkspace;
@@ -429,6 +430,55 @@ export function Workbench() {
         // over the rest.
         { ...bottomLayout.main, minHeight: MAIN_FLOOR }
       : { flex: cliTeam && terminalSplitShown ? `var(${TERM_SPLIT_VAR}, ${splitRatio})` : 1 };
+  // The row main and the file area share: the area on the side it was moved to (left until then),
+  // beside the divider that sizes it. The order is the visual one, which F6 follows.
+  const fileAreaParts = {
+    main: (
+      <div
+        key="main"
+        ref={mainColumnRef}
+        className="flex min-w-0 overflow-hidden"
+        style={{
+          flex: fileAreaShown ? `var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit}) 1 0%` : "1 1 0%",
+          ...mainHidden,
+          ...(fileAreaFills ? { display: "none" } : {}),
+        }}
+      >
+        <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
+          <WorkspaceSlot primary teamKey={cliTeam} />
+        </SlotFrame>
+      </div>
+    ),
+    edge: fileAreaShown && !fileAreaFills && (
+      <SlotEdge
+        key="edge"
+        containerRef={fileAreaRowRef}
+        axis="horizontal"
+        place="file area"
+        mainRatio={fileAreaSplit}
+        setMainRatio={setFileAreaSplit}
+        dragVar={FILE_AREA_SPLIT_VAR}
+        slotOnStart={fileAreaOnLeft}
+        onReset={resetFileAreaWidth}
+        data-testid="file-area-edge"
+      />
+    ),
+    area: fileAreaShown && (
+      <FileAreaRegion
+        key="area"
+        ref={fileAreaColumnRef}
+        teamKey={cliTeam}
+        style={{
+          flex: fileAreaFills
+            ? "1 1 0%"
+            : `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%`,
+        }}
+      />
+    ),
+  };
+  const fileAreaOrder = fileAreaOnLeft
+    ? (["area", "edge", "main"] as const)
+    : (["main", "edge", "area"] as const);
   const viewerRegion = (
     <div
       data-testid="workbench-viewer-region"
@@ -498,44 +548,14 @@ export function Workbench() {
           className="relative flex min-w-0 flex-1 overflow-hidden"
           style={mainHidden}
         >
-          <div
-            ref={mainColumnRef}
-            className="flex min-w-0 overflow-hidden"
-            style={{
-              flex: fileAreaShown ? `var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit}) 1 0%` : "1 1 0%",
-              ...mainHidden,
-              ...(fileAreaFills ? { display: "none" } : {}),
-            }}
-          >
-            <SlotFrame area="main" label="Main" teamKey={cliTeam} asSlot strip={workspaceTray}>
-              <WorkspaceSlot primary teamKey={cliTeam} />
-            </SlotFrame>
-          </div>
-          {fileAreaShown && !fileAreaFills && (
-            <SlotEdge
-              containerRef={fileAreaRowRef}
-              axis="horizontal"
-              place="file area"
-              mainRatio={fileAreaSplit}
-              setMainRatio={setFileAreaSplit}
-              dragVar={FILE_AREA_SPLIT_VAR}
-              data-testid="file-area-edge"
-            />
-          )}
-          {fileAreaShown && (
-            <FileAreaRegion
-              ref={fileAreaColumnRef}
-              teamKey={cliTeam}
-              style={{
-                flex: fileAreaFills
-                  ? "1 1 0%"
-                  : `calc(1 - var(${FILE_AREA_SPLIT_VAR}, ${fileAreaSplit})) 1 0%`,
-              }}
-            />
-          )}
+          {/* Each child is keyed, so moving the area to the other side (or opening and closing it)
+              never remounts main's slot. */}
+          {fileAreaOrder.map((part) => fileAreaParts[part])}
           <FileAreaHint
             on={tilesOn === true && !fileAreaShown && !!cliTeam && !showTeamEmptyState}
-            left={noWorkspace ? "0px" : `${fileAreaSplit * 100}%`}
+            side={fileAreaOnLeft ? "left" : "right"}
+            // The area's share of the row, drawn where it will open: the rest is main's.
+            share={noWorkspace ? "100%" : `${(1 - fileAreaSplit) * 100}%`}
           />
         </div>
       )}
