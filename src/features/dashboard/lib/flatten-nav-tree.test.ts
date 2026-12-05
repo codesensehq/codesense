@@ -662,6 +662,34 @@ describe("typed folders: a dir with a manifest sits in the file run", () => {
     expect(labels(out)).toEqual(["generic-dir:demo-board"]);
   });
 
+  it("shows a manifest dir nested one level in a sub-epic as the typed row, not a folder header", () => {
+    const dashboards = `${root}/dashboards`;
+    const board = buildTree("mission-control", {
+      absoluteDirPath: `${dashboards}/mission-control`,
+      dirPath: "dashboards/mission-control",
+    });
+    const plain = buildTree("notes", {
+      absoluteDirPath: `${dashboards}/notes`,
+      dirPath: "dashboards/notes",
+    });
+    const parent = buildTree("dashboards", {
+      absoluteDirPath: dashboards,
+      dirPath: "dashboards",
+      subEpics: [board, plain],
+    });
+    const out = flattenNavTree(
+      defaultArgs({
+        tree: buildTree("", { absoluteDirPath: root, subEpics: [parent] }),
+        expandedPaths: new Set([dashboards]),
+        genericChildrenByPath: new Map([
+          [dashboards, [dir("mission-control", dashboards, true), dir("notes", dashboards)]],
+        ]),
+      }),
+    );
+    expect(labels(out)).toEqual(["folder-header", "folder-header", "generic-dir:mission-control"]);
+    expect(out[2]).toMatchObject({ depth: 1, expanded: false });
+  });
+
   it("lists a manifest dir among the files of an expanded folder, and lists its own files when expanded", () => {
     const outer = dir("outer");
     const board = dir("demo-board", outer.path, true);

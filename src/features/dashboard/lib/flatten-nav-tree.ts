@@ -321,12 +321,19 @@ function walkSubEpic(
   const search = args.search;
 
   // A folder with a manifest is one typed file of the file run below, even when the scanner made
-  // it a sub-epic. Only the viewer root lists them (`FileEntry.has_manifest`).
+  // it a sub-epic. The viewer root lists them at depth 0; deeper, the listing of the expanded
+  // parent does (`FileEntry.has_manifest`; an expanded sub-epic is in `genericChildrenByPath`).
   const rootLists = depth === 0 && !args.isDrilledIn;
+  const nestedManifestDirs = rootLists
+    ? []
+    : (args.genericChildrenByPath.get(node.absoluteDirPath) ?? []).filter(
+        (e) =>
+          e.is_dir && e.has_manifest && node.subEpics.some((s) => s.absoluteDirPath === e.path),
+      );
   const manifestDirPaths = new Set(
     rootLists
       ? args.viewerRootEntries.filter((e) => e.is_dir && e.has_manifest).map((e) => e.path)
-      : [],
+      : nestedManifestDirs.map((e) => e.path),
   );
 
   // Sub-epic folders (header, then optional recursive expansion).
@@ -422,6 +429,8 @@ function walkSubEpic(
       });
     }
   }
+
+  for (const entry of withTypedDirs(nestedManifestDirs)) pushTypedDir(items, entry, depth, args);
 
   if (depth === 0 && !args.isDrilledIn) {
     const runEntries = args.viewerRootEntries.filter(
