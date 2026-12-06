@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import type { ResolvedNavSource } from "@/shared/hooks/use-nav-source";
 import { useMemo } from "react";
 
+import { NewMenuButton } from "./new-menu";
 import { AgentContextPivot } from "@/features/agent-context/components/agent-context-pivot";
 import type { AgentContextPivot as PivotState } from "@/features/agent-context/hooks/use-agent-context";
 import type { NavAgentContext } from "@/features/agent-context/lib/nav-agent-context";
@@ -90,6 +91,7 @@ export function LeftNavHeader({
       )}
       <div className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5">
         {teamKey !== NO_TEAM_SENTINEL && <UnsavedTeamEditsButton teamKey={teamKey} />}
+        {teamKey !== NO_TEAM_SENTINEL && <NewMenuButton teamKey={teamKey} />}
         {resolvedSource?.source.kind === "private" ? (
           <PrivateRepoStatusButton
             orgName={org}

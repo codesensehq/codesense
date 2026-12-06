@@ -8,7 +8,10 @@
  * The bar draws it in a dialog anchored to its + button (`TileTabBar`'s `newTabMenu`).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Lock } from "lucide-react";
+
+import { useNewDocHost } from "@/features/dashboard/lib/new-doc-host";
+import { NEW_PICKS } from "@/features/dashboard/lib/new-doc-types";
 
 import {
   NEW_TAB_FOOTER,
@@ -97,6 +100,9 @@ function KindRows({
   focusAgents: boolean;
 }) {
   const rows = useTileNewTabRows(teamKey, cell, scopeId, own);
+  // The team tree's New, first: what it creates opens in the file area, not in this tile.
+  const host = useNewDocHost(teamKey);
+  const target = scopeId === teamKey && host ? host.target() : null;
   const agentsRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (focusAgents) agentsRef.current?.focus();
@@ -107,6 +113,59 @@ function KindRows({
     row.pick();
     onDone();
   };
+  return (
+    <>
+      {host && target && (
+        <div
+          role="group"
+          aria-label={`New in ${target.label}`}
+          data-new-tab-group="new"
+          className="mb-0.5 flex flex-col gap-0.5 border-b border-border pb-1"
+        >
+          <p className="flex items-center gap-1.5 px-2 pt-0.5 text-[11px] text-muted-foreground">
+            {target.readOnly ? (
+              <>
+                <Lock size={11} aria-hidden /> {target.readOnly}
+              </>
+            ) : (
+              <>New in {target.label}</>
+            )}
+          </p>
+          {NEW_PICKS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              data-new-tab-row={`New ${p.label}`}
+              aria-disabled={target.readOnly ? true : undefined}
+              title={target.readOnly ?? undefined}
+              className={ROW}
+              onClick={() => {
+                if (target.readOnly) return;
+                host.create(p, { dir: target.dir });
+                onDone();
+              }}
+            >
+              <p.icon size={14} className="flex-none text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{p.label}</span>
+              {target.readOnly && <Lock size={11} className="text-muted-foreground" aria-hidden />}
+            </button>
+          ))}
+        </div>
+      )}
+      <OpenAsTabRows rows={rows} agentsRef={agentsRef} pick={pick} />
+    </>
+  );
+}
+
+function OpenAsTabRows({
+  rows,
+  agentsRef,
+  pick,
+}: {
+  rows: NewTabRow[];
+  agentsRef: React.RefObject<HTMLButtonElement | null>;
+  pick: (row: NewTabRow) => void;
+}) {
   return (
     <div role="group" aria-label="Open as a tab" className="flex flex-col gap-0.5">
       {rows.map((row) => (

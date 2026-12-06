@@ -45,6 +45,7 @@ vi.mock("@/features/agents/lib/agent-names", async (actual) => ({
 }));
 
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
+import { registerNewDocHost, type NewDocTarget } from "@/features/dashboard/lib/new-doc-host";
 import {
   openFocusedTileNewTab,
   requestNewTabMenu,
@@ -121,6 +122,74 @@ describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
     expect(focusedTile()).toBeNull();
     expect(opens.key).toHaveBeenCalledWith(SCOPE, tileKeyOf({ kind: "notes" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("the New group at the top of the team tile's menu", () => {
+  const create = vi.fn();
+  let unregister = () => {};
+  const withHost = (target: Partial<NewDocTarget> = {}) => {
+    unregister = registerNewDocHost(TEAM, {
+      target: () => ({ dir: "/c/docs", label: "docs", readOnly: null, ...target }),
+      create,
+      onlyMeDefault: false,
+      onlyMeOffFor: null,
+    });
+  };
+  beforeEach(() => create.mockClear());
+  afterEach(() => unregister());
+
+  it("has none until the team's tree is there", async () => {
+    render(<Tile />);
+    await userEvent.click(plus());
+    expect(within(menu()).queryByRole("group", { name: /^New in/ })).toBeNull();
+  });
+
+  it("leads with the types, Folder and Other file…, and File… stays below it", async () => {
+    withHost();
+    render(<Tile />);
+    await userEvent.click(plus());
+    const group = within(menu()).getByRole("group", { name: "New in docs" });
+    expect(group).toHaveTextContent("New in docs");
+    expect(
+      within(group)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Markdown doc", "Excalidraw drawing", "Folder", "Other file…"]);
+    expect(rowNames()).toContain("File…");
+    // The group comes first in the menu.
+    expect(menu().querySelector("[data-new-tab-row]")).toBe(
+      group.querySelector("[data-new-tab-row]"),
+    );
+  });
+
+  it("a pick creates in the folder shown and closes the menu", async () => {
+    withHost();
+    render(<Tile />);
+    await userEvent.click(plus());
+    await userEvent.click(row("New Excalidraw drawing"));
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ id: "excalidraw" }), {
+      dir: "/c/docs",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a folder that can't take files says why, and its rows are disabled", async () => {
+    withHost({ readOnly: "Installed files are read-only" });
+    render(<Tile />);
+    await userEvent.click(plus());
+    const group = within(menu()).getByRole("group", { name: "New in docs" });
+    expect(group).toHaveTextContent("Installed files are read-only");
+    await userEvent.click(row("New Markdown doc"));
+    expect(create).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("a shown workspace's own tree has none", async () => {
+    withHost();
+    render(<Tile scopeId={`${TEAM}|w1`} />);
+    await userEvent.click(plus());
+    expect(within(menu()).queryByRole("group", { name: /^New in/ })).toBeNull();
   });
 });
 

@@ -91,6 +91,13 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "nav.new-in-context",
+          "label": "New in Context",
+          "mac": "⌘⌥N",
+          "winLinux": "Ctrl+Alt+N",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "nav.show-context",
           "label": "Show Context Tab",
           "mac": "⌘⌥X",

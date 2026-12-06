@@ -9,6 +9,9 @@ import { buildTree } from "@/shared/lib/pipeline-graph/test-fixtures/derived-tre
 import { useScratchTeamUseStore } from "@/shared/stores/scratch-team-use-store";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 
+import { endInlineRename, useInlineRename } from "@/features/dashboard/lib/new-doc-flow";
+import { NEW_DOC_TYPES, NEW_FOLDER } from "@/features/dashboard/lib/new-doc-types";
+
 import { useNavFileActions } from "./use-nav-file-actions";
 
 // SW-XS-20: only FILES carry an owning team. A file from a parent team is edited,
@@ -19,7 +22,7 @@ import { useNavFileActions } from "./use-nav-file-actions";
 const ROOT = "/org/default/content";
 const PARENT = "/org/platform/content";
 
-it("defaults a Private source New file to Only me in the selected private subfolder", async () => {
+it("defaults a Private source New to Only me in the selected private subfolder", async () => {
   const privateRoot = "/home/users/42/scratch/orgs/acme/plans/content";
   const teamKey = "acme/plans:default";
   useViewerStore.setState({ navLens: { [teamKey]: { source: { kind: "private" } } as never } });
@@ -37,16 +40,12 @@ it("defaults a Private source New file to Only me in the selected private subfol
       toRel: () => null,
     }),
   );
-  act(() => result.current.setNewFileDir(`${privateRoot}/docs`));
-  expect(result.current.newFileAudience).toBe("only-me");
-  await act(() => result.current.confirmNewFile("idea.md"));
-  expect(createScratchFile).toHaveBeenCalledWith(
-    "acme/plans",
-    "default",
-    `${privateRoot}/docs`,
-    "idea.md",
-  );
-  expect(createContent).not.toHaveBeenCalled();
+  await act(() => result.current.createNewIn(`${privateRoot}/docs`, NEW_DOC_TYPES[0]));
+  expect(createNew).toHaveBeenCalledWith({
+    dir: `${privateRoot}/docs`,
+    pick: NEW_DOC_TYPES[0],
+    onlyMe: { org: "acme/plans", team: "default" },
+  });
 });
 
 const {
@@ -56,9 +55,16 @@ const {
   createContent,
   renameContent,
   createScratchFile,
+  createNew,
   toastError,
   toastSuccess,
 } = vi.hoisted(() => ({
+  createNew: vi.fn(async (args: { dir: string; pick: { id: string } }) => ({
+    ok: true as const,
+    path: `${args.dir}/Untitled.md`,
+    name: "Untitled.md",
+    isDir: false,
+  })),
   createContent: vi.fn(async (dir: string, name: string) => ({
     ok: true,
     path: `${dir}/${name}`,
@@ -87,6 +93,10 @@ vi.mock("@/features/dashboard/lib/structural-ops", async (importOriginal) => {
 vi.mock("@/tauri/commands", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/tauri/commands")>();
   return { ...actual, getScratchTeamUse: vi.fn(async () => true), createScratchFile };
+});
+vi.mock("@/features/dashboard/lib/new-doc-create", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/dashboard/lib/new-doc-create")>();
+  return { ...actual, createNew };
 });
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { success: toastSuccess, error: toastError }),
@@ -151,6 +161,7 @@ function renderActions(menuPath: string | null = null) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  endInlineRename();
   useScratchTeamUseStore.setState({ byTeam: {}, saving: {} });
 });
 
@@ -276,33 +287,73 @@ describe("useNavFileActions — SW-XS-20 confirm wording inputs", () => {
 });
 
 describe("useNavFileActions — SW-XS-20 r2 New file and folder gestures", () => {
-  it("New file from an inherited row lands in the active team's copy of its folder", async () => {
+  it("New from an inherited row lands in the active team's copy of its folder", async () => {
     const { result } = renderActions();
-    act(() => result.current.newFileFromRow(`${PARENT}/rules/rule.md`));
-    expect(result.current.newFileDir).toBe(`${ROOT}/rules`);
-    await act(() => result.current.confirmNewFile("new.md"));
-    expect(createContent).toHaveBeenCalledWith(`${ROOT}/rules`, "new.md");
+    const dir = result.current.newDirFromRow(`${PARENT}/rules/rule.md`);
+    expect(dir).toBe(`${ROOT}/rules`);
+    await act(() => result.current.createNewIn(dir!, NEW_DOC_TYPES[0]));
+    expect(createNew).toHaveBeenCalledWith({
+      dir: `${ROOT}/rules`,
+      pick: NEW_DOC_TYPES[0],
+      onlyMe: null,
+    });
   });
 
   it("Only me from an inherited row gets the team's folder, not the parent's", async () => {
     const { result } = renderActions();
-    act(() => result.current.newFileFromRow(`${PARENT}/rules/rule.md`));
-    act(() => result.current.setNewFileAudience("only-me"));
-    await act(() => result.current.confirmNewFile("idea.md"));
-    expect(createScratchFile).toHaveBeenCalledWith(
-      expect.any(String),
-      "default",
-      `${ROOT}/rules`,
-      "idea.md",
-    );
+    const dir = result.current.newDirFromRow(`${PARENT}/rules/rule.md`);
+    await act(() => result.current.createNewIn(dir!, NEW_DOC_TYPES[0], { onlyMe: true }));
+    expect(createNew).toHaveBeenCalledWith({
+      dir: `${ROOT}/rules`,
+      pick: NEW_DOC_TYPES[0],
+      onlyMe: { org: expect.any(String), team: "default" },
+    });
   });
 
-  it("New file from an own row or a folder row stays where it is", () => {
+  it("New from an own row or a folder row stays where it is", () => {
     const { result } = renderActions();
-    act(() => result.current.newFileFromRow(`${ROOT}/notes/own.md`));
-    expect(result.current.newFileDir).toBe(`${ROOT}/notes`);
-    act(() => result.current.newFileFromRow(`${ROOT}/.claude`));
-    expect(result.current.newFileDir).toBe(`${ROOT}/.claude`);
+    expect(result.current.newDirFromRow(`${ROOT}/notes/own.md`)).toBe(`${ROOT}/notes`);
+    expect(result.current.newDirFromRow(`${ROOT}/.claude`)).toBe(`${ROOT}/.claude`);
+  });
+
+  it("a failed create says so, with Try again, and starts no rename", async () => {
+    createNew.mockResolvedValueOnce({
+      ok: false,
+      error: "disk full",
+      name: "Untitled.md",
+    } as never);
+    const { result } = renderActions();
+    await act(() => result.current.createNewIn(ROOT, NEW_DOC_TYPES[0]));
+    expect(toastError).toHaveBeenCalledWith(
+      "Couldn't create Untitled.md",
+      expect.objectContaining({
+        description: "disk full",
+        action: expect.objectContaining({ label: "Try again" }),
+      }),
+    );
+    expect(useInlineRename.getState().current).toBeNull();
+  });
+
+  it("a created file opens, is named in its row, and a folder only gets the row", async () => {
+    const { result } = renderActions();
+    await act(() => result.current.createNewIn(`${ROOT}/notes`, NEW_DOC_TYPES[0]));
+    expect(useInlineRename.getState().current).toMatchObject({
+      path: `${ROOT}/notes/Untitled.md`,
+      startName: "Untitled.md",
+      isDir: false,
+    });
+    expect(onFileSelect).toHaveBeenCalledWith(`${ROOT}/notes/Untitled.md`);
+    endInlineRename();
+    onFileSelect.mockClear();
+    createNew.mockResolvedValueOnce({
+      ok: true,
+      path: `${ROOT}/New folder`,
+      name: "New folder",
+      isDir: true,
+    });
+    await act(() => result.current.createNewIn(ROOT, NEW_FOLDER));
+    expect(onFileSelect).not.toHaveBeenCalled();
+    expect(useInlineRename.getState().current).toMatchObject({ isDir: true });
   });
 
   it("reads folders from the tree, so a dotted folder only a parent has gets no Move/Rename/Delete", () => {

@@ -66,6 +66,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "nav.show-workspaces",
   "nav.open-note-switcher",
   "nav.focus-left-search",
+  "nav.new-in-context",
   "viewer.toggle-terminal",
   "viewer.toggle-nav",
   "viewer.toggle-right-pane",
