@@ -25,9 +25,8 @@ use std::path::{Path, PathBuf};
 
 use super::org_slug::validate_org_slug;
 use super::path::{
-    path_to_team_config_dir, path_to_team_content_dir, path_to_team_libraries_dir,
-    path_to_team_notes_dir, path_to_team_panes_dir, path_to_user_home, CONFIG_DIR, LIBRARIES_DIR,
-    NOTES_DIR, PANES_DIR, TEAM_CONTENT_DIR,
+    config_root, content_root, libraries_root, notes_root, panes_root, path_to_user_home,
+    CONFIG_DIR, LIBRARIES_DIR, NOTES_DIR, PANES_DIR, TEAM_CONTENT_DIR,
 };
 use crate::content_engine::is_safe_logical_name;
 use crate::domain::Principal;
@@ -186,22 +185,22 @@ impl ScratchOrgSpace {
 
     /// Personal context / overlay files, automations and pack payloads.
     pub fn content_dir(&self) -> PathBuf {
-        path_to_team_content_dir(&self.parent, &self.leaf)
+        content_root(&self.root())
     }
 
     /// The org's scratch notes store.
     pub fn notes_dir(&self) -> PathBuf {
-        path_to_team_notes_dir(&self.parent, &self.leaf)
+        notes_root(&self.root())
     }
 
     /// Routines, agents and other app-managed config.
     pub fn config_dir(&self) -> PathBuf {
-        path_to_team_config_dir(&self.parent, &self.leaf)
+        config_root(&self.root())
     }
 
     /// Personal custom right panes (`panes/<id>.html`), local only like `config/`.
     pub fn panes_dir(&self) -> PathBuf {
-        path_to_team_panes_dir(&self.parent, &self.leaf)
+        panes_root(&self.root())
     }
 
     /// Where a run of the personal routine `routine_id` works: a folder of the
@@ -214,7 +213,7 @@ impl ScratchOrgSpace {
 
     /// Canvas libraries.
     pub fn libraries_dir(&self) -> PathBuf {
-        path_to_team_libraries_dir(&self.parent, &self.leaf)
+        libraries_root(&self.root())
     }
 
     /// The space as the `(org_root, team)` pair team-layout code takes
@@ -1018,6 +1017,7 @@ pub fn write_refusal(path: &Path, allow_all_orgs: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context_repo::path_to_team_content_dir;
     use tempfile::tempdir;
 
     #[test]

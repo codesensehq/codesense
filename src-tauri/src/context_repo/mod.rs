@@ -42,6 +42,31 @@ pub(crate) mod test_fixtures;
 // (connect-to-org), C.4 (create-new-org flow), and later B stories.
 // Suppress the unused-imports warning on the public surface so the
 // module can ship standalone.
+/// One team's `kind` dir as that team's view sees it: `<root>/<team>/<dir>` in an
+/// Old or Mixed repo, the repo-level dir in a New one. Pure path math besides the
+/// layout lookup; the dir need not exist, so write destinations resolve too.
+pub(crate) fn team_view_dir(
+    root: &std::path::Path,
+    team: &str,
+    kind: DirKind,
+) -> std::path::PathBuf {
+    match team_scoped_dir_unchecked(root, team, kind) {
+        Some(dir) => dir,
+        None => root.join(kind.dir_name()),
+    }
+}
+
+fn team_scoped_dir_unchecked(
+    root: &std::path::Path,
+    team: &str,
+    kind: DirKind,
+) -> Option<std::path::PathBuf> {
+    (detect_layout(root) != ContextLayout::New).then(|| root.join(team).join(kind.dir_name()))
+}
+
+#[cfg(test)]
+pub(crate) use path::test_repo;
+
 #[allow(unused_imports)]
 pub use branch_common::with_branch_lock;
 #[allow(unused_imports)]
@@ -93,3 +118,29 @@ pub use workdir_write::{write_edit_to_workdir, write_edit_to_workdir_locked};
 pub use worktree::{
     add_integration_worktree, AddWorktreeError, AddWorktreeOutcome, IntegrationWorktreeResult,
 };
+
+#[cfg(test)]
+mod team_view_dir_tests {
+    use super::*;
+
+    #[test]
+    fn old_and_mixed_repos_keep_the_team_dir_and_a_new_one_gets_the_root() {
+        let old = test_repo(ContextLayout::Old, &["alpha"]);
+        let mixed = test_repo(ContextLayout::Mixed, &["alpha"]);
+        for repo in [&old, &mixed] {
+            for kind in DirKind::ALL {
+                assert_eq!(
+                    team_view_dir(repo.path(), "alpha", kind),
+                    repo.path().join("alpha").join(kind.dir_name())
+                );
+            }
+        }
+        let new = test_repo(ContextLayout::New, &[]);
+        for kind in DirKind::ALL {
+            assert_eq!(
+                team_view_dir(new.path(), "alpha", kind),
+                new.path().join(kind.dir_name())
+            );
+        }
+    }
+}
