@@ -12,6 +12,8 @@ import { ChevronLeft, Lock } from "lucide-react";
 
 import { useNewDocHost } from "@/features/dashboard/lib/new-doc-host";
 import { NEW_PICKS } from "@/features/dashboard/lib/new-doc-types";
+import { areaShowing, useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 
 import {
   NEW_TAB_FOOTER,
@@ -99,7 +101,11 @@ function KindRows({
   /** Focus Agent… on mount. */
   focusAgents: boolean;
 }) {
-  const rows = useTileNewTabRows(teamKey, cell, scopeId, own);
+  // A workspace tile an area shows opens Inbox and Notes into that area's own tree, as its joined
+  // tiles' menus do, not into the team's.
+  const area = own ? workspaceKey(teamKey, own.workspace) : null;
+  const openScope = useSlotAreas((s) => (area && areaShowing(s, area) !== null ? area : scopeId));
+  const rows = useTileNewTabRows(teamKey, cell, scopeId, own, openScope);
   // The team tree's New, first: what it creates opens in the file area, not in this tile.
   const host = useNewDocHost(teamKey);
   const target = scopeId === teamKey && host ? host.target() : null;
