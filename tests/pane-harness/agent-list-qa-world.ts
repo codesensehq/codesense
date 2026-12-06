@@ -4,8 +4,8 @@
 import type { Page } from "@playwright/test";
 import { previewWorld } from "./agent-list-visual-fixtures";
 
-export function qaWorld(arrange = "teams", pinCount = 7) {
-  const world = previewWorld({ arrange, selected: "s2" }) as any;
+export function qaWorld(pinCount = 7) {
+  const world = previewWorld({ selected: "s2" }) as any;
   const base = world.sessions.length;
   const statuses = ["running", "thinking", "tool-running", "idle", "running", "thinking"];
   const refs = world.topics.agentList.filter((r: any) => r.rowType !== "state");

@@ -73,7 +73,7 @@ test("offline rows retain native gestures", async ({ mountPane }) => {
 });
 
 test("team and workspace Launch use the existing launcher", async ({ mountPane }) => {
-  const fixtures = agentListFixtures(3, "teams");
+  const fixtures = agentListFixtures(3);
   const pane = await mountPane(AGENT_LIST_PANE, fixtures);
   await admitLaunchTeams(pane.page, ["fixture"], ["dev"]);
   const state = fixtures.topics!.agentList.find((row) => row.rowType === "state")!;
@@ -107,7 +107,7 @@ test("team and workspace Launch use the existing launcher", async ({ mountPane }
 });
 
 test("Launch keeps row targets and lets the header use the active team", async ({ mountPane }) => {
-  const fixtures = agentListFixtures(1, "teams");
+  const fixtures = agentListFixtures(1);
   fixtures.slotId = "dock";
   fixtures.sessions![0].team = { org: "beta", team: "ops" };
   const rows = fixtures.topics!.agentList;
@@ -197,7 +197,7 @@ test("two skeleton cards remain until the first snapshot", async ({ page, mountP
 test("236px Workspace keeps its title, real faces and needs tally at the approved density", async ({
   mountPane,
 }, testInfo) => {
-  const fixtures = agentListFixtures(8, "teams");
+  const fixtures = agentListFixtures(8);
   fixtures.width = 236;
   fixtures.height = 700;
   fixtures.sessions![2].pendingAsk = null;

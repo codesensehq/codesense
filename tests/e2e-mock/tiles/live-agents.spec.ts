@@ -111,7 +111,7 @@ test("Live is the built-in agent-list pane, in one iframe, with the rows as work
   await expect(live.locator("iframe")).toHaveCount(1);
   const pane = live.frameLocator("iframe");
   await expect(pane.locator(".al-ws-card").first()).toBeVisible({ timeout: 20_000 });
-  // Its own header carries the title, the arrangement and the run history.
+  // Its own header carries the title and the run history.
   await expect(pane.getByRole("button", { name: "Run history" })).toBeVisible();
 });
 

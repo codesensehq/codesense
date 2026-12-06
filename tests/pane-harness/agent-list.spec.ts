@@ -29,10 +29,7 @@ for (const count of [0, 1, 50, 500]) {
       await expect(frame.locator('[data-agent-id="s2"] .al-ask')).toHaveText(
         "Waiting on you · Which branch should I use?",
       );
-      await frame.getByRole("button", { name: "Collapse Agent 0's crew" }).click();
-      const folded = frame.getByRole("img", { name: "2 agents folded, 1 needs you", exact: true });
-      await expect(folded).toContainText("+2");
-      await expect(folded).toHaveAttribute("title", "2 agents folded, 1 needs you");
+      await frame.locator('[data-row-id="workspace:fixture:dev|ws0"] .al-ws-head').click();
       await expect(frame.locator('[data-agent-id="s2"]')).toHaveCount(0);
     }
     if (count === 500) {
@@ -115,31 +112,21 @@ test("one session delta keeps other nodes, focus, selection scroll and order", a
 test("shared folds and keyboard browse keep focus; Escape leaves", async ({ mountPane }) => {
   const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(5)),
     { frame } = pane;
-  const lead = frame.locator('[data-agent-id="s0"] .al-main');
-  await lead.focus();
+  const head = frame.locator('[data-row-id="workspace:fixture:dev|ws0"] .al-ws-head');
+  await head.focus();
   await pane.page.keyboard.press("ArrowLeft");
-  await expect(
-    frame.getByRole("img", { name: "2 agents folded, 1 needs you", exact: true }),
-  ).toBeVisible();
-  await expect(lead).toBeFocused();
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(frame.locator(".al-row")).toHaveCount(0);
+  await expect(head).toBeFocused();
   await pane.page.keyboard.press("ArrowRight");
   await expect(frame.locator('[data-agent-id="s2"]')).toBeVisible();
   await pane.page.keyboard.press("ArrowDown");
+  await expect(frame.locator('[data-agent-id="s0"] .al-main')).toBeFocused();
+  await pane.page.keyboard.press("ArrowDown");
   const worker = frame.locator('[data-agent-id="s1"] .al-main');
   await expect(worker).toBeFocused();
-  await pane.writeUi({
-    arrange: "manager",
-    pins: {},
-    selected: "s1",
-    folds: { "#manager-fold:fixture:dev|agent-1": true },
-  });
-  await expect(
-    frame.getByRole("img", { name: "1 agent folded, 1 needs you", exact: true }),
-  ).toBeVisible();
-  await expect(frame.locator('[data-agent-id="s1"] .al-main')).toHaveAttribute(
-    "aria-current",
-    "true",
-  );
+  await pane.writeUi({ pins: {}, selected: "s1", folds: {} });
+  await expect(worker).toHaveAttribute("aria-current", "true");
   await pane.page.keyboard.press("Escape");
   await expect(pane.page.locator("#terminal")).toBeFocused();
 });
@@ -147,12 +134,11 @@ test("shared folds and keyboard browse keep focus; Escape leaves", async ({ moun
 test("workspace reveals unfold temporarily, scroll only offscreen and never save folds", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(50, "teams");
+  const fixtures = agentListFixtures(50);
   const pane = await mountPane(AGENT_LIST_PANE, fixtures),
     { frame } = pane;
   await expect(frame.locator(".al-ws-name").first()).toHaveText("Work 0");
   await pane.writeUi({
-    arrange: "teams",
     folds: {
       "#team-fold:fixture:dev": true,
       "#ws-fold:fixture:dev|ws4": true,
@@ -244,33 +230,26 @@ test("agent context menu belongs to the host and returns focus", async ({ mountP
   await expect(row).toBeFocused();
 });
 
-test("via pill reveals the launcher and uses row-click terminal focus", async ({ mountPane }) => {
-  const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(50));
-  await expect(pane.frame.locator('[data-agent-id="s1"] .al-via')).toBeVisible();
+test("via pill reveals a launcher that is not the tree parent and uses row-click terminal focus", async ({
+  mountPane,
+}) => {
+  // Agent 10 lives in another workspace than its launcher, so no tree line says who started it.
+  const fixtures = agentListFixtures(50);
+  fixtures.sessions![10].launchedBy = "agent-0";
+  fixtures.topics!.agentList.find((r) => r.id === "r10")!.parentId = "r0";
+  const pane = await mountPane(AGENT_LIST_PANE, fixtures);
+  await expect(pane.frame.locator('[data-agent-id="s1"] .al-via')).toHaveCount(0);
+  await expect(pane.frame.locator('[data-agent-id="s10"] .al-via')).toBeVisible();
+  await expect(pane.frame.locator('[data-agent-id="s10"] .al-main')).toHaveAttribute(
+    "title",
+    /Launched by Agent 0/,
+  );
   await pane.frame.locator("#list").evaluate((el) => (el.scrollTop = 100));
-  await pane.frame.locator('[data-agent-id="s1"] .al-via').click();
+  await pane.frame.locator('[data-agent-id="s10"] .al-via').click();
   await expect
     .poll(() => pane.verbs())
     .toContainEqual({ verb: "gotoAgent", args: { agentId: "s0" } });
   await expect(pane.frame.locator('[data-agent-id="s0"]')).toBeVisible();
-});
-
-test("focus follows the same control when an agent gains or loses its only worker", async ({
-  mountPane,
-}) => {
-  const fixtures = agentListFixtures(7),
-    pane = await mountPane(AGENT_LIST_PANE, fixtures),
-    { frame } = pane;
-  const main = frame.locator('[data-agent-id="s3"] .al-main');
-  await main.focus();
-  const worker = fixtures.topics!.agentList.find((r) => r.id === "r4")!;
-  await pane.upsert("agentList", { ...worker, parentId: "r3", parentSource: "chosen" });
-  await expect(frame.getByRole("button", { name: "Collapse Agent 3's crew" })).toBeVisible();
-  await expect(main).toBeFocused();
-  await frame.getByRole("button", { name: "Collapse Agent 3's crew" }).focus();
-  await pane.upsert("agentList", worker);
-  await expect(frame.getByRole("button", { name: "Collapse Agent 3's crew" })).toHaveCount(0);
-  await expect(main).toBeFocused();
 });
 
 test("status marks use native shapes, busy tone and offline end-state rules", async ({
@@ -293,8 +272,8 @@ test("status marks use native shapes, busy tone and offline end-state rules", as
   }
 });
 
-test("workspace cards show live state tallies and host stage roles", async ({ mountPane }) => {
-  const fixtures = agentListFixtures(10, "teams");
+test("workspace cards show live state tallies and the host stage word", async ({ mountPane }) => {
+  const fixtures = agentListFixtures(10);
   const refs = fixtures.topics!.agentList.filter((r) => r.sessionRef);
   refs.forEach((r) => {
     r.crewLead = r.id === "r7";
@@ -313,27 +292,20 @@ test("workspace cards show live state tallies and host stage roles", async ({ mo
   );
   await expect(card.locator(".al-ws-tail .al-hot")).toHaveText("?1");
   await expect(card.locator(".al-ws-tail .mark")).toHaveAttribute("data-mark", "question");
+  // A story workspace names its stage in words, from the host's label, then its status.
+  const stage = card.locator(".al-ws-stage");
+  await expect(stage).toHaveText("Checking");
   const ref = refs[0];
-  for (const [stageRole, shape] of [
-    ["not_started", "empty"],
-    ["active", "fill"],
-    ["review", "fill"],
-    ["done", "fill"],
-    ["blocked", "wall"],
-    [undefined, "off"],
-  ]) {
-    await pane.upsert("agentList", {
-      ...ref,
-      workspace: { ...(ref.workspace as object), stageRole },
-    });
-    const rail = card.locator(".al-stage-rail");
-    await expect(rail).toHaveAttribute("data-rail-role", stageRole || "off");
-    if (shape === "wall" || shape === "fill")
-      await expect(rail.locator(`[data-rail="${shape}"]`)).toHaveCount(1);
-    else if (shape === "off")
-      await expect(rail.locator("rect")).toHaveAttribute("stroke-dasharray", "1.5 1.5");
-    else await expect(rail.locator("[data-rail]")).toHaveCount(0);
-  }
+  await pane.upsert("agentList", {
+    ...ref,
+    workspace: { ...(ref.workspace as object), stageLabel: undefined },
+  });
+  await expect(stage).toHaveText("in-progress");
+  await pane.upsert("agentList", {
+    ...ref,
+    workspace: { ...(ref.workspace as object), kind: "folder", stageLabel: undefined },
+  });
+  await expect(stage).toHaveCount(0);
 });
 
 test("a stopped row separates its name from its starting prompt", async ({ mountPane }) => {
@@ -422,7 +394,7 @@ test("commands queue before ready, browse folded needs-you rows and open the hos
   });
   const fixtures = agentListFixtures(5);
   fixtures.sessions![4].effectiveStatus = "blocked";
-  fixtures.topics!["ui:dock"][0].folds = { "#manager-fold:fixture:dev|agent-0": true };
+  fixtures.topics!["ui:dock"][0].folds = { "#ws-fold:fixture:dev|ws0": true };
   const pane = await mountPane(AGENT_LIST_PANE, fixtures);
   const row = (id: string) => pane.frame.locator(`[data-agent-id="${id}"] .al-main`);
   await expect.poll(() => page.evaluate(() => (window as any).earlyCommandSent)).toBe(true);
@@ -456,42 +428,36 @@ test("commands queue before ready, browse folded needs-you rows and open the hos
     ]);
 });
 
-for (const arrange of ["manager", "teams"]) {
-  test(`commands focus the current row and persist collapse/expand all in ${arrange} view`, async ({
-    mountPane,
-  }) => {
-    const fixtures = agentListFixtures(50, arrange);
-    fixtures.topics!["ui:dock"][0].selected = "s42";
-    const pane = await mountPane(AGENT_LIST_PANE, fixtures);
-    const current = pane.frame.locator('[data-agent-id="s42"] .al-main');
-    await postCommand(pane, "focus-list");
-    await expect(current).toBeFocused();
-    await postCommand(pane, "collapse-all");
-    await expect(pane.frame.locator(".al-row")).toHaveCount(0);
-    const folds = () =>
-      pane.page.evaluate(
-        () =>
-          Object.values((window as any).appState().liveHubUi)
-            .map((v: any) => v.data)
-            .find((v: any) => v.folds)?.folds,
-      );
-    await expect.poll(folds).toMatchObject({ "#team-fold:fixture:dev": true });
-    await postCommand(pane, "expand-all");
-    await expect
-      .poll(async () => Object.values(await folds()).every((v) => v === false))
-      .toBe(true);
-    await postCommand(pane, "reveal-current");
-    await expect(current).toBeFocused();
-    await pane.writeUi({ selected: null });
-    await postCommand(pane, "focus-list");
-    await expect(pane.frame.locator('[data-agent-id="s0"] .al-main')).toBeFocused();
-    await pane.page.keyboard.press("Escape");
-    await expect(pane.page.locator("#terminal")).toBeFocused();
-    await pane.page.keyboard.type("ajkmq");
-    await expect(pane.page.locator("#terminal")).toHaveValue("ajkmq");
-    expect(await pane.verbs()).not.toContainEqual(expect.objectContaining({ verb: "gotoAgent" }));
-  });
-}
+test(`commands focus the current row and persist collapse/expand all`, async ({ mountPane }) => {
+  const fixtures = agentListFixtures(50);
+  fixtures.topics!["ui:dock"][0].selected = "s42";
+  const pane = await mountPane(AGENT_LIST_PANE, fixtures);
+  const current = pane.frame.locator('[data-agent-id="s42"] .al-main');
+  await postCommand(pane, "focus-list");
+  await expect(current).toBeFocused();
+  await postCommand(pane, "collapse-all");
+  await expect(pane.frame.locator(".al-row")).toHaveCount(0);
+  const folds = () =>
+    pane.page.evaluate(
+      () =>
+        Object.values((window as any).appState().liveHubUi)
+          .map((v: any) => v.data)
+          .find((v: any) => v.folds)?.folds,
+    );
+  await expect.poll(folds).toMatchObject({ "#team-fold:fixture:dev": true });
+  await postCommand(pane, "expand-all");
+  await expect.poll(async () => Object.values(await folds()).every((v) => v === false)).toBe(true);
+  await postCommand(pane, "reveal-current");
+  await expect(current).toBeFocused();
+  await pane.writeUi({ selected: null });
+  await postCommand(pane, "focus-list");
+  await expect(pane.frame.locator('[data-agent-id="s0"] .al-main')).toBeFocused();
+  await pane.page.keyboard.press("Escape");
+  await expect(pane.page.locator("#terminal")).toBeFocused();
+  await pane.page.keyboard.type("ajkmq");
+  await expect(pane.page.locator("#terminal")).toHaveValue("ajkmq");
+  expect(await pane.verbs()).not.toContainEqual(expect.objectContaining({ verb: "gotoAgent" }));
+});
 
 test("bulk fold commands persist 35 workspaces with one write each", async ({
   mountPane,
@@ -504,7 +470,7 @@ test("bulk fold commands persist 35 workspaces with one write each", async ({
         (window as any).bulkWrites.push(event.data);
     });
   });
-  const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(350, "teams"));
+  const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(350));
   await expect(pane.frame.locator('[data-agent-id="s0"]')).toBeVisible();
   await postCommand(pane, "collapse-all");
   await expect(pane.frame.locator(".al-row")).toHaveCount(0);
@@ -528,7 +494,7 @@ test("bulk fold commands persist 35 workspaces with one write each", async ({
 test("command navigation uses workspace and crew display order, including folded rows", async ({
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(5, "teams");
+  const fixtures = agentListFixtures(5);
   for (const i of [3, 4]) fixtures.sessions![i].effectiveStatus = "blocked";
   for (const ref of fixtures.topics!.agentList.filter((r) => r.sessionRef)) {
     const i = Number(String(ref.sessionRef).slice(1));
@@ -563,10 +529,10 @@ test("command navigation uses workspace and crew display order, including folded
   }
 });
 
-test("search and arrangement commands use the chrome and shared dock setting without default chords", async ({
+test("search command uses the chrome, and there is no arrangement command", async ({
   mountPane,
 }) => {
-  const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(5, "teams")),
+  const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(5)),
     frame = pane.frame;
   const declared = await frame.locator('meta[name="codesense:commands"]').getAttribute("content");
   const commands = JSON.parse(declared!);
@@ -576,27 +542,12 @@ test("search and arrangement commands use the chrome and shared dock setting wit
     icon: "search",
     scope: "global",
   });
-  expect(commands.find((command: { id: string }) => command.id === "switch-arrangement")).toEqual({
-    id: "switch-arrangement",
-    label: "Switch arrangement",
-    icon: "layers",
-    scope: "slot-visible",
-  });
+  expect(commands.map((command: { id: string }) => command.id)).not.toContain("switch-arrangement");
   await postCommand(pane, "focus-search");
   await expect(frame.locator("#al-search")).toBeFocused();
   await frame.locator("#al-search").fill("Agent 1");
   await frame.locator("#al-search").press("ArrowDown");
   await expect(frame.locator("#al-search")).toBeFocused();
-  await postCommand(pane, "switch-arrangement");
-  await expect(frame.locator("#al-arrange")).toHaveValue("manager");
-  await expect
-    .poll(async () => (await pane.verbs()).filter((v) => v.verb === "setUiState").at(-1)?.args)
-    .toMatchObject({ patch: { arrange: "manager" } });
-  await postCommand(pane, "switch-arrangement");
-  await expect(frame.locator("#al-arrange")).toHaveValue("teams");
-  await pane.writeUi({ arrange: "status" });
-  await postCommand(pane, "switch-arrangement");
-  await expect(frame.locator("#al-arrange")).toHaveValue("teams");
   await frame.locator("#al-history").click();
   await expect(frame.locator("#al-search")).toBeHidden();
   await postCommand(pane, "focus-search");

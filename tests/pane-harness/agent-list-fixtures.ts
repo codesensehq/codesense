@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import type { PaneFixtures } from "./harness";
 export { AGENT_LIST_PANE } from "../../scripts/lib/builtin-panes.mjs";
-export function agentListFixtures(count: number, arrange = "manager"): PaneFixtures {
+export function agentListFixtures(count: number): PaneFixtures {
   const sessions = Array.from({ length: count }, (_, i) => ({
     id: `s${i}`,
     sessionId: `s${i}`,
@@ -96,14 +96,14 @@ export function agentListFixtures(count: number, arrange = "manager"): PaneFixtu
           },
         },
       ],
-      "ui:dock": [{ id: "ui:dock", arrange, folds: {}, selected: null, pins: {} }],
+      "ui:dock": [{ id: "ui:dock", folds: {}, selected: null, pins: {} }],
     },
   };
 }
 
 /** The same explicitly named identities and neutral activity inputs for both capture paths. */
 export function agentListCaptureFixtures(): PaneFixtures {
-  const fixtures = agentListFixtures(8, "teams");
+  const fixtures = agentListFixtures(8);
   const faces = JSON.parse(readFileSync("src/assets/avatar-packs/builtin-funny/pack.json", "utf8"))
     .faces as { id: string }[];
   fixtures.sessions!.forEach((session, index) => {

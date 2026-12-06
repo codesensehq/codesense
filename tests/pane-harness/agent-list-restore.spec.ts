@@ -7,7 +7,7 @@ test("saved dock choices restore on reload before any agent frame paints", async
   page,
   mountPane,
 }) => {
-  const fixtures = agentListFixtures(8, "teams");
+  const fixtures = agentListFixtures(8);
   fixtures.height = 1000;
   const refs = fixtures.topics!.agentList;
   for (const ref of refs.filter((r) => r.sessionRef).slice(4)) ref.teamKey = "fixture:ops";
@@ -20,11 +20,10 @@ test("saved dock choices restore on reload before any agent frame paints", async
   fixtures.sessions![3].effectiveStatus = "awaiting-answer";
   fixtures.sessions![3].needsYouKind = "question";
   const pane = await mountPane(PANE, fixtures);
-  await pane.frame.locator("#al-arrange").selectOption("manager");
   await pane.frame.locator("#al-search").fill("Agent");
   await pane.frame.locator(".al-waiting").click();
   await pane.writeUi({
-    folds: { "#manager-fold:fixture:dev|agent-0": true },
+    folds: { "#ws-fold:fixture:dev|ws0": true },
     hiddenTeams: ["fixture:ops"],
     pins: {
       "fixture:dev": [
@@ -49,9 +48,8 @@ test("saved dock choices restore on reload before any agent frame paints", async
   const saved = await savedState();
   const dock = saved.liveHubUi[JSON.stringify(["ui:dock", "all"])].data;
   expect(dock).toMatchObject({
-    arrange: "manager",
     search: { query: "Agent", status: "needs" },
-    folds: { "#manager-fold:fixture:dev|agent-0": true },
+    folds: { "#ws-fold:fixture:dev|ws0": true },
     hiddenTeams: ["fixture:ops"],
     pins: { "fixture:dev": [expect.objectContaining({ sessionId: "s3" })] },
   });
@@ -77,11 +75,9 @@ test("saved dock choices restore on reload before any agent frame paints", async
       function sampleView() {
         const rows = [...document.querySelectorAll('.al-row')];
         if (rows.length) window.paintedViews.push({
-          arrange: document.querySelector('#al-arrange').value,
           query: document.querySelector('#al-search').value,
           ids: rows.map(r => r.dataset.agentId),
           pinned: !!document.querySelector('[data-row-id="pinned:r3"]'),
-          fold: document.querySelector('[data-agent-id="s0"] .al-fold')?.getAttribute('aria-expanded'),
         });
         requestAnimationFrame(sampleView);
       }
@@ -97,16 +93,14 @@ test("saved dock choices restore on reload before any agent frame paints", async
     .toBeGreaterThan(2);
   const painted = await restored.frame.evaluate(() => (window as any).paintedViews);
   for (const view of painted) {
-    expect(view.arrange).toBe("manager");
     expect(view.query).toBe("Agent");
     expect(view.pinned).toBe(true);
     expect(view.ids.length).toBeGreaterThan(0);
-    expect(view.ids).toEqual(["s3", "s0", "s1", "s2", "s3"]);
+    expect(view.ids).toEqual(["s3", "s2", "s3"]);
   }
   await restored.writeUi({ search: { query: "", status: "all" } });
-  await expect(restored.frame.locator('[data-agent-id="s0"] .al-fold')).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
+  await expect(
+    restored.frame.locator('[data-row-id="workspace:fixture:dev|ws0"] .al-ws-head'),
+  ).toHaveAttribute("aria-expanded", "false");
   await expect(restored.frame.locator('[data-agent-id="s1"]')).toHaveCount(0);
 });

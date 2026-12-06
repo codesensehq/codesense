@@ -7,7 +7,7 @@ import { routeAgentListKit, installAgentListPane } from "./agent-list-support";
 const source =
   process.env.AGP9_LIVE_PANE || "src/features/shell/slots/__fixtures__/agent-list-pane.html";
 
-test("Manager dock paints roles and pins and retains rows during real-hub session streaming", async ({
+test("the dock paints pins and retains rows and retains rows during real-hub session streaming", async ({
   page,
 }, testInfo) => {
   test.setTimeout(60_000);
@@ -36,7 +36,6 @@ test("Manager dock paints roles and pins and retains rows during real-hub sessio
     fixture.sessions[1].subagents = 2;
     const { liveHub } = await import("/src/features/dashboard/lib/live-hub.ts");
     await liveHub.writeUi("ui:dock", "all", {
-      arrange: "manager",
       folds: {},
       pins: {
         "acme/widgets:default": [0, 3].map((i) => ({
@@ -80,11 +79,10 @@ test("Manager dock paints roles and pins and retains rows during real-hub sessio
       errors: (window as any).frameErrors || [],
     }));
   await expect(frame.locator("#count")).toHaveText("50");
-  await expect(frame.locator("#al-arrange")).toHaveValue("manager");
+  await expect(frame.locator("#al-arrange")).toHaveCount(0);
   await expect(frame.locator('[data-row-id^="pinned:"]')).toHaveCount(2);
   await expect(frame.locator('[data-row-id^="pinned:"]').first()).toBeVisible();
   await expect(frame.locator('[data-agent-id="scale-0"] .al-main').last()).toBeVisible();
-  await expect(frame.locator('[data-agent-id="scale-0"] .al-holds').last()).toBeVisible();
   await expect(frame.locator('[data-agent-id="scale-1"] .al-state').last()).toContainText(
     "Working",
   );
@@ -122,7 +120,7 @@ test("Manager dock paints roles and pins and retains rows during real-hub sessio
     }
     sample();
   });
-  await page.screenshot({ path: testInfo.outputPath("manager-before-stream.png") });
+  await page.screenshot({ path: testInfo.outputPath("before-stream.png") });
   const timings: number[] = [],
     sizes: number[] = [],
     subscribeReads: number[] = [];
@@ -195,7 +193,7 @@ test("Manager dock paints roles and pins and retains rows during real-hub sessio
     body: report,
     contentType: "application/json",
   });
-  await page.screenshot({ path: testInfo.outputPath("manager-after-stream.png") });
+  await page.screenshot({ path: testInfo.outputPath("after-stream.png") });
   expect(errors).toEqual([]);
   expect(visible.errors).toEqual([]);
   expect(visible.rows).toBeGreaterThan(5);
