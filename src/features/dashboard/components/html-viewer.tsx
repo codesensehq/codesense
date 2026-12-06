@@ -72,6 +72,13 @@ import {
 import { openInMain } from "@/shared/windows/move-commands";
 import { opensInMain } from "@/shared/windows/viewer-target";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { EmptyState } from "@/shared/components/empty-state";
+import {
+  agentPageHint,
+  openAgentFullView,
+  teamAgentPage,
+} from "@/features/inbox/lib/agent-full-view";
+import { useProjectedTeamAgents } from "@/features/viewer/lib/agent-list-projection";
 import {
   BASELINE_SANDBOX,
   HTML_FRAME_ALLOW,
@@ -1342,6 +1349,18 @@ export function HtmlViewer({
   const teamKey =
     hostTeamKey ?? (contextTeam ? buildTeamKey(contextTeam.org, contextTeam.team) : "_none");
   const focusedSession = useViewerStore((s) => selectFocusedSession(s, teamKey));
+  const orgs = useOrgStore((s) => s.orgs);
+  const teamAgents = useProjectedTeamAgents(
+    teamKey,
+    contextTeam !== null && teamAgentPage(orgs, contextTeam.org, contextTeam.team) === filePath,
+  );
+  const hint = agentPageHint({
+    orgs,
+    team: contextTeam,
+    filePath: filePath ?? "",
+    hash: pendingHash ?? routeRef.current.hash,
+    agents: teamAgents,
+  });
   // The one owner of this frame, for lifecycle, visibility and commands: the team whose view mounts
   // it (the owning scope), never the grant's team (an inherited pane's grant names its source, a
   // rebinding dock's the team it is leaving). Only a frame kept for another org's dock stays bound
@@ -2480,6 +2499,25 @@ export function HtmlViewer({
   );
 
   if (hostedFrame) return null;
+  if (hint) {
+    return (
+      <EmptyState
+        size="page"
+        testId="agent-page-hint"
+        title={`Agent page for ${hint.label} · open an agent to see it`}
+        body={hint.handle ? undefined : "No agent is running in this team."}
+        action={{
+          label: "Open an agent",
+          disabled: !hint.handle || !contextTeam,
+          onClick: () => {
+            if (hint.handle && contextTeam)
+              openAgentFullView({ ...contextTeam, handle: hint.handle, page: filePath ?? "" });
+          },
+          testId: "agent-page-hint-open",
+        }}
+      />
+    );
+  }
   if (!filePath) {
     return (
       <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
