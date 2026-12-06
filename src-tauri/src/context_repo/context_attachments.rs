@@ -278,6 +278,7 @@ fn attach_impl(
             selected.display()
         )
     })?;
+    super::path::invalidate_layout(&root);
     let repository = git2::Repository::open(&root)
         .map_err(|e| format!("Selected folder is not a Git checkout: {e}"))?;
     if repository
