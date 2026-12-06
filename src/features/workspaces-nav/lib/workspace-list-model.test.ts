@@ -5,6 +5,7 @@ import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
 
 import {
   buildWorkspaceList,
+  folderOf,
   matchesWorkspace,
   parseWorkspaceQuery,
   sortSaved,
@@ -47,7 +48,6 @@ describe("buildWorkspaceList", () => {
     expect(model.open.map((r) => r.id)).toEqual(["story-1", "c", "d"]);
     expect(model.open[0]).toMatchObject({ named: false, saved: true });
     expect(model.saved.map((r) => r.id)).toEqual(["b", "a"]);
-    expect(model.savedTotal).toBe(2);
   });
 
   it("leaves unsaved closed rows out", () => {
@@ -78,7 +78,6 @@ describe("buildWorkspaceList", () => {
     expect(build(named, { query: "refund", openWorkspaces }).open.map((r) => r.id)).toEqual(["s"]);
     const none = build(named, { query: "zzz", openWorkspaces });
     expect(none.noMatch).toBe(true);
-    expect(none.savedTotal).toBe(2);
     expect(build([], {}).noMatch).toBe(false);
   });
 
@@ -94,6 +93,49 @@ describe("buildWorkspaceList", () => {
     expect(model.open.find((r) => r.id === "b")?.madeBy).toBeUndefined();
     expect(model.open.find((r) => r.id === "d")?.madeBy).toBe("s1");
     expect(model.saved.find((r) => r.id === "c")?.madeBy).toBeUndefined();
+  });
+});
+
+describe("duplicate names", () => {
+  it("adds the folder to each row of a shared name, open and closed alike", () => {
+    const model = build(
+      [
+        row({ id: "a", name: "content", cwd: "/code/site-ctx/content" }),
+        row({ id: "b", name: "content", cwd: "/code/docs-main/content", open: true }),
+        row({ id: "c", name: "design", cwd: "/code/other/design" }),
+      ],
+      {
+        openWorkspaces: [{ id: "d", name: "content", cwd: "/code/design-scratch/content" }],
+      },
+    );
+    const all = [...model.open, ...model.saved];
+    const suffix = (id: string) => all.find((r) => r.id === id)?.suffix;
+    expect(suffix("a")).toBe("site-ctx");
+    expect(suffix("b")).toBe("docs-main");
+    expect(suffix("d")).toBe("design-scratch");
+    expect(suffix("c")).toBeUndefined();
+  });
+
+  it("keeps the suffix while a search narrows the list", () => {
+    const named = [
+      row({ id: "a", name: "content", cwd: "/code/x/content" }),
+      row({ id: "b", name: "content", cwd: "/code/y/content" }),
+    ];
+    expect(build(named, { query: "content" }).saved.map((r) => r.suffix)).toEqual(["x", "y"]);
+    expect(build(named, { query: "agent:none" }).noMatch).toBe(true);
+  });
+
+  it("names the folder that holds the workspace's", () => {
+    expect(folderOf("/code/site-ctx/content")).toBe("site-ctx");
+    expect(folderOf(undefined)).toBeUndefined();
+  });
+});
+
+describe("an empty list", () => {
+  it("has no rows to show, and a list with rows does", () => {
+    expect(build([]).flat).toEqual([]);
+    expect(build([row({ id: "a" })]).flat).toHaveLength(1);
+    expect(build([row({ id: "a", open: true })]).flat).toHaveLength(1);
   });
 });
 

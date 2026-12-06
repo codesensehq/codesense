@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: MIT
 /**
  * The left nav's Workspaces view: what's open, saved and unsaved. Open rows come first, then
- * saved ones by last use, each group's members under its header. A green dot means open in the
- * window, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save…
- * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
+ * saved ones by last use, each group's members under its header. A workspace's icon is in the
+ * foreground colour while it is open and muted while it is closed; "Unsaved" is a word in amber
+ * that turns into Save… on hover. A workspace opens to its tile groups, and its running agents
+ * are tiles in them.
  */
-import { ArrowRight, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
+import {
+  ArrowRight,
+  ChevronRight,
+  Ellipsis,
+  Layers,
+  Plus,
+  Search,
+  SquareStack,
+} from "lucide-react";
 import {
   memo,
   useEffect,
@@ -102,9 +111,12 @@ import {
 import {
   type GroupNode,
   namesOfGroups,
+  placeAgentsInGroups,
   type TileNode,
   useWorkspaceTrees,
+  type WorkspaceTree,
 } from "../lib/workspace-tree";
+import { loadStoredLayout } from "../lib/stored-layouts";
 import { NAV_ROW } from "./nav-row";
 
 const SORTS: readonly WorkspaceSort[] = ["recent", "open", "name"];
@@ -154,9 +166,9 @@ function Highlight({ text, find }: { text: string; find: string }) {
 }
 
 const NO_AGENTS: readonly AgentSessionRow[] = [];
-const NO_GROUPS: readonly GroupNode[] = [];
+const NO_TREE: WorkspaceTree = { groups: [], layout: "loading" };
 
-/** ↑ and ↓ move focus between the tree's rows (workspaces, groups, tiles and agents). */
+/** ↑ and ↓ move focus between the tree's rows (workspaces, groups and tiles, agents among them). */
 function moveInTree(event: KeyboardEvent<HTMLElement>): void {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   if ((event.target as HTMLElement).closest("input, [role=menu]")) return;
@@ -223,6 +235,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       workspaces.map((ws) => ({
         id: ws.id,
         name: ws.storyId ?? ws.storyTitle ?? (basename(ws.cwd) || undefined) ?? ws.id,
+        cwd: ws.cwd,
         storyId: ws.storyId,
         storyTitle: ws.storyTitle,
         storyFilePath: ws.kind === "story" ? ws.storyFilePath : undefined,
@@ -247,15 +260,39 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         name: n.name,
         open: n.open || openIds.has(n.id),
         tabs: n.tabs,
+        storyId: n.storyId,
       })),
       ...openWorkspaces
         .filter((w) => !namedIds.has(w.id))
-        .map((w) => ({ id: w.id, name: w.name, open: true })),
+        .map((w) => ({
+          id: w.id,
+          name: w.name,
+          open: true,
+          kind: w.storyId ? "story" : undefined,
+          storyId: w.storyId,
+        })),
     ];
   }, [named, openWorkspaces]);
-  const trees = useWorkspaceTrees(teamKey, treeRows);
+  const loaded = useWorkspaceTrees(teamKey, treeRows);
+  // Each agent sits in the tile of its session, in its workspace's groups.
+  const trees = useMemo(
+    () =>
+      new Map(
+        [...loaded].map(([id, tree]) => [
+          id,
+          { ...tree, groups: placeAgentsInGroups(tree.groups, agents.get(id) ?? NO_AGENTS) },
+        ]),
+      ),
+    [loaded, agents],
+  );
+  // A search looks inside every workspace, so it reads the layouts not yet read.
+  const searchingTiles = parseWorkspaceQuery(query).text !== "";
+  useEffect(() => {
+    if (!searchingTiles) return;
+    for (const [id, tree] of loaded) if (tree.fileKey) loadStoredLayout(tree.fileKey, id, false);
+  }, [searchingTiles, loaded]);
   const tileNames = useMemo(
-    () => new Map([...trees].map(([id, g]) => [id, namesOfGroups(g)] as const)),
+    () => new Map([...trees].map(([id, t]) => [id, namesOfGroups(t.groups)] as const)),
     [trees],
   );
   const live = useMemo<UsedAt>(
@@ -298,14 +335,13 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     agents: agents.get(row.id) ?? NO_AGENTS,
     waiting,
     onDelete: setDeleting,
-    groups: trees.get(row.id) ?? NO_GROUPS,
+    tree: trees.get(row.id) ?? NO_TREE,
     find,
     reveal: reveal?.workspaceId === row.id ? reveal : null,
   });
   const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
-  const loose = agents.get(null) ?? NO_AGENTS;
   const searching = query.trim() !== "";
   const limited = sort === "recent" && !showAll && !searching && model.flat.length > RECENT_LIMIT;
   const shownFlat = limited ? model.flat.slice(0, RECENT_LIMIT) : model.flat;
@@ -435,14 +471,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
                 )}
               </>
             )}
-            {model.savedTotal === 0 && !searching && (
+            {model.flat.length === 0 && (
               <EmptyNote
                 title="No saved workspaces yet"
                 body="Press + to make one, or ask the Foreman to build one."
               />
-            )}
-            {loose.length > 0 && !searching && (
-              <NoWorkspaceRow teamKey={teamKey} agents={loose} waiting={waiting} />
             )}
           </>
         )}
@@ -558,8 +591,8 @@ interface WorkspaceRowProps {
   agents: readonly AgentSessionRow[];
   waiting: ReadonlySet<string>;
   onDelete: (row: WorkspaceListRow) => void;
-  /** The workspace's tile groups and tiles. */
-  groups: readonly GroupNode[];
+  /** The workspace's tile groups and tiles, agents among them, and whether they are known. */
+  tree: WorkspaceTree;
   /** The search's free text, marked where it matches. */
   find: string;
   /** The focused tile, when it is in this workspace. */
@@ -586,11 +619,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
   agents,
   waiting,
   onDelete,
-  groups,
+  tree,
   find,
   reveal,
   inGroup = false,
 }: WorkspaceRowProps) {
+  const { groups } = tree;
   const [open, setOpen] = useState(false);
   // A focused tile in this workspace opens it, once per focus; the person can close it again.
   const [seen, setSeen] = useState<string | null>(null);
@@ -604,6 +638,11 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const hits = find ? groups.filter((g) => groupMatches(g, find)) : [];
   const forced = hits.length > 0;
   const expanded = open || forced;
+  // A workspace no area shows reads its own layout when its row opens.
+  const fileKey = expanded ? tree.fileKey : undefined;
+  useEffect(() => {
+    if (fileKey) loadStoredLayout(fileKey, row.id);
+  }, [fileKey, row.id]);
   const setExpanded = (next: boolean) => {
     setOpen(next);
     if (!next) setAll(false);
@@ -661,13 +700,11 @@ const WorkspaceRow = memo(function WorkspaceRow({
             className={cn("transition-transform", expanded && "rotate-90")}
           />
         </button>
-        <i
+        <Layers
+          size={12}
           aria-hidden
-          data-dot={row.open ? "open" : "closed"}
-          className={cn(
-            "size-2 shrink-0 rounded-full",
-            row.open ? "bg-primary" : "border border-muted-foreground",
-          )}
+          data-workspace-icon={row.open ? "open" : "closed"}
+          className={cn("shrink-0", row.open ? "text-foreground" : "text-[var(--cs-muted-fg)]")}
         />
         {renaming ? (
           <RenameInput
@@ -698,6 +735,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
           >
             <span className="truncate">
               <Highlight text={row.name} find={find} />
+              {row.suffix && (
+                <span data-name-suffix="" className="text-[var(--cs-muted-fg)]">
+                  {" · "}
+                  {row.suffix}
+                </span>
+              )}
             </span>
           </button>
         )}
@@ -749,7 +792,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       {expanded && (
         <div role="group" aria-label={`${row.name}'s tiles`}>
           {groups.length === 0 && (
-            <p className="py-0.5 pl-9 text-xs text-muted-foreground">No tiles</p>
+            <LayoutNote layout={tree.layout} onOpen={() => openRow(teamKey, row)} />
           )}
           {shownGroups.map((group) => (
             <GroupTreeRow
@@ -759,11 +802,10 @@ const WorkspaceRow = memo(function WorkspaceRow({
               forceOpen={all || (forced && hits.includes(group))}
               focusedCell={focusedCell}
               reveal={reveal}
+              teamKey={teamKey}
+              waiting={waiting}
               onOpenTile={(tile) => openTile(teamKey, row, group, tile)}
             />
-          ))}
-          {agents.map((agent) => (
-            <AgentRow key={agent.handle} teamKey={teamKey} row={agent} waiting={waiting} />
           ))}
         </div>
       )}
@@ -784,6 +826,35 @@ function openTile(teamKey: string, row: WorkspaceListRow, group: GroupNode, tile
   focusTileCell(scope, group.id);
 }
 
+/** What a workspace with no groups shows: placeholder rows while its layout is read, a way to
+ *  open it when it can't be, else that it has no tiles. */
+function LayoutNote({ layout, onOpen }: { layout: WorkspaceTree["layout"]; onOpen: () => void }) {
+  if (layout === "loading")
+    return (
+      <div role="status" aria-label="Loading tiles" data-layout-skeleton="" className="py-0.5">
+        {[0, 1, 2].map((n) => (
+          <div key={n} className="flex h-6 items-center pl-9 pr-2">
+            <span
+              aria-hidden
+              className="h-2.5 rounded bg-muted motion-safe:animate-pulse"
+              style={{ width: `${70 - n * 15}%` }}
+            />
+          </div>
+        ))}
+      </div>
+    );
+  if (layout === "error")
+    return (
+      <p role="status" className="py-0.5 pl-9 text-xs text-muted-foreground">
+        Layout unavailable ·{" "}
+        <button type="button" className="underline hover:text-foreground" onClick={onOpen}>
+          Open it
+        </button>
+      </p>
+    );
+  return <p className="py-0.5 pl-9 text-xs text-muted-foreground">No tiles</p>;
+}
+
 /** A tile group under its workspace, opening to its tiles. */
 function GroupTreeRow({
   group,
@@ -791,8 +862,12 @@ function GroupTreeRow({
   forceOpen,
   focusedCell,
   reveal,
+  teamKey,
+  waiting,
   onOpenTile,
 }: {
+  teamKey: string;
+  waiting: ReadonlySet<string>;
   group: GroupNode;
   find: string;
   forceOpen: boolean;
@@ -800,7 +875,8 @@ function GroupTreeRow({
   reveal: Reveal | null;
   onOpenTile: (tile: TileNode) => void;
 }): ReactNode {
-  const [open, setOpen] = useState(false);
+  // A group holding an agent starts open: the agents are what the list is read for.
+  const [open, setOpen] = useState(() => group.tiles.some((t) => t.agent));
   const expanded = open || forceOpen;
   const revealId = reveal && group.id && reveal.cell === group.id ? reveal.id : undefined;
   const [seen, setSeen] = useState<string | null>(null);
@@ -833,7 +909,7 @@ function GroupTreeRow({
           aria-hidden
           className={cn("shrink-0 transition-transform", expanded && "rotate-90")}
         />
-        <Layers size={12} aria-hidden className="shrink-0" />
+        <SquareStack size={12} aria-hidden className="shrink-0" />
         <span className="truncate">
           <Highlight text={group.name} find={find} />
         </span>
@@ -841,6 +917,8 @@ function GroupTreeRow({
       </button>
       {expanded &&
         tiles.map((tile) => {
+          if (tile.agent)
+            return <AgentRow key={tile.key} teamKey={teamKey} row={tile.agent} waiting={waiting} />;
           const focused = !!group.id && group.id === focusedCell && group.active === tile.key;
           return (
             <TileButton
@@ -1013,7 +1091,7 @@ function RowMenu({
   );
 }
 
-/** One running agent under its workspace, as the agents dock says it: face, name, status word
+/** One running agent, the tile of its tab in a tile group, as the agents dock says it: face, name, status word
  *  and mark (Offline while its machine is), with its ask or progress and run time in the tooltip,
  *  and the dock's row menu. A click shows the workspace its session names with its tab selected;
  *  one whose session names none is first
@@ -1073,7 +1151,7 @@ const AgentRow = memo(function AgentRow({
   return (
     <div
       ref={rowEl}
-      className={cn(NAV_ROW, "pl-8")}
+      className={cn(NAV_ROW, "pl-14")}
       onContextMenu={(event) => {
         event.preventDefault();
         setMenuOpen(true);
@@ -1158,40 +1236,5 @@ function AgentQuickView({
 }) {
   return (
     <HostAgentPopover target={useHostAgentMenu(sessionId)} anchor={anchor} onClose={onClose} />
-  );
-}
-
-/** Agents running outside any workspace, as one row of their own. */
-function NoWorkspaceRow({
-  teamKey,
-  agents,
-  waiting,
-}: {
-  teamKey: string;
-  agents: readonly AgentSessionRow[];
-  waiting: ReadonlySet<string>;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <div role="treeitem" aria-expanded={expanded} aria-label="No workspace" className="mt-1">
-      <button
-        type="button"
-        data-workspace-row="none"
-        className={cn(NAV_ROW, "w-full text-left text-muted-foreground")}
-        onClick={() => setExpanded(!expanded)}
-      >
-        <ChevronRight
-          size={12}
-          aria-hidden
-          className={cn("shrink-0 transition-transform", expanded && "rotate-90")}
-        />
-        <span className="truncate">No workspace</span>
-        <span className="ml-auto text-xs tabular-nums">{agents.length}</span>
-      </button>
-      {expanded &&
-        agents.map((agent) => (
-          <AgentRow key={agent.handle} teamKey={teamKey} row={agent} waiting={waiting} />
-        ))}
-    </div>
   );
 }

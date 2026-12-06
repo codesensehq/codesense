@@ -240,7 +240,7 @@ interface LayoutFile {
 }
 
 /** A tile's tabs as its leaf keeps them: in order, with the one it shows. */
-interface SavedTabs {
+export interface SavedTabs {
   tabs: readonly string[];
   active: string;
 }
@@ -1085,5 +1085,31 @@ export function resetLayoutClientForTests(): void {
   launchTabGrids = {};
   resetNotFoundForTests();
 }
+/**
+ * A workspace's own group file as it is on disk now, for a workspace no area shows: its tile tree
+ * (null when the file holds none for `workspaceId`) and each tile's saved tabs by leaf id. Reads
+ * only: it keeps no head, watches nothing and puts no tab back in a cell. Rejects when the file
+ * can't be read.
+ */
+export async function peekWorkspaceLayout(
+  workspaceKey: string,
+  workspaceId: string,
+  held: ReadonlySet<string> = new Set(),
+): Promise<{
+  tree: MosaicNode | null;
+  tabs: ReadonlyMap<string, SavedTabs>;
+  /** The groups parked in the bottom bar, as the head keeps them. */
+  minimized: readonly Extract<ClosedEntry, { kind: "tile" }>[];
+}> {
+  const { org, file } = await layoutFileRef({ kind: "workspace", workspaceKey });
+  const head = await groupRead(org, file);
+  const tree = workspaceTreeOfHead(parseMosaicNode(head?.tree ?? null), workspaceId, held);
+  return {
+    tree,
+    tabs: tree ? tabsOfSaved(head?.tree) : new Map(),
+    minimized: tree ? closedOfHead(head?.closed).filter(isMinimizedEntry) : [],
+  };
+}
+
 /** The tree `target`'s group file holds, read once and then kept (undefined when unread). */
 export const readLayout = (t: LayoutTarget) => inLane(async () => (await fileFor(t)).tree);
