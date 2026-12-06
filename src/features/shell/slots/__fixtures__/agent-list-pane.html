@@ -934,6 +934,48 @@
         bottom: 0;
         border-left-width: 1px;
       }
+      /* The "+N" row of a long launch tree: a text button on the tree, one line like an agent row. */
+      .al-crew-more {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: calc(100% - 12px);
+        height: 28px;
+        margin: 0 6px;
+        padding-right: 8px;
+        border-radius: 6px;
+        font-size: 11.5px;
+        font-weight: 500;
+        color: var(--al-muted);
+        text-align: left;
+      }
+      .al-crew-more:hover {
+        background: var(--al-hover);
+        color: var(--al-fg);
+      }
+      .al-crew-glyph {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 20px;
+      }
+      .al-crew-more[aria-expanded="true"] .al-fchev {
+        rotate: 90deg;
+      }
+      .al-crew-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .al-crew-dot {
+        flex: none;
+        display: grid;
+        place-items: center;
+      }
+      .al-crew-dot[data-tone="needs"] {
+        color: var(--al-needs);
+      }
       /* Below the third indent level the trunk is dashed and the row says which level it is. */
       .al-tree[data-deep] {
         border-style: dashed;
@@ -1734,7 +1776,10 @@
       const TREE_INDENT_PX = 18,
         MAX_INDENT_LEVELS = 3,
         CHIPS_LINE_PX = 22,
-        MAX_CHIPS = 2;
+        MAX_CHIPS = 2,
+        // A lead with more than NESTED_SHOW + 1 launched agents shows the first NESTED_SHOW, then a
+        // "+N" row; one hidden agent is never worth a row, so it is shown.
+        NESTED_SHOW = 3;
       const WORDS = {
         running: "Working",
         thinking: "Thinking",
@@ -1774,6 +1819,7 @@
         flat = [];
       let temporary = new Set(),
         pendingReveal = null,
+        pendingFocus = null,
         scheduled = 0,
         visible = true;
       function h(tag, attrs, ...children) {
@@ -1922,7 +1968,9 @@
       }
       // Fold key shapes from src/shared/lib/workspace-key.ts.
       const teamKey = (t) => "#team-fold:" + t,
-        workspaceKey = (t, w) => "#ws-fold:" + t + "|" + w;
+        workspaceKey = (t, w) => "#ws-fold:" + t + "|" + w,
+        // A lead's launched agents open under this key (stored as false); the host knows the shape.
+        managerKey = (t, handle) => "#manager-fold:" + t + "|" + handle;
       const folded = (k) => !freezesFolds && ui.folds?.[k] === true && !temporary.has(k),
         nameOf = (s) => s?.rowNames?.primary || s?.displayName || s?.handle || "Agent",
         // The one needs-you predicate: every count, filter, command and row treatment uses it.
@@ -2403,6 +2451,58 @@
             text,
           });
         }
+        const descend = (ref) => (children.get(ref.id) || []).flatMap((c) => [c, ...descend(c)]);
+        // One group's launch tree in order: each lead's agents under it, the first few of a long
+        // list, then a "+N" row that opens the rest in place.
+        function crew(members, team, inWorkspace, top) {
+          const ordered = [...members].sort(
+              (a, b) => (a.crewOrder ?? a.order) - (b.crewOrder ?? b.order),
+            ),
+            ids = new Set(ordered.map((r) => r.id)),
+            kids = new Map(),
+            seen = new Set();
+          for (const ref of ordered)
+            if (ref.crewParentId && ids.has(ref.crewParentId)) {
+              if (!kids.has(ref.crewParentId)) kids.set(ref.crewParentId, []);
+              kids.get(ref.crewParentId).push(ref);
+            }
+          const walk = (ref, depth) => {
+            if (seen.has(ref.id)) return;
+            seen.add(ref.id);
+            agent(ref, inWorkspace, top);
+            const list = kids.get(ref.id) || [],
+              handle = sessions.get(ref.sessionRef)?.handle,
+              key = managerKey(team, handle),
+              long = !!handle && list.length > NESTED_SHOW + 1,
+              open =
+                includeFolded || freezesFolds || ui.folds?.[key] === false || temporary.has(key),
+              shown = long && !open ? list.slice(0, NESTED_SHOW) : list;
+            for (const child of shown) walk(child, depth + 1);
+            if (!long || includeFolded || freezesFolds) return;
+            const hidden = list.slice(NESTED_SHOW),
+              tally = tallyOf(hidden.flatMap((c) => [c, ...descend(c)]).map((r) => sessions.get(r.sessionRef)));
+            // What the row hides stays hidden, with the agents those launched.
+            if (!open) for (const child of hidden) for (const r of [child, ...descend(child)]) seen.add(r.id);
+            out.push({
+              id: "crew-more:" + ref.id,
+              kind: "crew-more",
+              team,
+              ref,
+              depth: depth + 1,
+              inWorkspace,
+              foldKey: key,
+              open,
+              count: hidden.length,
+              reveal: hidden[0].id,
+              needs: tally.waiting,
+              working: tally.working,
+              height: 28,
+            });
+          };
+          const isRoot = (r) => !(r.crewParentId && ids.has(r.crewParentId));
+          for (const ref of ordered.filter(isRoot)) walk(ref, 0);
+          for (const ref of ordered) walk(ref, 0);
+        }
         for (const team of teams) {
           const refs = viewRefs.filter((r) => r.teamKey === team);
           if (!refs.length) continue;
@@ -2432,11 +2532,7 @@
           // heading, and the crew they launched hangs under them.
           const top = groups.get("");
           groups.delete("");
-          if (top)
-            for (const ref of [...top].sort(
-              (a, b) => (a.crewOrder ?? a.order) - (b.crewOrder ?? b.order),
-            ))
-              agent(ref, false, true);
+          if (top) crew(top, team, false, true);
           // Workspace and crew ranks are supplied by the host.
           for (const [workspace, members] of [...groups].sort(
             (a, b) => a[1][0].workspaceRank - b[1][0].workspaceRank,
@@ -2460,11 +2556,7 @@
               ),
               height: 30,
             });
-            if (!isFolded)
-              for (const ref of [...members].sort(
-                (a, b) => (a.crewOrder ?? a.order) - (b.crewOrder ?? b.order),
-              ))
-                agent(ref, true);
+            if (!isFolded) crew(members, team, true, false);
           }
         }
         return out;
@@ -2769,24 +2861,21 @@
       // later children, its own elbow (the trunk runs on when a sibling follows), and a stem down
       // from its avatar when its crew is shown under it.
       function planConnectors(rows) {
+        const inTree = (row) => (row.kind === "agent" && !row.pinnedCopy) || row.kind === "crew-more";
         const laterAt = (i, depth) => {
-          for (
-            let j = i + 1;
-            j < rows.length && rows[j].kind === "agent" && !rows[j].pinnedCopy;
-            j++
-          ) {
+          for (let j = i + 1; j < rows.length && inTree(rows[j]); j++) {
             if (rows[j].depth < depth) return false;
             if (rows[j].depth === depth) return true;
           }
           return false;
         };
         rows.forEach((row, i) => {
-          if (row.kind !== "agent" || row.pinnedCopy) return;
+          if (!inTree(row)) return;
           const next = rows[i + 1],
             d = row.depth || 0,
             pass = [];
           for (let level = 1; level < d; level++) if (laterAt(i, level)) pass.push(level);
-          const stem = next?.kind === "agent" && !next.pinnedCopy && next.depth > d;
+          const stem = row.kind === "agent" && !!next && inTree(next) && next.depth > d;
           row.tree = d || stem ? { d, pass, tee: d > 0 && laterAt(i, d), stem } : null;
         });
       }
@@ -2994,6 +3083,44 @@
           closeChipMenu();
       });
       box.addEventListener("scroll", () => closeChipMenu(), { passive: true });
+      // The "+N" row of a long launch tree: opens the hidden agents in place, and closes them again.
+      function crewMore(row) {
+        const noun = (n) => (n === 1 ? "agent" : "agents"),
+          dots = [
+            row.needs ? ["question", "needs", `${row.needs} ${row.needs === 1 ? "needs" : "need"} you`] : null,
+            row.working ? ["thinking", "working", `${row.working} working`] : null,
+          ].filter(Boolean),
+          hiding = row.open ? "Show fewer" : `+${row.count} more`,
+          label = row.open
+            ? `Show fewer agents launched by ${nameOf(sessions.get(row.ref.sessionRef))}`
+            : `Show ${row.count} more ${noun(row.count)}${dots.length ? ", " + dots.map((d) => d[2]).join(", ") : ""}`;
+        const lead = !row.open && dots[0];
+        return h(
+          "button",
+          {
+            type: "button",
+            class: "al-crew-more",
+            "data-cs-focus-key": "crew-more",
+            "aria-expanded": String(row.open),
+            "aria-label": label,
+            title: label,
+            style: `padding-left:${rowInset(row)}px`,
+            onclick: () => toggleCrew(row),
+          },
+          h("span", { class: "al-crew-glyph", "aria-hidden": "true" }, foldChevron()),
+          h("span", { class: "al-crew-text", text: hiding }),
+          lead
+            ? h("span", { class: "al-crew-dot", "data-tone": lead[1], "aria-hidden": "true" }, mark(lead[0], 8))
+            : null,
+        );
+      }
+      function toggleCrew(row) {
+        // Opening moves focus to the first agent it reveals; closing keeps it on this row.
+        pendingFocus = row.open
+          ? { id: row.id, selector: ".al-crew-more" }
+          : { id: row.reveal, selector: ".al-main" };
+        fold(row.foldKey, row.open);
+      }
       function render(row) {
         const item = h("div", { class: "al-item", role: "listitem", "data-row-id": row.id });
         if (row.kind === "agent" && newSessions.delete(row.s.id)) item.classList.add("al-enter");
@@ -3013,6 +3140,11 @@
         }
         if (row.kind === "heading") {
           item.append(h("h2", { class: "al-section", text: row.label }));
+          return item;
+        }
+        if (row.kind === "crew-more") {
+          if (row.tree) item.append(...connectors(row));
+          item.append(crewMore(row));
           return item;
         }
         if (row.kind === "team") {
@@ -4449,6 +4581,17 @@
         if (activeDrag) measureCardDrag();
         box.querySelector(".al-empty")?.remove();
         if (!viewRefs.length && (metadata.ready || metadata.pane?.workspaceWait)) paintEmpty();
+        if (pendingFocus) {
+          const { id, selector } = pendingFocus,
+            at = flat.findIndex((r) => r.id === id);
+          pendingFocus = null;
+          if (at >= 0) {
+            list?.scrollToIndex(at);
+            box
+              .querySelector(`[data-row-id="${CSS.escape(id)}"] ${selector}`)
+              ?.focus({ preventScroll: true });
+          }
+        }
         if (pendingReveal) {
           const target = pendingReveal;
           pendingReveal = null;
@@ -4537,7 +4680,7 @@
         if (focus)
           box.querySelectorAll("[data-row-id]").forEach((el) => {
             if (el.dataset.rowId === flat[index].id)
-              el.querySelector(".al-main")?.focus({ preventScroll: true });
+              el.querySelector(".al-main, .al-crew-more")?.focus({ preventScroll: true });
           });
       }
       function unfoldTo(id) {
@@ -4546,6 +4689,11 @@
         temporary.clear();
         temporary.add(teamKey(ref.teamKey));
         if (ref.workspaceRef) temporary.add(workspaceKey(ref.teamKey, ref.workspaceRef));
+        // A lead's "+N" row opens for the agent it hides.
+        for (let up = references.find((r) => r.id === ref.crewParentId); up; ) {
+          temporary.add(managerKey(up.teamKey, sessions.get(up.sessionRef)?.handle));
+          up = references.find((r) => r.id === up.crewParentId);
+        }
         pendingReveal = ref.id;
         paint();
         return ref;
@@ -4607,7 +4755,13 @@
         if (event.repeat) return;
         const step = event.key === "ArrowDown" ? 1 : -1;
         let next = at + step;
-        while (next >= 0 && next < flat.length && flat[next].kind !== "agent") next += step;
+        while (
+          next >= 0 &&
+          next < flat.length &&
+          flat[next].kind !== "agent" &&
+          flat[next].kind !== "crew-more"
+        )
+          next += step;
         if (next >= 0 && next < flat.length) revealIndex(next, true);
       });
       function agentReference(id) {

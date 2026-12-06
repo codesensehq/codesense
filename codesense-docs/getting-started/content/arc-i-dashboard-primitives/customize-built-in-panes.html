@@ -125,7 +125,7 @@ cp "$backup_path" "$pane_path"</code></pre>
 <figure>
   <img src="../_shared/screens/agent-list.png" width="236" height="700"
     alt="Agents dock with agents outside any workspace on top, then a section per workspace holding its crew, a parent working with two subagents, and an agent waiting for a branch decision." loading="lazy">
-  <figcaption>The Agents dock lists agents outside any workspace first, then a section per workspace with its crew. Working parents show their subagents; needs-you stays beside the agent that needs your answer.</figcaption>
+  <figcaption>The Agents dock lists agents outside any workspace first, then a section per workspace with its crew. Working parents show their subagents, and a lead with many launched agents shows the first three, then a “+N” row that opens the rest in place; needs-you stays beside the agent that needs your answer.</figcaption>
 </figure>
 
 <p>Inside <code>flatten()</code>, group each team’s agents by role instead of by workspace: the edit below adds the role grouping at the top of the team’s body and skips the workspace sections that follow it (delete that unreachable block once your fork works). The pane has one view, so there is no arrangement to switch; your fork shows roles in place of workspace sections.</p>
