@@ -117,3 +117,30 @@ export function agentListCaptureFixtures(): PaneFixtures {
   state.teamNames = { "fixture:dev": { org: "fixture", team: "dev" } };
   return fixtures;
 }
+
+/** Move one session into a second context of its own workspace, so the list shows two contexts. */
+export function addContext(
+  fixtures: PaneFixtures,
+  index: number,
+  org: string,
+  team: string,
+  orgName = org,
+) {
+  const key = `${org}:${team}`;
+  fixtures.sessions![index].team = { org, team };
+  const rows = fixtures.topics!.agentList;
+  const ref = rows.find((row) => row.id === `r${index}`)!;
+  Object.assign(ref, {
+    teamKey: key,
+    parentId: null,
+    crewParentId: null,
+    workspaceRef: "wsAlt",
+    workspaceRank: 99,
+    workspace: { ...(ref.workspace as object), id: "wsAlt", label: "Work Alt" },
+  });
+  const state = rows.find((row) => row.rowType === "state")!;
+  Object.assign(state, {
+    teamOrder: [...((state.teamOrder as string[]) ?? []), key],
+    teamNames: { ...(state.teamNames as object), [key]: { org: orgName, team } },
+  });
+}

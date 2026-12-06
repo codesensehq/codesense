@@ -21,7 +21,8 @@ for (const count of [0, 1, 50, 500]) {
       return;
     }
     await expect(frame.locator('[data-agent-id="s0"]')).toBeVisible();
-    await expect(frame.locator(".al-team-head")).toContainText("Fixture org›dev");
+    // One context needs no header: its agents start at the top of the list.
+    await expect(frame.locator(".al-team-head")).toHaveCount(0);
     expect(await frame.locator(".al-row").count()).toBeLessThan(24);
     if (count > 2) {
       await expect(frame.locator('[data-agent-id="s2"]')).toHaveAttribute("data-depth", "2");
@@ -78,7 +79,7 @@ test("one session delta keeps other nodes, focus, selection scroll and order", a
       },
     },
   });
-  await expect(frame.locator(".al-team-head")).toContainText("Updated org");
+  await expect(frame.locator(".al-team-head")).toHaveCount(0);
   expect(
     await frame.evaluate(() => {
       const before: Map<string, Element> = (window as any).before;
@@ -100,7 +101,7 @@ test("one session delta keeps other nodes, focus, selection scroll and order", a
     return next.top - current.bottom;
   });
   expect(spacing).toBe(0);
-  await frame.locator("#list").evaluate((el) => (el.scrollTop = 300));
+  await frame.locator("#list").evaluate((el) => (el.scrollTop = 264));
   const scroll = await frame.locator("#list").evaluate((el) => el.scrollTop);
   await frame.locator('[data-agent-id="s8"] .al-main').click();
   await expect
@@ -140,14 +141,16 @@ test("workspace reveals unfold temporarily, scroll only offscreen and never save
   await expect(frame.locator(".al-ws-name").first()).toHaveText("Work 0");
   await pane.writeUi({
     folds: {
-      "#team-fold:fixture:dev": true,
-      "#ws-fold:fixture:dev|ws4": true,
       "#ws-fold:fixture:dev|ws0": true,
+      "#ws-fold:fixture:dev|ws4": true,
     },
     pins: {},
     selected: null,
   });
-  await expect(frame.locator(".al-row")).toHaveCount(0);
+  await expect(frame.locator(".al-ws-head", { hasText: "Work 0" })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   const writesBefore = await pane.page.evaluate(
     () => (window as any).calls.filter((c: any) => c[0] === "save_app_state").length,
   );
