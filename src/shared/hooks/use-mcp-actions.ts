@@ -250,14 +250,10 @@ export function useMcpActions() {
             if (!loaded || !isCurrent() || !accessible()) return;
             useViewerStore.getState().applyLayout({ kind: "snapshot", replies });
             if (!isCurrent() || !revealedRemoteTab(payload)) return;
-            // A reveal the user did not click switches no team: it focuses the workspace and
+            // A reveal the user did not click switches or opens no team: it focuses the workspace and
             // its tab in that team's memory, and shows the terminal only in the active team.
             activating = true;
             try {
-              if (!accessible()) return;
-              if (useOrgStore.getState().activeOrgSlug === orgSlug) {
-                useViewerStore.getState().openTeam(payload.teamKey);
-              }
               if (!accessible()) return;
               useViewerStore.getState().switchWorkspace(payload.teamKey, payload.workspaceId);
               if (getActiveTeamKey() === payload.teamKey) {
