@@ -100,17 +100,18 @@ function runMove(
   drop: TileDrop | null,
   cause: LayoutCause,
   gesture?: KitOp,
+  focus = true,
 ): boolean {
   if (!drop) return false;
   if (!commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
-  focusTileCell(teamKey, drop.cell);
+  if (focus) focusTileCell(teamKey, drop.cell);
   postMoveHint(movedText(name, tileNameOf(teamKey, droppedBeside(drop, to.tileId)), to.side));
   return true;
 }
 
 /**
  * Moves the tab `key` of `cell` to `to`: into another tile, shown there, or off into a new tile
- * on a side of `cell`. False when the flag is off, the move is refused (a workspace never takes
+ * on a side of `cell`. Keyboard focus follows the move unless `focus` is false (an agent's move). False when the flag is off, the move is refused (a workspace never takes
  * a tab) or it changes nothing (a one-tab tile's own tab), and nothing is recorded then.
  */
 export function moveTileTab(
@@ -119,6 +120,7 @@ export function moveTileTab(
   key: string,
   to: MoveTarget,
   cause: LayoutCause = { gesture: "tile.moveTo" },
+  focus = true,
 ): boolean {
   const drop = menuDropOf(
     tileLayoutOf(teamKey),
@@ -127,7 +129,7 @@ export function moveTileTab(
     { kind: "tab", key },
     to,
   );
-  return runMove(teamKey, tileNameOf(teamKey, key), to, drop, cause);
+  return runMove(teamKey, tileNameOf(teamKey, key), to, drop, cause, undefined, focus);
 }
 
 /** Split Right and Split Down: the tab `key` of `cell` off into a new tile right of or below
@@ -175,7 +177,12 @@ export function openToTheSide(teamKey: string, key: string): boolean {
  * shown there, or the tile itself to a side of another, as one `move` kit op that keeps its tabs
  * and sizes. False when the flag is off or the move is refused or changes nothing.
  */
-export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): boolean {
+export function moveWholeTile(
+  teamKey: string,
+  cell: string,
+  to: MoveTarget,
+  focus = true,
+): boolean {
   const layout = tileLayoutOf(teamKey);
   const drop = menuDropOf(
     layout,
@@ -193,7 +200,7 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
           target: { targetWorkspaceId: to.tileId, ...EDGE_SPLIT[to.side] },
         };
   const name = tileName(teamKey, layout, cell);
-  return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture);
+  return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture, focus);
 }
 
 /** One Window ‹n›: ‹title› row of a tile's Move to ▸: another window of the tile's context repo

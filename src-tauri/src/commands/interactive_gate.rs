@@ -134,6 +134,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "tile_rename",
     "tile_minimize",
     "tile_restore",
+    "tile_move",
+    "tile_close",
     "pane_open",
     "reorder_workspace",
     // Named workspaces: list, save and close (creator-only discard).

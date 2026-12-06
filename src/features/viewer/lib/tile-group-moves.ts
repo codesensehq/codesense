@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The MCP tile tools that rearrange: `tile.move`, `tile.close` and `tile.openIn`, run on one
+ * scope's tiles. Each is the person's own gesture on the layout as it is (the Move to ▸ menu's
+ * `menuDropOf`, ⌘W's close, Open to the side), committed once, so one undo step takes it back,
+ * and none moves keyboard focus. A group is named by its `tileId` or its exact name; a tab by its
+ * key or its exact title. An unknown or ambiguous one, or a gesture that is refused or changes
+ * nothing, throws the message the tool returns.
+ */
+import { isWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
+import { namedWorkspaceById, namedWorkspaceByName } from "@/shared/stores/named-workspaces";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { activateTab, moveTab, openTab, tabsOf, TABS_MAX } from "@/shared/tiling/tile-tabs";
+import type { TileDropSide } from "@/shared/tiling/zones";
+
+import {
+  closeMinimizedGroup,
+  closeTabInTiles,
+  closeTileIn,
+  commitTileLayout,
+  forgetFileTileState,
+  groupNameOfTile,
+  minimizedGroupsOf,
+  tileGroupsOf,
+  tileLayoutOf,
+  tileNameOf,
+  workspaceLeavesOf,
+  type TileGroupRow,
+} from "./tile-key-actions";
+import { sideDropOf, type MoveTarget } from "./tile-menu-drop";
+import { moveTileTab, moveWholeTile } from "./tile-menu-moves";
+import { focusedScopeId, teamOfScope, type TileScopeId } from "./tile-scope";
+
+const text = (value: unknown) =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+const SIDES: Readonly<Record<string, TileDropSide>> = {
+  center: "center",
+  left: "left",
+  right: "right",
+  top: "top",
+  above: "top",
+  bottom: "bottom",
+  below: "bottom",
+};
+
+/** The side an agent named, as the kit says it; why none, when it names none. */
+export function sideOf(value: unknown): TileDropSide | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const side = typeof value === "string" ? SIDES[value.trim().toLowerCase()] : undefined;
+  if (!side)
+    throw new Error(`side is one of center, left, right, top or bottom, not ${String(value)}`);
+  return side;
+}
+
+/**
+ * The scope whose groups a request acts on: the focused one, or with `workspace` (a workspace's
+ * name or id, as workspace_list shows it) the workspace's own tiles, while a slot area shows
+ * them. A workspace with no tiles of its own has no groups to act on.
+ */
+export function scopeForWorkspace(workspace: unknown): TileScopeId {
+  const ref = text(workspace);
+  if (!ref) return focusedScopeId();
+  const row = namedWorkspaceById(ref) ?? namedWorkspaceByName(ref);
+  if (!row) throw new Error(`No workspace ${ref}`);
+  const state = useViewerStore.getState();
+  for (const [teamKey, list] of Object.entries(state.workspaces)) {
+    const ws = list.find((w) => w.id === row.id);
+    if (!ws) continue;
+    const key = workspaceKey(teamKey, ws);
+    if (Object.hasOwn(state.workspaceTileLayout, key)) return key;
+  }
+  throw new Error(`${row.name} shows no tile groups of its own to act on`);
+}
+
+/** The name of the scope's workspace for a reply; null for the team's foreground. */
+export function workspaceNameOf(scopeId: TileScopeId): string | null {
+  if (!isWorkspaceKey(scopeId)) return null;
+  const state = useViewerStore.getState();
+  const ws = (state.workspaces[teamOfScope(scopeId)] ?? []).find(
+    (w) => workspaceKey(teamOfScope(scopeId), w) === scopeId,
+  );
+  return (ws && namedWorkspaceById(ws.id)?.name) ?? null;
+}
+
+/** The open group of `scopeId` that `ref` (a tileId, else an exact name) names. */
+export function openGroupOf(scopeId: TileScopeId, ref: unknown, what = "group"): TileGroupRow {
+  const name = text(ref);
+  if (!name) throw new Error(`give the ${what} by tileId or name`);
+  const groups = tileGroupsOf(scopeId);
+  if (!groups) throw new Error("tiles are off or no tile is on screen");
+  const byId = groups.filter((g) => g.tileId === name);
+  const hits = byId.length > 0 ? byId : groups.filter((g) => g.name === name);
+  if (hits.length === 0) throw new Error(`no group ${name}`);
+  if (hits.length > 1) throw new Error(`more than one group is named ${name}; use its tileId`);
+  const [group] = hits;
+  if (group.minimized) throw new Error(`${group.name} is minimized; restore it first`);
+  return group;
+}
+
+/** `key` of the tab that `ref` (a key, else an exact title) names in `cell`, or in any open group
+ *  of the scope with no `cell`. */
+function tabOf(scopeId: TileScopeId, ref: unknown, cell?: string): { cell: string; key: string } {
+  const want = text(ref);
+  if (!want) throw new Error("give the tab by key or title");
+  const layout = tileLayoutOf(scopeId);
+  const workspaces = workspaceLeavesOf(teamOfScope(scopeId));
+  const cells = cell
+    ? [cell]
+    : leafWorkspaceIds(layout.tree).filter((leaf) => !workspaces.has(leaf));
+  const held = cells.flatMap((c) => tabsOf(layout.cells, c).keys.map((key) => ({ cell: c, key })));
+  const byKey = held.filter((t) => t.key === want);
+  const hits = byKey.length > 0 ? byKey : held.filter((t) => tileNameOf(scopeId, t.key) === want);
+  if (hits.length === 0) throw new Error(`no tab ${want}${cell ? " in that group" : ""}`);
+  if (hits.length > 1) throw new Error(`more than one tab is titled ${want}; use its key`);
+  return hits[0];
+}
+
+/** What a move did, as the tool replies. */
+function movedReply(scopeId: TileScopeId, key: string | null, cell: string, side: TileDropSide) {
+  const layout = tileLayoutOf(scopeId);
+  const where = key
+    ? (leafWorkspaceIds(layout.tree).find((c) => tabsOf(layout.cells, c).keys.includes(key)) ??
+      cell)
+    : cell;
+  return {
+    ...(key ? { tab: key } : {}),
+    tileId: where,
+    group: groupNameOfTile(scopeId, where) ?? where,
+    side,
+  };
+}
+
+/**
+ * `tile.move`: a tab, or with no `tab` the whole group `group`, to `to`: into another group
+ * (`center`), or a new group on a side of one (`left`, `right`, `top`, `bottom`). With no
+ * `to.group` a tab goes beside its own group, which splits it out. `to.before` or `to.after` (a
+ * tab of the same group), or `to.index`, reorders a tab inside its group.
+ */
+export function moveRequest(args: Record<string, unknown>): unknown {
+  const scopeId = scopeForWorkspace(args.workspace);
+  const to = (typeof args.to === "object" && args.to !== null ? args.to : {}) as Record<
+    string,
+    unknown
+  >;
+  const side = sideOf(to.side);
+  const tabRef = text(args.tab);
+  const fromRef = text(args.group);
+  const from = fromRef ? openGroupOf(scopeId, fromRef) : null;
+  const tab = tabRef ? tabOf(scopeId, tabRef, from?.tileId) : null;
+  const source = tab?.cell ?? from?.tileId;
+  if (!source) throw new Error("give a tab, or the group to move");
+  const order = text(to.before) ?? text(to.after);
+  if (order !== undefined || typeof to.index === "number") {
+    if (!tab) throw new Error("only a tab is reordered; give the tab");
+    return reorder(scopeId, tab, to, side);
+  }
+  const target = text(to.group) ? openGroupOf(scopeId, to.group, "target group") : null;
+  if (!target && !tab) throw new Error("say where the group goes: give to.group");
+  const toTile: MoveTarget = { tileId: target?.tileId ?? source, side: side ?? "center" };
+  if (!target && toTile.side === "center")
+    throw new Error("say which group, or a side to split to");
+  if (tab) {
+    if (!moveTileTab(scopeId, source, tab.key, toTile, undefined, false)) {
+      throw new Error(refusedMove(scopeId, source, toTile));
+    }
+    return movedReply(scopeId, tab.key, toTile.tileId, toTile.side);
+  }
+  if (!moveWholeTile(scopeId, source, toTile, false)) {
+    throw new Error(refusedMove(scopeId, source, toTile));
+  }
+  return movedReply(scopeId, null, toTile.side === "center" ? toTile.tileId : source, toTile.side);
+}
+
+/** Why a move did nothing: the group it asked for, in the words of the tool. */
+function refusedMove(scopeId: TileScopeId, cell: string, to: MoveTarget): string {
+  const here = groupNameOfTile(scopeId, cell) ?? cell;
+  const there = groupNameOfTile(scopeId, to.tileId) ?? to.tileId;
+  if (cell === to.tileId && to.side === "center") return `that is already in ${there}`;
+  return `${here} cannot move to ${to.side === "center" ? "" : `${to.side} of `}${there}: it is refused or changes nothing`;
+}
+
+/** A tab placed before or after another of its group, or at an index: the tab bar's own order. */
+function reorder(
+  scopeId: TileScopeId,
+  tab: { cell: string; key: string },
+  to: Record<string, unknown>,
+  side: TileDropSide | undefined,
+): unknown {
+  if (text(to.group) && openGroupOf(scopeId, to.group).tileId !== tab.cell) {
+    throw new Error("before, after and index reorder a tab inside its own group");
+  }
+  if (side && side !== "center")
+    throw new Error("give a side or an order (before, after, index), not both");
+  const layout = tileLayoutOf(scopeId);
+  const keys = tabsOf(layout.cells, tab.cell).keys;
+  let index: number;
+  if (typeof to.index === "number") {
+    index = Math.trunc(to.index);
+    if (index < 0 || index >= keys.length) throw new Error(`index is 0 to ${keys.length - 1}`);
+  } else {
+    const ref = text(to.before) ?? text(to.after) ?? "";
+    const other = tabOf(scopeId, ref, tab.cell);
+    if (other.key === tab.key) throw new Error("a tab cannot go beside itself");
+    const rest = keys.filter((k) => k !== tab.key);
+    const at = rest.indexOf(other.key);
+    index = text(to.before) !== undefined ? at : at + 1;
+  }
+  const cells = moveTab(layout.cells, tab.cell, tab.key, index);
+  if (cells === layout.cells) throw new Error("the tab is already there");
+  commitTileLayout(scopeId, { ...layout, cells }, { gesture: "tab.reorder" });
+  const order = tabsOf(tileLayoutOf(scopeId).cells, tab.cell).keys;
+  return {
+    tab: tab.key,
+    tileId: tab.cell,
+    group: groupNameOfTile(scopeId, tab.cell) ?? tab.cell,
+    index: order.indexOf(tab.key),
+    tabs: order,
+  };
+}
+
+/**
+ * `tile.close`: closes a tab (`tab`, in `group` when it names one), or with no `tab` the group
+ * `group` with all its tabs, as ⌘W and Close tile do: the same checks, so a shell asks the person
+ * and unsaved edits refuse. A minimized group closes from the bottom bar the same way.
+ */
+export async function closeRequest(args: Record<string, unknown>): Promise<unknown> {
+  const scopeId = scopeForWorkspace(args.workspace);
+  const ref = text(args.group);
+  if (text(args.tab)) {
+    const from = ref ? openGroupOf(scopeId, ref) : null;
+    const tab = tabOf(scopeId, args.tab, from?.tileId);
+    const result = await closeTabInTiles(scopeId, tab.cell, tab.key);
+    if (!result) throw new Error("tiles are off or that group is not on screen");
+    if (!result.closed) throw new Error(`not closed: ${result.reason}. ${result.fix}`);
+    return { closed: "tab", tab: tab.key };
+  }
+  if (!ref) throw new Error("give a tab, or the group to close");
+  const group = groupToClose(scopeId, ref);
+  if (group.minimized) {
+    const entry = minimizedGroupsOf(scopeId).find((g) => g.tileKey === group.tileId);
+    if (!entry || !(await closeMinimizedGroup(scopeId, entry))) {
+      throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
+    }
+  } else if (!(await closeTileIn(scopeId, group.tileId))) {
+    throw new Error(`${group.name} was not closed: it was declined or has unsaved edits`);
+  }
+  return { closed: "group", tileId: group.tileId, name: group.name };
+}
+
+/** The group `ref` names, minimized or not. */
+function groupToClose(scopeId: TileScopeId, ref: string): TileGroupRow {
+  const groups = tileGroupsOf(scopeId);
+  if (!groups) throw new Error("tiles are off or no tile is on screen");
+  const byId = groups.filter((g) => g.tileId === ref);
+  const hits = byId.length > 0 ? byId : groups.filter((g) => g.name === ref);
+  if (hits.length === 0) throw new Error(`no group ${ref}`);
+  if (hits.length > 1) throw new Error(`more than one group is named ${ref}; use its tileId`);
+  return hits[0];
+}
+
+/**
+ * `tile.openIn`: opens `key` (already checked as a tile key by the tool) in the group `group`,
+ * as its shown tab, or with a `side` as a new group on that side of it. A key already open
+ * somewhere in the scope is not copied: the reply says where it is.
+ */
+export function openInRequest(args: Record<string, unknown>): unknown {
+  const scopeId = scopeForWorkspace(args.workspace);
+  const key = text(args.key);
+  if (!key || !tileRefOfKey(key)) throw new Error("give a tile ref to open");
+  const group = openGroupOf(scopeId, args.group);
+  const side = sideOf(args.side);
+  const layout = tileLayoutOf(scopeId);
+  const holder = leafWorkspaceIds(layout.tree).find((c) =>
+    tabsOf(layout.cells, c).keys.includes(key),
+  );
+  if (holder) {
+    const where = groupNameOfTile(scopeId, holder) ?? holder;
+    throw new Error(`${key} is already open in ${where}; move it with tile_move`);
+  }
+  const workspaces = workspaceLeavesOf(teamOfScope(scopeId));
+  if (side && side !== "center") {
+    const drop = sideDropOf(layout, workspaces, group.tileId, key, { tileId: group.tileId, side });
+    if (!drop) throw new Error(`${group.name} cannot take a new group to its ${side}`);
+    forgetFileTileState(key);
+    commitTileLayout(scopeId, drop.layout, { gesture: "docTile.openSide" });
+    return {
+      key,
+      tileId: drop.cell,
+      group: groupNameOfTile(scopeId, drop.cell) ?? drop.cell,
+      side,
+    };
+  }
+  if (tabsOf(layout.cells, group.tileId).keys.length >= TABS_MAX) {
+    throw new Error(`${group.name} is full`);
+  }
+  const cells = openTab(layout.cells, group.tileId, key);
+  forgetFileTileState(key);
+  commitTileLayout(
+    scopeId,
+    { ...layout, cells: activateTab(cells, group.tileId, key) },
+    {
+      gesture: "tile.open",
+    },
+  );
+  return { key, tileId: group.tileId, group: group.name, side: "center" };
+}
