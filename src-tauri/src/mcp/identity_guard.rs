@@ -240,10 +240,35 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("send_to_session", &["handle", "text"]),
     ("permission_ask_read", &["handle"]),
     ("permission_answer", &["handle", "askId", "choice"]),
-    ("tile_open", &["ref", "target", "target.window"]),
+    (
+        "tile_open",
+        &[
+            "ref",
+            "target",
+            "target.window",
+            "target.group",
+            "target.side",
+            "target.workspace",
+        ],
+    ),
     ("tile_rename", &["tileId", "name"]),
-    ("tile_minimize", &["tileId", "name"]),
-    ("tile_restore", &["tileId", "name"]),
+    ("tile_minimize", &["tileId", "name", "workspace"]),
+    ("tile_restore", &["tileId", "name", "workspace"]),
+    (
+        "tile_move",
+        &[
+            "tab",
+            "group",
+            "to",
+            "to.group",
+            "to.side",
+            "to.before",
+            "to.after",
+            "to.index",
+            "workspace",
+        ],
+    ),
+    ("tile_close", &["tab", "group", "workspace"]),
 ];
 
 fn classify(name: &str) -> Option<Class> {
@@ -505,7 +530,10 @@ mod tests {
     fn why_line_has_no_caller_or_target_session_identity() {
         assert!(!TARGET_TOOLS.contains(&"why_line"));
         assert!(NO_IDENTITY_TOOLS.contains(&"why_line"));
-        let schema = serde_json::to_value(rmcp::schemars::schema_for!(crate::attribution::why_line::Params)).unwrap();
+        let schema = serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::attribution::why_line::Params
+        ))
+        .unwrap();
         check_tool("why_line", &schema).unwrap();
     }
 

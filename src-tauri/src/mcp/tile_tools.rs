@@ -52,10 +52,15 @@ pub struct GroupGetParams {
     pub window: Option<u32>,
 }
 
-/// `tile_list` inputs: none.
+/// `tile_list` inputs.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct TileListParams {}
+pub struct TileListParams {
+    /// A workspace's name or id (from workspace_list): list the groups of its own tiles. The
+    /// focused tiles when omitted.
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
 
 /// `tile_rename` inputs.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -77,6 +82,67 @@ pub struct TileGroupParams {
     /// The group's exact name, as tile_list shows it.
     #[serde(default)]
     pub name: Option<String>,
+    /// A workspace's name or id (from workspace_list): act on the groups of its own tiles. The
+    /// focused tiles when omitted.
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+/// Where `tile_move` puts a tab or a group.
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileMoveTo {
+    /// The group to move into or beside, by `tileId` or exact name (from tile_list). A tab with
+    /// no `group` goes beside its own group, which splits it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// `center` (join the group as a tab, the default with a `group`), or `left`, `right`, `top`
+    /// or `bottom` (a new group on that side of it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<String>,
+    /// Reorder: put the tab just before this tab of its own group (a key or exact title).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Reorder: put the tab just after this tab of its own group (a key or exact title).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    /// Reorder: put the tab at this place (0 is first) in its own group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub index: Option<u32>,
+}
+
+/// `tile_move` inputs.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileMoveParams {
+    /// The tab to move, by key or exact title. Omit it to move the whole `group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    /// The group the tab is in, or the group to move, by `tileId` or exact name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Where it goes.
+    pub to: TileMoveTo,
+    /// A workspace's name or id (from workspace_list): the groups of its own tiles. The focused
+    /// tiles when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+}
+
+/// `tile_close` inputs.
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileCloseParams {
+    /// The tab to close, by key or exact title. Omit it to close the whole `group`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<String>,
+    /// The group the tab is in, or the group to close, by `tileId` or exact name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// A workspace's name or id (from workspace_list): the groups of its own tiles. The focused
+    /// tiles when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
 }
 
 /// The viewer's request op and arguments for a tile-group tool, or why the call is invalid.
@@ -84,11 +150,12 @@ pub fn group_request(
     tool: &str,
     tile_id: Option<&str>,
     name: Option<&str>,
+    workspace: Option<&str>,
     session: &str,
 ) -> Result<(&'static str, Value), String> {
     let has = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
     match tool {
-        "tile_list" => Ok(("tile.list", json!({}))),
+        "tile_list" => Ok(("tile.list", json!({ "workspace": workspace }))),
         "tile_rename" => {
             if !has(tile_id) {
                 return Err("give the tileId of the group to rename".into());
@@ -107,10 +174,86 @@ pub fn group_request(
             } else {
                 "tile.restore"
             };
-            Ok((op, json!({ "tileId": tile_id, "name": name })))
+            Ok((
+                op,
+                json!({ "tileId": tile_id, "name": name, "workspace": workspace }),
+            ))
         }
         other => Err(format!("{other} is not a tile group tool")),
     }
+}
+
+/// The viewer's request for `tile_move`: a tab or a group, and where it goes.
+pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), String> {
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if !has(&params.tab) && !has(&params.group) {
+        return Err("give the tab to move, or the group".into());
+    }
+    let to = &params.to;
+    let reorders = has(&to.before) || has(&to.after) || to.index.is_some();
+    if reorders && !has(&params.tab) {
+        return Err("before, after and index reorder a tab: give the tab".into());
+    }
+    if reorders
+        && [has(&to.before), has(&to.after), to.index.is_some()]
+            .iter()
+            .filter(|x| **x)
+            .count()
+            > 1
+    {
+        return Err("give one of before, after and index".into());
+    }
+    if !reorders && !has(&params.tab) && !has(&to.group) {
+        return Err("say where the group goes: give to.group".into());
+    }
+    if !reorders && !has(&to.group) && !has(&to.side) {
+        return Err("say where it goes: give to.group, or a side to split it out to".into());
+    }
+    let args = serde_json::to_value(params).map_err(|e| e.to_string())?;
+    Ok(("tile.move", args))
+}
+
+/// The viewer's request for `tile_close`: a tab or a group.
+pub fn close_request(params: &TileCloseParams) -> Result<(&'static str, Value), String> {
+    let has = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.trim().is_empty());
+    if !has(&params.tab) && !has(&params.group) {
+        return Err("give the tab to close, or the group".into());
+    }
+    let args = serde_json::to_value(params).map_err(|e| e.to_string())?;
+    Ok(("tile.close", args))
+}
+
+/// The viewer's request for a `tile_open` that names a group: the ref (checked as the group
+/// store checks one) opens in that group.
+pub fn open_in_request(
+    tile: &str,
+    target: &TileOpenTarget,
+) -> Result<(&'static str, Value), String> {
+    let Some(group) = target.group.as_deref().filter(|g| !g.trim().is_empty()) else {
+        return Err("target.side and target.workspace need target.group".into());
+    };
+    if target.window.is_some() {
+        return Err("target.group and target.window do not combine".into());
+    }
+    if tile.starts_with("page:") {
+        return Err(
+            "A page opens from the app's own menus, not by ref. Open it from CodeSense.".into(),
+        );
+    }
+    if let Some(why) =
+        crate::groups::leaf_id::leaf_ref_problem(tile, crate::groups::leaf_id::Layer::Private)
+    {
+        return Err(why);
+    }
+    Ok((
+        "tile.openIn",
+        json!({
+            "key": tile,
+            "group": group,
+            "side": target.side,
+            "workspace": target.workspace,
+        }),
+    ))
 }
 
 /// A viewer failure as the tool's reply: `validation` with the viewer's message.
@@ -127,8 +270,8 @@ mod group_tool_tests {
 
     #[test]
     fn rename_needs_a_tile_id_and_passes_an_empty_name_through() {
-        assert!(group_request("tile_rename", None, Some("x"), "s").is_err());
-        let (op, args) = group_request("tile_rename", Some("t1"), Some(""), "s1").unwrap();
+        assert!(group_request("tile_rename", None, Some("x"), None, "s").is_err());
+        let (op, args) = group_request("tile_rename", Some("t1"), Some(""), None, "s1").unwrap();
         assert_eq!(op, "tile.rename");
         assert_eq!(args["name"], "");
         assert_eq!(args["session"], "s1");
@@ -136,16 +279,105 @@ mod group_tool_tests {
 
     #[test]
     fn minimize_and_restore_take_an_id_or_a_name() {
-        assert!(group_request("tile_minimize", None, None, "s").is_err());
-        assert!(group_request("tile_restore", Some(" "), None, "s").is_err());
-        let by_name = group_request("tile_minimize", None, Some("calm-fox"), "s").unwrap();
+        assert!(group_request("tile_minimize", None, None, None, "s").is_err());
+        assert!(group_request("tile_restore", Some(" "), None, None, "s").is_err());
+        let by_name = group_request("tile_minimize", None, Some("calm-fox"), None, "s").unwrap();
         assert_eq!(by_name.0, "tile.minimize");
-        let by_id = group_request("tile_restore", Some("t2"), None, "s").unwrap();
+        let by_id = group_request("tile_restore", Some("t2"), None, None, "s").unwrap();
         assert_eq!(by_id.0, "tile.restore");
         assert_eq!(
-            group_request("tile_list", None, None, "s").unwrap().0,
+            group_request("tile_list", None, None, None, "s").unwrap().0,
             "tile.list"
         );
+    }
+
+    #[test]
+    fn the_workspace_rides_along_when_given() {
+        let list = group_request("tile_list", None, None, Some("docs"), "s").unwrap();
+        assert_eq!(list.1["workspace"], "docs");
+        let min = group_request("tile_minimize", None, Some("fox"), Some("docs"), "s").unwrap();
+        assert_eq!(min.1["workspace"], "docs");
+        assert_eq!(min.1["name"], "fox");
+    }
+
+    fn move_params(json: Value) -> TileMoveParams {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn a_move_names_what_moves_and_where() {
+        let tab = move_params(json!({"tab": "a.md", "to": {"group": "agent", "side": "left"}}));
+        let (op, args) = move_request(&tab).unwrap();
+        assert_eq!(op, "tile.move");
+        assert_eq!(args["to"]["side"], "left");
+        assert_eq!(args["tab"], "a.md");
+        assert!(args.get("workspace").is_none());
+        let split = move_params(json!({"tab": "a.md", "to": {"side": "right"}}));
+        assert!(move_request(&split).is_ok());
+        let group = move_params(json!({"group": "g", "to": {"group": "h", "side": "top"}}));
+        assert!(move_request(&group).is_ok());
+    }
+
+    #[test]
+    fn a_move_with_nothing_to_move_or_nowhere_to_go_is_invalid() {
+        let none = move_params(json!({"to": {"group": "h"}}));
+        assert!(move_request(&none).is_err());
+        let nowhere = move_params(json!({"tab": "a.md", "to": {}}));
+        assert!(move_request(&nowhere).is_err());
+        let whole = move_params(json!({"group": "g", "to": {"side": "left"}}));
+        assert!(move_request(&whole).is_err());
+    }
+
+    #[test]
+    fn a_reorder_needs_a_tab_and_one_order() {
+        let ok = move_params(json!({"tab": "a.md", "to": {"after": "b.md"}}));
+        assert!(move_request(&ok).is_ok());
+        let first = move_params(json!({"tab": "a.md", "to": {"index": 0}}));
+        assert!(move_request(&first).is_ok());
+        let group = move_params(json!({"group": "g", "to": {"before": "b.md"}}));
+        assert!(move_request(&group).is_err());
+        let both = move_params(json!({"tab": "a.md", "to": {"before": "b", "index": 1}}));
+        assert!(move_request(&both).is_err());
+    }
+
+    #[test]
+    fn a_move_refuses_a_field_it_does_not_know() {
+        let bad: Result<TileMoveParams, _> =
+            serde_json::from_value(json!({"tab": "a", "to": {"group": "b"}, "where": 1}));
+        assert!(bad.is_err());
+    }
+
+    #[test]
+    fn a_close_names_a_tab_or_a_group() {
+        let none: TileCloseParams = serde_json::from_value(json!({})).unwrap();
+        assert!(close_request(&none).is_err());
+        let group: TileCloseParams = serde_json::from_value(json!({"group": "g"})).unwrap();
+        assert_eq!(close_request(&group).unwrap().0, "tile.close");
+    }
+
+    #[test]
+    fn an_open_in_a_group_checks_the_ref_and_the_target() {
+        let target = TileOpenTarget {
+            group: Some("agent".into()),
+            side: Some("left".into()),
+            ..Default::default()
+        };
+        let (op, args) = open_in_request("inbox:acme", &target).unwrap();
+        assert_eq!(op, "tile.openIn");
+        assert_eq!(args["key"], "inbox:acme");
+        assert_eq!(args["group"], "agent");
+        assert!(open_in_request("doc:acme", &target).is_err());
+        assert!(open_in_request("page:x", &target).is_err());
+        let with_window = TileOpenTarget {
+            window: Some(2),
+            ..target
+        };
+        assert!(open_in_request("inbox:acme", &with_window).is_err());
+        let no_group = TileOpenTarget {
+            side: Some("left".into()),
+            ..Default::default()
+        };
+        assert!(open_in_request("inbox:acme", &no_group).is_err());
     }
 
     #[test]
@@ -164,6 +396,18 @@ pub struct TileOpenTarget {
     /// A window's number (1 is the main window): it lands in the file that window shows.
     #[serde(default)]
     pub window: Option<u32>,
+    /// A tile group of the focused tiles, by `tileId` or exact name (from tile_list): the ref
+    /// opens as that group's shown tab. It does not combine with `window`.
+    #[serde(default)]
+    pub group: Option<String>,
+    /// With `group`: `center` (the default, a tab of the group) or `left`, `right`, `top` or
+    /// `bottom`, a new group on that side of it.
+    #[serde(default)]
+    pub side: Option<String>,
+    /// With `group`: a workspace's name or id (from workspace_list), for the groups of its own
+    /// tiles.
+    #[serde(default)]
+    pub workspace: Option<String>,
 }
 
 /// `tile_open` inputs.

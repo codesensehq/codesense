@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 /**
  * The MCP tile-group tools' side in the viewer: `tile.list`, `tile.rename`, `tile.minimize` and
- * `tile.restore`, run on the focused scope's groups. `handleNamedWorkspaceRequest` routes the
+ * `tile.restore`, run on the focused scope's groups or, with `workspace`, a workspace's own;
+ * `tile.move`, `tile.close` and `tile.openIn` rearrange them (`tile-group-moves.ts`). `handleNamedWorkspaceRequest` routes the
  * `tile.*` requests here, as the Rust tools send them. A group is named by its `tileId` or its
  * exact `name`; an unknown or ambiguous one throws a message the tool returns. A rename takes
  * no focus and is one undo step, by the agent that asked.
  */
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+
 import {
   findTileGroup,
   minimizedGroupsOf,
@@ -13,13 +16,21 @@ import {
   renameTileGroup,
   restoreMinimizedGroup,
   tileGroupsOf,
+  tileLayoutOf,
+  tileNameOf,
 } from "./tile-key-actions";
-import { focusedScopeId } from "./tile-scope";
+import {
+  closeRequest,
+  moveRequest,
+  openInRequest,
+  scopeForWorkspace,
+  workspaceNameOf,
+} from "./tile-group-moves";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
 
-function groupOf(args: Record<string, unknown>) {
-  const found = findTileGroup(focusedScopeId(), {
+function groupOf(scope: string, args: Record<string, unknown>) {
+  const found = findTileGroup(scope, {
     tileId: text(args.tileId),
     name: text(args.name),
   });
@@ -27,11 +38,41 @@ function groupOf(args: Record<string, unknown>) {
   return found.group;
 }
 
-export function handleTileGroupRequest(op: string, args: Record<string, unknown>): unknown {
-  const scope = focusedScopeId();
+/** `tile_list`'s group rows with each group's tabs, in tab order. A minimized group's tabs are
+ *  the ones it keeps. */
+function listOf(scope: string) {
+  const layout = tileLayoutOf(scope);
+  const parked = new Map(minimizedGroupsOf(scope).map((g) => [g.tileKey, g.tabs]));
+  const groups = (tileGroupsOf(scope) ?? []).map((group) => {
+    const open = tabsOf(layout.cells, group.tileId);
+    const keys = group.minimized ? (parked.get(group.tileId) ?? []) : open.keys;
+    const tabs = keys.map((key) => ({
+      key,
+      title: tileNameOf(scope, key),
+      ...(group.minimized ? {} : { active: key === open.active }),
+    }));
+    return { ...group, tabs };
+  });
+  const workspace = workspaceNameOf(scope);
+  return { ...(workspace ? { workspace } : {}), groups };
+}
+
+export function handleTileGroupRequest(
+  op: string,
+  args: Record<string, unknown>,
+): unknown | Promise<unknown> {
+  switch (op) {
+    case "tile.move":
+      return moveRequest(args);
+    case "tile.close":
+      return closeRequest(args);
+    case "tile.openIn":
+      return openInRequest(args);
+  }
+  const scope = scopeForWorkspace(args.workspace);
   switch (op) {
     case "tile.list":
-      return { groups: tileGroupsOf(scope) ?? [] };
+      return listOf(scope);
     case "tile.rename": {
       const tileId = text(args.tileId);
       if (!tileId) throw new Error("give the tileId of the group to rename");
@@ -48,7 +89,7 @@ export function handleTileGroupRequest(op: string, args: Record<string, unknown>
       return { tileId, name: done.name, nameIsDefault: done.nameIsDefault };
     }
     case "tile.minimize": {
-      const group = groupOf(args);
+      const group = groupOf(scope, args);
       if (group.minimized) return { ...group, changed: false };
       if (!minimizeTileGroup(scope, group.tileId)) {
         throw new Error(`${group.name} cannot be minimized`);
@@ -56,7 +97,7 @@ export function handleTileGroupRequest(op: string, args: Record<string, unknown>
       return { ...group, minimized: true, changed: true };
     }
     case "tile.restore": {
-      const group = groupOf(args);
+      const group = groupOf(scope, args);
       if (!group.minimized) return { ...group, changed: false };
       const entry = minimizedGroupsOf(scope).find((g) => g.tileKey === group.tileId);
       if (!entry || !restoreMinimizedGroup(scope, entry)) {
