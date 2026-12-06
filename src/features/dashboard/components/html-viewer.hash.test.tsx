@@ -197,3 +197,28 @@ it.each(["pending", "saved"])(
     ).toEqual([]);
   },
 );
+it("shows a hint with an open button, not a frame, for an agent page opened with no agent", async () => {
+  const { useOrgStore } = await import("@/shared/stores/org-store");
+  useOrgStore.setState({
+    orgs: [
+      {
+        slug: "acme",
+        org_root: "/r/acme",
+        teams: [{ name: "widgets", source_repos: [], agent_page: "pages/agent.html" }],
+      },
+    ] as never,
+  });
+  const view = render(
+    <HtmlViewer
+      filePath="/r/acme/widgets/content/pages/agent.html"
+      teamContentPath="/r/acme/widgets/content"
+      hostTeamKey="acme:widgets"
+    />,
+  );
+  expect(await view.findByTestId("agent-page-hint")).toHaveTextContent(
+    "Agent page for Agent · open an agent to see it",
+  );
+  expect(document.querySelector("iframe")).toBeNull();
+  expect(view.getByTestId("agent-page-hint-open")).toBeDisabled();
+  useOrgStore.setState({ orgs: [] });
+});

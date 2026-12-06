@@ -297,6 +297,21 @@ export function useAgentListTrees(): Map<string, AgentTreeNode[]> {
     [references, sessions, workspaces, closed],
   );
 }
+/** A team's running agents as the shared roster has them: a read of what is already projected,
+ *  which starts no watcher or fetch of its own. Empty until `enabled`. */
+export function useProjectedTeamAgents(teamKey: string, enabled: boolean): AgentSessionRow[] {
+  const references = useAgentListProjectionStore((s) => s.references);
+  const sessions = useAgentListProjectionStore((s) => s.sessions);
+  return useMemo(
+    () =>
+      enabled
+        ? (joinAgentList(references, sessions ?? [], {}, {}).get(teamKey) ?? EMPTY_NODES)
+            .map((n) => n.row)
+            .filter((r) => r.alive)
+        : [],
+    [enabled, references, sessions, teamKey],
+  );
+}
 export function useAgentListNodes(teamKey: string): AgentTreeNode[] {
   return useAgentListTrees().get(teamKey) ?? EMPTY_NODES;
 }
