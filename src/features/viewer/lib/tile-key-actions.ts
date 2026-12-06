@@ -763,7 +763,11 @@ export function tryOpenKeyInTiles(
     if (shown)
       commit(held.scope, shown.layout, { gesture: "tile.open" }, undefined, { record: false, by });
     if (!preview) pinTilePreview(key);
-    if (takeFocus) focusCell(held.scope, held.cell);
+    // A key joined to a workspace's tile takes focus on its tab, not on the workspace's terminal.
+    if (takeFocus)
+      focusCell(held.scope, held.cell, {
+        joined: held.scope.workspaces.has(held.cell) && held.cell !== key,
+      });
     return "opened";
   }
   let scope = scopeOf(scopeId, { empty, workspacesOnly: true });
@@ -1433,6 +1437,11 @@ function scopeHoldingKey(
   return null;
 }
 
+/** The scope of `scopeId`'s team whose tiles hold `key` as a tab, or null when none does. */
+export function scopeHoldingKeyId(scopeId: TileScopeId, key: string): TileScopeId | null {
+  return scopeHoldingKey(scopeId, key)?.scope.id ?? null;
+}
+
 /** Whether `key` is open in a tile of scope `scopeId`'s team, in any of its scopes. */
 export function isKeyInTiles(scopeId: TileScopeId, key: string): boolean {
   return scopeHoldingKey(scopeId, key) !== null;
@@ -1508,7 +1517,8 @@ async function closeTabOf(
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
   let left = null as { scope: KeyScope; closed: TileClose } | null;
   const leave = (record: boolean) => {
-    const now = scopeOf(scope.id);
+    // The scope the caller found: a tree of workspaces alone holds joined tabs too.
+    const now = scopeOf(scope.id, { anyTree: true });
     const closed = now ? closeKey(now.layout, cell, key) : null;
     if (!now || !closed) return false;
     const gesture: KitOp | undefined =

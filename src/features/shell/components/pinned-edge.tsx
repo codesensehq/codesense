@@ -6,6 +6,9 @@
  * (`right-bar.tsx`), or over the tiles while the bar is folded; a pinned key that is also placed
  * shows as open, and its strip focuses the placed tile instead.
  *
+ * Under the right slot (the bottom is a slot) there is no bar: the rail is the Notes button alone
+ * (`NotesRail`), which opens Notes as a tile in the right area.
+ *
  * Main window only, and only with the tiles flag on: a satellite and a flag-off window draw
  * nothing and read no pins.
  */
@@ -23,6 +26,7 @@ import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { fileTileKeyOf, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
+  type NotesState,
   BAR_FOLDED_TOGGLE,
   closePinOverlay,
   defaultPins,
@@ -32,10 +36,12 @@ import {
   openLastPinOverlay,
   pinEdgeRow,
   placedAmong,
+  pressNotesButton,
   pressPin,
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { useNotesState } from "@/features/shell/lib/notes-state";
 import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
 import { isMainWindow } from "@/shared/lib/current-window";
 import {
@@ -85,8 +91,6 @@ export function usePinnedEdgeShown(): boolean | "slot" | null {
   }, [applyLayout]);
   return shown === true && slot ? "slot" : shown;
 }
-
-const useEdgeShown = () => usePinnedEdgeShown() === true;
 
 /** Which of `keys` `teamKey`'s tiles show, as a tile or as a tab of one. Each store's selector
  *  returns a string, so a tree, tab or focus change that places or unplaces none of `keys`
@@ -414,9 +418,76 @@ export function InboxTitleCount() {
   );
 }
 
-/** The window's pinned edge, on the right of the window. */
+/** The right edge's Notes button's tooltip, for each state. */
+const NOTES_TIPS = {
+  closed: "Open Notes",
+  elsewhere: "Show Notes",
+  focused: "Close Notes",
+} as const;
+
+/** Under the right slot, the slim rail on the right of the window: the Notes button. The right
+ *  area is a workspace, so Notes is a tile in it, and the button opens it there (or focuses it
+ *  where it is open) and closes it while it is the focused tile. Closed it is an outline, open in
+ *  another tile a dot, focused filled. */
+function NotesRail() {
+  const teamKey = useActiveTeamKey();
+  const state = useNotesState(teamKey);
+  const landmarkRef = useLandmark("pinned-edge");
+  const Icon = KIND_ICONS.notes;
+  // A press moves focus onto the button before its click lands, which would read a focused Notes
+  // as one open elsewhere: the press acts on what the button showed when the pointer went down.
+  const downState = useRef<NotesState | null>(null);
+  return (
+    <aside
+      ref={landmarkRef}
+      role="complementary"
+      aria-label="Pinned"
+      data-testid="pinned-edge"
+      className="flex w-8 flex-shrink-0 flex-col items-center gap-1 border-l border-border bg-background py-1.5"
+    >
+      <InfoTip label={NOTES_TIPS[state]} side="left">
+        <button
+          type="button"
+          data-notes-button=""
+          data-notes-state={state}
+          aria-label="Notes, open in right area"
+          aria-pressed={state === "focused"}
+          onPointerDown={() => (downState.current = state)}
+          onClick={() => {
+            pressNotesButton(teamKey, downState.current ?? state);
+            downState.current = null;
+          }}
+          className={`relative flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            state === "focused"
+              ? "bg-muted text-foreground"
+              : "border border-border text-muted-foreground"
+          }`}
+        >
+          <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
+          {state === "elsewhere" && (
+            <span
+              data-notes-dot=""
+              aria-hidden="true"
+              className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-foreground"
+            />
+          )}
+        </button>
+      </InfoTip>
+    </aside>
+  );
+}
+
+/** The window's edge, on the right of the window: the bar's rail, or under the right slot the
+ *  Notes rail. */
 export function PinnedEdge() {
-  const shown = useEdgeShown();
+  const edge = usePinnedEdgeShown();
+  const org = useOrgStore((s) => s.activeOrgSlug);
+  if (edge === "slot") return org === null ? null : <NotesRail />;
+  return <BarEdge shown={edge === true} />;
+}
+
+/** The right bar's rail, drawn while `shown`. */
+function BarEdge({ shown }: { shown: boolean }) {
   const org = useOrgStore((s) => s.activeOrgSlug);
   const teamKey = useActiveTeamKey();
   const pins = usePinnedEdge((s) => s.pins);

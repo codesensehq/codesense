@@ -68,9 +68,26 @@ import {
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
+import {
+  openKeyInTiles,
+  readTileKeysFlag,
+  resetTileKeysForTests,
+} from "@/features/viewer/lib/tile-key-actions";
 
-import { openInboxWherever, returnPinnedTiles, usePinnedEdge } from "./pinned-edge-store";
+import { renderHook, act } from "@testing-library/react";
+
+import { useSlotAreas } from "../slots/slot-areas";
+import { useNotesState } from "./notes-state";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+
+import {
+  openInboxWherever,
+  migrateNotesToTile,
+  openNotesWherever,
+  pressNotesButton,
+  returnPinnedTiles,
+  usePinnedEdge,
+} from "./pinned-edge-store";
 
 installTerminalLayoutHarness();
 
@@ -322,5 +339,185 @@ describe("⇧⌘I with the right slot on", () => {
     expect(usePinnedEdge.getState().overlay).toBe(false);
     expect(usePinnedEdge.getState().open).toBeNull();
     expect(s().rightPaneOpen).toBe(false);
+  });
+});
+
+describe("openNotesWherever with the right slot on", () => {
+  const RIGHT_DOC = "doc:acme:default/right.md";
+  /** A workspace whose own tree the right area shows, holding one file tile. */
+  function bindRight() {
+    const id = "w2";
+    useViewerStore.setState((st) => ({
+      workspaces: { ...st.workspaces, [TEAM]: [...(st.workspaces[TEAM] ?? []), ws(id)] },
+      workspaceTileLayout: { [workspaceKey(TEAM, ws(id))]: leaf(RIGHT_DOC) },
+    }));
+    useSlotAreas.setState({ bindings: { right: workspaceKey(TEAM, ws(id)) } });
+    return workspaceKey(TEAM, ws(id));
+  }
+  const heldIn = (scope: string) =>
+    cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(RIGHT_DOC)?.keys.includes(scope) ??
+    false;
+
+  afterEach(() => {
+    useSlotAreas.setState({ bindings: {} });
+    useViewerStore.setState({ workspaceTileLayout: {} });
+  });
+
+  it("opens Notes in the right area's tiles when a workspace is shown there", () => {
+    bindRight();
+    openNotesWherever(TEAM);
+    expect(heldIn(SCRATCH)).toBe(true);
+    expect(count(SCRATCH)).toBe(0);
+  });
+
+  it("opens Notes in the team's tiles while the right area shows no workspace", () => {
+    openNotesWherever(TEAM);
+    expect(count(SCRATCH)).toBe(1);
+  });
+
+  it("focuses an open Notes where it is, and opens no second one", () => {
+    bindRight();
+    openNotesWherever(TEAM);
+    openNotesWherever(TEAM);
+    const tabs = cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(RIGHT_DOC)?.keys ?? [];
+    expect(tabs.filter((k) => k === SCRATCH)).toHaveLength(1);
+    expect(count(SCRATCH)).toBe(0);
+  });
+
+  it("focuses a Notes open in main instead of opening one in the right area", () => {
+    openNotesWherever(TEAM);
+    bindRight();
+    openNotesWherever(TEAM);
+    expect(count(SCRATCH)).toBe(1);
+    expect(heldIn(SCRATCH)).toBe(false);
+  });
+
+  it("shows the right area when the Notes it holds is hidden with it", () => {
+    bindRight();
+    openNotesWherever(TEAM);
+    s().setRightPaneOpen(false);
+    openNotesWherever(TEAM);
+    expect(s().rightPaneOpen).toBe(true);
+  });
+
+  it("the button closes a focused Notes, and opens or focuses it otherwise", async () => {
+    bindRight();
+    pressNotesButton(TEAM, "closed");
+    expect(heldIn(SCRATCH)).toBe(true);
+    pressNotesButton(TEAM, "elsewhere");
+    expect(heldIn(SCRATCH)).toBe(true);
+    pressNotesButton(TEAM, "focused");
+    await vi.waitFor(() => expect(heldIn(SCRATCH)).toBe(false));
+  });
+});
+
+describe("useNotesState", () => {
+  const withNotes = () =>
+    seed({
+      kind: "split",
+      axis: "row",
+      sizes: [34, 33, 33],
+      children: [leaf("w1"), leaf(BOARD), leaf(SCRATCH)],
+    });
+
+  it("is closed while no tile holds Notes", () => {
+    const { result } = renderHook(() => useNotesState(TEAM));
+    expect(result.current).toBe("closed");
+  });
+
+  it("is elsewhere while Notes is open in a tile that is not the focused one", () => {
+    withNotes();
+    useTileFocus.getState().focusTile(TEAM, BOARD);
+    const { result } = renderHook(() => useNotesState(TEAM));
+    expect(result.current).toBe("elsewhere");
+  });
+
+  it("is focused while the focused tile shows Notes, and follows focus", () => {
+    withNotes();
+    useTileFocus.getState().focusTile(TEAM, SCRATCH);
+    const { result } = renderHook(() => useNotesState(TEAM));
+    expect(result.current).toBe("focused");
+    act(() => useTileFocus.getState().focusTile(TEAM, BOARD));
+    expect(result.current).toBe("elsewhere");
+  });
+
+  it("is elsewhere while Notes is a tab its tile does not show", () => {
+    seed();
+    useTileCellTabs.getState().update(TEAM, (all) => {
+      const next = new Map(all);
+      next.set(BOARD, { keys: [BOARD, SCRATCH], active: BOARD });
+      return next;
+    });
+    useTileFocus.getState().focusTile(TEAM, BOARD);
+    const { result } = renderHook(() => useNotesState(TEAM));
+    expect(result.current).toBe("elsewhere");
+  });
+});
+
+describe("migrateNotesToTile", () => {
+  const RIGHT_DOC = "doc:acme:default/right.md";
+  const MARK = "codesense.pinned-edge.notes-tile:acme:main";
+  const rightKeys = () => [
+    ...(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(RIGHT_DOC)?.keys ?? []),
+  ];
+  function bindRight() {
+    useViewerStore.setState((st) => ({
+      workspaces: { ...st.workspaces, [TEAM]: [...(st.workspaces[TEAM] ?? []), ws("w2")] },
+      workspaceTileLayout: { [workspaceKey(TEAM, ws("w2"))]: leaf(RIGHT_DOC) },
+    }));
+    useSlotAreas.setState({ bindings: { right: workspaceKey(TEAM, ws("w2")) } });
+  }
+
+  afterEach(() => {
+    useSlotAreas.setState({ bindings: {} });
+    useViewerStore.setState({ workspaceTileLayout: {} });
+  });
+
+  it("opens Notes in the right area where the fixed panel showed it, once, and reads the pins only", async () => {
+    pins.byOrg.acme = [INBOX, SCRATCH];
+    s().setRightPaneOpen(true);
+    bindRight();
+    await migrateNotesToTile("acme", TEAM);
+    expect(rightKeys()).toContain(SCRATCH);
+    expect(localStorage.getItem(MARK)).toBe("1");
+    expect(pins.write).not.toHaveBeenCalled();
+
+    // Closed by the person, it stays closed on the next launch.
+    useTileCellTabs.getState().update(TEAM, () => new Map());
+    await migrateNotesToTile("acme", TEAM);
+    expect(rightKeys()).not.toContain(SCRATCH);
+  });
+
+  it("opens nothing when the right side was closed, or Notes was unpinned, and records it", async () => {
+    bindRight();
+    pins.byOrg.acme = [INBOX, SCRATCH];
+    s().setRightPaneOpen(false);
+    await migrateNotesToTile("acme", TEAM);
+    expect(rightKeys()).not.toContain(SCRATCH);
+    expect(localStorage.getItem(MARK)).toBe("1");
+
+    localStorage.clear();
+    pins.byOrg.acme = [INBOX];
+    s().setRightPaneOpen(true);
+    await migrateNotesToTile("acme", TEAM);
+    expect(rightKeys()).not.toContain(SCRATCH);
+  });
+
+  it("decides nothing while the right area shows no workspace, so the next launch tries again", async () => {
+    pins.byOrg.acme = [INBOX, SCRATCH];
+    s().setRightPaneOpen(true);
+    await migrateNotesToTile("acme", TEAM);
+    expect(localStorage.getItem(MARK)).toBeNull();
+    expect(count(SCRATCH)).toBe(0);
+  });
+
+  it("leaves a Notes that is already open where it is", async () => {
+    pins.byOrg.acme = [INBOX, SCRATCH];
+    s().setRightPaneOpen(true);
+    bindRight();
+    openKeyInTiles(TEAM, SCRATCH);
+    await migrateNotesToTile("acme", TEAM);
+    expect(rightKeys()).not.toContain(SCRATCH);
+    expect(count(SCRATCH)).toBe(1);
   });
 });

@@ -2921,6 +2921,12 @@ export interface ViewerState {
   /** When the active note's last edit reached disk (epoch ms); null until a save
    *  lands this session. Not persisted. */
   noteSavedAt: number | null;
+  /** The note whose edit has not reached disk: typed since its last save (`unsaved`), or whose
+   *  save failed (`failed`, the text kept); null when every edit is saved. The tab's unsaved dot
+   *  and the "Couldn't save" bar read it. Not persisted. */
+  noteSave: { id: string; state: "unsaved" | "failed" } | null;
+  /** Saves the note again after a failed save; the mark clears once it lands. */
+  retryNoteSave: () => Promise<void>;
   /** The viewer's share of the column beside the CLI (the CLI holds the rest), as the
    *  split divider leaves it (D39: global). */
   terminalSplitRatio: number;
@@ -6170,11 +6176,25 @@ const debouncedScratchSave = createDebouncedAction(
     const base = noteBases.get(key);
     // Send the body this edit started from, so a change an agent saved meanwhile
     // is merged with the person's edit instead of overwritten by it.
-    const written = await saveNoteBody(scope, id, content, base);
+    let written: Awaited<ReturnType<typeof saveNoteBody>>;
+    try {
+      written = await saveNoteBody(scope, id, content, base);
+    } catch (e) {
+      // The text stays in the editor: the mark says it never reached disk, until a retry lands.
+      useViewerStore.setState({ noteSave: { id, state: "failed" } });
+      throw e;
+    }
     noteBases.set(key, content);
     if (typeof written === "string" && written !== content)
       adoptMergedNote(scope, id, content, written);
-    useViewerStore.setState({ noteSavedAt: Date.now() });
+    // Saved, unless the person typed again since: that edit's own save clears the mark.
+    const s = useViewerStore.getState();
+    const landed = typeof written === "string" ? written : content;
+    const current = s.activeNoteId !== id || s.scratchNoteContent === landed;
+    useViewerStore.setState({
+      noteSavedAt: Date.now(),
+      ...(current && s.noteSave?.id === id ? { noteSave: null } : {}),
+    });
   },
   1000,
   "writeNote",
@@ -7955,6 +7975,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   rightPaneSplitRatio: {},
   rightPaneLayout: defaultRightPaneLayout(),
   noteSavedAt: null,
+  noteSave: null,
   terminalSplitRatio: DEFAULT_TERMINAL_SPLIT_RATIO,
   statusNavExpandedPaths: {},
   statusNavPinnedPaths: {},
@@ -9463,7 +9484,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   // lands edits on the right file.
   setScratchNoteContent: (content) => {
     const id = get().activeNoteId;
-    set({ scratchNoteContent: content });
+    set({ scratchNoteContent: content, ...(id ? { noteSave: { id, state: "unsaved" } } : {}) });
     if (id) {
       debouncedScratchSave.trigger(loadedNotesScope(), id, content);
       return;
@@ -13606,6 +13627,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   flushNotes: async () => {
     if (lazyCreateInFlight) await lazyCreateInFlight;
     await debouncedScratchSave.flush();
+  },
+
+  retryNoteSave: async () => {
+    try {
+      await debouncedScratchSave.flushStrict();
+    } catch {
+      // The save failed again: the mark stays, and the bar with it.
+    }
   },
 
   loadPersistedState: async () => {

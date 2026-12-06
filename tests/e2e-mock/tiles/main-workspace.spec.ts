@@ -334,6 +334,12 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
 test("on a narrow window, main's tiles keep the right bar docked as long as the tiles do without the slot @p1", async ({
   page,
 }) => {
+  // The right bar steps aside wherever the bottom is a slot, and main's slot needs the bottom's: in
+  // this spec's project there is no bar to fold. The bar's own specs run without the slot.
+  test.skip(
+    test.info().project.name === "tiles-main-workspace-chromium",
+    "the right bar steps aside for the right slot",
+  );
   await openMain(page);
   const tooNarrow = page.getByRole("button", { name: /window too narrow/ });
   // 820 px: the bar row, less the rail and the open nav, is still 500 px or more, so the bar

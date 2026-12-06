@@ -4,9 +4,10 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * A first launch with the right slot on (`tilesRightSlot`, with the bottom slot): the right area
- * opens at its kept width showing the Foreman workspace, its tile and its one agent there, and
- * main doesn't show it. With right's setting off the Foreman lands where it always has. A later
+ * A first launch with the right slot on (it follows the bottom slot, `tilesBottomSlot`): the right
+ * area opens at its kept width showing the Foreman workspace, its tile and its one agent there, and
+ * main doesn't show it. With the bottom slot off there is no right slot, and the Foreman lands
+ * where it always has. A later
  * launch never places it again, and keeps the width the person dragged. Nothing here skips the
  * Foreman landing.
  */
@@ -18,11 +19,11 @@ const FOREMAN: string = JSON.parse(
 /** A fresh install: no context repo of the person's own, nothing opened before. */
 const FIRST_LAUNCH = "/?tiles=on&scenario=noOrg&firstLaunch=on";
 
-const slots = (page: Page, right: boolean) =>
-  page.addInitScript((right) => {
-    localStorage.setItem("mock.tilesBottomSlot", "on");
-    if (right) localStorage.setItem("mock.tilesRightSlot", "on");
-  }, right);
+/** The bottom slot's setting, which the right slot follows. */
+const slots = (page: Page, on: boolean) =>
+  page.addInitScript((on) => {
+    if (on) localStorage.setItem("mock.tilesBottomSlot", "on");
+  }, on);
 
 const column = (page: Page) => page.getByTestId("right-slot-column");
 const width = async (page: Page) => (await column(page).boundingBox())?.width ?? 0;
@@ -90,7 +91,7 @@ test("a first launch opens right at its kept width, showing the Foreman, and mai
   expect(await foremanSessions(page)).toHaveLength(1);
 });
 
-test("with right's setting off, a first launch lands on the Foreman where it always has @p1", async ({
+test("with the bottom slot off, there is no right slot and a first launch lands on the Foreman where it always has @p1", async ({
   page,
 }) => {
   await slots(page, false);

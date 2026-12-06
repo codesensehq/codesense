@@ -109,7 +109,7 @@ export interface TerminalLayoutProjection {
   /** Whether main's content area is a workspace slot this session (`tilesMainWorkspace`). Unset
    *  until read, which is off. Never persisted. */
   mainSlot?: boolean;
-  /** Whether the right bar steps aside for a workspace slot this session (`tilesRightSlot`).
+  /** Whether the right bar steps aside for a workspace slot this session (it follows the bottom slot).
    *  Unset until read, which is off. Never persisted. */
   rightSlot?: boolean;
 }

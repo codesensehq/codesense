@@ -42,9 +42,9 @@ export function isMainSlot(s: BottomSlotState): boolean {
 }
 
 /**
- * Whether the right bar steps aside for a workspace slot this session (`tilesRightSlot`, mirrored
- * once at boot into the store's `terminalLayout.rightSlot`). It needs the bottom slot, as
- * {@link isMainSlot} does.
+ * Whether the right bar steps aside for a workspace slot this session (`tilesRightSlotEnabled`,
+ * mirrored once at boot into the store's `terminalLayout.rightSlot`). It follows the bottom slot:
+ * wherever the bottom is a slot, so is the right, with no setting of its own.
  */
 export function isRightSlot(s: BottomSlotState): boolean {
   return isBottomSlot(s) && s.terminalLayout?.rightSlot === true;

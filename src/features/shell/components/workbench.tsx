@@ -93,7 +93,7 @@ import {
 } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
 import { FILE_AREA_DEFAULT_SPLIT, isFileAreaShown } from "@/shared/stores/file-area-state";
-import { returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
+import { migrateNotesToTile, returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import {
   RIGHT_AREA,
@@ -299,7 +299,9 @@ export function Workbench() {
     const org = activeOrgSlug;
     void whenTileLayoutsRestored().then(() => {
       if (useOrgStore.getState().activeOrgSlug !== org) return;
-      return returnPinnedTiles(org, getActiveTeamKey());
+      return returnPinnedTiles(org, getActiveTeamKey()).then(() =>
+        migrateNotesToTile(org, getActiveTeamKey()),
+      );
     });
   }, [edgeShown, activeOrgSlug]);
   // With the tiles flag on, the right bar docks in the main row: the row's width decides its

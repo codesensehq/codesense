@@ -81,6 +81,12 @@ test("collapsing and reopening the right bar never writes the nav's collapsed st
   page,
 }) => {
   test.setTimeout(120_000);
+  // The right bar steps aside wherever the bottom is a slot: this spec's main-workspace project has
+  // no bar. The right slot's own toggling is the bottom's test below and right-slot.spec.ts.
+  test.skip(
+    test.info().project.name === "tiles-main-workspace-chromium",
+    "the right bar steps aside for the right slot",
+  );
   await threeTiles(page);
   const bar = page.getByTestId("right-bar");
   await pressMod(page, "j");

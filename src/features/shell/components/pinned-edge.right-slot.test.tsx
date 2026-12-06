@@ -77,7 +77,7 @@ describe("with the right slot on", () => {
     expect(seen).not.toContain(true);
   });
 
-  it("draws no rail, no bar and no overlay, registers no pin edge, and never reads or seeds the pins", async () => {
+  it("draws no bar and no overlay, registers no pin edge, and never reads or seeds the pins; its rail holds the Notes button alone", async () => {
     backend.pins = [];
     const { container } = render(
       <>
@@ -88,11 +88,22 @@ describe("with the right slot on", () => {
     );
     await act(async () => {});
     await act(async () => {});
-    expect(screen.queryByRole("complementary", { name: "Pinned" })).toBeNull();
+    const rail = screen.getByRole("complementary", { name: "Pinned" });
+    expect(within(rail).getAllByRole("button")).toHaveLength(1);
     expect(container.querySelector("[data-right-bar]")).toBeNull();
+    expect(container.querySelector("[data-right-bar-toggle]")).toBeNull();
     // No tile-menu row and no drag band: both read the registered edge.
     expect(pinEdgeSlot()).toBeNull();
     expect(backend.writes).toEqual([]);
+  });
+
+  it("the Notes button opens Notes wherever it goes, and names the right area whatever its state", async () => {
+    render(<PinnedEdge />);
+    const button = await screen.findByRole("button", { name: "Notes, open in right area" });
+    expect(button).toHaveAttribute("data-notes-state", "closed");
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(button);
+    expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, "notes:scratch");
   });
 
   it("draws the title bar's Inbox count, pinned or not, and a click opens the Inbox in the tiles", async () => {
@@ -130,8 +141,12 @@ describe("with the right slot turned off again", () => {
     render(<PinnedEdge />);
     await act(async () => {});
     await act(async () => {});
-    expect(screen.queryByRole("complementary", { name: "Pinned" })).toBeNull();
+    // Under the slot the rail holds the Notes button, not the bar's toggle and pins.
+    expect(document.querySelector("[data-right-bar-toggle]")).toBeNull();
+    expect(document.querySelector("[data-pin]")).toBeNull();
+    right.on = false;
     act(() => useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false }));
+    await waitFor(() => expect(document.querySelector("[data-right-bar-toggle]")).not.toBeNull());
     const rail = await screen.findByRole("complementary", { name: "Pinned" });
     const placed = await within(rail).findByRole("button", { name: /README\.md, pinned, open/ });
     fireEvent.click(placed);

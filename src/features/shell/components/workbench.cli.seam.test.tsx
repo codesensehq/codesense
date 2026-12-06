@@ -1179,7 +1179,8 @@ describe("Workbench: the right edge across the four flag states", () => {
       return el!;
     });
     await act(async () => {});
-    expect(edge()).toEqual({ pane: false, divider: false, rail: false, layer: true });
+    // The right edge is the slim Notes rail: no bar, no pane, no divider.
+    expect(edge()).toEqual({ pane: false, divider: false, rail: true, layer: true });
     expect(q("[data-right-bar]")).toBeNull();
     expect(layer).toHaveAttribute("data-tile-area", "bottom");
     expect(useRightBarDock.getState().layer).toBe(layer);

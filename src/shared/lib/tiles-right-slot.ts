@@ -1,29 +1,22 @@
 // SPDX-License-Identifier: MIT
 /**
- * The right slot's setting, a sub-flag of tiles: with it on, the right bar steps aside and the
- * tiles take the right side. Read once per session, like `tilesBottomSlot`, from the local setting
- * `viewer.settings.tilesRightSlot`. It needs the bottom slot: with `tilesBottomSlot` off it reads
- * as off.
+ * Whether the right area is a workspace slot: it follows the bottom slot, so wherever the bottom
+ * of the window is a slot, the right side is one too and the right bar steps aside. There is no
+ * setting of its own. Read once per session, like `tilesBottomSlot`.
  */
-import { readPrefsState } from "@/features/dashboard/lib/prefs-client";
 import { tilesBottomSlotEnabled } from "./tiles-bottom-slot";
 import { tilesEnabled } from "./tiles-enabled";
 
 let read: Promise<boolean> | null = null;
 
 /**
- * Whether the right slot replaces the right bar this session: tiles and the bottom slot are on and
- * the setting says so. Unset is off in every channel, and so is a failed read.
+ * Whether the right slot replaces the right bar this session: tiles and the bottom slot are on.
+ * A failed read is off.
  */
 export function tilesRightSlotEnabled(): Promise<boolean> {
   read ??= (async () => {
     try {
-      if (!(await tilesEnabled())) return false;
-      if (!(await tilesBottomSlotEnabled())) return false;
-      const settings = (await readPrefsState()).viewer?.settings as
-        | { tilesRightSlot?: unknown }
-        | undefined;
-      return settings?.tilesRightSlot === true;
+      return (await tilesEnabled()) && (await tilesBottomSlotEnabled());
     } catch {
       return false;
     }
