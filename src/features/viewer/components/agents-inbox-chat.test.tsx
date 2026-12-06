@@ -34,6 +34,7 @@ vi.mock("@/features/inbox/hooks/use-session-inbox", () => ({
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessions: () => h.sessions,
   useInboxSessionList: () => h.sessions,
+  useInboxSessionOf: (handle: string) => h.sessions.find((r) => r.handle === handle) ?? null,
 }));
 vi.mock("@/shared/lib/get-current-user", () => ({ useCurrentUser: () => null }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -349,6 +350,47 @@ describe("the inbox chat's team", () => {
     h.messages = [inTeam(1, "frontend", 3_000), inTeam(5, "backend", 4_000)];
     view.rerender(<Pane anchor={anchor} teamKey="acme:backend" />);
     expect(shownIds()).toEqual([expect.stringContaining("frontend#1")]);
+  });
+});
+
+describe("the inbox chat's Queued and Delivered marks", () => {
+  const mine = (id: number): ConversationMessage => ({
+    ...msg(id),
+    from: "human",
+    fromName: "human",
+    to: AGENT,
+    toName: AGENT,
+  });
+  const live = (state: string, extra: object = {}) =>
+    ({ ...ended, state, ...extra }) as unknown as SessionListRow;
+  afterEach(() => {
+    h.sessions = [];
+    document.body.innerHTML = "";
+  });
+  const sendThenMark = (session: SessionListRow) => {
+    h.sessions = [session];
+    h.messages = [msg(1)];
+    const anchor = document.createElement("button");
+    document.body.appendChild(anchor);
+    const view = render(<Pane anchor={anchor} />);
+    expect(document.querySelector(".ibx-mark")).toBeNull();
+    // The send lands on the next read.
+    h.messages = [msg(1), mine(2)];
+    view.rerender(<Pane anchor={anchor} />);
+    return document.querySelector(".ibx-mark");
+  };
+
+  it("marks a send to an idle agent Delivered", () => {
+    expect(sendThenMark(live("idle"))).toHaveTextContent("Delivered");
+  });
+
+  it("marks a send to an agent on an offline machine Queued, saying when it is delivered", () => {
+    const mark = sendThenMark(live("offline", { machine: "build-box", machineId: "box" }));
+    expect(mark).toHaveTextContent("Queued");
+    expect(mark).toHaveAttribute(
+      "title",
+      expect.stringMatching(/Delivered when build-box reconnects/),
+    );
   });
 });
 

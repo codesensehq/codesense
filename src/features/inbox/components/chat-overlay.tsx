@@ -39,12 +39,11 @@ import { usePersonPins } from "../hooks/use-person-pins";
 import { capLabel, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
 import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
-import { useMessageDelivery } from "../hooks/use-message-delivery";
+import { useDeliveryMarks } from "../hooks/use-delivery-marks";
 import { useAgentInbox } from "../hooks/use-session-inbox";
 import type { RoleSession } from "../lib/role-chat";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
 import { openAgentFullView, teamAgentPage } from "../lib/agent-full-view";
-import { createDeliveryTracker } from "../lib/delivery-marks";
 import { mayCoverTakeFocus } from "../lib/overlay-focus";
 import { overlayLayout, type OverlayRecordField } from "../lib/overlay-layout";
 import { HUMAN, formatClock, labelOf, msgKey, participant, sameTeam } from "../model";
@@ -173,9 +172,6 @@ export function ChatOverlay({
     teamKey,
     chatKey,
   });
-  // Queued or Delivered on what you send here, by the kit's rule: each message's own
-  // messageDelivery row where the host pushes it, else the lead's sessions() row.
-  // Its own session's row and counts only: another agent's unread redraws no chat.
   const lead = useInboxSessionOf(handle);
   // A CLI started by hand has no roster name: its CLI's label stands in for its handle.
   const dir = useMemo(() => {
@@ -196,14 +192,15 @@ export function ChatOverlay({
       foreman && setupLive.some((h) => s.sessions?.some((r) => r.handle === h && r.alive) ?? false),
   );
   const pinTeam = foreman ? FOREMAN_TEAM : (team ?? home);
-  const delivery = useMessageDelivery(team ?? home);
-  const [tracked, setTracked] = useState({ chatKey, tracker: createDeliveryTracker() });
-  if (tracked.chatKey !== chatKey) setTracked({ chatKey, tracker: createDeliveryTracker() });
-  const tracker = tracked.tracker;
-  // What the chat opens on is history: the tracker reads only once the thread has loaded.
-  if (data !== null) tracker.observe(conversation, handle, lead);
-  const marks = (m: ConversationMessage) =>
-    tracker.markOf(m, lead, !team || sameTeam(m.team, team) ? (delivery.get(m.id) ?? null) : null);
+  // What the chat opens on is history: marks read the thread only once it has loaded.
+  const marks = useDeliveryMarks({
+    chatKey,
+    handle: handle || null,
+    team,
+    home,
+    conversation,
+    loaded: data !== null,
+  });
   const view: InboxView = useMemo(
     () => ({
       me: HUMAN,
