@@ -63,6 +63,9 @@ import {
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { createNamedWorkspace, namedWorkspaceById } from "@/shared/stores/named-workspaces";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+import { TABS_MAX } from "@/shared/tiling/tile-tabs";
 import { resetTileFileChangeForTests } from "./tile-file-change";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
 import { resetTilePreviewsForTests } from "./tile-preview";
@@ -309,5 +312,97 @@ describe("minimize and restore take a workspace", () => {
     const parked = groups.find((g) => g.tileId === PLAN);
     expect(parked?.minimized).toBe(true);
     expect(parked?.tabs.map((t) => t.key)).toEqual([PLAN, NOTES]);
+  });
+});
+
+describe("tile.move to another workspace", () => {
+  const G1 = "doc:acme:default/g1.md";
+  let second = "";
+  let hidden = "";
+  let secondKey = "";
+  let secondName = "";
+  let hiddenName = "";
+  const secondKeys = () => keysOf(G1);
+
+  beforeEach(() => {
+    second = createNamedWorkspace({ name: "Second", createdBy: "person" });
+    hidden = createNamedWorkspace({ name: "Hidden", createdBy: "person" });
+    secondName = namedWorkspaceById(second)?.name ?? "";
+    hiddenName = namedWorkspaceById(hidden)?.name ?? "";
+    secondKey = workspaceKey(TEAM, ws(second));
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws(second), ws(hidden)] },
+      workspaceTileLayout: { [secondKey]: leaf(G1) },
+    });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (cells) => new Map([...cells, [G1, { keys: [G1], active: G1 }]]));
+  });
+
+  it("puts a tab in a named group of a workspace that shows its own tiles, and says it is not undoable", () => {
+    const reply = call("tile.move", { tab: NOTES, to: { workspace: secondName, group: G1 } }) as {
+      undoable: boolean;
+      note: string;
+      workspace: string;
+    };
+    expect(secondKeys()).toEqual([G1, NOTES]);
+    expect(keysOf(BOARD)).toEqual([BOARD]);
+    expect(reply).toMatchObject({ undoable: false, workspace: secondName });
+    expect(reply.note).toMatch(
+      new RegExp(`Not undoable.*Undo.*tile_move.*"${secondName}".*"foreground"`),
+    );
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("joins the tile of a workspace no tile area shows, keeping what it shows", () => {
+    call("tile.move", { tab: NOTES, to: { workspace: hiddenName } });
+    expect(tabsOf(cells(), hidden).keys).toEqual([hidden, NOTES]);
+    expect(keysOf(BOARD)).toEqual([BOARD]);
+  });
+
+  it("splits a new group beside a group of the other workspace's own tiles", () => {
+    call("tile.move", { tab: NOTES, to: { workspace: secondName, group: G1, side: "right" } });
+    const tree2 = useViewerStore.getState().workspaceTileLayout[secondKey];
+    expect(leafWorkspaceIds(tree2)).toEqual([G1, NOTES]);
+  });
+
+  it("moves it back with the call the reply names", () => {
+    call("tile.move", { tab: NOTES, to: { workspace: secondName, group: G1 } });
+    call("tile.move", {
+      tab: NOTES,
+      workspace: secondName,
+      to: { workspace: "foreground", group: BOARD },
+    });
+    expect(keysOf(BOARD)).toEqual([BOARD, NOTES]);
+    expect(secondKeys()).toEqual([G1]);
+  });
+
+  it("refuses a whole group, a group of a workspace with no tiles of its own, and an unknown workspace", async () => {
+    expect(
+      await failure("tile.move", { group: BOARD, to: { workspace: secondName, group: G1 } }),
+    ).toMatch(/whole group does not move/);
+    expect(
+      await failure("tile.move", { tab: NOTES, to: { workspace: hiddenName, group: G1 } }),
+    ).toMatch(/shows no tile groups of its own/);
+    expect(
+      await failure("tile.move", { tab: NOTES, to: { workspace: hiddenName, side: "left" } }),
+    ).toMatch(/shows no tile groups/);
+    expect(await failure("tile.move", { tab: NOTES, to: { workspace: "Ghost" } })).toBe(
+      "No workspace Ghost",
+    );
+    expect(keysOf(BOARD)).toEqual([BOARD, NOTES]);
+  });
+
+  it("puts the tab back where it was when the target takes no more tabs", async () => {
+    const keys = Array.from({ length: TABS_MAX - 1 }, (_, i) => `doc:acme:default/f${i}.md`);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (all) => new Map([...all, [G1, { keys: [G1, ...keys], active: G1 }]]));
+    expect(
+      await failure("tile.move", { tab: NOTES, to: { workspace: secondName, group: G1 } }),
+    ).toMatch(/stays where it was/);
+    expect(keysOf(BOARD)).toEqual([BOARD, NOTES]);
+    expect(secondKeys()).not.toContain(NOTES);
   });
 });

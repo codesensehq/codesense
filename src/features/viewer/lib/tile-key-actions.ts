@@ -85,7 +85,8 @@ import {
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { dropAt } from "@/shared/tiling/tile-drops";
-import { activateTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { activateTab, openTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import type { TileEdgeSide } from "@/shared/tiling/zones";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
@@ -1594,6 +1595,51 @@ export function takeTileTabBack({ scopeId, entry }: LetGoTab): boolean {
   const gesture: KitOp | undefined = moves ? { op: "reopen", entry, leafId } : undefined;
   commit(scope, reopened.layout, { gesture: "tile.reopen" }, gesture, { record: false });
   return true;
+}
+
+/** Where `moveTabToScope` puts a tab: `cell` of scope `scopeId`, joined as a tab (`center`) or in a
+ *  new tile on a side of it. */
+export interface TabHome {
+  scopeId: TileScopeId;
+  cell: string;
+  side: "center" | TileEdgeSide;
+}
+
+/**
+ * Moves the tab `key` from the tiles of its scope to `to` in another scope of the same team: let
+ * go with no ask and no undo step (`letTileTabGo`), then placed, shown when `to` is a tile on
+ * screen and kept unshown in a workspace's own tile. It is not one undo step: the two scopes'
+ * layouts are undone apart. When the placement is refused the tab goes back where it was. The cell
+ * map is the team's, so a workspace tile no tree shows takes it too. The tile it landed in, or
+ * null with nothing changed.
+ */
+export function moveTabToScope(key: string, to: TabHome): string | null {
+  const scope = scopeOf(to.scopeId, { anyTree: true });
+  if (!scope || !holdsTileTab(to.scopeId, key)) return null;
+  const letGo = letTileTabGo(to.scopeId, key);
+  if (!letGo) return null;
+  // The scope again, as the tab's leaving may have changed its tree.
+  const now = scopeOf(to.scopeId, { anyTree: true });
+  const { layout, workspaces } = now ?? scope;
+  let next: TileLayout | null = null;
+  let cell = to.cell;
+  if (to.side !== "center") {
+    const drop = sideDropOf(layout, workspaces, to.cell, key, { tileId: to.cell, side: to.side });
+    next = drop?.layout ?? null;
+    cell = drop?.cell ?? to.cell;
+  } else {
+    const cells = openTab(layout.cells, to.cell, key, { activate: !workspaces.has(to.cell) });
+    next = cells === layout.cells ? null : { ...layout, cells };
+  }
+  if (
+    !now ||
+    !next ||
+    !commit(now, next, { gesture: "tile.moveTo" }, undefined, { record: false })
+  ) {
+    takeTileTabBack(letGo);
+    return null;
+  }
+  return cell;
 }
 
 /** The leaf of `layout` whose cell holds `key` as a tab, or null. */
