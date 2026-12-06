@@ -140,13 +140,13 @@ describe("what can be sent", () => {
       "Settings apply to the whole app, so they open here only.",
     );
     expect(sendRefusalOf(MACHINES)).toBe(
-      "Machine settings apply to this Mac, so they open here only.",
+      "Machine settings apply to this machine, so they open here only.",
     );
     expect(sendRefusalOf(SETTINGS)).toBe(
       "Settings apply to the whole app, so they open here only.",
     );
     expect(sendRefusalOf(MACHINES)).toBe(
-      "Machine settings apply to this Mac, so they open here only.",
+      "Machine settings apply to this machine, so they open here only.",
     );
     expect(sendRefusalOf(SPEC)).toBeNull();
     expect(sendRefusalOf(AGENT)).toBeNull();
