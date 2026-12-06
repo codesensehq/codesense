@@ -346,3 +346,70 @@ test("a chip from the +N menu unfolds its section the same way", async ({ mountP
   await expect(card).toBeInViewport();
   expect(await scrolled()).toBeGreaterThan(0);
 });
+
+/**
+ * The "+N more" and "Show fewer" text is small, so it must stay readable on the pane in both
+ * schemes, at rest and under the pointer.
+ */
+for (const id of ["codesense", "nord", "dracula", "github", "catppuccin", "confluence"] as const)
+  for (const scheme of ["light", "dark"] as const)
+    test(`the +N row text reaches 4.5:1 in ${id} ${scheme}, at rest and hovered`, async ({
+      mountPane,
+    }) => {
+      const pane = await mountPane(AGENT_LIST_PANE, {
+        ...world([...IN_WORKSPACE], 280),
+        theme: { id, scheme },
+      });
+      const { frame } = pane;
+      // The host's own tokens for the scheme, as the other contrast specs apply them.
+      const vars = await pane.page.evaluate(
+        async ({ id, scheme }) => {
+          const { themeTokens } = await import("/src/themes/index.ts" as any);
+          return themeTokens(id, scheme);
+        },
+        { id, scheme },
+      );
+      await pane.setTheme({ id, scheme, vars });
+      await frame.locator("body").evaluate(() => new Promise((r) => setTimeout(r, 300)));
+      const measure = () =>
+        frame.locator(".al-crew-text").evaluate((el) => {
+          const cv = document.createElement("canvas");
+          cv.width = cv.height = 1;
+          const cx = cv.getContext("2d", { willReadFrequently: true })!;
+          const rgba = (c: string) => {
+            cx.clearRect(0, 0, 1, 1);
+            cx.fillStyle = "#000";
+            cx.fillStyle = c;
+            cx.fillRect(0, 0, 1, 1);
+            const d = cx.getImageData(0, 0, 1, 1).data;
+            return [d[0], d[1], d[2], d[3] / 255];
+          };
+          const lum = (c: number[]) =>
+            c
+              .slice(0, 3)
+              .map((v) =>
+                v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4,
+              )
+              .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+          const layers: number[][] = [];
+          for (let e: Element | null = el; e; e = e.parentElement) {
+            const c = rgba(getComputedStyle(e).backgroundColor);
+            if (c[3] > 0) layers.push(c);
+            if (c[3] >= 1) break;
+          }
+          let bg = [255, 255, 255];
+          for (const l of layers.reverse()) bg = bg.map((v, i) => l[i] * l[3] + v * (1 - l[3]));
+          const ink = rgba(getComputedStyle(el).color);
+          const fg = ink.slice(0, 3).map((v, i) => v * ink[3] + bg[i] * (1 - ink[3]));
+          const [a, b] = [lum(fg), lum(bg)];
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        });
+      await expect(more(frame)).toHaveText("+4 more");
+      expect(await measure()).toBeGreaterThanOrEqual(4.5);
+      await more(frame).hover();
+      expect(await measure()).toBeGreaterThanOrEqual(4.5);
+      await more(frame).click();
+      await expect(more(frame)).toHaveText("Show fewer");
+      expect(await measure()).toBeGreaterThanOrEqual(4.5);
+      console.log(`RATIO ${id} ${scheme} ${await measure()}`);
+    });

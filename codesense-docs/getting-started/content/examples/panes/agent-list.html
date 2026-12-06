@@ -742,8 +742,9 @@
       .al-ws-name {
         flex: 0 1 auto;
         max-width: 100%;
-        font-weight: 650;
-        font-family: var(--cs-font-mono);
+        font-weight: 600;
+        font-size: 12.5px;
+        font-family: var(--cs-font-sans);
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -947,7 +948,8 @@
         border-radius: 6px;
         font-size: 11.5px;
         font-weight: 500;
-        color: var(--al-muted);
+        /* Muted ink reads faint at 11.5px: pull it toward the text colour, as the state words are. */
+        color: color-mix(in oklab, var(--al-muted) 70%, var(--al-fg));
         text-align: left;
       }
       .al-crew-more:hover {
@@ -2507,8 +2509,11 @@
         for (const team of teams) {
           const refs = viewRefs.filter((r) => r.teamKey === team);
           if (!refs.length) continue;
+          // One context needs no header: its row stays in the model (cards drag against it) at
+          // no height, and its fold is ignored so nothing can hide behind a header nobody sees.
           const key = teamKey(team),
-            isFolded = !includeFolded && folded(key);
+            solo = listedTeams().length <= 1,
+            isFolded = !solo && !includeFolded && folded(key);
           out.push({
             id: "team:" + team,
             kind: "team",
@@ -2516,11 +2521,12 @@
             names: metadata.teamNames?.[team],
             foldKey: key,
             folded: isFolded,
+            solo,
             needs: isFolded ? refs.filter(attention).length : 0,
-            funnel: listedTeams().length > 1,
+            funnel: !solo,
             focused: focusTeam() === team,
             count: refs.length,
-            height: 36,
+            height: solo ? 0 : 36,
           });
           if (isFolded) continue;
           const groups = new Map();
@@ -3148,6 +3154,10 @@
           item.append(crewMore(row));
           return item;
         }
+        if (row.kind === "team" && row.solo) {
+          item.hidden = true;
+          return item;
+        }
         if (row.kind === "team") {
           item.classList.add("al-team");
           item.dataset.funnel = row.focused ? "on" : "off";
@@ -3336,8 +3346,8 @@
               {
                 class: "al-via",
                 role: "button",
-                "aria-label": "Launched by " + launcher + ": show it",
-                title: "Launched by " + launcher,
+                "aria-label": `Launched by ${launcher}, who is not above it in this tree: show them`,
+                title: `Launched by ${launcher}, who is not above it in this tree. Click to show them.`,
                 onclick: (event) => {
                   event.stopPropagation();
                   revealAgent(row.via);
