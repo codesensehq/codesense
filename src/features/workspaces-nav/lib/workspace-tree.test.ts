@@ -72,7 +72,7 @@ describe("useWorkspaceTrees", () => {
   });
 
   const rows = [
-    { id: "ws-1", name: "SV-INP-75", open: false, storyId: "SV-INP-75", kind: "story" },
+    { id: "ws-1", name: "Fix login bug", open: false, storyId: "story-1", kind: "story" },
   ];
 
   it("shows a loading layout, not 'No tiles', until the workspace's file is read", () => {

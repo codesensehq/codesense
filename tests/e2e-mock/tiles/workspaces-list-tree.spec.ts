@@ -161,10 +161,10 @@ test("rows of one name are told apart by folder, and a story workspace reads its
           ...(s.workspaces[teamKey] ?? []),
           ws("generic:/site-ctx/content", "/site-ctx/content"),
           ws("generic:/docs-main/content", "/docs-main/content"),
-          ws("story:INP-75", "/wt/INP-75", {
+          ws("story:story-1", "/wt/story-1", {
             kind: "story",
-            storyId: "INP-75",
-            storyFilePath: "/stories/INP-75.md",
+            storyId: "story-1",
+            storyFilePath: "/stories/story-1.md",
           }),
         ],
       },
@@ -175,7 +175,7 @@ test("rows of one name are told apart by folder, and a story workspace reads its
   await expect(suffixes.filter({ hasText: "docs-main" })).toHaveCount(1);
 
   // The story workspace shows placeholders while its file is read, then its own groups.
-  const story = list.locator("[data-workspace-row='story:INP-75']");
+  const story = list.locator("[data-workspace-row='story:story-1']");
   await story.getByRole("button", { name: /^Show .*'s tiles$/ }).click();
   const seed = (state: "loading" | "ready") =>
     page.evaluate(
@@ -183,9 +183,9 @@ test("rows of one name are told apart by folder, and a story workspace reads its
         const keys = await import("/src/shared/lib/workspace-key.ts");
         const m = await import("/src/features/workspaces-nav/lib/stored-layouts.ts");
         const key = keys.workspaceKey(teamKey, {
-          id: "story:INP-75",
+          id: "story:story-1",
           kind: "story",
-          storyId: "INP-75",
+          storyId: "story-1",
         });
         const leaf = (id: string) => ({ kind: "leaf", id });
         m.useStoredLayouts.setState({
@@ -199,7 +199,7 @@ test("rows of one name are told apart by folder, and a story workspace reads its
                       kind: "split",
                       axis: "row",
                       sizes: [1, 1, 1],
-                      children: [leaf("story:INP-75"), leaf("doc:a.md"), leaf("doc:b.md")],
+                      children: [leaf("story:story-1"), leaf("doc:a.md"), leaf("doc:b.md")],
                     },
                     tabs: new Map(),
                     minimized: [],

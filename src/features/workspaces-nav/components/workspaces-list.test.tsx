@@ -73,7 +73,7 @@ const open = (name: RegExp | string) =>
 
 describe("a story workspace with agents", () => {
   it("lists 8 agents in its tile groups, with no 'No tiles', no flat rows and no dot", () => {
-    const ws = storyWs("INP-75");
+    const ws = storyWs("story-1");
     seedStrip([ws]);
     placeEight(ws.id);
     const key = workspaceKey(TEAM, ws);
@@ -84,7 +84,7 @@ describe("a story workspace with agents", () => {
       children: [leaf(ws.id), leaf("tile-a"), leaf("tile-b")],
     } as MosaicNode;
     render(<WorkspacesList teamKey={TEAM} />);
-    open("INP-75");
+    open("story-1");
     // The file isn't read yet: placeholders, not "No tiles".
     expect(screen.queryByText("No tiles")).toBeNull();
     act(() =>
@@ -117,10 +117,10 @@ describe("a story workspace with agents", () => {
   });
 
   it("marks an unreadable layout and offers to open it", () => {
-    const ws = storyWs("INP-76");
+    const ws = storyWs("story-2");
     seedStrip([ws]);
     render(<WorkspacesList teamKey={TEAM} />);
-    open("INP-76");
+    open("story-2");
     act(() =>
       useStoredLayouts.setState({ byKey: { [workspaceKey(TEAM, ws)]: { status: "error" } } }),
     );
@@ -129,10 +129,10 @@ describe("a story workspace with agents", () => {
   });
 
   it("says 'No tiles' only once the layout is read and holds none", () => {
-    const ws = storyWs("INP-77");
+    const ws = storyWs("story-3");
     seedStrip([ws]);
     render(<WorkspacesList teamKey={TEAM} />);
-    open("INP-77");
+    open("story-3");
     expect(screen.queryByText("No tiles")).toBeNull();
     act(() =>
       useStoredLayouts.setState({
