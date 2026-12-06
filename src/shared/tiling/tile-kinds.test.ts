@@ -385,7 +385,7 @@ describe("the pages that open in the file area", () => {
       "Settings apply to the whole app, so they open here only.",
     );
     expect(globalOnlyReason("page:machines")).toBe(
-      "Machine settings apply to this Mac, so they open here only.",
+      "Machine settings apply to this machine, so they open here only.",
     );
     expect(globalOnlyReason("page:agents")).toBeNull();
     expect(globalOnlyReason("doc:acme:core/a.md")).toBeNull();

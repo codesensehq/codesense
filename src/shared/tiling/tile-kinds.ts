@@ -145,7 +145,7 @@ export function isFileAreaPageKey(key: string): boolean {
  *  line says so where a send or drag would move one into a workspace. */
 const GLOBAL_ONLY_PAGES: Readonly<Record<string, string>> = {
   settings: "Settings apply to the whole app, so they open here only.",
-  machines: "Machine settings apply to this Mac, so they open here only.",
+  machines: "Machine settings apply to this machine, so they open here only.",
 };
 
 /** Why the tab `key` is global-only (it opens in the file area only), or null when it is not. */
