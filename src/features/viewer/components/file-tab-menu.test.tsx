@@ -45,9 +45,12 @@ import {
   setTilePrivateOverride,
   tilePrivateOverrideOf,
 } from "../lib/tile-private-override";
+import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { FileTabMenu } from "./file-tab-menu";
 
 const NOTES = "doc:acme:core/notes/plan.md";
+const PAGE = "doc:acme:core/dashboards/board.html";
+const PAGE_PATH = "/orgs/acme/core/content/dashboards/board.html";
 
 beforeEach(() => {
   copy.handleCopy.mockReset();
@@ -99,6 +102,35 @@ describe("a file tab's ⋯ items", () => {
       "Copy path",
       "Export to PDF",
     ]);
+  });
+
+  it("add Snapshot to context for an HTML file only", async () => {
+    const html = (await openMenu(PAGE)).map((item) => item.textContent);
+    expect(html).toEqual([
+      "Related",
+      "Metadata",
+      "Copy path",
+      "Export to PDF",
+      "Snapshot to context",
+    ]);
+    cleanup();
+    expect((await openMenu(NOTES)).map((item) => item.textContent)).not.toContain(
+      "Snapshot to context",
+    );
+  });
+
+  it("run the page's snapshot request from Snapshot to context", async () => {
+    const trigger = vi.fn();
+    const unregister = registerSnapshotTrigger(PAGE_PATH, trigger);
+    const items = await openMenu(PAGE);
+    fireEvent.click(items.find((item) => item.textContent === "Snapshot to context")!);
+    expect(trigger).toHaveBeenCalledTimes(1);
+    unregister();
+  });
+
+  it("leave Snapshot to context inert while no live page offers it", async () => {
+    const item = (await openMenu(PAGE)).find((i) => i.textContent === "Snapshot to context")!;
+    expect(item.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("toggle the tile's Metadata band, which outlives the menu", async () => {

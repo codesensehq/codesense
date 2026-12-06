@@ -35,6 +35,7 @@ import {
   registerRenderedDocument,
   type RenderedDocumentFormat,
 } from "@/shared/hooks/use-rendered-document-bridge";
+import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { releaseFrame, type FrameRecord, type RenderedDocumentCapture } from "@/tauri/commands";
 import {
   useState,
@@ -54,7 +55,6 @@ import {
   type SlotId,
 } from "@/features/shell/slots/slot-registry";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { Camera } from "lucide-react";
 import { toast } from "sonner";
 import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
@@ -183,13 +183,13 @@ type HtmlViewerProps = CommonViewerProps & {
    * side of the diff toggle) from the git blob instead of the working tree.
    */
   baselineSource?: { orgRoot: string; relPath: string; tree?: string } | null;
-  /** Draw the Snapshot band on a live doc (default true). A host showing the doc
+  /** Offer Snapshot on a live doc, from its file tab's ⋯ menu (default true). A host showing the doc
    *  beside another (a side-by-side diff) turns it off so both start level. */
   snapshot?: boolean;
   /**
    * Render a custom right pane: the file `fileName` in `panesDir` on the `/pane`
    * route, with the SDK's reads bound to `contentRoot`. A pane has no Snapshot
-   * band and does not close the centre tab on ⌘W.
+   * item and does not close the centre tab on ⌘W.
    */
   pane?: {
     contentRoot: string;
@@ -237,7 +237,7 @@ type HtmlViewerProps = CommonViewerProps & {
    * gets. `filePath` is then the message's doc key ({@link messageDocKey}), which
    * the action gate and launch controller key on, and `teamContentPath` is the
    * message's team content root (bridge reads anchor there). Like a pane, it has
-   * no Snapshot band and does not close the centre tab on ⌘W.
+   * no Snapshot and does not close the centre tab on ⌘W.
    */
   message?: BridgeMessageIdentity | null;
   /** Told the doc's laid-out height whenever it changes (message docs report it),
@@ -758,9 +758,17 @@ export function HtmlViewer({
   // other tree, shown for comparison, never a running dashboard.
   const live = !baselineSource;
   const isPane = !!pane;
-  // A pane or a message sits inside another surface: no Snapshot band, no ⌘W tab
+  // A pane or a message sits inside another surface: no Snapshot, no ⌘W tab
   // close, themed to where it sits, links resolve from the team content root.
   const embedded = isPane || !!message;
+  // The file tab's ⋯ "Snapshot to context" runs this same trigger. A baseline render, a pane or a
+  // message has no snapshot archive, so only a live, hosted-as-a-file doc offers it.
+  const canSnapshot = live && !embedded && snapshot && presented && !!filePath;
+  useEffect(() => {
+    if (!canSnapshot) return;
+    return registerSnapshotTrigger(filePath, handleSnapshotClick);
+  }, [canSnapshot, filePath, handleSnapshotClick]);
+
   const messageOrg = message?.org;
   const messageTeam = message?.team;
   const messageId = message?.messageId;
@@ -2519,24 +2527,6 @@ export function HtmlViewer({
       style={embedded ? firstPaint.style : { ...firstPaint.style, colorScheme: undefined }}
       className={`flex h-full w-full flex-col ${hostedFrame ? "" : UNDER_PANEL_PAD}`}
     >
-      {/* SW-SD-1: universal Snapshot affordance — freeze the current render into
-          the git-versioned context repo. Hidden on a baseline render: its
-          opaque-origin frame can't be reached by the request. SW-FX-62: docked in
-          a normal-flow toolbar band ABOVE the iframe (right-aligned) instead of
-          floating over the content — so no control overlays the HTML doc. */}
-      {live && !embedded && snapshot && (
-        <div className="flex flex-shrink-0 items-center justify-end px-2 py-1">
-          <button
-            type="button"
-            onClick={handleSnapshotClick}
-            aria-label="Snapshot this dashboard to context"
-            className="flex items-center gap-1.5 rounded-md border border-border bg-popover px-2 py-1 text-xs text-foreground shadow-sm transition-colors hover:bg-popover/80"
-          >
-            <Camera size={14} />
-            Snapshot
-          </button>
-        </div>
-      )}
       {children.map(
         (child) =>
           child.message && (
