@@ -591,18 +591,29 @@ fn has_new_markers(root: &Path) -> bool {
                 .any(|line| line.trim().strip_prefix("version:").map(str::trim) == Some("1"))
         })
         .unwrap_or(false);
-    declared || (root.join(TEAM_CONTENT_DIR).is_dir() && root.join(ROOT_AGENTS_DIR).is_dir())
+    // `content/` plus `agents/` at the root could also be two teams named `content`
+    // and `agents`; a `content/content` dir says they are, unless the layout file
+    // declared the new layout.
+    declared
+        || (root.join(TEAM_CONTENT_DIR).is_dir()
+            && root.join(ROOT_AGENTS_DIR).is_dir()
+            && !root.join(TEAM_CONTENT_DIR).join(TEAM_CONTENT_DIR).is_dir())
 }
 
 /// Team dirs under `root` that have a `content/` dir, in directory-name order.
 /// With the new markers present the root's own `content/` is not a team's.
 fn team_dirs_with_content(root: &Path) -> Vec<String> {
+    team_dirs_with(root, TEAM_CONTENT_DIR)
+}
+
+/// Dirs under `root` that have a `sub` dir, in directory-name order.
+fn team_dirs_with(root: &Path, sub: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut names: Vec<String> = entries
         .flatten()
-        .filter(|entry| entry.path().join(TEAM_CONTENT_DIR).is_dir())
+        .filter(|entry| entry.path().join(sub).is_dir())
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter(|name| !name.starts_with('.'))
         .collect();
@@ -619,10 +630,7 @@ fn compute_layout(root: &Path) -> ContextLayout {
         (true, true) => ContextLayout::New,
         (true, false) => {
             // A New repo's own root dirs (`agents/content`, ...) are not teams.
-            let real: Vec<_> = teams
-                .iter()
-                .filter(|t| t.as_str() != ROOT_AGENTS_DIR && t.as_str() != TEAM_CONTENT_DIR)
-                .collect();
+            let real: Vec<_> = teams.iter().filter(|t| !is_root_dir_name(t)).collect();
             if real.is_empty() {
                 ContextLayout::New
             } else {
@@ -729,7 +737,11 @@ fn checked_rel(rel: &str) -> Option<PathBuf> {
 /// Team dirs with a `content/` dir, `teams.yml` order first, then the rest
 /// alphabetically.
 fn ordered_team_dirs(root: &Path) -> Vec<String> {
-    let present = team_dirs_with_content(root);
+    ordered_team_dirs_with(root, TEAM_CONTENT_DIR)
+}
+
+fn ordered_team_dirs_with(root: &Path, sub: &str) -> Vec<String> {
+    let present = team_dirs_with(root, sub);
     let listed: Vec<String> = std::fs::read(root.join("teams.yml"))
         .ok()
         .and_then(|bytes| crate::domain::parse_teams_yml(&bytes).ok())
@@ -752,11 +764,20 @@ fn ordered_team_dirs(root: &Path) -> Vec<String> {
 /// Teams whose `content/` can hold files: none for a repo with the new markers
 /// reduced to its own root dirs, which [`compute_layout`] already sorted out.
 fn team_candidates(root: &Path) -> Vec<String> {
-    let mut teams = ordered_team_dirs(root);
+    team_candidates_with(root, TEAM_CONTENT_DIR)
+}
+
+fn team_candidates_with(root: &Path, sub: &str) -> Vec<String> {
+    let mut teams = ordered_team_dirs_with(root, sub);
     if has_new_markers(root) {
-        teams.retain(|t| t != ROOT_AGENTS_DIR && t != TEAM_CONTENT_DIR);
+        teams.retain(|t| !is_root_dir_name(t));
     }
     teams
+}
+
+/// The names the new layout keeps at the repo root, which are not teams there.
+fn is_root_dir_name(name: &str) -> bool {
+    name == ROOT_AGENTS_DIR || DirKind::ALL.iter().any(|kind| kind.dir_name() == name)
 }
 
 /// Find `rel` under the root `content/`, then each team's `content/`. The first
@@ -766,8 +787,9 @@ pub fn resolve_content_path(root: &Path, rel: &str) -> Option<ResolvedPath> {
     let rel = checked_rel(rel)?;
     let mut hit: Option<(PathBuf, Source)> = None;
     let mut shadowed = Vec::new();
+    // In an Old repo a root `content/` may be a team named `content`: not a root.
     let at_root = content_root(root).join(&rel);
-    if at_root.exists() {
+    if detect_layout(root) != ContextLayout::Old && at_root.exists() {
         hit = Some((at_root, Source::Root));
     }
     for team in team_candidates(root) {
@@ -790,7 +812,8 @@ pub fn resolve_content_path(root: &Path, rel: &str) -> Option<ResolvedPath> {
 
 /// Where a write of `rel` should land: back to the old team path when the file
 /// exists only there; else the root path in a New or Mixed repo; else, in an
-/// Old repo, the first team (in order) that has a `content/` dir. `None` for an
+/// Old repo (whose root `content/` may be a team named `content`), the first team
+/// (in order) that has a `content/` dir. `None` for an
 /// unsafe `rel`.
 pub fn write_target(root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = checked_rel(rel)?;
@@ -801,12 +824,102 @@ pub fn write_target(root: &Path, rel: &str) -> Option<PathBuf> {
         return Some(found.path);
     }
     let at_root = content_root(root).join(&rel);
-    if detect_layout(root) != ContextLayout::Old || content_root(root).is_dir() {
+    if detect_layout(root) != ContextLayout::Old {
         return Some(at_root);
     }
     Some(match team_candidates(root).first() {
         Some(team) => path_to_team_content_dir_old(root, team).join(&rel),
         None => at_root,
+    })
+}
+
+/// A per-tier dir under the repo root (new layout) or under a team (old layout).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirKind {
+    Content,
+    Config,
+    Notes,
+    Panes,
+    Install,
+    Libraries,
+}
+
+impl DirKind {
+    pub const ALL: [DirKind; 6] = [
+        DirKind::Content,
+        DirKind::Config,
+        DirKind::Notes,
+        DirKind::Panes,
+        DirKind::Install,
+        DirKind::Libraries,
+    ];
+
+    /// The dir's name on disk.
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            DirKind::Content => TEAM_CONTENT_DIR,
+            DirKind::Config => CONFIG_DIR,
+            DirKind::Notes => NOTES_DIR,
+            DirKind::Panes => PANES_DIR,
+            DirKind::Install => INSTALL_DIR,
+            DirKind::Libraries => LIBRARIES_DIR,
+        }
+    }
+}
+
+/// Every dir of `kind` that exists for the repo: the root's in a New repo, each
+/// team's (`teams.yml` order, then alphabetical) in an Old one, the root's then
+/// the teams' in a Mixed one.
+pub fn layout_dirs(root: &Path, kind: DirKind) -> Vec<(Source, PathBuf)> {
+    let sub = kind.dir_name();
+    let layout = detect_layout(root);
+    let mut out = Vec::new();
+    if layout != ContextLayout::Old {
+        out.push((Source::Root, root.join(sub)));
+    }
+    if layout != ContextLayout::New {
+        for team in team_candidates_with(root, sub) {
+            out.push((Source::Team(team.clone()), root.join(&team).join(sub)));
+        }
+    }
+    out
+}
+
+/// A team's own `kind` dir: `Some(<root>/<team>/<dir>)` in an Old or Mixed repo,
+/// `None` in a New one, where there is no team folder. `None` too for an unsafe
+/// team name.
+pub fn team_scoped_dir(root: &Path, team: &str, kind: DirKind) -> Option<PathBuf> {
+    if crate::content_engine::layers::validate_path_segment(team).is_some() {
+        return None;
+    }
+    if detect_layout(root) == ContextLayout::New {
+        return None;
+    }
+    Some(root.join(team).join(kind.dir_name()))
+}
+
+/// [`resolve_content_path`] preferring `team`'s copy in an Old or Mixed repo when
+/// it has one; otherwise the same result.
+pub fn resolve_content_path_for_team(root: &Path, rel: &str, team: &str) -> Option<ResolvedPath> {
+    let found = resolve_content_path(root, rel)?;
+    if detect_layout(root) == ContextLayout::New || found.source == Source::Team(team.to_string()) {
+        return Some(found);
+    }
+    let Some(own) = team_scoped_dir(root, team, DirKind::Content)
+        .map(|dir| dir.join(checked_rel(rel).unwrap_or_default()))
+        .filter(|path| path.exists())
+    else {
+        return Some(found);
+    };
+    let mut shadowed: Vec<String> = found.shadowed;
+    if let Source::Team(winner) = found.source {
+        shadowed.insert(0, winner);
+    }
+    shadowed.retain(|t| t != team);
+    Some(ResolvedPath {
+        path: own,
+        source: Source::Team(team.to_string()),
+        shadowed,
     })
 }
 
@@ -2617,6 +2730,25 @@ mod default_branch_tests {
     }
 }
 
+/// A tempdir context repo in the given layout, with a `content/` dir per name in
+/// `teams` (Old and Mixed) — for tests of callers moving off the team wrappers.
+/// New gets root `content/` + `agents/`; Mixed adds the team dirs to that.
+#[cfg(test)]
+pub(crate) fn test_repo(layout: ContextLayout, teams: &[&str]) -> tempfile::TempDir {
+    let t = tempfile::tempdir().unwrap();
+    if layout != ContextLayout::Old {
+        std::fs::create_dir_all(t.path().join(TEAM_CONTENT_DIR)).unwrap();
+        std::fs::create_dir_all(t.path().join(ROOT_AGENTS_DIR)).unwrap();
+    }
+    if layout != ContextLayout::New {
+        for team in teams {
+            std::fs::create_dir_all(t.path().join(team).join(TEAM_CONTENT_DIR)).unwrap();
+        }
+    }
+    invalidate_layout(t.path());
+    t
+}
+
 #[cfg(test)]
 mod one_root_tests {
     use super::*;
@@ -2705,6 +2837,7 @@ mod one_root_tests {
     #[test]
     fn root_wins_and_shadowed_lists_later_teams() {
         let t = tempfile::tempdir().unwrap();
+        dir(t.path(), "agents");
         file(t.path(), "content/a.md");
         file(t.path(), "alpha/content/a.md");
         file(t.path(), "beta/content/a.md");
@@ -2831,5 +2964,120 @@ mod one_root_tests {
             path_to_team_content_dir(t.path(), "alpha"),
             t.path().join("alpha/content")
         );
+    }
+
+    #[test]
+    fn helper_builds_each_layout() {
+        for layout in [ContextLayout::Old, ContextLayout::New, ContextLayout::Mixed] {
+            let t = test_repo(layout, &["alpha"]);
+            assert_eq!(detect_layout(t.path()), layout);
+        }
+    }
+
+    #[test]
+    fn old_repo_ignores_a_root_content_dir() {
+        // A team named `content` holding `a.md`, in an Old repo.
+        let t = tempfile::tempdir().unwrap();
+        file(t.path(), "content/content/a.md");
+        file(t.path(), "content/a.md");
+        assert_eq!(layout(t.path()), ContextLayout::Old);
+        let found = resolve_content_path(t.path(), "a.md").unwrap();
+        assert_eq!(found.source, Source::Team("content".into()));
+        assert_eq!(
+            write_target(t.path(), "new.md").unwrap(),
+            t.path().join("content/content/new.md")
+        );
+    }
+
+    #[test]
+    fn content_and_agents_teams_are_old_unless_layout_says_new() {
+        let t = tempfile::tempdir().unwrap();
+        dir(t.path(), "content/content");
+        dir(t.path(), "agents/content");
+        assert_eq!(layout(t.path()), ContextLayout::Old);
+        fs::create_dir_all(t.path().join(".codesense")).unwrap();
+        fs::write(t.path().join(".codesense/layout"), "version: 1\n").unwrap();
+        assert_eq!(layout(t.path()), ContextLayout::New);
+    }
+
+    #[test]
+    fn layout_dirs_per_layout() {
+        let old = test_repo(ContextLayout::Old, &["beta", "alpha"]);
+        dir(old.path(), "alpha/notes");
+        assert_eq!(
+            layout_dirs(old.path(), DirKind::Content),
+            vec![
+                (
+                    Source::Team("alpha".into()),
+                    old.path().join("alpha/content")
+                ),
+                (Source::Team("beta".into()), old.path().join("beta/content")),
+            ]
+        );
+        assert_eq!(
+            layout_dirs(old.path(), DirKind::Notes),
+            vec![(Source::Team("alpha".into()), old.path().join("alpha/notes"))]
+        );
+        let new = test_repo(ContextLayout::New, &["alpha"]);
+        assert_eq!(
+            layout_dirs(new.path(), DirKind::Config),
+            vec![(Source::Root, new.path().join("config"))]
+        );
+        let mixed = test_repo(ContextLayout::Mixed, &["alpha"]);
+        assert_eq!(
+            layout_dirs(mixed.path(), DirKind::Content),
+            vec![
+                (Source::Root, mixed.path().join("content")),
+                (
+                    Source::Team("alpha".into()),
+                    mixed.path().join("alpha/content")
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn team_scoped_dir_is_none_only_in_new() {
+        let old = test_repo(ContextLayout::Old, &["alpha"]);
+        assert_eq!(
+            team_scoped_dir(old.path(), "alpha", DirKind::Config),
+            Some(old.path().join("alpha/config"))
+        );
+        let mixed = test_repo(ContextLayout::Mixed, &["alpha"]);
+        assert_eq!(
+            team_scoped_dir(mixed.path(), "alpha", DirKind::Content),
+            Some(mixed.path().join("alpha/content"))
+        );
+        let new = test_repo(ContextLayout::New, &[]);
+        assert_eq!(team_scoped_dir(new.path(), "alpha", DirKind::Config), None);
+        assert_eq!(team_scoped_dir(old.path(), "..", DirKind::Config), None);
+        assert_eq!(team_scoped_dir(old.path(), "a/b", DirKind::Config), None);
+    }
+
+    #[test]
+    fn team_preference_wins_in_old_and_mixed_only() {
+        let mixed = test_repo(ContextLayout::Mixed, &["alpha", "beta"]);
+        file(mixed.path(), "content/a.md");
+        file(mixed.path(), "alpha/content/a.md");
+        file(mixed.path(), "beta/content/a.md");
+        let found = resolve_content_path_for_team(mixed.path(), "a.md", "beta").unwrap();
+        assert_eq!(found.source, Source::Team("beta".into()));
+        assert_eq!(found.path, mixed.path().join("beta/content/a.md"));
+        assert_eq!(found.shadowed, vec!["alpha"]);
+        // The team lacks the file: same as the plain resolve.
+        let other = resolve_content_path_for_team(mixed.path(), "a.md", "gamma").unwrap();
+        assert_eq!(other, resolve_content_path(mixed.path(), "a.md").unwrap());
+
+        let old = test_repo(ContextLayout::Old, &["alpha", "beta"]);
+        file(old.path(), "alpha/content/a.md");
+        file(old.path(), "beta/content/a.md");
+        let found = resolve_content_path_for_team(old.path(), "a.md", "beta").unwrap();
+        assert_eq!(found.source, Source::Team("beta".into()));
+        assert_eq!(found.shadowed, vec!["alpha"]);
+
+        let new = test_repo(ContextLayout::New, &[]);
+        file(new.path(), "content/a.md");
+        let found = resolve_content_path_for_team(new.path(), "a.md", "beta").unwrap();
+        assert_eq!(found.source, Source::Root);
     }
 }
