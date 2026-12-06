@@ -32,6 +32,7 @@ import {
   replyTarget,
   roleSummaries,
   routingHint,
+  waitingHint,
   replyKeyFor,
   sendCheck,
   sessionRole,
@@ -347,6 +348,24 @@ describe("sending to an ended or offline session", () => {
       hint: "Delivered when buildbox reconnects",
     });
     expect(routingHint(FX.rev, d, fixtureRoles()).text).toBe("Delivered when buildbox reconnects");
+  });
+
+  it("words why a sent message waits, on its Queued mark or claim badge", () => {
+    const d = withRows({ [FX.rev]: { state: "offline" } });
+    const toRev = { ...messages[0]!, from: HUMAN, to: FX.rev, toRole: null };
+    expect(waitingHint(toRev, d, fixtureRoles())).toBe(
+      "Queued for review-DEMO-4. Delivered when buildbox reconnects.",
+    );
+    // A live agent has nothing to wait for.
+    expect(waitingHint({ ...toRev, to: FX.child }, d, fixtureRoles())).toBeNull();
+    const roles = roleSummaries(d, messages, fixtureRoles());
+    const toRole = { ...toRev, to: null, toRole: "reviewer" };
+    expect(waitingHint(toRole, dir, roles)).toMatch(
+      /^Queued on #reviewer\. .* holds? |decides to claim it/,
+    );
+    expect(waitingHint({ ...toRole, toRole: "architect" }, dir, roles)).toBe(
+      "Queued on #architect. No live holder yet; it stays queued until an agent claims it.",
+    );
   });
 
   it("allows an unknown or live session, a role and the human, with no warning", () => {

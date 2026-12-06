@@ -8,6 +8,7 @@ import { InboxViewProvider, type InboxView } from "@/features/inbox/components/i
 import { InboxLoading, ReadFailure, StaleNotice } from "@/features/inbox/components/primitives";
 import { Conversation } from "@/features/inbox/components/threads-lens";
 import { useAgentConversation } from "@/features/inbox/hooks/use-agent-conversation";
+import { useDeliveryMarks } from "@/features/inbox/hooks/use-delivery-marks";
 import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible";
 import { useSessionInbox } from "@/features/inbox/hooks/use-session-inbox";
 import { HUMAN, msgKey, participant, sendCheck } from "@/features/inbox/model";
@@ -115,6 +116,15 @@ export function InboxChatPopover({
     handle,
     teamKey,
     chatKey,
+  });
+  // Queued or Delivered on what you send here; what the chat opens on is history.
+  const marks = useDeliveryMarks({
+    chatKey,
+    handle,
+    team,
+    home,
+    conversation,
+    loaded: data !== null,
   });
   // Where the New line goes: the first message it sent you that was unread as the chat opened.
   // Kept while the chat shows this agent, though opening it reads them.
@@ -274,6 +284,7 @@ export function InboxChatPopover({
               request={null}
               defaultTo={handle}
               quick
+              marks={marks}
               newFrom={newFrom ?? null}
               empty={
                 <div className="ibx-empty" data-testid="agent-inbox-chat-empty">

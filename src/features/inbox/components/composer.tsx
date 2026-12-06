@@ -333,11 +333,7 @@ export function Composer({
       messages: view.messages,
       fallbackTeam: view.fallbackTeam,
       team: recipientTeam,
-      dir,
-      roles,
       inReplyTo: sentPick?.inReplyTo ?? null,
-      // The chat shows the message land at its foot.
-      quiet: check.kind === "ok",
     };
     clearFailure(draftKey);
     setEmptyNudge(false);
@@ -411,14 +407,9 @@ export function Composer({
         messages: view.messages,
         fallbackTeam: view.fallbackTeam,
         team: recipientTeam,
-        dir,
-        roles,
         inReplyTo: current?.inReplyTo ?? null,
         media: sentGif,
         imageToken: sentImage?.token ?? null,
-        // The chat shows the message land at its foot. A role queue's note, or a session whose
-        // machine is offline (the message waits), still says where it went.
-        quiet: quick && !isRoleKey(to) && check.kind === "ok",
         // The chat says why under the box; elsewhere the toast does.
         onFailed: quick
           ? (reason, canRetry) => {

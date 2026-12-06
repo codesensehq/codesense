@@ -44,9 +44,11 @@ import {
   threadsFor,
   machineLabel,
   msgKey,
+  waitingHint,
   type Thread,
 } from "../model";
 import { useArrivalNote, useUnseenBelow } from "../hooks/use-new-mail";
+import { useDeliveryMarks } from "../hooks/use-delivery-marks";
 import { useRovingThread } from "../hooks/use-roving-thread";
 import { useStickToBottom } from "../hooks/use-stick-to-bottom";
 import type { DeliveryMark } from "../lib/delivery-marks";
@@ -567,6 +569,14 @@ function ThreadPane({
       : [stateLabel(p.state), p.agent, machineLabel(p)].filter(Boolean).join(" · ");
   const self = selfOf(view);
   const pins = useThreadPins(k, thread.messages, view);
+  // Queued or Delivered on what you send to a session here (a role queue has its claim badge).
+  const marks = useDeliveryMarks({
+    chatKey: k,
+    handle: isRole || p.kind !== "session" ? null : k,
+    team: thread.messages.at(-1)?.team ?? view.fallbackTeam,
+    conversation: thread.messages,
+    loaded: true,
+  });
   return (
     <>
       <div className="ibx-th-head">
@@ -614,6 +624,7 @@ function ThreadPane({
         request={request}
         defaultTo={defaultRecipient(k, self, held, thread.messages)}
         pins={pins}
+        marks={marks}
       />
     </>
   );
@@ -976,11 +987,18 @@ export const Bubble = memo(function Bubble({
           )}
           {term && <TypedVia />}
           {mark && (
-            <span className="ibx-mark" data-mark={mark}>
+            <span
+              className="ibx-mark"
+              data-mark={mark}
+              title={mark === "queued" ? (waitingHint(m, dir, view.roles) ?? undefined) : undefined}
+            >
               {mark === "queued" ? "Queued" : "Delivered"}
             </span>
           )}
-          <ClaimVia badge={claim} />
+          <ClaimVia
+            badge={claim}
+            hint={claim?.kind === "queued" ? waitingHint(m, dir, view.roles) : null}
+          />
           <RepliesVia to={repliesTo} dir={dir} team={m.team} />
         </div>
       )}

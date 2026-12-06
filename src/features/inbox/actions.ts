@@ -8,8 +8,8 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { resolveStoryPath, type HumanMedia, type InboxTeam } from "@/tauri/commands";
 
-import { sendAsHuman, type ConversationMessage, type RoleSummary } from "./api";
-import { HUMAN, isRoleKey, machineLabel, participant, type Directory } from "./model";
+import { sendAsHuman, type ConversationMessage } from "./api";
+import { HUMAN, isRoleKey } from "./model";
 
 /** Bring a session's terminal forward. */
 export async function goToSession(handle: string): Promise<boolean> {
@@ -59,7 +59,8 @@ export function teamFor(
   return fallback;
 }
 
-/** Send as the human and say, in plain words, where the message went. */
+/** Send as the human. Success says nothing here: the chat shows the message and its Queued or
+ *  Delivered mark. A failure is toasted, unless the surface says it (`onFailed`). */
 export async function sendFromInbox(opts: {
   to: string;
   text: string;
@@ -67,8 +68,6 @@ export async function sendFromInbox(opts: {
   fallbackTeam: InboxTeam | null;
   /** The team retained with an explicitly picked recipient. */
   team?: InboxTeam | null;
-  dir: Directory;
-  roles: readonly RoleSummary[];
   /** The message being answered; the reply goes to its team. */
   inReplyTo?: ConversationMessage | null;
   /** A GIF sent with the text, or alone. */
@@ -81,16 +80,12 @@ export async function sendFromInbox(opts: {
   clientId?: string;
   /** Told the stored message's id once the send has gone through. */
   onStored?: (messageId: number) => void;
-  /** No toast once sent: the surface shows the message landing. What the surface does not show
-   *  is still said: a message that waits for an offline machine, an idle agent woken to read it,
-   *  and a role queue's note. */
-  quiet?: boolean;
   /** Told why a send failed, for a surface that says so beside the message; no toast then, so
    *  a failure is reported once. `retryable` is false when the backend refused the message (the
    *  same send would be refused again), true when it could not be reached. */
   onFailed?: (why: string, retryable: boolean) => void;
 }): Promise<boolean> {
-  const { to, dir, roles, inReplyTo } = opts;
+  const { to, inReplyTo } = opts;
   // Blank lines around the message go; the first line's own indentation (code, a list) stays.
   const text = opts.text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
   const media = opts.media ?? null;
@@ -119,23 +114,5 @@ export async function sendFromInbox(opts: {
   }
   if (result.status !== "sent") return fail(result.message, false);
   opts.onStored?.(result.messageId);
-  const p = isRoleKey(to) ? null : participant(dir, to);
-  if (opts.quiet && p && p.state !== "offline" && p.state !== "idle") return true;
-  if (!p) {
-    const r = roles.find((x) => x.role === to.slice(1));
-    toast(
-      r?.holder
-        ? `Queued on ${to}. It stays there until ${participant(dir, r.holder).name} decides to claim it.`
-        : `Queued on ${to}. No live holder yet; it stays queued until an agent claims it.`,
-    );
-  } else {
-    toast(
-      p.state === "idle"
-        ? `Delivered. ${p.name} was idle and has been woken.`
-        : p.state === "offline"
-          ? `Queued for ${p.name}. It's delivered once ${machineLabel(p) || "its machine"} reconnects.`
-          : `Sent to ${p.name}.`,
-    );
-  }
   return true;
 }

@@ -645,6 +645,30 @@ export function claimBadge(m: ConversationMessage, dir: Directory): ClaimBadge |
 }
 
 /**
+ * What a sent message's Queued mark or claim badge says on hover: why it waits and what ends the
+ * wait. A message to a role waits for an agent to claim it; one to a session on an offline
+ * machine is delivered once the machine reconnects. Null when there is nothing to add.
+ */
+export function waitingHint(
+  m: ConversationMessage,
+  dir: Directory,
+  roles: readonly RoleSummary[],
+): string | null {
+  if (m.toRole) {
+    const to = `#${m.toRole}`;
+    const holder = roles.find((r) => r.role === m.toRole)?.holder;
+    return holder
+      ? `Queued on ${to}. It stays there until ${participant(dir, holder).name} decides to claim it.`
+      : `Queued on ${to}. No live holder yet; it stays queued until an agent claims it.`;
+  }
+  if (!m.to) return null;
+  const check = sendCheck(m.to, dir, []);
+  return check.kind === "offline"
+    ? `Queued for ${participant(dir, m.to).name}. ${check.hint}.`
+    : null;
+}
+
+/**
  * Every role the inbox knows of, with its live holder and a note on how pickup works. `always`
  * names roles to list even when nobody holds them and nothing was sent to them yet.
  */
