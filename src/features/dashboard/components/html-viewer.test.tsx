@@ -29,7 +29,19 @@ import { runRenderedDocumentRequest } from "@/shared/hooks/use-rendered-document
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { StrictMode } from "react";
-import { render, screen, waitFor, cleanup, fireEvent, act } from "@testing-library/react";
+import {
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  cleanup,
+  fireEvent,
+  act,
+} from "@testing-library/react";
+import { requestSnapshot, useCanSnapshot } from "@/shared/lib/snapshot-request";
+
+// Whether a live viewer of `path` offers Snapshot to its file tab's ⋯ menu.
+const snapshotOffered = (path: string) => renderHook(() => useCanSnapshot(path)).result.current;
 import { HtmlViewer, NETWORK_PROBLEM_GRACE_MS } from "./html-viewer";
 import { restorePlatform, setPlatform } from "@/test/platform";
 
@@ -264,16 +276,17 @@ describe("HtmlViewer", () => {
     });
   });
 
-  it("draws the Snapshot band on a live doc unless the host turns it off", async () => {
+  it("draws no Snapshot row, and offers Snapshot to the file menu unless the host turns it off", async () => {
     mockGetHttpApiPort.mockResolvedValue(9123);
     const { unmount } = render(<HtmlViewer filePath="/repo/page.html" teamContentPath="/repo" />);
-    expect(
-      await screen.findByRole("button", { name: "Snapshot this dashboard to context" }),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: /snapshot/i })).toBeNull();
+    expect(snapshotOffered("/repo/page.html")).toBe(true);
     unmount();
+    expect(snapshotOffered("/repo/page.html")).toBe(false);
     render(<HtmlViewer filePath="/repo/page.html" teamContentPath="/repo" snapshot={false} />);
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Snapshot this dashboard to context" })).toBeNull();
+    expect(snapshotOffered("/repo/page.html")).toBe(false);
   });
 
   it("renders iframe with correct src URL", async () => {
@@ -1711,7 +1724,7 @@ describe("HtmlViewer changedPaths reload gate", () => {
 // The `-{nonce}` suffix (review r1) makes same-millisecond captures distinct.
 const ARCHIVE_RE = /^\/repo\/dashboards\/snapshots\/dashboard\/\d{8}T\d{9}Z-[a-z0-9]{1,7}\.html$/;
 
-describe("HtmlViewer snapshot button (SW-SD-1)", () => {
+describe("HtmlViewer snapshot request (SW-SD-1)", () => {
   const filePath = "/repo/docs/dashboard.html";
 
   async function renderViewer() {
@@ -1724,23 +1737,13 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
     );
   }
 
-  it("shows the Snapshot button for a live doc (AC-1/AC-3)", async () => {
+  it("draws no Snapshot row above a live doc (AC-1/AC-3)", async () => {
     await renderViewer();
-    expect(screen.getByRole("button", { name: /snapshot/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /snapshot/i })).not.toBeInTheDocument();
+    expect(snapshotOffered(filePath)).toBe(true);
   });
 
-  it("SW-FX-62: docks the Snapshot button in normal flow, not an absolute overlay", async () => {
-    await renderViewer();
-    const btn = screen.getByRole("button", { name: /snapshot/i });
-    // The button must not float over the iframe content anymore.
-    expect(btn.className).not.toMatch(/\babsolute\b/);
-    // It lives in a normal-flow band that is a sibling of the iframe (not a
-    // descendant that could paint over it).
-    const iframe = document.querySelector("iframe")!;
-    expect(btn.compareDocumentPosition(iframe) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("hides the Snapshot button for a baseline/diff render (AC-3)", async () => {
+  it("offers no Snapshot for a baseline/diff render (AC-3)", async () => {
     mockGetHttpApiPort.mockResolvedValue(9123);
     render(
       <HtmlViewer
@@ -1754,10 +1757,10 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
         "http://f-test.localhost:9123/",
       ),
     );
-    expect(screen.queryByRole("button", { name: /snapshot/i })).not.toBeInTheDocument();
+    expect(snapshotOffered(filePath)).toBe(false);
   });
 
-  it("click posts an origin-pinned snapshot-request, then archives the returned HTML to an ABSOLUTE path (AC-1/AC-4)", async () => {
+  it("the menu's request posts an origin-pinned snapshot-request, then archives the returned HTML to an ABSOLUTE path (AC-1/AC-4)", async () => {
     await renderViewer();
     const iframe = document.querySelector("iframe")!;
     const postMessage = vi.fn();
@@ -1768,7 +1771,7 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
       configurable: true,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /snapshot/i }));
+    act(() => void requestSnapshot(filePath));
 
     // The request is posted into the doc, pinned to its real origin (never "*").
     expect(postMessage).toHaveBeenCalledTimes(1);
@@ -1809,7 +1812,7 @@ describe("HtmlViewer snapshot button (SW-SD-1)", () => {
       configurable: true,
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /snapshot/i }));
+    act(() => void requestSnapshot(filePath));
     const { id } = postMessage.mock.calls[0][0];
     window.dispatchEvent(
       new FrameMessageEvent("message", {
