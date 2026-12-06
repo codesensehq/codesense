@@ -1638,7 +1638,13 @@ const sameGroup = (a: ClosedEntry, b: ClosedEntry) =>
 function groupNamesIn(scope: KeyScope): Map<string, string> {
   const cells = leafWorkspaceIds(scope.layout.tree).filter((cell) => !scope.workspaces.has(cell));
   const parked = minimizedGroupsOf(scope.id).flatMap((g) => (g.name ? [g.name] : []));
-  return groupNamesOf(scope.id, cells, parked);
+  return groupNamesOf(
+    scope.id,
+    cells,
+    parked,
+    undefined,
+    (cell) => tabsOf(scope.layout.cells, cell).keys,
+  );
 }
 
 /** One tile group as an agent reads it: `tile_list`'s row. */
@@ -1664,7 +1670,7 @@ export function tileGroupsOf(scopeId: TileScopeId = focusedScopeId()): TileGroup
   const parked = minimizedGroupsOf(scope.id).map((g) => ({
     tileId: g.tileKey,
     name: g.name ?? "",
-    nameIsDefault: isDefaultGroupName(g.tileKey, g.name ?? ""),
+    nameIsDefault: isDefaultGroupName(g.tileKey, g.name ?? "", g.tabs),
     minimized: true,
   }));
   return [...open, ...parked];
@@ -1873,7 +1879,7 @@ function reopenEntry(
   const op: KitOp = { op: "reopen", entry, leafId };
   // A minimized group comes back under the name it waited under.
   if (entry.kind === "tile" && entry.minimized && entry.name) {
-    if (!isDefaultGroupName(reopened.cell, entry.name)) {
+    if (!isDefaultGroupName(reopened.cell, entry.name, entry.tabs)) {
       useTileGroupNames.getState().set(scope.id, reopened.cell, entry.name);
     }
   }

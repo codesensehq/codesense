@@ -5,6 +5,7 @@
  * in the strip's order, then the saved by last use, each group's members under its header. Search matches names and linked stories, and takes
  * `agent:<name>` (workspaces holding that agent) and `kind:story|named|scratch` tokens.
  */
+import { basename, dirname } from "@/shared/lib/path";
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
 
 /** Recent: open and saved together by last use; Open first: the open ones, then the saved. */
@@ -29,6 +30,10 @@ export interface WorkspaceListRow {
   storyId?: string;
   /** An open story workspace's story file, for its badge's stage. */
   storyFilePath?: string;
+  /** The folder that holds the workspace's, which a name two rows share is told apart by. */
+  folder?: string;
+  /** Set on a row whose name another row has: the muted " · ‹folder›" after it. */
+  suffix?: string;
   lastOpenedAtMs: number;
   /** The last landing; 0 for a workspace not used since the window started and not named. */
   lastUsedAtMs: number;
@@ -40,6 +45,7 @@ export interface WorkspaceListRow {
 export interface OpenWorkspaceInput {
   id: string;
   name: string;
+  cwd?: string;
   storyId?: string;
   storyTitle?: string;
   storyFilePath?: string;
@@ -67,8 +73,6 @@ export interface WorkspaceListModel {
   groups: WorkspaceListGroup[];
   /** Saved and closed rows in no group. */
   saved: WorkspaceListRow[];
-  /** How many saved rows there are before the search, for the first-run state. */
-  savedTotal: number;
   /** Nothing matches the search. */
   noMatch: boolean;
 }
@@ -125,6 +129,23 @@ export function sortSaved(rows: WorkspaceListRow[], sort: WorkspaceSort): Worksp
   );
 }
 
+/** The name of the folder that holds `cwd`: for `/code/site-ctx/content`, site-ctx. */
+export function folderOf(cwd: string | undefined): string | undefined {
+  return (cwd && basename(dirname(cwd))) || undefined;
+}
+
+/** Gives each row whose name another row has its folder as a suffix. */
+function withSuffixes(rows: WorkspaceListRow[]): void {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const row of rows) {
+    if (row.folder && (counts.get(row.name.trim().toLowerCase()) ?? 0) > 1) row.suffix = row.folder;
+  }
+}
+
 const madeByOf = (row: NamedWorkspaceRow): string | undefined =>
   row.createdBy !== "person" && (!row.saved || !row.open) ? row.createdBy.agentSession : undefined;
 
@@ -157,6 +178,7 @@ export function buildWorkspaceList(input: {
     named: true,
     kind: "named",
     storyId: n.storyId,
+    folder: folderOf(n.cwd),
     lastOpenedAtMs: n.lastOpenedAtMs,
     lastUsedAtMs: stamp(n.id, n.lastUsedAtMs),
     madeBy: madeByOf(n),
@@ -180,6 +202,7 @@ export function buildWorkspaceList(input: {
             kind: ws.storyId ? "story" : "scratch",
             storyId: ws.storyId,
             storyFilePath: ws.storyFilePath,
+            folder: folderOf(ws.cwd),
             lastOpenedAtMs: 0,
             lastUsedAtMs: stamp(ws.id, input.usedAt?.get(ws.id) ?? 0),
           },
@@ -190,6 +213,7 @@ export function buildWorkspaceList(input: {
   for (const n of named) if (n.open) seen.add(n.id);
 
   const closed = named.filter((n) => n.saved && !seen.has(n.id)).map(fromNamed);
+  withSuffixes([...open, ...closed]);
   const parsed = parseWorkspaceQuery(query);
   const matches = (row: WorkspaceListRow) =>
     matchesWorkspace(
@@ -221,7 +245,6 @@ export function buildWorkspaceList(input: {
     flat,
     groups: listGroups,
     saved,
-    savedTotal: closed.length,
     noMatch: searching && shownOpen.length === 0 && saved.length === 0 && listGroups.length === 0,
   };
 }

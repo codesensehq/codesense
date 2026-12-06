@@ -124,3 +124,96 @@ test("clicking a tile in the list focuses it, and marks it and its workspace @p1
   await tile.press("ArrowUp");
   await expect(list.locator("[data-tile-group]").first()).toBeFocused();
 });
+
+test("no row has a dot or a 'No workspace' row, and each wears the workspace icon @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const list = await openList(page);
+  await expect.poll(async () => (await rowIds(page)).length).toBeGreaterThan(0);
+  await expect(list.locator("[data-dot]")).toHaveCount(0);
+  await expect(list.getByText(/^No workspace/)).toHaveCount(0);
+  await expect(list.getByText("No saved workspaces yet")).toHaveCount(0);
+  const rows = (await rowIds(page)).length;
+  await expect(list.locator("[data-workspace-icon]")).toHaveCount(rows);
+  // An open row's icon is the foreground colour; none is a Layers-less bullet.
+  await expect(list.locator("[data-workspace-icon='open']").first()).toHaveClass(/text-foreground/);
+});
+
+test("rows of one name are told apart by folder, and a story workspace reads its own layout @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const list = await openList(page);
+  await page.evaluate(async (teamKey) => {
+    const viewer = (await import("/src/shared/stores/viewer-store.ts")).useViewerStore;
+    const ws = (id: string, cwd: string, extra: object = {}) => ({
+      id,
+      kind: "generic",
+      cwd,
+      status: "ready",
+      ...extra,
+    });
+    viewer.setState((s) => ({
+      workspaces: {
+        ...s.workspaces,
+        [teamKey]: [
+          ...(s.workspaces[teamKey] ?? []),
+          ws("generic:/site-ctx/content", "/site-ctx/content"),
+          ws("generic:/docs-main/content", "/docs-main/content"),
+          ws("story:INP-75", "/wt/INP-75", {
+            kind: "story",
+            storyId: "INP-75",
+            storyFilePath: "/stories/INP-75.md",
+          }),
+        ],
+      },
+    }));
+  }, RIVERSIDE);
+  const suffixes = list.locator("[data-name-suffix]");
+  await expect(suffixes.filter({ hasText: "site-ctx" })).toHaveCount(1);
+  await expect(suffixes.filter({ hasText: "docs-main" })).toHaveCount(1);
+
+  // The story workspace shows placeholders while its file is read, then its own groups.
+  const story = list.locator("[data-workspace-row='story:INP-75']");
+  await story.getByRole("button", { name: /^Show .*'s tiles$/ }).click();
+  const seed = (state: "loading" | "ready") =>
+    page.evaluate(
+      async ([teamKey, state]) => {
+        const keys = await import("/src/shared/lib/workspace-key.ts");
+        const m = await import("/src/features/workspaces-nav/lib/stored-layouts.ts");
+        const key = keys.workspaceKey(teamKey, {
+          id: "story:INP-75",
+          kind: "story",
+          storyId: "INP-75",
+        });
+        const leaf = (id: string) => ({ kind: "leaf", id });
+        m.useStoredLayouts.setState({
+          byKey: {
+            [key]:
+              state === "loading"
+                ? { status: "loading" }
+                : {
+                    status: "ready",
+                    tree: {
+                      kind: "split",
+                      axis: "row",
+                      sizes: [1, 1, 1],
+                      children: [leaf("story:INP-75"), leaf("doc:a.md"), leaf("doc:b.md")],
+                    },
+                    tabs: new Map(),
+                    minimized: [],
+                  },
+          },
+        });
+      },
+      [RIVERSIDE, state] as const,
+    );
+  await seed("loading");
+  await expect(list.locator("[data-layout-skeleton]")).toBeVisible();
+  await expect(list.getByText("No tiles")).toHaveCount(0);
+  await seed("ready");
+  await expect(list.locator("[data-layout-skeleton]")).toHaveCount(0);
+  await expect(list.getByText("No tiles")).toHaveCount(0);
+  await expect(story.locator("xpath=..").locator("[data-tile-group]")).toHaveCount(2);
+});
