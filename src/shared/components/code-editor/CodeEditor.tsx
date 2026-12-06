@@ -354,7 +354,7 @@ function CodeEditorImpl(
         style={{
           width: "100%",
           height: "100%",
-          visibility: loadState === "ready" ? "visible" : "hidden",
+          visibility: loadState === "ready" ? "inherit" : "hidden",
         }}
       />
 
