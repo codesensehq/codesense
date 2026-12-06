@@ -42,6 +42,8 @@ describe("the ways to the Foreman", () => {
       "features/home-base/command-palette/command-palette-mount.tsx",
       "features/inbox/components/chat-overlay.tsx",
       "features/shell/components/identity-menu.tsx",
+      // The bar's Foreman pin, which says so when the docs repo isn't connected.
+      "features/shell/components/pinned-edge.tsx",
     ]);
   });
 
@@ -61,6 +63,8 @@ describe("the ways to the Foreman", () => {
       "app/mock/handlers/named-workspaces.ts",
       // The first launch's slot defaults: data the generic applier places (`slot-defaults.ts`).
       "features/shell/lib/first-launch-slots.ts",
+      // The right edge's Foreman button reads whether an area shows it.
+      "features/shell/lib/notes-state.ts",
       "features/viewer/lib/named-workspaces-app.ts",
       "shared/lib/foreman-workspace.ts",
       // The store, which makes sure its saved record exists.

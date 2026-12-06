@@ -6,14 +6,22 @@
  * (`right-bar.tsx`), or over the tiles while the bar is folded; a pinned key that is also placed
  * shows as open, and its strip focuses the placed tile instead.
  *
- * Under the right slot (the bottom is a slot) there is no bar: the rail is the Notes button alone
- * (`NotesRail`), which opens Notes as a tile in the right area.
+ * Under the right slot (the bottom is a slot) there is no bar: the rail is the Notes, Inbox and Foreman buttons
+ * (`SlotRail`): the Notes, Inbox and Foreman buttons, which open each as a tile in the right area.
  *
  * Main window only, and only with the tiles flag on: a satellite and a flag-off window draw
  * nothing and read no pins.
  */
 import { Bot, PanelRight } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { openForeman } from "@/features/foreman/open-foreman";
@@ -27,12 +35,15 @@ import { fileTileKeyOf, openKeyInTiles } from "@/features/viewer/lib/tile-key-ac
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
   type NotesState,
+  type RailState,
   BAR_FOLDED_TOGGLE,
   closePinOverlay,
   defaultPins,
   emptiedByPerson,
   followPinRewrites,
   loadPins,
+  openForemanWherever,
+  openInboxWherever,
   openLastPinOverlay,
   pinEdgeRow,
   placedAmong,
@@ -41,7 +52,8 @@ import {
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
-import { useNotesState } from "@/features/shell/lib/notes-state";
+import { useForemanState, useKeyState, useNotesState } from "@/features/shell/lib/notes-state";
+import { railLook, railName } from "@/features/shell/lib/rail-look";
 import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
 import { isMainWindow } from "@/shared/lib/current-window";
 import {
@@ -418,22 +430,88 @@ export function InboxTitleCount() {
   );
 }
 
-/** The right edge's Notes button's tooltip, for each state. */
-const NOTES_TIPS = {
-  closed: "Open Notes",
-  elsewhere: "Show Notes",
-  focused: "Close Notes",
+/** A rail button's tooltip, for each state. */
+const RAIL_TIPS = {
+  notes: { closed: "Open Notes", elsewhere: "Show Notes", focused: "Close Notes" },
+  inbox: { closed: "Open Inbox", elsewhere: "Show Inbox", focused: "Inbox" },
+  foreman: { closed: "Open Foreman", elsewhere: "Show Foreman", focused: "Foreman" },
 } as const;
 
-/** Under the right slot, the slim rail on the right of the window: the Notes button. The right
- *  area is a workspace, so Notes is a tile in it, and the button opens it there (or focuses it
- *  where it is open) and closes it while it is the focused tile. Closed it is an outline, open in
- *  another tile a dot, focused filled. */
-function NotesRail() {
+/** One button of the slim rail: an outline icon in `state`'s look (`railLook`), named for where a
+ *  press opens it, with the state said in its description. */
+function RailButton({
+  tile,
+  state,
+  Icon,
+  onPress,
+  onPointerDown,
+  extra,
+  description,
+  testAttrs,
+}: {
+  tile: "notes" | "inbox" | "foreman";
+  state: RailState;
+  Icon: typeof Bot;
+  onPress(): void;
+  onPointerDown?(): void;
+  /** Drawn on the button after its icon (a mail dot). */
+  extra?: ReactNode;
+  /** What else the button says after its state. */
+  description?: string;
+  testAttrs?: Record<string, string>;
+}) {
+  const look = railLook(state);
+  const label = tile[0]?.toUpperCase() + tile.slice(1);
+  return (
+    <div className="relative flex w-full flex-shrink-0 justify-center">
+      <InfoTip label={RAIL_TIPS[tile][state]} side="left">
+        <button
+          type="button"
+          data-rail-button={tile}
+          data-rail-state={state}
+          {...testAttrs}
+          aria-label={railName(label)}
+          aria-description={[look.description, description].filter(Boolean).join(", ")}
+          aria-pressed={look.pressed}
+          onPointerDown={onPointerDown}
+          onClick={onPress}
+          className={`relative flex h-[26px] w-[26px] flex-col items-center justify-center rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${look.icon}`}
+        >
+          <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
+          {look.dot && (
+            <span
+              data-rail-dot=""
+              aria-hidden="true"
+              className="absolute bottom-px left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-accent"
+            />
+          )}
+          {extra}
+        </button>
+      </InfoTip>
+      {look.bar && (
+        <span
+          data-rail-bar=""
+          aria-hidden="true"
+          className="absolute inset-y-0 right-0 w-0.5 bg-accent"
+        />
+      )}
+    </div>
+  );
+}
+
+/** Under the right slot, the slim rail on the right of the window: the Notes, Inbox and Foreman
+ *  buttons. The right area is a workspace, so each is a tile in it, and its button opens it there
+ *  (or focuses it where it is open). Notes closes while it is the focused tile; the Inbox and the
+ *  Foreman only come to the front. */
+function SlotRail() {
   const teamKey = useActiveTeamKey();
-  const state = useNotesState(teamKey);
+  const org = useOrgStore((s) => s.activeOrgSlug);
+  const notes = useNotesState(teamKey);
+  const inbox = useKeyState(teamKey, `inbox:${org}`);
+  const foreman = useForemanState();
+  const mail = useForemanMailWaiting(true);
+  const waiting = useInboxWaiting(true);
   const landmarkRef = useLandmark("pinned-edge");
-  const Icon = KIND_ICONS.notes;
   // A press moves focus onto the button before its click lands, which would read a focused Notes
   // as one open elsewhere: the press acts on what the button showed when the pointer went down.
   const downState = useRef<NotesState | null>(null);
@@ -445,34 +523,40 @@ function NotesRail() {
       data-testid="pinned-edge"
       className="flex w-8 flex-shrink-0 flex-col items-center gap-1 border-l border-border bg-background py-1.5"
     >
-      <InfoTip label={NOTES_TIPS[state]} side="left">
-        <button
-          type="button"
-          data-notes-button=""
-          data-notes-state={state}
-          aria-label="Notes, open in right area"
-          aria-pressed={state === "focused"}
-          onPointerDown={() => (downState.current = state)}
-          onClick={() => {
-            pressNotesButton(teamKey, downState.current ?? state);
-            downState.current = null;
-          }}
-          className={`relative flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-            state === "focused"
-              ? "bg-muted text-foreground"
-              : "border border-border text-muted-foreground"
-          }`}
-        >
-          <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
-          {state === "elsewhere" && (
+      <RailButton
+        tile="notes"
+        state={notes}
+        Icon={KIND_ICONS.notes}
+        testAttrs={{ "data-notes-button": "", "data-notes-state": notes }}
+        onPointerDown={() => (downState.current = notes)}
+        onPress={() => {
+          pressNotesButton(teamKey, downState.current ?? notes);
+          downState.current = null;
+        }}
+      />
+      <RailButton
+        tile="inbox"
+        state={inbox}
+        Icon={KIND_ICONS.inbox}
+        description={waiting ? `${waiting} wait on you` : undefined}
+        onPress={() => openInboxWherever(teamKey)}
+      />
+      <RailButton
+        tile="foreman"
+        state={foreman}
+        Icon={Bot}
+        description={mail ? "mail waits" : undefined}
+        extra={
+          mail && (
             <span
-              data-notes-dot=""
+              data-foreman-dot=""
               aria-hidden="true"
-              className="absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-foreground"
+              className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-needs-ink ring-2 ring-background"
             />
-          )}
-        </button>
-      </InfoTip>
+          )
+        }
+        onPress={() => void openForemanWherever()}
+      />
     </aside>
   );
 }
@@ -482,7 +566,7 @@ function NotesRail() {
 export function PinnedEdge() {
   const edge = usePinnedEdgeShown();
   const org = useOrgStore((s) => s.activeOrgSlug);
-  if (edge === "slot") return org === null ? null : <NotesRail />;
+  if (edge === "slot") return org === null ? null : <SlotRail />;
   return <BarEdge shown={edge === true} />;
 }
 

@@ -363,7 +363,7 @@ describe("a tab only the area holds", () => {
 
   it("still reorders within the strip", async () => {
     await dragOut(SETTINGS, AREA_STRIP_END);
-    expect(document.body.style.cursor).toBe("");
+    expect(document.body.style.cursor).toBe("move");
     drop(...AREA_STRIP_END);
     expect(area().tabs).toEqual([SPEC, SETTINGS]);
   });

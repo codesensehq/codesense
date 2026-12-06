@@ -10,10 +10,12 @@
  * is one write of the whole list, and the bar shows a change only once the store has kept it.
  * Nothing here reads the tiles flag: the bar (`pinned-edge.tsx`) does, and draws nothing with it
  * off. Under the right slot there is no bar, and this module holds the openers that put its
- * Inbox and Notes in the tiles (`openInboxWherever`, `openNotesWherever`).
+ * Inbox, Notes and Foreman in the tiles (`openInboxWherever`, `openNotesWherever`,
+ * `openForemanWherever`).
  */
 import { create } from "zustand";
 
+import { openForemanIn } from "@/features/foreman/open-foreman";
 import { orgOfTileKey } from "@/features/groups/landing";
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import {
@@ -272,8 +274,9 @@ export function openInboxWherever(teamKey: string) {
   const { orgSlug } = parseTeamKey(teamKey);
   if (!orgSlug) return;
   const inbox = `inbox:${orgSlug}`;
-  // Under the right slot there is no bar: the Inbox opens, or is focused, in the tiles.
-  if (isRightSlot(useViewerStore.getState())) openKeyInTiles(teamKey, inbox);
+  // Under the right slot there is no bar: the Inbox is focused where it is, else opens in the
+  // right area, as Notes does.
+  if (isRightSlot(useViewerStore.getState())) openInTilesOrRightArea(teamKey, inbox);
   else if (isKeyInTiles(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
   else if (!usePinnedEdge.getState().pins.includes(inbox)) openKeyInTiles(teamKey, inbox);
   else if (usePinnedEdge.getState().folded) openPinOverlay(inbox);
@@ -283,31 +286,48 @@ export function openInboxWherever(teamKey: string) {
 /** The Notes tile's key: the one scratch note every window shares. */
 export const NOTES_KEY = tileKeyOf({ kind: "notes" });
 
-/** Where Notes is, for the right edge's Notes button: not open, open in a tile other than the
- *  focused one, or open in the focused tile. */
-export type NotesState = "closed" | "elsewhere" | "focused";
+/** Where a rail button's tile is, for the right edge's Notes, Inbox and Foreman buttons: not open,
+ *  open in a tile other than the focused one, or open in the focused tile. */
+export type RailState = "closed" | "elsewhere" | "focused";
+export type NotesState = RailState;
 
 /**
- * The right edge's Notes button, and anything else that asks for Notes: the Notes tile wherever
- * it is. An open Notes is focused in its tile (the right area is shown first when that is where it
- * is); one that is not open opens in the right area, as a tab of its focused tile. With the right
- * slot off there is no right area, so Notes follows the Inbox's rules: placed, pinned or neither.
+ * With the right slot on, `key` where a tile can hold it: focused where it is open (the right
+ * area is shown first when that is where it is), else opened in the right area, as a tab of its
+ * focused tile. False, doing nothing, with the right slot off and `key` open nowhere.
  */
-export function openNotesWherever(teamKey: string) {
-  const held = scopeHoldingKeyId(teamKey, NOTES_KEY);
+function openInTilesOrRightArea(teamKey: string, key: string): boolean {
+  const held = scopeHoldingKeyId(teamKey, key);
   const right = useSlotAreas.getState().bindings[RIGHT_AREA];
   if (held !== null) {
     if (held === right) revealRightArea();
-    openKeyInTiles(teamKey, NOTES_KEY);
-    return;
+    openKeyInTiles(teamKey, key);
+    return true;
   }
-  if (isRightSlot(useViewerStore.getState())) {
-    // Bound to no workspace, the right area has no tiles to hold it: Notes opens in the team's.
-    if (right !== undefined) revealRightArea();
-    openKeyInTiles(right ?? teamKey, NOTES_KEY);
-  } else if (!usePinnedEdge.getState().pins.includes(NOTES_KEY)) openKeyInTiles(teamKey, NOTES_KEY);
+  if (!isRightSlot(useViewerStore.getState())) return false;
+  // Bound to no workspace, the right area has no tiles to hold it: it opens in the team's.
+  if (right !== undefined) revealRightArea();
+  openKeyInTiles(right ?? teamKey, key);
+  return true;
+}
+
+/**
+ * The right edge's Notes button, and anything else that asks for Notes: the Notes tile wherever
+ * it is. An open Notes is focused in its tile; one that is not open opens in the right area. With
+ * the right slot off there is no right area, so Notes follows the Inbox's rules: placed, pinned or
+ * neither.
+ */
+export function openNotesWherever(teamKey: string) {
+  if (openInTilesOrRightArea(teamKey, NOTES_KEY)) return;
+  if (!usePinnedEdge.getState().pins.includes(NOTES_KEY)) openKeyInTiles(teamKey, NOTES_KEY);
   else if (usePinnedEdge.getState().folded) openPinOverlay(NOTES_KEY);
   else showPin(NOTES_KEY);
+}
+
+/** The right edge's Foreman button, and anything else that asks for the Foreman: its workspace
+ *  focused where it is shown, else shown in the right area. */
+export function openForemanWherever(): Promise<void> {
+  return openForemanIn(isRightSlot(useViewerStore.getState()) ? RIGHT_AREA : undefined);
 }
 
 /** The right-edge Notes button's press: it opens Notes, focuses it where it is open elsewhere, and

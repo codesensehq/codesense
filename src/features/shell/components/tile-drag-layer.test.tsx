@@ -67,6 +67,19 @@ describe("TileDragLayer", () => {
       zone: { tileId: "a", side, action },
     });
     const landing = (root: HTMLElement) => root.querySelector<HTMLElement>("[data-drop-landing]")!;
+
+    it.each([
+      ["left", "border-l-accent"],
+      ["bottom", "border-b-accent"],
+      ["center", "border-accent"],
+    ] as const)("%s: a 12%% accent overlay with the 2 px accent line on its edge", (side, edge) => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView(on(side)));
+      const el = landing(container);
+      expect(el.className).toContain("bg-accent/[0.12]");
+      expect(el.className).toContain("border-2");
+      expect(el.className).toContain(edge);
+    });
     const box = (el: HTMLElement) => ({
       left: el.style.left,
       top: el.style.top,
@@ -134,6 +147,9 @@ describe("TileDragLayer", () => {
     const ghost = container.querySelector<HTMLElement>("[data-tile-drag-ghost]")!;
     expect(ghost.textContent).toBe("notes.md");
     expect(ghost.style).toMatchObject({ left: "512px", top: "212px" });
+    // The tab's face, 80% opaque, with the move cursor.
+    expect(ghost.className).toContain("opacity-80");
+    expect(ghost.className).toContain("cursor-move");
     expect(container.querySelector("[data-tile-drag-layer]")!.className).toContain(
       "pointer-events-none",
     );

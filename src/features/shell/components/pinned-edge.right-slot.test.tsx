@@ -31,6 +31,12 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
   openKeyInTiles,
 }));
 
+vi.mock("@/features/foreman/open-foreman", async (original) => ({
+  ...(await original<typeof import("@/features/foreman/open-foreman")>()),
+  openForemanIn: vi.fn(async () => {}),
+}));
+import { openForemanIn } from "@/features/foreman/open-foreman";
+
 import { InboxTitleCount, PinnedEdge, usePinnedEdgeShown } from "./pinned-edge";
 import { RightBarColumn, RightBarOverlaySlot, useMainRowWidth } from "./right-bar";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
@@ -77,7 +83,7 @@ describe("with the right slot on", () => {
     expect(seen).not.toContain(true);
   });
 
-  it("draws no bar and no overlay, registers no pin edge, and never reads or seeds the pins; its rail holds the Notes button alone", async () => {
+  it("draws no bar and no overlay, registers no pin edge, and never reads or seeds the pins; its rail holds the Notes, Inbox and Foreman buttons", async () => {
     backend.pins = [];
     const { container } = render(
       <>
@@ -89,7 +95,15 @@ describe("with the right slot on", () => {
     await act(async () => {});
     await act(async () => {});
     const rail = screen.getByRole("complementary", { name: "Pinned" });
-    expect(within(rail).getAllByRole("button")).toHaveLength(1);
+    expect(
+      within(rail)
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label")),
+    ).toEqual([
+      "Notes, open in right area",
+      "Inbox, open in right area",
+      "Foreman, open in right area",
+    ]);
     expect(container.querySelector("[data-right-bar]")).toBeNull();
     expect(container.querySelector("[data-right-bar-toggle]")).toBeNull();
     // No tile-menu row and no drag band: both read the registered edge.
@@ -102,8 +116,17 @@ describe("with the right slot on", () => {
     const button = await screen.findByRole("button", { name: "Notes, open in right area" });
     expect(button).toHaveAttribute("data-notes-state", "closed");
     expect(button).toHaveAttribute("aria-pressed", "false");
+    expect(button).toHaveAttribute("aria-description", "Not open");
     fireEvent.click(button);
     expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, "notes:scratch");
+  });
+
+  it("the Inbox button opens the Inbox in the tiles, and the Foreman button asks for the Foreman in the right area", async () => {
+    render(<PinnedEdge />);
+    fireEvent.click(await screen.findByRole("button", { name: "Inbox, open in right area" }));
+    expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, INBOX);
+    fireEvent.click(screen.getByRole("button", { name: "Foreman, open in right area" }));
+    expect(openForemanIn).toHaveBeenCalledWith("right");
   });
 
   it("draws the title bar's Inbox count, pinned or not, and a click opens the Inbox in the tiles", async () => {

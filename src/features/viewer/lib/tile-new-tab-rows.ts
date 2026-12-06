@@ -25,6 +25,9 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 
+import { areaShowing, useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { workspaceKey } from "@/shared/lib/workspace-key";
+
 import { diffKeyOfWorkspace } from "./workspace-diff-key";
 import { openPartyChat } from "./open-party-tab";
 import { partyReason, partyTarget } from "./party-member";
@@ -83,9 +86,13 @@ export function useTileNewTabRows(
   );
   const terminalKey = keyOf(useEffectiveShortcut("viewer.new-terminal-tab"));
   const fileKey = keyOf(useEffectiveShortcut("nav.quick-open"));
+  // A workspace tile an area shows opens Inbox and Notes into that area's own tree, as its joined
+  // tiles' menus do, not into the team's.
+  const area = own ? workspaceKey(teamKey, own.workspace) : null;
+  const treeScope = useSlotAreas((s) => (area && areaShowing(s, area) !== null ? area : scopeId));
   const open = (key: string) => () => {
-    focusTile(scopeId, cell);
-    openKeyInTiles(scopeId, key);
+    focusTile(treeScope, cell);
+    openKeyInTiles(treeScope, key);
   };
   const { orgSlug } = parseTeamKey(teamKey);
   const focused = useViewerStore(

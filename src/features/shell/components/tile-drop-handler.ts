@@ -353,6 +353,9 @@ function fileAreaKeyOf(teamKey: string, layout: TileLayout, source: TileDragSour
   return (kind === "file" || kind === "agent") && sendRefusalOf(key) === null ? key : null;
 }
 
+/** The cursor while a tab is carried to somewhere it can go. */
+const MOVE_CURSOR = "move";
+
 /** Why a drag of the file area's tab leaves nowhere to drop, shown with the not-allowed cursor. */
 const NOT_ALLOWED_CURSOR = "not-allowed";
 
@@ -458,7 +461,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
 
   const show = (point: DragPoint) => {
     const { gap, join, zone, tiles, pin, area, band } = targetAt(point);
-    document.body.style.cursor = refusal && gap === null ? NOT_ALLOWED_CURSOR : "";
+    document.body.style.cursor = refusal && gap === null ? NOT_ALLOWED_CURSOR : MOVE_CURSOR;
     setTileDragView({
       source,
       name,

@@ -9,6 +9,9 @@ import { NewTerminalChooser } from "./new-terminal-chooser";
 import { RemoteTerminalPane } from "./remote-terminal-pane";
 import { PendingRemoteOpens } from "./pending-remote-opens";
 import { workspaceKey } from "@/shared/lib/workspace-key";
+import { RIGHT_AREA } from "@/features/shell/lib/right-area";
+import { areaShowing, useSlotAreas } from "@/features/shell/slots/slot-areas";
+import { requestNewTabMenu } from "../lib/tile-new-tab-request";
 import {
   Profiler,
   createContext,
@@ -1791,6 +1794,10 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
     useEffectiveShortcut("viewer.new-terminal-tab"),
   );
   const layoutKnown = useTerminalLayoutHydrated();
+  // The right area's empty state says where a tab comes from, in its own words.
+  const inRightArea = useSlotAreas(
+    (st) => inTile && areaShowing(st, workspaceKey(teamKey, ws)) === RIGHT_AREA,
+  );
   // A tile whose last tab just went closes once the host confirms it ended: no empty body first.
   const tileClosing = useTileClosing(teamKey, ws.id) && inTile;
   const hostsUnreachable = useTerminalHostsUnreachable();
@@ -2045,28 +2052,34 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
             ) : (
               <TerminalServerNotice />
             )}
-            <p className="text-sm text-muted-foreground">No terminals running</p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="workspace-terminal-empty-new"
-                onClick={() => {
-                  newTerminalTab(teamKey, ws.id);
-                }}
-                className="inline-flex items-center gap-2 rounded bg-[#1f6feb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#388bfd] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#58a6ff]"
-              >
-                New terminal
-                {newTerminalKeystroke && (
-                  <kbd
-                    data-testid="workspace-terminal-empty-new-shortcut"
-                    className="rounded border border-white/30 bg-white/10 px-1 font-mono text-[10px]"
-                  >
-                    {newTerminalKeystroke}
-                  </kbd>
-                )}
-              </button>
-              <WorkspaceEmptyStartAgent teamKey={teamKey} workspace={ws} />
-            </div>
+            {inRightArea ? (
+              <RightAreaEmpty teamKey={teamKey} workspaceId={ws.id} />
+            ) : (
+              <p className="text-sm text-muted-foreground">No terminals running</p>
+            )}
+            {!inRightArea && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="workspace-terminal-empty-new"
+                  onClick={() => {
+                    newTerminalTab(teamKey, ws.id);
+                  }}
+                  className="inline-flex items-center gap-2 rounded bg-[#1f6feb] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#388bfd] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#58a6ff]"
+                >
+                  New terminal
+                  {newTerminalKeystroke && (
+                    <kbd
+                      data-testid="workspace-terminal-empty-new-shortcut"
+                      className="rounded border border-white/30 bg-white/10 px-1 font-mono text-[10px]"
+                    >
+                      {newTerminalKeystroke}
+                    </kbd>
+                  )}
+                </button>
+                <WorkspaceEmptyStartAgent teamKey={teamKey} workspace={ws} />
+              </div>
+            )}
           </div>
         )}
       {/* Keyed siblings retain their pane and slot when selection moves. With no tabs the wrapper
@@ -2098,6 +2111,30 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
     </div>
   );
 });
+
+/** The right area's empty state, a workspace with nothing open in it: where a tab comes from. The
+ *  link asks the area's tile bar for its + New tab menu. */
+function RightAreaEmpty({ teamKey, workspaceId }: { teamKey: string; workspaceId: string }) {
+  return (
+    <div
+      data-testid="right-area-empty"
+      className="flex flex-col items-center gap-1 text-center text-xs text-muted-foreground"
+    >
+      <p>Nothing open here</p>
+      <p>
+        <button
+          type="button"
+          data-testid="right-area-empty-new-tab"
+          onClick={() => requestNewTabMenu(teamKey, workspaceId)}
+          className="rounded-sm underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          + New tab
+        </button>{" "}
+        or drag a tab in
+      </p>
+    </div>
+  );
+}
 
 /** Whether an agent of the workspace is starting or failed to, for its setup line. */
 const hasAgentRuns = (ws: Workspace) => Object.keys(ws.agentRuns ?? {}).length > 0;

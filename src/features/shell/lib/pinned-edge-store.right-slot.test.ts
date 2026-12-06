@@ -59,6 +59,7 @@ vi.mock("@/shared/stores/window-pins", async () => {
   };
 });
 vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
+vi.mock("@/features/foreman/open-foreman", () => ({ openForemanIn: vi.fn(async () => {}) }));
 
 import {
   selectForegroundTileRoot,
@@ -77,10 +78,13 @@ import {
 import { renderHook, act } from "@testing-library/react";
 
 import { useSlotAreas } from "../slots/slot-areas";
-import { useNotesState } from "./notes-state";
+import { openForemanIn } from "@/features/foreman/open-foreman";
+import { FOREMAN_WORKSPACE_ID } from "@/shared/lib/foreman-workspace";
+import { useForemanState, useKeyState, useNotesState } from "./notes-state";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 
 import {
+  openForemanWherever,
   openInboxWherever,
   migrateNotesToTile,
   openNotesWherever,
@@ -408,6 +412,85 @@ describe("openNotesWherever with the right slot on", () => {
     expect(heldIn(SCRATCH)).toBe(true);
     pressNotesButton(TEAM, "focused");
     await vi.waitFor(() => expect(heldIn(SCRATCH)).toBe(false));
+  });
+});
+
+describe("openForemanWherever", () => {
+  it("asks for the Foreman in the right area under the right slot, which focuses it where it is shown", async () => {
+    await openForemanWherever();
+    expect(openForemanIn).toHaveBeenCalledWith("right");
+  });
+
+  it("asks for no area with the right slot off", async () => {
+    s().applyLayout({ kind: "rightSlot", on: false });
+    vi.mocked(openForemanIn).mockClear();
+    await openForemanWherever();
+    expect(openForemanIn).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe("the Inbox with the right slot on and the right area showing a workspace", () => {
+  const RIGHT_DOC = "doc:acme:default/right.md";
+  afterEach(() => {
+    useSlotAreas.setState({ bindings: {} });
+    useViewerStore.setState({ workspaceTileLayout: {} });
+  });
+
+  it("opens in the right area's tiles, and its state follows", () => {
+    useViewerStore.setState((st) => ({
+      workspaces: { ...st.workspaces, [TEAM]: [...(st.workspaces[TEAM] ?? []), ws("w2")] },
+      workspaceTileLayout: { [workspaceKey(TEAM, ws("w2"))]: leaf(RIGHT_DOC) },
+    }));
+    useSlotAreas.setState({ bindings: { right: workspaceKey(TEAM, ws("w2")) } });
+    const { result } = renderHook(() => useKeyState(TEAM, INBOX));
+    expect(result.current).toBe("closed");
+    act(() => openInboxWherever(TEAM));
+    expect(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(RIGHT_DOC)?.keys).toContain(
+      INBOX,
+    );
+    expect(count(INBOX)).toBe(0);
+    expect(result.current).not.toBe("closed");
+  });
+});
+
+describe("useForemanState", () => {
+  const KEY = workspaceKey(TEAM, ws(FOREMAN_WORKSPACE_ID));
+  const open = () =>
+    useViewerStore.setState((st) => ({
+      workspaces: {
+        ...st.workspaces,
+        [TEAM]: [...(st.workspaces[TEAM] ?? []), ws(FOREMAN_WORKSPACE_ID)],
+      },
+    }));
+  afterEach(() => {
+    useSlotAreas.setState({ bindings: {}, focused: null });
+  });
+
+  it("is closed while no area shows the Foreman, open or not", () => {
+    const { result } = renderHook(() => useForemanState());
+    expect(result.current).toBe("closed");
+    open();
+    expect(result.current).toBe("closed");
+  });
+
+  it("is focused while the area showing it holds focus, else elsewhere", () => {
+    open();
+    useSlotAreas.setState({ bindings: { right: KEY }, focused: "right" });
+    const { result } = renderHook(() => useForemanState());
+    expect(result.current).toBe("focused");
+    act(() => useSlotAreas.setState({ focused: null }));
+    expect(result.current).toBe("elsewhere");
+  });
+
+  it("is focused in the foreground while main shows it and holds focus", () => {
+    open();
+    useViewerStore.setState((st) => ({
+      activeWorkspace: { ...st.activeWorkspace, [TEAM]: FOREMAN_WORKSPACE_ID },
+    }));
+    const { result } = renderHook(() => useForemanState());
+    expect(result.current).toBe("focused");
+    act(() => useSlotAreas.setState({ focused: "right" }));
+    expect(result.current).toBe("elsewhere");
   });
 });
 
