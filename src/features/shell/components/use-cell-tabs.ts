@@ -98,6 +98,9 @@ export function useCellTabs(
   );
   const [badges, setBadges] = useState(NO_BADGES);
   const dirtyFiles = useDirtyTileFiles(copy);
+  // Notes autosaves, so it marks its tab while an edit has not reached disk, not as a file's
+  // unsaved edits that a close would discard.
+  const notesUnsaved = useViewerStore((s) => s.noteSave !== null);
   // Tabs the keep-alive unloaded while hidden: each reloads when it shows.
   const evicted = useEvictedKeys();
   const privateShown = usePrivateShownTiles();
@@ -143,7 +146,7 @@ export function useCellTabs(
       });
       const label = labels[key];
       const file = {
-        dirty: dirtyFiles.has(key),
+        dirty: dirtyFiles.has(key) || (notesUnsaved && tileKindOf(key) === "notes"),
         preview: isPreviewIn(cells, previews, key),
         unloaded: evicted.has(key),
       };
@@ -223,6 +226,7 @@ export function useCellTabs(
     setCells,
     badges,
     dirtyFiles,
+    notesUnsaved,
     evicted,
     privateShown,
     previews,

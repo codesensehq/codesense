@@ -2,7 +2,7 @@
 /**
  * + New tab on a tile's bar, with the tiles flag on: a button named "New tab" that says it opens a
  * dialog and whether it is open. Enter, Space or a click opens the menu anchored to it, listing
- * exactly Agent…, Terminal, File… (Markdown or HTML), Note and Inbox with the footer "Joins this
+ * exactly Agent…, Terminal, File… (Markdown or HTML), Inbox and Notes with the footer "Joins this
  * tile as a tab", and no Diff, Dashboard or Story page row. A pick focuses the tile and lands there
  * as its front, focused tab; Esc closes the menu and hands focus back to +. ⌥⇧⌘N opens the same
  * menu on the focused tile. The window's own cell tabs drive the bar (`useCellTabs`); only the
@@ -107,17 +107,17 @@ afterEach(() => {
 describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
   const SCOPE = `${TEAM}|w1`;
 
-  it("lists only what opens into that tree: Note and Inbox", async () => {
+  it("lists only what opens into that tree: Inbox and Notes", async () => {
     render(<Tile scopeId={SCOPE} />);
     await userEvent.click(plus());
-    expect(rowNames()).toEqual(["Note", "Inbox"]);
+    expect(rowNames()).toEqual(["Inbox", "Notes"]);
     expect(menu()).toHaveTextContent("Joins this tile as a tab");
   });
 
   it("a pick focuses the tile in that tree and opens the key there, not in the team's", async () => {
     render(<Tile scopeId={SCOPE} />);
     await userEvent.click(plus());
-    await userEvent.click(row("Note"));
+    await userEvent.click(row("Notes"));
     expect(focusOfTeam(useTileFocus.getState().byTeam, SCOPE).focused).toBe(PLAN);
     expect(focusedTile()).toBeNull();
     expect(opens.key).toHaveBeenCalledWith(SCOPE, tileKeyOf({ kind: "notes" }));
@@ -207,7 +207,7 @@ describe("+ New tab on a tile's bar", () => {
   it("lists exactly the kinds a tile takes, in order, with the footer and no Diff row", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    expect(rowNames()).toEqual(["Agent…", "Terminal", "File…", "Note", "Inbox"]);
+    expect(rowNames()).toEqual(["Agent…", "Terminal", "File…", "Inbox", "Notes"]);
     expect(within(menu()).queryByText(/diff/i)).toBeNull();
     expect(row("File…")).toHaveTextContent("Markdown or HTML");
     expect(menu()).toHaveTextContent("Joins this tile as a tab");
@@ -218,7 +218,7 @@ describe("+ New tab on a tile's bar", () => {
     await userEvent.click(plus());
     expect(row("Terminal")).toHaveAttribute("aria-keyshortcuts");
     expect(row("File…")).toHaveAttribute("aria-keyshortcuts");
-    expect(row("Note")).not.toHaveAttribute("aria-keyshortcuts");
+    expect(row("Notes")).not.toHaveAttribute("aria-keyshortcuts");
   });
 
   it("has no Dashboard… or Story page… row until a tile can open them", async () => {
@@ -276,10 +276,10 @@ describe("a + New tab pick lands in that tile", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("Note and Inbox open their tab through the one landing path", async () => {
+  it("Inbox and Notes open their tab through the one landing path", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    await userEvent.click(row("Note"));
+    await userEvent.click(row("Notes"));
     expect(opens.key).toHaveBeenLastCalledWith(TEAM, "notes:scratch");
     await userEvent.click(plus());
     await userEvent.click(row("Inbox"));

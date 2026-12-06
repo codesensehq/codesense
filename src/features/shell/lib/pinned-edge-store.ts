@@ -9,16 +9,19 @@
  * right pane keeps too; the fold and the overlay are drawn only and never saved. Every pin change
  * is one write of the whole list, and the bar shows a change only once the store has kept it.
  * Nothing here reads the tiles flag: the bar (`pinned-edge.tsx`) does, and draws nothing with it
- * off.
+ * off. Under the right slot there is no bar, and this module holds the openers that put its
+ * Inbox and Notes in the tiles (`openInboxWherever`, `openNotesWherever`).
  */
 import { create } from "zustand";
 
 import { orgOfTileKey } from "@/features/groups/landing";
 import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import {
+  closeKeyInTiles,
   isKeyInTiles,
   openKeyInTiles,
   placeKeysInTiles,
+  scopeHoldingKeyId,
   tileNameOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
@@ -29,9 +32,12 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { readWindowPins, WINDOW_PINS_MAX, writeWindowPins } from "@/shared/stores/window-pins";
-import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { WINDOW_PINS_CHANGED_EVENT, type WindowPinsChangedPayload } from "@/tauri/events";
+
+import { RIGHT_AREA, revealRightArea } from "./right-area";
+import { useSlotAreas } from "../slots/slot-areas";
 
 /** The status line a refused pin posts once the bar holds the most it can. */
 export const BAR_FULL_LINE = `The right bar holds ${WINDOW_PINS_MAX} pins. Unpin one to add another.`;
@@ -274,6 +280,43 @@ export function openInboxWherever(teamKey: string) {
   else showPin(inbox);
 }
 
+/** The Notes tile's key: the one scratch note every window shares. */
+export const NOTES_KEY = tileKeyOf({ kind: "notes" });
+
+/** Where Notes is, for the right edge's Notes button: not open, open in a tile other than the
+ *  focused one, or open in the focused tile. */
+export type NotesState = "closed" | "elsewhere" | "focused";
+
+/**
+ * The right edge's Notes button, and anything else that asks for Notes: the Notes tile wherever
+ * it is. An open Notes is focused in its tile (the right area is shown first when that is where it
+ * is); one that is not open opens in the right area, as a tab of its focused tile. With the right
+ * slot off there is no right area, so Notes follows the Inbox's rules: placed, pinned or neither.
+ */
+export function openNotesWherever(teamKey: string) {
+  const held = scopeHoldingKeyId(teamKey, NOTES_KEY);
+  const right = useSlotAreas.getState().bindings[RIGHT_AREA];
+  if (held !== null) {
+    if (held === right) revealRightArea();
+    openKeyInTiles(teamKey, NOTES_KEY);
+    return;
+  }
+  if (isRightSlot(useViewerStore.getState())) {
+    // Bound to no workspace, the right area has no tiles to hold it: Notes opens in the team's.
+    if (right !== undefined) revealRightArea();
+    openKeyInTiles(right ?? teamKey, NOTES_KEY);
+  } else if (!usePinnedEdge.getState().pins.includes(NOTES_KEY)) openKeyInTiles(teamKey, NOTES_KEY);
+  else if (usePinnedEdge.getState().folded) openPinOverlay(NOTES_KEY);
+  else showPin(NOTES_KEY);
+}
+
+/** The right-edge Notes button's press: it opens Notes, focuses it where it is open elsewhere, and
+ *  closes it while it is the focused tile. */
+export function pressNotesButton(teamKey: string, state: NotesState) {
+  if (state === "focused") closeKeyInTiles(teamKey, NOTES_KEY);
+  else openNotesWherever(teamKey);
+}
+
 /** Where a window records the pins for `org` that came back into the tiles under the right slot,
  *  beside the emptied marker: a JSON list of keys, so each comes back once. */
 const returnedKey = (org: string) =>
@@ -286,6 +329,32 @@ function readReturned(org: string): string[] {
   } catch {
     return [];
   }
+}
+
+/** Where a window records that Notes came into the right area's tiles from the fixed panel, so it
+ *  opens there once and a Notes the person closed stays closed. */
+const notesTileKey = (org: string) =>
+  `codesense.pinned-edge.notes-tile:${org}:${currentWindowLabel()}`;
+
+/**
+ * With the right slot on, the first launch after Notes became a tile: Notes opens in the right
+ * area where the fixed panel was showing it. The panel was showing it when the right side was open
+ * and the bar had not been emptied of Notes. It opens behind the area's focused tab, never taking
+ * focus, once; a launch where the right area shows no workspace yet decides nothing and tries
+ * again at the next. The pins themselves are read, never written.
+ */
+export async function migrateNotesToTile(org: string, teamKey: string): Promise<void> {
+  if (localStorage.getItem(notesTileKey(org)) !== null) return;
+  const keys = await readWindowPins().catch(() => null);
+  if (keys === null) return;
+  const showing = useViewerStore.getState().rightPaneOpen;
+  const dropped = keys.length > 0 && !keys.includes(NOTES_KEY);
+  if (showing && !dropped && !isKeyInTiles(teamKey, NOTES_KEY)) {
+    const right = useSlotAreas.getState().bindings[RIGHT_AREA];
+    if (right === undefined) return;
+    openKeyInTiles(right, NOTES_KEY, { focus: false });
+  }
+  localStorage.setItem(notesTileKey(org), "1");
 }
 
 /** The status line for pins no tile had room for: they come back at the next launch. */

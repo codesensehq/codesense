@@ -202,6 +202,10 @@ function NotesPane() {
   const deleteNote = useViewerStore((s) => s.deleteNote);
   const setNotePinned = useViewerStore((s) => s.setNotePinned);
   const noteSavedAt = useViewerStore((s) => s.noteSavedAt);
+  const saveFailed = useViewerStore(
+    (s) => s.noteSave?.state === "failed" && s.noteSave.id === s.activeNoteId,
+  );
+  const retryNoteSave = useViewerStore((s) => s.retryNoteSave);
   // SW-SN-6: publish the live headings (read-model for the go-to-heading modal,
   // which mounts without the editor) + consume the modal's jump signal here,
   // where the editor lives.
@@ -1110,6 +1114,23 @@ function NotesPane() {
               )}
             </div>
           </div>
+          {saveFailed && (
+            <div
+              role="alert"
+              data-testid="note-save-failed"
+              className="flex flex-shrink-0 items-center gap-2 border-t border-border px-3 py-1.5 text-xs text-needs-ink"
+            >
+              <span>Couldn’t save</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                className="font-semibold underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => void retryNoteSave()}
+              >
+                Try again
+              </button>
+            </div>
+          )}
         </div>
         {wide && !showEmpty && headings.length > 0 && (
           <nav className="nt-toc" aria-label="On this note">

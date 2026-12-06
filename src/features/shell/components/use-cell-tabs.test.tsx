@@ -146,6 +146,29 @@ describe("a tile tab's label in the cell tabs", () => {
   });
 });
 
+describe("the Notes tab's unsaved dot", () => {
+  const SCRATCH = "notes:scratch";
+
+  it("shows while an edit has not reached disk, or its save failed, and clears once saved", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(SCRATCH).dirty).toBe(false);
+    act(() => useViewerStore.setState({ noteSave: { id: "n1", state: "unsaved" } }));
+    expect(hook.result.current.view.describe(SCRATCH).dirty).toBe(true);
+    act(() => useViewerStore.setState({ noteSave: { id: "n1", state: "failed" } }));
+    expect(hook.result.current.view.describe(SCRATCH).dirty).toBe(true);
+    act(() => useViewerStore.setState({ noteSave: null }));
+    expect(hook.result.current.view.describe(SCRATCH).dirty).toBe(false);
+  });
+
+  it("marks no other tab, and asks nothing before the Notes tab closes", () => {
+    const { hook } = mount();
+    act(() => useViewerStore.setState({ noteSave: { id: "n1", state: "unsaved" } }));
+    expect(hook.result.current.view.describe(BOARD).dirty).toBe(false);
+    expect(isTileFileDirty(SCRATCH)).toBe(false);
+    act(() => useViewerStore.setState({ noteSave: null }));
+  });
+});
+
 describe("a file tab's unsaved edits in the cell tabs", () => {
   const keys = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(BOARD)?.keys;
   const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));

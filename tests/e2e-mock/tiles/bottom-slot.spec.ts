@@ -362,10 +362,18 @@ test("by default it pushes main up; opened over main, main keeps the column, the
   await openSlot(page);
   await expect.poll(() => bottomMode(page)).toBe("push");
   await openOverMain(page);
-  // The column less the edge's 1px line, which stays in the flow.
+  // The column (the slot's parent: main's row beside the right area is shorter) less the edge's
+  // 1px line, which stays in the flow.
   const column = async () => {
     const main = page.getByTestId("workbench-viewer-region");
-    return (await main.evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
+    return (
+      (await main.evaluate(
+        () =>
+          document
+            .querySelector('[data-testid="terminal-section"]')!
+            .parentElement!.getBoundingClientRect().height,
+      )) - 1
+    );
   };
   // Main keeps the whole column; the slot sits over its foot, its edge on the slot's top.
   await expect
@@ -435,7 +443,12 @@ test("its edge's menu switches it to open over main and back, saved @p1", async 
   const column =
     (await page
       .getByTestId("workbench-viewer-region")
-      .evaluate((el) => el.parentElement!.getBoundingClientRect().height)) - 1;
+      .evaluate(
+        () =>
+          document
+            .querySelector('[data-testid="terminal-section"]')!
+            .parentElement!.getBoundingClientRect().height,
+      )) - 1;
   await edge(page).click({ button: "right" });
   const menu = page.getByTestId("panel-mode-menu-bottom");
   await expect(menu.getByRole("menuitemradio", { name: "Pushes main up" })).toHaveAttribute(
@@ -563,7 +576,9 @@ test("on a window too short for both floors, main keeps its 80px and the slot th
     page.evaluate(() => {
       const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
       const rect = (el: Element) => el.getBoundingClientRect();
-      const column = rect(main.parentElement!);
+      const column = rect(
+        document.querySelector('[data-testid="terminal-section"]')!.parentElement!,
+      );
       const slot = rect(document.querySelector('[data-testid="terminal-section"]')!);
       return {
         column: column.height,
@@ -645,7 +660,9 @@ test("opened over main and grown to main's floor, a shorter window leaves main i
   const shown = () =>
     page.evaluate(() => {
       const main = document.querySelector('[data-testid="workbench-viewer-region"]')!;
-      const column = main.parentElement!.getBoundingClientRect();
+      const column = document
+        .querySelector('[data-testid="terminal-section"]')!
+        .parentElement!.getBoundingClientRect();
       const slot = document.querySelector('[data-testid="terminal-section"]')!;
       const top = slot.getBoundingClientRect();
       return {

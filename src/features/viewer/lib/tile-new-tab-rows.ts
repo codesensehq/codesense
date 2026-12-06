@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The rows of a tile's + New tab menu, with the tiles flag on: exactly Agent…, Terminal, File…
- * (Markdown or HTML), Diff, Note and Inbox, in that order, each with the key
+ * (Markdown or HTML), Diff, Inbox and Notes, in that order, each with the key
  * that already does the same where there is one. Diff shows the workspace's folder, and has no row
  * while the workspace has no folder the tiles can name. Whatever is picked joins this tile as a tab (`NEW_TAB_FOOTER`): the tile is focused first,
  * so the one landing path (`openKeyInTiles`) puts it in front there, focused.
@@ -11,7 +11,7 @@
  * has no chooser that opens into a tile yet, so neither has a row until one does.
  *
  * In a shown workspace's own tree (a slot area's) the rows are the ones that open into that tree,
- * Note and Inbox; a terminal, an agent and a file still open into the team's tiles, so they have no
+ * Inbox and Notes; a terminal, an agent and a file still open into the team's tiles, so they have no
  * row there yet.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
@@ -93,8 +93,8 @@ export function useTileNewTabRows(
   );
   const diffKey = diffKeyOfWorkspace(own?.workspace ?? focused);
   const intoTree: NewTabRow[] = [
-    { label: "Note", pick: open(tileKeyOf({ kind: "notes" })) },
     { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
+    { label: "Notes", pick: open(tileKeyOf({ kind: "notes" })) },
   ];
   if (scopeId !== teamKey) return intoTree;
   const agent: NewTabRow = { label: "Agent…", pick: "agents" };
