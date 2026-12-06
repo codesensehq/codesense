@@ -59,6 +59,7 @@ function renderChat(
     offlineNoted?: boolean;
     quick?: boolean;
     pins?: unknown;
+    marks?: (m: ConversationMessage) => "queued" | "delivered" | null;
   } = {},
 ) {
   const dir = buildDirectory(opts.sessions ?? [], messages, { holdings: opts.holdings });
@@ -84,6 +85,7 @@ function renderChat(
         defaultTo={AGENT}
         quick={opts.quick ?? true}
         pins={(opts.pins ?? null) as never}
+        marks={opts.marks}
       />
     </InboxViewProvider>,
   );
@@ -322,22 +324,34 @@ describe("the chat composer's line", () => {
     expect(await fail(true)).not.toBeNull();
   });
 
-  it("a send to an agent whose machine is offline is not quiet: the toast confirms it queued", async () => {
-    sendFromInbox.mockClear();
-    const send = async (state: string) => {
-      document.body.innerHTML = "";
-      renderChat([msg(1)], {
-        sessions: [session(state, { machine: "build-box", machineId: "box" })],
-      });
-      const box = screen.getByLabelText("Message");
-      fireEvent.change(box, { target: { value: "hello" } });
-      await act(async () => {
-        fireEvent.keyDown(box, { key: "Enter" });
-      });
-      return sendFromInbox.mock.calls.at(-1)![0].quiet;
-    };
-    expect(await send("offline")).toBe(false);
-    expect(await send("idle")).toBe(true);
+  it("a message to an agent on an offline machine says on its Queued mark when it will be delivered", () => {
+    const sent = msg(1, { from: HUMAN, to: AGENT });
+    renderChat([sent], {
+      sessions: [session("offline", { machine: "build-box", machineId: "box" })],
+      marks: () => "queued",
+    });
+    const mark = document.querySelector(".ibx-mark");
+    expect(mark).toHaveTextContent("Queued");
+    expect(mark).toHaveAttribute(
+      "title",
+      "Queued for worker-1. Delivered when build-box reconnects.",
+    );
+  });
+
+  it("a Delivered mark, or a live agent, carries no hint", () => {
+    renderChat([msg(1, { from: HUMAN, to: AGENT })], {
+      sessions: [session("idle")],
+      marks: () => "delivered",
+    });
+    expect(document.querySelector(".ibx-mark")).not.toHaveAttribute("title");
+  });
+
+  it("a message to a role says on its claim badge what it waits for", () => {
+    renderChat([msg(1, { from: HUMAN, to: null, toRole: "reviewer" })]);
+    expect(screen.getByTestId("ibx-claim")).toHaveAttribute(
+      "title",
+      "Queued on #reviewer. No live holder yet; it stays queued until an agent claims it.",
+    );
   });
 });
 

@@ -479,11 +479,11 @@ export function RepliesVia({
 }
 
 /** A role message's claim state (`badge`, from `claimBadge`): queued (violet) or claimed (green). */
-export function ClaimVia({ badge }: { badge: ClaimBadge | null }) {
+export function ClaimVia({ badge, hint }: { badge: ClaimBadge | null; hint?: string | null }) {
   if (!badge) return null;
   const cls = badge.kind === "claimed" ? "claimed" : badge.kind === "queued" ? "queued" : "";
   return (
-    <span className={`ibx-via ${cls}`} data-testid="ibx-claim">
+    <span className={`ibx-via ${cls}`} data-testid="ibx-claim" title={hint ?? undefined}>
       <Ico icon={badge.kind === "claimed" ? Check : Reply} sm />
       {badge.label}
     </span>

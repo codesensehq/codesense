@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Sending from the Inbox no longer pops a toast.** The "Delivered…", "Sent to…" and "Queued…" toasts are gone; the chat's Queued and Delivered mark under the message says it, and hovering a Queued mark, or a role message's "queued · unclaimed" badge, says what it waits for (the machine to reconnect, or an agent to claim it). A failed send still shows its error.
 - **Images you send from chat no longer carry the camera's location.** When you drop or paste a JPEG, PNG or WebP, CodeSense removes its EXIF and XMP data (GPS position, device and time) before the image is stored or sent, without re-encoding the picture. A JPEG that needs turning keeps just its orientation.
 
 ## [0.1.1] - 2026-11-23

@@ -44,6 +44,7 @@ import {
   threadsFor,
   machineLabel,
   msgKey,
+  waitingHint,
   type Thread,
 } from "../model";
 import { useArrivalNote, useUnseenBelow } from "../hooks/use-new-mail";
@@ -976,11 +977,18 @@ export const Bubble = memo(function Bubble({
           )}
           {term && <TypedVia />}
           {mark && (
-            <span className="ibx-mark" data-mark={mark}>
+            <span
+              className="ibx-mark"
+              data-mark={mark}
+              title={mark === "queued" ? (waitingHint(m, dir, view.roles) ?? undefined) : undefined}
+            >
               {mark === "queued" ? "Queued" : "Delivered"}
             </span>
           )}
-          <ClaimVia badge={claim} />
+          <ClaimVia
+            badge={claim}
+            hint={claim?.kind === "queued" ? waitingHint(m, dir, view.roles) : null}
+          />
           <RepliesVia to={repliesTo} dir={dir} team={m.team} />
         </div>
       )}

@@ -59,9 +59,8 @@ describe("sendFromInbox", () => {
     { ...first!, team: A, from: FX.impl, to: HUMAN, toRole: null },
     { ...second!, team: B, from: HUMAN, to: null, toRole: "reviewer" },
   ];
-  const dir = buildDirectory([], messages, {});
   const send = (opts: Partial<Parameters<typeof sendFromInbox>[0]>) =>
-    sendFromInbox({ to: FX.impl, text: "hi", messages, fallbackTeam: A, dir, roles: [], ...opts });
+    sendFromInbox({ to: FX.impl, text: "hi", messages, fallbackTeam: A, ...opts });
 
   it("files a reply in the team of the message it answers", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
@@ -152,31 +151,12 @@ describe("sendFromInbox", () => {
     expect(onFailed).toHaveBeenCalledWith("no team to send it in", false);
   });
 
-  it("a quiet send to a role still says where it queued, and one to an idle agent that it woke it", async () => {
+  it("says nothing on success: the chat's mark carries Queued and Delivered, for a role or an agent", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     vi.mocked(toast).mockClear();
-    expect(await send({ quiet: true, to: "#reviewer" })).toBe(true);
-    expect(toast).toHaveBeenCalledExactlyOnceWith(
-      "Queued on #reviewer. No live holder yet; it stays queued until an agent claims it.",
-    );
-    vi.mocked(toast).mockClear();
-    const idle = buildDirectory(
-      [
-        {
-          handle: FX.impl,
-          displayName: "impl",
-          state: "idle",
-          role: null,
-          launchedBy: null,
-          unread: 0,
-          oldestUnreadAt: null,
-        } as never,
-      ],
-      messages,
-      {},
-    );
-    expect(await send({ quiet: true, dir: idle })).toBe(true);
-    expect(toast).toHaveBeenCalledExactlyOnceWith("Delivered. impl was idle and has been woken.");
+    expect(await send({ to: "#reviewer" })).toBe(true);
+    expect(await send({ to: FX.impl })).toBe(true);
+    expect(toast).not.toHaveBeenCalled();
   });
 
   it("toasts a failure when no surface says it", async () => {
@@ -184,6 +164,15 @@ describe("sendFromInbox", () => {
     vi.mocked(toast).mockClear();
     expect(await send({})).toBe(false);
     expect(toast).toHaveBeenCalledExactlyOnceWith("Could not send: offline");
+  });
+
+  it("keeps the failure toasts: a refused send, and no team to send in", async () => {
+    sendAsHuman.mockResolvedValue({ status: "refused", message: "not allowed" });
+    vi.mocked(toast).mockClear();
+    expect(await send({})).toBe(false);
+    expect(toast).toHaveBeenLastCalledWith("Could not send: not allowed");
+    expect(await send({ fallbackTeam: null, to: FX.qa })).toBe(false);
+    expect(toast).toHaveBeenLastCalledWith("Open a team to send from the inbox.");
   });
 
   /** A roster row as the wire sends it: a remote one carries its machine id. */
@@ -206,69 +195,10 @@ describe("sendFromInbox", () => {
       {},
     );
 
-  it("a quiet send says nothing once it reaches the agent, but says when it waits for its machine", async () => {
-    sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
-    vi.mocked(toast).mockClear();
-    expect(await send({ quiet: true })).toBe(true);
-    expect(toast).not.toHaveBeenCalled();
-    expect(await send({ quiet: true, dir: offlineDir("build-box", "box") })).toBe(true);
-    expect(toast).toHaveBeenCalledExactlyOnceWith(
-      "Queued for impl. It's delivered once build-box reconnects.",
-    );
-  });
-
-  it("says its machine, not a blank, when an offline session's machine is unknown", async () => {
-    sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
-    const unknown = buildDirectory(
-      [
-        {
-          handle: FX.impl,
-          displayName: "impl",
-          state: "offline",
-          role: null,
-          launchedBy: null,
-          unread: 0,
-          oldestUnreadAt: null,
-        } as never,
-      ],
-      messages,
-      {},
-    );
-    vi.mocked(toast).mockClear();
-    expect(await send({ quiet: true, dir: unknown })).toBe(true);
-    expect(toast).toHaveBeenCalledExactlyOnceWith(
-      "Queued for impl. It's delivered once its machine reconnects.",
-    );
-  });
-
   it("names This Mac by its label, never as a remote machine", () => {
     const dir = offlineDir("This Mac");
     expect(dir.get(FX.impl)).toMatchObject({ where: "local" });
     expect(dir.get(FX.impl)?.machine).toBeUndefined();
-  });
-
-  it("confirms a message to a session whose machine is offline as queued until it reconnects", async () => {
-    sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
-    const offline = buildDirectory(
-      [
-        {
-          handle: FX.impl,
-          displayName: "impl",
-          state: "offline",
-          machine: "build-box",
-          machineId: "box",
-          role: null,
-          launchedBy: null,
-          unread: 0,
-          oldestUnreadAt: null,
-        } as never,
-      ],
-      messages,
-      {},
-    );
-    vi.mocked(toast).mockClear();
-    expect(await send({ dir: offline })).toBe(true);
-    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Queued for .*build-box reconnects/));
   });
 });
 
