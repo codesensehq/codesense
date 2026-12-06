@@ -2,7 +2,7 @@
 /**
  * The MCP tile tools that rearrange: `tile.move`, `tile.close` and `tile.openIn`, run on one
  * scope's tiles. Each is the person's own gesture on the layout as it is (the Move to ▸ menu's
- * `menuDropOf`, ⌘W's close, Open to the side), committed once, so one undo step takes it back,
+ * `menuDropOf`, the tab close, Open to the side), committed once, so one undo step takes it back,
  * and none moves keyboard focus. A group is named by its `tileId` or its exact name; a tab by its
  * key or its exact title. An unknown or ambiguous one, or a gesture that is refused or changes
  * nothing, throws the message the tool returns.
@@ -23,6 +23,7 @@ import {
   forgetFileTileState,
   groupNameOfTile,
   minimizedGroupsOf,
+  moveTabToScope,
   tileGroupsOf,
   tileLayoutOf,
   tileNameOf,
@@ -30,11 +31,15 @@ import {
   type TileGroupRow,
 } from "./tile-key-actions";
 import { sideDropOf, type MoveTarget } from "./tile-menu-drop";
+import { postMoveHint } from "./tile-move-hint";
 import { moveTileTab, moveWholeTile } from "./tile-menu-moves";
 import { focusedScopeId, teamOfScope, type TileScopeId } from "./tile-scope";
 
 const text = (value: unknown) =>
   typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+/** What `to.workspace` says for the team's own tiles, the ones no workspace's own tiles are. */
+const FOREGROUND = "foreground";
 
 const SIDES: Readonly<Record<string, TileDropSide>> = {
   center: "center",
@@ -146,6 +151,10 @@ export function moveRequest(args: Record<string, unknown>): unknown {
     unknown
   >;
   const side = sideOf(to.side);
+  if (text(to.workspace)) {
+    const across = moveAcrossRequest(scopeId, args, to, side);
+    if (across) return across;
+  }
   const tabRef = text(args.tab);
   const fromRef = text(args.group);
   const from = fromRef ? openGroupOf(scopeId, fromRef) : null;
@@ -172,6 +181,101 @@ export function moveRequest(args: Record<string, unknown>): unknown {
     throw new Error(refusedMove(scopeId, source, toTile));
   }
   return movedReply(scopeId, null, toTile.side === "center" ? toTile.tileId : source, toTile.side);
+}
+
+/** The target of a move to another workspace: the scope and tile it lands in. */
+function homeIn(
+  source: TileScopeId,
+  workspace: string,
+  groupRef: string | undefined,
+): { scopeId: TileScopeId; cell: string; name: string; scoped: boolean } | null {
+  const row = namedWorkspaceById(workspace) ?? namedWorkspaceByName(workspace);
+  const teamKey = teamOfScope(source);
+  const state = useViewerStore.getState();
+  if (!row && workspace === FOREGROUND) {
+    // The team's own tiles, which no workspace name stands for.
+    if (teamKey === source) return null;
+    if (!groupRef) throw new Error("name the group of the team's tiles: give to.group");
+    const cell = openGroupOf(teamKey, groupRef, "target group").tileId;
+    return { scopeId: teamKey, cell, name: FOREGROUND, scoped: true };
+  }
+  if (!row) throw new Error(`No workspace ${workspace}`);
+  const ws = (state.workspaces[teamKey] ?? []).find((w) => w.id === row.id);
+  if (!ws)
+    throw new Error(`${row.name} is not in the same team as the tab; a move stays in one team`);
+  const key = workspaceKey(teamKey, ws);
+  if (Object.hasOwn(state.workspaceTileLayout, key)) {
+    if (key === source) return null;
+    if (groupRef)
+      return {
+        scopeId: key,
+        cell: openGroupOf(key, groupRef, "target group").tileId,
+        name: row.name,
+        scoped: true,
+      };
+    return { scopeId: key, cell: ws.id, name: row.name, scoped: true };
+  }
+  if (groupRef) {
+    throw new Error(
+      `${row.name} shows no tile groups of its own; leave out to.group to join its tile`,
+    );
+  }
+  return { scopeId: teamKey, cell: ws.id, name: row.name, scoped: false };
+}
+
+/**
+ * `tile.move` of one tab to another workspace of the same team (`to.workspace`, or `foreground` for the team's own tiles), into its group
+ * `to.group` while it shows its own tiles, else as a tab of its workspace tile, or with a side
+ * in a new group beside `to.group`. Let go from where it was and placed there, which is not one
+ * undo step, so the reply says how to move it back. A tab that cannot be
+ * placed goes back where it was. Null when `to.workspace` is the scope the tab is in already,
+ * which is an ordinary move.
+ */
+function moveAcrossRequest(
+  scopeId: TileScopeId,
+  args: Record<string, unknown>,
+  to: Record<string, unknown>,
+  side: TileDropSide | undefined,
+): unknown {
+  if (!text(args.tab))
+    throw new Error(
+      "a whole group does not move to another workspace; move its tabs one at a time (give the tab)",
+    );
+  if (text(to.before) || text(to.after) || typeof to.index === "number") {
+    throw new Error("before, after and index reorder a tab inside its own group");
+  }
+  const fromRef = text(args.group);
+  const from = fromRef ? openGroupOf(scopeId, fromRef) : null;
+  const tab = tabOf(scopeId, args.tab, from?.tileId);
+  const home = homeIn(scopeId, String(text(to.workspace)), text(to.group));
+  if (!home) return null;
+  if (side && side !== "center" && !home.scoped) {
+    throw new Error(`${home.name} shows no tile groups of its own to put a new group beside`);
+  }
+  const back = {
+    workspace: workspaceNameOf(scopeId) ?? FOREGROUND,
+    group: groupNameOfTile(scopeId, tab.cell) ?? tab.cell,
+  };
+  const landed = moveTabToScope(tab.key, {
+    scopeId: home.scopeId,
+    cell: home.cell,
+    side: side ?? "center",
+  });
+  if (!landed) {
+    throw new Error(
+      `${tileNameOf(scopeId, tab.key)} cannot go to ${home.name}: it is refused or changes nothing, and stays where it was`,
+    );
+  }
+  postMoveHint(`Moved ${tileNameOf(home.scopeId, tab.key)} to ${home.name}`);
+  return {
+    tab: tab.key,
+    tileId: landed,
+    group: home.scoped ? (groupNameOfTile(home.scopeId, landed) ?? landed) : null,
+    workspace: home.name,
+    side: side ?? "center",
+    undoable: false,
+    note: `Not undoable: layout Undo can't reverse a move between workspaces. To move it back, call tile_move with tab ${JSON.stringify(tab.key)}, workspace ${JSON.stringify(home.name)} and to:{workspace:${JSON.stringify(back.workspace)}, group:${JSON.stringify(back.group)}}.`,
+  };
 }
 
 /** Why a move did nothing: the group it asked for, in the words of the tool. */
@@ -223,7 +327,7 @@ function reorder(
 
 /**
  * `tile.close`: closes a tab (`tab`, in `group` when it names one), or with no `tab` the group
- * `group` with all its tabs, as ⌘W and Close tile do: the same checks, so a shell asks the person
+ * `group` with all its tabs, as the tab and tile closes do: the same checks, so a shell asks the person
  * and unsaved edits refuse. A minimized group closes from the bottom bar the same way.
  */
 export async function closeRequest(args: Record<string, unknown>): Promise<unknown> {

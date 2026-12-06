@@ -100,6 +100,11 @@ pub struct TileMoveTo {
     /// or `bottom` (a new group on that side of it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
+    /// Move the tab (one tab, not a group) to another workspace of the same team, by name or id
+    /// from workspace_list, or `foreground` for the team's own tiles: into `group` while that
+    /// workspace shows its own tiles, else as a tab of its workspace tile. Not undoable with layout Undo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     /// Reorder: put the tab just before this tab of its own group (a key or exact title).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<String>,
@@ -202,6 +207,17 @@ pub fn move_request(params: &TileMoveParams) -> Result<(&'static str, Value), St
             > 1
     {
         return Err("give one of before, after and index".into());
+    }
+    if has(&to.workspace) && (reorders || !has(&params.tab)) {
+        return Err(if reorders {
+            "to.workspace moves a tab to another workspace; it does not combine with before, after or index".into()
+        } else {
+            "a whole group does not move to another workspace; move its tabs one at a time (give the tab)".into()
+        });
+    }
+    if has(&to.workspace) {
+        let args = serde_json::to_value(params).map_err(|e| e.to_string())?;
+        return Ok(("tile.move", args));
     }
     if !reorders && !has(&params.tab) && !has(&to.group) {
         return Err("say where the group goes: give to.group".into());
@@ -338,6 +354,20 @@ mod group_tool_tests {
         assert!(move_request(&group).is_err());
         let both = move_params(json!({"tab": "a.md", "to": {"before": "b", "index": 1}}));
         assert!(move_request(&both).is_err());
+    }
+
+    #[test]
+    fn a_move_to_another_workspace_is_one_tab() {
+        let ok = move_params(json!({"tab": "a.md", "to": {"workspace": "docs", "group": "g"}}));
+        let (op, args) = move_request(&ok).unwrap();
+        assert_eq!(op, "tile.move");
+        assert_eq!(args["to"]["workspace"], "docs");
+        let tile_only = move_params(json!({"tab": "a.md", "to": {"workspace": "docs"}}));
+        assert!(move_request(&tile_only).is_ok());
+        let group = move_params(json!({"group": "g", "to": {"workspace": "docs"}}));
+        assert!(move_request(&group).unwrap_err().contains("whole group"));
+        let order = move_params(json!({"tab": "a", "to": {"workspace": "docs", "index": 0}}));
+        assert!(move_request(&order).is_err());
     }
 
     #[test]

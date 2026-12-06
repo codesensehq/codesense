@@ -262,6 +262,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
             "to",
             "to.group",
             "to.side",
+            "to.workspace",
             "to.before",
             "to.after",
             "to.index",
