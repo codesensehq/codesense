@@ -943,7 +943,10 @@ fn fast_forward_checkout(
     remote_ref: &str,
     commit: &str,
 ) -> Result<BranchOutcome, String> {
-    fast_forward_checkout_with(clone, branch, local_ref, remote_ref, commit, |_| {})
+    let outcome = fast_forward_checkout_with(clone, branch, local_ref, remote_ref, commit, |_| {});
+    // The checkout's files may have moved, and with them the repo's layout.
+    crate::context_repo::invalidate_layout(clone);
+    outcome
 }
 
 /// Points inside [`fast_forward_checkout`] where tests interleave other Git

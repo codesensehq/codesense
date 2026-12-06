@@ -119,6 +119,8 @@ pub struct ContextRepoStatus {
     /// remote URL does not parse, or the host is not a supported forge. Lets the file-viewer
     /// toolbar render `vs GitHub (origin/main)` without hardcoding GitHub.
     pub remote_provider: Option<String>,
+    /// Which on-disk layout the repo uses: `new`, `old` or `mixed`.
+    pub layout: &'static str,
     pub ahead: u32,
     pub behind: u32,
     pub sync: ContextSync,
@@ -567,6 +569,7 @@ pub(crate) fn context_repo_status_impl_for(
     scope: &crate::context_repo::caller_scope::CallerScope,
 ) -> Result<ContextRepoStatus, String> {
     let repo = open_repo(repo_path)?;
+    crate::context_repo::invalidate_layout(repo_path);
     let head = repo.head().ok();
     let head_oid = head.as_ref().and_then(|h| h.target());
     let head_sha = head_oid
@@ -645,6 +648,7 @@ pub(crate) fn context_repo_status_impl_for(
         has_upstream: upstream.is_some(),
         upstream: upstream_name,
         remote_provider,
+        layout: crate::context_repo::detect_layout(repo_path).as_str(),
         ahead,
         behind,
         sync,
