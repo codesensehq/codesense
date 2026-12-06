@@ -558,7 +558,10 @@ pub fn weft_store_path(
 /// Where the store used to live: inside the context-repo clone, at
 /// `{org_root}/{team}/install/weft.sqlite3`. Only read to adopt an old store.
 pub(crate) fn legacy_in_clone_weft_store_path(org_root: &Path, team: &str) -> PathBuf {
-    crate::context_repo::path_to_team_install_dir(org_root, team).join(WEFT_STORE_FILE)
+    org_root
+        .join(team)
+        .join(crate::context_repo::INSTALL_DIR)
+        .join(WEFT_STORE_FILE)
 }
 
 /// Resolve a team's store path, adopting the old in-clone store on first use.
@@ -579,6 +582,12 @@ pub fn resolve_weft_store_path(
         return Ok(path);
     }
     let org_root = crate::context_repo::path_to_org_root(codesense_home, principal, org_slug)?;
+    // A New repo has no team folder, so no old in-clone store to adopt.
+    if crate::context_repo::team_scoped_dir(&org_root, team, crate::context_repo::DirKind::Install)
+        .is_none()
+    {
+        return Ok(path);
+    }
     let legacy = legacy_in_clone_weft_store_path(&org_root, team);
     adopt_legacy_weft_store(&legacy, &path).map_err(|e| {
         format!(

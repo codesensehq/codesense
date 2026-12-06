@@ -670,7 +670,13 @@ fn tiers(
     if let Some(root) = repo_tier_root(reader, home, principal, target, warnings) {
         let team_root = roots::org_root(home, principal, &target.org, target.context_root.as_ref())
             .ok()
-            .map(|r| crate::context_repo::path_to_team_content_dir(&r, &target.team));
+            .map(|r| {
+                crate::context_repo::team_view_dir(
+                    &r,
+                    &target.team,
+                    crate::context_repo::DirKind::Content,
+                )
+            });
         out.push(Tier {
             tier: ContextTier::Repo {
                 org: target.org.clone(),

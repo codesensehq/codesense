@@ -154,7 +154,11 @@ pub fn team_pause(home: &Path, principal: &Principal, org: &str, team: &str) -> 
     let Ok(org_root) = super::path_to_org_root(home, principal, org) else {
         return TeamPause::default();
     };
-    let folder = super::path_to_team_content_dir(&org_root, team).join(COLLECTION);
+    // No team folder in a New repo, so no team-control folder to read.
+    let Some(content) = super::team_scoped_dir(&org_root, team, super::DirKind::Content) else {
+        return TeamPause::default();
+    };
+    let folder = content.join(COLLECTION);
     let Ok(entries) = std::fs::read_dir(&folder) else {
         return TeamPause::default();
     };
@@ -324,6 +328,30 @@ mod tests {
         write_team_control(home.path(), &principal(), "acme", "other", &[GO]);
         assert!(!team_pause(home.path(), &principal(), "acme", "crew").paused);
         assert!(team_pause(home.path(), &principal(), "acme", "other").paused);
+    }
+
+    #[test]
+    fn a_new_layout_repo_has_no_team_folder_to_pause() {
+        let home = tempfile::tempdir().unwrap();
+        let org_root =
+            crate::context_repo::path_to_org_root(home.path(), &principal(), "acme").unwrap();
+        let folder = org_root.join("content").join(COLLECTION);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(org_root.join("agents")).unwrap();
+        std::fs::write(
+            folder.join("go-1.md"),
+            file("id: go-1\npaused: \"true\"\nat: 100"),
+        )
+        .unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        assert_eq!(
+            crate::context_repo::detect_layout(&org_root),
+            crate::context_repo::ContextLayout::New
+        );
+        assert_eq!(
+            team_pause(home.path(), &principal(), "acme", "crew"),
+            TeamPause::default()
+        );
     }
 
     #[test]

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use log::warn;
 use serde_json::{json, Value};
 
-use crate::context_repo::{path_to_org_root, path_to_team_libraries_dir};
+use crate::context_repo::{path_to_org_root, team_view_dir, DirKind};
 
 use super::atomic_io::write_tmp_fsync_rename;
 use super::layers::{validate_org_slug, validate_path_segment, ResolverContext};
@@ -63,7 +63,7 @@ pub fn team_libraries_dir(ctx: &ResolverContext) -> Option<PathBuf> {
         return None;
     }
     let org_root = path_to_org_root(&ctx.codesense_home, &ctx.principal(), &ctx.org_slug).ok()?;
-    Some(path_to_team_libraries_dir(&org_root, team))
+    Some(team_view_dir(&org_root, team, DirKind::Libraries))
 }
 
 /// Read the library bag directly from `dir` — the dir-based read seam, mirror
@@ -321,6 +321,20 @@ mod tests {
         assert_eq!(
             team_libraries_dir(&ctx(home, Some("default"))).unwrap(),
             PathBuf::from("/home/dev/.codesense/users/42/orgs/acme/api/default/libraries"),
+        );
+    }
+
+    #[test]
+    fn team_libraries_dir_is_the_roots_in_a_new_repo() {
+        let home = tempfile::tempdir().unwrap();
+        let org_root =
+            path_to_org_root(home.path(), &ctx(home.path(), None).principal(), "acme/api").unwrap();
+        std::fs::create_dir_all(org_root.join("content")).unwrap();
+        std::fs::create_dir_all(org_root.join("agents")).unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        assert_eq!(
+            team_libraries_dir(&ctx(home.path(), Some("default"))).unwrap(),
+            org_root.join("libraries")
         );
     }
 
