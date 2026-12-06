@@ -9518,7 +9518,7 @@ describe("with tiles on, the list names no team", () => {
     for (const r of listResult) state.setProcessAgent(r.sessionId!, "claude");
     publishProjectionOwners({ sessions: listResult, error: null });
     fixtureTeamKey = "team-1";
-    render(<LiveAgents teamKey="team-1" />);
+    render(<LiveAgents teamKey="team-1" density="tile" />);
     await screen.findByRole("button", { name: agentRow(/worker/) });
     // Only the open context repo's sessions.
     expect(screen.queryByRole("button", { name: agentRow(/elsewhere/) })).toBeNull();
