@@ -331,24 +331,23 @@ test("a workspace the bottom shows, opened from the Workspaces page, moves to ma
   await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
 });
 
-test("on a narrow window, main's tiles keep the right bar docked as long as the tiles do without the slot @p1", async ({
+test("on a narrow window, main's slot keeps the right rail and never folds a bar @p1", async ({
   page,
 }) => {
-  // The right bar steps aside wherever the bottom is a slot, and main's slot needs the bottom's: in
-  // this spec's project there is no bar to fold. The bar's own specs run without the slot.
-  test.skip(
-    test.info().project.name === "tiles-main-workspace-chromium",
-    "the right bar steps aside for the right slot",
-  );
+  // Main's slot needs the bottom's, and the right area follows the bottom slot: there is no right
+  // bar to fold, only the slim rail of buttons. The bar's own specs run without the slot.
   await openMain(page);
   const tooNarrow = page.getByRole("button", { name: /window too narrow/ });
-  // 820 px: the bar row, less the rail and the open nav, is still 500 px or more, so the bar
-  // docks. Nothing folds the nav to make room.
+  const rail = page.getByRole("complementary", { name: "Pinned" });
   await page.setViewportSize({ width: 820, height: 900 });
   await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(820);
-  await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
+  await expect(rail).toBeVisible();
   await expect(tooNarrow).toHaveCount(0);
-  // Under a 500 px bar row the bar folds to its rail and says why.
+  // Narrower still, the rail stays and nothing says the window is too narrow for a bar.
   await page.setViewportSize({ width: 520, height: 900 });
-  await expect(tooNarrow).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(520);
+  await expect(rail).toBeVisible();
+  await expect(rail.getByRole("button", { name: "Notes, open in right area" })).toBeVisible();
+  await expect(tooNarrow).toHaveCount(0);
+  await expect(page.locator("[data-right-bar-toggle]")).toHaveCount(0);
 });

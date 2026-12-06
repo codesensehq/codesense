@@ -336,6 +336,46 @@ describe("the Foreman workspace an area shows", () => {
   });
 });
 
+describe("showing the Foreman in a named area", () => {
+  const key = `${TEAM}|${FOREMAN_WORKSPACE_ID}`;
+  let unregister: Array<() => void> = [];
+  beforeEach(() => {
+    unregister = [
+      registerSlotArea({ id: "main", primary: true }),
+      registerSlotArea({ id: "side", primary: false }),
+    ];
+    vi.mocked(sendWorkspaceToArea).mockClear();
+    // The open leaves the workspace open in its team, as the real one does.
+    openWorkspace.mockImplementation(({ teamKey, workspaceId }) =>
+      useViewerStore.setState({
+        workspaces: { [teamKey]: [{ id: workspaceId, kind: "named", cwd: "/docs" }] },
+      } as never),
+    );
+  });
+  afterEach(() => {
+    for (const off of unregister) off();
+    useSlotAreas.setState({ areas: [], bindings: {} });
+  });
+
+  it("opens a Foreman shown nowhere in that area, never in the primary one", async () => {
+    expect(await showForemanWorkspace("side")).toEqual({ shown: true });
+    expect(vi.mocked(sendWorkspaceToArea).mock.calls).toEqual([[key, "side"]]);
+    expect(useSlotAreas.getState().bindings).toEqual({ side: key });
+  });
+
+  it("focuses a Foreman another area shows and moves nothing", async () => {
+    await showForemanWorkspace("side");
+    vi.mocked(sendWorkspaceToArea).mockClear();
+    openWorkspace.mockClear();
+    expect(await showForemanWorkspace("side")).toEqual({ shown: true });
+    expect(vi.mocked(sendWorkspaceToArea)).not.toHaveBeenCalled();
+    expect(useSlotAreas.getState().bindings).toEqual({ side: key });
+    expect(openWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: FOREMAN_WORKSPACE_ID, focus: true }),
+    );
+  });
+});
+
 describe("opening a saved workspace aside", () => {
   it("opens it in its team without making it the active workspace, or says it has no record", async () => {
     backend.records.set("ws:plain", saved("ws:plain", { cwd: "/repo" }));

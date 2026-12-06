@@ -46,6 +46,12 @@ function foremanPagePath(): string | null {
 /** Shows the Foreman: its workspace with tiles on, else its tab (opened, or focused when it is
  *  open). Until the docs repo is connected, or when it can't open, a toast says why. */
 export function openForeman(): Promise<void> {
+  return openForemanIn();
+}
+
+/** `openForeman`, with the Foreman shown nowhere opening in area `area`; one shown anywhere is
+ *  only focused. */
+export function openForemanIn(area?: string): Promise<void> {
   return (async () => {
     const path = foremanPagePath();
     if (!path) {
@@ -53,7 +59,7 @@ export function openForeman(): Promise<void> {
       return;
     }
     if (await tilesEnabled()) {
-      const show = await showForemanWorkspace();
+      const show = await showForemanWorkspace(area);
       if (!show.shown) toast.error(`Couldn't open the Foreman workspace: ${show.reason}`);
       return;
     }

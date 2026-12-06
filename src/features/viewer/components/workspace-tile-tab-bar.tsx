@@ -25,6 +25,7 @@ import { TerminalSquare, X } from "lucide-react";
 import {
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -43,6 +44,10 @@ import { isAgentSession } from "@/features/viewer/lib/hand-agents";
 import { isTypedByHand } from "@/features/viewer/lib/session-states";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
+import {
+  takeNewTabMenuRequest,
+  useTileNewTabRequest,
+} from "@/features/viewer/lib/tile-new-tab-request";
 import { useReportTileTabDetail } from "@/features/viewer/lib/tile-tab-live";
 import { useTileProblemsFlag } from "@/features/viewer/lib/tile-problems-flag";
 import { useOpenItemOf, useOpenItemsOf } from "@/features/weft/hooks/use-needs-you-set";
@@ -318,6 +323,14 @@ export function WorkspaceTileTabBar({
   const view = useContext(TileTabsContext);
   // + New tab opens the menu every tile has; its Terminal row starts a shell in this workspace.
   const [newTabOpen, setNewTabOpen] = useState(false);
+  // An empty area's "+ New tab" link asks this bar for its menu: taken once, as any tile's is.
+  useEffect(() => {
+    const take = () => {
+      if (takeNewTabMenuRequest(teamKey, workspaceId)) setNewTabOpen(true);
+    };
+    take();
+    return useTileNewTabRequest.subscribe(take);
+  }, [teamKey, workspaceId]);
   const workspace = useViewerStore((s) => s.workspaces[teamKey]?.find((w) => w.id === workspaceId));
   const dropGap = useTileDropGap(workspaceId);
   // The tile's cell: the workspace's own tab, then the tabs joined to it.

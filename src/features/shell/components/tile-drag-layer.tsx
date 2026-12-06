@@ -38,7 +38,16 @@ const DIM_CLASS = "border-accent/30 bg-accent/10 text-transparent";
 /** The landing outline: a lighter fill than a band, as it covers half a tile or all of it, and a
  *  short slide between zones that Reduce Motion turns off. */
 const LANDING_CLASS =
-  "border-accent bg-accent/15 text-foreground transition-[left,top,width,height] duration-150 ease-out motion-reduce:transition-none";
+  "border-transparent bg-accent/[0.12] text-foreground transition-[left,top,width,height] duration-150 ease-out motion-reduce:transition-none";
+/** The 2 px accent line on the landing's edge: the tile's own edge the dragged tab goes beside, or
+ *  all four sides for a join or swap. */
+const LANDING_EDGE: Record<TileDropSide, string> = {
+  left: "border-l-accent",
+  right: "border-r-accent",
+  top: "border-t-accent",
+  bottom: "border-b-accent",
+  center: "border-accent",
+};
 
 export function TileDragLayer() {
   const view = useTileDragView();
@@ -65,7 +74,7 @@ export function TileDragLayer() {
           data-drop-zone={zone.side}
           data-drop-landing=""
           data-live="true"
-          className={`${ZONE_CLASS} ${LANDING_CLASS}`}
+          className={`${ZONE_CLASS} ${LANDING_CLASS} ${LANDING_EDGE[zone.side]}`}
           style={boxStyle(landingRect(tile.rect, zone.side))}
         >
           {zoneLabel(zone)}
@@ -110,7 +119,7 @@ export function TileDragLayer() {
       )}
       <div
         data-tile-drag-ghost=""
-        className="absolute max-w-56 truncate rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground shadow-md"
+        className="absolute max-w-56 cursor-move truncate rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground opacity-80 shadow-md"
         style={{ left: point.x + 12, top: point.y + 12 }}
       >
         {name}
