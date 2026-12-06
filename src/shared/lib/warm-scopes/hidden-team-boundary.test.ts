@@ -87,6 +87,16 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the open pin's overlay only: keydown (Esc), a capture pointerdown and window blur that collapse it, and one lookup of its own body by tile key, which is unique to the window; mounted once by the workbench, outside every team, and attached only while an overlay is open.",
   },
+  "src/features/dashboard/components/status-nav/inline-rename-row.tsx": {
+    count: 1,
+    reason:
+      "a capture pointerdown that only records the person clicking away from the open name field; the field is mounted once in the nav, outside every team, and the listener exists only while it is open.",
+  },
+  "src/features/dashboard/lib/new-doc-flow.ts": {
+    count: 4,
+    reason:
+      "two lookups of the open doc's body by path and a capture pointerdown and keydown that record the person's own input, all for about a second after a new doc opens; the window shows one body per path, outside every team, so no hidden team can answer.",
+  },
   "src/features/shell/components/tile-drop-handler.ts": {
     count: 3,
     reason:

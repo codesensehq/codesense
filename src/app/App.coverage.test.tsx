@@ -128,6 +128,12 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 vi.mock("@/tauri/commands", () => ({
+  // Creating a new doc binds these at import; nothing here creates one.
+  createFile: vi.fn(() => Promise.resolve()),
+  createScratchFile: vi.fn(() => Promise.resolve()),
+  deleteContentFile: vi.fn(() => Promise.resolve()),
+  listDirectory: vi.fn(() => Promise.resolve([])),
+  writeContentFile: vi.fn(() => Promise.resolve()),
   // Showing the window natively goes through Rust, which marks it shown.
   windowShowSelf: vi.fn(() => Promise.resolve()),
   // The needs-you mail notifier reads the inbox on mount: an empty one.
