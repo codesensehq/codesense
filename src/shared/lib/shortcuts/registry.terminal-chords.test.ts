@@ -69,6 +69,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["nav.goto-heading", "CmdOrCtrl+Shift+O", ""],
   ["nav.open-command-palette", "CmdOrCtrl+Shift+P", ""],
   ["nav.focus-left-search", "CmdOrCtrl+Shift+F", ""],
+  ["nav.new-in-context", "CmdOrCtrl+Alt+N", "CmdOrCtrl+Alt+N"],
   ["nav.switch-org", "CmdOrCtrl+Shift+G", "CmdOrCtrl+Shift+G"],
   ["help.docs", "", ""],
   ["viewer.toggle-terminal", "CmdOrCtrl+\\", "CmdOrCtrl+Shift+\\"],

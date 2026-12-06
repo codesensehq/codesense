@@ -112,6 +112,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // The tab menu's moves in the palette: + 3 (viewer.split-tile-tab-right/down and
     // viewer.move-tile-tab-to — unbound, the acting tile's shown tab).
     // Open to the side: + 1 (viewer.open-to-the-side — ⌥⌘\, the nav's selected file).
+    // New in Context: + 1 (nav.new-in-context — ⌥⌘N, the Context header's + menu).
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
@@ -129,7 +130,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // The file area's Send: + 1 (viewer.send-to-workspace — ⇧⌘S).
     // Hide or show the file area: + 1 (viewer.toggle-file-area — ⌥⌘B).
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
-    expect(SHORTCUT_ACTIONS).toHaveLength(124);
+    expect(SHORTCUT_ACTIONS).toHaveLength(125);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -629,8 +630,9 @@ describe("SHORTCUT_ACTIONS", () => {
   });
 
   it("every action has menuPath set, except those with no native menu item", () => {
-    // Party chat (⌥⌘G) has no item in the native menu, so no path that names one.
-    const notInMenu = new Set(["viewer.open-group-chat"]);
+    // Party chat (⌥⌘G) and New in Context (⌥⌘N) have no item in the native menu, so no path that
+    // names one.
+    const notInMenu = new Set(["viewer.open-group-chat", "nav.new-in-context"]);
     for (const action of SHORTCUT_ACTIONS) {
       if (notInMenu.has(action.id)) expect(action.menuPath, action.id).toBeUndefined();
       else expect(action.menuPath, action.id).toBeDefined();

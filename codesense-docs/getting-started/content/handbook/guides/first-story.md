@@ -13,7 +13,7 @@ This guide adds a story to Ledgerline's `checkout-v2` epic: a refund button in o
 
 ## 1. Create the file
 
-In the epic folder, create a new file. In the app, right-click the folder and choose **New file…**, or use your editor. Name it after the story, so the file name is readable:
+In the epic folder, create a new file. In the app, right-click the folder and choose **New ▸ Markdown doc**, or use your editor. Name it after the story, so the file name is readable:
 
 ```
 billing/content/planning/checkout-v2/ll-233-refund-button-in-order-history.md

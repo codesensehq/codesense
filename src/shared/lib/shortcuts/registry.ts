@@ -148,6 +148,7 @@ import {
   splitFocusedTileWithShell,
 } from "@/features/viewer/lib/tile-new-shell";
 import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
+import { requestNewMenu } from "@/features/dashboard/lib/new-doc-host";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
@@ -528,6 +529,21 @@ const shortcutActions: readonly ShortcutAction[] = [
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       useUiStore.getState().setFileQuickOpenOpen(true);
+    },
+  },
+  {
+    // ⌥⌘N: the Context header's + New menu, as a click on its +. Only the team's tree has one, so
+    // it is team-scoped to the main window; with no header drawn the ask is dropped.
+    id: "nav.new-in-context",
+    label: "New in Context",
+    defaultKeystroke: "CmdOrCtrl+Alt+N",
+    scope: "team",
+    windowScope: "main",
+    macCmdOnly: true,
+    run: () => {
+      const { teamKey } = getActiveWorkspaceContext();
+      if (teamKey === NO_TEAM_SENTINEL) return;
+      requestNewMenu(teamKey);
     },
   },
   {

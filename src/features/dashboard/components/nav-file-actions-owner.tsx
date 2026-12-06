@@ -87,6 +87,18 @@ import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-start
 import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { isStarterPagePath } from "@/features/viewer/lib/team-starter-page";
 import { NavDialogs } from "./status-nav/nav-dialogs";
+import { InlineRenameRow } from "./status-nav/inline-rename-row";
+import { useInlineRename } from "@/features/dashboard/lib/new-doc-flow";
+import {
+  getNewDocHost,
+  registerNewDocHost,
+  selectNewDocFolder,
+  selectedNewDocFolder,
+} from "@/features/dashboard/lib/new-doc-host";
+import { readOnlyReason, targetFolder } from "@/features/dashboard/lib/new-doc-names";
+import { NEW_DOC_TYPES } from "@/features/dashboard/lib/new-doc-types";
+import { focusedFileTileKey } from "@/features/viewer/lib/tile-file-focus";
+import { readTileDocFile } from "@/features/viewer/lib/tile-doc-file";
 import { useNavFileActions } from "./status-nav/use-nav-file-actions";
 import { useNavItems } from "./status-nav/use-nav-items";
 import { useStoryAuthoringActions } from "@/features/story-authoring/components/story-authoring-actions";
@@ -237,6 +249,17 @@ export type { NavProvenance } from "./scope-badge";
 // ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
+
+/** The path a row stands for: a file's, or a folder's. */
+function rowPathOf(item: FlatNavItem): string | null {
+  return itemFilePath(item) ?? navDropDirPath(item);
+}
+
+/** The focused file as the nav knows it: the focused file tile's, else the open one. */
+function focusedNavFile(teamKey: string, selectedPath: string | null): string | null {
+  const key = focusedFileTileKey(teamKey);
+  return (key ? readTileDocFile(key)?.filePath : null) ?? selectedPath;
+}
 
 export function NavFileActionsOwner({
   teamKey: owningTeamKey,
@@ -396,14 +419,16 @@ export function NavFileActionsOwner({
   const expandedPaths = useMemo(() => new Set(expandedPathsArr), [expandedPathsArr]);
   const toggleExpand = useCallback(
     (absolutePath: string) => {
+      selectNewDocFolder(teamKey, absolutePath, selectedPath);
       useViewerStore.getState().toggleStatusNavExpanded(teamKey, absolutePath);
     },
-    [teamKey],
+    [teamKey, selectedPath],
   );
 
   const genericExpandedPaths = expandedPaths;
   const toggleGenericExpand = useCallback(
     (absolutePath: string) => {
+      selectNewDocFolder(teamKey, absolutePath, selectedPath);
       useViewerStore.setState((state) => {
         const previous = state.statusNavExpandedPaths[teamKey] ?? [];
         const expanded = previous.includes(absolutePath)
@@ -413,7 +438,7 @@ export function NavFileActionsOwner({
       });
       useViewerStore.getState().persistState();
     },
-    [teamKey],
+    [teamKey, selectedPath],
   );
 
   // Context menu state (mirrors file-tree pattern). Shape in `status-nav/types`.
@@ -688,13 +713,17 @@ export function NavFileActionsOwner({
   // `dragover` handler can read it synchronously (HTML5 blocks dataTransfer reads
   // mid-drag). One drag at a time → one ref suffices.
   const draggedPathRef = useRef<string | null>(null);
+  // A new file or folder being named is revealed in place, as an opened file is.
+  const inlineRenamePath = useInlineRename((s) =>
+    s.current?.teamKey === teamKey ? s.current.path : null,
+  );
   useEffect(() => {
-    revealTargetRef.current = selectedPath;
-  }, [selectedPath, revealCount]);
+    revealTargetRef.current = inlineRenamePath ?? selectedPath;
+  }, [selectedPath, revealCount, inlineRenamePath]);
   useEffect(() => {
     const target = revealTargetRef.current;
     if (!target) return;
-    const idx = flatItems.findIndex((item) => itemFilePath(item) === target);
+    const idx = flatItems.findIndex((item) => rowPathOf(item) === target);
     if (idx < 0) return;
     // The target stays set until the scroll runs: a `flatItems` change before the
     // frame cancels it via the cleanup, and the next run must still find the target.
@@ -703,7 +732,7 @@ export function NavFileActionsOwner({
       virtualListRef.current?.scrollToIndex(idx, { align: "auto", behavior: "auto" });
     });
     return () => cancelAnimationFrame(raf);
-  }, [flatItems, selectedPath, revealCount]);
+  }, [flatItems, selectedPath, revealCount, inlineRenamePath]);
   // SW-EW-36: breadcrumb model for the drilled scope. Each ancestor's absolute
   // path is reconstructed from `rootPath` + the leading segments of the drilled
   // scope path (`tree.absoluteDirPath`) — no new prop, no IPC (D1). Crumbs reuse
@@ -899,6 +928,66 @@ export function NavFileActionsOwner({
     toRel,
   });
   const { setRenameTarget, setDeleteTarget } = fileActions;
+  // The Context header's + and a tile's + New tab menu create through this host: the folder is
+  // the selected tree folder, else the focused file's folder, else the root.
+  const { createNewIn, newDirFromRow, newFileScratchOffFor } = fileActions;
+  // A native "New file…" on a row creates a Markdown doc in its folder.
+  const newFromRow = useCallback(
+    (path: string) => {
+      const dir = newDirFromRow(path);
+      if (dir) void createNewIn(dir, NEW_DOC_TYPES[0]);
+    },
+    [newDirFromRow, createNewIn],
+  );
+  const isPrivateNav = view.source.kind === "private";
+  const focusedFilePath = useCallback(
+    () => focusedNavFile(teamKey, selectedPath),
+    [teamKey, selectedPath],
+  );
+  useEffect(
+    () =>
+      registerNewDocHost(teamKey, {
+        target: () => {
+          const focused = focusedFilePath();
+          const selected = selectedNewDocFolder(teamKey, selectedPath);
+          let dir = targetFolder({
+            selectedFolder: selected,
+            focusedFile: focused,
+            root: rootAnchor,
+          });
+          // A file inherited from a parent team goes to the active team's copy of its folder.
+          if (!selected && focused) dir = newDirFromRow(focused) ?? dir;
+          return {
+            dir,
+            label: dir === rootAnchor ? (activeTeamName ?? "Context") : basename(dir),
+            readOnly: readOnlyReason(dir),
+          };
+        },
+        create: (pick, opts) => {
+          const host = getNewDocHost(teamKey);
+          const dir = opts?.dir ?? host?.target().dir ?? rootAnchor;
+          void createNewIn(
+            dir,
+            pick,
+            opts?.onlyMe === undefined ? undefined : { onlyMe: opts.onlyMe },
+          );
+        },
+        onlyMeDefault: isPrivateNav,
+        onlyMeOffFor: newFileScratchOffFor,
+      }),
+    [
+      teamKey,
+      rootAnchor,
+      activeTeamName,
+      createNewIn,
+      newDirFromRow,
+      isPrivateNav,
+      newFileScratchOffFor,
+      focusedFilePath,
+      selectedPath,
+    ],
+  );
+
   useEffect(
     () =>
       registerNativeMenu(teamKey, "nav", (request) => {
@@ -908,7 +997,7 @@ export function NavFileActionsOwner({
           if (request.action) {
             if (request.action === "rename") setRenameTarget(target.path);
             else if (request.action === "delete") setDeleteTarget(target.path);
-            else fileActions.newFileFromRow(target.path);
+            else newFromRow(target.path);
             return;
           }
           setContextMenu({
@@ -920,7 +1009,7 @@ export function NavFileActionsOwner({
           externalMenuClose.current = request.onClose;
         };
         if (request.action === "new-file") {
-          fileActions.newFileFromRow(rootAnchor);
+          void createNewIn(rootAnchor, NEW_DOC_TYPES[0]);
           return () => {
             cancelled = true;
           };
@@ -954,7 +1043,16 @@ export function NavFileActionsOwner({
           if (externalMenuClose.current === request.onClose) setContextMenu(null);
         };
       }),
-    [teamKey, menuRows, rootAnchor, setContextMenu, setRenameTarget, setDeleteTarget],
+    [
+      teamKey,
+      menuRows,
+      rootAnchor,
+      setContextMenu,
+      setRenameTarget,
+      setDeleteTarget,
+      newFromRow,
+      createNewIn,
+    ],
   );
 
   // The Files dashboard replaces the native body, so its filter button and status marks open
@@ -1340,7 +1438,7 @@ export function NavFileActionsOwner({
                 type="button"
                 variant="outline"
                 size="xs"
-                onClick={() => fileActions.setNewFileDir(rootAnchor)}
+                onClick={() => void fileActions.createNewIn(rootAnchor, NEW_DOC_TYPES[0])}
               >
                 New file
               </AppButton>
@@ -1507,7 +1605,11 @@ export function NavFileActionsOwner({
                         onMoveDrop={handleMoveDrop}
                         activeTeam={activeTeamName}
                       >
-                        {withAgentContext(item, renderRow(item, rowCallbacks), agentContext)}
+                        {inlineRenamePath !== null && inlineRenamePath === rowPathOf(item) ? (
+                          <InlineRenameRow />
+                        ) : (
+                          withAgentContext(item, renderRow(item, rowCallbacks), agentContext)
+                        )}
                       </NavRowDnd>
                     </div>
                   </div>

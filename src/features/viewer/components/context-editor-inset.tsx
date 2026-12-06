@@ -542,6 +542,8 @@ export function ContextEditorInset({
                 search
                 height="100%"
                 ariaLabel={`Editor for ${filename}`}
+                // An empty Markdown doc (a new one) says where to start.
+                placeholder={previewEligible ? "Start writing…" : undefined}
                 onBeforeDestroy={captureEditorState}
               />
             </div>

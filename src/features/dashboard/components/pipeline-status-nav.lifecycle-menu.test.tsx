@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@/test-utils";
+import userEvent from "@testing-library/user-event";
 
 import { NavFileActionsOwner } from "./nav-file-actions-owner";
 import { openNativeMenu } from "@/features/shell/native-menu-openers";
@@ -9,7 +10,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { useScratchTeamUseStore } from "@/shared/stores/scratch-team-use-store";
 
 // SW-VE-6: the file-lifecycle context menu. An OWN-scope file exposes the
-// mutating gestures (New file / Move to / Rename / Delete); an INHERITED
+// mutating gestures (New / Move to / Rename / Delete); an INHERITED
 // (parent-owned) file is read-only — every mutating item is suppressed and
 // replaced with the "owned upstream" note (closing SW-CP-14's ungated gap).
 
@@ -39,6 +40,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
         captureViewState: () => {},
         // A successful move re-points open tabs at the new path (#2067).
         remapTabPath: vi.fn(),
+        revealInNav: vi.fn(),
       }),
     },
   ),
@@ -145,7 +147,7 @@ describe("PipelineStatusNav — SW-VE-6 lifecycle menu", () => {
   it("exposes the full mutating group on an OWN-scope file", () => {
     renderNav();
     openMenuFor("own-ws");
-    expect(screen.getByText(/New file/)).toBeInTheDocument();
+    expect(screen.getByTestId("nav-menu-new")).toBeInTheDocument();
     expect(screen.getByText(/Move to/)).toBeInTheDocument();
     expect(screen.getByText(/Rename/)).toBeInTheDocument();
     expect(screen.getByText(/^Delete$/)).toBeInTheDocument();
@@ -160,45 +162,44 @@ describe("PipelineStatusNav — SW-VE-6 lifecycle menu", () => {
       "From platform · edits save there",
     );
     expect(screen.getByText("Copy into default")).toBeInTheDocument();
-    expect(screen.getByText(/New file/)).toBeInTheDocument();
+    expect(screen.getByTestId("nav-menu-new")).toBeInTheDocument();
     expect(screen.getByText(/Move to/)).toBeInTheDocument();
     expect(screen.getByText(/Rename/)).toBeInTheDocument();
     expect(screen.getByText(/^Delete$/)).toBeInTheDocument();
     expect(screen.queryByText(/Read-only/)).toBeNull();
   });
 
-  it("opens the New file prompt when New file… is clicked (own scope)", () => {
+  it("New ▸ Markdown doc creates Untitled.md in the file's folder, with no dialog", async () => {
     renderNav();
     openMenuFor("own-ws");
-    fireEvent.click(screen.getByText(/New file/));
-    expect(screen.getByText(/Create a new empty file/)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("nav-menu-new"));
+    await userEvent.click(await screen.findByTestId("nav-menu-new-markdown"));
+    await vi.waitFor(() =>
+      expect(createFile).toHaveBeenCalledWith("/org/default/content/layers/Untitled.md", ""),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("SLW-PT-21: New file asks Who can use it — the team by default", () => {
+  it("SLW-PT-21: New starts for the team, with Only me one click away", async () => {
     renderNav();
     openMenuFor("own-ws");
-    fireEvent.click(screen.getByText(/New file/));
-    const who = screen.getByRole("combobox", { name: "Who can use it" });
-    expect(who).toHaveValue("team");
-    expect(screen.getByRole("option", { name: "default" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "Only me" })).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId("nav-menu-new"));
+    const only = await screen.findByTestId("nav-menu-new-only-me");
+    expect(only).toHaveAttribute("aria-checked", "false");
   });
 
   it("SLW-PT-21: an Only me file is created in the scratch space, never in the team", async () => {
     renderNav();
     openMenuFor("own-ws");
-    fireEvent.click(screen.getByText(/New file/));
-    fireEvent.change(screen.getByRole("combobox", { name: "Who can use it" }), {
-      target: { value: "only-me" },
-    });
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "idea.md" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await userEvent.click(screen.getByTestId("nav-menu-new"));
+    await userEvent.click(await screen.findByTestId("nav-menu-new-only-me"));
+    await userEvent.click(screen.getByTestId("nav-menu-new-markdown"));
     await vi.waitFor(() =>
       expect(createScratchFile).toHaveBeenCalledWith(
         "alderco",
         "default",
         "/org/default/content/layers",
-        "idea.md",
+        "Untitled.md",
       ),
     );
     expect(createFile).not.toHaveBeenCalled();
@@ -213,17 +214,9 @@ describe("PipelineStatusNav — SW-VE-6 lifecycle menu", () => {
     getScratchTeamUse.mockResolvedValue(false);
     renderNav();
     openMenuFor("own-ws");
-    fireEvent.click(screen.getByText(/New file/));
-    fireEvent.change(screen.getByRole("combobox", { name: "Who can use it" }), {
-      target: { value: "only-me" },
-    });
-    await vi.waitFor(() =>
-      expect(screen.getByTestId("who-can-use-it-hint")).toHaveTextContent(
-        "private items are off for default, so it won't apply there",
-      ),
-    );
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "idea.md" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await userEvent.click(screen.getByTestId("nav-menu-new"));
+    await userEvent.click(await screen.findByTestId("nav-menu-new-only-me"));
+    await userEvent.click(screen.getByTestId("nav-menu-new-markdown"));
     await vi.waitFor(() =>
       expect(toastSuccess).toHaveBeenCalledWith(
         expect.stringContaining("private items are off for default, so it won't apply there"),

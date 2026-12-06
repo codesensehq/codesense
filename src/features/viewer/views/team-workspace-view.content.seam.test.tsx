@@ -491,13 +491,13 @@ describe("team content with no source repository", () => {
       </TooltipProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "New file" }));
-    fireEvent.change(screen.getByRole("textbox", { name: /name/i }), {
-      target: { value: "idea.md" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    // No dialog: Untitled.md is made at once, in the team's root.
     await waitFor(() =>
-      expect(calls.find((c) => c.command === "create_file")?.args?.path).toBe(`${root}/idea.md`),
+      expect(calls.find((c) => c.command === "create_file")?.args?.path).toBe(
+        `${root}/Untitled.md`,
+      ),
     );
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByText("Connect your code")).toBeNull();
   });
   it("shows no error copy in the viewer or the sidebar when the org has no teams", async () => {
