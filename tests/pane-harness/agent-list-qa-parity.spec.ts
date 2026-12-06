@@ -13,8 +13,8 @@ async function command(pane: MountedPane, id: string) {
     el.contentWindow!.postMessage({ type: "codesense:command", id: c }, "*");
   }, id);
 }
-async function mount(mountPane: any, arrange = "teams", extra: Record<string, unknown> = {}) {
-  const world = { ...qaWorld(arrange), ...extra };
+async function mount(mountPane: any, extra: Record<string, unknown> = {}) {
+  const world = { ...qaWorld(), ...extra };
   const pane: MountedPane = await mountPane(AGENT_LIST_PANE, world);
   await expect(pane.frame.locator("#count")).toHaveText("50");
   await startStream(pane.page, world);
@@ -45,7 +45,7 @@ async function report(info: any, name: string, data: unknown) {
 }
 
 test("QA pins: section order, +N more pinned, menu pin, hover pin", async ({ mountPane }, info) => {
-  const { pane } = await mount(mountPane, "teams", { width: 268 });
+  const { pane } = await mount(mountPane, { width: 268 });
   const { frame, page } = pane;
   const navigations: string[] = [];
   const t0 = Date.now();
@@ -168,7 +168,7 @@ test("QA pins: section order, +N more pinned, menu pin, hover pin", async ({ mou
 test("QA drag: card drag line, drop, refused, Option+arrow under stream", async ({
   mountPane,
 }, info) => {
-  const { pane, world } = await mount(mountPane, "teams");
+  const { pane, world } = await mount(mountPane);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
   // The host moves only cards with a tray pill: give every workspace one.
@@ -259,31 +259,10 @@ test("QA drag: card drag line, drop, refused, Option+arrow under stream", async 
   });
 });
 
-test("QA header: view select, group, search, filter dropdown under stream", async ({
-  mountPane,
-}, info) => {
-  const { pane } = await mount(mountPane, "teams");
+test("QA header: group, search, filter dropdown under stream", async ({ mountPane }, info) => {
+  const { pane } = await mount(mountPane);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
-  await frame.locator("#al-arrange").selectOption("manager");
-  await expect.soft(frame.locator("[data-manager-view]").first()).toBeVisible();
-  await frame.locator("#al-arrange").selectOption("status");
-  await page.waitForTimeout(300);
-  notes.statusHeadings = await frame
-    .locator(".al-item")
-    .evaluateAll((els) =>
-      els.filter((e) => !e.querySelector(".al-row")).map((e) => e.textContent?.trim().slice(0, 30)),
-    );
-  notes.statusFirstRows = await frame
-    .locator(".al-item")
-    .evaluateAll((els) =>
-      els
-        .slice(0, 14)
-        .map(
-          (e) => (e.getAttribute("data-row-id") || "") + " " + e.textContent?.trim().slice(0, 30),
-        ),
-    );
-  await frame.locator("#al-arrange").selectOption("teams");
   notes.groupOptions = await frame.locator("#al-scope option").allTextContents();
   // Search.
   await frame.locator("#al-search").fill("Merge waiter");
@@ -356,7 +335,7 @@ test("QA header: view select, group, search, filter dropdown under stream", asyn
 });
 
 test("QA tally filters keep focus and filter under stream", async ({ mountPane }, info) => {
-  const { pane } = await mount(mountPane, "teams");
+  const { pane } = await mount(mountPane);
   const { frame, page } = pane;
   const results: Record<string, unknown> = {};
   for (const status of ["needs", "working", "idle"]) {
@@ -417,7 +396,7 @@ test("QA tally filters keep focus and filter under stream", async ({ mountPane }
 
 for (const width of [236, 268])
   test(`QA row gestures under stream at ${width}px`, async ({ mountPane }, info) => {
-    const { pane } = await mount(mountPane, "teams", { width });
+    const { pane } = await mount(mountPane, { width });
     const { frame, page } = pane;
     const notes: Record<string, unknown> = {};
     const row = main(pane, "r9");
@@ -553,7 +532,7 @@ for (const width of [236, 268])
   });
 
 test("QA folds and launch under stream", async ({ mountPane }, info) => {
-  const { pane } = await mount(mountPane, "teams");
+  const { pane } = await mount(mountPane);
   const { frame, page } = pane;
   const team = frame.locator(".al-team-head").first();
   const teamExpanded = await team.getAttribute("aria-expanded");
@@ -588,20 +567,6 @@ test("QA folds and launch under stream", async ({ mountPane }, info) => {
     )
     .toBeFocused();
   await page.keyboard.press("ArrowRight");
-  // Crew fold (Manager view).
-  await frame.locator("#al-arrange").selectOption("manager");
-  const crew = frame.locator(".al-fold").first();
-  await expect.soft(crew).toBeVisible();
-  const crewLabel = await crew.getAttribute("aria-label");
-  await crew.click();
-  await page.waitForTimeout(400);
-  expect
-    .soft(
-      await frame.locator(".al-fold").first().getAttribute("aria-label"),
-      "crew chevron toggles",
-    )
-    .not.toBe(crewLabel);
-  await frame.locator(".al-fold").first().click();
   await frame.locator(".al-row .al-main").first().focus();
   await command(pane, "collapse-all");
   await page.waitForTimeout(500);
@@ -610,7 +575,6 @@ test("QA folds and launch under stream", async ({ mountPane }, info) => {
   await page.waitForTimeout(500);
   const expanded = await frame.locator(".al-row").count();
   expect.soft(folded, "collapse-all folds rows").toBeLessThan(expanded);
-  await frame.locator("#al-arrange").selectOption("teams");
   // Launch.
   await admitTeams(pane);
   await frame.locator("#al-launch").click();
@@ -634,7 +598,7 @@ test("QA folds and launch under stream", async ({ mountPane }, info) => {
 test("QA states: needs-you, blocked, subagents, offline, crashed, ended", async ({
   mountPane,
 }, info) => {
-  const { pane } = await mount(mountPane, "teams", { height: 2600 });
+  const { pane } = await mount(mountPane, { height: 2600 });
   const { frame, page } = pane;
   const facts = await frame.locator(".al-row:not([id*=pinned])").evaluateAll((els) =>
     Object.fromEntries(
@@ -672,7 +636,7 @@ test("QA states: needs-you, blocked, subagents, offline, crashed, ended", async 
 });
 
 test("QA keyboard and focus under stream", async ({ mountPane }, info) => {
-  const { pane } = await mount(mountPane, "teams");
+  const { pane } = await mount(mountPane);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
   await main(pane, "r0").focus();
@@ -724,7 +688,7 @@ test("QA keyboard and focus under stream", async ({ mountPane }, info) => {
 test("QA filter menu scroll containment in a short dock under stream", async ({
   mountPane,
 }, info) => {
-  const { pane } = await mount(mountPane, "teams", { height: 300 });
+  const { pane } = await mount(mountPane, { height: 300 });
   const { frame, page } = pane;
   await frame.locator("#list").evaluate((el) => (el.scrollTop = 120));
   const listBefore = await frame.locator("#list").evaluate((el) => el.scrollTop);
@@ -777,7 +741,7 @@ test("QA filter menu internals: teams checklist, Show and Arrange radios, trigge
   mountPane,
   browserName,
 }, info) => {
-  const { pane } = await mount(mountPane, "teams");
+  const { pane } = await mount(mountPane);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
   const filter = frame.locator("#al-filter");
@@ -823,16 +787,9 @@ test("QA filter menu internals: teams checklist, Show and Arrange radios, trigge
   expect.soft(notes.showAfterDown, "ArrowDown moves the Show radio").toMatch(/^show:(?!all)/);
   expect.soft(notes.showAfterWrap, "ArrowUp wraps the Show radio").toMatch(/^show:/);
   await menu.locator('[data-choice="show:all"]').click();
-  // Arrange radios: mouse choice changes the arrangement and the select.
-  await menu.locator('[data-choice="arrange:manager"]').click();
-  await page.waitForTimeout(600);
-  notes.arrangeSelect = await frame.locator("#al-arrange").inputValue();
-  notes.menuAfterArrange = await menu.isVisible();
-  expect.soft(notes.arrangeSelect, "Arrange radio switches the view").toBe("manager");
-  if (!(await menu.isVisible())) await filter.click();
-  await menu.locator('[data-choice="arrange:teams"]').click();
-  await page.waitForTimeout(400);
-  if (!(await menu.isVisible())) await filter.click();
+  // The menu has no arrangement to choose.
+  notes.arrangeRadios = await menu.locator('[data-choice^="arrange:"]').count();
+  expect.soft(notes.arrangeRadios, "the filter menu has no Arrange radios").toBe(0);
   // A real mouse click on the open trigger closes it and leaves focus on the trigger.
   const fb = (await filter.boundingBox())!;
   await page.mouse.move(fb.x + fb.width / 2, fb.y + fb.height / 2);

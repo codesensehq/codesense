@@ -8,7 +8,7 @@ import { hitStability } from "../pane-harness/agent-list-hit-stability";
 import { capturePaneErrors } from "../pane-harness/agent-list-console";
 import { routeAgentListKit, installAgentListPane } from "./agent-list-support";
 
-async function boot(page: Page, arrange: string) {
+async function boot(page: Page) {
   const { errors, messages } = capturePaneErrors(page);
   await page.setViewportSize({ width: 1200, height: 900 });
   await routeAgentListKit(page);
@@ -42,7 +42,7 @@ async function boot(page: Page, arrange: string) {
   await page.goto("/?harness=live-hub", { timeout: 120_000 });
   await page.waitForFunction(() => !!(window as any).__liveHubMount);
   await page.evaluate(
-    async ({ arrange, id }) => {
+    async ({ id }) => {
       const w = window as any;
       const fixture = w.__liveHubFixture;
       const pins = [8, 15, 1, 30, 12, 40, 22];
@@ -122,7 +122,6 @@ async function boot(page: Page, arrange: string) {
         })),
       };
       await liveHub.writeUi("ui:dock", "all", {
-        arrange,
         folds: {},
         pins: canonical,
         search: { query: "", status: "all" },
@@ -130,7 +129,7 @@ async function boot(page: Page, arrange: string) {
       });
       w.__liveHubMount(1, true, false, id);
     },
-    { arrange, id: paneId },
+    { id: paneId },
   );
   await page.addStyleTag({
     content: "main > div {height: 800px !important; width:268px !important}",
@@ -198,173 +197,166 @@ async function stream(page: Page, on: boolean, separate = false) {
 
 const hit = (frame: Frame, selector: string) => hitStability(frame, selector, 2000);
 
-for (const arrange of ["teams", "manager"]) {
-  test(`QA live hub ${arrange}: controls stay hittable and rows stay put under 100ms deltas`, async ({
-    page,
-    browserName,
-  }, info) => {
-    test.setTimeout(120_000);
-    const { frame, errors, messages } = await boot(page, arrange);
-    const subscribesBefore = await page.evaluate(
-      () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
-    );
-    await stream(page, true);
-    const out: Record<string, any> = {};
-    // Node identity across the stream.
-    await frame.evaluate(() => {
-      const w = window as any;
-      w.__ids = new Map();
-      w.__rep = 0;
-      w.__fr = 0;
-      const tick = () => {
-        w.__fr++;
-        for (const el of document.querySelectorAll<HTMLElement>(".al-item[data-row-id]")) {
-          const id = el.dataset.rowId!;
-          if (
-            w.__ids.has(id) &&
-            w.__ids.get(id) !== el &&
-            w.__ids.get(id).isConnected === false &&
-            document.contains(el)
-          )
-            w.__rep++;
-          w.__ids.set(id, el);
-        }
-        if (!w.__stopIds) requestAnimationFrame(tick);
-      };
-      tick();
-    });
-    const streamed = frame.locator(
-      '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-main',
-    );
-    await streamed.hover();
-    out.quick = await hit(
-      frame,
-      '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-quick',
-    );
-    out.messages = await hit(
-      frame,
-      '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-messages',
-    );
-    out.main = await hit(
-      frame,
-      '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-main',
-    );
-    out.pinnedMain = await hit(frame, '.al-item[data-row-id^="pinned:"] .al-main');
-    out.tallyWaiting = await hit(frame, '#al-tally [data-status="needs"]');
-    out.tallyWorking = await hit(frame, '#al-tally [data-status="working"]');
-    out.filter = await hit(frame, "#al-filter");
-    out.arrange = await hit(frame, "#al-arrange");
-    out.wsHead = await hit(frame, ".al-ws-head");
-    out.more = await hit(frame, '[data-row-id="pinned-more"] button, [data-row-id="pinned-more"]');
-    // Row-node replacements during pure streaming (before any filter or click repaints the list).
-    out.replacedRowsStreamOnly = await frame.evaluate(() => (window as any).__rep);
-    // Clicks land while streaming.
-    const before = (await page.evaluate(() => (window as any).__qa.invokes.length)) as number;
-    await frame.locator('#al-tally [data-status="needs"]').click();
-    await page.waitForTimeout(800);
-    out.waitingRows = await frame
-      .locator(".al-item:not([data-row-id^='pinned:']) .al-row")
-      .evaluateAll((els) =>
-        els.map(
-          (e: any) =>
-            e.hasAttribute("data-needs") || e.querySelector(".al-main")?.dataset.context === "true",
-        ),
-      );
-    out.waitingRowIds = await frame
-      .locator(".al-item:not([data-row-id^='pinned:']) .al-row")
-      .evaluateAll((els) =>
-        els.map(
-          (e: any) =>
-            `${e.id}${e.hasAttribute("data-needs") ? " needs" : ""}${e.querySelector(".al-main")?.dataset.context ? " context" : ""}`,
-        ),
-      );
-    // Mouse-click focus follows the browser's platform policy; keyboard focus is covered separately.
-    if (browserName === "chromium")
-      await expect.soft(frame.locator('#al-tally [data-status="needs"]')).toBeFocused();
-    await frame.locator('#al-tally [data-status="needs"]').click();
-    await frame.locator("#al-filter").click();
-    await page.waitForTimeout(1000);
-    out.menuOpenAfterStream = await frame.locator("#al-menu").isVisible();
-    await page.keyboard.press("Escape");
-    await streamed.click();
-    await page.waitForTimeout(300);
-    out.newInvokes = (
-      await page.evaluate((b) => (window as any).__qa.invokes.slice(b), before)
-    ).filter(
-      (c: any) => !String(c[0]).startsWith("live_hub") && !String(c[0]).startsWith("plugin:event"),
-    );
-    await page.waitForTimeout(1500);
-    out.ticks = await page.evaluate(() => (window as any).__qaTicks);
-    out.subscribesDuringStream =
-      (await page.evaluate(
-        () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
-      )) - subscribesBefore;
-    out.replacedRows = await frame.evaluate(
-      () => (((window as any).__stopIds = true), (window as any).__rep),
-    );
-    out.frames = await frame.evaluate(() => (window as any).__fr);
-    await stream(page, false);
-    // Verify no real-hub re-subscribe when each session change is its own delta (7 per tick).
-    const subs0 = await page.evaluate(
-      () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
-    );
-    await stream(page, true, true);
-    await page.waitForTimeout(2000);
-    await stream(page, false);
-    out.separateDeltaTicks = await page.evaluate(() => (window as any).__qaTicks);
-    out.subscribesDuringSeparateDeltas =
-      (await page.evaluate(
-        () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
-      )) - subs0;
-    await page.screenshot({ path: info.outputPath(`live-${arrange}.png`) });
-    out.errors = errors;
-    out.console = messages;
-    console.log(`QA-LIVE[${info.project.name}] ${arrange}: ${JSON.stringify(out, null, 1)}`);
-    await info.attach("live", {
-      body: JSON.stringify(out, null, 1),
-      contentType: "application/json",
-    });
-    expect.soft(out.ticks).toBeGreaterThan(30);
-    for (const k of [
-      "quick",
-      "messages",
-      "main",
-      "pinnedMain",
-      "tallyWaiting",
-      "tallyWorking",
-      "filter",
-      "arrange",
-      "more",
-    ])
-      expect
-        .soft(
-          out[k].found && out[k].misses === 0 && out[k].replaced === 0,
-          `${k}: ${JSON.stringify(out[k])}`,
+test(`QA live hub: controls stay hittable and rows stay put under 100ms deltas`, async ({
+  page,
+  browserName,
+}, info) => {
+  test.setTimeout(120_000);
+  const { frame, errors, messages } = await boot(page);
+  const subscribesBefore = await page.evaluate(
+    () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
+  );
+  await stream(page, true);
+  const out: Record<string, any> = {};
+  // Node identity across the stream.
+  await frame.evaluate(() => {
+    const w = window as any;
+    w.__ids = new Map();
+    w.__rep = 0;
+    w.__fr = 0;
+    const tick = () => {
+      w.__fr++;
+      for (const el of document.querySelectorAll<HTMLElement>(".al-item[data-row-id]")) {
+        const id = el.dataset.rowId!;
+        if (
+          w.__ids.has(id) &&
+          w.__ids.get(id) !== el &&
+          w.__ids.get(id).isConnected === false &&
+          document.contains(el)
         )
-        .toBe(true);
-    expect
-      .soft(out.wsHead.found, "workspace heads exist only in Workspace view")
-      .toBe(arrange === "teams");
-    if (arrange === "teams")
-      expect
-        .soft(
-          out.wsHead.misses === 0 && out.wsHead.replaced === 0,
-          `wsHead: ${JSON.stringify(out.wsHead)}`,
-        )
-        .toBe(true);
-    // Filter toggles intentionally change the list; stability is measured before those clicks.
-    expect.soft(out.replacedRowsStreamOnly, "row nodes replaced during pure stream").toBe(0);
-    expect
-      .soft(out.subscribesDuringStream, "only the test's initial rev probe subscribes")
-      .toBeLessThanOrEqual(1);
-    expect.soft(out.subscribesDuringSeparateDeltas, "separate deltas never re-subscribe").toBe(0);
+          w.__rep++;
+        w.__ids.set(id, el);
+      }
+      if (!w.__stopIds) requestAnimationFrame(tick);
+    };
+    tick();
+  });
+  const streamed = frame.locator(
+    '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-main',
+  );
+  await streamed.hover();
+  out.quick = await hit(
+    frame,
+    '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-quick',
+  );
+  out.messages = await hit(
+    frame,
+    '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-messages',
+  );
+  out.main = await hit(
+    frame,
+    '.al-item:not([data-row-id^="pinned:"]) .al-row[data-agent-id="scale-0"] .al-main',
+  );
+  out.pinnedMain = await hit(frame, '.al-item[data-row-id^="pinned:"] .al-main');
+  out.tallyWaiting = await hit(frame, '#al-tally [data-status="needs"]');
+  out.tallyWorking = await hit(frame, '#al-tally [data-status="working"]');
+  out.filter = await hit(frame, "#al-filter");
+  out.wsHead = await hit(frame, ".al-ws-head");
+  out.more = await hit(frame, '[data-row-id="pinned-more"] button, [data-row-id="pinned-more"]');
+  // Row-node replacements during pure streaming (before any filter or click repaints the list).
+  out.replacedRowsStreamOnly = await frame.evaluate(() => (window as any).__rep);
+  // Clicks land while streaming.
+  const before = (await page.evaluate(() => (window as any).__qa.invokes.length)) as number;
+  await frame.locator('#al-tally [data-status="needs"]').click();
+  await page.waitForTimeout(800);
+  out.waitingRows = await frame
+    .locator(".al-item:not([data-row-id^='pinned:']) .al-row")
+    .evaluateAll((els) =>
+      els.map(
+        (e: any) =>
+          e.hasAttribute("data-needs") || e.querySelector(".al-main")?.dataset.context === "true",
+      ),
+    );
+  out.waitingRowIds = await frame
+    .locator(".al-item:not([data-row-id^='pinned:']) .al-row")
+    .evaluateAll((els) =>
+      els.map(
+        (e: any) =>
+          `${e.id}${e.hasAttribute("data-needs") ? " needs" : ""}${e.querySelector(".al-main")?.dataset.context ? " context" : ""}`,
+      ),
+    );
+  // Mouse-click focus follows the browser's platform policy; keyboard focus is covered separately.
+  if (browserName === "chromium")
+    await expect.soft(frame.locator('#al-tally [data-status="needs"]')).toBeFocused();
+  await frame.locator('#al-tally [data-status="needs"]').click();
+  await frame.locator("#al-filter").click();
+  await page.waitForTimeout(1000);
+  out.menuOpenAfterStream = await frame.locator("#al-menu").isVisible();
+  await page.keyboard.press("Escape");
+  await streamed.click();
+  await page.waitForTimeout(300);
+  out.newInvokes = (
+    await page.evaluate((b) => (window as any).__qa.invokes.slice(b), before)
+  ).filter(
+    (c: any) => !String(c[0]).startsWith("live_hub") && !String(c[0]).startsWith("plugin:event"),
+  );
+  await page.waitForTimeout(1500);
+  out.ticks = await page.evaluate(() => (window as any).__qaTicks);
+  out.subscribesDuringStream =
+    (await page.evaluate(
+      () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
+    )) - subscribesBefore;
+  out.replacedRows = await frame.evaluate(
+    () => (((window as any).__stopIds = true), (window as any).__rep),
+  );
+  out.frames = await frame.evaluate(() => (window as any).__fr);
+  await stream(page, false);
+  // Verify no real-hub re-subscribe when each session change is its own delta (7 per tick).
+  const subs0 = await page.evaluate(
+    () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
+  );
+  await stream(page, true, true);
+  await page.waitForTimeout(2000);
+  await stream(page, false);
+  out.separateDeltaTicks = await page.evaluate(() => (window as any).__qaTicks);
+  out.subscribesDuringSeparateDeltas =
+    (await page.evaluate(
+      () => (window as any).__qa.invokes.filter((c: any) => c[0] === "live_hub_subscribe").length,
+    )) - subs0;
+  await page.screenshot({ path: info.outputPath(`live.png`) });
+  out.errors = errors;
+  out.console = messages;
+  console.log(`QA-LIVE[${info.project.name}]: ${JSON.stringify(out, null, 1)}`);
+  await info.attach("live", {
+    body: JSON.stringify(out, null, 1),
+    contentType: "application/json",
+  });
+  expect.soft(out.ticks).toBeGreaterThan(30);
+  for (const k of [
+    "quick",
+    "messages",
+    "main",
+    "pinnedMain",
+    "tallyWaiting",
+    "tallyWorking",
+    "filter",
+    "more",
+  ])
     expect
       .soft(
-        out.waitingRows.every((n: boolean) => n),
-        "waiting filter",
+        out[k].found && out[k].misses === 0 && out[k].replaced === 0,
+        `${k}: ${JSON.stringify(out[k])}`,
       )
       .toBe(true);
-    expect.soft(out.menuOpenAfterStream, "filter menu survives deltas").toBe(true);
-    expect.soft(errors).toEqual([]);
-  });
-}
+  expect.soft(out.wsHead.found, "workspace heads exist").toBe(true);
+  expect
+    .soft(
+      out.wsHead.misses === 0 && out.wsHead.replaced === 0,
+      `wsHead: ${JSON.stringify(out.wsHead)}`,
+    )
+    .toBe(true);
+  // Filter toggles intentionally change the list; stability is measured before those clicks.
+  expect.soft(out.replacedRowsStreamOnly, "row nodes replaced during pure stream").toBe(0);
+  expect
+    .soft(out.subscribesDuringStream, "only the test's initial rev probe subscribes")
+    .toBeLessThanOrEqual(1);
+  expect.soft(out.subscribesDuringSeparateDeltas, "separate deltas never re-subscribe").toBe(0);
+  expect
+    .soft(
+      out.waitingRows.every((n: boolean) => n),
+      "waiting filter",
+    )
+    .toBe(true);
+  expect.soft(out.menuOpenAfterStream, "filter menu survives deltas").toBe(true);
+  expect.soft(errors).toEqual([]);
+});

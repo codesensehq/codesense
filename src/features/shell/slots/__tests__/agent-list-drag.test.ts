@@ -39,7 +39,11 @@ const native = rows.map((r) => ({
 // Architecture: compare the shipped pane's math with native, including undrawn rows.
 describe("pane card math at native parity", () => {
   it("provides the pane math", () => expect(math).toBeDefined());
-  it("uses native refusal words", () => expect(math.CARD_MOVE_REFUSED).toEqual(CARD_MOVE_REFUSED));
+  // The pane has one arrangement, so it has no By status refusal.
+  it("uses native refusal words", () => {
+    const { byStatus: _byStatus, ...shared } = CARD_MOVE_REFUSED;
+    expect(math.CARD_MOVE_REFUSED).toEqual(shared);
+  });
   for (const order of [["one", "two", "three"], ["one", "three"], ["one"], []]) {
     it(`matches every boundary, midpoint and horizontal slack for ${order}`, () => {
       const boxes = math.boxes(rows);

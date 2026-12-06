@@ -90,7 +90,7 @@ test("Quick view closes to the row; a vanished row falls back to the first contr
   await page.evaluate(() => (window as any).removeAgentRow());
   await expect(row(page)).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(doc(page).locator("#al-arrange")).toBeFocused();
+  await expect(doc(page).locator("#al-history")).toBeFocused();
 });
 
 test("an unhandled Escape in the real pane returns to the terminal", async ({ page }) => {

@@ -6,7 +6,7 @@ import { test, expect } from "./harness";
 import { previewWorld } from "./agent-list-visual-fixtures";
 const LIVE = AGENT_LIST_PANE;
 test("needs-you counts equal needs-you rows", async ({ mountPane }) => {
-  const w = previewWorld({ arrange: "teams" });
+  const w = previewWorld();
   w.topics["ui:dock"][0].folds = {};
   w.topics.agentList.find((r: any) => r.rowType === "state").pane.pinnedRefs = [];
   const pane = await mountPane(LIVE, { ...w, height: 2400 });
@@ -94,10 +94,10 @@ test("needs-you messages badge a Ready row without changing counts", async ({ mo
         .map((h) => h.textContent)
         .join(","),
     }));
-  const plain = await mountPane(LIVE, { ...previewWorld({ arrange: "teams" }), height: 2400 });
+  const plain = await mountPane(LIVE, { ...previewWorld(), height: 2400 });
   await expect(plain.frame.locator(".al-row").first()).toBeVisible();
   const before = await counts(plain.frame);
-  const w = previewWorld({ arrange: "teams" });
+  const w = previewWorld();
   w.inbox[0].needsYouBySender = { "release-notes": 2 };
   const pane = await mountPane(LIVE, { ...w, height: 2400 });
   const { frame } = pane;

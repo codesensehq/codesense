@@ -124,38 +124,18 @@ cp "$backup_path" "$pane_path"</code></pre>
 <h2>Agent list: group by roles</h2>
 <figure>
   <img src="../_shared/screens/agent-list.png" width="236" height="700"
-    alt="Agents dock in Workspace view with a crew, a parent working with two subagents, and an agent waiting for a branch decision." loading="lazy">
-  <figcaption>The Agents dock groups crews by workspace. Working parents show their subagents; needs-you stays beside the agent that needs your answer.</figcaption>
+    alt="Agents dock with agents outside any workspace on top, then a section per workspace holding its crew, a parent working with two subagents, and an agent waiting for a branch decision." loading="lazy">
+  <figcaption>The Agents dock lists agents outside any workspace first, then a section per workspace with its crew. Working parents show their subagents; needs-you stays beside the agent that needs your answer.</figcaption>
 </figure>
 
-<p>Inside <code>flatten()</code>, replace only the status arrangement branch with role grouping. Relabel its menu choice and active chip as shown. Then open <strong>Filter and arrange agents → By roles</strong> in your fork. Team, manager and workspace arrangements keep working; the internal saved value <code>status</code> is reused for the relabeled choice.</p>
+<p>Inside <code>flatten()</code>, group each team’s agents by role instead of by workspace: the edit below adds the role grouping at the top of the team’s body and skips the workspace sections that follow it (delete that unreachable block once your fork works). The pane has one view, so there is no arrangement to switch; your fork shows roles in place of workspace sections.</p>
 <pre><code class="language-diff" data-recipe="agent-list">@@
--        if (ui.arrange === &quot;status&quot;) {
--          for (const [rank, label] of [
--            [0, &quot;Needs you&quot;],
--            [1, &quot;Working&quot;],
--            [2, &quot;Ready&quot;],
--            [3, &quot;Other&quot;],
--          ]) {
--            const members = viewRefs.filter(
--              (r) =&gt;
--                (CRASHED.has(sessions.get(r.sessionRef)?.effectiveStatus) ||
--                sessions.get(r.sessionRef)?.state === &quot;offline&quot;
--                  ? 3
--                  : subagentsWorking(sessions.get(r.sessionRef))
--                    ? 1
--                    : (r.statusGroup ?? 3)) === rank,
--            );
--            if (!members.length) continue;
--            out.push({ id: &quot;status:&quot; + rank, kind: &quot;heading&quot;, label, height: 26 });
--            for (const ref of members) agent(ref, null, false);
--          }
--          return out;
--        }
-+        if (ui.arrange === &quot;status&quot;) {
+-          if (isFolded) continue;
+-          const groups = new Map();
++          if (isFolded) continue;
 +          // Group each row once by its complete role set, within its team.
 +          const roleGroups = new Map();
-+          for (const ref of viewRefs) {
++          for (const ref of refs) {
 +            const held = sessions.get(ref.sessionRef)?.roleHoldings || [];
 +            const roles = [...new Set(held.map((r) =&gt; r.role))].sort();
 +            const key = JSON.stringify([ref.teamKey, roles]);
@@ -172,20 +152,11 @@ cp "$backup_path" "$pane_path"</code></pre>
 +              label: group.team + &quot; · &quot; + (group.roles.join(&quot;, &quot;) || &quot;Unassigned&quot;),
 +              height: 26,
 +            });
-+            for (const ref of group.refs) agent(ref, null, false);
++            for (const ref of group.refs) agent(ref, false);
 +          }
-+          return out;
-+        }
-@@
--          chips.push(chip(&quot;By status&quot;, &quot;Arrange by team&quot;, () =&gt; changeArrange(&quot;teams&quot;)));
-+          chips.push(chip(&quot;By roles&quot;, &quot;Arrange by team&quot;, () =&gt; changeArrange(&quot;teams&quot;)));
-@@
--          [&quot;status&quot;, &quot;By status&quot;],
-+          [&quot;status&quot;, &quot;By roles&quot;],
-@@
--&lt;option value=&quot;status&quot;&gt;By status&lt;/option&gt;
-+&lt;option value=&quot;status&quot;&gt;By roles&lt;/option&gt;</code></pre>
-<p>Each heading includes its team and complete sorted role set. A multi-role session appears once under, for example, <code>builder, reviewer</code>; no role is discarded and no row id is duplicated. Sessions without a role go under <strong>Unassigned</strong>. Headings sort by stable keys; members retain the host’s order. This changes presentation only: <code>agent(ref, null, false)</code> keeps the existing session identity, selection, menu, stop and navigation actions. Keep the sessions subscription and its repaint callback. Role changes should regroup the same rows live.</p>
++          continue;
++          const groups = new Map();</code></pre>
+<p>Each heading includes its team and complete sorted role set. A multi-role session appears once under, for example, <code>builder, reviewer</code>; no role is discarded and no row id is duplicated. Sessions without a role go under <strong>Unassigned</strong>. Headings sort by stable keys; members retain the host’s order. This changes presentation only: <code>agent(ref, false)</code> keeps the existing session identity, selection, menu, stop and navigation actions. Keep the sessions subscription and its repaint callback. Role changes should regroup the same rows live.</p>
 </section>
 <section id="select" data-search="select Inbox Notes Agents list rollback classic restore">
 <h2>Select the fork and restore the original</h2>
