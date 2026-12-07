@@ -6892,11 +6892,11 @@ impl CodesenseHandler {
         };
         let mut paths = params.paths.unwrap_or_default();
         if let Some(team) = params.team.as_deref().filter(|t| !t.is_empty()) {
-            let content = crate::context_repo::path_to_team_content_dir(&repo_path, team);
-            let rel = content
-                .strip_prefix(&repo_path)
-                .map_err(|_| ErrorData::invalid_params(format!("no team named {team}"), None))?;
-            paths.push(rel.to_string_lossy().into_owned());
+            paths.push(
+                team_history_path(&repo_path, team).ok_or_else(|| {
+                    ErrorData::invalid_params(format!("no team named {team}"), None)
+                })?,
+            );
         }
         let limit = params.limit.unwrap_or(60);
         run_blocking_json("context_repo_history", move || {
@@ -12799,6 +12799,15 @@ impl<T> WithRepo<T> {
             repo_path: repo_path.to_string_lossy().into_owned(),
         }
     }
+}
+
+/// The repo-relative folder `context_repo_history` filters on for `team`: its content
+/// folder in an Old repo, the repo-level one in a New repo. `None` if it is not inside `repo`.
+fn team_history_path(repo: &Path, team: &str) -> Option<String> {
+    let content =
+        crate::context_repo::team_view_dir(repo, team, crate::context_repo::DirKind::Content);
+    let rel = content.strip_prefix(repo).ok()?;
+    Some(rel.to_string_lossy().into_owned())
 }
 
 async fn run_blocking_json<T, F>(label: &str, f: F) -> Result<CallToolResult, ErrorData>
@@ -22531,5 +22540,25 @@ mod agent_account_tool_tests {
         let describe = |name: &str| router.get(name).unwrap().description.clone().unwrap();
         assert!(describe("pin").contains("message:{from,createdAtMs,text,contentType?,summary?}"));
         assert!(describe("pin").contains("2,000"));
+    }
+}
+
+#[cfg(test)]
+mod team_history_path_tests {
+    use super::*;
+    use crate::context_repo::{test_repo, ContextLayout};
+
+    #[test]
+    fn the_history_filter_is_the_teams_content_in_an_old_repo_and_the_roots_in_a_new_one() {
+        let old = test_repo(ContextLayout::Old, &["web"]);
+        assert_eq!(
+            team_history_path(old.path(), "web").as_deref(),
+            Some("web/content")
+        );
+        let new = test_repo(ContextLayout::New, &[]);
+        assert_eq!(
+            team_history_path(new.path(), "web").as_deref(),
+            Some("content")
+        );
     }
 }

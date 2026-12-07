@@ -21,7 +21,7 @@ use crate::commands::source_repo_add::{
     add_source_repo_to_team, resolve_tracked_repo, team_source_repos, AddRepoError, AddRepoInput,
     AttachmentEnv, TrackedSourceRepo,
 };
-use crate::context_repo::{path_to_org_root, path_to_team_content_dir};
+use crate::context_repo::{path_to_org_root, team_view_dir, DirKind};
 use crate::domain::{Attachment, Principal, SourceRepoSlug, Team};
 
 pub(crate) use super::tool_envelope::ToolEnvelope;
@@ -346,7 +346,7 @@ fn describe_team(
     team: &Team,
     by_remote: &HashMap<String, Attachment>,
 ) -> SetupTeam {
-    let content_dir = path_to_team_content_dir(org_root, &team.name);
+    let content_dir = team_view_dir(org_root, &team.name, DirKind::Content);
     SetupTeam {
         name: team.name.clone(),
         archived: team.archived,
@@ -765,6 +765,7 @@ pub(crate) async fn remove_source_repo<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::context_repo::path_to_team_content_dir;
     use std::sync::{Arc, Mutex};
 
     const ORG: &str = "acme/context";
@@ -794,6 +795,18 @@ mod tests {
         // `.git` marks the directory as a cloned context repo for discovery.
         git2::Repository::init(&org_root).unwrap();
         org_root
+    }
+
+    #[test]
+    fn a_team_is_synced_by_its_own_folder_in_an_old_repo_and_the_roots_in_a_new_one() {
+        use crate::context_repo::{test_repo, ContextLayout};
+        let team = |name: &str| Team::new(name.to_string(), Vec::new()).unwrap();
+        let by_remote = HashMap::new();
+        let old = test_repo(ContextLayout::Old, &["backend"]);
+        assert!(describe_team(old.path(), &team("backend"), &by_remote).synced);
+        assert!(!describe_team(old.path(), &team("frontend"), &by_remote).synced);
+        let new = test_repo(ContextLayout::New, &[]);
+        assert!(describe_team(new.path(), &team("backend"), &by_remote).synced);
     }
 
     fn params(org: &str, team: &str) -> SetActiveTeamParams {
