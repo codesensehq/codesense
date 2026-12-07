@@ -159,6 +159,126 @@ describe("CodeEditor — editing", () => {
   });
 });
 
+describe("CodeEditor — outside-change line flash", () => {
+  const flashed = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll(".cm-outside-flash-line")).map((el) => el.textContent);
+
+  it("flashes the lines an outside value change touched, for the time asked, and no others", async () => {
+    const { container, rerender } = render(
+      <CodeEditor
+        value={"one\ntwo\nthree\nfour"}
+        onChange={() => {}}
+        flashOutsideChangeMs={3000}
+      />,
+    );
+    await waitForReady(container);
+    expect(flashed(container)).toEqual([]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      rerender(
+        <CodeEditor
+          value={"one\nTWO\nthree\nfour"}
+          onChange={() => {}}
+          flashOutsideChangeMs={3000}
+        />,
+      );
+      await act(async () => {});
+      expect(flashed(container)).toEqual(["TWO"]);
+      act(() => void vi.advanceTimersByTime(2999));
+      expect(flashed(container)).toEqual(["TWO"]);
+      act(() => void vi.advanceTimersByTime(1));
+      expect(flashed(container)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flashes the line of a deletion, and every line of a multi-line insert", async () => {
+    const { container, rerender } = render(
+      <CodeEditor value={"a\nb\nc"} onChange={() => {}} flashOutsideChangeMs={3000} />,
+    );
+    await waitForReady(container);
+    rerender(
+      <CodeEditor value={"a\nX\nY\nb\nc"} onChange={() => {}} flashOutsideChangeMs={3000} />,
+    );
+    await waitFor(() => expect(flashed(container)).toEqual(["X", "Y"]));
+  });
+
+  it("does not flash a first fill, the user's own typing, or when not asked to", async () => {
+    const handleRef = createRef<CodeEditorHandle | null>();
+    const { container, rerender } = render(
+      <CodeEditor ref={handleRef} value="" onChange={() => {}} flashOutsideChangeMs={3000} />,
+    );
+    await waitForReady(container);
+    rerender(
+      <CodeEditor
+        ref={handleRef}
+        value={"loaded\ntext"}
+        onChange={() => {}}
+        flashOutsideChangeMs={3000}
+      />,
+    );
+    await waitFor(() => expect(handleRef.current?.getValue()).toBe("loaded\ntext"));
+    expect(flashed(container)).toEqual([]);
+
+    const plain = render(<CodeEditor value={"x\ny"} onChange={() => {}} />);
+    await waitForReady(plain.container);
+    plain.rerender(<CodeEditor value={"x\nZ"} onChange={() => {}} />);
+    await waitFor(() => expect(plain.container.textContent).toContain("Z"));
+    expect(flashed(plain.container)).toEqual([]);
+  });
+});
+
+describe("CodeEditor — formatting edits", () => {
+  async function mount(value: string, select?: [number, number]) {
+    const handleRef = createRef<CodeEditorHandle | null>();
+    const onChange = vi.fn();
+    const { container } = render(<CodeEditor ref={handleRef} value={value} onChange={onChange} />);
+    await waitForReady(container);
+    await waitFor(() => expect(handleRef.current).toBeTruthy());
+    if (select) {
+      const view = (handleRef.current as CodeEditorHandle).getState();
+      void view;
+      handleRef.current?.setSelection({
+        from: { line: 0, ch: select[0] },
+        to: { line: 0, ch: select[1] },
+      });
+    }
+    return { handle: handleRef.current as CodeEditorHandle, onChange };
+  }
+
+  it("wraps a selection, and takes the same wrapping off again", async () => {
+    const { handle, onChange } = await mount("make bold", [5, 9]);
+    handle.wrapSelection("**");
+    expect(handle.getValue()).toBe("make **bold**");
+    expect(onChange).toHaveBeenLastCalledWith("make **bold**");
+    handle.wrapSelection("**");
+    expect(handle.getValue()).toBe("make bold");
+  });
+
+  it("puts the cursor between the marks of an empty selection", async () => {
+    const { handle } = await mount("", undefined);
+    handle.wrapSelection("[", "](url)");
+    expect(handle.getValue()).toBe("[](url)");
+    expect(handle.getCursor()).toEqual({ line: 0, ch: 1 });
+  });
+
+  it("prefixes every touched line, and unprefixes when all have it", async () => {
+    const { handle } = await mount("one\ntwo");
+    handle.setSelection({ from: { line: 0, ch: 0 }, to: { line: 1, ch: 3 } });
+    handle.prefixLines("- ");
+    expect(handle.getValue()).toBe("- one\n- two");
+    handle.prefixLines("- ");
+    expect(handle.getValue()).toBe("one\ntwo");
+  });
+
+  it("inserts text over the selection", async () => {
+    const { handle } = await mount("a b", [1, 2]);
+    handle.insertText("\n");
+    expect(handle.getValue()).toBe("a\nb");
+  });
+});
+
 describe("CodeEditor — save semantics", () => {
   it("calls onSave on Cmd+S and marks the event defaultPrevented (M-6)", async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);

@@ -48,6 +48,16 @@ export function registerFileApp(spec: FileAppSpec): void {
   specs.set(spec.id, spec);
 }
 
+/** Fills a registered type's slots (the viewer owns the components, this module only the shape);
+ *  does nothing for an id nobody registered. */
+export function setFileAppSlots(
+  id: FileAppSpec["id"],
+  slots: Pick<FileAppSpec, "appBar" | "statusLine" | "typeMenu">,
+): void {
+  const spec = specs.get(id);
+  if (spec) specs.set(id, { ...spec, ...slots });
+}
+
 /** The registered specs, in registration order. */
 export function fileApps(): readonly FileAppSpec[] {
   return [...specs.values()];
@@ -66,10 +76,17 @@ export function fileAppOf(path: string): FileAppSpec | null {
   return (id && specs.get(id)) ?? null;
 }
 
-// The four file apps of the first slice. Only Markdown saves its own text so far; a code tile
-// turns to "auto" with its editor, and an HTML file stays a page.
+/** Rendered · Source, for the files that show as a page and have text under it. */
+export const RENDERED_SOURCE_MODES: readonly FileAppMode[] = [
+  { id: "rendered", label: "Rendered" },
+  { id: "source", label: "Source", key: "⇧⌘V" },
+];
+
+// The four file apps of the first slice. Markdown and HTML save their text from Source (their
+// Rendered mode is read-only, so it shows no save state), and code saves from its editor.
+// The slot components (`appBar`, `statusLine`) are registered by the viewer, which draws them.
 // TODO(registry): move these into each type's registration once the tile registry lands.
-registerFileApp({ id: "markdown", label: "Markdown", save: "auto" });
-registerFileApp({ id: "html", label: "HTML", save: "none" });
-registerFileApp({ id: "code", label: "Code", save: "none" });
+registerFileApp({ id: "markdown", label: "Markdown", save: "auto", modes: RENDERED_SOURCE_MODES });
+registerFileApp({ id: "html", label: "HTML", save: "auto", modes: RENDERED_SOURCE_MODES });
+registerFileApp({ id: "code", label: "Code", save: "auto" });
 registerFileApp({ id: "excalidraw", label: "Excalidraw", save: "auto" });

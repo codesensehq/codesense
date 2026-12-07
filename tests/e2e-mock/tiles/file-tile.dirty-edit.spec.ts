@@ -58,12 +58,9 @@ const noDiscardDialog = (page: Page) =>
     hasText: "Discard unsaved edits?",
   });
 
-/** Turns the tile's source mode on from its ⋯ menu (the stopgap until the mode switch lands). */
-async function editSource(page: Page, cell: string, name: string) {
-  await shownFrame(page, cell)
-    .getByRole("button", { name: `More for ${name}` })
-    .click();
-  await page.getByRole("menuitem", { name: "Edit source" }).click();
+/** Turns the tile's source mode on from the Rendered · Source switch in its tab bar. */
+async function editSource(page: Page, cell: string, _name: string) {
+  await shownFrame(page, cell).getByRole("radio", { name: "Source" }).click();
 }
 
 /** Opens `key` as a tab of the focused tile, as the app's opens do. */

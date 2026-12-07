@@ -138,6 +138,10 @@ export interface WorktreeFilePaneProps {
   /** Whether the file is a story file hydrated from the team's context (only
    *  then does html render); `null` until the worktree's set is known. */
   hydrated: boolean | null;
+  /** The pane is a file tile's code body: a file it won't open says what a code tile always has
+   *  ("File too large to view", "Binary file — no preview"), `onEdited` hears each edit (the tile
+   *  autosaves from it) and `flashOutsideChangeMs` flashes the lines an outside write changed. */
+  tile?: { onEdited?: () => void; flashOutsideChangeMs?: number };
 }
 
 /**
@@ -161,6 +165,7 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
   registerApi,
   wrapOverride,
   hydrated,
+  tile,
 }: WorktreeFilePaneProps) {
   const editor = useFileEditor(file, changedNonce, {
     write: backend.write,
@@ -511,14 +516,22 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
           }
         />
       )}
-      {state.kind === "placeholder" && state.message === TOO_LARGE_MESSAGE && (
+      {state.kind === "placeholder" && state.message === TOO_LARGE_MESSAGE && !tile && (
         <TooLargeState name={name} size={file.size} />
       )}
-      {state.kind === "placeholder" && state.message !== TOO_LARGE_MESSAGE && (
+      {state.kind === "placeholder" && (state.message !== TOO_LARGE_MESSAGE || tile) && (
         <FileWarningPlaceholder
-          message={state.message}
+          message={
+            tile && state.message === TOO_LARGE_MESSAGE ? "File too large to view" : state.message
+          }
           filename={name}
-          testId="worktree-file-placeholder"
+          testId={
+            !tile
+              ? "worktree-file-placeholder"
+              : state.message === TOO_LARGE_MESSAGE
+                ? "code-view-too-large"
+                : "code-view-binary"
+          }
         />
       )}
       {state.kind === "removed" && (
@@ -542,9 +555,13 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
           key={id}
           ref={attachEditor}
           value={buffer}
-          onChange={setBuffer}
+          onChange={(next) => {
+            setBuffer(next);
+            tile?.onEdited?.();
+          }}
           onSave={save}
           path={file.path}
+          flashOutsideChangeMs={tile?.flashOutsideChangeMs}
           gutters
           lineWrap={lineWrap}
           folding={affordances.folding}

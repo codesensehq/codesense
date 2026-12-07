@@ -44,11 +44,8 @@ async function openNote(page: Parameters<typeof openFileTiles>[0], tree = leaf(N
 }
 
 const sourceMode = async (page: Parameters<typeof openFileTiles>[0]) => {
-  await shownFrame(page, NOTE).getByRole("button", { name: "More for note.md" }).click();
-  await page.getByRole("menuitem", { name: "Edit source" }).click();
-  // The menu hands focus back to ⋯ as it closes; let the editor mount before typing into it.
+  await shownFrame(page, NOTE).getByRole("radio", { name: "Source" }).click();
   await expect(shownFrame(page, NOTE).locator(".cm-content")).toContainText("The first paragraph.");
-  await expect(page.getByRole("menu")).toHaveCount(0);
 };
 
 test("an edited Markdown tile saves itself, with no Edit, Save or Done @p1", async ({ page }) => {
@@ -77,16 +74,50 @@ test("under 420 px the bar keeps the save state, ⋯ and ✕, and minimize folds
   // Three tiles side by side at 1500 px leave the note's tile about 400 px wide.
   await openNote(page, split("row", [leaf(NOTE), leaf(SIDE_A), leaf(SIDE_B)]));
   await page.setViewportSize({ width: 1500, height: 900 });
-  await sourceMode(page);
+  // The switch folds into ⋯ at this width: Source is a radio item there.
+  await shownFrame(page, NOTE).getByRole("button", { name: "More for note.md" }).click();
+  await page.getByRole("menuitemradio", { name: "Source" }).click();
+  await expect(shownFrame(page, NOTE).locator(".cm-content")).toContainText("The first paragraph.");
   await shownFrame(page, NOTE).locator(".cm-content").click();
   await page.keyboard.type("x");
   const frame = shownFrame(page, NOTE);
   await expect.poll(async () => (await frame.boundingBox())?.width ?? 0).toBeLessThan(420);
   const cluster = frame.locator("[data-tile-controls]");
   await expect(cluster.getByTestId("file-save-state")).toBeVisible();
+  await expect(cluster.getByRole("radio")).toHaveCount(0);
   await expect(cluster.getByRole("button", { name: "More for note.md" })).toBeVisible();
   await expect(
     cluster.getByRole("button", { name: /^(Close note\.md|Unsaved, close)$/ }),
   ).toBeVisible();
   await expect(cluster.getByRole("button", { name: "Minimize group" })).toHaveCount(0);
+});
+
+test("⇧⌘V switches Rendered and Source, and the Markdown bar shows only in Source @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openNote(page);
+  const frame = shownFrame(page, NOTE);
+  const bar = frame.getByTestId("markdown-app-bar");
+  const radio = (name: string) => frame.getByRole("radio", { name });
+  await expect(radio("Rendered")).toHaveAttribute("aria-checked", "true");
+  await expect(bar).toHaveCount(0);
+
+  await frame.getByRole("tab", { name: /note\.md/ }).click();
+  await page.keyboard.press("Meta+Shift+V");
+  await expect(radio("Source")).toHaveAttribute("aria-checked", "true");
+  await expect(frame.locator(".cm-content")).toContainText("The first paragraph.");
+  await expect(bar).toBeVisible();
+  expect((await bar.boundingBox())?.height).toBe(28);
+  await expect(bar.getByRole("button")).toHaveCount(7);
+
+  await frame.locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await bar.getByRole("button", { name: "Heading" }).click();
+  await expect(frame.locator(".cm-content")).toContainText("## # Note");
+
+  await page.keyboard.press("Meta+Shift+V");
+  await expect(radio("Rendered")).toHaveAttribute("aria-checked", "true");
+  await expect(bar).toHaveCount(0);
+  await expect(frame.getByRole("heading", { name: "Note", exact: true })).toBeVisible();
 });

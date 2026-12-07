@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * A file tab's own items, on its right-click menu and in its tile's ⋯ while it is the shown tab:
- * Related ▸, Metadata, Copy path, Export to PDF, Snapshot to context (HTML only, while its page is
+ * Rendered · Source (only in a tile too narrow to draw the switch in its bar), Related ▸, Metadata, Copy path, Export to PDF, Snapshot to context (HTML only, while its page is
  * live), then Show team version while the tile shows a
  * private override (Show private version once the team's file shows). Metadata opens the tile's
  * band, which its body draws. Metadata and the version item are hidden while the tile edits, so
@@ -13,12 +13,14 @@ import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
 import { notYetAvailableSentence, useCapability } from "@/shared/lib/capabilities";
 import { requestSnapshot, useCanSnapshot } from "@/shared/lib/snapshot-request";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
+import { fileAppOf } from "@/shared/tiling/file-app";
 
 import { canExportToPdf, exportViewerToPdf } from "../lib/export-pdf";
-import { isMarkdownFile, useTileDocFile } from "../lib/tile-doc-file";
-import { toggleTileFileEditing, useTileFileEditing, type FileCopy } from "../lib/tile-file-edit";
+import { useTileDocFile } from "../lib/tile-doc-file";
+import { useTileFileEditing, type FileCopy } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
 import { showTilePrivateVersion, useTilePrivateOverride } from "../lib/tile-private-override";
+import { FileModeItems } from "./file-mode-switch";
 import { FileRelatedMenu } from "./file-related-menu";
 
 export function FileTabMenu({ tileKey, copy = "tiles" }: { tileKey: string; copy?: FileCopy }) {
@@ -30,14 +32,10 @@ export function FileTabMenu({ tileKey, copy = "tiles" }: { tileKey: string; copy
   const mine = useTilePrivateOverride(tileKey);
   const canSnapshot = useCanSnapshot(file?.filePath ?? "");
   if (!file) return null;
+  const spec = fileAppOf(file.filePath);
   return (
     <>
-      {/* TODO(modes): stopgap for the Rendered/Source switch (a later change); remove with it. */}
-      {isMarkdownFile(file.filePath) && (
-        <DropdownMenuItem onSelect={() => toggleTileFileEditing(tileKey, copy)}>
-          {editing ? "Show rendered" : "Edit source"}
-        </DropdownMenuItem>
-      )}
+      {spec?.modes && <FileModeItems tileKey={tileKey} modes={spec.modes} copy={copy} />}
       <FileRelatedMenu tileKey={tileKey} file={file} />
       {!editing && (
         <DropdownMenuCheckboxItem

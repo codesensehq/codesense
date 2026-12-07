@@ -81,15 +81,25 @@ describe("a diff tab's ‹ › in a narrow tile", () => {
 });
 
 describe("a file tab's controls", () => {
-  it("are the save state, with no Edit or Done: Read only on an HTML file, nothing on an untouched Markdown file", () => {
-    const md = render(
-      <div data-testid="md">{controlsOfTab("doc:acme:core/notes.md", vi.fn())}</div>,
-    );
-    expect(screen.queryByRole("button", { name: /^(Edit|Done)$/ })).toBeNull();
-    expect(screen.queryByTestId("file-save-state")).toBeNull();
-    md.unmount();
-    render(<>{controlsOfTab("doc:acme:core/board.html", vi.fn())}</>);
-    expect(screen.getByTestId("file-save-state").textContent).toBe("Read only");
+  it("are the mode switch then the save state, with no Edit or Done: nothing is said of an untouched file", () => {
+    for (const key of ["doc:acme:core/notes.md", "doc:acme:core/board.html"]) {
+      const view = render(<div>{controlsOfTab(key, vi.fn())}</div>);
+      expect(screen.queryByRole("button", { name: /^(Edit|Done)$/ })).toBeNull();
+      expect(screen.queryByTestId("file-save-state")).toBeNull();
+      expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual([
+        "Rendered",
+        "Source",
+      ]);
+      view.unmount();
+    }
+  });
+
+  it("are the save state alone for a code file, in a team's content or outside it", () => {
+    for (const key of ["doc:acme:core/app.ts", "docpath:acme:core/repo/app.ts"]) {
+      const view = render(<div>{controlsOfTab(key, vi.fn())}</div>);
+      expect(screen.queryByRole("radio")).toBeNull();
+      view.unmount();
+    }
   });
 });
 

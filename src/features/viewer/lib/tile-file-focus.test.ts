@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * The focused file tile owns find and edit with tiles on: ⌘F docks find in the file its focused
- * tile shows and ⌘E edits a markdown file there; with no file tile focused (flag off, focus
- * outside the tiles, or a tile showing another kind) both return false and today's find and edit
- * run. ⌘⇧E exports the focused tile's file, never another. A frame's focus message focuses the tile holding that frame, and only that frame's.
+ * The focused file tile owns find and its Rendered · Source mode with tiles on: ⌘F docks find in
+ * the file its focused tile shows and ⇧⌘V switches a Markdown or HTML file there; with no file tile
+ * focused (flag off, focus outside the tiles, or a tile showing another kind) both return false
+ * and today's find and switch run. ⌘⇧E exports the focused tile's file, never another. A frame's focus message focuses the tile holding that frame, and only that frame's.
  */
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,10 +22,10 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 
 import { isTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
 import {
-  editFocusedFileTile,
   exportFocusedFileTile,
   focusedFileTileKey,
   openFindInFocusedFileTile,
+  toggleModeOfFocusedFileTile,
   useFrameFocusesTile,
 } from "./tile-file-focus";
 import { resetTileFilePanelsForTests, useTileFilePanel } from "./tile-file-panels";
@@ -33,6 +33,7 @@ import { resetTileFilePanelsForTests, useTileFilePanel } from "./tile-file-panel
 const TEAM = "acme:default";
 const MD = "doc:acme:default/team-handbook.md";
 const HTML = "doc:acme:default/board.html";
+const CODE = "doc:acme:default/app.ts";
 const SHELL = "shell:t1";
 
 const findOpen = (key: string) => renderHook(() => useTileFilePanel(key, "find")).result.current;
@@ -61,7 +62,7 @@ describe("the focused file tile", () => {
   it("is none with no tile focused (flag off, or focus outside the tiles)", () => {
     expect(focusedFileTileKey(TEAM)).toBeNull();
     expect(openFindInFocusedFileTile(TEAM)).toBe(false);
-    expect(editFocusedFileTile(TEAM)).toBe(false);
+    expect(toggleModeOfFocusedFileTile(TEAM)).toBe(false);
   });
 
   it("is none when the focused tile shows another kind", () => {
@@ -71,7 +72,7 @@ describe("the focused file tile", () => {
   });
 });
 
-describe("⌘F and ⌘E with a file tile focused", () => {
+describe("⌘F and ⇧⌘V with a file tile focused", () => {
   it("⌘F docks find in the focused tile alone", () => {
     tile.focused = MD;
     expect(openFindInFocusedFileTile(TEAM)).toBe(true);
@@ -79,16 +80,24 @@ describe("⌘F and ⌘E with a file tile focused", () => {
     expect(findOpen(HTML)).toBe(false);
   });
 
-  it("⌘E edits a markdown file's tile", () => {
+  it("⇧⌘V switches a markdown file's tile between Rendered and Source", async () => {
     tile.focused = MD;
-    expect(editFocusedFileTile(TEAM)).toBe(true);
+    expect(toggleModeOfFocusedFileTile(TEAM)).toBe(true);
     expect(isTileFileEditing(MD)).toBe(true);
+    toggleModeOfFocusedFileTile(TEAM);
+    await vi.waitFor(() => expect(isTileFileEditing(MD)).toBe(false));
   });
 
-  it("⌘E on an HTML file's tile is taken and edits nothing (an HTML file has no Edit)", () => {
+  it("⇧⌘V switches an HTML file's tile too", () => {
     tile.focused = HTML;
-    expect(editFocusedFileTile(TEAM)).toBe(true);
-    expect(isTileFileEditing(HTML)).toBe(false);
+    expect(toggleModeOfFocusedFileTile(TEAM)).toBe(true);
+    expect(isTileFileEditing(HTML)).toBe(true);
+  });
+
+  it("⇧⌘V on a code file's tile is taken and switches nothing (code has no modes)", () => {
+    tile.focused = CODE;
+    expect(toggleModeOfFocusedFileTile(TEAM)).toBe(true);
+    expect(isTileFileEditing(CODE)).toBe(false);
   });
 });
 

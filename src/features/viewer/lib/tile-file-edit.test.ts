@@ -12,7 +12,10 @@ import {
   resetTileFileEditForTests,
   setTileFileEditing,
   leaveTileFileEditing,
-  toggleTileFileEditing,
+  setTileFileMode,
+  tileFileModeOf,
+  toggleTileFileMode,
+  useTileFileMode,
   useTileFileEditing,
 } from "./tile-file-edit";
 
@@ -57,12 +60,47 @@ describe("a file tile's edit mode", () => {
   });
 
   it("toggles on at once and off through the save", async () => {
-    toggleTileFileEditing(NOTES);
+    toggleTileFileMode(NOTES);
     expect(isTileFileEditing(NOTES)).toBe(true);
-    toggleTileFileEditing(NOTES);
+    toggleTileFileMode(NOTES);
     await Promise.resolve();
     await Promise.resolve();
     expect(isTileFileEditing(NOTES)).toBe(false);
+  });
+});
+
+describe("a file tile's Rendered · Source mode", () => {
+  it("is Rendered until Source is chosen, and is the edit flag of that tile", async () => {
+    expect(tileFileModeOf(NOTES)).toBe("rendered");
+    await setTileFileMode(NOTES, "source");
+    expect(tileFileModeOf(NOTES)).toBe("source");
+    expect(isTileFileEditing(NOTES)).toBe(true);
+    expect(tileFileModeOf(PLAN)).toBe("rendered");
+  });
+
+  it("goes back to Rendered only after the text is saved", async () => {
+    await setTileFileMode(NOTES, "source");
+    registerTileFlush(NOTES, "tiles", () => Promise.resolve("Disk is full."));
+    expect(await setTileFileMode(NOTES, "rendered")).toBe("Disk is full.");
+    expect(tileFileModeOf(NOTES)).toBe("source");
+    registerTileFlush(NOTES, "tiles", () => Promise.resolve(null));
+    expect(await setTileFileMode(NOTES, "rendered")).toBeNull();
+    expect(tileFileModeOf(NOTES)).toBe("rendered");
+  });
+
+  it("redraws a reader of that tile's mode", async () => {
+    const notes = renderHook(() => useTileFileMode(NOTES));
+    expect(notes.result.current).toBe("rendered");
+    await act(async () => void (await toggleTileFileMode(NOTES)));
+    expect(notes.result.current).toBe("source");
+    await act(async () => void (await toggleTileFileMode(NOTES)));
+    expect(notes.result.current).toBe("rendered");
+  });
+
+  it("keeps each copy's mode of one file apart", async () => {
+    await setTileFileMode(NOTES, "source", "area");
+    expect(tileFileModeOf(NOTES, "area")).toBe("source");
+    expect(tileFileModeOf(NOTES, "tiles")).toBe("rendered");
   });
 });
 

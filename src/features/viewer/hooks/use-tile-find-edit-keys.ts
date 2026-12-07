@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: MIT
 /**
- * ⌘F and the edit request (⌘E, File ▸ Edit File, a dashboard's Edit source) for a team's view:
- * a focused file tile takes each first, finding or editing in its own file; otherwise the
- * viewer's own `find` and `edit` run, when the view passes them. Only the active team's keys
- * act (`isScopeActive`), as every viewer key does.
+ * ⌘F, ⇧⌘V and the edit request (⌘E, File ▸ Edit File, a dashboard's Edit source) for a team's
+ * view: a focused file tile takes each first, finding in its own file, switching its own
+ * Rendered · Source mode, and taking the edit request without acting on it (a tile has no Edit: it
+ * saves itself, and Source is the switch's); otherwise the viewer's own `find` and `edit` run, when
+ * the view passes them. Only the active team's keys act (`isScopeActive`), as every viewer key
+ * does.
  */
 import { useEffect, useRef } from "react";
 
 import { isRowPopupFocused } from "@/shared/lib/focus-utils";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { isViewToggleChord } from "../components/worktree-editor/worktree-view-mode";
 import { isScopeActive } from "@/shared/lib/warm-scopes";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { editFocusedFileTile, openFindInFocusedFileTile } from "../lib/tile-file-focus";
+import {
+  focusedFileTileKey,
+  openFindInFocusedFileTile,
+  toggleModeOfFocusedFileTile,
+} from "../lib/tile-file-focus";
 
 /** The viewer's own find and edit, for when no file tile is focused. */
 export interface ViewerFindEdit {
@@ -42,6 +49,20 @@ export function useTileFindEditKeys(teamKey: string, viewer?: ViewerFindEdit): v
     return () => document.removeEventListener("keydown", handler);
   }, [teamKey]);
 
+  // ⇧⌘V: Rendered ⇄ Source in a focused Markdown or HTML tile. Pasting with the current style stays
+  // the text fields' own (the find bar, the metadata band), and a canvas keeps its plain paste.
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!isScopeActive(teamKey) || !isViewToggleChord(e)) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest(".excalidraw")) return;
+      if (target?.closest("input, textarea, [contenteditable='true']:not(.cm-content)")) return;
+      if (toggleModeOfFocusedFileTile(teamKey)) e.preventDefault();
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [teamKey]);
+
   // The edit request is the store's (the registry can't reach the view). This team's request is
   // honored once per nonce; the ref starts at the current nonce, so a request from before the
   // mount never starts an edit. The nonce is global and only grows, so skipping another team's
@@ -52,7 +73,8 @@ export function useTileFindEditKeys(teamKey: string, viewer?: ViewerFindEdit): v
     if (!editFileRequest || editFileRequest.teamKey !== teamKey) return;
     if (editFileRequest.nonce === handledNonceRef.current) return;
     handledNonceRef.current = editFileRequest.nonce;
-    if (editFocusedFileTile(teamKey)) return;
+    // A focused file tile takes the request and does nothing: the viewer's file stays untouched.
+    if (focusedFileTileKey(teamKey)) return;
     viewerRef.current?.edit();
   }, [editFileRequest, teamKey]);
 }

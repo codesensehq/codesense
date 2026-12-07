@@ -3,8 +3,8 @@
  * A file app's part of its tile's tab bar, in the order the frame sets: the mode switch (only for a
  * type with `modes`), then the save state, then the bar's own ⋯ – □ ×. The save state is quiet
  * text: Edited (with a dot), Saving…, Saved (which fades after 2 s), the error in words when a
- * save failed, or a Read only chip for a type that doesn't save. A file that is shown and
- * unchanged says nothing.
+ * save failed, or a Read only chip for a type that doesn't save and for a file the app won't edit
+ * (binary, too large). A file that is shown and unchanged says nothing.
  */
 import { useEffect, useState } from "react";
 
@@ -13,6 +13,7 @@ import { useFileSaveState } from "@/shared/tiling/file-save-state";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
 import { useTileDocFile } from "../lib/tile-doc-file";
+import { FileModeSwitch } from "./file-mode-switch";
 
 /** How long "Saved" stays before it fades. */
 export const SAVED_FADE_MS = 2000;
@@ -24,12 +25,13 @@ export function FileAppControls({ tileKey }: { tileKey: string }) {
   const ref = tileRefOfKey(tileKey);
   // The save state is keyed by the file's own path, which the editor and the canvas report by.
   const file = useTileDocFile(tileKey);
-  if (ref?.kind !== "file" || !file) return null;
+  if ((ref?.kind !== "file" && ref?.kind !== "path") || !file) return null;
   const spec = fileAppOf(file.filePath);
-  if (!spec) return null;
+  // A file outside the team's content is a file app only as code; its other types draw in the viewer.
+  if (!spec || (ref.kind === "path" && spec.id !== "code")) return null;
   return (
     <>
-      {/* The mode switch goes here, for a type that registers `modes`; none do yet. */}
+      {spec.modes && <FileModeSwitch tileKey={tileKey} modes={spec.modes} />}
       {spec.save === "auto" ? <SaveState path={file.filePath} spec={spec} /> : <ReadOnlyChip />}
     </>
   );
@@ -58,6 +60,7 @@ function SaveState({ path }: { path: string; spec: FileAppSpec }) {
     return () => clearTimeout(t);
   }, [saved]);
   if (state.kind === "idle" || (saved && faded)) return null;
+  if (state.kind === "readonly") return <ReadOnlyChip />;
   switch (state.kind) {
     case "edited":
       return (

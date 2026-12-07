@@ -9,6 +9,7 @@ import type { ViewSnapshot } from "@/shared/lib/view-snapshot";
 
 import { getCodeMirror, type CmModule, type LanguageId } from "./cm-loader";
 import { buildLanguageExtension } from "./language-detection";
+import { createFlashController, minimalChange, type FlashController } from "./live-diff";
 import { MONO_FONT_STACK } from "./editor-affordances";
 import { lightTheme } from "./themes/light";
 import { darkTheme } from "./themes/dark";
@@ -70,6 +71,15 @@ export interface CodeEditorHandle {
   /** Move the cursor to a 1-based line (and optional 1-based column), centred
    *  in view, and focus the editor. Out-of-range input is clamped. */
   revealLine: (line: number, column?: number) => void;
+
+  // Formatting edits for an app bar: ordinary user edits (they reach `onChange` and the undo stack).
+  /** Wraps each selection in `before`/`after` (an empty one gets both, the cursor between); the
+   *  same wrapping already around a selection is taken off instead. */
+  wrapSelection: (before: string, after?: string) => void;
+  /** Puts `prefix` on every line the selection touches, or takes it off when each already has it. */
+  prefixLines: (prefix: string) => void;
+  /** Replaces the selection with `text`, the cursor after it. */
+  insertText: (text: string) => void;
 }
 
 /** Where the cursor is and what is selected — the status bar's readout. */
@@ -156,6 +166,10 @@ export interface UseCodeEditorOptions {
   /** Committed text for the change gutter + overview ruler. `undefined` turns
    *  the gutter off; `null` shows the gutter with no baseline (a new file). */
   changeBaseline?: string | null;
+  /** When an outside change to `value` lands in a filled editor, flash the lines it touched for
+   *  this long (ms). Captured at mount; absent = no flash. A first fill and the user's own typing
+   *  never flash. */
+  flashOutsideChangeMs?: number;
   /** Called (at most once per frame) when the cursor, selection or doc moves. */
   onCursorChange?: (info: CursorInfo) => void;
   /** Surface-specific CM6 extensions composed AFTER SS-14 defaults. */
@@ -192,6 +206,8 @@ interface ViewRefs {
   changeGutterCompartment: InstanceType<CmModule["Compartment"]>;
   /** Whether the host opted into find (`search`); `openSearch` is a no-op without it. */
   searchEnabled: boolean;
+  /** The outside-change flash, when the host asked for one. */
+  outsideFlash: FlashController | null;
   /**
    * E3-H2: stable, non-compartment extensions captured at mount time —
    * drawSelection, highlightActiveLine, saveBinding, keymap,
@@ -414,6 +430,7 @@ export function useCodeEditor(options: UseCodeEditorOptions): UseCodeEditorResul
     onCursorChange,
     customExtensions,
     onBeforeDestroy,
+    flashOutsideChangeMs,
   } = options;
 
   // Mutable refs that closures inside the editor's extensions can read at
@@ -578,7 +595,15 @@ export function useCodeEditor(options: UseCodeEditorOptions): UseCodeEditorResul
         // E3-H2: split stable (non-compartment, non-history) extensions
         // from compartments and history so clearHistory can rebuild
         // state with FRESH history but LIVE compartment values.
+        const outsideFlash =
+          flashOutsideChangeMs && flashOutsideChangeMs > 0
+            ? createFlashController(cm, {
+                className: "cm-outside-flash-line",
+                fadeMs: flashOutsideChangeMs,
+              })
+            : null;
         const stableExtensions: Extension[] = [
+          ...(outsideFlash ? [outsideFlash.extension] : []),
           cm.drawSelection(),
           cm.highlightActiveLine(),
           // Keymaps after defaults so saveBinding sees Cmd+S first. SW-VE-8:
@@ -660,6 +685,7 @@ export function useCodeEditor(options: UseCodeEditorOptions): UseCodeEditorResul
           lineSeparatorCompartment,
           changeGutterCompartment,
           searchEnabled,
+          outsideFlash,
           stableExtensions,
         };
         applyChangeBaseline(cm, view, changeBaselineRef.current);
@@ -696,6 +722,7 @@ export function useCodeEditor(options: UseCodeEditorOptions): UseCodeEditorResul
             /* host owns error UX; never block teardown */
           }
         }
+        r.outsideFlash?.dispose();
         r.view.destroy();
         refs.current = null;
       }
@@ -752,6 +779,11 @@ export function useCodeEditor(options: UseCodeEditorOptions): UseCodeEditorResul
       lastEmittedValueRef.current = value;
       return;
     }
+    // The lines an outside change touched, found against the doc before it is replaced (a doc
+    // is `\n`-joined whatever its line separator, so its positions are the doc's own).
+    const before = r.view.state.doc.toString();
+    const change =
+      r.outsideFlash && before ? minimalChange(before, value.replace(/\r\n/g, "\n")) : null;
     programmaticDispatchRef.current = true;
     try {
       r.view.dispatch({
@@ -766,7 +798,13 @@ export function useCodeEditor(options: UseCodeEditorOptions): UseCodeEditorResul
       programmaticDispatchRef.current = false;
     }
     lastEmittedValueRef.current = value;
-  }, [value]);
+    if (r.outsideFlash && change && flashOutsideChangeMs) {
+      // An insert that ends on a line break stops short of the next, untouched line.
+      const span = change.insert.endsWith("\n") ? change.insert.length - 1 : change.insert.length;
+      const end = Math.min(change.from + span, r.view.state.doc.length);
+      r.outsideFlash.flash(r.view, change.from, end, flashOutsideChangeMs);
+    }
+  }, [value, flashOutsideChangeMs]);
 
   // theme + color-scheme (D-20)
   useEffect(() => {
@@ -946,6 +984,12 @@ function applyChangeBaseline(
   if (baseline === undefined) return;
   const gutter = getChangeGutter(cm);
   view.dispatch({ effects: gutter.setBaseline.of(baseline) });
+}
+
+/** Hands the editor focus back after the edit's own update settles (a focus change inside an
+ *  update would re-enter the view). */
+function refocus(view: CmEditorView): void {
+  queueMicrotask(() => view.focus());
 }
 
 function buildHandle(
@@ -1136,6 +1180,69 @@ function buildHandle(
         effects: r.cm.EditorView.scrollIntoView(pos, { y: "center" }),
       });
       r.view.focus();
+    },
+    wrapSelection: (before, after = before) => {
+      const r = readView();
+      if (!r) return;
+      const { state } = r.view;
+      r.view.dispatch(
+        state.changeByRange((range) => {
+          const text = state.sliceDoc(range.from, range.to);
+          const around = {
+            from: range.from - before.length,
+            to: range.to + after.length,
+          };
+          const wrapped =
+            around.from >= 0 &&
+            around.to <= state.doc.length &&
+            state.sliceDoc(around.from, range.from) === before &&
+            state.sliceDoc(range.to, around.to) === after;
+          if (wrapped && !range.empty) {
+            return {
+              changes: [
+                { from: around.from, to: range.from },
+                { from: range.to, to: around.to },
+              ],
+              range: r.cm.EditorSelection.range(around.from, around.from + text.length),
+            };
+          }
+          return {
+            changes: [
+              { from: range.from, insert: before },
+              { from: range.to, insert: after },
+            ],
+            range: range.empty
+              ? r.cm.EditorSelection.cursor(range.from + before.length)
+              : r.cm.EditorSelection.range(range.from + before.length, range.to + before.length),
+          };
+        }),
+      );
+      refocus(r.view);
+    },
+    prefixLines: (prefix) => {
+      const r = readView();
+      if (!r) return;
+      const { state } = r.view;
+      const starts = new Set<number>();
+      for (const range of state.selection.ranges) {
+        const last = state.doc.lineAt(range.to).number;
+        for (let n = state.doc.lineAt(range.from).number; n <= last; n++)
+          starts.add(state.doc.line(n).from);
+      }
+      const froms = [...starts];
+      const all = froms.every((from) => state.sliceDoc(from, from + prefix.length) === prefix);
+      r.view.dispatch({
+        changes: froms.map((from) =>
+          all ? { from, to: from + prefix.length } : { from, insert: prefix },
+        ),
+      });
+      refocus(r.view);
+    },
+    insertText: (text) => {
+      const r = readView();
+      if (!r) return;
+      r.view.dispatch(r.view.state.replaceSelection(text));
+      refocus(r.view);
     },
   };
 }

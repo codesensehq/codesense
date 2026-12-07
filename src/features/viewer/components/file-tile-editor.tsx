@@ -7,11 +7,13 @@
  */
 import { useCallback, useRef } from "react";
 
+import type { CodeEditorHandle } from "@/shared/components/code-editor";
 import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-path";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { fileViewKey } from "@/shared/lib/view-snapshot";
 
 import { setTileFileDirty } from "../lib/tile-dirty-guard";
+import { setTileEditorHandle } from "../lib/tile-editor-handle";
 import { setTileFileEditing } from "../lib/tile-file-edit";
 import { registerTileFlush, type TileFlush } from "../lib/tile-save-flush";
 import { useFileCopy } from "../lib/tile-file-copy";
@@ -46,6 +48,10 @@ export function FileTileEditor({
     },
     [tileKey, copy],
   );
+  const onEditorHandle = useCallback(
+    (handle: CodeEditorHandle | null) => setTileEditorHandle(tileKey, copy, handle),
+    [tileKey, copy],
+  );
   return (
     <ContextEditorInset
       filePath={filePath}
@@ -57,6 +63,7 @@ export function FileTileEditor({
       viewStateKey={fileViewKey(teamKey, tileKey, copy)}
       frame
       registerFlush={registerFlush}
+      onEditorHandle={onEditorHandle}
     />
   );
 }

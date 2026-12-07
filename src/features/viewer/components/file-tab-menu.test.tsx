@@ -34,6 +34,12 @@ vi.mock("../lib/tile-doc-file", async (original) => ({
   },
 }));
 
+const fit = vi.hoisted(() => ({ folders: true }));
+vi.mock("@/shared/tiling/use-tile-size-class", async (original) => ({
+  ...(await original<typeof import("@/shared/tiling/use-tile-size-class")>()),
+  useTabBarFit: () => ({ folders: fit.folders, agentNames: true, fits: 4 }),
+}));
+
 vi.mock("./file-related-menu", async () => {
   const { DropdownMenuItem } = await import("@/components/ui/dropdown-menu");
   return { FileRelatedMenu: () => <DropdownMenuItem>Related</DropdownMenuItem> };
@@ -61,6 +67,7 @@ beforeEach(() => {
   copy.handleCopy.mockReset();
   pdf.exportViewerToPdf.mockClear();
   cap.on = true;
+  fit.folders = true;
   resetTileFileEditForTests();
   resetTileFilePanelsForTests();
   resetTilePrivateOverridesForTests();
@@ -102,7 +109,6 @@ describe("a file tab's ⋯ items", () => {
   it("are Related, Metadata, Copy path then Export to PDF", async () => {
     const items = await openMenu(NOTES);
     expect(items.map((item) => item.textContent)).toEqual([
-      "Edit source",
       "Related",
       "Metadata",
       "Copy path",
@@ -110,12 +116,27 @@ describe("a file tab's ⋯ items", () => {
     ]);
   });
 
-  it("turn a Markdown file's source mode on and off (a stopgap until the mode switch lands)", async () => {
-    fireEvent.click((await openMenu(NOTES)).find((item) => item.textContent === "Edit source")!);
+  it("have no Edit source or Show rendered item: the tab bar's switch and ⇧⌘V own the mode", async () => {
+    setTileFileEditing(NOTES, true);
+    const labels = (await openMenu(NOTES)).map((item) => item.textContent);
+    expect(labels).not.toContain("Edit source");
+    expect(labels).not.toContain("Show rendered");
+    expect(labels).not.toContain("Rendered");
+  });
+
+  it("carry the Rendered · Source switch in a tile too narrow to draw it, set on the tile's mode flag", async () => {
+    fit.folders = false;
+    const items = await openMenu(NOTES);
+    expect(items.slice(0, 2).map((item) => item.textContent)).toEqual(["Rendered", "Source⇧⌘V"]);
+    expect(items[0]!.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(items[1]!);
     expect(isTileFileEditing(NOTES)).toBe(true);
-    cleanup();
-    const items = (await openMenu(NOTES)).map((item) => item.textContent);
-    expect(items[0]).toBe("Show rendered");
+  });
+
+  it("carry no Rendered · Source items for a file with no modes", async () => {
+    fit.folders = false;
+    const items = await openMenu("doc:acme:core/src/app.ts");
+    expect(items.map((item) => item.textContent)).not.toContain("Rendered");
   });
 
   it("add Snapshot to context for an HTML file only", async () => {

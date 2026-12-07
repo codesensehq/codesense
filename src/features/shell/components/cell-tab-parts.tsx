@@ -122,6 +122,7 @@ export function controlsOfTab(key: string, replace: (to: string) => void): React
     case "diff":
       return <DiffTabControls tileKey={key} onPick={replace} />;
     case "file":
+    case "path":
       return <FileAppControls tileKey={key} />;
     default:
       return undefined;

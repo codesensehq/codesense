@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The focused file tile, with the tiles flag on: the file its focused tile shows, which owns find
- * (⌘F docks find under that tile's bar), edit (⌘E) and export (⌘⇧E). A click anywhere in a file
+ * (⌘F docks find under that tile's bar), its Rendered · Source mode (⇧⌘V) and export (⌘⇧E). A click anywhere in a file
  * tile focuses it: outside a frame its body takes keyboard focus, which feeds the tile-focus
  * store; inside an HTML file's frame the frame reports its focus to the host
  * (`codesense:frame-focus`), and the host focuses the tile holding that frame. Window-local: no
@@ -14,13 +14,14 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { fileAppOf } from "@/shared/tiling/file-app";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { focusedFileAreaKey } from "@/features/shell/file-area/file-area";
 
 import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
-import { isMarkdownFile, readTileDocFile } from "./tile-doc-file";
-import { isTileFileEditing, toggleTileFileEditing } from "./tile-file-edit";
+import { readTileDocFile } from "./tile-doc-file";
+import { isTileFileEditing, toggleTileFileMode } from "./tile-file-edit";
 import { isTilePanelOpenNow, setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
 
@@ -56,15 +57,16 @@ export function toggleMetadataInFocusedFileTile(teamKey = getActiveTeamKey()): b
   return true;
 }
 
-/** ⌘E with a file tile focused: a markdown file's tile toggles its source mode (an HTML file has none). False
- *  when no file tile is focused, so the caller keeps today's edit. */
-export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+/** ⇧⌘V with a file tile focused: switches a Markdown or HTML tile between Rendered and Source,
+ *  the same flag the tab bar's switch sets. A file with no modes (code, a drawing) takes the key
+ *  and does nothing. False when no file tile is focused, so the caller keeps today's ⇧⌘V. */
+export function toggleModeOfFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const key = focusedFileTileKey(teamKey);
   if (!key) return false;
   const ref = tileRefOfKey(key);
-  // Focus in the file area edits the area's copy; a file also in the tiles keeps its own mode.
+  // Focus in the file area switches the area's copy; a file also in the tiles keeps its own mode.
   const copy = focusedFileAreaKey() ? "area" : "tiles";
-  if (ref?.kind === "file" && isMarkdownFile(ref.path)) toggleTileFileEditing(key, copy);
+  if (ref?.kind === "file" && fileAppOf(ref.path)?.modes) void toggleTileFileMode(key, copy);
   return true;
 }
 
