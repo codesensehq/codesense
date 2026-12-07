@@ -3359,6 +3359,8 @@ button.ibx-media-open {
   --cs-sidebar-fg: var(--cs-sidebar-text);
   --cs-focus-ring: var(--ring);
   --cs-border-control: var(--input);
+  --cs-border-strong: var(--input);
+  --cs-overlay: var(--popover);
   position: relative;
 }
 /* The box's buttons beside Send: GIF, one row with the text at every size. */
@@ -3615,6 +3617,20 @@ button.ibx-media-open {
 /* The picker sits on this box's top edge, at its right (the kit's own placement), so the box
    spans the row: at zero width, "right" is the row's left edge and the picker is off the list. */
 .ibx-rx-pick {
+  /* The reactions' "All emoji" picker sits among the messages, outside the composer boxes that
+     map the kit's --cs-* colours (.ibx-comp, .wc-compose). Without them its surface resolved to
+     nothing and drew over the chat text, so it maps the colours itself, with the app's popover
+     for its surface. */
+  --cs-bg: var(--background);
+  --cs-fg: var(--foreground);
+  --cs-muted-fg: var(--muted-foreground);
+  --cs-border: var(--border);
+  --cs-border-strong: var(--input);
+  --cs-border-control: var(--input);
+  --cs-overlay: var(--popover);
+  --cs-accent: var(--accent);
+  --cs-link: var(--accent);
+  --cs-focus-ring: var(--ring);
   position: absolute;
   left: 0;
   right: 0;

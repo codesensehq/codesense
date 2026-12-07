@@ -5,6 +5,7 @@ import {h,imeKey} from './dom.js';
 import {EMOJI_COPY} from './copy.js';
 import {linkChatStyles} from './mount-ids.js';
 import {loadEmoji,searchEmoji,toneMark,withTone} from './emoji-core.js';
+import {drawableEmoji} from './emoji-support.js';
 
 const EMOJI_ICONS={
  x:[['path',{d:'m6 6 12 12M18 6 6 18'}]],
@@ -57,10 +58,13 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
  let open=false,query='',toneOpen=false,focusAt=[0,0],sections=[],cols=8,tab='recent',observer=null,typing=null;
  const tone=()=>{const t=Number(toneOf());return Number.isInteger(t)&&t>=0&&t<=5?t:0;};
  const hintOf=glyph=>({key:EMOJI_COPY.inserts,note:'',...(hint(glyph)||{})});
+ // Emoji the system font cannot draw (a newer Unicode than it knows) are left out, in the sections, in search and in Recent.
+ const drawable=drawableEmoji(doc);
+ const shownRecents=()=>recents().filter(({e})=>drawable(e));
  const anchorEl=()=>typeof anchor==='function'?anchor():anchor;
 
  function read(){
-  loading??=loadEmoji(load).then(d=>{data=d;failed=false;return d;}).catch(error=>{loading=null;failed=true;throw error;});
+  loading??=loadEmoji(load,drawable).then(d=>{data=d;failed=false;return d;}).catch(error=>{loading=null;failed=true;throw error;});
   return loading;
  }
  const search=h('input',{type:'search',placeholder:EMOJI_COPY.search,'aria-label':EMOJI_COPY.search,'aria-controls':gridId,autocomplete:'off'});
@@ -88,7 +92,7 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
 
  function sectionsNow(){
   if(query.trim())return [{key:'results',label:EMOJI_COPY.results,items:searchEmoji(data,query)}];
-  const recent=recents().map(({e,name,toneable})=>({e,name,toneable:toneable||0}));
+  const recent=shownRecents().map(({e,name,toneable})=>({e,name,toneable:toneable||0}));
   // An empty Recent is not drawn, so the first section always has a cell for the keys to reach.
   return recent.length?[{key:'recent',label:EMOJI_COPY.recentlyUsed,aria:EMOJI_COPY.recent,items:recent},...data.groups]:data.groups;
  }
@@ -123,7 +127,7 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
    selectTab(key);
   }},icon('c-'+key))));
   const recentTab=tabs.querySelector('[data-key="recent"]');
-  if(recentTab)recentTab.hidden=!!data&&!recents().length;
+  if(recentTab)recentTab.hidden=!!data&&!shownRecents().length;
   if(recentTab?.hidden&&tab==='recent')tab=data.groups[0]?.key||tab;
   selectTab(query.trim()?null:tab);
  }

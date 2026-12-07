@@ -7,10 +7,11 @@
 const fold=text=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 
 // loadEmoji(read): the data `read()` resolves to (emoji.json as parsed JSON), as {list, groups}: each emoji with its name and keyword words, and each
-// category with its label and emoji. A failed read rejects with its error.
-export async function loadEmoji(read){
+// category with its label and emoji. A failed read rejects with its error. `keep(glyph)` (default: all) leaves out the emoji it refuses, so an emoji
+// the system cannot draw is in no section and no search.
+export async function loadEmoji(read,keep=()=>true){
  const data=await read();
- const list=data.e.map(([group,e,name,tags,toneable])=>({
+ const list=data.e.filter(([,e])=>keep(e)).map(([group,e,name,tags,toneable])=>({
   group,e,name,
   toneable:toneable===1||Array.isArray(toneable)?toneable:0,
   names:fold(name).split(/[^\p{L}\p{N}+]+/u).filter(Boolean),

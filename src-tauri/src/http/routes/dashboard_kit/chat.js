@@ -2815,9 +2815,9 @@
 
   // src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js
   var fold = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  async function loadEmoji(read) {
+  async function loadEmoji(read, keep = () => true) {
     const data = await read();
-    const list = data.e.map(([group, e, name, tags, toneable]) => ({
+    const list = data.e.filter(([, e]) => keep(e)).map(([group, e, name, tags, toneable]) => ({
       group,
       e,
       name,
@@ -2886,6 +2886,34 @@
   var ONE_EXACT = new RegExp(`^${ONE}$`, "u");
   var ONE_AT = new RegExp(`${ONE}|\\s+`, "uy");
 
+  // src-tauri/src/http/routes/dashboard_kit/chat/emoji-support.js
+  var SIZE = "32px sans-serif";
+  var MISSING = "􏿾";
+  var SPLIT = 1.3;
+  function drawableEmoji(doc) {
+    let ctx = null;
+    try {
+      ctx = doc.createElement("canvas").getContext?.("2d") || null;
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) return () => true;
+    ctx.font = SIZE;
+    const width = (glyph) => ctx.measureText(glyph).width;
+    const one = width("😀"), box = width(MISSING);
+    if (!(one > 0) || Math.abs(one - box) < 0.01) return () => true;
+    const seen = /* @__PURE__ */ new Map();
+    return (glyph) => {
+      let ok = seen.get(glyph);
+      if (ok === void 0) {
+        const w = width(glyph);
+        ok = Math.abs(w - box) >= 0.01 && w <= one * SPLIT;
+        seen.set(glyph, ok);
+      }
+      return ok;
+    };
+  }
+
   // src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js
   var EMOJI_ICONS = {
     x: [["path", { d: "m6 6 12 12M18 6 6 18" }]],
@@ -2938,9 +2966,11 @@
       return Number.isInteger(t) && t >= 0 && t <= 5 ? t : 0;
     };
     const hintOf = (glyph) => ({ key: EMOJI_COPY.inserts, note: "", ...hint(glyph) || {} });
+    const drawable = drawableEmoji(doc);
+    const shownRecents = () => recents().filter(({ e }) => drawable(e));
     const anchorEl = () => typeof anchor === "function" ? anchor() : anchor;
     function read() {
-      loading ?? (loading = loadEmoji(load).then((d) => {
+      loading ?? (loading = loadEmoji(load, drawable).then((d) => {
         data = d;
         failed = false;
         return d;
@@ -2993,7 +3023,7 @@
     root.addEventListener("keydown", keys);
     function sectionsNow() {
       if (query.trim()) return [{ key: "results", label: EMOJI_COPY.results, items: searchEmoji(data, query) }];
-      const recent = recents().map(({ e, name, toneable }) => ({ e, name, toneable: toneable || 0 }));
+      const recent = shownRecents().map(({ e, name, toneable }) => ({ e, name, toneable: toneable || 0 }));
       return recent.length ? [{ key: "recent", label: EMOJI_COPY.recentlyUsed, aria: EMOJI_COPY.recent, items: recent }, ...data.groups] : data.groups;
     }
     function flushQuery() {
@@ -3040,7 +3070,7 @@
         selectTab(key);
       } }, icon("c-" + key))));
       const recentTab = tabs.querySelector('[data-key="recent"]');
-      if (recentTab) recentTab.hidden = !!data && !recents().length;
+      if (recentTab) recentTab.hidden = !!data && !shownRecents().length;
       if (recentTab?.hidden && tab === "recent") tab = data.groups[0]?.key || tab;
       selectTab(query.trim() ? null : tab);
     }
