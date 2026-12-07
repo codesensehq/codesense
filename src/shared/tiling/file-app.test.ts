@@ -5,12 +5,28 @@ import { describe, expect, it } from "vitest";
 import { fileAppOf, fileApps } from "./file-app";
 
 describe("file apps", () => {
-  it("registers markdown, html, code and excalidraw", () => {
+  it("registers markdown, html, code, excalidraw, pdf, doc and sheet", () => {
     expect(
       fileApps()
         .map((a) => a.id)
         .sort(),
-    ).toEqual(["code", "excalidraw", "html", "markdown"]);
+    ).toEqual(["code", "doc", "excalidraw", "html", "markdown", "pdf", "sheet"]);
+  });
+
+  it("registers PDF, Word and Excel as read-only types with their own page look", () => {
+    for (const [path, id, classic] of [
+      ["/x/a.pdf", "pdf", true],
+      ["/x/a.docx", "doc", false],
+      ["/x/a.xlsx", "sheet", false],
+      ["/x/a.xls", "sheet", false],
+    ] as const) {
+      const spec = fileAppOf(path);
+      expect(spec?.id).toBe(id);
+      expect(spec?.save).toBe("none");
+      expect(spec?.modes).toBeUndefined();
+      // PDF opens Classic until the person chooses Match theme.
+      expect(spec?.page).toEqual({ classic });
+    }
   });
 
   it("resolves a spec from a path, and saves by type", () => {

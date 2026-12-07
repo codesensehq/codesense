@@ -7,8 +7,8 @@
  */
 import { useSyncExternalStore } from "react";
 
-/** What `at` names: a 1-based line, or a heading's text. */
-export type RevealTarget = { line: number } | { heading: string };
+/** What `at` names: a 1-based line, a heading's text, or a PDF's 1-based page. */
+export type RevealTarget = { line: number } | { heading: string } | { page: number };
 
 const pending = new Map<string, { target: RevealTarget; id: number }>();
 const listeners = new Set<() => void>();
@@ -22,11 +22,13 @@ const subscribe = (onChange: () => void) => {
   return () => listeners.delete(onChange);
 };
 
-/** Reads an agent's `at`: digits (optionally `L`-prefixed, or `line=`) are a line, anything else
- *  is a heading (a leading `#` run is dropped). Null for an empty `at`. */
+/** Reads an agent's `at`: `page=N` is a PDF's page, digits (optionally `L`-prefixed, or `line=`)
+ *  are a line, anything else is a heading (a leading `#` run is dropped). Null for an empty `at`. */
 export function parseReveal(at: string): RevealTarget | null {
   const text = at.trim();
   if (!text) return null;
+  const page = /^page=(\d+)$/i.exec(text);
+  if (page) return { page: Math.max(1, Number(page[1])) };
   const line = /^(?:line=|L)?(\d+)(?::\d+)?$/i.exec(text);
   if (line) return { line: Math.max(1, Number(line[1])) };
   const heading = text.replace(/^#+\s*/, "").trim();

@@ -51,6 +51,10 @@ const NEW_LABEL = {
   excalidraw: "New drawing",
 } as const;
 
+/** The types a new empty file of the same kind makes no sense for: the app only reads them. */
+const hasNew = (id: string | undefined): id is keyof typeof NEW_LABEL =>
+  id === undefined || id in NEW_LABEL;
+
 /** An item that is in the list but off, with why on hover (the item itself takes no pointer). */
 function OffItem({ children, why }: { children: ReactNode; why: string }) {
   return (
@@ -84,9 +88,11 @@ export function FileTabMenu({ tileKey, copy = "tiles" }: { tileKey: string; copy
           Snapshot to context
         </DropdownMenuItem>
       )}
-      <DropdownMenuItem onSelect={() => void newFileLike(tileKey)}>
-        {NEW_LABEL[spec?.id ?? "code"]}
-      </DropdownMenuItem>
+      {hasNew(spec?.id) && (
+        <DropdownMenuItem onSelect={() => void newFileLike(tileKey)}>
+          {NEW_LABEL[spec?.id ?? "code"]}
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onSelect={() => requestTabRename(tileKey)}>Rename…</DropdownMenuItem>
       <DropdownMenuItem onSelect={() => void duplicateFileTile(tileKey)}>
         Duplicate

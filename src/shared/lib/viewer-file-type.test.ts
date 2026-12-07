@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, it, expect } from "vitest";
 import {
   VIEWER_EXTENSIONS,
@@ -211,6 +214,44 @@ describe("isViewerFilePath", () => {
   it("uses the final extension and is case-insensitive", () => {
     expect(isViewerFilePath("/repo/v1.2/notes.MD")).toBe(true);
     expect(isViewerFilePath("/repo/file.test.HTML")).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PDF, Word and Excel files route to their own viewers
+// ---------------------------------------------------------------------------
+describe("PDF, Word and Excel routing", () => {
+  it("types each extension, in any case", () => {
+    expect(getViewerFileType("/repo/spec.pdf")).toBe("pdf");
+    expect(getViewerFileType("/repo/SPEC.PDF")).toBe("pdf");
+    expect(getViewerFileType("/repo/plan.docx")).toBe("doc");
+    expect(getViewerFileType("/repo/plan.DOCX")).toBe("doc");
+    expect(getViewerFileType("/repo/budget.xlsx")).toBe("sheet");
+    expect(getViewerFileType("/repo/old.xls")).toBe("sheet");
+  });
+
+  it("lists them as viewer files and previewable, though they are binary", () => {
+    for (const ext of ["pdf", "docx", "xlsx", "xls"]) expect(isViewerFile(ext)).toBe(true);
+    for (const path of ["/r/a.pdf", "/r/a.docx", "/r/a.xlsx", "/r/a.xls"]) {
+      expect(isViewerFilePath(path)).toBe(true);
+      expect(isPreviewableFilePath(path)).toBe(true);
+      expect(isEditableTextFile(path)).toBe(false);
+    }
+  });
+
+  it("leaves the other binary documents without a preview", () => {
+    for (const path of ["/r/a.doc", "/r/a.pptx", "/r/a.zip"])
+      expect(isPreviewableFilePath(path)).toBe(false);
+  });
+
+  it("is the extension list the Rust file index serves", () => {
+    const rust = readFileSync(
+      resolve(__dirname, "../../../src-tauri/src/commands/file_index.rs"),
+      "utf8",
+    );
+    const list = /const VIEWABLE_EXTENSIONS: &\[&str\] = &\[([\s\S]*?)\];/.exec(rust)?.[1] ?? "";
+    const served = new Set([...list.matchAll(/"([^"]+)"/g)].map((m) => m[1]));
+    expect([...served].sort()).toEqual(Object.keys(VIEWER_EXTENSIONS).sort());
   });
 });
 
@@ -816,7 +857,7 @@ describe("isFrontmatterEditable (SW-VE-2 AC-7)", () => {
 // SW-VE-2: previewability gate — known binaries gate to placeholder up front
 // ---------------------------------------------------------------------------
 describe("isKnownBinaryPath / isPreviewableFilePath (SW-VE-2 AC-5)", () => {
-  it("flags archives, executables, fonts, media, and binary docs as binary", () => {
+  it("flags archives, executables, fonts and media as binary", () => {
     for (const p of [
       "/a/x.zip",
       "/a/x.tar.gz",
@@ -824,7 +865,6 @@ describe("isKnownBinaryPath / isPreviewableFilePath (SW-VE-2 AC-5)", () => {
       "/a/x.dylib",
       "/a/x.woff2",
       "/a/x.mp4",
-      "/a/x.pdf",
       "/a/x.sqlite",
       "/a/x.ico",
     ]) {

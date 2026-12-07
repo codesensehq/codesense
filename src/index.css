@@ -1108,3 +1108,20 @@
   --cs-terminal-tabbar-base: var(--theme-surface-canvas-bg);
   --cs-terminal-tabbar-keep: 20%;
 }
+
+/* The page of a PDF, Word or Excel file: the page, the desk it lies on and the grid lines, in the
+   CodeSense theme by default (a dark page on a darker desk in a dark theme), or Classic, a white
+   page on a light grey desk that stays light inside the dark frame. The frame is always themed. */
+[data-page-look="match"] {
+  --cs-page: var(--background);
+  --cs-page-fg: var(--foreground);
+  --cs-desk: color-mix(in oklab, var(--background) 72%, black);
+  --cs-grid: var(--border);
+}
+[data-page-look="classic"] {
+  --cs-page: #ffffff;
+  --cs-page-fg: #1f2328;
+  --cs-desk: #e4e6ea;
+  --cs-grid: #d0d7de;
+  color-scheme: light;
+}
