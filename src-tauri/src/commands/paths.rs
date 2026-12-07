@@ -2,8 +2,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::context_repo::{
-    detect_layout, resolve_content_path_for_team, team_scoped_dir, team_view_dir, write_target,
-    ContextLayout, DirKind,
+    detect_layout, resolve_content_path_for_team, team_view_dir, write_target, ContextLayout,
+    DirKind,
 };
 
 /// Returns `~/.codesense/` — the single source of truth for all CodeSense
@@ -78,16 +78,15 @@ pub async fn resolve_team_content_dir(org_root: String, team: String) -> Result<
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// A team's own `config/` dir, for a team's own settings (merge marks, exclude
-/// patterns, sprint ledger, machine declarations). `None` in a New repo, which
-/// has no team folders: callers skip the folder operation there.
-pub(crate) fn team_own_config_dir(org_root: &Path, team: &str) -> Option<PathBuf> {
-    team_scoped_dir(org_root, team, DirKind::Config)
+/// A team's `config/` dir for its own settings (merge marks, exclude patterns,
+/// sprint ledger): `<team>/config` in an Old repo, the root `config/` in a New
+/// one. A team name that is not one plain path segment is refused.
+pub(crate) fn team_config_dir(org_root: &Path, team: &str) -> Result<PathBuf, String> {
+    if let Some(why) = crate::content_engine::layers::validate_path_segment(team) {
+        return Err(why.to_string());
+    }
+    Ok(team_view_dir(org_root, team, DirKind::Config))
 }
-
-/// The refusal a team-config write gives in a repo without team folders.
-pub(crate) const NO_TEAM_CONFIG_DIR: &str =
-    "this team has no config folder of its own in this repo";
 
 /// The dir a team's loader of the fixed content file `rel` (e.g. the status
 /// taxonomy) should be handed. An Old repo: that team's `content/`, as ever.

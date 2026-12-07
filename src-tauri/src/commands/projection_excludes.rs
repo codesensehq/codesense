@@ -14,7 +14,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::commands::paths::{team_own_config_dir, NO_TEAM_CONFIG_DIR};
+use crate::commands::paths::team_config_dir;
 use crate::content_engine;
 use crate::install::projection_excludes::{load_patterns_from, write_patterns_to};
 
@@ -40,15 +40,13 @@ pub async fn get_projection_excludes(
     team: String,
 ) -> Result<ProjectionExcludesView, String> {
     crate::commands::await_blocking("get_projection_excludes", move || {
-        let config_dir = team_own_config_dir(Path::new(&org_root), &team);
+        let config_dir = team_config_dir(Path::new(&org_root), &team)?;
         Ok(ProjectionExcludesView {
             defaults: codesense_fs_core::filters::SECRET_GLOBS
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
-            patterns: config_dir
-                .map(|dir| load_patterns_from(&dir))
-                .unwrap_or_default(),
+            patterns: load_patterns_from(&config_dir),
         })
     })
     .await
@@ -71,8 +69,7 @@ pub async fn set_projection_excludes(
             content_engine::validate_exclude_glob(p)
                 .map_err(|e| format!("invalid exclude glob {p:?}: {e}"))?;
         }
-        let config_dir = team_own_config_dir(Path::new(&org_root), &team)
-            .ok_or_else(|| NO_TEAM_CONFIG_DIR.to_string())?;
+        let config_dir = team_config_dir(Path::new(&org_root), &team)?;
         write_patterns_to(&config_dir, patterns).map_err(|e| e.to_string())
     })
     .await
@@ -101,16 +98,19 @@ mod one_root_tests {
     }
 
     #[tokio::test]
-    async fn a_new_repo_has_no_team_config_for_excludes() {
+    async fn a_new_repo_keeps_excludes_in_the_root_config() {
         let repo = test_repo(ContextLayout::New, &[]);
-        let err = set_projection_excludes(root(&repo), "alpha".into(), vec!["*.tmp".into()])
+        set_projection_excludes(root(&repo), "alpha".into(), vec!["*.tmp".into()])
             .await
-            .unwrap_err();
-        assert_eq!(err, NO_TEAM_CONFIG_DIR);
+            .unwrap();
         let view = get_projection_excludes(root(&repo), "alpha".into())
             .await
             .unwrap();
-        assert!(view.patterns.is_empty());
-        assert!(!repo.path().join("config").exists());
+        assert_eq!(view.patterns, vec!["*.tmp".to_string()]);
+        assert!(repo.path().join("config").is_dir());
+        assert!(!repo.path().join("alpha").exists());
+        assert!(get_projection_excludes(root(&repo), "..".into())
+            .await
+            .is_err());
     }
 }

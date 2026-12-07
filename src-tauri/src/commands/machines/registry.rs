@@ -314,9 +314,8 @@ impl Registry {
                     .try_for_each(|segment| check_segment("org", segment))?;
                 check_segment("team", team)?;
                 let org_root = path_to_org_root(&self.home, &self.principal, org_slug)?;
-                crate::commands::paths::team_own_config_dir(&org_root, team)
+                crate::commands::paths::team_config_dir(&org_root, team)
                     .map(|dir| dir.join(DECLARATIONS_DIR))
-                    .ok_or_else(|| crate::commands::paths::NO_TEAM_CONFIG_DIR.to_string())
             }
         }
     }
@@ -820,7 +819,7 @@ mod one_root_tests {
     }
 
     #[test]
-    fn a_new_repo_has_no_team_layer() {
+    fn a_new_repo_has_its_team_layer_in_the_root_config() {
         let home = tempfile::tempdir().unwrap();
         let principal = Principal::from(41u64);
         let registry = Registry::new(home.path().to_path_buf(), principal.clone());
@@ -828,7 +827,10 @@ mod one_root_tests {
         std::fs::create_dir_all(org_root.join("content")).unwrap();
         std::fs::create_dir_all(org_root.join("agents")).unwrap();
         crate::context_repo::invalidate_layout(&org_root);
-        assert!(registry.dir(&team_scope()).is_err());
+        assert_eq!(
+            registry.dir(&team_scope()).unwrap(),
+            org_root.join("config").join(DECLARATIONS_DIR)
+        );
         assert!(!org_root.join("alpha").exists());
     }
 }
