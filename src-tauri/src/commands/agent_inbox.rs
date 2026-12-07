@@ -2485,6 +2485,13 @@ pub(crate) fn is_party(m: &inbox::InboxMessage, who: &str) -> bool {
     m.role.is_some() || m.from == who || m.to == who || m.reply_to.as_deref() == Some(who)
 }
 
+/// Whether `reactor` reacting to `m` would be a reaction to its own message that could add
+/// one. Taking a reaction back (`remove: true`) is always allowed, so a self-reaction made
+/// earlier can still be removed; a toggle could add, so it is refused.
+fn refuses_self_reaction(m: &inbox::InboxMessage, reactor: &str, remove: Option<bool>) -> bool {
+    m.from == reactor && remove != Some(true)
+}
+
 /// React as `reactor` to message `message_id` in the store at `own`. A caller that is a
 /// session (`party`) reacts only to mail it sent, received or is the reply target of, or
 /// to a role queue; the human's pane reacts to anything it shows.
@@ -2501,8 +2508,16 @@ async fn react_in(
     let emoji = emoji.to_string();
     let stored = with_store("react", path, move |store| {
         if party {
-            if !inbox::inbox_get(store, message_id)?.is_some_and(|m| is_party(&m, &reactor)) {
+            let Some(message) =
+                inbox::inbox_get(store, message_id)?.filter(|m| is_party(m, &reactor))
+            else {
                 return Ok(Err(format!("no message {message_id}")));
+            };
+            if refuses_self_reaction(&message, &reactor, remove) {
+                return Ok(Err(format!(
+                    "message {message_id} is your own: you can't react to a message you sent. \
+                     To take back a reaction you already made, pass remove:true"
+                )));
             }
         }
         match reactions::reaction_react(store, message_id, &reactor, &emoji, remove) {
