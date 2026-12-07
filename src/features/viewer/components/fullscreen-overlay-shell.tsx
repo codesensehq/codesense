@@ -37,6 +37,7 @@ function paneRect(el: HTMLElement | null): DOMRect | null {
 export function FullscreenOverlayShell({
   isFullscreen,
   onExit,
+  escExits = true,
   testId,
   header,
   scope = "app",
@@ -50,8 +51,11 @@ export function FullscreenOverlayShell({
    *  app stays visible. Defaults to the app content area. */
   scope?: MaximizeScope;
   isFullscreen: boolean;
-  /** Exit maximize — called by the document `Esc` listener. */
+  /** Exit maximize — called by the document `Esc` listener, and by ⌘W from a frame. */
   onExit: () => void;
+  /** Whether Esc exits. Off for a global pane's full screen, which only its keys and its
+   *  button leave: Esc never changes the layout. */
+  escExits?: boolean;
   /** `data-testid` for the overlay container (keeps per-view test addressing). */
   testId: string;
   /** Optional slim overlay header (e.g. the pipeline's drill + actions row). */
@@ -135,6 +139,7 @@ export function FullscreenOverlayShell({
   useEffect(() => {
     if (!isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (!escExits) return;
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (containerRef.current && isInHiddenTeam(containerRef.current)) return;
       if (isTypingTarget(e.target)) return;
@@ -148,13 +153,14 @@ export function FullscreenOverlayShell({
       document.removeEventListener("keydown", onKey);
       container?.removeEventListener("codesense:frame-escape", onFrameEscape);
     };
-  }, [isFullscreen, onExit]);
+  }, [isFullscreen, onExit, escExits]);
 
   return (
     <div
       ref={containerRef}
       data-testid={testId}
       data-fullscreen={isFullscreen ? "true" : "false"}
+      data-esc-exits={escExits ? undefined : "false"}
       data-maximize-scope={scope}
       className={cn("flex flex-col flex-1 min-h-0", isFullscreen && "overflow-hidden")}
       style={

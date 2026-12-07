@@ -769,24 +769,30 @@ describe("Workbench: the bottom slot", () => {
     ).toBeNull();
   });
 
-  it("shows as a split, with its edge, unless hidden; full screen still gives the split", async () => {
+  it("shows as a split, with its edge, unless hidden; full screen fills the column, hiding main and the edge", async () => {
     for (const saved of [
       { layoutMode: "shared" as const, terminalVisible: false },
       { layoutMode: "console" as const, terminalVisible: true },
     ]) {
+      const full = saved.layoutMode === "console";
       seed(saved);
       slotOn();
       await mount();
-      expect(
-        q("[data-testid='workbench-viewer-region']")!.style.display,
-        saved.layoutMode,
-      ).not.toBe("none");
+      const display = q("[data-testid='workbench-viewer-region']")!.style.display;
+      if (full) expect(display, saved.layoutMode).toBe("none");
+      else expect(display, saved.layoutMode).not.toBe("none");
       expect(section().style.flex, saved.layoutMode).not.toBe("0 0 0px");
-      // The 160px floor, which the slot's edge scales down in a column too short for two.
-      expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
-      const edge = q("[data-testid='terminal-drag-handle']")!;
-      expect(edge).toHaveAttribute("role", "separator");
-      expect(edge).toHaveAttribute("aria-label", "Resize bottom");
+      if (full) {
+        // The whole column, as the classic pane's full screen: no floor, and no edge to drag.
+        expect(section().style.flex).toBe("1 1 0%");
+        expect(q("[data-testid='terminal-drag-handle']")).toBeNull();
+      } else {
+        // The 160px floor, which the slot's edge scales down in a column too short for two.
+        expect(section().style.minHeight).toBe("var(--cs-slot-floor, 160px)");
+        const edge = q("[data-testid='terminal-drag-handle']")!;
+        expect(edge).toHaveAttribute("role", "separator");
+        expect(edge).toHaveAttribute("aria-label", "Resize bottom");
+      }
       // The saved fields are untouched, so turning the slot off gives them back.
       expect(useViewerStore.getState().layoutMode).toBe(saved.layoutMode);
       expect(useViewerStore.getState().terminalVisible).toBe(saved.terminalVisible);

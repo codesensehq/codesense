@@ -75,6 +75,7 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.toggle-terminal", "CmdOrCtrl+\\", "CmdOrCtrl+Shift+\\"],
   ["viewer.toggle-nav", "CmdOrCtrl+B", "CmdOrCtrl+Shift+B"],
   ["viewer.toggle-right-pane", "CmdOrCtrl+J", "CmdOrCtrl+Shift+J"],
+  ["viewer.toggle-right-full-screen", "CmdOrCtrl+Alt+J", "CmdOrCtrl+Alt+J"],
   ["viewer.toggle-pane-full-screen", "", ""],
   ["viewer.toggle-console", "CmdOrCtrl+Shift+\\", ""],
   ["viewer.open-story-dashboard", "", ""],

@@ -7,11 +7,8 @@
  * hiding it, with the key that does the same. Every row acts: full screen is offered only while
  * the panel has a workspace to fill the window with.
  */
-import {
-  RIGHT_AREA,
-  setRightAreaFullscreen,
-  toggleRightArea,
-} from "@/features/shell/lib/right-area";
+import { toggleGlobalPaneFullscreen, useGlobalPaneState } from "@/features/shell/lib/global-panes";
+import { RIGHT_AREA, toggleRightArea } from "@/features/shell/lib/right-area";
 import { useSlotAreas } from "@/features/shell/slots/slot-areas";
 import {
   CONTEXT_MENU_KIT,
@@ -19,12 +16,7 @@ import {
 } from "@/features/viewer/components/agent-identity-menus";
 import { PANEL_MODES, panelModeLabel, type PanelId } from "@/shared/lib/panel-behaviour";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import {
-  setPanelMode,
-  usePanelFullscreen,
-  usePanelMode,
-  usePanelVisible,
-} from "@/shared/stores/panel-behaviour";
+import { setPanelMode, usePanelMode, usePanelVisible } from "@/shared/stores/panel-behaviour";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
 /** One action row past the modes. */
@@ -37,21 +29,32 @@ interface PanelActionRow {
 }
 
 /** `panel`'s rows past its modes. The right panel's: full screen while it shows a workspace, and
- *  ⌘J's. The others' visibility and full screen don't go through the module yet, so they have
- *  none. */
+ *  ⌘J's; the bottom's: full screen. The nav's visibility and full screen don't go through the
+ *  module yet, so it has none. */
 function usePanelActionRows(panel: PanelId): PanelActionRow[] {
   const shown = usePanelVisible("right");
-  const fullscreen = usePanelFullscreen("right");
+  const rightFull = useGlobalPaneState("right") === "fullscreen";
+  const bottomFull = useGlobalPaneState("bottom") === "fullscreen";
   const bound = useSlotAreas((s) => s.bindings[RIGHT_AREA] != null);
+  if (panel === "bottom") {
+    return [
+      {
+        id: "fullscreen",
+        label: bottomFull ? "Back to bottom area" : "Full screen",
+        actionId: "viewer.toggle-console",
+        run: () => toggleGlobalPaneFullscreen("bottom"),
+      },
+    ];
+  }
   if (panel !== "right") return [];
   return [
     ...(bound
       ? [
           {
             id: "fullscreen",
-            label: fullscreen ? "Back to right area" : "Full screen",
-            actionId: "viewer.toggle-console",
-            run: () => setRightAreaFullscreen(!fullscreen),
+            label: rightFull ? "Back to right area" : "Full screen",
+            actionId: "viewer.toggle-right-full-screen",
+            run: () => toggleGlobalPaneFullscreen("right"),
           },
         ]
       : []),

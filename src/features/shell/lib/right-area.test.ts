@@ -169,8 +169,8 @@ describe("setRightAreaFullscreen", () => {
   });
 });
 
-describe("toggle-console under the right slot", () => {
-  const toggle = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-console")!;
+describe("⌥⌘J, the right area's full screen", () => {
+  const toggle = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-right-full-screen")!;
   beforeEach(() => {
     useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
     useSlotAreas.setState({ bindings: { right: "ws" as never } });
@@ -180,20 +180,20 @@ describe("toggle-console under the right slot", () => {
     useViewerStore.setState((s) => ({ settings: { ...s.settings, panels: undefined } }));
   });
 
-  it("fills the window with right while right has focus, and gives it back, bottom slot or not", () => {
+  it("is the right area's whatever has focus, and gives the window back", () => {
+    expect(toggle().defaultKeystroke).toBe("CmdOrCtrl+Alt+J");
     rightSlotOn();
-    useSlotAreas.setState({ focused: "right" });
     expect(toggle().available?.()).toBe(true);
+    // Focus elsewhere, or in the bottom: the key still acts on right.
+    useSlotAreas.setState({ focused: null });
     toggle().run();
     expect(getPanelFullscreen("right")).toBe(true);
-    // Full screen, it stays the key's, wherever focus is.
-    useSlotAreas.setState({ focused: null });
+    useSlotAreas.setState({ focused: "bottom" });
     toggle().run();
     expect(getPanelFullscreen("right")).toBe(false);
   });
 
-  it("is the bottom's no-full-screen while focus is elsewhere", () => {
-    rightSlotOn();
+  it("is gone without the right slot", () => {
     expect(toggle().available?.()).toBe(false);
   });
 });

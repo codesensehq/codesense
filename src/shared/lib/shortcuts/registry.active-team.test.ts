@@ -97,10 +97,10 @@ describe("the CLI's layout, tabs and jumps act on the active team", () => {
   it("⌘\\ reveals or toggles the active team's terminal and ⇧⌘\\ the one console layout", () => {
     run("viewer.toggle-terminal");
     expect(h.revealOrToggleTerminal).toHaveBeenCalledWith(ACTIVE);
-    const toggleConsoleShared = vi.fn();
-    useViewerStore.setState({ toggleConsoleShared });
+    const setLayoutMode = vi.fn();
+    useViewerStore.setState({ setLayoutMode });
     run("viewer.toggle-console");
-    expect(toggleConsoleShared).toHaveBeenCalledWith();
+    expect(setLayoutMode).toHaveBeenCalledWith("console");
   });
 
   it("⇧⌘J and ⌥⇧⌘J jump to what needs you in the active team", async () => {

@@ -24,9 +24,10 @@ export interface BottomSlotState {
 /**
  * Whether the bottom of the window is a workspace slot this session (`tilesBottomSlot`, mirrored
  * once at boot into the store's `terminalLayout.bottomSlot`). The slot shows unless ⌘\ hid it, as
- * it hid the pane (the collapsed `viewer` layout); it has no full screen. Its readers below ignore
- * the saved `terminalVisible` and the full-screen `layoutMode` while it is on, and the writers of
- * those fields keep writing them, so turning it off gives back the pane as they left it.
+ * it hid the pane (the collapsed `viewer` layout), and fills the window below the title bar in the
+ * full-screen `console` layout (⌘⇧\), in either panel mode. Its readers below ignore the saved
+ * `terminalVisible`, and the writers of that field keep writing it, so turning the slot off gives
+ * back the pane as they left it.
  */
 export function isBottomSlot(s: BottomSlotState): boolean {
   return s.terminalLayout?.bottomSlot === true;
@@ -76,12 +77,12 @@ export function isTerminalSplitShown(s: TerminalColumnState, hasTeam = true): bo
 }
 
 /** Full-screen CLI needs a shown team; saved chrome alone cannot hide the empty-state ladder.
- *  The bottom slot has no full screen. */
+ *  The bottom slot's full screen is the same layout, so it hides main and the divider too. */
 export function isConsoleLayout(
   s: Pick<TerminalColumnState, "layoutMode" | "terminalLayout">,
   hasTeam = true,
 ): boolean {
-  return hasTeam && !isBottomSlot(s) && s.layoutMode === "console";
+  return hasTeam && s.layoutMode === "console";
 }
 
 /** The saved `terminalVisible` as the bottom's readers see it: the slot is visible unless

@@ -331,13 +331,13 @@ describe("openTeamLandingPage", () => {
     expect(useViewerStore.getState().layoutMode).toBe("console");
   });
 
-  it("as the bottom slot, a saved console layout opens the page: main shows above the slot", async () => {
+  it("as the bottom slot, a full screen gets nothing opened either, and keeps its layout", async () => {
     useViewerStore.setState({ layoutMode: "console" });
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     try {
       const resolve = fakeDisk({ [DOCS_CONTENT]: ["README.html"] });
-      await expect(docs(resolve)).resolves.toBe("opened");
-      expect(tabsOf(DOCS_KEY)).toEqual([`${DOCS_CONTENT}/README.html`]);
+      await expect(docs(resolve)).resolves.toBe("skipped");
+      expect(tabsOf(DOCS_KEY)).toEqual([]);
       expect(useViewerStore.getState().layoutMode).toBe("console");
     } finally {
       useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });

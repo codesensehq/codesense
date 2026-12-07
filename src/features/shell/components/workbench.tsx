@@ -846,14 +846,15 @@ function useReportColumn(
 }
 
 /** The right area filling the window: the shared maximize overlay (`FullscreenOverlayShell`), whose
- *  bar restores it with the CLI pane's full-screen toggle; Esc restores it too. Main and the bottom
- *  stay mounted under it. */
+ *  bar restores it with the CLI pane's full-screen toggle, and so do ⌥⌘J and ⌘W; Esc never does.
+ *  Main and the bottom stay mounted under it. */
 function RightFullScreen({ on, children }: { on: boolean; children: ReactNode }) {
   const exit = useCallback(() => setRightAreaFullscreen(false), []);
   return (
     <FullscreenOverlayShell
       isFullscreen={on}
       onExit={exit}
+      escExits={false}
       testId="right-slot-fullscreen"
       header={
         <div className="flex h-7 shrink-0 items-center justify-end border-b border-border px-1">

@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-07T02:41:53.081Z",
+  "generatedAt": "2026-12-07T05:31:06.012Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 111,
+  "totalCount": 112,
   "groups": [
     {
       "slug": "global",
@@ -168,6 +168,13 @@
           "mac": "⌘J",
           "winLinux": "Ctrl+J",
           "menu": "View → Toggle Right Pane"
+        },
+        {
+          "id": "viewer.toggle-right-full-screen",
+          "label": "Toggle Right Area Full Screen",
+          "mac": "⌥⌘J",
+          "winLinux": "Ctrl+Alt+J",
+          "menu": "(not in menu)"
         },
         {
           "id": "viewer.toggle-console",

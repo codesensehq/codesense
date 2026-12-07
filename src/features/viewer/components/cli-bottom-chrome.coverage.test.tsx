@@ -176,7 +176,7 @@ describe("CliBottomChrome — controls", () => {
     expect(screen.getByTestId("cli-chrome-console-toggle")).toBeInTheDocument();
   });
 
-  it("the bottom slot has no full screen: the layout control stays, the console toggle goes", () => {
+  it("the bottom slot has a full screen: the layout control and the console toggle both stay", () => {
     resetStores({ orgs: [makeOrg("solo", "Solo")], activeOrgSlug: "solo" });
     act(() => {
       seedSplitTerminal(teamKey);
@@ -185,7 +185,7 @@ describe("CliBottomChrome — controls", () => {
     try {
       render(<CliBottomChrome />);
       expect(screen.getByTestId("cli-chrome-layout")).toBeInTheDocument();
-      expect(screen.queryByTestId("cli-chrome-console-toggle")).not.toBeInTheDocument();
+      expect(screen.getByTestId("cli-chrome-console-toggle")).toBeInTheDocument();
     } finally {
       act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false }));
     }
