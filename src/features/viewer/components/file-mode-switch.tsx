@@ -83,7 +83,11 @@ export function FileModeItems({
         .map((m) => (
           <DropdownMenuRadioItem key={m.id} value={m.id}>
             {m.label}
-            {m.key && <span className="ml-auto pl-4 text-xs text-muted-foreground">{m.key}</span>}
+            {m.key && (
+              <span className="ml-auto pl-4 text-xs text-muted-foreground">
+                {formatKeystrokeDisplay(m.key)}
+              </span>
+            )}
           </DropdownMenuRadioItem>
         ))}
     </DropdownMenuRadioGroup>

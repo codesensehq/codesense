@@ -3206,7 +3206,10 @@ describe("AgentsList", () => {
       const triagerRow = screen.getByRole("button", { name: agentRow(/triager/) });
       const rowName = triagerRow.querySelector(".ag-name");
       expect(rowName).toHaveTextContent(/^Triage$/);
-      expect(rowName).toHaveAttribute("title", expect.stringMatching(/^Triage \(session: .*triager/));
+      expect(rowName).toHaveAttribute(
+        "title",
+        expect.stringMatching(/^Triage \(session: .*triager/),
+      );
 
       fireEvent.contextMenu(screen.getByRole("button", { name: agentRow(/triager/) }));
       fireEvent.click(await screen.findByRole("menuitem", { name: "Release role Triage" }));

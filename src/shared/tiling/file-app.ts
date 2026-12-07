@@ -19,7 +19,7 @@ export type FileAppSave = "auto" | "none";
 export interface FileAppMode {
   id: string;
   label: string;
-  /** The mode's shortcut as the menu shows it. */
+  /** The mode's shortcut, as a keystroke the menu formats for the platform. */
   key?: string;
 }
 
@@ -79,7 +79,7 @@ export function fileAppOf(path: string): FileAppSpec | null {
 /** Rendered · Source, for the files that show as a page and have text under it. */
 export const RENDERED_SOURCE_MODES: readonly FileAppMode[] = [
   { id: "rendered", label: "Rendered" },
-  { id: "source", label: "Source", key: "⇧⌘V" },
+  { id: "source", label: "Source", key: "CmdOrCtrl+Shift+V" },
 ];
 
 // The four file apps of the first slice. Markdown and HTML save their text from Source (their

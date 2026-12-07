@@ -64,6 +64,7 @@ import {
   setTilePrivateOverride,
   tilePrivateOverrideOf,
 } from "../lib/tile-private-override";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { useTabRenameRequestStore } from "../lib/terminal-tab-keys";
 import { FileTabMenu } from "./file-tab-menu";
@@ -200,7 +201,10 @@ describe("a file tab's ⋯ items", () => {
   it("carry the Rendered · Source switch in a tile too narrow to draw it, set on the tile's mode flag", async () => {
     fit.folders = false;
     const items = await openMenu(NOTES);
-    expect(items.slice(0, 2).map((item) => item.textContent)).toEqual(["Rendered", "Source⇧⌘V"]);
+    expect(items.slice(0, 2).map((item) => item.textContent)).toEqual([
+      "Rendered",
+      `Source${formatKeystrokeDisplay("CmdOrCtrl+Shift+V")}`,
+    ]);
     expect(items[0]!.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(items[1]!);
     expect(isTileFileEditing(NOTES)).toBe(true);

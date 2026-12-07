@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { skipForemanLanding } from "./fixtures/app-layout";
+import { caretToDocStart } from "./fixtures/editor-keys";
 import { docKey, docPath, openFileTiles, shownFrame } from "./fixtures/file-tiles";
 import { leaf } from "./fixtures/tile-host";
 
@@ -55,7 +56,7 @@ test("a code tile is editable and saves itself, with its status line and no mode
   await expect(status).toContainText("UTF-8");
 
   await frame.locator(".cm-content").click();
-  await page.keyboard.press("Control+Home");
+  await caretToDocStart(page);
   await page.keyboard.type("// hi\n");
   await expect(status).toContainText("Ln 2, Col 1");
   await expect(frame.getByTestId("file-save-state")).toHaveAttribute(
@@ -182,7 +183,7 @@ test("a dirty code tile shows the outside-change bar, holds autosave, and Keep m
     page.evaluate(() => (window as unknown as { __writes: { content: string }[] }).__writes);
   await expect(frame.locator(".cm-content")).toContainText("compass rose", { timeout: 30_000 });
   await frame.locator(".cm-content").click();
-  await page.keyboard.press("Control+Home");
+  await caretToDocStart(page);
   await page.keyboard.type("// mine\n");
   await expect(frame.getByTestId("file-save-state")).toHaveAttribute("data-state", "edited");
 
