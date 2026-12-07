@@ -92,11 +92,27 @@ test("an agent that is a workspace's active tab in main flips Chat and CLI with 
   await page.goto(WORLD);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+  // The team's layout lands a moment after boot, and a workspace activated on it opens beside the
+  // tiles already there, which leaves it too narrow to show its later tabs. Wait for the layout,
+  // then minimize the group beside the workspace, so it has main to itself.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (teamKey) => window.__stores!.useViewerStore.getState().foregroundLayout[teamKey] != null,
+        TEAM_KEY,
+      ),
+    )
+    .toBe(true);
   await page.evaluate(
     ([teamKey, id]) =>
       window.__stores!.useViewerStore.getState().activateTrayWorkspace(teamKey, id),
     [TEAM_KEY, HAND_WS] as const,
   );
+  await page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.getByRole("tab", { name: "zsh" }) })
+    .getByRole("button", { name: "Minimize group" })
+    .click();
   await page.getByRole("tab", { name: /^remote codese/ }).click();
   const chat = page.getByTestId(`chat-cli-switch-${HAND_TAB}-chat`);
   const cli = page.getByTestId(`chat-cli-switch-${HAND_TAB}-cli`);
