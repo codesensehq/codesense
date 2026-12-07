@@ -5817,7 +5817,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List a team's configured role queues: stable id, display name, icon (pack:id or null for chess) and defaultHandler (saved-agent key or null). Pass teamKey as org:team. Queue state and live holders are available through role_state."
+        description = "List a team's configured role queues: stable id, display name, icon (pack:id or null for chess), defaultHandler (saved-agent key or null) and the role record (scope, createdAt, note, takers). Pass teamKey as org:team. Queue state and live holders are available through role_state."
     )]
     async fn roles_list(
         &self,
@@ -5835,7 +5835,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Save team role settings. teamKey is org:team; config has id (stable queue id), name, icon (pack:id or null to reset), defaultHandler (one saved-agent key or null). Changing settings never changes queued mail, existing holders, or the saved agent's default role. A default handler does not launch automatically."
+        description = "Save team role settings. teamKey is org:team; config has id (stable queue id), name, icon (pack:id or null to reset), defaultHandler (one saved-agent key or null), and the optional record fields scope (global, story:<id> or workspace:<id>), note and takers (a list of saved-agent keys, or \"any\"); a field you leave out keeps its saved value. Changing settings never changes queued mail, existing holders, or the saved agent's default role. A default handler does not launch automatically."
     )]
     async fn role_save(
         &self,
@@ -5852,6 +5852,103 @@ impl CodesenseHandler {
             serde_json::to_value(result)
                 .map_err(|e| ErrorData::internal_error(e.to_string(), None))?,
         )
+    }
+
+    #[tool(
+        description = "Create a role's record, or read the one that exists. Idempotent: two callers creating the same role at once is harmless, and the second gets the first's record unchanged. Args: {teamKey} as org:team, {role} the role id, optional {displayName} (default: the id made readable, e.g. research-helper becomes Research Helper), {scope} (global, story:<id> or workspace:<id>; default global), {note} (the role's state note, where a handoff packet lives), {takers} (a list of saved-agent keys, or \"any\"; default any). Returns {role: {id, displayName, scope, createdAt, note, takers}, created}. Registering a role (register_role) creates a missing record on its own."
+    )]
+    async fn role_create(
+        &self,
+        Parameters(params): Parameters<RoleCreateParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (org, team) = params
+            .team_key
+            .split_once(':')
+            .ok_or_else(|| ErrorData::invalid_params("expected org:team", None))?;
+        let (role, created) = crate::commands::roles::role_create_for(
+            &self.app_handle,
+            org,
+            team,
+            &params.role,
+            crate::queue_roles::RoleCreate {
+                display_name: params.display_name,
+                scope: params.scope,
+                note: params.note,
+                takers: params.takers,
+            },
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(serde_json::json!({ "role": role.record(), "created": created }))
+    }
+
+    #[tool(
+        description = "Read one role's record. Args: {teamKey} as org:team, {role}. Returns {role: {id, displayName, scope, createdAt, note, takers}}, or {role: null} when no record exists yet. Queue state and live holders are in role_state."
+    )]
+    async fn role_get(
+        &self,
+        Parameters(params): Parameters<RoleGetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (org, team) = params
+            .team_key
+            .split_once(':')
+            .ok_or_else(|| ErrorData::invalid_params("expected org:team", None))?;
+        let role = crate::commands::roles::role_get_for(&self.app_handle, org, team, &params.role)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(serde_json::json!({ "role": role.map(|r| r.record()) }))
+    }
+
+    #[tool(
+        description = "Take a role in one call: register_role plus role_create. For a CLI session with no saved agent that wants to act as a made-up role. Args are register_role's ({team} `{org, team}`, {role}, {sessionId}, {exclusive}). Allowed only when the role is new (no record and no live holder) or its record lists takers \"any\"; otherwise it is refused with {status: \"refused\", reason, takers} and nothing changes, because a role named for particular saved agents is taken by launching one of them (a person can always release a holder). On success it returns what register_role returns, plus {role: {id, displayName, scope, createdAt, note, takers}, created}. Next: claim_role_messages."
+    )]
+    async fn role_take(
+        &self,
+        Parameters(params): Parameters<RegisterRoleParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let record = crate::commands::roles::role_get_for(
+            &self.app_handle,
+            &params.team.org,
+            &params.team.team,
+            &params.role,
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        // A role with a record is judged by its takers; one without is new only if
+        // no one already holds it.
+        let open = match &record {
+            Some(_) => crate::queue_roles::open_to_take(record.as_ref()),
+            None => !self.role_has_live_holder(&params).await?,
+        };
+        if !open {
+            return ok_json(serde_json::json!({
+                "status": "refused",
+                "reason": "the role is not open to a CLI session: it is held, or its record limits who may take it",
+                "takers": record.as_ref().and_then(|r| r.takers.clone()),
+            }));
+        }
+        let (org, team, role) = (
+            params.team.org.clone(),
+            params.team.team.clone(),
+            params.role.clone(),
+        );
+        let mut outcome = self.register_role_inner(params).await?;
+        if outcome.get("instanceId").is_some() {
+            let (config, created) = crate::commands::roles::role_create_for(
+                &self.app_handle,
+                &org,
+                &team,
+                &role,
+                Default::default(),
+            )
+            .await
+            .map_err(|e| ErrorData::internal_error(e, None))?;
+            if let Some(map) = outcome.as_object_mut() {
+                map.insert("role".into(), config.record());
+                map.insert("created".into(), serde_json::json!(created));
+            }
+        }
+        ok_json(outcome)
     }
 
     #[tool(
@@ -7283,7 +7380,7 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<SendMessageParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         let host = AppInboxHost::port(self.app_handle.clone());
         let connection = self.connection_session();
         let explicit = params.session_id.clone();
@@ -7298,7 +7395,7 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<ReadMessagesParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
@@ -7315,7 +7412,7 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<ReplyParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         let host = AppInboxHost::port(self.app_handle.clone());
         let connection = self.connection_session();
         let explicit = params.session_id.clone();
@@ -7330,7 +7427,7 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<ReactParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
@@ -7347,7 +7444,7 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<PinParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
@@ -7419,100 +7516,13 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Join a role's queue: register as a live holder of {role} in {team} so you can claim the messages sent to that role (send_role_message). Args: {team} `{org, team}`; {role} any role name (usually an agent id from agent_list; no name is special); {sessionId} optional: defaults to this connection's verified tab (a supplied id must name that same tab). CodeSense keeps the registration alive while that session runs and releases it when it ends; {instanceId} is bound to that tab. Unbound callers are refused; {exclusive} optional boolean, default false — true makes the role one-holder-only. Returns {instanceId, sessionId?, exclusive, generation, expiresAt, pendingCount, acceptedUnacked}: pass instanceId and generation to claim_role_messages, accept_role_message, ack_role_message and release_role; generation stays the same while your registration stays live (registering again is harmless and returns the same generation); expiresAt is epoch seconds (CodeSense moves it forward every 15s while your session runs); pendingCount is how many messages wait in the role's queue; acceptedUnacked lists work an earlier holder accepted but never acknowledged — adopt it (claim_role_messages hands it back with existingReceipt). Each acceptedUnacked entry has shape {deliveryId, role, receiptId, messageId, kind, queueItemId}; queueItemId is deprecated and always null for new receipts — role work is not mirrored into wv_queue. Refusals: {status: alreadyHeld, instance} when the role is held exclusive by another live instance; {status: modeConflict, heldExclusive} when the role's live holders registered in the other mode (exclusive vs shared). A registration lapses after 60s (180s from a remote machine) once its session stops running or its machine stays unreachable; your next claim then fails with a stale registration — call register_role again. Next: claim_role_messages."
+        description = "Join a role's queue: register as a live holder of {role} in {team} so you can claim the messages sent to that role (send_role_message). Args: {team} `{org, team}`; {role} any role name (usually an agent id from agent_list; no name is special); {sessionId} optional: defaults to this connection's verified tab (a supplied id must name that same tab). CodeSense keeps the registration alive while that session runs and releases it when it ends; {instanceId} is bound to that tab. Unbound callers are refused; {exclusive} optional boolean, default false — true makes the role one-holder-only. Returns {instanceId, sessionId?, exclusive, generation, expiresAt, pendingCount, acceptedUnacked}: pass instanceId and generation to claim_role_messages, accept_role_message, ack_role_message and release_role; generation stays the same while your registration stays live (registering again is harmless and returns the same generation); expiresAt is epoch seconds (CodeSense moves it forward every 5s while your session runs); pendingCount is how many messages wait in the role's queue; acceptedUnacked lists work an earlier holder accepted but never acknowledged — adopt it (claim_role_messages hands it back with existingReceipt). Each acceptedUnacked entry has shape {deliveryId, role, receiptId, messageId, kind, queueItemId}; queueItemId is deprecated and always null for new receipts — role work is not mirrored into wv_queue. Refusals: {status: alreadyHeld, instance} when the role is held exclusive by another live instance; {status: modeConflict, heldExclusive} when the role's live holders registered in the other mode (exclusive vs shared). A registration lapses after 15s (180s from a remote machine) once its session stops running or its machine stays unreachable; your next claim then fails with a stale registration — call register_role again. The role is shared across the org's teams by repo: a role id used by more than one team reads `<team>/<role>`. A role with no record gets one, with a display name made from its id, and takers `any`. Next: claim_role_messages."
     )]
     async fn register_role(
         &self,
         Parameters(params): Parameters<RegisterRoleParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
-        use crate::weft::role_inbox::{
-            register_role_as, RegisterOptions, RoleInboxError, DEFAULT_REGISTRATION_TTL_SECS,
-            REMOTE_REGISTRATION_TTL_SECS,
-        };
-        let host = AppInboxHost {
-            app: self.app_handle.clone(),
-        };
-        let path = host
-            .team_store(
-                &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
-            )
-            .await
-            .map_err(|e| ErrorData::internal_error(e, None))?;
-        let role = params.role;
-        let session = params
-            .session_id
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let instance = match (params.instance_id, session.as_ref()) {
-            (Some(instance), _) if !instance.trim().is_empty() => instance,
-            (_, Some(session)) => session.clone(),
-            _ => {
-                return Err(ErrorData::invalid_params(
-                    "pass {sessionId} (your $CODESENSE_TAB_SESSION_ID) or an {instanceId}",
-                    None,
-                ))
-            }
-        };
-        // A session-held registration names a running session, which the app then
-        // keeps renewed until it ends.
-        if let Some(session) = session.as_deref() {
-            crate::mcp::identity_tools::running_session(&self.app_handle, session)
-                .await
-                .map_err(|e| ErrorData::invalid_params(e, None))?;
-        }
-        // Widen the TTL for calls that reached us via the reverse MCP relay so a
-        // relay stall does not orphan the registration. Local callers keep 60s.
-        let ttl = if self.remote_authority.is_some() {
-            REMOTE_REGISTRATION_TTL_SECS
-        } else {
-            DEFAULT_REGISTRATION_TTL_SECS
-        };
-        let options = RegisterOptions {
-            session_id: session.clone(),
-            exclusive: params.exclusive.unwrap_or(false),
-            ttl_secs: ttl,
-        };
-        if session.is_some() {
-            crate::commands::role_inbox::note_role_store(&self.app_handle, path.clone());
-        }
-        let changed_role = role.clone();
-        let event_team =
-            Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
-        let outcome = tokio::task::spawn_blocking(move || {
-            let store =
-                crate::weft::WeftStore::open(path).map_err(|e| format!("open role store: {e}"))?; // RI-2-ALLOW
-            match register_role_as(
-                &store,
-                &role,
-                &instance,
-                &options,
-                chrono::Utc::now().timestamp(),
-            ) {
-                Ok(v) => Ok(serde_json::to_value(v).unwrap_or(serde_json::Value::Null)),
-                Err(RoleInboxError::AlreadyHeld { current_instance }) => Ok(serde_json::json!({
-                    "status": "alreadyHeld",
-                    "instance": current_instance,
-                })),
-                Err(RoleInboxError::ModeConflict { held_exclusive }) => Ok(serde_json::json!({
-                    "status": "modeConflict",
-                    "heldExclusive": held_exclusive,
-                })),
-                Err(e) => Err(e.to_string()),
-            }
-        })
-        .await
-        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-        .map_err(|e| ErrorData::internal_error(e, None))?;
-        crate::commands::agent_inbox::role_delivery_changed(
-            &host,
-            &event_team,
-            None,
-            Some(&changed_role),
-        )
-        .await
-        .map_err(|e| ErrorData::internal_error(e, None))?;
-        crate::commands::agent_read_model::agent_state_changed(&self.app_handle);
+        let outcome = self.register_role_inner(params).await?;
         ok_json(outcome)
     }
 
@@ -7525,20 +7535,20 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         use crate::weft::role_inbox::{
-            claim_role_messages_with_ttl, DEFAULT_CLAIM_TTL_SECS, REMOTE_CLAIM_TTL_SECS,
+            DEFAULT_CLAIM_TTL_SECS, REMOTE_CLAIM_TTL_SECS,
         };
         let event_team: crate::commands::dashboard_launch::LaunchTeam =
             Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
-        let path = host
-            .team_store(
-                &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
-            )
-            .await
-            .map_err(|e| ErrorData::internal_error(e, None))?;
-        crate::commands::role_inbox::note_role_store(&self.app_handle, path.clone());
+        let paths = crate::commands::role_inbox::role_store_paths(
+            &host,
+            &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        paths.note(&self.app_handle);
         let role = params.role;
         let instance = params.instance_id;
         let generation = params.generation;
@@ -7552,18 +7562,17 @@ impl CodesenseHandler {
             DEFAULT_CLAIM_TTL_SECS
         };
         let rows = tokio::task::spawn_blocking(move || {
-            let store =
-                crate::weft::WeftStore::open(path).map_err(|e| format!("open role store: {e}"))?; // RI-2-ALLOW
-            claim_role_messages_with_ttl(
-                &store,
-                &role,
-                &instance,
-                generation,
-                limit,
-                chrono::Utc::now().timestamp(),
-                claim_ttl,
-            )
-            .map_err(|e| e.to_string())
+            let roles = paths.open()?;
+            roles
+                .claim(
+                    &role,
+                    &instance,
+                    generation,
+                    limit,
+                    chrono::Utc::now().timestamp(),
+                    claim_ttl,
+                )
+                .map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
@@ -7587,19 +7596,19 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<AcceptRoleMessageParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
-        use crate::weft::role_inbox::{accept_role_message, AcceptKind, RoleInboxError};
+        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::weft::role_inbox::{AcceptKind, RoleInboxError};
         let event_team: crate::commands::dashboard_launch::LaunchTeam =
             Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
-        let path = host
-            .team_store(
-                &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
-            )
-            .await
-            .map_err(|e| ErrorData::internal_error(e, None))?;
+        let paths = crate::commands::role_inbox::role_store_paths(
+            &host,
+            &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
         let kind = match params.disposition.kind.as_str() {
             "work" => AcceptKind::Work,
             "no_work" | "noWork" => AcceptKind::NoWork,
@@ -7616,10 +7625,8 @@ impl CodesenseHandler {
         let generation = params.generation;
         let note = params.disposition.note_or_reason.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            let store =
-                crate::weft::WeftStore::open(path).map_err(|e| format!("open role store: {e}"))?; // RI-2-ALLOW
-            match accept_role_message(
-                &store,
+            let roles = paths.open()?;
+            match roles.accept(
                 delivery_id,
                 &claim_token,
                 &instance,
@@ -7661,29 +7668,26 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<AckRoleMessageParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
-        use crate::weft::role_inbox::ack_role_message;
+        use crate::commands::agent_inbox::AppInboxHost;
         let event_team: crate::commands::dashboard_launch::LaunchTeam =
             Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
-        let path = host
-            .team_store(
-                &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
-            )
-            .await
-            .map_err(|e| ErrorData::internal_error(e, None))?;
+        let paths = crate::commands::role_inbox::role_store_paths(
+            &host,
+            &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
         let delivery_id = params.delivery_id;
         let claim_token = params.claim_token;
         let instance = params.instance_id;
         let generation = params.generation;
         let receipt_id = params.receipt_id;
         tokio::task::spawn_blocking(move || {
-            let store =
-                crate::weft::WeftStore::open(path).map_err(|e| format!("open role store: {e}"))?; // RI-2-ALLOW
-            ack_role_message(
-                &store,
+            let roles = paths.open()?;
+            roles.ack(
                 delivery_id,
                 &claim_token,
                 &instance,
@@ -7715,7 +7719,7 @@ impl CodesenseHandler {
         &self,
         Parameters(params): Parameters<ReleaseRoleParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::commands::agent_inbox::{AppInboxHost, InboxHost as _};
         let event_team: crate::commands::dashboard_launch::LaunchTeam =
             Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
         let host = AppInboxHost {
@@ -7900,7 +7904,10 @@ impl CodesenseHandler {
                 }
             }
         };
-        let role = params.role;
+        let (team, path, role) =
+            crate::commands::role_inbox::route_send(team, path, params.role)
+                .await
+                .map_err(|e| ErrorData::internal_error(e, None))?;
         let text = params.text;
         let request_id = params.request_id;
         let attach_file = params
@@ -18892,6 +18899,8 @@ pub(crate) mod tests {
         "avatar_list",
         "roles_list",
         "role_save",
+        "role_create",
+        "role_get",
         "avatar_add",
         "avatar_share",
         "agent_get",
@@ -19131,6 +19140,7 @@ pub(crate) mod tests {
         // a role is shared unless registered exclusive (one live holder); atomic
         // per-delivery claims pick one owner.
         "register_role",
+        "role_take",
         "claim_role_messages",
         "accept_role_message",
         "ack_role_message",
@@ -22545,10 +22555,158 @@ mod own_session_tests {
     }
 }
 
+impl CodesenseHandler {
+    /// Whether anyone holds the role right now, across the org's teams.
+    async fn role_has_live_holder(&self, params: &RegisterRoleParams) -> Result<bool, ErrorData> {
+        use crate::commands::agent_inbox::AppInboxHost;
+        let host = AppInboxHost {
+            app: self.app_handle.clone(),
+        };
+        let paths = crate::commands::role_inbox::role_store_paths(
+            &host,
+            &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        let role = params.role.clone();
+        tokio::task::spawn_blocking(move || {
+            let roles = paths.open()?;
+            let now = chrono::Utc::now().timestamp();
+            roles.has_live_holder(&role, now).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::internal_error(e, None))
+    }
+
+    /// `register_role`, shared with `role_take`. A role with no record gets one.
+    async fn register_role_inner(
+        &self,
+        params: RegisterRoleParams,
+    ) -> Result<serde_json::Value, ErrorData> {
+        use crate::commands::agent_inbox::AppInboxHost;
+        use crate::weft::role_inbox::{
+            RegisterOptions, RoleInboxError, SESSION_REGISTRATION_TTL_SECS,
+            REMOTE_REGISTRATION_TTL_SECS,
+        };
+        let host = AppInboxHost {
+            app: self.app_handle.clone(),
+        };
+        let paths = crate::commands::role_inbox::role_store_paths(
+            &host,
+            &Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into(),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        let role = params.role;
+        let (team_org, team_name, created_role) =
+            (params.team.org.clone(), params.team.team.clone(), role.clone());
+        let session = params
+            .session_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let instance = match (params.instance_id, session.as_ref()) {
+            (Some(instance), _) if !instance.trim().is_empty() => instance,
+            (_, Some(session)) => session.clone(),
+            _ => {
+                return Err(ErrorData::invalid_params(
+                    "pass {sessionId} (your $CODESENSE_TAB_SESSION_ID) or an {instanceId}",
+                    None,
+                ))
+            }
+        };
+        // A session-held registration names a running session, which the app then
+        // keeps renewed until it ends.
+        if let Some(session) = session.as_deref() {
+            crate::mcp::identity_tools::running_session(&self.app_handle, session)
+                .await
+                .map_err(|e| ErrorData::invalid_params(e, None))?;
+        }
+        // Widen the TTL for calls that reached us via the reverse MCP relay so a
+        // relay stall does not orphan the registration. A local session's registration
+        // lapses after 15s without the app's heartbeat for its tab.
+        let ttl = if self.remote_authority.is_some() {
+            REMOTE_REGISTRATION_TTL_SECS
+        } else {
+            SESSION_REGISTRATION_TTL_SECS
+        };
+        let options = RegisterOptions {
+            session_id: session.clone(),
+            exclusive: params.exclusive.unwrap_or(false),
+            ttl_secs: ttl,
+        };
+        if session.is_some() {
+            paths.note(&self.app_handle);
+        }
+        let changed_role = role.clone();
+        let event_team =
+            Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let roles = paths.open()?;
+            match roles.register(&role, &instance, &options, chrono::Utc::now().timestamp()) {
+                Ok(v) => Ok(serde_json::to_value(v).unwrap_or(serde_json::Value::Null)),
+                Err(RoleInboxError::AlreadyHeld { current_instance }) => Ok(serde_json::json!({
+                    "status": "alreadyHeld",
+                    "instance": current_instance,
+                })),
+                Err(RoleInboxError::ModeConflict { held_exclusive }) => Ok(serde_json::json!({
+                    "status": "modeConflict",
+                    "heldExclusive": held_exclusive,
+                })),
+                Err(e) => Err(e.to_string()),
+            }
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        crate::commands::agent_inbox::role_delivery_changed(
+            &host,
+            &event_team,
+            None,
+            Some(&changed_role),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        crate::commands::agent_read_model::agent_state_changed(&self.app_handle);
+        if outcome.get("instanceId").is_some() {
+            // Best effort: the registration stands even if the record cannot be written.
+            let _ = crate::commands::roles::role_create_for(
+                &self.app_handle,
+                &team_org,
+                &team_name,
+                &created_role,
+                Default::default(),
+            )
+            .await;
+        }
+        Ok(outcome)
+    }
+}
+
 #[derive(Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleListParams {
     pub team_key: String,
+}
+#[derive(Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleCreateParams {
+    pub team_key: String,
+    pub role: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub takers: Option<crate::queue_roles::Takers>,
+}
+#[derive(Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleGetParams {
+    pub team_key: String,
+    pub role: String,
 }
 #[derive(Debug, serde::Deserialize, rmcp::schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]

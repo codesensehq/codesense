@@ -10724,6 +10724,12 @@ export interface RoleConfig {
   name: string;
   icon: string | null;
   defaultHandler: string | null;
+  /** The role record: `global`, `story:<id>` or `workspace:<id>`. Left out keeps the saved value. */
+  scope?: string;
+  createdAt?: number;
+  note?: string;
+  /** Saved-agent keys that may take the role, or `any`. */
+  takers?: string[] | "any";
 }
 export const rolesList = (teamKey: string) => invoke<RoleConfig[]>("roles_list", { teamKey });
 export const roleSave = (teamKey: string, config: RoleConfig) =>

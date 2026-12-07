@@ -66,6 +66,8 @@ pub mod observe;
 // live instance; shared roles admit multiple instances with atomic per-delivery
 // claims. See `_bmad-output/.../25-builder-skills-integration/GROOMING-PLAN.md`.
 pub mod role_inbox;
+// Role holders keyed by the context repo; role mail stays in the team stores.
+pub mod repo_roles;
 // A read of the role mailboxes (registrations and deliveries); claims nothing.
 pub mod role_state;
 // SW-WV-E7 — postures: the canonical, machine-checkable "widen initiation only"

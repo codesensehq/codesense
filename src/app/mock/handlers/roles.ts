@@ -29,10 +29,12 @@ export function roleHandlers(events: MockEventBus): HandlerRegistry {
       const config = args.config as RoleConfig;
       const rows = rolesOf(teamKey);
       const at = rows.findIndex((r) => r.id === config.id);
-      if (at >= 0) rows[at] = { ...config };
-      else rows.push({ ...config });
+      // A save that leaves out the record fields (scope, note, takers) keeps the saved ones.
+      const saved = at >= 0 ? { ...rows[at], ...config } : { ...config };
+      if (at >= 0) rows[at] = saved;
+      else rows.push(saved);
       events.emit("roles:changed", { teamKey });
-      return { ...config };
+      return { ...saved };
     },
   };
 }
