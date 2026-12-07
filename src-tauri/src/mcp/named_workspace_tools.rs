@@ -128,6 +128,27 @@ pub struct WorkspaceCloseParams {
     pub discard: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceMoveParams {
+    /// The workspace to move: an id from `workspace_list` (`ws:<slug>`), a story workspace's
+    /// id or story id, or a named workspace's name.
+    #[serde(alias = "workspace_id")]
+    pub workspace_id: String,
+    /// The workspace to put it under, named the same way; `null` or omitted puts it at the top
+    /// level of the Workspaces list.
+    #[serde(default, alias = "parent_id")]
+    pub parent_id: Option<String>,
+}
+
+/// The `workspace.move` request: `workspace_id` under `parent_id`, or at the top level.
+pub fn move_request(workspace_id: &str, parent_id: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "workspaceId": workspace_id.trim(),
+        "parentId": parent_id.map(str::trim).filter(|p| !p.is_empty()),
+    })
+}
+
 /// The parts of a store row the close rule reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -240,6 +261,34 @@ mod tests {
         let p: WorkspaceCloseParams =
             serde_json::from_value(serde_json::json!({"name": "Scratch"})).unwrap();
         assert_eq!(p.discard, None);
+    }
+
+    #[test]
+    fn move_params_take_camel_and_snake_case_and_a_null_parent() {
+        let p: WorkspaceMoveParams = serde_json::from_value(
+            serde_json::json!({"workspaceId": "ws:a", "parentId": "ws:b"}),
+        )
+        .unwrap();
+        assert_eq!((p.workspace_id.as_str(), p.parent_id.as_deref()), ("ws:a", Some("ws:b")));
+        let p: WorkspaceMoveParams = serde_json::from_value(
+            serde_json::json!({"workspace_id": "ws:a", "parent_id": null}),
+        )
+        .unwrap();
+        assert_eq!(p.parent_id, None);
+        let p: WorkspaceMoveParams =
+            serde_json::from_value(serde_json::json!({"workspaceId": "ws:a"})).unwrap();
+        assert_eq!(p.parent_id, None);
+        assert!(serde_json::from_value::<WorkspaceMoveParams>(serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn the_move_request_sends_null_for_the_top_level() {
+        assert_eq!(
+            move_request(" ws:a ", Some("ws:b")),
+            serde_json::json!({"workspaceId": "ws:a", "parentId": "ws:b"})
+        );
+        assert_eq!(move_request("ws:a", None)["parentId"], serde_json::Value::Null);
+        assert_eq!(move_request("ws:a", Some("  "))["parentId"], serde_json::Value::Null);
     }
 
     #[test]

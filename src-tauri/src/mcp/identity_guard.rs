@@ -202,6 +202,7 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "workspace_group_rename",
     "workspace_group_set_members",
     "workspace_list",
+    "workspace_move",
     "workspace_save",
     "write_worktree_config",
     "wv_audit_prune",

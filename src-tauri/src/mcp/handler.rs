@@ -7007,6 +7007,12 @@ impl CodesenseHandler {
             None
         };
         params.named = named.clone();
+        let parent = match (&named, params.parent_id.as_deref().map(str::trim)) {
+            (Some(named), Some(parent)) if !parent.is_empty() => {
+                Some(self.nest_named_workspace(&named.id, parent).await)
+            }
+            _ => None,
+        };
         let agent_key = params
             .agent
             .as_deref()
@@ -7027,6 +7033,9 @@ impl CodesenseHandler {
             .map_err(|e| ErrorData::invalid_params(e, None))?;
         if let Some(named) = named {
             self.record_named_agent(&named, &agent_key, &mut result).await;
+        }
+        if let Some(parent) = parent {
+            result["parent"] = parent;
         }
         ok_json(serde_json::json!(result))
     }
@@ -7078,6 +7087,25 @@ impl CodesenseHandler {
             name,
             cwd: reply["cwd"].as_str().map(PathBuf::from),
         })
+    }
+
+    /// `open_workspace`'s `parentId`: put the named workspace under `parent`. The workspace is
+    /// opened either way; a refused move is reported with its reason, not an error.
+    async fn nest_named_workspace(&self, id: &str, parent: &str) -> serde_json::Value {
+        match super::named_workspace_tools::request(
+            &self.app_handle,
+            "workspace.move",
+            super::named_workspace_tools::move_request(id, Some(parent)),
+        )
+        .await
+        {
+            Ok(moved) => serde_json::json!({
+                "status": "moved",
+                "id": moved["parentId"],
+                "chain": moved["chain"],
+            }),
+            Err(message) => serde_json::json!({ "status": "refused", "message": message }),
+        }
     }
 
     /// After a launch into a named workspace, the store records the agent as launched
@@ -7191,6 +7219,28 @@ impl CodesenseHandler {
             );
         }
         ok_json(out)
+    }
+
+    #[tool(
+        description = "Move a workspace under another workspace in the Workspaces list, or back to the top level: nesting is placement only, so tiles, agents and worktrees never change. Any workspace can hold others, to any depth: build a project by making each level with open_workspace {target:\"workspace\", name, parentId} or by moving one in. Args: {workspaceId, parentId}; both take an id from workspace_list (`ws:<slug>`), a named workspace's name, or a story workspace's id or story id. `parentId: null` (or omitted) puts the workspace at the top level. Gated by the Interactive tier. Returns `{workspaceId, parentId, chain}`: `chain` is the new parent chain, nearest parent first, ending at the top-level workspace. A move into itself or into one of its own children, or an unknown id, is an error naming the reason, and nothing changes."
+    )]
+    async fn workspace_move(
+        &self,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceMoveParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_move")
+            .map_err(gate_err)?;
+        let reply = super::named_workspace_tools::request(
+            &self.app_handle,
+            "workspace.move",
+            super::named_workspace_tools::move_request(
+                &params.workspace_id,
+                params.parent_id.as_deref(),
+            ),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(reply)
     }
 
     /// The store's row for `name` (a name or a `ws:<slug>` id), or `None`.
@@ -9552,7 +9602,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List personal custom workspace groups, including empty groups. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: workspace nesting replaced groups. A group is now any workspace that has child workspaces, and its id is that parent workspace's id; read the tree with workspace_list and nest with workspace_move. Lists the groups derived from the tree: `{status:\"ok\", teamKey, groups:[{id, name, workspaceIds}]}` (direct children only; a nested group is also a member of its parent). Every reply carries a `deprecated` note. teamKey defaults to the active team."
     )]
     async fn workspace_group_list(
         &self,
@@ -9564,7 +9614,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Create a named custom workspace group. Names must be unique within the team; trimmed, at most 80 characters. Optional workspaceIds or storyIds seed its members. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: use open_workspace {target:\"workspace\", name} and workspace_move {workspaceId, parentId}. Makes a named workspace called `name` (unique, at most 80 characters) and moves the optional workspaceIds or storyIds under it; its id is the group id. Returns status ok with resulting groups and the new `group`, or validation with a message; every reply carries a `deprecated` note. teamKey defaults to the active team."
     )]
     async fn workspace_group_create(
         &self,
@@ -9576,7 +9626,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Rename a custom workspace group by groupId. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: use rename_workspace. Renames the parent workspace that is group `groupId`. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
     )]
     async fn workspace_group_rename(
         &self,
@@ -9588,7 +9638,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Replace a custom group membership by groupId and workspaceIds or storyIds. Membership moves from other custom groups. Empty groups remain. Roots cannot join. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: use workspace_move. Makes exactly workspaceIds or storyIds the children of the parent workspace `groupId`: the others move to the top level. A move that would nest a workspace inside itself is refused and nothing changes. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
     )]
     async fn workspace_group_set_members(
         &self,
@@ -9600,7 +9650,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Add workspaceId or storyId to a custom workspace group by groupId. Applies to current membership atomically, moves from another custom group, and preserves other members. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: use workspace_move {workspaceId, parentId}. Moves workspaceId or storyId (or the lists) under the parent workspace `groupId`, from wherever it was. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
     )]
     async fn workspace_group_add(
         &self,
@@ -9611,7 +9661,7 @@ impl CodesenseHandler {
         self.workspace_group_tool("add", params).await
     }
     #[tool(
-        description = "Remove workspaceId or storyId from a custom workspace group by groupId. Other members, including closed workspaces, remain. Empty groups remain. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: use workspace_move {workspaceId, parentId: null}. Moves workspaceId or storyId (or the lists), when it is a child of `groupId`, to the top level. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
     )]
     async fn workspace_group_remove(
         &self,
@@ -9622,7 +9672,7 @@ impl CodesenseHandler {
         self.workspace_group_tool("remove", params).await
     }
     #[tool(
-        description = "Delete a custom workspace group by groupId. Its workspaces stay open and return to their epic groups. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message."
+        description = "DEPRECATED alias, removed next release: use workspace_move on each child. Takes the parent workspace `groupId` out of the tree: its children move up to its own parent (or the top level), and no workspace is deleted or closed, the parent included. teamKey defaults to the active team. Returns status ok with resulting groups and the removed `group`, or validation with a message; every reply carries a `deprecated` note."
     )]
     async fn workspace_group_delete(
         &self,
@@ -9633,40 +9683,36 @@ impl CodesenseHandler {
         self.workspace_group_tool("delete", params).await
     }
 
+    /// The deprecated group verbs run against the viewer's workspace tree (the placement the
+    /// Workspaces list shows), through the named-workspace bridge. They no longer write the
+    /// old `customGroupsByTeam`.
     async fn workspace_group_tool(
         &self,
         action: &str,
         params: super::workspace_groups::GroupParams,
     ) -> Result<CallToolResult, ErrorData> {
-        let active = self
-            .app_handle
-            .try_state::<super::state::ActiveTeamState>()
-            .and_then(|s| s.get())
-            .map(|t| format!("{}:{}", t.org_slug, t.team_name));
-        let team = params
-            .team_key
-            .clone()
-            .or_else(|| {
-                self.remote_authority
-                    .as_ref()
-                    .map(|a| a.team_key().to_string())
-            })
-            .or(active);
-        let Some(team) = team else {
-            return ok_json(serde_json::json!({"status":"validation","message":"Unknown team."}));
-        };
-        let edit = serde_json::json!({"action":action,"groupId":params.group_id,"name":params.name,"workspaceIds":params.workspace_ids.unwrap_or_default(),"storyIds":params.story_ids.unwrap_or_default(),"workspaceId":params.workspace_id,"storyId":params.story_id});
-        let app = self.app_handle.clone();
-        let principal = crate::commands::local_profile::active(&app)
-            .map_err(|e| ErrorData::internal_error(e, None))?
-            .principal
-            .to_string();
-        let result = commands::await_blocking("workspace group edit", move || {
-            super::workspace_groups::apply(&app, &team, edit, Some(&principal))
-        })
+        let team = params.team_key.clone().or_else(|| {
+            self.remote_authority
+                .as_ref()
+                .map(|a| a.team_key().to_string())
+        });
+        let args = serde_json::json!({
+            "teamKey": team,
+            "groupId": params.group_id,
+            "name": params.name,
+            "workspaceIds": params.workspace_ids.unwrap_or_default(),
+            "storyIds": params.story_ids.unwrap_or_default(),
+            "workspaceId": params.workspace_id,
+            "storyId": params.story_id,
+        });
+        let reply = super::named_workspace_tools::request(
+            &self.app_handle,
+            &format!("workspace.group.{action}"),
+            args,
+        )
         .await
-        .map_err(|e| ErrorData::internal_error(e, None))?;
-        ok_json(result)
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(reply)
     }
 
     /// Harness-only: the OPEN + RUN half of the round-trip through the
@@ -13552,6 +13598,12 @@ pub struct OpenWorkspaceParams {
     /// folder only. Ignored when a workspace of that name already exists.
     #[serde(default)]
     pub folder: Option<String>,
+    /// With `target: "workspace"`, the workspace to nest it under (an id from `workspace_list`
+    /// or a name), once it is made or reused; same as a `workspace_move` after. A parent the
+    /// move refuses (itself, a cycle, unknown) leaves the workspace opened at the top level,
+    /// and the result's `parent` says why. Ignored by the other targets.
+    #[serde(default, rename = "parentId", alias = "parent_id")]
+    pub parent_id: Option<String>,
     /// The named workspace the handler resolved for a `workspace` target; never sent.
     #[serde(skip)]
     #[schemars(skip)]
@@ -18400,6 +18452,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn open_workspace_takes_a_parent_id_in_either_spelling() {
+        let camel: OpenWorkspaceParams = serde_json::from_value(
+            json!({ "target": "workspace", "name": "Phase", "parentId": "ws:project" }),
+        )
+        .unwrap();
+        assert_eq!(camel.parent_id.as_deref(), Some("ws:project"));
+        let snake: OpenWorkspaceParams = serde_json::from_value(
+            json!({ "target": "workspace", "name": "Phase", "parent_id": "ws:project" }),
+        )
+        .unwrap();
+        assert_eq!(snake.parent_id.as_deref(), Some("ws:project"));
+        let none: OpenWorkspaceParams =
+            serde_json::from_value(json!({ "target": "workspace", "name": "Phase" })).unwrap();
+        assert_eq!(none.parent_id, None);
+    }
+
+    #[test]
     fn open_workspace_context_destination_fields_are_accepted() {
         let request: OpenWorkspaceParams = serde_json::from_value(json!({ "target": "team-workspace", "name": "Agent", "worktree": "Sprint 1", "createWorktree": true })).unwrap();
         assert_eq!(request.worktree.as_deref(), Some("Sprint 1"));
@@ -18882,6 +18951,7 @@ pub(crate) mod tests {
         "workspace_list",
         "workspace_save",
         "workspace_close",
+        "workspace_move",
         "workspace_group_list",
         "workspace_group_create",
         "workspace_group_rename",

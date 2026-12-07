@@ -57,6 +57,26 @@ export function moveWorkspace(
   return result;
 }
 
+/**
+ * Applies several placements at once: each `{id, parentId}` in turn on a working copy, then one
+ * write. The first refusal returns its reason and changes nothing.
+ */
+export function applyPlacements(
+  teamKey: string,
+  edits: ReadonlyArray<{ id: string; parentId: string | null }>,
+): PlacementResult {
+  const repo = repoKeyOf(teamKey);
+  const known = knownIds(repo);
+  let parents = parentMapOf(teamKey);
+  for (const { id, parentId } of edits) {
+    const result = setParent(parents, id, parentId, known);
+    if (!result.ok) return result;
+    parents = result.parents;
+  }
+  useViewerStore.getState().setWorkspaceParents(repo, parents);
+  return { ok: true, parents };
+}
+
 /** Takes `id` out of the tree when it is removed or forgotten: its children move up to its
  *  parent's place, and none is deleted. */
 export function removeFromTree(teamKey: string, id: string): void {
@@ -67,7 +87,7 @@ export function removeFromTree(teamKey: string, id: string): void {
 }
 
 /** A saved, closed named workspace, as a migrated group becomes. */
-async function createClosedParent(name: string): Promise<string> {
+export async function createClosedParent(name: string): Promise<string> {
   const id = createNamedWorkspace({ name, createdBy: "person" });
   await saveNamedWorkspace(id);
   await closeNamedWorkspace(id, { interactive: false });
