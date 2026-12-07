@@ -189,9 +189,11 @@ export function showInWorkspace(teamKey: string, workspaceId: string, key: strin
   openKeyInTiles(teamKey, key);
 }
 
-/** Shows `key`, one of the area's tabs. */
+/** Shows `key`, one of the area's tabs, and takes focus there: a pill pressed is the area's, and
+ *  the tab it shows is where ⌘W and the focus edge belong, not wherever focus was before. */
 export function activateFileAreaTab(key: string): void {
   write(activateInFileArea(areaNow(), key));
+  focusFileArea();
 }
 
 /** Whether the active team has a workspace open: the area sits beside one, and only then hides. */

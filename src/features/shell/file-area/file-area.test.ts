@@ -44,6 +44,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { nextLayoutUndo } from "@/shared/tiling/layout-undo";
 
 import {
+  activateFileAreaTab,
   closeFileArea,
   closeFileAreaTab,
   closeFocusedFileAreaTab,
@@ -271,6 +272,20 @@ describe("closing the file area's tabs", () => {
     await closeFileAreaTab(key("a.md"));
     expect(area().tabs).toHaveLength(3);
     expect(reopenFileAreaTab()).toBe(false);
+  });
+
+  it("a pill pressed shows its tab and takes focus there, so ⌘W and the focus edge follow", async () => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => (cb(0), 0));
+    document.body.innerHTML = `<button id="elsewhere">x</button>
+      <div data-file-area><div data-tile-body data-tile-shown="true"><div data-tile-frame="file-area">
+        <button role="tab" aria-selected="true" id="shown">b</button></div></div></div>`;
+    document.getElementById("elsewhere")!.focus();
+    expect(closeFocusedFileAreaTab()).toBe(false);
+    activateFileAreaTab(key("b.md"));
+    expect(area().active).toBe(key("b.md"));
+    expect(document.activeElement?.id).toBe("shown");
+    expect(closeFocusedFileAreaTab()).toBe(true);
+    await vi.waitFor(() => expect(area().tabs).not.toContain(key("b.md")));
   });
 
   it("⌘W closes the shown tab only with focus in the area", async () => {
