@@ -18,6 +18,7 @@ import {
 import {
   NO_PARENTS,
   sameParents,
+  sanitizeDrillByRepo,
   sanitizeMigratedRepos,
   sanitizeParentsByRepo,
 } from "@/features/workspaces-nav/lib/workspace-parents";
@@ -3285,6 +3286,13 @@ export interface ViewerState {
   workspaceParentsByRepo: Record<string, Record<string, string>>;
   /** The repos whose groups were already turned into parent workspaces. PERSISTED. */
   workspaceParentsMigrated: Record<string, true>;
+  /**
+   * The workspace the Workspaces list is drilled into, by context repo (like the placements it
+   * scopes); absent is the whole tree. PERSISTED (additive slice, absent → {}).
+   */
+  workspaceDrillByRepo: Record<string, string>;
+  /** Drills `repoKey`'s Workspaces list into `workspaceId`, or back out with null. */
+  setWorkspaceDrill: (repoKey: string, workspaceId: string | null) => void;
   /** Replaces `repoKey`'s placements; the pure edits live in `workspaces-nav/lib`. */
   setWorkspaceParents: (repoKey: string, parents: Readonly<Record<string, string>>) => void;
   /** Records that `repoKey`'s groups were migrated. */
@@ -6751,6 +6759,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     workspaceGroupVersionsByTeam,
     workspaceParentsByRepo,
     workspaceParentsMigrated,
+    workspaceDrillByRepo,
     trayBaseOrderByTeam,
     rightPaneOpen,
     rightPaneRatio,
@@ -6925,6 +6934,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     workspaceGroupVersionsByTeam,
     workspaceParentsByRepo,
     workspaceParentsMigrated,
+    workspaceDrillByRepo,
     workspaceOrderByTeam: sanitizeWorkspaceOrders(
       workspaceOrderByTeam,
       workspaces,
@@ -8062,6 +8072,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   customGroupsByTeam: {},
   workspaceParentsByRepo: {},
   workspaceParentsMigrated: {},
+  workspaceDrillByRepo: {},
   namedGroupsByTeam: {},
   setNamedGroups: (teamKey, groups) => {
     set((s) => {
@@ -8086,6 +8097,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     set((s) => ({
       workspaceParentsByRepo: { ...s.workspaceParentsByRepo, [repoKey]: { ...parents } },
     }));
+    get().persistState();
+  },
+  setWorkspaceDrill: (repoKey, workspaceId) => {
+    const { [repoKey]: current, ...rest } = get().workspaceDrillByRepo;
+    if ((workspaceId ?? undefined) === current) return;
+    set({ workspaceDrillByRepo: workspaceId ? { ...rest, [repoKey]: workspaceId } : rest });
     get().persistState();
   },
   markWorkspaceParentsMigrated: (repoKey) => {
@@ -13769,6 +13786,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           workspaceGroupVersionsByTeam: savedGroupVersions,
           workspaceParentsByRepo: savedParentsByRepo,
           workspaceParentsMigrated: savedParentsMigrated,
+          workspaceDrillByRepo: savedDrillByRepo,
           trayBaseOrderByTeam: savedTrayBaseOrderByTeam,
           // Right-pane open/width: prefer the new keys, fall back to the legacy
           // `scratchNoteOpen` / `scratchNoteWidth` so existing installs keep
@@ -14147,6 +14165,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // Keyed by context repo, not team: no team sweep applies. Absent → {}.
           workspaceParentsByRepo: sanitizeParentsByRepo(savedParentsByRepo),
           workspaceParentsMigrated: sanitizeMigratedRepos(savedParentsMigrated),
+          workspaceDrillByRepo: sanitizeDrillByRepo(savedDrillByRepo),
           workspaceOrderByTeam: pruneTeamKeyed(
             sanitizeWorkspaceOrders(
               savedWorkspaceOrderByTeam,

@@ -5,14 +5,17 @@ import {
   childrenOf,
   depth,
   descendants,
+  dropPlacement,
   indentLevel,
   pruneParents,
   removeWorkspace,
   rollUp,
   sameParents,
+  sanitizeDrillByRepo,
   sanitizeMigratedRepos,
   sanitizeParentsByRepo,
   setParent,
+  subtreeOf,
   topLevelOf,
   type ParentMap,
 } from "./workspace-parents";
@@ -136,5 +139,32 @@ describe("saved placements", () => {
     expect(sameParents({ b: "a" }, { b: "a" })).toBe(true);
     expect(sameParents({ b: "a" }, { b: "c" })).toBe(false);
     expect(sameParents({ b: "a" }, {})).toBe(false);
+  });
+});
+
+describe("dropping a workspace on a row", () => {
+  it("nests it under the row when dropped into it, and beside the row otherwise", () => {
+    expect(dropPlacement(tree, "e", "a", "into")).toEqual({ ok: true, parentId: "a" });
+    expect(dropPlacement(tree, "e", "c", "before")).toEqual({ ok: true, parentId: "b" });
+    expect(dropPlacement(tree, "c", "f", "after")).toEqual({ ok: true, parentId: null });
+  });
+
+  it("refuses itself, its descendants and a drop beside itself, with a reason", () => {
+    expect(dropPlacement(tree, "a", "a", "into")).toMatchObject({ ok: false });
+    expect(dropPlacement(tree, "a", "c", "into")).toMatchObject({ ok: false });
+    expect(dropPlacement(tree, "a", "b", "before")).toMatchObject({ ok: false });
+    expect(dropPlacement(tree, "a", "a", "after")).toMatchObject({ ok: false });
+  });
+
+  it("lists a subtree with its root first", () => {
+    expect(subtreeOf(tree, "b")).toEqual(["b", "c"]);
+    expect(subtreeOf(tree, "e")).toEqual(["e"]);
+  });
+
+  it("keeps a drill to non-empty ids per repo", () => {
+    expect(sanitizeDrillByRepo({ "acme/ctx": "a", other: "", bad: 4 })).toEqual({
+      "acme/ctx": "a",
+    });
+    expect(sanitizeDrillByRepo(null)).toEqual({});
   });
 });

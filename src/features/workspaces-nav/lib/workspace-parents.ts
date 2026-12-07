@@ -114,6 +114,42 @@ export function setParent(
   return { ok: true, parents: { ...parents, [id]: parentId } };
 }
 
+/** Where on a row a dragged workspace is dropped: onto it (to nest under it), or above or below
+ *  it (to sit beside it). */
+export type DropZone = "into" | "before" | "after";
+
+/** Where a drop leaves the dragged workspace: under `parentId` (null: the top level), or why not. */
+export type DropPlacement = { ok: true; parentId: string | null } | { ok: false; reason: string };
+
+/**
+ * Where workspace `id`, dropped on `targetId`, would sit: under it for "into", else beside it, under
+ * the target's own parent. The refusals are {@link setParent}'s (a move into itself or one of its
+ * own descendants); a drop beside itself is refused too, as it moves nothing.
+ */
+export function dropPlacement(
+  parents: ParentMap,
+  id: string,
+  targetId: string,
+  zone: DropZone,
+): DropPlacement {
+  if (id === targetId)
+    return {
+      ok: false,
+      reason:
+        zone === "into"
+          ? "A workspace can't be moved into itself."
+          : "A workspace can't be moved beside itself.",
+    };
+  const parentId = zone === "into" ? targetId : (parentOf(parents, targetId) ?? null);
+  const placed = setParent(parents, id, parentId, new Set([id, targetId, parentId ?? id]));
+  return placed.ok ? { ok: true, parentId } : { ok: false, reason: placed.reason };
+}
+
+/** `id` and everything under it: the workspaces a drill into `id` shows. */
+export function subtreeOf(parents: ParentMap, id: string): string[] {
+  return [id, ...descendants(parents, id)];
+}
+
 /**
  * Takes `id` out of the tree: its children move up to its parent, or to the top level when it was
  * one. Nothing is deleted with it. Other ids are left as they are.
@@ -225,5 +261,14 @@ export function sanitizeMigratedRepos(raw: unknown): Record<string, true> {
   const out: Record<string, true> = {};
   if (isObject(raw))
     for (const [repo, done] of Object.entries(raw)) if (done === true) out[repo] = true;
+  return out;
+}
+
+/** The saved drill by repo, kept to non-empty workspace ids. */
+export function sanitizeDrillByRepo(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (isObject(raw))
+    for (const [repo, id] of Object.entries(raw))
+      if (repo && typeof id === "string" && id) out[repo] = id;
   return out;
 }

@@ -8,6 +8,7 @@
  */
 import {
   ArrowRight,
+  ChevronLeft,
   ChevronRight,
   Ellipsis,
   Layers,
@@ -22,7 +23,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type DragEvent,
   type KeyboardEvent,
+  type MutableRefObject,
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
@@ -74,6 +77,7 @@ import { workspaceScopeOf } from "@/features/shell/slots/slot-areas";
 import { useTreeStoryStatusById } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { questionFor } from "@/shared/lib/managed-session";
@@ -112,12 +116,16 @@ import {
   parentMapOf,
   useParentMap,
 } from "../lib/workspace-placement";
+import { repoKeyOf } from "../lib/workspace-group-migration";
 import {
   ancestors,
   childrenOf,
+  dropPlacement,
   indentLevel,
   rollUp,
   strongestMark,
+  subtreeOf,
+  type DropZone,
   type RollMark,
   type RollUp,
   ROLL_MARK_GLYPH,
@@ -184,8 +192,35 @@ function Highlight({ text, find }: { text: string; find: string }) {
 const NO_AGENTS: readonly AgentSessionRow[] = [];
 const NO_TREE: WorkspaceTree = { groups: [], layout: "loading" };
 
-/** ↑ and ↓ move focus between the tree's rows (workspaces, groups and tiles, agents among them). */
+/** The tree row at the head of a workspace's tree item: the button that takes focus. */
+function rowButtonOf(item: Element | null | undefined): HTMLElement | null {
+  return item?.querySelector<HTMLElement>(":scope > [data-workspace-row] [data-tree-nav]") ?? null;
+}
+
+/** ⌘↑ (Ctrl↑ elsewhere) moves focus to the top-level workspace the focused row sits under: the
+ *  first one of the list, or the drilled-into one. */
+function jumpToTopLevel(event: KeyboardEvent<HTMLElement>): boolean {
+  if (event.key !== "ArrowUp" || !hasMod(event) || event.altKey) return false;
+  const target = event.target as HTMLElement;
+  if (target.closest("input, [role=menu]")) return false;
+  let item = target.closest<HTMLElement>("[role=treeitem]");
+  for (
+    let up = item?.parentElement?.closest<HTMLElement>("[role=treeitem]");
+    up;
+    up = item?.parentElement?.closest<HTMLElement>("[role=treeitem]")
+  )
+    item = up;
+  const top = rowButtonOf(item);
+  if (!top) return false;
+  event.preventDefault();
+  top.focus();
+  return true;
+}
+
+/** ↑ and ↓ move focus between the tree's rows (workspaces, groups and tiles, agents among them);
+ *  ⌘↑ jumps to the top-level workspace. */
 function moveInTree(event: KeyboardEvent<HTMLElement>): void {
+  if (jumpToTopLevel(event)) return;
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   if ((event.target as HTMLElement).closest("input, [role=menu]")) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-tree-nav]")];
@@ -234,6 +269,12 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const named = useNamedWorkspaces();
   const workspaces = useTeamWorkspaces(teamKey);
   const parents = useParentMap(teamKey);
+  const repo = repoKeyOf(teamKey);
+  const drilledId = useViewerStore((s) => s.workspaceDrillByRepo[repo]);
+  const setDrill = useCallback(
+    (id: string | null) => useViewerStore.getState().setWorkspaceDrill(repo, id),
+    [repo],
+  );
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useSortChoice(teamKey);
@@ -309,11 +350,18 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     holds.current[kind] = on;
     setFrozen(holds.current.pointer || holds.current.focus ? (prev) => prev ?? live : null);
   };
+  // Drilled in, the list holds only that workspace's subtree, with it as the root; a drill into a
+  // workspace that is gone shows the whole list.
+  const drill = drilledId && treeRows.some((r) => r.id === drilledId) ? drilledId : undefined;
+  const scope = useMemo(
+    () => (drill ? new Set(subtreeOf(parents, drill)) : null),
+    [drill, parents],
+  );
   const model = useMemo(
     () =>
       buildWorkspaceList({
-        named,
-        openWorkspaces,
+        named: scope ? named.filter((n) => scope.has(n.id)) : named,
+        openWorkspaces: scope ? openWorkspaces.filter((w) => scope.has(w.id)) : openWorkspaces,
         parents,
         query,
         sort,
@@ -322,13 +370,45 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         usedAt,
         frozen,
       }),
-    [named, openWorkspaces, parents, query, sort, agentNames, tileNames, usedAt, frozen],
+    [named, openWorkspaces, scope, parents, query, sort, agentNames, tileNames, usedAt, frozen],
   );
+  // "Move into" lists every workspace, drilled in or not.
+  const moveTree = useMemo(
+    () =>
+      scope
+        ? buildWorkspaceList({ named, openWorkspaces, parents, query: "", sort, usedAt, frozen })
+            .moveTree
+        : model.moveTree,
+    [scope, model, named, openWorkspaces, parents, sort, usedAt, frozen],
+  );
+  const trail = useMemo(() => {
+    if (!drill) return [];
+    const names = new Map(treeRows.map((r) => [r.id, r.name]));
+    return [...ancestors(parents, drill).reverse(), drill]
+      .filter((id) => names.has(id))
+      .map((id) => ({ id, name: names.get(id)! }));
+  }, [drill, parents, treeRows]);
   const find = parseWorkspaceQuery(query).text;
   const reveal = useReveal(teamKey, activeId);
   const waiting = useWaitingSessions(teamPlace(teamKey));
+  const listEl = useRef<HTMLDivElement>(null);
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
   const deletingKids = deleting ? childrenOf(parents, deleting.id).length : 0;
+
+  // A drill puts focus on the workspace drilled into, and clearing it on the one it left, so Esc
+  // and the arrow keys carry on where the person was; focus the person put elsewhere stays.
+  const drilledBefore = useRef(drill);
+  useEffect(() => {
+    const was = drilledBefore.current;
+    drilledBefore.current = drill;
+    const target = drill ?? was;
+    if (was === drill || !target) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !listEl.current?.contains(active)) return;
+    rowButtonOf(
+      listEl.current?.querySelector(`[data-workspace-row="${CSS.escape(target)}"]`)?.parentElement,
+    )?.focus();
+  }, [drill]);
 
   // The groups the old list drew as sections become parent workspaces, once per repo.
   useEffect(() => {
@@ -368,8 +448,32 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     [agents, waiting],
   );
 
+  // Which rows are open, kept while a drill hides them, so clearing it puts them back.
+  const [expansion] = useState(() => new Map<string, boolean>());
+  // The workspace being dragged, read by every row's dragover (the payload isn't readable then).
+  const dragged = useRef<string | null>(null);
+  const dnd = useMemo<WorkspaceDnd>(
+    () => ({
+      dragged,
+      drop: (id, targetId, zone) => {
+        const placement = dropPlacement(parentMapOf(teamKey), id, targetId, zone);
+        if (placement.ok) place(teamKey, id, placement.parentId, (moved) => show(moved, true));
+        else toast.error(placement.reason);
+      },
+    }),
+    [teamKey, show],
+  );
+  const blankPlacement = (id: string) =>
+    drill ? dropPlacement(parentMapOf(teamKey), id, drill, "into") : { ok: true as const };
+  const hasKids = (id: string) => childrenOf(parents, id).some((child) => existing.has(child));
+
   const rowProps = (row: WorkspaceListRow) => ({
     teamKey,
+    expansion,
+    dnd,
+    onDrill: setDrill,
+    hasKids: hasKids(row.id),
+    drillRoot: row.id === drill,
     row,
     current: row.id === activeId,
     agents: agents.get(row.id) ?? NO_AGENTS,
@@ -378,7 +482,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     tree: trees.get(row.id) ?? NO_TREE,
     find,
     reveal: reveal?.workspaceId === row.id ? reveal : null,
-    moveTree: model.moveTree,
+    moveTree,
     showing,
     onMoved: (id: string) => show(id, true),
     forceOpen: model.forcedOpen.has(row.id),
@@ -419,8 +523,19 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
 
   return (
     <div
+      ref={listEl}
       data-testid="workspaces-list"
       className="flex min-h-0 flex-1 flex-col"
+      onKeyDown={(e) => {
+        // Esc leaves the drill, unless it already closed something: a menu, a dialog, a rename or
+        // the search's text.
+        if (e.key !== "Escape" || e.defaultPrevented || !drill) return;
+        if ((e.target as HTMLElement).closest("[role=menu], [role=alertdialog], [role=dialog]"))
+          return;
+        if ((e.target as HTMLElement).closest("input:not([type=search])")) return;
+        e.preventDefault();
+        setDrill(null);
+      }}
       onPointerEnter={() => hold("pointer", true)}
       onPointerLeave={() => hold("pointer", false)}
       onFocusCapture={() => hold("focus", true)}
@@ -457,10 +572,31 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           {SORT_LABEL[sort]}
         </button>
       </div>
+      {drill && <DrillTrail trail={trail} onDrill={setDrill} />}
       <div
         role="tree"
         aria-label="Workspaces"
         onKeyDown={moveInTree}
+        // Empty space in the list takes a dropped workspace to the top level (the drilled-into
+        // workspace's own level, when drilled).
+        onDragOver={(e) => {
+          if (e.target !== e.currentTarget || !dragged.current) return;
+          const placement = blankPlacement(dragged.current);
+          if (!placement.ok) {
+            e.dataTransfer.dropEffect = "none";
+            return;
+          }
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }}
+        onDrop={(e) => {
+          if (e.target !== e.currentTarget || !dragged.current) return;
+          e.preventDefault();
+          const id = dragged.current;
+          dragged.current = null;
+          if (drill) dnd.drop(id, drill, "into");
+          else place(teamKey, id, null, (moved) => show(moved, true));
+        }}
         className={`min-h-0 flex-1 overflow-y-auto px-1.5 pb-2 ${UNDER_PANEL_PAD}`}
       >
         {model.noMatch ? (
@@ -479,7 +615,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
                 )}
                 {model.savedRoots.map((node) => renderNode(node))}
               </>
-            ) : sort === "name" || searching ? (
+            ) : sort === "name" || searching || drill ? (
               <>
                 {openSection}
                 {model.roots.map((node) => renderNode(node))}
@@ -546,6 +682,58 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         }}
         testId="workspace-delete-confirm"
       />
+    </div>
+  );
+}
+
+/** What a row's drag and drop shares with the list: the workspace in flight, and what a drop does. */
+interface WorkspaceDnd {
+  dragged: MutableRefObject<string | null>;
+  drop: (id: string, targetId: string, zone: DropZone) => void;
+}
+
+/** The drilled-in list's header: ‹ back one level, then `All workspaces › Checkout › Payments`. */
+function DrillTrail({
+  trail,
+  onDrill,
+}: {
+  trail: readonly { id: string; name: string }[];
+  onDrill: (id: string | null) => void;
+}) {
+  const crumb = "truncate rounded px-1 hover:bg-accent/40 hover:text-foreground";
+  return (
+    <div
+      data-testid="workspaces-drill-trail"
+      className="flex h-7 shrink-0 items-center gap-0.5 px-2 text-xs text-muted-foreground"
+    >
+      <button
+        type="button"
+        aria-label="Back"
+        title="Back"
+        className="shrink-0 rounded p-0.5 hover:bg-accent/40 hover:text-foreground"
+        onClick={() => onDrill(trail.length > 1 ? trail[trail.length - 2].id : null)}
+      >
+        <ChevronLeft size={12} aria-hidden />
+      </button>
+      <nav aria-label="Drilled into" className="flex min-w-0 items-center gap-0.5">
+        <button type="button" className={cn(crumb, "shrink-0")} onClick={() => onDrill(null)}>
+          All workspaces
+        </button>
+        {trail.map((step, at) => (
+          <span key={step.id} className="flex min-w-0 items-center gap-0.5">
+            <ChevronRight size={10} aria-hidden className="shrink-0" />
+            {at === trail.length - 1 ? (
+              <span aria-current="location" className="truncate px-1 font-medium text-foreground">
+                {step.name}
+              </span>
+            ) : (
+              <button type="button" className={crumb} onClick={() => onDrill(step.id)}>
+                {step.name}
+              </button>
+            )}
+          </span>
+        ))}
+      </nav>
     </div>
   );
 }
@@ -630,9 +818,24 @@ interface WorkspaceRowProps {
   onMoved: (id: string) => void;
   /** A search opens the row: a match is under it. */
   forceOpen?: boolean;
+  /** Which rows are open, by id, kept by the list while a drill hides them. */
+  expansion: Map<string, boolean>;
+  /** The drag and drop the rows share. */
+  dnd: WorkspaceDnd;
+  /** Drills the list into a workspace. */
+  onDrill: (id: string) => void;
+  /** It has child workspaces. */
+  hasKids: boolean;
+  /** The list is drilled into this workspace: it is the root, open, with nothing beside it. */
+  drillRoot: boolean;
 }
 
 const openRow = openWorkspaceRow;
+
+/** The mime type of a dragged workspace row. */
+const WORKSPACE_MIME = "application/x-cs-workspace";
+/** How long a dragged workspace rests on a closed row before it opens. */
+const DRAG_OPEN_MS = 600;
 
 const WorkspaceRow = memo(function WorkspaceRow({
   teamKey,
@@ -652,9 +855,25 @@ const WorkspaceRow = memo(function WorkspaceRow({
   showing,
   onMoved,
   forceOpen = false,
+  expansion,
+  dnd,
+  onDrill,
+  hasKids,
+  drillRoot,
 }: WorkspaceRowProps) {
   const { groups } = tree;
-  const [open, setOpen] = useState(false);
+  const [open, setOpenNow] = useState(() => expansion.get(row.id) ?? drillRoot);
+  // What the person (or a reveal) opens or closes is kept by the list; a drill's opening isn't.
+  const setOpen = (next: boolean) => {
+    expansion.set(row.id, next);
+    setOpenNow(next);
+  };
+  // The drilled-into workspace opens, and goes back to how it was kept when the drill clears.
+  const [rooted, setRooted] = useState(drillRoot);
+  if (drillRoot !== rooted) {
+    setRooted(drillRoot);
+    setOpenNow(drillRoot || (expansion.get(row.id) ?? false));
+  }
   // A workspace brought into view opens its parents, once per show.
   const [shown, setShown] = useState(0);
   if (showing && showing.n !== shown && showing.path.has(row.id)) {
@@ -708,12 +927,103 @@ const WorkspaceRow = memo(function WorkspaceRow({
     if (event.key === "F2" && row.named) {
       event.preventDefault();
       setRenaming(true);
+    } else if (event.key === "ArrowDown" && hasMod(event) && !event.altKey) {
+      // ⌘↓ drills into a row with workspaces or tiles inside, as ⌘↑ jumps out to the top.
+      if (drillRoot || !(hasKids || groups.length > 0)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onDrill(row.id);
     } else if (event.key === "ArrowRight") {
       setExpanded(true);
       if (event.altKey) setAll(true);
     } else if (event.key === "ArrowLeft") {
-      setExpanded(false);
+      // An open row closes first; a closed one hands focus to its parent's row.
+      if (expanded) setExpanded(false);
+      else
+        rowButtonOf(
+          rowEl.current?.parentElement?.parentElement?.closest<HTMLElement>("[role=treeitem]"),
+        )?.focus();
     }
+  };
+
+  // Dragging: a row moves under another (dropped on its middle) or beside it (its top or bottom
+  // quarter). Rests of 600 ms on a closed row open it. A drop that would put a workspace into
+  // itself or its own children gets no drop cursor.
+  const [dragging, setDragging] = useState(false);
+  const [dropZone, setDropZone] = useState<DropZone | "refused" | null>(null);
+  const openTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stopOpenTimer = () => {
+    clearTimeout(openTimer.current);
+    openTimer.current = undefined;
+  };
+  useEffect(() => stopOpenTimer, []);
+  // A drag that ends over a row that refused it, or off every row, tells only the row it began
+  // on; the others clear their mark when it ends anywhere.
+  const marked = dropZone !== null;
+  useEffect(() => {
+    if (!marked) return;
+    const clear = () => {
+      setDropZone(null);
+      stopOpenTimer();
+    };
+    document.addEventListener("dragend", clear);
+    document.addEventListener("drop", clear);
+    return () => {
+      document.removeEventListener("dragend", clear);
+      document.removeEventListener("drop", clear);
+    };
+  }, [marked]);
+  const zoneAt = (event: DragEvent<HTMLElement>): DropZone => {
+    if (drillRoot) return "into";
+    const box = event.currentTarget.getBoundingClientRect();
+    const at = box.height > 0 ? (event.clientY - box.top) / box.height : 0.5;
+    return at < 0.25 ? "before" : at > 0.75 ? "after" : "into";
+  };
+  const dragHandlers = {
+    draggable: !renaming,
+    onDragStart: (event: DragEvent<HTMLElement>) => {
+      event.dataTransfer.setData(WORKSPACE_MIME, row.id);
+      event.dataTransfer.effectAllowed = "move";
+      dnd.dragged.current = row.id;
+      setDragging(true);
+    },
+    onDragEnd: () => {
+      dnd.dragged.current = null;
+      setDragging(false);
+      setDropZone(null);
+      stopOpenTimer();
+    },
+    onDragOver: (event: DragEvent<HTMLElement>) => {
+      const id = dnd.dragged.current;
+      if (!id) return;
+      const zone = zoneAt(event);
+      if (!dropPlacement(parentMapOf(teamKey), id, row.id, zone).ok) {
+        // Not preventing the default is what shows the no-drop cursor.
+        event.dataTransfer.dropEffect = "none";
+        setDropZone("refused");
+        stopOpenTimer();
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setDropZone(zone);
+      if (zone !== "into" || expanded) stopOpenTimer();
+      else openTimer.current ??= setTimeout(() => setOpen(true), DRAG_OPEN_MS);
+    },
+    onDragLeave: (event: DragEvent<HTMLElement>) => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+      setDropZone(null);
+      stopOpenTimer();
+    },
+    onDrop: (event: DragEvent<HTMLElement>) => {
+      const id = dnd.dragged.current;
+      setDropZone(null);
+      stopOpenTimer();
+      if (!id) return;
+      event.preventDefault();
+      event.stopPropagation();
+      dnd.drop(id, row.id, zoneAt(event));
+    },
   };
   return (
     <div role="treeitem" aria-expanded={expanded} aria-label={name}>
@@ -722,8 +1032,17 @@ const WorkspaceRow = memo(function WorkspaceRow({
         data-workspace-row={row.id}
         data-state={unsaved ? "unsaved" : row.open ? "open" : "saved"}
         data-depth={depth > 0 ? depth : undefined}
+        data-drop={dropZone ?? undefined}
+        {...dragHandlers}
         className={cn(
           NAV_ROW,
+          "relative",
+          dragging && "opacity-45",
+          dropZone === "into" && "cs-sidebar-drop-ring",
+          (dropZone === "before" || dropZone === "after") &&
+            "before:pointer-events-none before:absolute before:inset-x-0 before:h-0.5 before:bg-primary before:content-['']",
+          dropZone === "before" && "before:top-0",
+          dropZone === "after" && "before:bottom-0",
           current && "cs-workspace-card-selected",
           focusedCell && "border-l-2 border-primary",
           // A closed workspace under a parent reads muted.
@@ -847,6 +1166,20 @@ const WorkspaceRow = memo(function WorkspaceRow({
             onMoved={onMoved}
             onOpened={() => setExpanded(true)}
           />
+          {!drillRoot && (hasKids || groups.length > 0) && (
+            <button
+              type="button"
+              aria-label={`Drill into ${row.name}`}
+              title={`Drill into ${row.name}`}
+              className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent/40 hover:text-foreground group-hover/ws:opacity-100 group-focus-within/ws:opacity-100 focus-visible:opacity-100"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDrill(row.id);
+              }}
+            >
+              <ChevronRight size={12} aria-hidden />
+            </button>
+          )}
         </span>
       </div>
       {expanded && (
@@ -896,7 +1229,7 @@ function RollUpChip({ roll, needs }: { roll: RollUp; needs: boolean }) {
   return (
     <span
       data-rollup={roll.count}
-      className="flex items-center gap-1 tabular-nums text-muted-foreground"
+      className="flex items-center gap-1 tabular-nums text-muted-foreground group-hover/ws:hidden group-focus-within/ws:hidden"
       title={`${roll.count} workspace${roll.count === 1 ? "" : "s"} inside`}
     >
       {mark && <StatusMark mark={ROLL_MARK_GLYPH[mark]} size="sm" />}
