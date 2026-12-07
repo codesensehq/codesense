@@ -7,7 +7,7 @@ use std::time::Duration;
 use super::watch::{team_dir_handler, Coalescer, PaneChange};
 use super::*;
 use crate::content_engine::{Dispatcher, WatchSetup, Watcher};
-use crate::context_repo::path_to_team_panes_dir;
+use crate::context_repo::{path_to_team_content_dir, path_to_team_panes_dir};
 
 const ORG: &str = "acme/api";
 const CHILD: &str = "backend";
@@ -257,10 +257,21 @@ fn a_team_without_an_inbox_lists_the_builtin_inbox_after_its_own_panes() {
 
     let listing = list_panes(home.path(), &principal(), ORG, CHILD).unwrap();
     let inbox = builtin_inbox(&listing).expect("built-in inbox listed");
-    let right_pane: Vec<_> = listing.panes.iter().filter(|pane| pane.declaration.slots.iter().any(|slot| slot == "right-pane")).collect();
+    let right_pane: Vec<_> = listing
+        .panes
+        .iter()
+        .filter(|pane| {
+            pane.declaration
+                .slots
+                .iter()
+                .any(|slot| slot == "right-pane")
+        })
+        .collect();
     let at = right_pane.iter().position(|pane| *pane == inbox).unwrap();
     assert!(
-        right_pane[at..].iter().all(|pane| pane.dashboard_ref.scope == DashboardScope::BuiltIn),
+        right_pane[at..]
+            .iter()
+            .all(|pane| pane.dashboard_ref.scope == DashboardScope::BuiltIn),
         "listed after every non-built-in pane for its slot"
     );
     assert_eq!(
@@ -1492,4 +1503,29 @@ fn unavailable_attached_checkout_preserves_local_private_listing_and_mcp_open() 
         "private discovery never replaces the unavailable attachment"
     );
     assert!(!crate::context_repo::path_to_managed_org_root(home.path(), &me, "acme/ctx").exists());
+}
+
+#[test]
+fn a_team_target_panes_dir_is_the_teams_in_an_old_repo_and_the_repos_in_a_new_one() {
+    let home = tempfile::tempdir().unwrap();
+    let principal = Principal::from(42u64);
+    let org_root = path_to_org_root(home.path(), &principal, "acme/ctx").unwrap();
+    let target = PaneTarget::Team {
+        org: "acme/ctx".into(),
+        team: "web".into(),
+    };
+    std::fs::create_dir_all(org_root.join("web/content")).unwrap();
+    crate::context_repo::invalidate_layout(&org_root);
+    assert_eq!(
+        target.panes_dir(home.path(), &principal).unwrap(),
+        org_root.join("web/panes")
+    );
+    std::fs::remove_dir_all(org_root.join("web")).unwrap();
+    std::fs::create_dir_all(org_root.join("content")).unwrap();
+    std::fs::create_dir_all(org_root.join("agents")).unwrap();
+    crate::context_repo::invalidate_layout(&org_root);
+    assert_eq!(
+        target.panes_dir(home.path(), &principal).unwrap(),
+        org_root.join("panes")
+    );
 }
