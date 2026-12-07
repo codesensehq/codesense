@@ -84,7 +84,7 @@ async function installWorld(page: Page) {
 }
 
 async function openApp(page: Page) {
-  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.setViewportSize({ width: 1900, height: 950 });
   await page.goto(URL);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
