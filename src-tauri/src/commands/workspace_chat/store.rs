@@ -26,7 +26,8 @@ use super::index::{
     ChatIndexEntry, PersistedIndex,
 };
 use super::model::{ChatMediaState, MessageKind, WorkspaceChatMessage, MAX_TEXT_BYTES};
-use super::state::{ChatPosition, ChatPositions, ChatUnread};
+use super::roles::RoleHold;
+use super::state::{ChatPosition, ChatPositions, ChatUnread, RoleChatPosition};
 use crate::commands::dashboard_launch::LaunchTeam;
 use crate::media::Attachment;
 use crate::shared::json_io::JsonIoError;
@@ -151,6 +152,8 @@ struct Inner {
     missing_since: HashMap<(String, String), Instant>,
     /// Media messages appended pending whose fetch this process has not finished.
     fetching: HashSet<(String, i64)>,
+    /// The roles each session holds, by session id, as last told to [`WorkspaceChatStore::set_role_holds`].
+    role_holds: HashMap<String, Vec<RoleHold>>,
 }
 
 /// How long a handle must be missing from the live listing before its read cursor goes.
@@ -165,6 +168,7 @@ impl Default for WorkspaceChatStore {
                 positions: HashMap::new(),
                 missing_since: HashMap::new(),
                 fetching: HashSet::new(),
+                role_holds: HashMap::new(),
             })),
         }
     }
@@ -215,6 +219,8 @@ pub struct ChatAppend {
     pub client_id: Option<String>,
     /// The message's image, prepared and admitted by the send path.
     pub media: Option<ChatAppendMedia>,
+    /// The role the sender speaks as, set by the server alone.
+    pub role: Option<super::roles::RoleVoice>,
 }
 
 /// An image to store on an appended message.
@@ -282,6 +288,9 @@ impl WorkspaceChatStore {
         handle: &str,
         session: &str,
     ) -> Result<ChatPosition, ChatStoreError> {
+        if let Some(hold) = self.role_hold(session, workspace) {
+            return self.role_position(workspace, &hold);
+        }
         let head = self.head_id(workspace);
         self.with_positions(workspace, true, |p| {
             let owned = p.cursors.entry(handle.into()).or_default();
@@ -302,6 +311,11 @@ impl WorkspaceChatStore {
         session: &str,
         through: i64,
     ) -> Result<(), ChatStoreError> {
+        if let Some(hold) = self.role_hold(session, workspace) {
+            return self.note_role(workspace, &hold.role, hold.lease, |p| {
+                p.read = p.read.max(through)
+            });
+        }
         self.with_positions(workspace, true, |p| {
             if let Some(owned) = p
                 .cursors
@@ -319,6 +333,11 @@ impl WorkspaceChatStore {
         session: &str,
         through: i64,
     ) -> Result<(), ChatStoreError> {
+        if let Some(hold) = self.role_hold(session, workspace) {
+            return self.note_role(workspace, &hold.role, hold.lease, |p| {
+                p.told = p.told.max(through)
+            });
+        }
         self.with_positions(workspace, true, |p| {
             // A delayed confirmation from a closed session cannot acknowledge
             // retained posts on behalf of a new session reusing its handle.
@@ -328,6 +347,107 @@ impl WorkspaceChatStore {
                 .filter(|p| p.session_id == session)
             {
                 owned.position.told = owned.position.told.max(through);
+            }
+        })
+    }
+
+    /// Tell the store which roles `session` holds, replacing what it knew.
+    pub fn set_role_holds(&self, session: &str, holds: Vec<RoleHold>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if holds.is_empty() {
+            inner.role_holds.remove(session);
+        } else {
+            inner.role_holds.insert(session.to_string(), holds);
+        }
+    }
+
+    /// The roles `session` holds, as last told.
+    pub fn role_holds(&self, session: &str) -> Vec<RoleHold> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.role_holds.get(session).cloned().unwrap_or_default()
+    }
+
+    /// Drop each hold `live` does not name: `(session, role, lease)`.
+    pub fn retain_role_holds(&self, live: &HashSet<(String, String, i64)>) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.role_holds.retain(|session, holds| {
+            holds.retain(|h| live.contains(&(session.clone(), h.role.clone(), h.lease)));
+            !holds.is_empty()
+        });
+    }
+
+    /// `(id, name)` of every role some session is known to hold.
+    pub fn held_role_names(&self) -> Vec<(String, String)> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<(String, String)> = inner
+            .role_holds
+            .values()
+            .flatten()
+            .map(|h| (h.role.clone(), h.name.clone()))
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The role whose cursor `session` reads and is told by in chat `workspace`.
+    fn role_hold(&self, session: &str, workspace: &str) -> Option<RoleHold> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let holds = inner.role_holds.get(session)?;
+        super::roles::pick(holds, workspace, None).ok().flatten().cloned()
+    }
+
+    /// The role's position in `workspace`. On first use it starts at the furthest
+    /// position of the sessions that held the role; a take with a newer lease keeps
+    /// the position and takes the lease over.
+    pub(crate) fn role_position(
+        &self,
+        workspace: &str,
+        hold: &RoleHold,
+    ) -> Result<ChatPosition, ChatStoreError> {
+        let head = self.head_id(workspace);
+        self.with_positions(workspace, true, |p| {
+            if !p.roles.contains_key(&hold.role) {
+                let mut seed = ChatPosition::default();
+                for owned in p
+                    .cursors
+                    .values()
+                    .filter(|c| hold.former_sessions.contains(&c.session_id))
+                {
+                    seed.read = seed.read.max(owned.position.read);
+                    seed.told = seed.told.max(owned.position.told);
+                }
+                seed.read = seed.read.min(head);
+                seed.told = seed.told.min(head).max(seed.read);
+                p.roles.insert(
+                    hold.role.clone(),
+                    RoleChatPosition {
+                        lease: hold.lease,
+                        position: seed,
+                    },
+                );
+            }
+            let owned = p.roles.get_mut(&hold.role).expect("seeded above");
+            if hold.lease > owned.lease {
+                owned.lease = hold.lease;
+            }
+            owned.position
+        })
+    }
+
+    /// Move the role's position with `apply`, unless `lease` is older than the lease
+    /// the position has seen: a holder that was replaced cannot move it.
+    pub(crate) fn note_role(
+        &self,
+        workspace: &str,
+        role: &str,
+        lease: i64,
+        apply: impl FnOnce(&mut ChatPosition),
+    ) -> Result<(), ChatStoreError> {
+        self.with_positions(workspace, true, |p| {
+            if let Some(owned) = p.roles.get_mut(role).filter(|o| lease >= o.lease) {
+                owned.lease = lease;
+                apply(&mut owned.position);
             }
         })
     }
@@ -344,6 +464,7 @@ impl WorkspaceChatStore {
         &self,
         workspace: &str,
         handle: &str,
+        role: Option<&str>,
         after: i64,
         read_id: i64,
     ) -> Result<ChatUnread, ChatStoreError> {
@@ -365,7 +486,11 @@ impl WorkspaceChatStore {
         };
         for m in rows
             .into_iter()
-            .filter(|m| m.kind != MessageKind::System && m.from != handle)
+            .filter(|m| {
+                m.kind != MessageKind::System
+                    && m.from != handle
+                    && !(role.is_some() && m.from_role.as_deref() == role)
+            })
         {
             unread.count += 1;
             unread.through_id = m.message_id;
@@ -379,7 +504,8 @@ impl WorkspaceChatStore {
         session: &str,
     ) -> Result<ChatUnread, ChatStoreError> {
         let p = self.position(workspace, handle, session)?;
-        self.unread_after(workspace, handle, p.read, p.read)
+        let role = self.role_hold(session, workspace).map(|h| h.role);
+        self.unread_after(workspace, handle, role.as_deref(), p.read, p.read)
     }
     pub fn unannounced(
         &self,
@@ -388,11 +514,12 @@ impl WorkspaceChatStore {
         session: &str,
     ) -> Result<ChatUnread, ChatStoreError> {
         let p = self.position(workspace, handle, session)?;
-        self.unread_after(workspace, handle, p.read.max(p.told), p.read)
+        let role = self.role_hold(session, workspace).map(|h| h.role);
+        self.unread_after(workspace, handle, role.as_deref(), p.read.max(p.told), p.read)
     }
     pub fn human_unread(&self, workspace: &str) -> Result<ChatUnread, ChatStoreError> {
         let read = self.human_read_id(workspace)?;
-        self.unread_after(workspace, super::model::HUMAN, read, read)
+        self.unread_after(workspace, super::model::HUMAN, None, read, read)
     }
     pub fn read_for_session(
         &self,
@@ -885,6 +1012,8 @@ fn message_of(
         None => (Vec::new(), None, None),
     };
     WorkspaceChatMessage {
+        from_role: at.role.as_ref().map(|r| r.role.clone()),
+        role_holder: at.role.map(|r| r.holder),
         client_id: at.client_id,
         message_id,
         from: at.from,
@@ -1112,6 +1241,7 @@ mod tests {
 
     fn chat_append(workspace: &str, text: &str, from: &str) -> ChatAppend {
         ChatAppend {
+            role: None,
             client_id: None,
             workspace_id: workspace.into(),
             from: from.into(),
@@ -1296,6 +1426,7 @@ mod tests {
         let first = store
             .append_if_first(
                 ChatAppend {
+                    role: None,
                     client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
@@ -1316,6 +1447,7 @@ mod tests {
         let second = store
             .append_if_first(
                 ChatAppend {
+                    role: None,
                     client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
@@ -1488,6 +1620,97 @@ mod tests {
             m.text.contains("[redacted]") || m.text == text,
             "either the scanner redacted or the fixture didn't match a known pattern — got: {}",
             m.text,
+        );
+    }
+
+    fn hold(lease: i64, former: &[&str]) -> RoleHold {
+        RoleHold {
+            role: "boss".into(),
+            lease,
+            scope: "global".into(),
+            name: "Boss".into(),
+            persona: None,
+            former_sessions: former.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn fill(store: &WorkspaceChatStore, workspace: &str, n: usize) {
+        for i in 0..n {
+            store
+                .append(chat_append(workspace, &format!("m{i}"), "h"), 1)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_role_reader_keeps_its_cursor_by_role_and_a_session_reader_by_session() {
+        let (store, tmp) = setup();
+        let ws = "story:a";
+        fill(&store, ws, 6);
+        store.position(ws, "plain", "sid-plain").unwrap();
+        store.note_read(ws, "plain", "sid-plain", 2).unwrap();
+
+        store.set_role_holds("sid-1", vec![hold(1, &["sid-1"])]);
+        store.position(ws, "h1", "sid-1").unwrap();
+        store.note_read(ws, "h1", "sid-1", 5).unwrap();
+        store.note_told(ws, "h1", "sid-1", 4).unwrap();
+
+        assert_eq!(
+            store.position(ws, "plain", "sid-plain").unwrap(),
+            ChatPosition { read: 2, told: 0 }
+        );
+        assert_eq!(
+            store.position(ws, "h1", "sid-1").unwrap(),
+            ChatPosition { read: 5, told: 4 }
+        );
+        let saved: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                chats_dir(tmp.path()).join(format!("{}.positions.json", workspace_slug(ws))),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["roles"]["boss"]["read"], 5);
+        assert!(saved["sessions"].get("h1").is_none(), "no session cursor for a role reader");
+    }
+
+    #[test]
+    fn a_new_holder_starts_where_the_furthest_former_holder_stopped() {
+        let (store, _tmp) = setup();
+        let ws = "story:a";
+        fill(&store, ws, 9);
+        for (handle, sid, read, told) in [("a", "sid-a", 3, 3), ("b", "sid-b", 7, 8), ("c", "sid-c", 9, 9)] {
+            store.position(ws, handle, sid).unwrap();
+            store.note_read(ws, handle, sid, read).unwrap();
+            store.note_told(ws, handle, sid, told).unwrap();
+        }
+        // `sid-c` never held the role.
+        store.set_role_holds("sid-new", vec![hold(2, &["sid-a", "sid-b", "sid-new"])]);
+        assert_eq!(
+            store.position(ws, "new", "sid-new").unwrap(),
+            ChatPosition { read: 7, told: 8 }
+        );
+    }
+
+    #[test]
+    fn a_write_from_a_replaced_holder_is_ignored() {
+        let (store, _tmp) = setup();
+        let ws = "story:a";
+        fill(&store, ws, 8);
+        store.set_role_holds("old", vec![hold(1, &["old"])]);
+        store.position(ws, "old-h", "old").unwrap();
+        store.note_read(ws, "old-h", "old", 3).unwrap();
+
+        store.set_role_holds("new", vec![hold(2, &["old", "new"])]);
+        assert_eq!(store.position(ws, "new-h", "new").unwrap().read, 3);
+        store.note_read(ws, "new-h", "new", 6).unwrap();
+
+        // The old session still believes it holds the role, at the older lease.
+        store.note_read(ws, "old-h", "old", 8).unwrap();
+        store.note_told(ws, "old-h", "old", 8).unwrap();
+        assert_eq!(
+            store.position(ws, "new-h", "new").unwrap(),
+            ChatPosition { read: 6, told: 0 }
         );
     }
 }

@@ -10362,6 +10362,19 @@ export interface WorkspaceChatMessage {
   mediaState?: WorkspaceChatMediaState;
   /** The emoji reactions on it, grouped by emoji in first-seen order, as the inbox rows carry them. */
   reactions?: InboxReaction[];
+  /** The role this speaks as, written by the app from the poster's role registration. */
+  fromRole?: string;
+  /** Who held `fromRole` when it spoke. */
+  roleHolder?: WorkspaceChatRoleHolder;
+}
+
+export interface WorkspaceChatRoleHolder {
+  /** The holding session's name. */
+  session: string;
+  /** The holder's build, `key@rev`. */
+  build?: string;
+  /** The role persona's avatar, which stands in for the agent's face. */
+  avatar?: string;
 }
 
 /** A chat message's image on this Mac: admitted to load and not fetched yet, held for a
@@ -10730,6 +10743,8 @@ export interface RoleConfig {
   note?: string;
   /** Saved-agent keys that may take the role, or `any`. */
   takers?: string[] | "any";
+  /** A name and face the role speaks with in chat, beside its own name. */
+  persona?: { name: string; avatar?: string | null };
 }
 export const rolesList = (teamKey: string) => invoke<RoleConfig[]>("roles_list", { teamKey });
 export const roleSave = (teamKey: string, config: RoleConfig) =>

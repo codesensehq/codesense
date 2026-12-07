@@ -18,6 +18,7 @@ fn setup() -> (WorkspaceChatStore, TempDir) {
 
 fn user_post(workspace: &str, text: &str) -> ChatAppend {
     ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: workspace.into(),
         from: HUMAN.into(),
@@ -35,6 +36,7 @@ fn user_post(workspace: &str, text: &str) -> ChatAppend {
 fn system_message_can_be_the_first_line_in_the_log() {
     let (store, _tmp) = setup();
     let sys = ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: "story:a".into(),
         from: MessageKind::SYSTEM_FROM.into(),
@@ -132,6 +134,7 @@ fn archive_stamp_blocks_non_system_append_but_allows_system_rows() {
 
     // System row still writes.
     let sys = ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: "story:a".into(),
         from: MessageKind::SYSTEM_FROM.into(),
@@ -373,6 +376,7 @@ fn media_post(workspace: &str, text: &str) -> ChatAppend {
     )
     .unwrap();
     ChatAppend {
+        role: None,
         client_id: None,
         media: Some(super::store::ChatAppendMedia {
             team: crate::commands::dashboard_launch::LaunchTeam {
@@ -652,6 +656,7 @@ mod human_send {
 
     fn post(text: &str, media: Option<MediaInput>) -> ChatPost {
         ChatPost {
+            role: None,
             client_id: None,
             workspace: WS.into(),
             from_name: "Sam".into(),
@@ -679,6 +684,7 @@ mod human_send {
             anchor
                 .append_if_first(
                     ChatAppend {
+                        role: None,
                         client_id: None,
                         workspace_id: WS.into(),
                         from: MessageKind::SYSTEM_FROM.into(),
@@ -708,6 +714,7 @@ mod human_send {
         let host = port(&fake);
         let store = fake.chat().clone();
         let named = ChatPost {
+            role: None,
             client_id: Some("c-1".into()),
             ..post("hi", None)
         };
@@ -732,6 +739,7 @@ mod human_send {
         let host = port(&fake);
         let store = fake.chat().clone();
         let named = |text: &str, id: &str| ChatPost {
+            role: None,
             client_id: Some(id.into()),
             ..post(text, None)
         };
@@ -874,6 +882,7 @@ mod human_send {
         let host = port(fake);
         let store = fake.chat().clone();
         let post = ChatPost {
+            role: None,
             local_image: Some(image),
             ..post(text, media)
         };

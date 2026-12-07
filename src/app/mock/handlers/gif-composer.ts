@@ -43,6 +43,15 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
     post(3, "builder", "Ready for a look."),
     post(4, "reviewer", "🎉"),
   ];
+  const roleWorld = new URLSearchParams(search).get("role") === "1";
+  // `&role=1`: the builder session also speaks as the coordinator role, under a persona name.
+  if (roleWorld)
+    messages.push({
+      ...post(5, "builder", "Status: the picker is in review."),
+      fromName: "Coordinator · Ada",
+      fromRole: "coordinator",
+      roleHolder: { session: "builder", build: "claude@4f2a1c" },
+    });
   const sends: GifComposerSend[] = [];
   // Staged images by token: the alt each was staged with.
   const staged = new Map<string, string>();
@@ -53,6 +62,15 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
   };
   Object.assign(window, { __gifComposerSends: sends });
   return {
+    // With `&role=1` the team has the coordinator role, and a `dev` role a session is also named for.
+    ...(roleWorld
+      ? {
+          roles_list: () => [
+            { id: "coordinator", name: "Coordinator", icon: null, defaultHandler: null },
+            { id: "dev", name: "Dev", icon: null, defaultHandler: null },
+          ],
+        }
+      : {}),
     workspace_chat_read: (args) => {
       const since = (args.since as number | null) ?? 0;
       const all = args.workspaceId === GIF_COMPOSER_WS ? messages : [];

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { HumanMedia, InboxTeam, IngestedImage } from "@/tauri/commands";
@@ -9,6 +9,12 @@ import { stopEscape, toHumanMedia, useGifCompose } from "../lib/use-gif-compose"
 import { useEmojiCompose } from "../lib/use-emoji-compose";
 import { AttachButton, ComposeTip, EmojiButton, GifIcon } from "./compose-buttons";
 import { StagedImageChip, type StagedFile } from "./staged-image-chip";
+import {
+  activeMention,
+  applyMention,
+  mentionOptions,
+  type MentionSources,
+} from "../lib/mention-options";
 
 export { GIF_POPOVER_ROOM_PX } from "../lib/use-gif-compose";
 
@@ -43,6 +49,9 @@ export interface WorkspaceChatComposeProps {
   visible?: boolean;
   /** True while the picker is open or a GIF is staged, so the host holds the room's team. */
   onLockChange?: (locked: boolean) => void;
+  /** The names an `@` offers: the repo's roles, then the room's sessions. Without them there
+   *  is no list. */
+  mentions?: MentionSources;
 }
 
 /**
@@ -71,6 +80,7 @@ export function WorkspaceChatCompose({
   gifAdapter = nativeGifAdapter,
   visible = true,
   onLockChange,
+  mentions,
 }: WorkspaceChatComposeProps): React.JSX.Element {
   const [localText, setLocalText] = useState("");
   const { text, setText } = draft ?? { text: localText, setText: setLocalText };
@@ -156,7 +166,7 @@ export function WorkspaceChatCompose({
   const trimmed = text.trim();
   const canSend = !sending && !refused && (trimmed.length > 0 || staged || image !== null);
 
-  const handleSend = useCallback(async () => {
+  const handleSend = async () => {
     if (!canSend) return;
     const toSend = trimmed;
     const gif: HumanMedia | undefined = media && !image ? toHumanMedia(media) : undefined;
@@ -170,18 +180,56 @@ export function WorkspaceChatCompose({
       // Error is already surfaced by the parent via the `error` prop; don't
       // clear the text or the GIF so the user can retry/edit.
     }
-  }, [canSend, media, image, onSend, trimmed, setText, setMedia]);
+  };
 
-  const handleKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (error) onDismissError();
-      if (e.key === "Enter" && !e.shiftKey) {
+  const [caret, setCaret] = useState(0);
+  const [picked, setPicked] = useState(0);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const word = mentions ? activeMention(text, caret) : null;
+  const options =
+    mentions && word && word.start !== dismissedAt ? mentionOptions(word.query, mentions) : [];
+  const chosen = Math.min(picked, Math.max(0, options.length - 1));
+  const choose = (index: number) => {
+    const option = options[index];
+    if (!option || !word) return;
+    const next = applyMention(text, caret, word.start, option);
+    setText(next.text);
+    setCaret(next.caret);
+    setPicked(0);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (error) onDismissError();
+    if (options.length > 0) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
-        void handleSend();
+        const step = e.key === "ArrowDown" ? 1 : options.length - 1;
+        setPicked((chosen + step) % options.length);
+        return;
       }
-    },
-    [error, handleSend, onDismissError],
-  );
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        choose(chosen);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissedAt(word?.start ?? null);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void handleSend();
+    }
+  };
 
   const errorMessage = error === ARCHIVED_ERROR ? null : error;
   const gifLabel = staged ? "Replace GIF" : "Add a GIF";
@@ -233,6 +281,27 @@ export function WorkspaceChatCompose({
             />
           </div>
         )}
+        {options.length > 0 && (
+          <ul className="wc-mention" role="listbox" aria-label="Mention" data-testid="mention-list">
+            {options.map((o, i) => (
+              <li
+                key={`${o.kind}:${o.insert}`}
+                role="option"
+                aria-selected={i === chosen}
+                className="wc-mention__opt"
+                data-kind={o.kind}
+                // Mouse-down, not click: the box keeps its focus and caret.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(i);
+                }}
+              >
+                <span>{o.label}</span>
+                <span className="wc-mention__kind">{o.detail}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={textareaRef}
           className="wc-compose__textarea"
@@ -242,7 +311,13 @@ export function WorkspaceChatCompose({
           aria-label="Compose message"
           // Not `disabled`: a disabled box drops focus, and the person writes on.
           readOnly={sending}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionStart);
+            setPicked(0);
+            setDismissedAt(null);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onKeyDown={handleKeyDown}
           onPaste={fileDrop.onPaste}
         />

@@ -73,6 +73,16 @@ pub struct WorkspaceChatMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<crate::weft::reactions::ReactionGroup>,
 
+    // ─── the role a post speaks as ──────────────────────────────────────────
+    /// The role the sender spoke as, written by the server from the sender's role
+    /// registration and never taken from a client. `from_name` then shows the role's
+    /// name. Absent for the person, a system row and a session that held no role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_role: Option<String>,
+    /// Who held `from_role` when the post was written, for the name's hover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_holder: Option<RoleHolder>,
+
     // ─── chat-specific additions (the ONLY two) ─────────────────────────────
     /// The workspace this message belongs to. Carried **inside** each line so a
     /// corrupt filename never silently reassigns messages (design §2.2).
@@ -88,6 +98,20 @@ pub struct WorkspaceChatMessage {
     /// media sidecar says since.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub media_state: Option<ChatMediaState>,
+}
+
+/// Who held a role when it spoke: the session, the build it ran and the role's own face.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleHolder {
+    /// The holder's display name.
+    pub session: String,
+    /// The build the holder runs, as `<agent key>@<revision>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    /// The role's persona avatar; absent when the holder's own face stands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 /// Where a chat message's image stands on this Mac.
@@ -151,6 +175,8 @@ mod tests {
     #[test]
     fn chat_message_json_roundtrip_keeps_inbox_field_names() {
         let msg = WorkspaceChatMessage {
+            from_role: None,
+            role_holder: None,
             client_id: None,
             message_id: 7,
             from: HUMAN.to_string(),

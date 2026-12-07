@@ -119,7 +119,8 @@ pub fn fire_fanout(
         );
     }
     let launch = app.state::<super::super::dashboard_launch::DashboardLaunchState>();
-    notify_workspace_members(&launch, workspace_id, kind, from, text, |handle| {
+    let roles = app.state::<WorkspaceChatStore>().held_role_names();
+    notify_workspace_members_with_roles(&launch, workspace_id, kind, from, text, &roles, |handle| {
         super::super::host_inbox::mail_stored(app, handle)
     });
 }
@@ -128,19 +129,35 @@ pub fn fire_fanout(
 /// members an agent's post @mentions (see [`super::mention`]). The poster and lifecycle
 /// rows tell no one. An untold member is not skipped for good: its next notice (mail, an
 /// arm or a reconnect) announces the post, since what a notice announces is unchanged.
+#[cfg(test)]
 pub(crate) fn notify_workspace_members(
     launch: &super::super::dashboard_launch::DashboardLaunchState,
     workspace: &str,
     kind: MessageKind,
     from: &str,
     text: &str,
+    tell: impl FnMut(&str),
+) {
+    notify_workspace_members_with_roles(launch, workspace, kind, from, text, &[], tell)
+}
+
+/// [`notify_workspace_members`], where a name some of `roles` (`(id, name)`) answers to
+/// names the role, not a session of that name: a role is woken through its own delivery
+/// (see [`super::role_chat::enqueue_role_mentions`]), not as a member.
+pub(crate) fn notify_workspace_members_with_roles(
+    launch: &super::super::dashboard_launch::DashboardLaunchState,
+    workspace: &str,
+    kind: MessageKind,
+    from: &str,
+    text: &str,
+    roles: &[(String, String)],
     mut tell: impl FnMut(&str),
 ) {
     if kind == MessageKind::System {
         return;
     }
     let members = launch.chat_members(workspace);
-    let named = (from != HUMAN).then(|| super::mention::mentioned(text, &members));
+    let named = (from != HUMAN).then(|| super::mention::resolve(text, roles, &members).sessions);
     for (handle, _) in &members {
         let woken = named.as_ref().is_none_or(|named| named.contains(&handle[..]));
         if handle != from && woken {
@@ -206,6 +223,7 @@ pub async fn ensure_chat_started(app: &AppHandle, workspace_id: &str) {
         }
     }
     let at = ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: workspace_id.to_string(),
         from: MessageKind::SYSTEM_FROM.to_string(),
@@ -260,6 +278,7 @@ pub async fn emit_system_message(
     text: impl Into<String>,
 ) -> Result<super::model::WorkspaceChatMessage, ChatStoreError> {
     let at = ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: workspace_id.to_string(),
         from: MessageKind::SYSTEM_FROM.to_string(),
@@ -360,6 +379,7 @@ pub async fn workspace_chat_send(
     let client_id: Option<String> =
         crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
     let post = ChatPost {
+        role: None,
         client_id,
         workspace: workspace_id.clone(),
         from_name,
@@ -379,6 +399,8 @@ pub async fn workspace_chat_send(
     let msg = super::send::send(&host, &store, sender, post, started, fanout)
         .await
         .map_err(|e| human_send_error_for(&e, sent))?;
+    // `@role` in the person's post reaches the role's holder, or waits for the next one.
+    super::role_chat::enqueue_role_mentions(&app, &msg, None).await;
     Ok(ChatSendResult {
         message_id: msg.message_id,
         created_at_ms: msg.created_at_ms,
@@ -654,6 +676,7 @@ mod tests {
         let store = WorkspaceChatStore::default();
         store.install(tmp.path());
         let at = ChatAppend {
+            role: None,
             client_id: None,
             workspace_id: "story:a".to_string(),
             from: MessageKind::SYSTEM_FROM.to_string(),

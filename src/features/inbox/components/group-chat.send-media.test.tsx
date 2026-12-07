@@ -26,6 +26,9 @@ vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
 vi.mock("@/features/workspace-chat/hooks/use-chat-human-view", () => ({
   useChatHumanView: () => null,
 }));
+vi.mock("@/shared/hooks/use-role-configs", () => ({
+  useRoleConfigs: () => ({ roles: [], error: undefined, teamKey: "" }),
+}));
 vi.mock("../hooks/use-inbox-sessions", () => ({ useInboxSessions: () => [] }));
 
 import { HUMAN } from "../model";

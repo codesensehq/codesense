@@ -28,6 +28,9 @@ pub(crate) struct ChatPost {
     /// The person's own image, ingested and resolved from its token by the host. Only
     /// the person's send sets it, never with `media`.
     pub local_image: Option<crate::media::Attachment>,
+    /// The role the post speaks as, set by the server for an agent that holds one. No
+    /// client supplies it.
+    pub role: Option<super::roles::RoleVoice>,
 }
 
 /// Why a send was refused. Nothing was written.
@@ -84,6 +87,7 @@ pub(crate) async fn send(
         on_click: post.on_click,
         primary_file: post.primary_file,
         media: prepared.map(|p| p.media),
+        role: post.role,
     };
     store.check_line(&at).map_err(SendRefusal::Store)?;
     started.await;

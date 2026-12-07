@@ -48,6 +48,7 @@ fn tagged() -> MediaInput {
 
 fn poster(handle: &str, remote: bool) -> ChatPoster {
     ChatPoster {
+        role: None,
         handle: handle.into(),
         from_name: handle.into(),
         workspace: WS.into(),
@@ -64,6 +65,7 @@ fn params(text: &str, media: Option<MediaInput>) -> WorkspaceChatSendParams {
         on_click: None,
         primary_file: None,
         media,
+        as_role: None,
     }
 }
 
@@ -81,6 +83,7 @@ async fn send(
         anchor
             .append_if_first(
                 ChatAppend {
+                    role: None,
                     client_id: None,
                     workspace_id: WS.into(),
                     from: MessageKind::SYSTEM_FROM.into(),
@@ -611,6 +614,7 @@ async fn chat_media_stale_pending_reads_as_interrupted_and_loads() {
     let stale = earlier
         .append(
             ChatAppend {
+                role: None,
                 client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
@@ -760,12 +764,14 @@ async fn chat_media_load_refusals() {
         .chat()
         .append(
             ChatAppend {
+                role: None,
                 media: Some(ChatAppendMedia {
                     team: team(),
                     attachment: cached.attachments[0].clone(),
                     state: ChatMediaState::Pending,
                 }),
                 ..ChatAppend {
+                    role: None,
                     client_id: None,
                     workspace_id: WS.into(),
                     from: "H1".into(),
@@ -833,6 +839,7 @@ async fn chat_media_read_projection() {
     let image =
         |url: &str| Attachment::remote(url, "Typing cat", &Config::default(), true).unwrap();
     let post = |text: &str, media: Option<(Attachment, ChatMediaState)>| ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: WS.into(),
         from: "H1".into(),
@@ -989,6 +996,7 @@ async fn chat_media_owner_claim_given_back_is_claimed_again() {
         .chat()
         .append(
             ChatAppend {
+                role: None,
                 client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
@@ -1047,6 +1055,7 @@ async fn chat_media_owner_same_id_stays_apart() {
         .chat()
         .append(
             ChatAppend {
+                role: None,
                 client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
@@ -1106,6 +1115,7 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
     let image =
         |url: &str| Attachment::remote(url, "Typing cat", &Config::default(), true).unwrap();
     let post = |attachment: Attachment, state: ChatMediaState| ChatAppend {
+        role: None,
         client_id: None,
         workspace_id: WS.into(),
         from: "H1".into(),
@@ -1208,6 +1218,7 @@ fn post_bytes(fake: &FakeHost, from: &str, bytes: &[u8], len: usize) -> i64 {
     fake.chat()
         .append(
             ChatAppend {
+                role: None,
                 client_id: None,
                 workspace_id: WS.into(),
                 from: from.into(),
@@ -1343,6 +1354,7 @@ fn post_text(fake: &FakeHost) -> i64 {
     fake.chat()
         .append(
             ChatAppend {
+                role: None,
                 client_id: None,
                 workspace_id: WS.into(),
                 from: "H2".into(),
@@ -1504,4 +1516,42 @@ async fn media_off_or_ask_on_either_team_fetches_nothing_for_a_chat_read() {
             assert!(stills.calls().is_empty(), "{governing} {remote:?}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_post_speaks_as_the_role_the_server_resolved_and_no_other() {
+    use crate::commands::workspace_chat::model::RoleHolder;
+    use crate::commands::workspace_chat::roles::RoleVoice;
+    let fake = FakeHost::new();
+    fake.own_sender("H1");
+    let mut as_role = poster("H1", false);
+    as_role.role = Some(RoleVoice {
+        role: "coordinator".into(),
+        holder: RoleHolder {
+            session: "H1".into(),
+            build: Some("main@abc".into()),
+            avatar: None,
+        },
+    });
+    let posted = send(&fake, as_role, "status", None).await.unwrap();
+    assert_eq!(posted.from_role.as_deref(), Some("coordinator"));
+    assert_eq!(posted.role_holder.as_ref().unwrap().session, "H1");
+
+    // A session with no role speaks as itself.
+    let plain = send(&fake, poster("H1", false), "hello", None).await.unwrap();
+    assert_eq!(plain.from_role, None);
+    assert_eq!(plain.role_holder, None);
+}
+
+#[test]
+fn a_from_role_a_client_sends_is_not_read() {
+    let params: WorkspaceChatSendParams = serde_json::from_value(serde_json::json!({
+        "text": "hi",
+        "fromRole": "coordinator",
+        "roleHolder": {"session": "x"}
+    }))
+    .unwrap();
+    assert_eq!(params.as_role, None);
+    let message = serde_json::to_value(params.text).unwrap();
+    assert_eq!(message, "hi");
 }

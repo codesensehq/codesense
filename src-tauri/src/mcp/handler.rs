@@ -7725,6 +7725,7 @@ impl CodesenseHandler {
         let host = AppInboxHost {
             app: self.app_handle.clone(),
         };
+        let instance = params.instance_id.clone();
         let released = crate::commands::role_inbox::release_registration(
             &host,
             &event_team,
@@ -7734,6 +7735,26 @@ impl CodesenseHandler {
         )
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
+        // A registration made for a session is held under its id: the chat stops reading
+        // and speaking by the role for it, and keeps any other role it holds.
+        match self
+            .app_handle
+            .try_state::<crate::commands::dashboard_launch::DashboardLaunchState>()
+            .and_then(|launch| launch.handle_for_session(&instance))
+        {
+            Some(handle) => {
+                crate::commands::workspace_chat::role_chat::load_holds(
+                    &self.app_handle,
+                    &instance,
+                    &handle,
+                )
+                .await;
+            }
+            None => self
+                .app_handle
+                .state::<crate::commands::workspace_chat::WorkspaceChatStore>()
+                .set_role_holds(&instance, Vec::new()),
+        }
         // The registration is gone either way.
         crate::commands::agent_read_model::agent_state_changed(&self.app_handle);
         ok_json(serde_json::json!({ "released": released }))
@@ -22641,18 +22662,30 @@ impl CodesenseHandler {
         let changed_role = role.clone();
         let event_team =
             Into::<crate::commands::agent_inbox::InboxTeam>::into(params.team.clone()).into();
-        let outcome = tokio::task::spawn_blocking(move || {
+        // The chat the taker speaks in, where a take's thread lines go.
+        let take_workspace = session.as_deref().and_then(|s| {
+            self.app_handle
+                .try_state::<crate::commands::dashboard_launch::DashboardLaunchState>()
+                .and_then(|launch| launch.workspace_for_session(s))
+        });
+        let (outcome, take) = tokio::task::spawn_blocking(move || {
             let roles = paths.open()?;
-            match roles.register(&role, &instance, &options, chrono::Utc::now().timestamp()) {
-                Ok(v) => Ok(serde_json::to_value(v).unwrap_or(serde_json::Value::Null)),
-                Err(RoleInboxError::AlreadyHeld { current_instance }) => Ok(serde_json::json!({
+            match roles.register_noted(
+                &role,
+                &instance,
+                &options,
+                take_workspace.as_deref(),
+                chrono::Utc::now().timestamp(),
+            ) {
+                Ok((v, take)) => Ok((serde_json::to_value(v).unwrap_or(serde_json::Value::Null), take)),
+                Err(RoleInboxError::AlreadyHeld { current_instance }) => Ok((serde_json::json!({
                     "status": "alreadyHeld",
                     "instance": current_instance,
-                })),
-                Err(RoleInboxError::ModeConflict { held_exclusive }) => Ok(serde_json::json!({
+                }), None)),
+                Err(RoleInboxError::ModeConflict { held_exclusive }) => Ok((serde_json::json!({
                     "status": "modeConflict",
                     "heldExclusive": held_exclusive,
-                })),
+                }), None)),
                 Err(e) => Err(e.to_string()),
             }
         })
@@ -22678,6 +22711,40 @@ impl CodesenseHandler {
                 Default::default(),
             )
             .await;
+            // The chat reads this session's cursor and voice by the role from now on.
+            if let Some(session) = session.as_deref() {
+                if let Some(handle) = self
+                    .app_handle
+                    .try_state::<crate::commands::dashboard_launch::DashboardLaunchState>()
+                    .and_then(|launch| launch.handle_for_session(session))
+                {
+                    crate::commands::workspace_chat::role_chat::load_holds(
+                        &self.app_handle,
+                        session,
+                        &handle,
+                    )
+                    .await;
+                }
+            }
+            if let Some(take) = take.filter(|t| !t.lines.is_empty()) {
+                let name = crate::commands::roles::role_get_for(
+                    &self.app_handle,
+                    &team_org,
+                    &team_name,
+                    &created_role,
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(|r| r.name)
+                .unwrap_or_else(|| crate::queue_roles::prettify(&take.role));
+                crate::commands::workspace_chat::role_chat::write_lines(
+                    &self.app_handle,
+                    &name,
+                    take.lines,
+                )
+                .await;
+            }
         }
         Ok(outcome)
     }

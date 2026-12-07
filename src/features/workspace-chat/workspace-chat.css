@@ -137,6 +137,16 @@
   color: color-mix(in oklab, var(--wc-rolelabel) 55%, var(--wc-fg));
   background: color-mix(in oklab, var(--wc-rolelabel) 16%, transparent);
 }
+.wc-msg__rolechip {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--wc-mono);
+  padding: 1px 5px;
+  border-radius: var(--wc-radius-xs);
+  color: var(--wc-accent);
+  background: color-mix(in oklab, var(--wc-accent) 14%, transparent);
+}
 .wc-msg__role {
   font-size: 10px;
   text-transform: uppercase;
@@ -785,4 +795,34 @@
 .wc-msg__lone {
   font-size: 32px;
   line-height: 1.2;
+}
+
+.wc-mention {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--wc-border);
+  border-radius: var(--wc-radius-sm);
+  background: var(--wc-surface-raised);
+}
+.wc-mention__opt {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+  border-radius: var(--wc-radius-xs);
+  cursor: pointer;
+}
+.wc-mention__opt[aria-selected="true"] {
+  background: color-mix(in oklab, var(--wc-accent) 16%, transparent);
+}
+.wc-mention__kind {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-family: var(--wc-mono);
+  color: var(--wc-muted, var(--wc-fg));
+  opacity: 0.7;
 }

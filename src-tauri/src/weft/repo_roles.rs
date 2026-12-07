@@ -29,6 +29,9 @@ use super::store::WeftStore;
 /// The shim team whose store holds the repo's role registrations.
 pub const REPO_TEAM: &str = "_repo";
 
+mod events;
+pub use events::{EventKind, LineKind, RoleEvent, ThreadLine, HANDOFF_WINDOW_SECS};
+
 const MAP: &str = "wv_role_repo_map";
 const REG: &str = "wv_role_registration";
 
@@ -39,6 +42,29 @@ pub struct MigrationReport {
     pub teams: Vec<String>,
     /// `(team, local role, repo role)` for every role id the pass named.
     pub mapped: Vec<(String, String, String)>,
+}
+
+/// What a take of a role left: the repo role, its lease and the thread lines to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Take {
+    pub role: String,
+    pub lease: i64,
+    pub lines: Vec<ThreadLine>,
+}
+
+/// A live registration of a session, as a chat reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionHold {
+    /// The repo role.
+    pub role: String,
+    pub instance: String,
+    pub generation: i64,
+    /// Grows with every take of the role, across holders.
+    pub lease: i64,
+    /// The chat the role last took its place in.
+    pub workspace: Option<String>,
+    /// Every session that has held the role, this one included.
+    pub former_sessions: Vec<String>,
 }
 
 /// The repo's role stores: the repo store and each team store of the org.
@@ -65,7 +91,8 @@ fn ensure_tables(repo: &WeftStore) -> RoleInboxResult<()> {
              settled_at INTEGER NOT NULL
          );",
     )?;
-    Ok(())
+    drop(conn);
+    events::ensure(repo)
 }
 
 /// Role ids with live work in a store: a delivery nobody finished, or a live holder.
@@ -341,8 +368,24 @@ impl RepoRoles {
         options: &RegisterOptions,
         now: i64,
     ) -> RoleInboxResult<RegistrationOutcome> {
+        Ok(self.register_noted(role, instance, options, None, now)?.0)
+    }
+
+    /// [`Self::register`], also telling what the take was: a registration that was not
+    /// live a moment ago is a take, with its lease and the thread lines it earns.
+    /// `workspace` is the chat the taker speaks in, where those lines go.
+    pub fn register_noted(
+        &self,
+        role: &str,
+        instance: &str,
+        options: &RegisterOptions,
+        workspace: Option<&str>,
+        now: i64,
+    ) -> RoleInboxResult<(RegistrationOutcome, Option<Take>)> {
         self.migrate(now)?;
         let repo_role = self.repo_role(role, now)?;
+        let mut lines = self.settle(&repo_role, now)?;
+        let was_live = self.registration_live(&repo_role, instance, now)?;
         let mut outcome =
             super::role_inbox::register_role_as(&self.repo, &repo_role, instance, options, now)?;
         outcome.pending_count = 0;
@@ -353,7 +396,152 @@ impl RepoRoles {
             outcome.pending_count += pending;
             outcome.accepted_unacked.extend(accepted);
         }
-        Ok(outcome)
+        if was_live {
+            return Ok((outcome, None));
+        }
+        if let Some(kind) = events::line_for_take(events::last(&self.repo, &repo_role)?.as_ref(), now)
+        {
+            lines.push(ThreadLine {
+                workspace: workspace.map(str::to_string),
+                kind,
+                at: now,
+            });
+        }
+        let lease = events::record(
+            &self.repo,
+            &repo_role,
+            EventKind::Taken,
+            now,
+            instance,
+            options.session_id.as_deref(),
+            workspace,
+        )?;
+        let take = Take {
+            role: repo_role,
+            lease,
+            lines,
+        };
+        Ok((outcome, Some(take)))
+    }
+
+    fn registration_live(&self, repo_role: &str, instance: &str, now: i64) -> RoleInboxResult<bool> {
+        let live: i64 = self.repo.conn()?.query_row(
+            "SELECT COUNT(*) FROM wv_role_registration \
+             WHERE role=?1 AND instance_id=?2 AND expires_at > ?3",
+            params![repo_role, instance, now],
+            |r| r.get(0),
+        )?;
+        Ok(live > 0)
+    }
+
+    /// Bring the role's events up to what the registrations say: a role whose holders
+    /// are all gone was released (its session ended), and one whose holders only lapsed
+    /// went quiet. Returns the "went quiet" line when this call is the one that notices.
+    fn settle(&self, repo_role: &str, now: i64) -> RoleInboxResult<Vec<ThreadLine>> {
+        let Some(last) = events::last(&self.repo, repo_role)? else {
+            return Ok(Vec::new());
+        };
+        if last.kind != EventKind::Taken {
+            return Ok(Vec::new());
+        }
+        let (live, any): (i64, i64) = self.repo.conn()?.query_row(
+            "SELECT COALESCE(SUM(expires_at > ?2), 0), COUNT(*) FROM wv_role_registration WHERE role=?1",
+            params![repo_role, now],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if live > 0 {
+            return Ok(Vec::new());
+        }
+        let (kind, line) = if any > 0 {
+            (EventKind::Quiet, Some(LineKind::WentQuiet))
+        } else {
+            (EventKind::Released, None)
+        };
+        events::record(
+            &self.repo,
+            repo_role,
+            kind,
+            now,
+            &last.instance,
+            last.session.as_deref(),
+            last.workspace.as_deref(),
+        )?;
+        Ok(line
+            .map(|kind| ThreadLine {
+                workspace: last.workspace.clone(),
+                kind,
+                at: now,
+            })
+            .into_iter()
+            .collect())
+    }
+
+    /// Settle every role the events name; the "went quiet" lines this call noticed, with
+    /// the repo role each is about.
+    pub fn sweep(&self, now: i64) -> RoleInboxResult<Vec<(String, ThreadLine)>> {
+        events::ensure(&self.repo)?;
+        let mut out = Vec::new();
+        for take in events::open_takes(&self.repo)? {
+            for line in self.settle(&take.role, now)? {
+                out.push((take.role.clone(), line));
+            }
+        }
+        Ok(out)
+    }
+
+    /// `(session, role, lease)` of every live session-held registration in the repo.
+    pub fn live_holds(&self, now: i64) -> RoleInboxResult<Vec<(String, String, i64)>> {
+        events::ensure(&self.repo)?;
+        let rows: Vec<(String, String, String)> = {
+            let conn = self.repo.conn()?;
+            let mut stmt = conn.prepare(
+                "SELECT session_id, role, instance_id FROM wv_role_registration \
+                 WHERE session_id IS NOT NULL AND expires_at > ?1",
+            )?;
+            let rows = stmt
+                .query_map(params![now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        rows.into_iter()
+            .map(|(session, role, instance)| {
+                let lease = events::lease(&self.repo, &role, &instance)?;
+                Ok((session, role, lease))
+            })
+            .collect()
+    }
+
+    /// The live registrations `session` holds in the repo, with what a chat needs to
+    /// key a cursor by each: the lease, and every session that has held the role.
+    pub fn holds_of_session(&self, session: &str, now: i64) -> RoleInboxResult<Vec<SessionHold>> {
+        events::ensure(&self.repo)?;
+        let rows: Vec<(String, String, i64)> = {
+            let conn = self.repo.conn()?;
+            let mut stmt = conn.prepare(
+                "SELECT role, instance_id, generation FROM wv_role_registration \
+                 WHERE session_id=?1 AND expires_at > ?2 ORDER BY registered_at, role",
+            )?;
+            let rows = stmt
+                .query_map(params![session, now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        rows.into_iter()
+            .map(|(role, instance, generation)| {
+                let mut former = events::sessions(&self.repo, &role)?;
+                if !former.iter().any(|s| s == session) {
+                    former.push(session.to_string());
+                }
+                Ok(SessionHold {
+                    lease: events::lease(&self.repo, &role, &instance)?,
+                    workspace: events::last_workspace(&self.repo, &role)?,
+                    role,
+                    instance,
+                    generation,
+                    former_sessions: former,
+                })
+            })
+            .collect()
     }
 
     /// Claim up to `limit` pending deliveries of the repo role, oldest first, from each
@@ -474,7 +662,25 @@ impl RepoRoles {
     ) -> RoleInboxResult<u64> {
         self.migrate(now)?;
         let repo_role = self.repo_role(role, now)?;
+        events::ensure(&self.repo)?;
+        let held = self.repo.conn()?.query_row(
+            "SELECT session_id FROM wv_role_registration WHERE role=?1 AND instance_id=?2 AND generation=?3",
+            params![repo_role, instance, generation],
+            |r| r.get::<_, Option<String>>(0),
+        ).optional()?;
         let mut released = release_role(&self.repo, &repo_role, instance, generation)?;
+        if let Some(session) = held {
+            let workspace = events::last_workspace(&self.repo, &repo_role)?;
+            events::record(
+                &self.repo,
+                &repo_role,
+                EventKind::Released,
+                now,
+                instance,
+                session.as_deref(),
+                workspace.as_deref(),
+            )?;
+        }
         for (store, local) in self.targets(&repo_role)? {
             released += release_role(store, &local, instance, generation)?;
         }
