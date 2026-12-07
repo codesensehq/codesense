@@ -26,7 +26,7 @@ describe("file apps", () => {
     for (const path of ["/x/a.md", "/x/a.html"])
       expect(fileAppOf(path)?.modes?.map((m) => [m.id, m.label, m.key])).toEqual([
         ["rendered", "Rendered", undefined],
-        ["source", "Source", "⇧⌘V"],
+        ["source", "Source", "CmdOrCtrl+Shift+V"],
       ]);
     expect(fileAppOf("/x/a.ts")?.modes).toBeUndefined();
     expect(fileAppOf("/x/a.excalidraw")?.modes).toBeUndefined();
