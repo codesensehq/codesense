@@ -113,7 +113,9 @@ fn is_declaration(team_dir: &Path, path: &Path) -> bool {
         return false;
     };
     team.to_str().is_some_and(|team| {
-        path == crate::context_repo::path_to_team_config_dir(org_root, team).join(TEAM_FILE)
+        // A team's own declaration; a New repo has no team folder to hold one.
+        crate::context_repo::team_scoped_dir(org_root, team, crate::context_repo::DirKind::Config)
+            .is_some_and(|config| path == config.join(TEAM_FILE))
     })
 }
 
@@ -752,6 +754,17 @@ mod tests {
         );
         state.dispatcher.dispatch(&org_root.join(TEAMS_YML));
         assert_ne!(hub.next_batch().await & TEAMS, 0);
+    }
+
+    #[test]
+    fn a_new_layout_repo_has_no_team_declaration_to_reread() {
+        let repo = crate::context_repo::test_repo(crate::context_repo::ContextLayout::New, &[]);
+        let team = repo.path().join("child");
+        assert!(!is_declaration(&team, &team.join("config/team.yaml")));
+        assert!(!is_declaration(
+            &team,
+            &repo.path().join("config/team.yaml")
+        ));
     }
 
     #[test]

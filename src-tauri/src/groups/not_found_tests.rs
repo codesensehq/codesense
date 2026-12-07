@@ -78,6 +78,29 @@ fn a_gone_file_is_named_with_its_one_match() {
 }
 
 #[test]
+fn a_new_layout_org_looks_in_the_repo_content() {
+    let tmp = tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("agents")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("content/notes")).unwrap();
+    std::fs::write(tmp.path().join("content/notes/plan.md"), b"x").unwrap();
+    crate::context_repo::invalidate_layout(tmp.path());
+    let tree = row(vec![
+        leaf("doc:acme:core/notes/plan.md"),
+        leaf("doc:acme:core/notes/gone.md"),
+    ]);
+    let org_root = tmp.path().to_path_buf();
+    let names: Vec<String> = not_found_in(
+        Some(&tree),
+        &move |org: &str| (org == "acme").then(|| org_root.clone()),
+        None,
+    )
+    .into_iter()
+    .map(|n| n.leaf)
+    .collect();
+    assert_eq!(names, ["doc:acme:core/notes/gone.md"]);
+}
+
+#[test]
 fn two_files_of_the_name_or_none_give_no_match() {
     let tmp = tempdir().unwrap();
     org_with(tmp.path(), &["a/board.html", "b/board.html"]);

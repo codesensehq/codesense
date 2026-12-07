@@ -230,7 +230,8 @@ pub(crate) fn place_of(end: &MovedEnd) -> Option<DocPlace> {
     if org_root != crate::context_repo::inheritance::normalize(&end.org_root) {
         return None;
     }
-    let content = crate::context_repo::path_to_team_content_dir(&org_root, &team);
+    let content =
+        crate::context_repo::team_view_dir(&org_root, &team, crate::context_repo::DirKind::Content);
     let normalized = crate::context_repo::inheritance::normalize(&end.path);
     let relative = Result::ok(Path::strip_prefix(&normalized, &content))?;
     let parts: Vec<String> = Iterator::collect(Iterator::map(Path::components(relative), |part| {

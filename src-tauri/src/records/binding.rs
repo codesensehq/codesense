@@ -39,8 +39,18 @@ impl Binding {
         let team_root = team
             .map(|team| {
                 let org_root = crate::context_repo::path_to_org_root(home, profile, org)?;
-                let content = crate::context_repo::path_to_team_content_dir(&org_root, team);
-                Ok::<_, String>(content.is_dir().then(|| org_root.join(team)))
+                let content = crate::context_repo::team_view_dir(
+                    &org_root,
+                    team,
+                    crate::context_repo::DirKind::Content,
+                );
+                // The folder holding `content/`: the team's in an Old repo, the repo's in a New one.
+                Ok::<_, String>(
+                    content
+                        .is_dir()
+                        .then(|| content.parent().map(Path::to_path_buf))
+                        .flatten(),
+                )
             })
             .transpose()?
             .flatten();
@@ -292,4 +302,30 @@ pub fn execute(
         _ => return Err(format!("unknown records operation: {operation}")),
     };
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::Principal;
+
+    #[test]
+    fn the_team_root_is_the_teams_folder_in_an_old_repo_and_the_repo_in_a_new_one() {
+        let home = tempfile::tempdir().unwrap();
+        let principal = Principal::from(42u64);
+        let org_root =
+            crate::context_repo::path_to_org_root(home.path(), &principal, "acme/ctx").unwrap();
+        std::fs::create_dir_all(org_root.join("family/content")).unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        let old =
+            Binding::from_context(home.path(), &principal, "acme/ctx", Some("family")).unwrap();
+        assert_eq!(old.team_root, Some(org_root.join("family")));
+        std::fs::remove_dir_all(org_root.join("family")).unwrap();
+        std::fs::create_dir_all(org_root.join("content")).unwrap();
+        std::fs::create_dir_all(org_root.join("agents")).unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        let new =
+            Binding::from_context(home.path(), &principal, "acme/ctx", Some("family")).unwrap();
+        assert_eq!(new.team_root, Some(org_root.clone()));
+    }
 }
