@@ -420,7 +420,7 @@ for (const theme of ["light", "dark"] as const) {
       await search(page);
       await shot(page, `dm-picker-${theme}`);
       await page.locator(".gp-grid [role=option]").first().click();
-      await expect(page.getByLabel("Message")).toBeFocused();
+      await expect(page.getByLabel("Message", { exact: true })).toBeFocused();
       await expect(page.locator(".ibx-gif-stage .gs-desc")).toHaveText("Ship it");
       await expect(dmGif(page)).toHaveAccessibleName("Replace GIF");
       await shot(page, `dm-staged-${theme}`);
@@ -503,11 +503,11 @@ for (const theme of ["light", "dark"] as const) {
       await shot(page, `dm-250x250-staged-emoji-${theme}`);
       await page.keyboard.press("Escape");
       // A five-line draft leaves under 88 px: the sheet covers the thread and the box.
-      await page.getByLabel("Message").fill("one\ntwo\nthree\nfour\nfive");
+      await page.getByLabel("Message", { exact: true }).fill("one\ntwo\nthree\nfour\nfive");
       const close = await emojiCovers(page, room, emoji, dmSend(page));
       await shot(page, `dm-250x250-staged-emoji-cover-${theme}`);
       await close();
-      await expect(page.getByLabel("Message")).toBeFocused();
+      await expect(page.getByLabel("Message", { exact: true })).toBeFocused();
       await expect(page.locator(".ibx-gif-stage .gs")).toBeVisible();
     });
 
@@ -534,7 +534,7 @@ for (const theme of ["light", "dark"] as const) {
         }
         await page.keyboard.press("Escape");
         await expect(page.locator(".cs-emoji.ep")).toBeHidden();
-        await expect(page.getByLabel("Message")).toBeFocused();
+        await expect(page.getByLabel("Message", { exact: true })).toBeFocused();
       });
     }
 
@@ -544,7 +544,7 @@ for (const theme of ["light", "dark"] as const) {
       }) => {
         await openDm(page, { theme, w, h });
         await shortcodesFit(page, {
-          field: page.getByLabel("Message"),
+          field: page.getByLabel("Message", { exact: true }),
           room: page.locator(".ibx-ov"),
           composer: dmComposer(page),
           send: dmSend(page),
