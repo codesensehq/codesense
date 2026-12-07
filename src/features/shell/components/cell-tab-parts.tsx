@@ -10,7 +10,7 @@ import { useId, type ReactNode } from "react";
 
 import { AgentTileMenu } from "@/features/viewer/components/agent-tile-parts";
 import { diffNavigatorOf } from "@/features/viewer/components/diff-tile-body";
-import { FileTabControls } from "@/features/viewer/components/file-tab-controls";
+import { FileAppControls } from "@/features/viewer/components/file-app-controls";
 import type { FileCopy } from "@/features/viewer/lib/tile-file-edit";
 import { FileTabMenu } from "@/features/viewer/components/file-tab-menu";
 import {
@@ -117,16 +117,12 @@ function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
 }
 
 /** The active tab's controls; `replace` puts another key in its place. */
-export function controlsOfTab(
-  key: string,
-  replace: (to: string) => void,
-  copy: FileCopy = "tiles",
-): ReactNode {
+export function controlsOfTab(key: string, replace: (to: string) => void): ReactNode {
   switch (tileRefOfKey(key)?.kind) {
     case "diff":
       return <DiffTabControls tileKey={key} onPick={replace} />;
     case "file":
-      return <FileTabControls tileKey={key} copy={copy} />;
+      return <FileAppControls tileKey={key} />;
     default:
       return undefined;
   }

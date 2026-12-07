@@ -2,25 +2,30 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { registerTileFlush, resetTileFlushesForTests } from "./tile-save-flush";
+
 import {
-  askTileEditDone,
   carryTileFileEditing,
   clearTileFileEditing,
   isTileFileEditingInAnyCopy,
   isTileFileEditing,
   resetTileFileEditForTests,
   setTileFileEditing,
-  useTileEditDoneAsk,
+  leaveTileFileEditing,
+  toggleTileFileEditing,
   useTileFileEditing,
 } from "./tile-file-edit";
 
 const NOTES = "doc:acme:core/notes.md";
 const PLAN = "doc:acme:core/plan.md";
 
-beforeEach(() => resetTileFileEditForTests());
+beforeEach(() => {
+  resetTileFileEditForTests();
+  resetTileFlushesForTests();
+});
 
 describe("a file tile's edit mode", () => {
-  it("is off until Edit, per tile, and off again after Done", () => {
+  it("is off until turned on, per tile, and off again once turned off", () => {
     expect(isTileFileEditing(NOTES)).toBe(false);
     setTileFileEditing(NOTES, true);
     expect(isTileFileEditing(NOTES)).toBe(true);
@@ -37,26 +42,36 @@ describe("a file tile's edit mode", () => {
     expect(plan.result.current).toBe(false);
   });
 
-  it("counts each ask to leave editing, by tile", () => {
-    const notes = renderHook(() => useTileEditDoneAsk(NOTES));
-    const plan = renderHook(() => useTileEditDoneAsk(PLAN));
-    expect(notes.result.current).toBe(0);
-    act(() => askTileEditDone(NOTES));
-    act(() => askTileEditDone(NOTES));
-    expect(notes.result.current).toBe(2);
-    expect(plan.result.current).toBe(0);
+  it("leaves editing only after the tile's text is saved", async () => {
+    setTileFileEditing(NOTES, true);
+    registerTileFlush(NOTES, "tiles", () => Promise.resolve(null));
+    expect(await leaveTileFileEditing(NOTES)).toBeNull();
+    expect(isTileFileEditing(NOTES)).toBe(false);
+  });
+
+  it("keeps editing, and says why, when the save fails", async () => {
+    setTileFileEditing(NOTES, true);
+    registerTileFlush(NOTES, "tiles", () => Promise.resolve("Disk is full."));
+    expect(await leaveTileFileEditing(NOTES)).toBe("Disk is full.");
+    expect(isTileFileEditing(NOTES)).toBe(true);
+  });
+
+  it("toggles on at once and off through the save", async () => {
+    toggleTileFileEditing(NOTES);
+    expect(isTileFileEditing(NOTES)).toBe(true);
+    toggleTileFileEditing(NOTES);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(isTileFileEditing(NOTES)).toBe(false);
   });
 });
 
 describe("a file shown in the file area and in the tiles", () => {
-  it("edits one copy at a time, and a copy's Done asks only that copy", () => {
+  it("edits one copy at a time", () => {
     setTileFileEditing(NOTES, true, "area");
     expect(isTileFileEditing(NOTES, "area")).toBe(true);
     expect(isTileFileEditing(NOTES, "tiles")).toBe(false);
     expect(isTileFileEditingInAnyCopy(NOTES)).toBe(true);
-    const tiles = renderHook(() => useTileEditDoneAsk(NOTES, "tiles"));
-    act(() => askTileEditDone(NOTES, "area"));
-    expect(tiles.result.current).toBe(0);
     setTileFileEditing(NOTES, false, "tiles");
     expect(isTileFileEditing(NOTES, "area")).toBe(true);
     clearTileFileEditing(NOTES);

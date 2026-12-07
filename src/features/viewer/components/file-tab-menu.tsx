@@ -15,8 +15,8 @@ import { requestSnapshot, useCanSnapshot } from "@/shared/lib/snapshot-request";
 import { getViewerFileType } from "@/shared/lib/viewer-file-type";
 
 import { canExportToPdf, exportViewerToPdf } from "../lib/export-pdf";
-import { useTileDocFile } from "../lib/tile-doc-file";
-import { useTileFileEditing, type FileCopy } from "../lib/tile-file-edit";
+import { isMarkdownFile, useTileDocFile } from "../lib/tile-doc-file";
+import { toggleTileFileEditing, useTileFileEditing, type FileCopy } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
 import { showTilePrivateVersion, useTilePrivateOverride } from "../lib/tile-private-override";
 import { FileRelatedMenu } from "./file-related-menu";
@@ -32,6 +32,12 @@ export function FileTabMenu({ tileKey, copy = "tiles" }: { tileKey: string; copy
   if (!file) return null;
   return (
     <>
+      {/* TODO(modes): stopgap for the Rendered/Source switch (a later change); remove with it. */}
+      {isMarkdownFile(file.filePath) && (
+        <DropdownMenuItem onSelect={() => toggleTileFileEditing(tileKey, copy)}>
+          {editing ? "Show rendered" : "Edit source"}
+        </DropdownMenuItem>
+      )}
       <FileRelatedMenu tileKey={tileKey} file={file} />
       {!editing && (
         <DropdownMenuCheckboxItem

@@ -22,7 +22,8 @@ vi.mock("@/shared/lib/capabilities", async (original) => ({
   ...(await original<typeof import("@/shared/lib/capabilities")>()),
   useCapability: () => ({ on: cap.on }),
 }));
-vi.mock("../lib/tile-doc-file", () => ({
+vi.mock("../lib/tile-doc-file", async (original) => ({
+  ...(await original<typeof import("../lib/tile-doc-file")>()),
   useTileDocFile: (key: string) => {
     const path = key.split("/").slice(1).join("/");
     return {
@@ -38,7 +39,11 @@ vi.mock("./file-related-menu", async () => {
   return { FileRelatedMenu: () => <DropdownMenuItem>Related</DropdownMenuItem> };
 });
 
-import { resetTileFileEditForTests, setTileFileEditing } from "../lib/tile-file-edit";
+import {
+  isTileFileEditing,
+  resetTileFileEditForTests,
+  setTileFileEditing,
+} from "../lib/tile-file-edit";
 import { resetTileFilePanelsForTests, useTileFilePanel } from "../lib/tile-file-panels";
 import {
   resetTilePrivateOverridesForTests,
@@ -97,11 +102,20 @@ describe("a file tab's ⋯ items", () => {
   it("are Related, Metadata, Copy path then Export to PDF", async () => {
     const items = await openMenu(NOTES);
     expect(items.map((item) => item.textContent)).toEqual([
+      "Edit source",
       "Related",
       "Metadata",
       "Copy path",
       "Export to PDF",
     ]);
+  });
+
+  it("turn a Markdown file's source mode on and off (a stopgap until the mode switch lands)", async () => {
+    fireEvent.click((await openMenu(NOTES)).find((item) => item.textContent === "Edit source")!);
+    expect(isTileFileEditing(NOTES)).toBe(true);
+    cleanup();
+    const items = (await openMenu(NOTES)).map((item) => item.textContent);
+    expect(items[0]).toBe("Show rendered");
   });
 
   it("add Snapshot to context for an HTML file only", async () => {
@@ -203,11 +217,11 @@ describe("a file tab's ⋯ items", () => {
 
   it("have neither version item for a team file, nor while the tile edits", async () => {
     let labels = (await openMenu(NOTES)).map((item) => item.textContent);
-    expect(labels.some((label) => label?.startsWith("Show "))).toBe(false);
+    expect(labels.some((label) => label?.includes(" version"))).toBe(false);
     cleanup();
     setTilePrivateOverride(NOTES, MINE);
     setTileFileEditing(NOTES, true);
     labels = (await openMenu(NOTES)).map((item) => item.textContent);
-    expect(labels.some((label) => label?.startsWith("Show "))).toBe(false);
+    expect(labels.some((label) => label?.includes(" version"))).toBe(false);
   });
 });

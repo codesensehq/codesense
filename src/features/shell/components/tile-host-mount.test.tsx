@@ -49,6 +49,9 @@ const viewers = vi.hoisted(() => ({
     (key: { key: string; code: string; metaKey?: boolean }) => boolean
   >,
 }));
+vi.mock("@/shared/hooks/use-team-pipeline-repo-path", () => ({
+  useTeamPipelineRepoPath: () => "",
+}));
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
   StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
 }));

@@ -19,6 +19,11 @@ vi.mock("@/features/viewer/components/diff-tile-body", () => ({
   diffNavigatorOf: () => nav,
 }));
 
+vi.mock("@/features/viewer/lib/tile-doc-file", () => ({
+  useTileDocFile: (key: string) => ({
+    filePath: `/orgs/acme/core/content/${key.split("/").pop()}`,
+  }),
+}));
 vi.mock("@/features/viewer/components/file-tab-menu", () => ({
   FileTabMenu: ({ tileKey }: { tileKey: string }) => <div data-file-menu-of={tileKey} />,
 }));
@@ -76,11 +81,15 @@ describe("a diff tab's ‹ › in a narrow tile", () => {
 });
 
 describe("a file tab's controls", () => {
-  it("are the file's Edit on a markdown file, and none on an HTML file", () => {
-    render(<div data-testid="md">{controlsOfTab("doc:acme:core/notes.md", vi.fn())}</div>);
-    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
-    const { container } = render(<>{controlsOfTab("doc:acme:core/board.html", vi.fn())}</>);
-    expect(container).toBeEmptyDOMElement();
+  it("are the save state, with no Edit or Done: Read only on an HTML file, nothing on an untouched Markdown file", () => {
+    const md = render(
+      <div data-testid="md">{controlsOfTab("doc:acme:core/notes.md", vi.fn())}</div>,
+    );
+    expect(screen.queryByRole("button", { name: /^(Edit|Done)$/ })).toBeNull();
+    expect(screen.queryByTestId("file-save-state")).toBeNull();
+    md.unmount();
+    render(<>{controlsOfTab("doc:acme:core/board.html", vi.fn())}</>);
+    expect(screen.getByTestId("file-save-state").textContent).toBe("Read only");
   });
 });
 

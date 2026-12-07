@@ -51,9 +51,12 @@ import {
 } from "@/features/dashboard/components/html-viewer";
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
 import { ImageViewer } from "@/features/dashboard/components/image-viewer";
+import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-path";
+import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
+import { FileTileFooter } from "@/features/viewer/components/file-tile-footer";
 import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
@@ -305,6 +308,11 @@ function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const copy = useFileCopy();
   const editing = useTileFileEditing(tileKey, copy);
   const hash = useTileFileHash(file?.filePath);
+  // The viewer follows its team's content changes, as the editor does: a file rewritten outside
+  // the app shows its new text in place.
+  const repoPath = useTeamPipelineRepoPath(null, file?.teamKey ?? "");
+  const refreshKey = useFileRefreshStore((s) => s.contentRefreshKeys[repoPath] ?? 0);
+  const changedPaths = useFileRefreshStore((s) => s.lastChangedContextFile[repoPath] ?? null);
   // Only this copy's edit mode goes: the file's other copy keeps its own.
   useEffect(() => () => setTileFileEditing(tileKey, false, copy), [tileKey, copy]);
   if (!file) return null;
@@ -318,6 +326,8 @@ function MarkdownDocBody({ tileKey }: { tileKey: string }) {
             hostTeamKey={file.teamKey}
             filePath={file.filePath}
             teamContentPath={file.teamContentPath}
+            refreshKey={refreshKey}
+            changedPaths={changedPaths}
             {...hash}
           />
         )}
@@ -345,11 +355,13 @@ export function ExcalidrawDocBody({ tileKey }: { tileKey: string }) {
   if (!file) return null;
   return (
     <ViewerPath filePath={file.filePath}>
-      <ExcalidrawViewer
-        filePath={file.filePath}
-        teamContentPath={file.teamContentPath}
-        refreshKey={0}
-      />
+      <FileTileFooter path={file.filePath}>
+        <ExcalidrawViewer
+          filePath={file.filePath}
+          teamContentPath={file.teamContentPath}
+          refreshKey={0}
+        />
+      </FileTileFooter>
     </ViewerPath>
   );
 }

@@ -23,6 +23,15 @@ import { blobToBase64 } from "@/shared/lib/blob-to-base64";
 import { canvasPngPath } from "@/shared/lib/viewer-file-type";
 import type { ResolverContext } from "@/shared/hooks/use-resolver-context";
 import { logger } from "@/shared/lib/logger";
+import { getErrorMessage } from "@/shared/lib/error-message";
+import { OutsideChangeBar } from "@/features/viewer/components/outside-change-bar";
+import {
+  clearOutsideUpdate,
+  noteOwnWrite,
+  OUTSIDE_WRITER,
+  useOutsideUpdate,
+  setFileSaveState,
+} from "@/shared/tiling/file-save-state";
 import { libraryEnvelope, packBlob } from "@/features/dashboard/lib/canvas-library-merge";
 import type { ExcalidrawScene } from "./excalidraw-viewer";
 import { sceneForLoad } from "@/features/dashboard/lib/excalidraw-scene";
@@ -227,7 +236,11 @@ export default function ExcalidrawCanvas({
           const writtenSig = args[1] as string;
           try {
             const gen = adoptGenRef.current;
+            // The tab bar's save state, and the watcher's stamp for this write is not an outside one.
+            setFileSaveState(filePath, { kind: "saving" });
+            noteOwnWrite(filePath);
             await writer.writeText(filePath, content, adoptedRef.current);
+            noteOwnWrite(filePath);
             // The disk now holds what was written, whatever the user drew since.
             if (adoptGenRef.current === gen) adoptedRef.current = content;
             // Advance the disk baseline only if the canvas still holds exactly
@@ -236,7 +249,13 @@ export default function ExcalidrawCanvas({
             // — `liveSig` has moved on, so skipping here prevents a stale write
             // from corrupting dirty/echo tracking for the rest of the session.
             if (liveSigRef.current === writtenSig) diskSigRef.current = writtenSig;
+            // A scene drawn while this write was out is still to be saved.
+            setFileSaveState(
+              filePath,
+              liveSigRef.current === writtenSig ? { kind: "saved" } : { kind: "edited" },
+            );
           } catch (e) {
+            setFileSaveState(filePath, { kind: "error", message: getErrorMessage(e) });
             toast.error("Couldn't save canvas changes to disk.", {
               id: `excalidraw-save-error:${filePath}`,
             });
@@ -369,7 +388,9 @@ export default function ExcalidrawCanvas({
         return;
       }
       liveSigRef.current = sig;
-      save.trigger(json, sig);
+      setFileSaveState(filePath, { kind: "edited" });
+      heldSaveRef.current = [json, sig];
+      if (!pendingRef.current) save.trigger(json, sig);
       // SW-SC-2: same signature gate drives the PNG — schedule a render of the
       // current scene (exportToBlob wants a non-null files map).
       exportPng.trigger({ elements, appState, files: files ?? {} });
@@ -436,6 +457,11 @@ export default function ExcalidrawCanvas({
     scene: ExcalidrawScene;
     text: string | null;
   } | null>(null);
+  // While the bar shows, autosave waits: the drawing since is kept to save if the user keeps it.
+  const outsideUpdate = useOutsideUpdate(filePath);
+  const pendingRef = useRef(false);
+  pendingRef.current = pendingReload !== null;
+  const heldSaveRef = useRef<[string, string] | null>(null);
 
   // React to an external write parsed by the wrapper. Gated on `reloadNonce`
   // so it fires once per genuine change and never on the initial mount.
@@ -466,15 +492,35 @@ export default function ExcalidrawCanvas({
       setPendingReload(applyExternal(externalScene, externalText) ? null : pending);
       return;
     }
+    save.cancel();
     setPendingReload(pending);
-  }, [reloadNonce, externalScene, externalText, applyExternal, adopt]);
+  }, [reloadNonce, externalScene, externalText, applyExternal, adopt, save]);
 
   const acceptPendingReload = useCallback(() => {
     if (!pendingReload) return;
     // Keep the banner up if the apply couldn't run (API not ready) so the
     // reload isn't lost; by click time the API is captured in practice.
-    if (applyExternal(pendingReload.scene, pendingReload.text)) setPendingReload(null);
-  }, [pendingReload, applyExternal]);
+    if (applyExternal(pendingReload.scene, pendingReload.text)) {
+      heldSaveRef.current = null;
+      clearOutsideUpdate(filePath);
+      setPendingReload(null);
+    }
+  }, [pendingReload, applyExternal, filePath]);
+
+  // Keep mine: the canvas adopts the disk version it was refused over, so its own save goes through.
+  const keepMine = useCallback(() => {
+    if (!pendingReload) return;
+    adopt(pendingReload.text);
+    clearOutsideUpdate(filePath);
+    setPendingReload(null);
+    const held = heldSaveRef.current;
+    heldSaveRef.current = null;
+    // Only a drawing the disk doesn't hold yet is saved (the bar's cancel dropped its timer).
+    if (held && liveSigRef.current !== diskSigRef.current) {
+      save.trigger(...held);
+      void save.flush();
+    }
+  }, [pendingReload, adopt, filePath, save]);
 
   // Load the team library into the panel — fully off the mount path (AC-6):
   // the canvas has already rendered by the time this effect runs. Re-runs when
@@ -532,26 +578,17 @@ export default function ExcalidrawCanvas({
     <div className="relative h-full w-full bg-background" {...{ [EXCALIDRAW_CANVAS_ATTR]: "" }}>
       <style>{`${LIBRARY_PUBLISH_ITEM_SELECTOR} { display: none; }`}</style>
       {pendingReload && (
-        // Non-modal: positioned over the top of the canvas; pointer events are
-        // scoped to the banner so drawing continues underneath (AC-3).
-        <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center">
-          <div className="pointer-events-auto flex items-center gap-3 rounded-md border bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md">
-            <span>Canvas updated on disk</span>
-            <button
-              type="button"
-              onClick={acceptPendingReload}
-              className="rounded bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground hover:opacity-90"
-            >
-              Reload
-            </button>
-            <button
-              type="button"
-              aria-label="Dismiss"
-              onClick={() => setPendingReload(null)}
-              className="rounded px-1 text-xs text-muted-foreground hover:text-foreground"
-            >
-              ✕
-            </button>
+        // Non-modal: over the top edge of the canvas; pointer events are scoped to the bar so
+        // drawing continues underneath. There is no merge view for a drawing, so the first
+        // button loads the disk version over the drawing.
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10">
+          <div className="pointer-events-auto">
+            <OutsideChangeBar
+              name={outsideUpdate?.name ?? OUTSIDE_WRITER}
+              reviewLabel="Load theirs"
+              onReview={acceptPendingReload}
+              onKeepMine={keepMine}
+            />
           </div>
         </div>
       )}
