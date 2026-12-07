@@ -27,11 +27,11 @@ const ME = "human";
  * pane's Recent and tone. `onReact` makes the bridge call and rejects when it was refused.
  */
 export function MessageReactions(props: ReactionsProps) {
-  // Nobody reacts to their own message: with none on it there is nothing to draw.
-  if (props.own && !props.reactions?.length) return null;
   // A long thread draws one of these per message, so a message nobody reacted to costs a button:
   // the strip, the chips and the prefs mount with the first reaction or the first click.
   const [asked, setAsked] = useState(false);
+  // Nobody reacts to their own message: with no reaction on it there is nothing to draw.
+  if (props.own && !props.reactions?.length) return null;
   if (!asked && !props.reactions?.length && !props.own) {
     return (
       <div className="ibx-rx" data-testid="message-reactions">
