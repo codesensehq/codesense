@@ -140,7 +140,14 @@ fn round_row(record: &Record) -> Value {
     let fields = &record.fields;
     let mut row = serde_json::Map::new();
     serde_json::Map::insert(&mut row, "id".into(), Value::String(record.id.clone()));
-    for key in ["phase", "scope", "skill", "subjectKind", "subjectRef", "subjectRev"] {
+    for key in [
+        "phase",
+        "scope",
+        "skill",
+        "subjectKind",
+        "subjectRef",
+        "subjectRev",
+    ] {
         let value = text(fields, key);
         if !str::is_empty(&value) {
             serde_json::Map::insert(&mut row, key.into(), Value::String(value));
@@ -203,6 +210,9 @@ pub(super) fn team_records(
 
 /// The team roots of `teams` (`(org, team)`) on this Mac that declare the collection, for every
 /// local profile. Only the story's own teams are read: never a parent's or a sibling's.
+/// A team root is the folder that holds the team's `content/`: the team folder in an Old repo,
+/// the repo's one root in a New one. A New repo has no team partition of files, so "own teams
+/// only" there means this repo's one root; the collection reads only under its `content/`.
 fn team_roots(home: &Path, teams: &BTreeSet<(String, String)>) -> Vec<PathBuf> {
     let mut roots = BTreeSet::new();
     for principal in crate::context_repo::org_enumeration::principals(home) {
@@ -210,10 +220,29 @@ fn team_roots(home: &Path, teams: &BTreeSet<(String, String)>) -> Vec<PathBuf> {
             let Ok(org_root) = crate::context_repo::path_to_org_root(home, &principal, org) else {
                 continue;
             };
-            let content = crate::context_repo::path_to_team_content_dir(&org_root, team);
-            let declared = content.join("schema").join(format!("{COLLECTION}.yaml"));
-            if let Some(root) = Path::parent(&content).filter(|_| Path::is_file(&declared)) {
-                roots.insert(root.to_path_buf());
+            let rel = format!("schema/{COLLECTION}.yaml");
+            // Old: the team's own copy, as ever. New or Mixed: wherever this team's view finds it.
+            let declared = if crate::context_repo::detect_layout(&org_root)
+                == crate::context_repo::ContextLayout::Old
+            {
+                Some(
+                    crate::context_repo::team_view_dir(
+                        &org_root,
+                        team,
+                        crate::context_repo::DirKind::Content,
+                    )
+                    .join(&rel),
+                )
+            } else {
+                crate::context_repo::resolve_content_path_for_team(&org_root, &rel, team)
+                    .map(|hit| hit.path)
+            };
+            // `<root>/content/schema/<collection>.yaml`: three levels up is the root.
+            let root = declared
+                .filter(|file| Path::is_file(file))
+                .and_then(|file| file.ancestors().nth(3).map(Path::to_path_buf));
+            if let Some(root) = root {
+                roots.insert(root);
             }
         }
     }
@@ -329,7 +358,11 @@ pub(super) fn story_markers_from(
     // Oldest report first; a round with no report time last.
     <[Value]>::sort_by_key(&mut rows, |row| {
         let at = Value::as_i64(&row["reportedAt"]);
-        (Option::is_none(&at), at, Value::as_str(&row["id"]).map(str::to_owned))
+        (
+            Option::is_none(&at),
+            at,
+            Value::as_str(&row["id"]).map(str::to_owned),
+        )
     });
     Ok((Iterator::collect(BTreeMap::into_values(markers)), rows))
 }
