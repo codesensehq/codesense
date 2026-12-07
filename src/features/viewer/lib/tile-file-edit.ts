@@ -2,10 +2,10 @@
 /**
  * Which file tiles are editing, by copy and tile key, with the tiles flag on. A file shows twice in
  * a window only as one copy in the file area and one in the tiles; each copy edits on its own. A
- * Markdown tile's edit mode is its Source mode: the Edit source item and ⌘E turn it on, and leaving
- * it (`leaveTileFileEditing`) saves first, so nothing asks to discard. Editing pins a preview tab; a closing window refuses it. Window-local
- * state: it is not in the group file and is not a kit op.
- * TODO(modes): the Rendered/Source switch and ⇧⌘V bind to this flag, and replace the stopgap item.
+ * Markdown or HTML tile's edit mode is its Source mode: the tab bar's Rendered · Source switch and
+ * ⇧⌘V turn it on, and leaving it (`leaveTileFileEditing`) saves first, so nothing asks to discard.
+ * Editing pins a preview tab; a closing window refuses it. Window-local state: it is not in the
+ * group file and is not a kit op.
  */
 import { useSyncExternalStore } from "react";
 
@@ -82,10 +82,36 @@ export async function leaveTileFileEditing(
   return failed;
 }
 
-/** Turns the file tile `key`'s edit mode on, or off once it is saved. */
-export function toggleTileFileEditing(key: string, copy: FileCopy = "tiles"): void {
-  if (editing[copy].has(key)) void leaveTileFileEditing(key, copy);
-  else setTileFileEditing(key, true, copy);
+/** How a Markdown or HTML tile shows its file: the page, or the text under it. */
+export type TileFileMode = "rendered" | "source";
+
+/** The mode the file tile `key` is in: Source while it edits, else Rendered. */
+export function tileFileModeOf(key: string, copy: FileCopy = "tiles"): TileFileMode {
+  return editing[copy].has(key) ? "source" : "rendered";
+}
+
+/** The mode of the file tile `key`; a render reading it redraws when that changes. */
+export function useTileFileMode(key: string, copy: FileCopy = "tiles"): TileFileMode {
+  return useTileFileEditing(key, copy) ? "source" : "rendered";
+}
+
+/** Puts the file tile `key` in `mode`: Source at once, Rendered once its text is saved. Null when
+ *  it is there, else why the save failed (and the tile stays in Source). */
+export async function setTileFileMode(
+  key: string,
+  mode: TileFileMode,
+  copy: FileCopy = "tiles",
+): Promise<string | null> {
+  if (mode === "source") {
+    setTileFileEditing(key, true, copy);
+    return null;
+  }
+  return leaveTileFileEditing(key, copy);
+}
+
+/** Switches the file tile `key` between Rendered and Source (⇧⌘V). */
+export function toggleTileFileMode(key: string, copy: FileCopy = "tiles"): Promise<string | null> {
+  return setTileFileMode(key, editing[copy].has(key) ? "rendered" : "source", copy);
 }
 
 /** Forgets every tile's edit mode, so a test starts clean. */

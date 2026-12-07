@@ -8,7 +8,8 @@
  * the tile (`tile-focus-feed.ts`), as a click in the viewer focuses its content. The body keeps its place in the tree as a
  * panel opens or closes, so it never remounts. Under the body, a line says when an outside change
  * reloaded the file (`FileTileFooter`). A file tile never holds a read-only layered doc,
- * so the band opens writable.
+ * so the band opens writable. A file app's slots (`file-app.ts`) sit around the body: its bar
+ * above, its status line below.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -25,6 +26,8 @@ import { useFileCopy } from "../lib/tile-file-copy";
 import { useDirtyTileFiles } from "../lib/tile-dirty-guard";
 import { useTileFileEditing } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
+import { fileAppOf } from "@/shared/tiling/file-app";
+import "./file-app-slots";
 import { FileTileFooter } from "./file-tile-footer";
 import { FindBar } from "./find-bar";
 import { MetadataBand } from "./metadata-band";
@@ -41,7 +44,11 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
   const metadataOpen = useTileFilePanel(tileKey, "metadata");
   const findOpen = useTileFilePanel(tileKey, "find");
   const copy = useFileCopy();
-  const editing = useTileFileEditing(tileKey, copy);
+  // A code tile is always its editor: no Rendered side, so find is the editor's own.
+  const spec = fileAppOf(file.filePath);
+  const editing = useTileFileEditing(tileKey, copy) || spec?.id === "code";
+  const AppBar = spec?.appBar;
+  const StatusLine = spec?.statusLine;
   const dirty = useDirtyTileFiles(copy).has(tileKey);
   const panelsRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -56,6 +63,7 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
       data-file-tile-panels=""
       className="flex h-full min-h-0 flex-col outline-none"
     >
+      {AppBar && <AppBar tileKey={tileKey} />}
       <FindBar
         visible={findOpen && !editing}
         onClose={() => {
@@ -72,6 +80,7 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
           {children}
         </div>
       </FileTileFooter>
+      {StatusLine && <StatusLine tileKey={tileKey} />}
       <TileRelatePicker tileKey={tileKey} file={file} />
     </div>
   );

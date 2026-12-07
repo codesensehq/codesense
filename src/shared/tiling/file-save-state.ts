@@ -13,7 +13,8 @@ export type SaveState =
   | { kind: "edited" }
   | { kind: "saving" }
   | { kind: "saved" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string }
+  | { kind: "readonly" };
 
 const IDLE: SaveState = { kind: "idle" };
 const states = new Map<string, SaveState>();

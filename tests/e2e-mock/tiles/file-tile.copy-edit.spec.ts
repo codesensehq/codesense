@@ -13,7 +13,7 @@ import {
 } from "./fixtures/file-tiles";
 
 /**
- * One file shown twice, in the file area and in main's workspace: Edit source on one copy turns only that
+ * One file shown twice, in the file area and in main's workspace: Source on one copy turns only that
  * copy to the editor, and the other keeps previewing, so one tab can read while the other edits.
  */
 
@@ -70,7 +70,7 @@ async function installWorld(page: Page) {
 }
 
 async function openApp(page: Page) {
-  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.setViewportSize({ width: 2000, height: 950 });
   await page.goto(URL);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
@@ -93,10 +93,9 @@ const navRow = (page: Page, name: string) =>
 
 const area = (page: Page) => page.getByTestId("file-area");
 const areaEditor = (page: Page) => area(page).locator(".cm-content");
-/** Turns a copy's source mode on from its ⋯ menu (the stopgap until the mode switch lands). */
-const editIn = async (page: Page, scope: ReturnType<Page["locator"]>) => {
-  await scope.getByRole("button", { name: /^More for / }).click();
-  await page.getByRole("menuitem", { name: "Edit source" }).click();
+/** Turns a copy's source mode on from the Rendered · Source switch in its tab bar. */
+const editIn = async (_page: Page, scope: ReturnType<Page["locator"]>) => {
+  await scope.getByRole("radio", { name: "Source" }).click();
 };
 
 test.beforeEach(({ page }) => installWorld(page));
@@ -111,7 +110,7 @@ const openAsMainTile = (page: Page, key: string) =>
     [STORES.keys, TEAM_KEY, key] as const,
   );
 
-test("Edit source on one copy of a file edits only that copy, the file area's or main's @p0", async ({
+test("Source on one copy of a file edits only that copy, the file area's or main's @p0", async ({
   page,
 }) => {
   test.setTimeout(180_000);

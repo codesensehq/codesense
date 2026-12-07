@@ -86,9 +86,13 @@ import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-r
 import { renderViewer } from "@/shared/lib/render-viewer";
 import {
   setTileFileEditing,
+  toggleTileFileMode,
   useTileFileEditing,
   type FileCopy,
 } from "@/features/viewer/lib/tile-file-edit";
+import { CodeTileBody } from "@/features/viewer/components/code-tile-body";
+import { fileAppOf } from "@/shared/tiling/file-app";
+import { isViewToggleChord } from "@/features/viewer/components/worktree-editor/worktree-view-mode";
 import { FileCopyContext, useFileCopy } from "@/features/viewer/lib/tile-file-copy";
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
@@ -185,13 +189,17 @@ const isHtml = (path: string) => /\.html?$/i.test(path);
 const isFindKey = (key: KeyboardEventInit & { key: string }) =>
   hasMod(key) && !key.shiftKey && !key.altKey && key.key.toLowerCase() === "f";
 
-/** An HTML file's frame in its tile. A click inside the frame focuses the tile through the host,
- *  which hears the frame's focus as a message. */
+/** An HTML file's frame in its tile, or its source in the editor while the tile is in Source. A
+ *  click inside the frame focuses the tile through the host, which hears the frame's focus as a
+ *  message; ⇧⌘V inside it switches mode, as outside. A body that leaves takes its mode with it. */
 function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const file = useTileDocFile(tileKey);
   const report = useContext(DocBadgeContext);
   const onScreen = useContext(LeavesContext).teamKey;
   const hash = useTileFileHash(file?.filePath);
+  const copy = useFileCopy();
+  const editing = useTileFileEditing(tileKey, copy);
+  useEffect(() => () => setTileFileEditing(tileKey, false, copy), [tileKey, copy]);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   useFrameFocusesTile(frame, onScreen);
   const onBadge = useCallback(
@@ -200,24 +208,34 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   );
   const onFrameShortcut = useCallback<FrameShortcutHandler>(
     (key) => {
+      if (isViewToggleChord(key)) {
+        void toggleTileFileMode(tileKey, copy);
+        return true;
+      }
       if (!isFindKey(key)) return false;
       setTileFilePanel(tileKey, "find", true);
       return true;
     },
-    [tileKey],
+    [tileKey, copy],
   );
   if (!file) return null;
   return (
     <FileTilePanels tileKey={tileKey} file={file}>
-      <DocFrame
-        filePath={file.filePath}
-        teamContentPath={file.teamContentPath}
-        context={context}
-        onBadge={onBadge}
-        onFrameElement={setFrame}
-        onFrameShortcut={onFrameShortcut}
-        {...hash}
-      />
+      {editing ? (
+        <ViewerPath filePath={file.filePath}>
+          <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
+        </ViewerPath>
+      ) : (
+        <DocFrame
+          filePath={file.filePath}
+          teamContentPath={file.teamContentPath}
+          context={context}
+          onBadge={onBadge}
+          onFrameElement={setFrame}
+          onFrameShortcut={onFrameShortcut}
+          {...hash}
+        />
+      )}
     </FileTilePanels>
   );
 }
@@ -411,6 +429,17 @@ function changeAware(Body: BodyKind["Body"]): BodyKind["Body"] {
   };
 }
 
+/** A code file in its team's content, or outside it, in the editor of a code tile. */
+function CodeDocBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
+  const file = useTileDocFile(tileKey);
+  if (!file) return null;
+  return (
+    <ViewerPath filePath={file.filePath}>
+      <CodeTileBody tileKey={tileKey} file={file} visible={context.visible} />
+    </ViewerPath>
+  );
+}
+
 /** A file of a type with no tile body of its own, in its team's content, or any file outside it
  *  (`docpath:`, a source repo's or a worktree's): in the viewer the main viewer's tab draws,
  *  which reads it as that tab does. */
@@ -479,6 +508,14 @@ const KINDS: readonly BodyKind[] = [
   {
     matches: (key) => isExcalidrawFile(docRef(key)?.path ?? ""),
     Body: changeAware(ExcalidrawDocBody),
+    skeleton: docSkeleton,
+  },
+  {
+    matches: (key) => {
+      const ref = tileRefOfKey(key);
+      return (ref?.kind === "file" || ref?.kind === "path") && fileAppOf(ref.path)?.id === "code";
+    },
+    Body: changeAware(CodeDocBody),
     skeleton: docSkeleton,
   },
   {

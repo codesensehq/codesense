@@ -12,11 +12,12 @@ const TEAM = "acme:core";
 const tile = vi.hoisted(() => ({
   focused: true,
   find: vi.fn(),
-  edit: vi.fn(),
+  mode: vi.fn(),
 }));
 vi.mock("../lib/tile-file-focus", () => ({
   openFindInFocusedFileTile: (teamKey: string) => (tile.find(teamKey), tile.focused),
-  editFocusedFileTile: (teamKey: string) => (tile.edit(teamKey), tile.focused),
+  focusedFileTileKey: () => (tile.focused ? "doc:acme:core/a.md" : null),
+  toggleModeOfFocusedFileTile: (teamKey: string) => (tile.mode(teamKey), tile.focused),
 }));
 const scope = vi.hoisted(() => ({ active: true }));
 vi.mock("@/shared/lib/warm-scopes", async (importOriginal) => ({
@@ -32,6 +33,18 @@ const pressFind = () =>
   act(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: true }));
   });
+const pressViewToggle = (target: Element = document.body) => {
+  const e = new KeyboardEvent("keydown", {
+    code: "KeyV",
+    key: "v",
+    metaKey: true,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => void target.dispatchEvent(e));
+  return e;
+};
 /** ⌘E and File ▸ Edit File: both run the registry's `viewer.edit-file`. */
 const runEditFile = () => act(() => findShortcutAction("viewer.edit-file")!.run());
 
@@ -71,14 +84,37 @@ describe("useTileFindEditKeys", () => {
     expect(viewer.find).not.toHaveBeenCalled();
   });
 
-  it("⌘E and File ▸ Edit File edit a focused file tile, once per request, not the viewer", () => {
-    renderHook(() => useTileFindEditKeys(TEAM));
+  it("⇧⌘V switches a focused file tile's mode, and stops the paste", () => {
+    renderHook(() => useTileFindEditKeys(TEAM, viewer));
+    const e = pressViewToggle();
+    expect(tile.mode).toHaveBeenCalledWith(TEAM);
+    expect(e.defaultPrevented).toBe(true);
+  });
+
+  it("⇧⌘V leaves a paste into a text field alone, and does nothing for an inactive team", () => {
+    renderHook(() => useTileFindEditKeys(TEAM, viewer));
+    const input = document.body.appendChild(document.createElement("input"));
+    const e = pressViewToggle(input);
+    expect(tile.mode).not.toHaveBeenCalled();
+    expect(e.defaultPrevented).toBe(false);
+    input.remove();
+    scope.active = false;
+    pressViewToggle();
+    expect(tile.mode).not.toHaveBeenCalled();
+  });
+
+  it("⇧⌘V is not taken when no file tile is focused", () => {
+    tile.focused = false;
+    renderHook(() => useTileFindEditKeys(TEAM, viewer));
+    expect(pressViewToggle().defaultPrevented).toBe(false);
+  });
+
+  it("⌘E and File ▸ Edit File are taken by a focused file tile and edit nothing, not even the viewer", () => {
+    renderHook(() => useTileFindEditKeys(TEAM, viewer));
     runEditFile();
-    expect(tile.edit).toHaveBeenCalledTimes(1);
-    expect(tile.edit).toHaveBeenCalledWith(TEAM);
+    runEditFile();
     expect(viewer.edit).not.toHaveBeenCalled();
-    runEditFile();
-    expect(tile.edit).toHaveBeenCalledTimes(2);
+    expect(tile.mode).not.toHaveBeenCalled();
   });
 
   it("edits in the viewer when no file tile is focused", () => {
@@ -92,7 +128,6 @@ describe("useTileFindEditKeys", () => {
     act(() => useViewerStore.getState().requestEditActiveFile(TEAM));
     renderHook(() => useTileFindEditKeys(TEAM, viewer));
     act(() => useViewerStore.getState().requestEditActiveFile("acme:other"));
-    expect(tile.edit).not.toHaveBeenCalled();
     expect(viewer.edit).not.toHaveBeenCalled();
   });
 });

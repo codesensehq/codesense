@@ -108,10 +108,8 @@ test("a dirty tile shows the bar, holds autosave past a second, and Keep mine sa
   test.setTimeout(120_000);
   await open(page);
   const frame = shownFrame(page, NOTE);
-  await frame.getByRole("button", { name: "More for note.md" }).click();
-  await page.getByRole("menuitem", { name: "Edit source" }).click();
+  await frame.getByRole("radio", { name: "Source" }).click();
   await expect(frame.locator(".cm-content")).toContainText("The first paragraph.");
-  await expect(page.getByRole("menu")).toHaveCount(0);
   await frame.locator(".cm-content").click();
   await page.keyboard.press("Home");
   await page.keyboard.type(MINE);
@@ -133,4 +131,22 @@ test("a dirty tile shows the bar, holds autosave past a second, and Keep mine sa
   await expect.poll(async () => (await fs(page)).disk[PATH]).toContain(MINE);
   await expect(frame.getByTestId("outside-change-bar")).toHaveCount(0);
   await expect(frame.getByTestId("file-save-state")).toHaveAttribute("data-state", /saving|saved/);
+});
+
+test("a clean tile in Source flashes the changed lines for 3 s, and no others @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await open(page);
+  const frame = shownFrame(page, NOTE);
+  await frame.getByRole("radio", { name: "Source" }).click();
+  await expect(frame.locator(".cm-content")).toContainText("The first paragraph.");
+  await expect(frame.locator(".cm-outside-flash-line")).toHaveCount(0);
+  await writeOutside(page, OUTSIDE);
+  await expect(frame.locator(".cm-content")).toContainText("Written from outside.");
+  const flashed = frame.locator(".cm-outside-flash-line");
+  await expect(flashed).toHaveCount(1);
+  await expect(flashed).toHaveText("Written from outside.");
+  await expect(flashed).toHaveCount(0, { timeout: 6000 });
+  await expect(frame.getByTestId("outside-change-bar")).toHaveCount(0);
 });

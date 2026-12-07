@@ -19,9 +19,7 @@ import {
   clearOutsideUpdate,
   noteOwnWrite,
   outsideUpdateOf,
-  setFileSaveState,
   OUTSIDE_WRITER,
-  type SaveState,
 } from "@/shared/tiling/file-save-state";
 import { InfoTip } from "@/components/ui/tooltip";
 import { EditingInScope } from "@/features/dashboard/components/scope-badge";
@@ -29,10 +27,12 @@ import type { FileScope } from "@/features/dashboard/lib/file-scope";
 
 import { isTooLargeToView, looksBinary, utf8ByteLength } from "../lib/worktree-file-view";
 import { createAutosave } from "../lib/autosave";
+import { useFrameSaveState } from "../lib/use-frame-save-state";
 import type { TileFlush } from "../lib/tile-save-flush";
 import { describeFileError, useFileEditor, useScopedChangeNonce } from "../lib/use-file-editor";
 import { FileWarningPlaceholder } from "./file-warning-placeholder";
 import { ReconcileBar, ReconcileErrorBanner, StaleConflictBanner } from "./conflict-banners";
+import { FLASH_MS } from "./file-tile-footer";
 import { OutsideChangeBar } from "./outside-change-bar";
 import { ChromeIconButton } from "./overlay-shell";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
@@ -118,6 +118,8 @@ interface ContextEditorInsetProps {
   /** Frame only: hands the caller how to save now (a close, leaving edit mode), and null when it
    *  unmounts. */
   registerFlush?: (flush: TileFlush | null) => void;
+  /** Frame only: hands the caller the text editor once it has loaded, and null when it leaves. */
+  onEditorHandle?: (handle: CodeEditorHandle | null) => void;
 }
 
 /**
@@ -141,6 +143,7 @@ export function ContextEditorInset({
   viewStateKey,
   frame = false,
   registerFlush,
+  onEditorHandle,
 }: ContextEditorInsetProps) {
   // SW-VE-4: the per-file change nonce driving the reconcile — advances only when
   // an agent write implicates THIS file (per-path precision the raw per-repo
@@ -227,33 +230,12 @@ export function ContextEditorInset({
   }, [frame, registerFlush, autosave]);
 
   // The save state the tab bar reads: Edited, Saving…, Saved after a save, or the error in words.
-  const [savedOnce, setSavedOnce] = useState(false);
-  const saveState: SaveState = !editable
-    ? { kind: "idle" }
-    : saveError
-      ? { kind: "error", message: saveError }
-      : editor.saving
-        ? { kind: "saving" }
-        : dirty
-          ? { kind: "edited" }
-          : savedOnce
-            ? { kind: "saved" }
-            : { kind: "idle" };
-  const unsaved = editable && (dirty || editor.saving || !!saveError);
-  const wasUnsaved = useRef(false);
-  useEffect(() => {
-    if (wasUnsaved.current && !unsaved) setSavedOnce(true);
-    if (unsaved) setSavedOnce(false);
-    wasUnsaved.current = unsaved;
-  }, [unsaved]);
-  useEffect(() => {
-    if (!frame) return;
-    setFileSaveState(filePath, saveState);
+  useFrameSaveState(filePath, frame, {
+    editable,
+    dirty,
+    saving: editor.saving,
+    saveError,
   });
-  useEffect(() => {
-    if (!frame) return;
-    return () => setFileSaveState(filePath, { kind: "idle" });
-  }, [frame, filePath]);
   // The person's own edit, or its save, ends the outside change's footer.
   const wasDirty = useRef(false);
   useEffect(() => {
@@ -282,13 +264,14 @@ export function ContextEditorInset({
   const handleEditorRef = useCallback(
     (h: CodeEditorHandle | null) => {
       editorRef.current = h;
+      onEditorHandle?.(h);
       if (h && viewStateKey && lastRestoredKeyRef.current !== viewStateKey) {
         const snap = useViewerStore.getState().readViewState(viewStateKey);
         if (snap) h.applyViewSnapshot(snap);
         lastRestoredKeyRef.current = viewStateKey;
       }
     },
-    [viewStateKey],
+    [viewStateKey, onEditorHandle],
   );
   const captureEditorState = useCallback(
     (snap: ViewSnapshot) => {
@@ -650,6 +633,8 @@ export function ContextEditorInset({
                 tabSize={affordances.tabSize}
                 fontFamily={affordances.fontFamily}
                 search
+                // In a tile, a clean reload on an outside write flashes the lines it changed.
+                flashOutsideChangeMs={frame ? FLASH_MS : undefined}
                 height="100%"
                 ariaLabel={`Editor for ${filename}`}
                 // An empty Markdown doc (a new one) says where to start.
