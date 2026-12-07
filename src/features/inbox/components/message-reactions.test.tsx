@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { MessageReactions } from "./message-reactions";
+import { canToggleReaction, isOwnMessage, MessageReactions } from "./message-reactions";
 
 const rows = [
   { emoji: "👍", reactors: ["human", "builder"] },
@@ -70,5 +70,63 @@ describe("MessageReactions", () => {
     expect(alert.textContent).toContain("Couldn’t save 🦀");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(onReact).toHaveBeenCalledTimes(2));
+  });
+
+  describe("on a message the viewer sent", () => {
+    const own = () =>
+      render(
+        <MessageReactions
+          messageKey={8}
+          reactions={rows}
+          whose="your message"
+          own
+          onReact={onReactOwn}
+        />,
+      );
+    const onReactOwn = vi.fn(async () => undefined);
+
+    it("has no + and no picker", () => {
+      own();
+      expect(screen.queryByRole("button", { name: /^React to/ })).toBeNull();
+      expect(document.querySelector(".ibx-rx-strip")).toBeNull();
+    });
+
+    it("draws nothing when nobody reacted", () => {
+      render(
+        <MessageReactions
+          messageKey={9}
+          reactions={[]}
+          whose="your message"
+          own
+          onReact={onReactOwn}
+        />,
+      );
+      expect(screen.queryByTestId("message-reactions")).toBeNull();
+    });
+
+    it("lets me take my reaction back, and adds none", async () => {
+      onReactOwn.mockClear();
+      own();
+      fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="🦀"]')!);
+      fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="👍"]')!);
+      await waitFor(() => expect(onReactOwn).toHaveBeenCalledWith("👍", true));
+      expect(onReactOwn).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("canToggleReaction / isOwnMessage", () => {
+  it("allows anything on another's message", () => {
+    expect(canToggleReaction(false, false)).toBe(true);
+    expect(canToggleReaction(undefined, false)).toBe(true);
+  });
+  it("allows only removing on my own", () => {
+    expect(canToggleReaction(true, true)).toBe(true);
+    expect(canToggleReaction(true, false)).toBe(false);
+  });
+  it("knows the person's own messages", () => {
+    expect(isOwnMessage("human")).toBe(true);
+    expect(isOwnMessage("builder")).toBe(false);
+    expect(isOwnMessage(null)).toBe(false);
   });
 });

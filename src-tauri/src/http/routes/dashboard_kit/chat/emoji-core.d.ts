@@ -20,7 +20,7 @@ export interface EmojiData {
   list: EmojiItem[];
   groups: EmojiGroup[];
 }
-export function loadEmoji(read: () => Promise<unknown>): Promise<EmojiData>;
+export function loadEmoji(read: () => Promise<unknown>, keep?: (glyph: string) => boolean): Promise<EmojiData>;
 /** Every word (folded) is one of the item's name words, whole. */
 export function namesAll(item: EmojiItem, words: string[]): boolean;
 export function searchEmoji(data: EmojiData, query: string): EmojiItem[];

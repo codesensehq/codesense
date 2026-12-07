@@ -30,7 +30,9 @@ export function MessageReactions(props: ReactionsProps) {
   // A long thread draws one of these per message, so a message nobody reacted to costs a button:
   // the strip, the chips and the prefs mount with the first reaction or the first click.
   const [asked, setAsked] = useState(false);
-  if (!asked && !props.reactions?.length) {
+  // Nobody reacts to their own message: with no reaction on it there is nothing to draw.
+  if (props.own && !props.reactions?.length) return null;
+  if (!asked && !props.reactions?.length && !props.own) {
     return (
       <div className="ibx-rx" data-testid="message-reactions">
         <button
@@ -56,14 +58,28 @@ type ReactionsProps = {
   label?: (reactor: string) => string;
   /** "your message", "Builder's message": what the strip and the live line name. */
   whose: string;
+  /** The viewer sent this message: reactions on it can be taken back, never added. */
+  own?: boolean;
   onReact: (emoji: string, remove: boolean) => Promise<unknown>;
 };
+
+/** Whether the person (who makes every reaction in these chats) sent the message. */
+export const isOwnMessage = (from: string | null | undefined): boolean => from === ME;
+
+/**
+ * Whether a click on a reaction may go through. On a message the viewer sent, only a reaction
+ * they already made (an existing one, to remove it); anywhere else, any.
+ */
+export function canToggleReaction(own: boolean | undefined, mine: boolean): boolean {
+  return !own || mine;
+}
 
 function ReactionsLive({
   messageKey,
   reactions,
   label = (reactor) => reactor,
   whose,
+  own,
   onReact,
   startOpen,
 }: ReactionsProps & { startOpen: boolean }) {
@@ -156,42 +172,47 @@ function ReactionsLive({
         className="ibx-rx-chips"
         onClick={(e) => {
           const chip = (e.target as HTMLElement).closest<HTMLElement>(".rx-chip");
-          if (chip?.dataset.e) toggle(chip.dataset.e);
+          if (chip?.dataset.e && canToggleReaction(own, chip.classList.contains("mine")))
+            toggle(chip.dataset.e);
         }}
       />
-      <button
-        ref={addRef}
-        type="button"
-        className="ibx-rx-add"
-        aria-label={`React to ${whose}`}
-        aria-expanded={open}
-        // The click that mounted this was on its stand-in: focus carries over.
-        autoFocus={startOpen}
-        title="React"
-        onClick={() => {
-          setOpen((o) => !o);
-          setPickerOpen(false);
-        }}
-      >
-        <SmilePlus size={14} aria-hidden />
-      </button>
-      {open && (
-        <div
-          ref={stripRef}
-          className="ibx-rx-strip"
-          onClick={(e) => {
-            const button = (e.target as HTMLElement).closest<HTMLElement>("button");
-            if (!button) return;
-            if (button.classList.contains("more")) setPickerOpen((o) => !o);
-            else if (button.dataset.e) {
-              setOpen(false);
-              toggle(button.textContent || button.dataset.e, stripEntry(button));
-            }
-          }}
-          onKeyDown={(e) => e.key === "Escape" && (setOpen(false), addRef.current?.focus())}
-        />
+      {!own && (
+        <>
+          <button
+            ref={addRef}
+            type="button"
+            className="ibx-rx-add"
+            aria-label={`React to ${whose}`}
+            aria-expanded={open}
+            // The click that mounted this was on its stand-in: focus carries over.
+            autoFocus={startOpen}
+            title="React"
+            onClick={() => {
+              setOpen((o) => !o);
+              setPickerOpen(false);
+            }}
+          >
+            <SmilePlus size={14} aria-hidden />
+          </button>
+          {open && (
+            <div
+              ref={stripRef}
+              className="ibx-rx-strip"
+              onClick={(e) => {
+                const button = (e.target as HTMLElement).closest<HTMLElement>("button");
+                if (!button) return;
+                if (button.classList.contains("more")) setPickerOpen((o) => !o);
+                else if (button.dataset.e) {
+                  setOpen(false);
+                  toggle(button.textContent || button.dataset.e, stripEntry(button));
+                }
+              }}
+              onKeyDown={(e) => e.key === "Escape" && (setOpen(false), addRef.current?.focus())}
+            />
+          )}
+          <div ref={pickerRef} className="ibx-rx-pick" />
+        </>
       )}
-      <div ref={pickerRef} className="ibx-rx-pick" />
       {failed && (
         <span className="ibx-rx-err" role="alert">
           <b>Couldn&rsquo;t save {failed.emoji}.</b>{" "}

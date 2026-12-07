@@ -56,7 +56,7 @@ import type { PersonPins } from "../hooks/use-person-pins";
 import { useThreadPins } from "../hooks/use-thread-pins";
 import { pinTitleOf } from "../lib/person-pins";
 import { PinButton, PinFoot, PinLive } from "./person-pin";
-import { MessageReactions } from "./message-reactions";
+import { isOwnMessage, MessageReactions } from "./message-reactions";
 import { reactAsHuman } from "@/tauri/commands";
 
 import { GroupRow, GroupChatPane, groupKey, type GroupRoom } from "./group-chat";
@@ -1025,6 +1025,7 @@ export const Bubble = memo(function Bubble({
           messageKey={msgKey(m)}
           reactions={m.reactions}
           label={(reactor) => labelOf(dir, reactor)}
+          own={isOwnMessage(m.from)}
           whose={out ? "your message" : `${labelOf(dir, m.from)}'s message`}
           onReact={async (emoji, remove) => {
             const r = await reactAsHuman(m.team, m.id, emoji, remove);
