@@ -11,8 +11,8 @@
  * has no chooser that opens into a tile yet, so neither has a row until one does.
  *
  * In a shown workspace's own tree (a slot area's) the rows are the ones that open into that tree,
- * Inbox and Notes; a terminal, an agent and a file still open into the team's tiles, so they have no
- * row there yet.
+ * Inbox and Notes, and Party for a workspace tile (`own`); a terminal, an agent and a file still
+ * open into the team's tiles, so they have no row there yet.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -99,7 +99,21 @@ export function useTileNewTabRows(
     { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
     { label: "Notes", pick: open(tileKeyOf({ kind: "notes" })) },
   ];
-  if (scopeId !== teamKey) return intoTree;
+  const party: NewTabRow[] =
+    own && partyKind
+      ? [
+          {
+            label: "Party",
+            key: partyKey,
+            disabled: partyReason({ kind: partyKind }) ?? undefined,
+            pick: () => {
+              focusTile(scopeId, cell);
+              openPartyChat(scopeId, own.workspace);
+            },
+          },
+        ]
+      : [];
+  if (scopeId !== teamKey) return [...party, ...intoTree];
   const agent: NewTabRow = { label: "Agent…", pick: "agents" };
   const terminal: NewTabRow = {
     label: "Terminal",
@@ -113,19 +127,7 @@ export function useTileNewTabRows(
   return [
     // A workspace tile leads with its terminal.
     ...(own ? [terminal, agent] : [agent, terminal]),
-    ...(own && partyKind
-      ? [
-          {
-            label: "Party",
-            key: partyKey,
-            disabled: partyReason({ kind: partyKind }) ?? undefined,
-            pick: () => {
-              focusTile(teamKey, cell);
-              openPartyChat(teamKey, own.workspace);
-            },
-          },
-        ]
-      : []),
+    ...party,
     {
       label: "File…",
       sub: "Markdown or HTML",

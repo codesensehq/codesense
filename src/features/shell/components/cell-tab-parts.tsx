@@ -40,6 +40,8 @@ import {
 } from "@/features/viewer/lib/diff-tile-prefs";
 import { workspaceLeavesOf } from "@/features/viewer/lib/tile-key-actions";
 import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
+import { openNewShellInTile } from "@/features/viewer/lib/tile-new-shell";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { globalOnlyReason, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { sendRefusalOf } from "../file-area/file-area-send";
@@ -238,7 +240,8 @@ export function tileMenuOf(teamKey: string | null, cell: string, active: string)
 }
 
 /** A tile's + New tab menu: what opens as a tab there, in the tree of `scopeId` (the team's
- *  unless a shown workspace's); a pick calls `close`. None with no team. */
+ *  unless a shown workspace's); a pick calls `close`. A tile in a workspace's tree is that
+ *  workspace's, so its menu adds Party. None with no team. */
 export function newTabMenuOf(
   teamKey: string | null,
   cell: string,
@@ -246,6 +249,31 @@ export function newTabMenuOf(
   scopeId: string = teamKey ?? "",
 ): ReactNode {
   return teamKey ? (
-    <TileNewTabMenu teamKey={teamKey} scopeId={scopeId} cell={cell} onDone={close} />
+    <ScopedNewTabMenu teamKey={teamKey} scopeId={scopeId} cell={cell} onDone={close} />
   ) : null;
+}
+
+function ScopedNewTabMenu({
+  teamKey,
+  scopeId,
+  cell,
+  onDone,
+}: {
+  teamKey: string;
+  scopeId: string;
+  cell: string;
+  onDone(): void;
+}) {
+  // The workspace whose tree this is; the team's own tree has none.
+  const workspace = useViewerStore((s) =>
+    scopeId === teamKey
+      ? undefined
+      : s.workspaces[teamKey]?.find((w) => workspaceKey(teamKey, w) === scopeId),
+  );
+  const own = workspace
+    ? { workspace, onNewShell: () => void openNewShellInTile(scopeId, { cell }) }
+    : undefined;
+  return (
+    <TileNewTabMenu teamKey={teamKey} scopeId={scopeId} cell={cell} own={own} onDone={onDone} />
+  );
 }
