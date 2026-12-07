@@ -45,6 +45,8 @@ import {
 } from "../../lib/use-file-editor";
 import { WORKTREE_MAX_VIEW_BYTES } from "../../lib/worktree-file-view";
 import type { WorktreeEditorBackend } from "../../lib/worktree-editor-backend";
+import { OutsideChangeBar } from "../outside-change-bar";
+import { OUTSIDE_WRITER, outsideUpdateOf } from "@/shared/tiling/file-save-state";
 import { ReconcileBar, ReconcileErrorBanner, StaleConflictBanner } from "../conflict-banners";
 import { FileWarningPlaceholder } from "../file-warning-placeholder";
 import { EditorSkeleton, EditorStateMessage } from "./editor-states";
@@ -589,7 +591,19 @@ export const WorktreeFilePane = memo(function WorktreeFilePane({
       data-testid={active ? "worktree-pane-active" : "worktree-pane"}
       data-path={file.path}
     >
-      {showStaleBanner && !reconciling && (
+      {tile && showStaleBanner && !reconciling && (
+        // A file tile's outside change reads and acts as every file tile's: the thin bar, whose
+        // Keep mine saves the tile's text over what the other writer left.
+        <OutsideChangeBar
+          name={outsideUpdateOf(file.path)?.name ?? OUTSIDE_WRITER}
+          onReview={startReconcile}
+          onKeepMine={() => {
+            startReconcile();
+            void resolveSave(buffer);
+          }}
+        />
+      )}
+      {!tile && showStaleBanner && !reconciling && (
         <StaleConflictBanner
           testIdPrefix="worktree"
           where={backend.remote ? "on the machine" : "on disk"}

@@ -140,3 +140,67 @@ const writeOutside = (page: Page, path: string, text: string) =>
     },
     [path, text, ORG, TEAM] as const,
   );
+
+test("a dirty code tile shows the outside-change bar, holds autosave, and Keep mine saves over it @p1", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openFileTiles(page, leaf(MAIN), FILES);
+  const path = docPath("src/main.ts");
+  const outside = 'export const greeting = "north star";\n  const x = 1;\n';
+  await page.evaluate(
+    ([path, text]) => {
+      const w = window as unknown as {
+        __disk: Record<string, string>;
+        __writes: { path: string; content: string }[];
+        __TAURI_INTERNALS__: {
+          invoke: (c: string, a?: Record<string, unknown>, o?: unknown) => Promise<unknown>;
+        };
+      };
+      w.__disk = { [path]: text };
+      w.__writes = [];
+      const internals = w.__TAURI_INTERNALS__;
+      const invoke = internals.invoke.bind(internals);
+      internals.invoke = (cmd, args, options) => {
+        const p = args?.path;
+        if (typeof p === "string" && p in w.__disk) {
+          if (cmd === "read_file") return Promise.resolve(w.__disk[p]);
+          if (cmd === "write_content_file") {
+            const content = String(args?.content);
+            w.__disk[p] = content;
+            w.__writes.push({ path: p, content });
+            return Promise.resolve();
+          }
+        }
+        return invoke(cmd, args, options);
+      };
+    },
+    [path, FILES["src/main.ts"]] as const,
+  );
+  const frame = shownFrame(page, MAIN);
+  const writes = () =>
+    page.evaluate(() => (window as unknown as { __writes: { content: string }[] }).__writes);
+  await expect(frame.locator(".cm-content")).toContainText("compass rose", { timeout: 30_000 });
+  await frame.locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("// mine\n");
+  await expect(frame.getByTestId("file-save-state")).toHaveAttribute("data-state", "edited");
+
+  // The outside write lands inside autosave's second: the same thin bar as every file tile.
+  await writeOutside(page, path, outside);
+  const bar = frame.getByTestId("outside-change-bar");
+  await expect(bar).toContainText("outside CodeSense");
+  await expect(bar.getByRole("button", { name: "Review changes" })).toBeVisible();
+  await expect(frame.getByTestId("worktree-stale-banner")).toHaveCount(0);
+
+  // Autosave waits: well past its second, nothing is written and the disk is theirs.
+  await page.waitForTimeout(2500);
+  expect(await writes()).toHaveLength(0);
+  await expect(bar).toBeVisible();
+
+  await bar.getByRole("button", { name: "Keep mine" }).click();
+  await expect
+    .poll(async () => (await writes()).at(-1)?.content ?? "")
+    .toContain("// mine\nexport const greeting");
+  await expect(bar).toHaveCount(0);
+});
