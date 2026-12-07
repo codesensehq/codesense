@@ -121,6 +121,9 @@ pub use worktree::{
 };
 
 #[cfg(test)]
+mod team_wrapper_guard;
+
+#[cfg(test)]
 mod team_view_dir_tests {
     use super::*;
 
