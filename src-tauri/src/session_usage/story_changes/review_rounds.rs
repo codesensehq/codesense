@@ -140,14 +140,7 @@ fn round_row(record: &Record) -> Value {
     let fields = &record.fields;
     let mut row = serde_json::Map::new();
     serde_json::Map::insert(&mut row, "id".into(), Value::String(record.id.clone()));
-    for key in [
-        "phase",
-        "scope",
-        "skill",
-        "subjectKind",
-        "subjectRef",
-        "subjectRev",
-    ] {
+    for key in ["phase", "scope", "skill", "subjectKind", "subjectRef", "subjectRev"] {
         let value = text(fields, key);
         if !str::is_empty(&value) {
             serde_json::Map::insert(&mut row, key.into(), Value::String(value));
@@ -358,11 +351,7 @@ pub(super) fn story_markers_from(
     // Oldest report first; a round with no report time last.
     <[Value]>::sort_by_key(&mut rows, |row| {
         let at = Value::as_i64(&row["reportedAt"]);
-        (
-            Option::is_none(&at),
-            at,
-            Value::as_str(&row["id"]).map(str::to_owned),
-        )
+        (Option::is_none(&at), at, Value::as_str(&row["id"]).map(str::to_owned))
     });
     Ok((Iterator::collect(BTreeMap::into_values(markers)), rows))
 }
