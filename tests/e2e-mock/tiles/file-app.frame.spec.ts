@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from "@playwright/test";
 
+import { caretToDocStart } from "./fixtures/editor-keys";
 import { skipForemanLanding } from "./fixtures/app-layout";
 import { docKey, openFileTiles, shownFrame } from "./fixtures/file-tiles";
 import { leaf, split } from "./fixtures/tile-host";
@@ -112,7 +113,7 @@ test("⇧⌘V switches Rendered and Source, and the Markdown bar shows only in S
   await expect(bar.getByRole("button")).toHaveCount(7);
 
   await frame.locator(".cm-content").click();
-  await page.keyboard.press("Control+Home");
+  await caretToDocStart(page);
   await bar.getByRole("button", { name: "Heading" }).click();
   await expect(frame.locator(".cm-content")).toContainText("## # Note");
 
