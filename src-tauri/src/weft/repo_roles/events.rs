@@ -138,6 +138,19 @@ pub(super) fn record(
     workspace: Option<&str>,
 ) -> RoleInboxResult<i64> {
     let conn = store.conn()?;
+    record_on(&conn, role, kind, at, instance, session, workspace)
+}
+
+/// [`record`] on the caller's connection, so a transaction can write its events.
+pub(super) fn record_on(
+    conn: &rusqlite::Connection,
+    role: &str,
+    kind: EventKind,
+    at: i64,
+    instance: &str,
+    session: Option<&str>,
+    workspace: Option<&str>,
+) -> RoleInboxResult<i64> {
     conn.execute(
         "INSERT INTO wv_role_event (role, kind, at, instance, session, workspace) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -147,8 +160,16 @@ pub(super) fn record(
 }
 
 pub(super) fn last(store: &WeftStore, role: &str) -> RoleInboxResult<Option<RoleEvent>> {
-    Ok(store
-        .conn()?
+    let conn = store.conn()?;
+    last_on(&conn, role)
+}
+
+/// [`last`] on the caller's connection.
+pub(super) fn last_on(
+    conn: &rusqlite::Connection,
+    role: &str,
+) -> RoleInboxResult<Option<RoleEvent>> {
+    Ok(conn
         .query_row(
             &format!("SELECT {COLS} FROM wv_role_event WHERE role=?1 ORDER BY id DESC LIMIT 1"),
             params![role],

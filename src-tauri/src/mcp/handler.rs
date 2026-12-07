@@ -6054,6 +6054,72 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "Refresh your context without losing your place: a fresh session takes over your role. Write Goal and Next action in the role note first. Args: {team}, {role}, {sessionId} optional. The role note is frozen until the swap ends."
+    )]
+    async fn handoff_start(
+        &self,
+        Parameters(params): Parameters<HandoffStartParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let session = self.own_session(params.session_id.as_deref())?;
+        let reply = crate::commands::role_handoff::start(
+            &self.app_handle,
+            &params.team.org,
+            &params.team.team,
+            &params.role,
+            &session,
+            self.remote_authority.is_some(),
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
+        description = "From the new session of a context refresh: say what you will do. Args: {team}, {goal}, {next}, {sessionId} optional."
+    )]
+    async fn handoff_ready(
+        &self,
+        Parameters(params): Parameters<HandoffReadyParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let session = self.own_session(params.session_id.as_deref())?;
+        let reply = crate::commands::role_handoff::step(
+            &self.app_handle,
+            &params.team.org,
+            &params.team.team,
+            &session,
+            crate::commands::role_handoff::Step::Ready {
+                goal: &params.goal,
+                next: &params.next,
+            },
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
+        description = "Stop a context refresh that is wrong: the new session is stopped and you keep your role. Args: {team}, {reason}, {sessionId} optional."
+    )]
+    async fn handoff_reject(
+        &self,
+        Parameters(params): Parameters<HandoffRejectParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let session = self.own_session(params.session_id.as_deref())?;
+        let reply = crate::commands::role_handoff::step(
+            &self.app_handle,
+            &params.team.org,
+            &params.team.team,
+            &session,
+            crate::commands::role_handoff::Step::Reject {
+                reason: &params.reason,
+            },
+        )
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
         description = "Avatar list — the faces agents can wear in the agents list, for the active team: the team's packs (folders `avatars/<pack>/` in its content, shared with teammates once pushed), your personal packs (your private space for the open org: only you see them), then the built-in packs `builtin-chess`, `builtin-funny` and `builtin-crest`. A face is named `pack:id`; pass that as `avatar` to open_workspace (display only). Optional: `check` (a list of `pack:id` refs; each comes back in `checked` as available on this machine or not, with why: a ref to a pack this machine does not have, such as a teammate's personal pack, simply shows the next fallback face). An agent with no face of its own (none at launch, none in its definition, none picked by a person) is dealt one from the team default pack, stably by its name; the default pack is `default_pack` in `avatars/settings.yaml` in the team content (unset: `builtin-funny`). An agent definition can carry its own default face as `avatar` (agent_create / agent_update). Returns { ok:true, data:{ team, default_pack, packs:[{ id, name, scope: team|personal|builtin, dir?, faces:[{ ref, id, label?, file? }] }], add_to:{ team, personal } (the `avatars/` folders a new pack goes under), warnings:[packs and faces skipped, with why], checked? } }. To add a face, see avatar_add."
     )]
     async fn avatar_list(
@@ -14238,6 +14304,42 @@ pub struct RegisterRoleParams {
     pub exclusive: Option<bool>,
 }
 
+/// `handoff_start` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffStartParams {
+    pub team: RoleTeamParam,
+    /// The role you hold and hand over.
+    pub role: String,
+    /// Your `$CODESENSE_TAB_SESSION_ID`; omit it to use this connection's tab.
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// `handoff_ready` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffReadyParams {
+    pub team: RoleTeamParam,
+    /// What the role is for, in your words.
+    pub goal: String,
+    /// What you will do first.
+    pub next: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
+/// `handoff_reject` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffRejectParams {
+    pub team: RoleTeamParam,
+    /// Why the new session's goal or next action is wrong.
+    pub reason: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+}
+
 /// `claim_role_messages` inputs.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -19329,6 +19431,9 @@ pub(crate) mod tests {
         // per-delivery claims pick one owner.
         "register_role",
         "role_take",
+        "handoff_start",
+        "handoff_ready",
+        "handoff_reject",
         "claim_role_messages",
         "accept_role_message",
         "ack_role_message",

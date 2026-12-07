@@ -1238,6 +1238,7 @@ pub fn run() {
             // of sessions that ended.
             app.manage(commands::role_inbox::RoleRenewalStores::default());
             commands::role_inbox::spawn_role_renewer(app.handle().clone());
+            commands::role_handoff::spawn_swap_reconcile(app.handle().clone());
 
             // SW-FX-launcher-persistence: wire the launch-registry file for the
             // signed-in principal, so `launched_by` survives sleep / wake / app

@@ -46,6 +46,11 @@ pub async fn role_save(
     config: RoleConfig,
 ) -> Result<RoleConfig, String> {
     let (org, team) = team_key.split_once(':').ok_or("expected org:team")?;
+    // A note write is refused in plain words while the role's swap runs.
+    if config.note.is_some() {
+        let id = crate::queue_roles::normalize_role(&config.id)?;
+        super::role_handoff::check_note_writable(&app, org, team, &id).await?;
+    }
     let ctx = route_to_context::derive_context_uncached(&app, org, team).await?;
     let result = await_blocking("role_save", move || {
         crate::queue_roles::save(&content(&ctx)?, config)
