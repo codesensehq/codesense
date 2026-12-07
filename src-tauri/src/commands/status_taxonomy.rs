@@ -28,7 +28,6 @@ use log::{debug, warn};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::pipeline_scanner::VALID_STATUSES;
-use crate::context_repo::path_to_team_content_dir;
 
 /// The per-team taxonomy file under a team's `content/` dir (sibling of
 /// the team pins file / `sprints/`).
@@ -404,7 +403,7 @@ fn normalize(raw_states: Vec<RawState>, warnings: &mut Vec<String>) -> Vec<Statu
 
 /// Load + resolve the status taxonomy rooted at a team `content/` dir. Pure over the
 /// filesystem (no app/Tauri state) so it is directly unit-testable; the command
-/// wrapper resolves `content_dir` via [`path_to_team_content_dir`] and delegates
+/// wrapper resolves `content_dir` via [`crate::commands::paths::fixed_file_dir`] and delegates
 /// here. **Never returns an error and never writes** — the tolerant posture is
 /// encoded in the return shape (defaults + `warnings`).
 pub fn load_status_taxonomy_from(content_dir: &Path) -> StatusTaxonomy {

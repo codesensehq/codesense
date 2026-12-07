@@ -26,10 +26,7 @@ use crate::commands::field_schema::{
 };
 use crate::commands::pipeline_format::canonical_field_key;
 use crate::commands::status_taxonomy::{StatusState, TAXONOMY_FILENAME};
-use crate::context_repo::{
-    path_to_team_content_dir, with_branch_lock, write_edit_to_workdir, AppliedEdit,
-    TEAM_CONTENT_DIR,
-};
+use crate::context_repo::{with_branch_lock, write_edit_to_workdir, AppliedEdit, TEAM_CONTENT_DIR};
 
 // ----- AC-4 / AC-8: persist via the ONE generic writer ------------------------
 
