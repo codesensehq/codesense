@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: MIT
 /**
  * A file tile's own panels, by tile key, with the tiles flag on: whether its Metadata band is
- * open, whether its "Relate a file…" picker is open, and whether find is docked under its bar.
+ * open, whether its "Relate a file…" picker is open, whether its Version history is open, and whether find
+ * is docked under its bar.
  * The tab's ⋯ items and ⌘F set them and the tile's body draws them, so a panel outlives the menu
  * that opened it. Window-local state: it is not in the group file and is not a kit op.
  */
 import { useSyncExternalStore } from "react";
 
-type Panel = "metadata" | "relate" | "find";
+type Panel = "metadata" | "relate" | "find" | "history";
 
 const open: Record<Panel, Set<string>> = {
   metadata: new Set(),
   relate: new Set(),
   find: new Set(),
+  history: new Set(),
 };
 const listeners = new Set<() => void>();
 
@@ -52,5 +54,6 @@ export function resetTileFilePanelsForTests(): void {
   open.metadata.clear();
   open.relate.clear();
   open.find.clear();
+  open.history.clear();
   for (const listener of [...listeners]) listener();
 }

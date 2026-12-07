@@ -3513,6 +3513,48 @@ export const deleteContentFile = (path: string) => invoke<void>("delete_content_
 export const moveContentFile = (fromPath: string, toPath: string) =>
   invoke<void>("move_content_file", { fromPath, toPath });
 
+/** A file that moved or was copied. */
+export interface FileMove {
+  from: string;
+  to: string;
+}
+
+/** One revision of a file: a commit that changed it, `at` in unix milliseconds. */
+export interface FileRevision {
+  sha: string;
+  shortSha: string;
+  author: string;
+  at: number;
+  subject: string;
+}
+
+/** Renames a file in its folder to `newName` (a bare name); a context file moves as
+ *  {@link moveContentFile} does, so its projections and saved groups follow. */
+export const fileRename = (path: string, newName: string) =>
+  invoke<FileMove>("file_rename", { path, newName });
+
+/** Copies a file to a free "‹name› copy" beside it. */
+export const fileDuplicate = (path: string) => invoke<FileMove>("file_duplicate", { path });
+
+/** The commits that changed a file, newest first (30 unless `limit`, at most 100); none for a
+ *  file outside a repository or never committed. */
+export const fileHistory = (path: string, limit?: number) =>
+  invoke<FileRevision[]>("file_history", { path, limit });
+
+/** The text of a file as revision `sha` held it, for the history's preview. */
+export const fileRevisionText = (path: string, sha: string) =>
+  invoke<string>("file_revision_text", { path, sha });
+
+/** Writes revision `sha` of a file over it. */
+export const fileRestoreRevision = (path: string, sha: string) =>
+  invoke<void>("file_restore_revision", { path, sha });
+
+/** Opens a file in the app the OS has for its type; a program or script is refused. */
+export const fileOpenDefault = (path: string) => invoke<void>("file_open_default", { path });
+
+/** Selects a file in the OS file manager. */
+export const fileReveal = (path: string) => invoke<void>("file_reveal", { path });
+
 /**
  * SW-SC-14: reply leg of the `render_canvas` MCP render bridge. The frontend
  * render listener calls this after rendering a canvas, routing the base64 PNG

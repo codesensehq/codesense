@@ -42,6 +42,7 @@ pub mod context_repo_git;
 pub mod deps;
 pub mod export_pdf;
 pub mod file_index;
+pub mod file_ops;
 pub mod file_surface;
 pub mod files;
 pub mod forge;

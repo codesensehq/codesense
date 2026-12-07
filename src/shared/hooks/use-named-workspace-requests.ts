@@ -2,6 +2,7 @@
 import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
+import { handleFileRequest } from "@/features/viewer/lib/file-ops";
 import { handleTileGroupRequest } from "@/features/viewer/lib/tile-group-requests";
 import { handleWorkspaceRequest } from "@/features/viewer/lib/workspace-requests";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
@@ -118,6 +119,7 @@ export async function handleNamedWorkspaceRequest(
     }
     default:
       if (op.startsWith("tile.")) return handleTileGroupRequest(op, args);
+      if (op.startsWith("file.")) return handleFileRequest(op, args);
       if (op.startsWith("workspace.")) return handleWorkspaceRequest(op, args);
       throw new Error(`Unknown workspace request ${op}`);
   }

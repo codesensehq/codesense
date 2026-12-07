@@ -40,6 +40,14 @@ vi.mock("@/shared/tiling/use-tile-size-class", async (original) => ({
   useTabBarFit: () => ({ folders: fit.folders, agentNames: true, fits: 4 }),
 }));
 
+const ops = vi.hoisted(() => ({ newFileLike: vi.fn(), duplicateFileTile: vi.fn() }));
+vi.mock("../lib/file-ops", () => ops);
+const cmd = vi.hoisted(() => ({ fileReveal: vi.fn(), fileOpenDefault: vi.fn() }));
+vi.mock("@/tauri/commands", async (original) => ({
+  ...(await original<typeof import("@/tauri/commands")>()),
+  ...cmd,
+}));
+
 vi.mock("./file-related-menu", async () => {
   const { DropdownMenuItem } = await import("@/components/ui/dropdown-menu");
   return { FileRelatedMenu: () => <DropdownMenuItem>Related</DropdownMenuItem> };
@@ -57,6 +65,7 @@ import {
   tilePrivateOverrideOf,
 } from "../lib/tile-private-override";
 import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
+import { useTabRenameRequestStore } from "../lib/terminal-tab-keys";
 import { FileTabMenu } from "./file-tab-menu";
 
 const NOTES = "doc:acme:core/notes/plan.md";
@@ -80,7 +89,12 @@ const MINE = {
 };
 
 function MetadataPanel({ tileKey }: { tileKey: string }) {
-  return <output data-testid="metadata">{String(useTileFilePanel(tileKey, "metadata"))}</output>;
+  return (
+    <>
+      <output data-testid="metadata">{String(useTileFilePanel(tileKey, "metadata"))}</output>
+      <output data-testid="history">{String(useTileFilePanel(tileKey, "history"))}</output>
+    </>
+  );
 }
 
 async function openMenu(key: string) {
@@ -105,15 +119,74 @@ async function openMenu(key: string) {
   return [...screen.getByRole("menu").querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 }
 
+const TAIL = [
+  "Rename…",
+  "Duplicate",
+  "Move to…",
+  "Version history…",
+  "Metadata",
+  "Related",
+  "Export as",
+  "Share…",
+  "Copy path",
+  "Reveal in Finder",
+  "Open in default app",
+];
+
+const labelsOf = (items: HTMLElement[]) => items.map((item) => item.textContent);
+const itemNamed = (items: HTMLElement[], label: string) =>
+  items.find((item) => item.textContent === label)!;
+
 describe("a file tab's ⋯ items", () => {
-  it("are Related, Metadata, Copy path then Export to PDF", async () => {
+  it("are one list for Markdown, HTML, code and a drawing, each led by its New item", async () => {
+    const news = {
+      "doc:acme:core/notes/plan.md": "New Markdown",
+      "doc:acme:core/src/app.ts": "New file",
+      "doc:acme:core/draw/a.excalidraw": "New drawing",
+    };
+    for (const [key, label] of Object.entries(news)) {
+      const labels = labelsOf(await openMenu(key));
+      expect(labels.slice(labels.indexOf(label))).toEqual([label, ...TAIL]);
+      cleanup();
+    }
+    const html = labelsOf(await openMenu(PAGE));
+    expect(html).toEqual(["Snapshot to context", "New HTML", ...TAIL]);
+  });
+
+  it("call the file ops from New, Duplicate and Rename", async () => {
     const items = await openMenu(NOTES);
-    expect(items.map((item) => item.textContent)).toEqual([
-      "Related",
-      "Metadata",
-      "Copy path",
-      "Export to PDF",
-    ]);
+    fireEvent.click(itemNamed(items, "New Markdown"));
+    expect(ops.newFileLike).toHaveBeenCalledWith(NOTES);
+    cleanup();
+    fireEvent.click(itemNamed(await openMenu(NOTES), "Duplicate"));
+    expect(ops.duplicateFileTile).toHaveBeenCalledWith(NOTES);
+    cleanup();
+    fireEvent.click(itemNamed(await openMenu(NOTES), "Rename…"));
+    expect(useTabRenameRequestStore.getState().request?.tabId).toBe(NOTES);
+  });
+
+  it("open the history panel from Version history…", async () => {
+    fireEvent.click(itemNamed(await openMenu(NOTES), "Version history…"));
+    expect(screen.getByTestId("history").textContent).toBe("true");
+  });
+
+  it("reveal the file and open it in its default app", async () => {
+    fireEvent.click(itemNamed(await openMenu(NOTES), "Reveal in Finder"));
+    expect(cmd.fileReveal).toHaveBeenCalledWith("/orgs/acme/core/content/notes/plan.md");
+    cleanup();
+    fireEvent.click(itemNamed(await openMenu(NOTES), "Open in default app"));
+    expect(cmd.fileOpenDefault).toHaveBeenCalledWith("/orgs/acme/core/content/notes/plan.md");
+  });
+
+  it("keep Move to… and Share… off, each with its reason", async () => {
+    const items = await openMenu(NOTES);
+    for (const label of ["Move to…", "Share…"]) {
+      const item = itemNamed(items, label);
+      expect(
+        item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled"),
+      ).not.toBeNull();
+      expect(item.closest("[data-off-reason]")?.getAttribute("title")).toMatch(/slice/);
+    }
   });
 
   it("have no Edit source or Show rendered item: the tab bar's switch and ⇧⌘V own the mode", async () => {
@@ -140,18 +213,9 @@ describe("a file tab's ⋯ items", () => {
   });
 
   it("add Snapshot to context for an HTML file only", async () => {
-    const html = (await openMenu(PAGE)).map((item) => item.textContent);
-    expect(html).toEqual([
-      "Related",
-      "Metadata",
-      "Copy path",
-      "Export to PDF",
-      "Snapshot to context",
-    ]);
+    expect(labelsOf(await openMenu(PAGE))[0]).toBe("Snapshot to context");
     cleanup();
-    expect((await openMenu(NOTES)).map((item) => item.textContent)).not.toContain(
-      "Snapshot to context",
-    );
+    expect(labelsOf(await openMenu(NOTES))).not.toContain("Snapshot to context");
   });
 
   it("run the page's snapshot request from Snapshot to context", async () => {
@@ -186,10 +250,10 @@ describe("a file tab's ⋯ items", () => {
     expect(again.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("have no Metadata while the tile edits", async () => {
+  it("keep Metadata, inert, while the tile edits", async () => {
     setTileFileEditing(NOTES, true);
     const items = await openMenu(NOTES);
-    expect(items.map((item) => item.textContent)).not.toContain("Metadata");
+    expect(itemNamed(items, "Metadata").getAttribute("aria-disabled")).toBe("true");
   });
 
   it("copy the file's path", async () => {
@@ -197,27 +261,41 @@ describe("a file tab's ⋯ items", () => {
     expect(copy.handleCopy).toHaveBeenCalledWith("/orgs/acme/core/content/notes/plan.md");
   });
 
-  it("export the file from its team's content", async () => {
-    const items = await openMenu(NOTES);
-    fireEvent.click(items.find((item) => item.textContent === "Export to PDF")!);
+  async function openExport(key: string) {
+    const trigger = itemNamed(await openMenu(key), "Export as");
+    fireEvent.keyDown(trigger, { key: "ArrowRight" });
+    await screen.findByText("PDF");
+    return [
+      ...screen.getAllByRole("menu").at(-1)!.querySelectorAll<HTMLElement>('[role^="menuitem"]'),
+    ];
+  }
+
+  it("export a Markdown file as PDF or HTML from its team's content", async () => {
+    const items = await openExport(NOTES);
+    expect(labelsOf(items)).toEqual(["PDF", "HTML"]);
+    fireEvent.click(itemNamed(items, "PDF"));
     expect(pdf.exportViewerToPdf).toHaveBeenCalledWith(
       "/orgs/acme/core/content/notes/plan.md",
       "/orgs/acme/core/content",
     );
   });
 
-  it("export an HTML file too", async () => {
-    const items = await openMenu("doc:acme:core/board.html");
-    expect(items.map((item) => item.textContent)).toContain("Export to PDF");
+  it("offer an HTML file PDF only", async () => {
+    expect(labelsOf(await openExport("doc:acme:core/board.html"))).toEqual(["PDF"]);
   });
 
-  it("keep Export to PDF, inert, where this OS can't export", async () => {
+  it("keep PDF, inert, where this OS can't export", async () => {
     cap.on = false;
-    const items = await openMenu(NOTES);
-    const exportItem = items.find((item) => item.textContent?.startsWith("Export to PDF"))!;
-    expect(exportItem.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(exportItem);
+    const items = await openExport(NOTES);
+    const item = itemNamed(items, "PDF");
+    expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
+    fireEvent.click(item);
     expect(pdf.exportViewerToPdf).not.toHaveBeenCalled();
+  });
+
+  it("keep a drawing's PNG and SVG inert", async () => {
+    const items = await openExport("doc:acme:core/draw/a.excalidraw");
+    expect(labelsOf(items)).toEqual(["PDF", "PNG", "SVG"]);
   });
 
   it("end with Show team version while the tile shows a private override", async () => {

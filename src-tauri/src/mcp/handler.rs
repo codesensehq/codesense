@@ -3629,26 +3629,128 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
+        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>` or `file:<absolute path>`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
     )]
     async fn tile_open(
         &self,
         Parameters(params): Parameters<super::tile_tools::TileOpenParams>,
     ) -> Result<CallToolResult, ErrorData> {
         crate::commands::interactive_gate::InteractiveGate::admit("tile_open").map_err(gate_err)?;
+        let view = match super::tile_tools::file_view(&params) {
+            Ok(view) => view,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        let tile = match params.tile.strip_prefix("file:") {
+            Some(path) => match self.file_tile_ref(path).await {
+                Ok(tile) => tile,
+                Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+            },
+            None => params.tile.clone(),
+        };
         if params
             .target
             .as_ref()
             .is_some_and(|t| t.group.is_some() || t.side.is_some() || t.workspace.is_some())
         {
             let target = params.target.unwrap_or_default();
-            return self
-                .tile_bridge_call(super::tile_tools::open_in_request(&params.tile, &target))
-                .await;
+            let reply = self
+                .tile_bridge_call(super::tile_tools::open_in_request(&tile, &target))
+                .await?;
+            if view.is_some() && tool_reply_is_ok(&reply) {
+                self.show_file_tile(&tile, view.as_ref()).await;
+            }
+            return Ok(reply);
         }
         let window = params.target.and_then(|target| target.window);
-        let reply = self.open_tile(&params.tile, window).await?;
+        let reply = self.open_tile(&tile, window).await?;
+        if matches!(reply, crate::groups::verb::Reply::Ok { .. }) {
+            self.show_file_tile(&tile, view.as_ref()).await;
+        }
         ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?)
+    }
+
+    #[tool(
+        description = "Rename a file in place, as the file apps' ⋯ → Rename… does. Pass `path` (the file's absolute path, in a team's content or a source repo's worktree) and `newName` (a bare file name; it stays in its folder, and a name already taken is refused). A team-content file moves as move_content_file does, so saved tile layouts that name it follow; a tab showing the file follows the rename and keeps its place, and its footer reads \"Updated by <you>\". Needs the tiles flag for the tab to follow. Gated by the Interactive tier. Returns `{status:\"ok\", result:{from, to}}` or `{status:\"validation\", message}`."
+    )]
+    async fn file_rename(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::FileRenameParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("file_rename")
+            .map_err(gate_err)?;
+        let to = match crate::commands::file_ops::renamed_path(
+            std::path::Path::new(&params.path),
+            &params.new_name,
+        ) {
+            Ok(to) => to,
+            Err(message) => return ok_json(super::tile_tools::group_reply(Err(message))),
+        };
+        // The window learns the writer first, so the footer is ready when the file's event lands.
+        self.note_file_writer(&params.path).await;
+        self.note_file_writer(&to.to_string_lossy()).await;
+        let moved =
+            crate::commands::file_ops::rename(&self.app_handle, &params.path, &params.new_name)
+                .await;
+        if let Ok(moved) = &moved {
+            self.viewer_says(
+                "file.renamed",
+                crate::commands::file_ops::renamed_request(moved),
+            )
+            .await;
+        }
+        ok_json(super::tile_tools::group_reply(
+            moved.and_then(|m| serde_json::to_value(m).map_err(|e| e.to_string())),
+        ))
+    }
+
+    #[tool(
+        description = "Copy a file to a free \"<name> copy\" beside it, as the file apps' ⋯ → Duplicate does. Pass `path` (the file's absolute path, in a team's content or a source repo's worktree). Never overwrites: a copy that exists makes \"<name> copy 2\", and so on. Gated by the Interactive tier. Returns `{status:\"ok\", result:{from, to}}` (`to` is the copy) or `{status:\"validation\", message}`."
+    )]
+    async fn file_duplicate(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::FileDuplicateParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("file_duplicate")
+            .map_err(gate_err)?;
+        let copied = crate::commands::file_ops::duplicate(&self.app_handle, &params.path).await;
+        if let Ok(copied) = &copied {
+            self.note_file_writer(&copied.to).await;
+        }
+        ok_json(super::tile_tools::group_reply(
+            copied.and_then(|m| serde_json::to_value(m).map_err(|e| e.to_string())),
+        ))
+    }
+
+    #[tool(
+        description = "A file's version history: the commits that changed it, newest first, as the file apps' ⋯ → Version history… lists them. Pass `path` (the file's absolute path, in a team's content or a source repo's worktree) and optional `limit` (30 by default, at most 100). A file outside a repository or never committed has none. Gated by the Interactive tier. Returns `{status:\"ok\", result:{revisions:[{sha, shortSha, author, at (unix ms), subject}]}}` or `{status:\"validation\", message}`."
+    )]
+    async fn file_history(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::FileHistoryParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("file_history")
+            .map_err(gate_err)?;
+        let app = self.app_handle.clone();
+        let revisions = commands::await_blocking("mcp.file_history", move || {
+            crate::commands::file_ops::history(&app, &params.path, params.limit)
+        })
+        .await;
+        ok_json(super::tile_tools::group_reply(revisions.map(
+            |revisions| serde_json::json!({ "revisions": revisions }),
+        )))
+    }
+
+    #[tool(
+        description = "Export a Markdown or HTML file to a new file, as the file apps' ⋯ → Export as ▸ does: the CodeSense window renders it. Pass `path` (the file's absolute path), `format` (`pdf`, or `html` for Markdown) and `dest` (the absolute path to write: its folder must exist and the file must not). Needs the CodeSense window open and tiles on. Gated by the Interactive tier. Returns `{status:\"ok\", result:{dest}}`, `{status:\"refused\", reason:\"flagOff\"}` or `{status:\"validation\", message}`."
+    )]
+    async fn file_export(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::FileExportParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("file_export")
+            .map_err(gate_err)?;
+        let built = super::tile_tools::export_request(&params);
+        self.tile_bridge_call(built).await
     }
 
     #[tool(
@@ -8608,6 +8710,57 @@ impl CodesenseHandler {
         ok_json(super::tile_tools::group_reply(reply))
     }
 
+    /// The tile ref of the file at `path` for this connection's session, as `tile_open`'s `file:`
+    /// ref names it.
+    async fn file_tile_ref(&self, path: &str) -> Result<String, String> {
+        let session = self.connection_session().unwrap_or_default();
+        let ctx = derive_active_context(&self.app_handle)
+            .await
+            .map_err(|e| e.message.to_string())?;
+        let app = self.app_handle.clone();
+        let path = path.to_owned();
+        commands::await_blocking("mcp.tile_open.file", move || {
+            let teams = super::tile_tools::open_teams(
+                &app,
+                &session,
+                &ctx.codesense_home,
+                &ActiveContext::principal(&ctx),
+            );
+            super::tile_tools::file_tile_ref(&path, &teams)
+        })
+        .await
+    }
+
+    /// Asks the window to show `view` of the file tile `tile`; the open stands if it doesn't
+    /// answer.
+    async fn show_file_tile(&self, tile: &str, view: Option<&super::tile_tools::FileView>) {
+        if let Some(view) = view {
+            self.viewer_says("file.show", super::tile_tools::file_show_request(tile, view))
+                .await;
+        }
+    }
+
+    /// Tells the window that the calling session wrote the file at `path`, so its footer names
+    /// the session.
+    async fn note_file_writer(&self, path: &str) {
+        let session = self.connection_session().unwrap_or_default();
+        let handle = self.verified_handle(&session);
+        let name = super::tile_tools::agent_name(handle.as_deref());
+        self.viewer_says(
+            "file.writer",
+            crate::commands::file_ops::writer_request(path, &name),
+        )
+        .await;
+    }
+
+    /// One request to the window that a failure to answer must not fail the tool that sent it.
+    async fn viewer_says(&self, op: &str, args: serde_json::Value) {
+        if let Err(error) = super::named_workspace_tools::request(&self.app_handle, op, args).await
+        {
+            log::warn!("{op}: the window did not take it: {error}");
+        }
+    }
+
     /// Whether tiles are on for this launch; off when the flag isn't managed.
     /// `tile_open` of `tile` for this connection's session, as the agent its handle names.
     async fn open_tile(
@@ -12255,6 +12408,15 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
         end -= 1;
     }
     s[..end].to_string()
+}
+
+/// Whether a tool reply built by `ok_json` says `status: "ok"`.
+fn tool_reply_is_ok(reply: &CallToolResult) -> bool {
+    serde_json::to_value(reply)
+        .ok()
+        .and_then(|v| v["content"][0]["text"].as_str().map(str::to_owned))
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|body| body["status"] == "ok")
 }
 
 pub(super) fn ok_json(value: serde_json::Value) -> Result<CallToolResult, ErrorData> {
@@ -19061,6 +19223,11 @@ pub(crate) mod tests {
         "tile_restore",
         "tile_move",
         "tile_close",
+        // A file's own operations, the file apps' ⋯ for agents.
+        "file_rename",
+        "file_duplicate",
+        "file_history",
+        "file_export",
         // Canvas render read-back. Renders a `.excalidraw` via the
         // live webview's Excalidraw exporter and returns the PNG sidecar path.
         "render_canvas",

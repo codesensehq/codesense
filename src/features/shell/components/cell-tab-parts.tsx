@@ -145,6 +145,7 @@ export function menuOfTab(key: string, teamKey: string, copy: FileCopy = "tiles"
     case "agent":
       return <AgentTileMenu tileKey={key} teamKey={teamKey} />;
     case "file":
+    case "path":
       return <FileTabMenu tileKey={key} copy={copy} />;
     default:
       return undefined;

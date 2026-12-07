@@ -19,6 +19,7 @@ import type { TileDocFile } from "../lib/tile-doc-file";
 import { setTileCodeStatus } from "../lib/tile-code-status";
 import { setTileFileDirty } from "../lib/tile-dirty-guard";
 import { useFileCopy } from "../lib/tile-file-copy";
+import { takeReveal, useRevealRequest } from "../lib/tile-file-reveal";
 import { registerTileFlush } from "../lib/tile-save-flush";
 import { describeFileError, useScopedChangeNonce, type SelectedFile } from "../lib/use-file-editor";
 import { useFrameSaveState } from "../lib/use-frame-save-state";
@@ -162,6 +163,13 @@ function CodeTilePane({
     });
   }, [tileKey, copy, status, editable]);
   useEffect(() => () => setTileCodeStatus(tileKey, copy, null), [tileKey, copy]);
+  // An agent's `tile_open … at` scrolls the editor to its line, once the pane has loaded the file.
+  const reveal = useRevealRequest(tileKey);
+  useEffect(() => {
+    if (!reveal || !status || !apiRef.current) return;
+    if ("line" in reveal.target) apiRef.current.revealLine(reveal.target.line);
+    takeReveal(tileKey, reveal.id);
+  }, [reveal, status, tileKey]);
   // The person's own edit ends the outside change's footer.
   useEffect(() => {
     if (dirty) clearOutsideUpdate(path);

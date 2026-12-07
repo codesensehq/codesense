@@ -26,9 +26,11 @@ import { useFileCopy } from "../lib/tile-file-copy";
 import { useDirtyTileFiles } from "../lib/tile-dirty-guard";
 import { useTileFileEditing } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
+import { takeReveal, useRevealRequest, type RevealTarget } from "../lib/tile-file-reveal";
 import { fileAppOf } from "@/shared/tiling/file-app";
 import "./file-app-slots";
 import { FileTileFooter } from "./file-tile-footer";
+import { FileHistoryDialog } from "./file-history-dialog";
 import { FindBar } from "./find-bar";
 import { MetadataBand } from "./metadata-band";
 import { QuickOpenDialog } from "./quick-open-dialog";
@@ -43,6 +45,7 @@ interface Props {
 export function FileTilePanels({ tileKey, file, children }: Props) {
   const metadataOpen = useTileFilePanel(tileKey, "metadata");
   const findOpen = useTileFilePanel(tileKey, "find");
+  const historyOpen = useTileFilePanel(tileKey, "history");
   const copy = useFileCopy();
   // A code tile is always its editor: no Rendered side, so find is the editor's own.
   const spec = fileAppOf(file.filePath);
@@ -56,6 +59,20 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
   useEffect(() => {
     if (editing) setTileFilePanel(tileKey, "find", false);
   }, [editing, tileKey]);
+  const reveal = useRevealRequest(tileKey);
+  // A code tile's editor takes its own line; Markdown and HTML take theirs here.
+  useEffect(() => {
+    if (!reveal || spec?.id === "code") return;
+    let tries = 0;
+    const attempt = () => {
+      const body = bodyRef.current;
+      if (body && revealIn(body, reveal.target, editing)) return takeReveal(tileKey, reveal.id);
+      if ((tries += 1) >= REVEAL_TRIES) return takeReveal(tileKey, reveal.id);
+      timer = window.setTimeout(attempt, REVEAL_RETRY_MS);
+    };
+    let timer = window.setTimeout(attempt, 0);
+    return () => window.clearTimeout(timer);
+  }, [reveal, spec?.id, editing, tileKey]);
   return (
     <div
       ref={panelsRef}
@@ -82,8 +99,42 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
       </FileTileFooter>
       {StatusLine && <StatusLine tileKey={tileKey} />}
       <TileRelatePicker tileKey={tileKey} file={file} />
+      {historyOpen && (
+        <FileHistoryDialog
+          path={file.filePath}
+          onClose={() => setTileFilePanel(tileKey, "history", false)}
+        />
+      )}
     </div>
   );
+}
+
+/** How long a reveal waits for the body to draw the line or heading it names. */
+const REVEAL_TRIES = 10;
+const REVEAL_RETRY_MS = 100;
+
+/** Scrolls `body` to `target`: a heading in the rendered page, or a line of the Source editor (a
+ *  line, or the heading's own line). False while what it names is not drawn yet. */
+function revealIn(body: HTMLElement, target: RevealTarget, source: boolean): boolean {
+  let el: Element | undefined;
+  if (source) {
+    const lines = [...body.querySelectorAll(".cm-line")];
+    el =
+      "line" in target
+        ? lines[target.line - 1]
+        : lines.find((l) => (l.textContent ?? "").replace(/^#+\s*/, "").trim() === target.heading);
+  } else if ("heading" in target) {
+    const want = target.heading.toLowerCase();
+    el = [...body.querySelectorAll("h1,h2,h3,h4,h5,h6")].find(
+      (h) => (h.textContent ?? "").trim().toLowerCase() === want,
+    );
+  } else {
+    // A rendered page has no lines to land on: the open shows it from the top.
+    return true;
+  }
+  if (!el) return false;
+  el.scrollIntoView({ block: "start" });
+  return true;
 }
 
 function TileMetadataBand({ tileKey, file }: { tileKey: string; file: TileDocFile }) {

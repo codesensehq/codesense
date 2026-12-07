@@ -192,6 +192,47 @@ fn path_in_context_roots<R: tauri::Runtime>(path: &Path, app: &tauri::AppHandle<
     matched_context_root(path, app).is_some()
 }
 
+/// Where a file app's file lives: in a context repo, or in a registered worktree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileZone {
+    Context,
+    Worktree,
+}
+
+/// The zone `path` is in, after the zone's own gate, or why it is refused. The gate the file
+/// apps' own operations (rename, duplicate, history, open) share with the editor's readers.
+pub(crate) fn file_zone<R: tauri::Runtime>(
+    path: &Path,
+    app: &tauri::AppHandle<R>,
+) -> Result<FileZone, String> {
+    if path_in_context_roots(path, app) {
+        validate_context_path(path, app)?;
+        return Ok(FileZone::Context);
+    }
+    validate_worktree_path(path)?;
+    Ok(FileZone::Worktree)
+}
+
+/// Writes `bytes` to `path` the way its zone's saves do: a context file watcher-suppressed
+/// behind the context write gate, a worktree file unsuppressed (so `git status` sees it).
+pub(crate) fn write_file_any(
+    app: &tauri::AppHandle,
+    zone: FileZone,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    match zone {
+        FileZone::Context => {
+            let file_path = validate_context_write_path_owned(&path.to_string_lossy(), app)?;
+            write_context_bytes_suppressed(app, &file_path, bytes)
+        }
+        FileZone::Worktree => {
+            validate_worktree_path(path)?;
+            write_worktree_bytes(path, bytes)
+        }
+    }
+}
+
 /// Which accepted context root does `path` live under (normalized), if any — the
 /// **contexts app-data dir**, `~/.codesense/users/`, or a registered attachment root.
 /// `None` ⇒ the path is outside every context root.
