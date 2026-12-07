@@ -160,6 +160,7 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
           <MessageReactions
             messageKey={message.messageId}
             reactions={message.reactions}
+            own={isHuman}
             whose={isHuman ? "your message" : `${name}'s message`}
             onReact={(emoji, remove) =>
               workspaceChatReact(message.workspaceId, message.messageId, emoji, remove)

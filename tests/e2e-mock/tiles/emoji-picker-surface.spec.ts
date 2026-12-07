@@ -23,10 +23,10 @@ async function boot(page: Page) {
           return {
             id,
             team: { org: "acme", team: "widgets" },
-            from: handle,
-            fromName: "lead",
-            to: "human",
-            toName: "You",
+            from: id === 1 ? "human" : handle,
+            fromName: id === 1 ? "You" : "lead",
+            to: id === 1 ? handle : "human",
+            toName: id === 1 ? "lead" : "You",
             toRole: null,
             text: `line ${id}: ${"lorem ipsum dolor sit amet ".repeat(6)}`,
             contentType: "markdown",
@@ -126,4 +126,15 @@ test("the picker draws no emoji as a missing-glyph box", async ({ page }) => {
     return cells.map((c) => c.textContent!).filter((g) => ctx.measureText(g).width === missing);
   });
   expect(boxed).toEqual([]);
+});
+
+test("a message I sent has no reaction +, and one from the agent has", async ({ page }) => {
+  await boot(page);
+  const overlay = page.getByTestId("chat-overlay");
+  const mine = overlay.locator('[data-mid="acme/widgets#1"]');
+  const theirs = overlay.locator(`[data-mid="${NEWEST}"]`);
+  await expect(theirs).toBeAttached();
+  await expect(mine).toBeAttached();
+  await expect(theirs.getByRole("button", { name: /^React to/ })).toBeAttached();
+  await expect(mine.getByRole("button", { name: /^React to/ })).toHaveCount(0);
 });
