@@ -7,8 +7,15 @@
  */
 import { useSyncExternalStore } from "react";
 
-/** What `at` names: a 1-based line, a heading's text, or a PDF's 1-based page. */
-export type RevealTarget = { line: number } | { heading: string } | { page: number };
+import { parseSheetCellRef } from "./sheet-address";
+
+/** What `at` names: a 1-based line, a heading's text, a PDF's 1-based page, or a cell of an Excel
+ *  file (`address` is its normalized "C5"). */
+export type RevealTarget =
+  | { line: number }
+  | { heading: string }
+  | { page: number }
+  | { cell: { sheet: string; address: string } };
 
 const pending = new Map<string, { target: RevealTarget; id: number }>();
 const listeners = new Set<() => void>();
@@ -22,13 +29,15 @@ const subscribe = (onChange: () => void) => {
   return () => listeners.delete(onChange);
 };
 
-/** Reads an agent's `at`: `page=N` is a PDF's page, digits (optionally `L`-prefixed, or `line=`)
+/** Reads an agent's `at`: `Sheet2!C5` (or `'My sheet'!C5`) is a cell of an Excel file, `page=N` is a PDF's page, digits (optionally `L`-prefixed, or `line=`)
  *  are a line, anything else is a heading (a leading `#` run is dropped). Null for an empty `at`. */
 export function parseReveal(at: string): RevealTarget | null {
   const text = at.trim();
   if (!text) return null;
   const page = /^page=(\d+)$/i.exec(text);
   if (page) return { page: Math.max(1, Number(page[1])) };
+  const cell = parseSheetCellRef(text);
+  if (cell) return { cell };
   const line = /^(?:line=|L)?(\d+)(?::\d+)?$/i.exec(text);
   if (line) return { line: Math.max(1, Number(line[1])) };
   const heading = text.replace(/^#+\s*/, "").trim();

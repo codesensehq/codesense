@@ -3,11 +3,12 @@ import { lazy, Suspense, type ReactElement } from "react";
 
 /**
  * The PDF, Word and Excel viewers load when the first such file opens, so the document library
- * (and the worker it runs in) stay out of the main bundle.
+ * (and the workers they run in) stay out of the main bundle.
  */
 const PdfViewer = lazy(() => import("./pdf-viewer"));
 const DocViewer = lazy(() => import("./doc-viewer"));
-const SheetPlaceholder = lazy(() => import("./sheet-placeholder"));
+const SheetViewer = lazy(() => import("./sheet-viewer"));
+const XlsPlaceholder = lazy(() => import("./xls-placeholder"));
 
 const loading = (
   <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
@@ -33,8 +34,10 @@ export function renderFileAppViewer(
         <PdfViewer filePath={filePath} teamContentPath={teamContentPath} tileKey={tileKey} />
       ) : type === "doc" ? (
         <DocViewer filePath={filePath} teamContentPath={teamContentPath} />
+      ) : /\.xls$/i.test(filePath) ? (
+        <XlsPlaceholder filePath={filePath} />
       ) : (
-        <SheetPlaceholder filePath={filePath} />
+        <SheetViewer filePath={filePath} teamContentPath={teamContentPath} tileKey={tileKey} />
       )}
     </Suspense>
   );

@@ -60,9 +60,9 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
     if (editing) setTileFilePanel(tileKey, "find", false);
   }, [editing, tileKey]);
   const reveal = useRevealRequest(tileKey);
-  // A code tile's editor takes its own line and a PDF its own page; the other types take theirs here.
+  // A code tile's editor takes its own line, a PDF its page and a sheet its cell; the other types take theirs here.
   useEffect(() => {
-    if (!reveal || spec?.id === "code" || spec?.id === "pdf") return;
+    if (!reveal || spec?.id === "code" || spec?.id === "pdf" || spec?.id === "sheet") return;
     let tries = 0;
     const attempt = () => {
       const body = bodyRef.current;
@@ -116,8 +116,8 @@ const REVEAL_RETRY_MS = 100;
 /** Scrolls `body` to `target`: a heading in the rendered page, or a line of the Source editor (a
  *  line, or the heading's own line). False while what it names is not drawn yet. */
 function revealIn(body: HTMLElement, target: RevealTarget, source: boolean): boolean {
-  // A page is a PDF's: its own body takes it.
-  if ("page" in target) return true;
+  // A page is a PDF's and a cell a sheet's: their own bodies take them.
+  if ("page" in target || "cell" in target) return true;
   let el: Element | undefined;
   if (source) {
     const lines = [...body.querySelectorAll(".cm-line")];

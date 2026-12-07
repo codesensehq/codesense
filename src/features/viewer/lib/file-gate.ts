@@ -46,3 +46,6 @@ export async function probeFile(
     return { kind: "failed" };
   }
 }
+
+/** What the Excel grid draws of a sheet: its first rows and columns, with a note of how many there are. */
+export const SHEET_GATE = { rows: 5_000, cols: 200 } as const;
