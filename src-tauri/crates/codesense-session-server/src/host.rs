@@ -1850,6 +1850,14 @@ impl Host {
         lock(&self.input_seen).get(session).cloned()
     }
 
+    /// Whether `session`'s prompt holds text typed and not sent: the stamped draft
+    /// still names the agent's current invocation and turn, as the wake queue tells it.
+    pub(crate) fn input_draft(&self, session: &PtySessionId) -> bool {
+        let stamp = self.last_input(session);
+        let snapshot = self.terminal.activity().snapshot(session.as_str());
+        crate::session_wake::draft_is_current(stamp.as_ref(), snapshot.as_ref())
+    }
+
     pub(crate) fn wake_session_live(&self, session: &PtySessionId) -> bool {
         self.terminal.has_session(session) == Ok(true) && !self.terminal.output_ended(session)
     }
@@ -2283,6 +2291,7 @@ impl Host {
         hello.capabilities.push(Capability::MachineStatsV1);
         hello.capabilities.push(Capability::ViewerDetachV1);
         hello.capabilities.push(Capability::InputOriginV1);
+        hello.capabilities.push(Capability::InputDraftV1);
         if lock(&self.activity_service).is_some() {
             hello.capabilities.push(Capability::ActivityV1);
             hello.capabilities.push(Capability::SessionOutputV1);
@@ -3944,6 +3953,11 @@ impl Host {
                     })
                 }))
             }
+            Request::InputDraft { session } => blocking(Box::new(move |host| {
+                Ok(Reply::InputDraft {
+                    draft: host.input_draft(&session),
+                })
+            })),
             Request::AgentsAlive { queries } => blocking(Box::new(move |host| {
                 if queries.len() > 1024 || queries.iter().any(|(_, name)| name.len() > 256) {
                     return Err(PortUnavailable("agent probe exceeds bounds".into()));
@@ -6345,6 +6359,7 @@ mod tests {
         refused(10);
         let hello: Hello = host.greeting().unwrap()[0].decode_json().unwrap();
         assert!(hello.supports(&Capability::InputOriginV1));
+        assert!(hello.supports(&Capability::InputDraftV1));
         host.terminal.kill(&session).unwrap();
     }
 

@@ -4214,6 +4214,21 @@ impl TerminalDomain for SessionServerClient {
         )
     }
 
+    fn input_draft(&self, session: &PtySessionId) -> Result<bool, PortUnavailable> {
+        if !self.hello.supports(&Capability::InputDraftV1) {
+            return Err(PortUnavailable(
+                "typed-text telemetry unavailable; host upgrade required".into(),
+            ));
+        }
+        self.ask(
+            Request::InputDraft {
+                session: session.clone(),
+            },
+            READ_TIMEOUT,
+            reply!(Reply::InputDraft { draft } => draft),
+        )
+    }
+
     fn worktree_usage(
         &self,
         source: &str,

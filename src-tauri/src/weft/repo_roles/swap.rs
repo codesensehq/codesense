@@ -103,6 +103,10 @@ pub enum SwapError {
     NotReady(String),
     NoteFrozen(String),
     Launch(String),
+    /// The host can't carry out a refresh yet; the sentence says why.
+    Unsupported(String),
+    /// The new session hasn't finished starting, so it can't say it is ready.
+    StillStarting(String),
     Store(RoleInboxError),
 }
 
@@ -125,6 +129,10 @@ impl std::fmt::Display for SwapError {
                 write!(f, "{role}'s note is frozen while it refreshes its context")
             }
             Self::Launch(why) => write!(f, "The context refresh didn't start: {why}"),
+            Self::Unsupported(why) => f.write_str(why),
+            Self::StillStarting(role) => {
+                write!(f, "{role}'s new session is still starting; call handoff_ready once it has")
+            }
             Self::Store(e) => write!(f, "{e}"),
         }
     }
@@ -153,6 +161,47 @@ pub trait SwapHost {
     fn session_alive(&self, session: &str) -> bool;
     /// Tell the inbox a role was left with no holder by an interrupted swap.
     fn note_role_free(&self, role: &str, reason: &str);
+    /// Whether this host can carry a refresh of `old_session` to its end. Checked
+    /// before anything launches; the error is the sentence the agent is told.
+    fn can_refresh(&self, old_session: &str) -> Result<(), String>;
+    /// The successor's start: still on a startup screen, input-ready, or gone.
+    fn successor_state(&self, session: &str) -> SuccessorState;
+    /// What the old holder is doing, for the drain.
+    fn holder_state(&self, old: &SwapHolder) -> HolderState;
+    /// Whether the person has typed text into the old holder's prompt and not sent it.
+    fn holder_draft(&self, old: &SwapHolder) -> Draft;
+    /// Post the successor's goal and next action to the old holder's inbox. It must not
+    /// type into the old holder's terminal.
+    fn tell_old_holder(&self, role: &str, old: &SwapHolder, goal: &str, next: &str);
+}
+
+/// How far the successor's start has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuccessorState {
+    Starting,
+    Ready,
+    Gone,
+}
+
+/// What the old holder is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HolderState {
+    /// Between turns, with nothing waiting on the person.
+    Idle,
+    /// Mid-turn, or waiting on the person.
+    Busy,
+    /// Its process ended.
+    Gone,
+    /// The host can't say.
+    Unknown,
+}
+
+/// Whether the person has text typed and not sent in the old holder's tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Draft {
+    Empty,
+    Typed,
+    Unknown,
 }
 
 /// The sections a role note must carry to be handed on.
@@ -694,6 +743,9 @@ impl Swapper<'_> {
             return Err(SwapError::Disabled);
         }
         read_packet(request.note)?;
+        self.host
+            .can_refresh(request.instance)
+            .map_err(SwapError::Unsupported)?;
         let packet = request.note.unwrap_or_default();
         let swap = self
             .roles
@@ -731,8 +783,20 @@ impl Swapper<'_> {
         if goal.trim().is_empty() || next.trim().is_empty() {
             return Err(SwapError::NeedsGoalNext);
         }
-        self.roles
-            .swap_mark_ready(role, session, goal.trim(), next.trim(), now)
+        // The successor must be input-ready before its word counts.
+        if self.host.successor_state(session) == SuccessorState::Starting {
+            return Err(SwapError::StillStarting(role.to_string()));
+        }
+        let before = self.roles.swap_get(role, now)?;
+        let swap = self
+            .roles
+            .swap_mark_ready(role, session, goal.trim(), next.trim(), now)?;
+        // Say it once: a repeated call finds the journal already `ready`.
+        if before.is_some_and(|b| b.state == SwapState::Starting) {
+            self.host
+                .tell_old_holder(role, &swap.old, goal.trim(), next.trim());
+        }
+        Ok(swap)
     }
 
     /// `handoff_reject`, from the old holder `instance`: roll the swap back.
@@ -822,6 +886,9 @@ impl Swapper<'_> {
         Ok(out)
     }
 }
+
+mod drive;
+pub use drive::{DrainWait, SwapTimers, Tick, Wait};
 
 #[cfg(test)]
 mod tests;

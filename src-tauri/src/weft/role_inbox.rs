@@ -795,6 +795,29 @@ pub fn ack_role_message(
     Ok(())
 }
 
+/// How many deliveries of `role` the instance's registration at `generation` still holds
+/// unfinished: claimed, or accepted and not yet acknowledged, with a live claim. A claim
+/// that has lapsed returns to pending at the next claim, so it is not held.
+pub fn held_deliveries(
+    store: &WeftStore,
+    role: &str,
+    instance_id: &str,
+    generation: i64,
+    now: i64,
+) -> RoleInboxResult<u64> {
+    let role = stored_role(role)?;
+    let instance = stored_instance(instance_id)?;
+    let held: i64 = store.conn()?.query_row(
+        "SELECT COUNT(*) FROM wv_role_delivery \
+         WHERE role=?1 AND state IN ('claimed','accepted') \
+           AND claim_owner_instance=?2 AND claim_owner_generation=?3 \
+           AND claim_expires_at > ?4",
+        params![role, instance, generation, now],
+        |r| r.get(0),
+    )?;
+    Ok(u64::try_from(held).unwrap_or(0))
+}
+
 /// Release this instance's registration + any still-claimed-but-unaccepted
 /// deliveries. Already-accepted or already-acknowledged rows stay put — their
 /// receipts are permanent.

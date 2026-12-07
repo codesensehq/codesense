@@ -141,6 +141,17 @@ pub struct InputStamp {
     pub draft: Option<(String, u64)>,
 }
 
+/// Whether `input`'s stamped draft is still on screen: it names the agent's current
+/// invocation and turn, so a submit (a new turn) or a restart voids it.
+pub fn draft_is_current(input: Option<&InputStamp>, snapshot: Option<&Snapshot>) -> bool {
+    let (Some(input), Some(snapshot)) = (input, snapshot) else {
+        return false;
+    };
+    input.draft.as_ref().is_some_and(|(invocation, generation)| {
+        *invocation == snapshot.identity.invocation_id && *generation == snapshot.turn_generation
+    })
+}
+
 /// Whether a delivery may use the session's writable attachment.
 pub enum Claim {
     /// Held until dropped: no one else can claim it meanwhile.
@@ -1426,11 +1437,7 @@ impl SessionWake {
             snapshot.identity.invocation_id.clone(),
             snapshot.turn_generation,
         );
-        let draft = idle
-            && facts
-                .input
-                .as_ref()
-                .is_some_and(|input| input.draft.as_ref() == Some(&position));
+        let draft = idle && draft_is_current(facts.input.as_ref(), Some(snapshot));
         if now >= pending.deadline_ms {
             return Verdict::Final(if draft {
                 UndeliveredReason::DraftPending

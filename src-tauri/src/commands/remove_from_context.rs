@@ -131,6 +131,7 @@ fn remove_from_context_impl(
     if !path.exists() {
         return Ok(RemoveFromContextOutcome::RejectedSourceMissing);
     }
+    super::role_handoff::refuse_frozen_role_note(&path)?;
 
     crate::shared::fs_atomic::remove_file(&path)
         .map_err(|e| format!("couldn't remove '{}': {e}", path.display()))?;

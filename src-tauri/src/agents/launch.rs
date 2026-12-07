@@ -114,6 +114,8 @@ pub struct AgentLaunch {
     pub default_prompt: Option<String>,
     /// Effective queue membership requested for this prepared launch.
     pub queue_role: Option<String>,
+    /// The launch registers nothing for `queue_role`; the session joins it later.
+    pub defer_role_join: bool,
     /// The agent's display name, which its terminal tab is titled with when the
     /// launcher gives no title of its own.
     pub name: String,
@@ -405,6 +407,7 @@ fn prepare_resolved(
         )
         .filter(|p| !p.trim().is_empty()),
         queue_role: crate::queue_roles::effective_role(agent.role.as_deref(), None)?,
+        defer_role_join: false,
         name: agent.name.clone(),
         cli_version: None,
     };

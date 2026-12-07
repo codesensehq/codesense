@@ -93,6 +93,12 @@ pub(crate) struct OpenRequest {
     /// The named workspace a `workspace` target launches into, as the viewer's store
     /// created or found it. Set by the MCP handler before the open; `None` otherwise.
     pub named: Option<NamedWorkspaceTarget>,
+    /// The session opens as a hidden tab entry: no strip or grid shows it and nothing is
+    /// revealed. Only the app sets this, for a role's refresh successor; the agent mode
+    /// stays as `mode` says.
+    pub hidden: bool,
+    /// The session registers nothing for its role at launch; it joins later.
+    pub defer_role_join: bool,
 }
 
 /// A named workspace (`ws:<slug>`) an agent launches into: its id, its name and the folder
@@ -1107,6 +1113,7 @@ async fn open_agent_as(
     }
     agent.queue_role =
         crate::queue_roles::effective_role(agent.queue_role.as_deref(), req.queue_role.as_ref())?;
+    agent.defer_role_join = req.defer_role_join;
     let launch = Launch {
         target,
         initial_prompt: initial_prompt.clone(),
@@ -1133,7 +1140,11 @@ async fn open_agent_as(
             // is stamped at bind and the sweep never touches the launch.
             max_runtime_ms: req.max_runtime_ms,
         },
-        view: session_view(mode),
+        view: if req.hidden {
+            super::mcp_workspace::SessionView::Background
+        } else {
+            session_view(mode)
+        },
         agent,
         provenance,
     };
@@ -1150,7 +1161,7 @@ async fn open_agent_as(
             if let Some(destination) = &destination {
                 host.context_used(destination, &name, &handle).await;
             }
-            if mode.is_visible() {
+            if mode.is_visible() && !req.hidden {
                 host.reveal(&handle, mode.is_focused());
             }
             (OpenStatus::Opened, format!("Opened {name}."))
@@ -1464,6 +1475,8 @@ pub(crate) async fn open_workspace_call_for(
             seat_worktree: params.seat_worktree,
             workspace: params.named.as_ref().map(|named| named.id.clone()),
             named: params.named,
+            hidden: false,
+            defer_role_join: false,
         };
         if non_blank(request.reviews.as_deref()).is_some() && request.target.trim() != "story" {
             return Ok(serde_json::json!(OpenResult::invalid(
@@ -1735,6 +1748,8 @@ impl From<UiLaunchArgs> for OpenRequest {
             seat_worktree: None,
             workspace: args.workspace,
             named: None,
+            hidden: false,
+            defer_role_join: false,
         }
     }
 }
