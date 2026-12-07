@@ -2881,6 +2881,10 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
   }
 }
 
+/** The colour family of a mark that waits on the person; read from the mapping above so a row
+ *  that asks "does the dot call for you" follows it instead of restating the predicate. */
+const CALLING_GROUP = avatarStatusGroup("question");
+
 function AvatarStatusDot({
   mark,
   sizePx,
@@ -3244,7 +3248,7 @@ const AgentListRow = memo(function AgentListRow({
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
   const mood = readAgentMood(progress?.mood);
-  const dotIsNeeds = avatarStatusGroup(rowMark) === "needs";
+  const dotIsNeeds = avatarStatusGroup(rowMark) === CALLING_GROUP;
   const waiting =
     status === "awaiting-answer"
       ? (question ?? "Waiting for your answer")

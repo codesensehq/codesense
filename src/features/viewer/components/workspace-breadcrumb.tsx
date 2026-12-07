@@ -29,6 +29,8 @@ import {
 } from "@/features/workspaces-nav/lib/workspace-list-model";
 import { ownMarkOf, placeAgents } from "@/features/workspaces-nav/lib/workspace-marks";
 import {
+  ROLL_MARK_GLYPH,
+  ROLL_MARK_WORD,
   childrenOf,
   parentOf,
   rollUp,
@@ -246,8 +248,7 @@ function Separator() {
 /** The word for a workspace's state: closed, or open with what its agents say. */
 function statusWord(row: WorkspaceListRow, mark: RollMark | undefined): string {
   if (!row.open) return "closed";
-  if (mark === "needs") return "needs you";
-  return mark === "working" ? "working" : "idle";
+  return mark ? ROLL_MARK_WORD[mark] : "idle";
 }
 
 /** The ▾ menu's rows: each sibling with its status, strongest mark and last use, the workspace
@@ -303,7 +304,7 @@ function SiblingItems({
                 back
               </span>
             )}
-            {mark && <StatusMark mark={mark === "needs" ? "question" : "thinking"} size="sm" />}
+            {mark && <StatusMark mark={ROLL_MARK_GLYPH[mark]} size="sm" />}
             <span className="shrink-0 text-muted-foreground">{statusWord(row, mark)}</span>
             {row.lastUsedAtMs > 0 && (
               <span className="shrink-0 tabular-nums text-muted-foreground">

@@ -120,6 +120,8 @@ import {
   strongestMark,
   type RollMark,
   type RollUp,
+  ROLL_MARK_GLYPH,
+  ROLL_MARK_NAME,
 } from "../lib/workspace-parents";
 import {
   type GroupNode,
@@ -698,7 +700,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
     unsaved && "unsaved",
     needs && "needs you",
     inside > 0 && `${inside} workspace${inside === 1 ? "" : "s"} inside`,
-    roll?.mark === "needs" && "one needs you",
+    roll?.mark && ROLL_MARK_NAME[roll.mark],
   ]
     .filter(Boolean)
     .join(", ");
@@ -897,7 +899,7 @@ function RollUpChip({ roll, needs }: { roll: RollUp; needs: boolean }) {
       className="flex items-center gap-1 tabular-nums text-muted-foreground"
       title={`${roll.count} workspace${roll.count === 1 ? "" : "s"} inside`}
     >
-      {mark && <StatusMark mark={mark === "needs" ? "question" : "thinking"} size="sm" />}
+      {mark && <StatusMark mark={ROLL_MARK_GLYPH[mark]} size="sm" />}
       {roll.count}
     </span>
   );
