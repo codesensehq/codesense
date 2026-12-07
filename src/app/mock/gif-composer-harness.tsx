@@ -149,10 +149,19 @@ const view: InboxView = {
   goTo: () => {},
 };
 
+// `&role=1`: the room has a session named like a role (`Dev`), beside the builder.
+const ROOM_SESSIONS =
+  new URLSearchParams(window.location.search).get("role") === "1"
+    ? [
+        { handle: "builder", name: "builder", unread: 0, readId: 0 },
+        { handle: "s-dev", name: "Dev", unread: 0, readId: 0 },
+      ]
+    : [];
+
 function StoryChat() {
   return (
     <GroupChatPane
-      room={{ workspaceId: GIF_COMPOSER_WS, sessions: [] }}
+      room={{ workspaceId: GIF_COMPOSER_WS, sessions: ROOM_SESSIONS }}
       team={TEAM}
       gifAdapter={adapterFactory}
       human

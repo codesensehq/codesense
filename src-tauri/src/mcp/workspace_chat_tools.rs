@@ -18,6 +18,7 @@ use super::agent_media;
 use crate::commands::agent_inbox::InboxHost;
 use crate::commands::dashboard_launch::DashboardLaunchState;
 use crate::commands::workspace_chat::media::{ChatSender, MediaRefusal};
+use crate::commands::workspace_chat::role_chat;
 use crate::commands::workspace_chat::send::{self, ChatPost, SendRefusal};
 use crate::commands::workspace_chat::{
     fire_fanout, ChatMediaState, ChatStoreError, WorkspaceChatMessage, WorkspaceChatStore,
@@ -45,6 +46,10 @@ pub struct WorkspaceChatSendParams {
     pub on_click: Option<MessageOnClick>,
     #[serde(default)]
     pub primary_file: Option<String>,
+    /// Speak as this role, when you hold several (its id or display name). Omit it and
+    /// the post speaks as the role scoped to this chat, else your global role.
+    #[serde(default)]
+    pub as_role: Option<String>,
     /// One image, as for `send_message`: `{url|path, alt, provider?, providerId?}`.
     #[serde(default)]
     pub media: Option<crate::media::MediaInput>,
@@ -228,6 +233,9 @@ pub(crate) struct ChatPoster {
     /// The session runs on another machine: its media is held for a tap, and it can't
     /// send a file path.
     pub remote: bool,
+    /// The role the post speaks as, resolved by the server from the poster's role
+    /// registration.
+    pub role: Option<crate::commands::workspace_chat::roles::RoleVoice>,
 }
 
 /// The poster `handle` is, named through the launch registry: a hand-started CLI's member
@@ -240,6 +248,7 @@ pub(crate) fn chat_poster(
     remote_team: bool,
 ) -> ChatPoster {
     ChatPoster {
+        role: None,
         remote: poster_is_remote(
             remote_team,
             launch.handle_for_session(session_id).is_some(),
@@ -287,8 +296,10 @@ pub(crate) async fn send_core(
         from_name,
         workspace,
         remote,
+        role,
     } = poster;
     let post = ChatPost {
+        role,
         client_id: None,
         workspace,
         from_name,
@@ -351,13 +362,45 @@ pub async fn workspace_chat_send(
     }
 
     let remote_team = crate::mcp::remote_authority::caller_team(&handle).is_some();
-    let poster = chat_poster(
+    let mut poster = chat_poster(
         &app.state::<DashboardLaunchState>(),
-        handle,
+        handle.clone(),
         &params.session_id,
         bound_ws.clone(),
         remote_team,
     );
+    // The role the post speaks as is the server's reading of the poster's registration:
+    // nothing in the params names one but `asRole`, which can only pick among its own.
+    let team = crate::commands::agent_inbox::handle_team(
+        &*crate::commands::agent_inbox::AppInboxHost::port(app.clone()),
+        &handle,
+    )
+    .await;
+    let holds = role_chat::load_holds(app, &params.session_id, &handle).await;
+    let build = app
+        .state::<DashboardLaunchState>()
+        .agent_revision_for_session(&params.session_id);
+    match role_chat::voice_of(
+        &holds,
+        &bound_ws,
+        params.as_role.as_deref(),
+        &poster.from_name,
+        build,
+    )
+    .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?
+    {
+        Some((voice, shown)) => {
+            poster.from_name = shown;
+            poster.role = Some(voice);
+        }
+        None => {
+            let roles = role_chat::role_names(app, team.as_ref()).await;
+            poster.from_name = crate::commands::workspace_chat::roles::session_label(
+                &poster.from_name,
+                &roles,
+            );
+        }
+    }
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
     let store = store.inner().clone();
     // First-use: emit `Chat started.` so an agent's post into a fresh
@@ -378,6 +421,7 @@ pub async fn workspace_chat_send(
         &message.from,
         &message.text,
     );
+    role_chat::enqueue_role_mentions(app, &message, team).await;
     // An agent's post in its chat answers the person.
     crate::commands::reply_owed::replies_owed().answered(&message.from);
 
@@ -411,6 +455,7 @@ pub async fn workspace_chat_read(
             None,
         ));
     }
+    role_chat::load_holds(app, &params.session_id, &handle).await;
     let app_clone = app.clone();
     let bound_clone = bound_ws.clone();
     let out = tauri::async_runtime::spawn_blocking(move || {

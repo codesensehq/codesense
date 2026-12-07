@@ -15,6 +15,18 @@ pub(crate) struct ChatPositions {
     #[serde(rename = "sessions")]
     pub cursors: HashMap<String, SessionChatPosition>,
     pub human: i64,
+    /// A role reader's positions, by repo role: the role, not any one holder, owns them.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub roles: HashMap<String, RoleChatPosition>,
+}
+
+/// A role's read and told positions, and the lease of the take that last moved them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RoleChatPosition {
+    #[serde(default)]
+    pub lease: i64,
+    #[serde(flatten)]
+    pub position: ChatPosition,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]

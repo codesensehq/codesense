@@ -29,6 +29,19 @@ pub struct RoleConfig {
     /// Who may take the role: saved-agent keys, or `any`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub takers: Option<Takers>,
+    /// How the role shows in chat when it has a face of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<RolePersona>,
+}
+
+/// A persona: the name and face a role chats under, beside its own name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RolePersona {
+    pub name: String,
+    /// A face as launches name one: `pack:id`, `#rrggbb` or an emoji.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -63,6 +76,7 @@ impl RoleConfig {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         }
     }
 
@@ -80,6 +94,7 @@ impl RoleConfig {
             "createdAt": self.created_at,
             "note": self.note,
             "takers": self.takers.clone().unwrap_or(Takers::Agents(vec![])),
+            "persona": self.persona,
         })
     }
 }
@@ -234,6 +249,7 @@ pub fn save(content: &Path, mut config: RoleConfig) -> Result<RoleConfig, String
         config.created_at = config.created_at.or(existing.created_at);
         config.note = config.note.or(existing.note);
         config.takers = config.takers.or(existing.takers);
+        config.persona = config.persona.or(existing.persona);
     }
     config
         .created_at
@@ -344,6 +360,7 @@ mod tests {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         };
         let upper = RoleConfig {
             id: "QA".into(),
@@ -354,6 +371,7 @@ mod tests {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         };
 
         let lower = save(tmp.path(), lower).unwrap();
@@ -376,6 +394,7 @@ mod tests {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         };
         role = save(tmp.path(), role).unwrap();
         role.name = "Review".into();
@@ -400,6 +419,7 @@ mod tests {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         };
         let mut role = save(&content, role).unwrap();
         assert_eq!(
@@ -457,6 +477,7 @@ mod tests {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         };
         let role = save(&content, role).unwrap();
         let child = || CallerScope::Team(team_view(&root, "acme/ctx", "child"));

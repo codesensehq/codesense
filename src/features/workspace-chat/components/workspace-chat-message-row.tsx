@@ -2,6 +2,7 @@
 import { memo } from "react";
 
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { resolveAgentFace } from "@/features/viewer/lib/agent-list-view";
 import type { PendingSend } from "@/shared/lib/pending-sends";
 import { MessageMedia } from "@/features/inbox/components/message-media";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
@@ -14,6 +15,11 @@ import type { ChatFaceSize } from "../lib/chat-face-size";
 import { formatMessageTime } from "../lib/format-time";
 import { roleLabelColour } from "../lib/role-colour";
 import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
+
+/** What hovering a role's name says: who holds the role, and on which build. */
+export function heldBy(holder: NonNullable<WorkspaceChatMessage["roleHolder"]>): string {
+  return `held by ${holder.session}${holder.build ? ` · build ${holder.build}` : ""}`;
+}
 
 /** How tall a media-only message's image may be; click it for the full size. A message with
  *  text keeps the inbox's 280px box. */
@@ -75,8 +81,25 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
   const hasText = message.text.trim() !== "";
   // One to three emoji alone read as a reaction: drawn large (workspace-chat.css).
   const lone = !media && message.contentType !== "html" && isLoneEmoji(message.text);
-  const name =
-    identity?.name ?? (isHuman ? message.fromName || "you" : message.fromName || message.from);
+  const name = message.fromRole
+    ? message.fromName
+    : (identity?.name ?? (isHuman ? message.fromName || "you" : message.fromName || message.from));
+
+  // A role's message shows the role's name; the face is the persona's, else the agent's.
+  const asRole = message.fromRole;
+  const holder = message.roleHolder;
+  const roleFace =
+    asRole && holder?.avatar
+      ? resolveAgentFace(
+          {
+            avatar: holder.avatar,
+            agentRevision: undefined,
+            handle: message.from,
+            displayName: name,
+          },
+          { name },
+        )
+      : undefined;
 
   const classes = ["wc-msg"];
   if (isLead) classes.push("wc-msg--lead");
@@ -100,6 +123,7 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
       <span className="wc-msg__ava" aria-hidden="true">
         <AgentFaceView
           face={
+            roleFace ??
             identity?.face ?? {
               kind: "mark",
               text: identity?.initials ?? avatarGlyph,
@@ -111,7 +135,18 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
       </span>
       <div className="wc-msg__body">
         <div className="wc-msg__hdr">
-          <span className="wc-msg__handle">{name}</span>
+          <span
+            className="wc-msg__handle"
+            data-testid={asRole ? "workspace-chat-role-name" : undefined}
+            title={asRole && holder ? heldBy(holder) : undefined}
+          >
+            {name}
+          </span>
+          {asRole && (
+            <span className="wc-msg__rolechip" data-testid="workspace-chat-role-chip">
+              role
+            </span>
+          )}
           {role && (
             <span
               className="wc-msg__rolelabel"

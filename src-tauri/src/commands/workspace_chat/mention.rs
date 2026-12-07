@@ -11,35 +11,83 @@
 use std::collections::BTreeSet;
 
 /// The handles of the `members` (`(handle, name)`) that `text` @mentions.
+#[cfg(test)]
 pub(crate) fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> BTreeSet<&'a str> {
-    let mut names: Vec<(&str, &'a str)> = members
-        .iter()
-        .flat_map(|(handle, name)| [(&handle[..], &handle[..]), (&name[..], &handle[..])])
-        .filter(|(name, _)| !str::is_empty(name.trim()))
-        .collect();
+    resolve(text, &[], members).sessions
+}
+
+/// What a post @mentions: roles, by their id, and sessions, by their handle.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Mentions<'a> {
+    pub roles: BTreeSet<&'a str>,
+    pub sessions: BTreeSet<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Role(&'a str),
+    Session(&'a str),
+}
+
+/// What `text` @mentions among `roles` (`(id, name)`) and `members` (`(handle, name)`).
+///
+/// `@name` names roles first: a name some role answers to names that role, and no session
+/// that shares it. A name no role answers to names the sessions that do. `@role:x` names
+/// the role `x` and `@session:x` the session `x` (by handle or name) whatever else `x`
+/// is. Longest name wins, as for sessions alone.
+pub(crate) fn resolve<'a>(
+    text: &str,
+    roles: &'a [(String, String)],
+    members: &'a [(String, String)],
+) -> Mentions<'a> {
+    let mut names: Vec<(String, Target<'a>)> = Vec::new();
+    for (id, name) in roles {
+        names.push((id.clone(), Target::Role(id)));
+        names.push((name.clone(), Target::Role(id)));
+        names.push((format!("role:{id}"), Target::Role(id)));
+    }
+    for (handle, name) in members {
+        names.push((handle.clone(), Target::Session(handle)));
+        names.push((name.clone(), Target::Session(handle)));
+        names.push((format!("session:{handle}"), Target::Session(handle)));
+        names.push((format!("session:{name}"), Target::Session(handle)));
+    }
+    names.retain(|(name, _)| !name.trim().is_empty());
     names.sort_by_key(|(name, _)| std::cmp::Reverse(name.chars().count()));
     let prose = outside_code(text);
-    let mut found = BTreeSet::new();
+    let mut found = Mentions::default();
     let mut previous: Option<char> = None;
     for (at, c) in prose.char_indices() {
         if c == '@' && !previous.is_some_and(continues_name) {
             let rest = &prose[at + 1..];
-            // Every member the longest matching name names: a name or handle two members
+            // Every target the longest matching name names: a name or handle two members
             // share wakes both.
             let mut longest: Option<usize> = None;
             let mut named = Vec::new();
-            for (name, handle) in &names {
+            for (name, target) in &names {
                 let Some(len) = prefix_len(rest, name) else {
                     continue;
                 };
                 if longest.is_none_or(|longest| len == longest) {
                     longest = Some(len);
-                    named.push(*handle);
+                    named.push(*target);
                 }
             }
             if let Some(len) = longest {
                 if !rest[len..].chars().next().is_some_and(continues_name) {
-                    found.extend(named);
+                    let any_role = named.iter().any(|t| matches!(t, Target::Role(_)));
+                    for target in named {
+                        match target {
+                            Target::Role(id) => {
+                                found.roles.insert(id);
+                            }
+                            // A name a role answers to is the role's, not the session's.
+                            Target::Session(handle) if !any_role => {
+                                found.sessions.insert(handle);
+                            }
+                            Target::Session(_) => {}
+                        }
+                    }
                 }
             }
         }
@@ -194,5 +242,43 @@ mod tests {
     #[test]
     fn a_blank_name_never_matches() {
         assert!(told("@ hello", &[("h", "")]).is_empty());
+    }
+
+    mod roles {
+        use super::super::resolve;
+
+        fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+            list.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        }
+
+        fn named(text: &str) -> (Vec<String>, Vec<String>) {
+            let roles = pairs(&[("coordinator", "Coordinator"), ("qa", "QA lead")]);
+            let members = pairs(&[("s-1", "coordinator"), ("s-2", "dev")]);
+            let m = resolve(text, &roles, &members);
+            (
+                m.roles.into_iter().map(str::to_string).collect(),
+                m.sessions.into_iter().map(str::to_string).collect(),
+            )
+        }
+
+        #[test]
+        fn a_role_beats_a_session_of_the_same_name() {
+            assert_eq!(named("@coordinator status?"), (vec!["coordinator".into()], vec![]));
+            assert_eq!(named("@Coordinator status?"), (vec!["coordinator".into()], vec![]));
+        }
+
+        #[test]
+        fn a_role_is_named_by_its_display_name_and_a_session_by_its_own() {
+            assert_eq!(named("@QA lead look"), (vec!["qa".into()], vec![]));
+            assert_eq!(named("@dev look"), (vec![], vec!["s-2".into()]));
+        }
+
+        #[test]
+        fn the_explicit_forms_always_say_which() {
+            assert_eq!(named("@role:coordinator hi"), (vec!["coordinator".into()], vec![]));
+            assert_eq!(named("@session:coordinator hi"), (vec![], vec!["s-1".into()]));
+        }
     }
 }

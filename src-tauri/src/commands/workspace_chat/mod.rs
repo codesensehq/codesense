@@ -8,6 +8,8 @@ pub mod media;
 pub(crate) mod mention;
 pub mod model;
 pub mod resolve;
+pub mod role_chat;
+pub mod roles;
 pub mod send;
 pub mod state;
 pub mod store;

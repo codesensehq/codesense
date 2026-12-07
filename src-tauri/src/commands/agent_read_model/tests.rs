@@ -475,6 +475,7 @@ async fn role_state_names_the_role_its_instances_and_senders() {
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         },
     )
     .unwrap();
@@ -2057,6 +2058,7 @@ async fn the_rollup_includes_a_configured_empty_queue_before_its_store_or_first_
             created_at: None,
             note: None,
             takers: None,
+            persona: None,
         },
     )
     .unwrap();

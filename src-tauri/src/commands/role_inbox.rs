@@ -723,6 +723,13 @@ async fn renew_noted_stores(app: &tauri::AppHandle, liveness: Liveness) {
                         }
                     }
                 }
+                let in_repo_store = path
+                    .parent()
+                    .and_then(|dir| dir.file_name())
+                    .is_some_and(|name| name == crate::weft::repo_roles::REPO_TEAM);
+                if in_repo_store {
+                    super::workspace_chat::role_chat::sweep(app, path.clone()).await;
+                }
                 if report.remaining == 0 {
                     stores.forget(&path);
                 }

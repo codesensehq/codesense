@@ -400,3 +400,82 @@ fn role_mail_still_reads_where_it_was_sent_after_the_migration() {
         .unwrap();
     assert_eq!(listed, 2);
 }
+
+fn session_opts(session: &str) -> RegisterOptions {
+    RegisterOptions {
+        session_id: Some(session.into()),
+        exclusive: true,
+        ttl_secs: crate::weft::role_inbox::SESSION_REGISTRATION_TTL_SECS,
+    }
+}
+
+fn take(roles: &RepoRoles, session: &str, workspace: &str, now: i64) -> Take {
+    take_gen(roles, session, workspace, now).0
+}
+
+fn take_gen(roles: &RepoRoles, session: &str, workspace: &str, now: i64) -> (Take, i64) {
+    let (out, take) = roles
+        .register_noted("boss", session, &session_opts(session), Some(workspace), now)
+        .unwrap();
+    (take.expect("a new holder is a take"), out.generation)
+}
+
+#[test]
+fn a_release_then_a_take_within_five_minutes_is_a_handoff_line() {
+    let org = Org::new();
+    let roles = org.roles("alpha");
+    let (first, generation) = take_gen(&roles, "tab-1", "ws:a", NOW);
+    assert!(first.lines.is_empty(), "a first take says nothing");
+    roles.release("boss", "tab-1", generation, NOW + 10).unwrap();
+    let second = take(&roles, "tab-2", "ws:a", NOW + 120);
+    assert_eq!(second.lines.len(), 1);
+    assert_eq!(second.lines[0].kind, LineKind::HandedOff);
+    assert_eq!(second.lines[0].workspace.as_deref(), Some("ws:a"));
+    assert!(second.lines[0]
+        .text("Coordinator")
+        .starts_with("Coordinator handed off to a fresh session · "));
+}
+
+#[test]
+fn a_take_after_the_handoff_window_is_not_a_handoff() {
+    let org = Org::new();
+    let roles = org.roles("alpha");
+    let (_, generation) = take_gen(&roles, "tab-1", "ws:a", NOW);
+    roles.release("boss", "tab-1", generation, NOW).unwrap();
+    let later = take(&roles, "tab-2", "ws:a", NOW + HANDOFF_WINDOW_SECS + 1);
+    assert!(later.lines.is_empty());
+}
+
+#[test]
+fn a_lapse_without_a_release_goes_quiet_once_and_the_next_take_is_back() {
+    let org = Org::new();
+    let roles = org.roles("alpha");
+    take(&roles, "tab-1", "ws:a", NOW);
+    assert!(roles.sweep(NOW + 5).unwrap().is_empty());
+    let quiet = roles.sweep(NOW + 20).unwrap();
+    assert_eq!(quiet.len(), 1);
+    assert_eq!(quiet[0].1.kind, LineKind::WentQuiet);
+    assert_eq!(quiet[0].1.text("Coordinator"), "Coordinator went quiet");
+    assert!(
+        roles.sweep(NOW + 40).unwrap().is_empty(),
+        "a quiet role is said so once"
+    );
+    let back = take(&roles, "tab-2", "ws:a", NOW + 60);
+    assert_eq!(back.lines.len(), 1);
+    assert_eq!(back.lines[0].kind, LineKind::Back);
+    assert_eq!(back.lines[0].text("Coordinator"), "Coordinator is back");
+}
+
+#[test]
+fn a_lease_only_grows_across_holders_and_names_every_former_session() {
+    let org = Org::new();
+    let roles = org.roles("alpha");
+    let (one, generation) = take_gen(&roles, "tab-1", "ws:a", NOW);
+    roles.release("boss", "tab-1", generation, NOW + 1).unwrap();
+    let two = take(&roles, "tab-2", "ws:a", NOW + 2);
+    assert!(two.lease > one.lease);
+    let holds = roles.holds_of_session("tab-2", NOW + 3).unwrap();
+    assert_eq!(holds.len(), 1);
+    assert_eq!(holds[0].lease, two.lease);
+    assert_eq!(holds[0].former_sessions, vec!["tab-1", "tab-2"]);
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronLeft, MessagesSquare } from "lucide-react";
+import { useRoleConfigs } from "@/shared/hooks/use-role-configs";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useCurrentUser } from "@/shared/lib/get-current-user";
 import type { HumanMedia, InboxTeam, SessionListRow, WorkspaceChatMessage } from "@/tauri/commands";
@@ -291,6 +292,17 @@ export function GroupChatPane({
     view.fallbackTeam ? buildTeamKey(view.fallbackTeam.org, view.fallbackTeam.team) : "",
     chat,
   );
+  const rolesTeam = team ?? view.fallbackTeam;
+  const { roles: teamRoles } = useRoleConfigs(
+    rolesTeam ? `${rolesTeam.org}:${rolesTeam.team}` : undefined,
+  );
+  const mentions = useMemo(
+    () => ({
+      roles: teamRoles.map((r) => ({ id: r.id, name: r.name })),
+      sessions: room.sessions.map((s) => ({ handle: s.handle, name: s.name })),
+    }),
+    [teamRoles, room.sessions],
+  );
   const sendDraft = async (text: string, media?: HumanMedia, imageToken?: string) => {
     if (!media && !imageToken) {
       // Text shows in the log at once, pending, and goes behind the box, so the next message
@@ -445,6 +457,7 @@ export function GroupChatPane({
             gifAdapter={gifAdapter}
             visible={visible}
             onLockChange={setGifLocked}
+            mentions={mentions}
             placeholder={party ? "Message everyone…" : `Message everyone in ${label.short}…`}
           />
         )}
