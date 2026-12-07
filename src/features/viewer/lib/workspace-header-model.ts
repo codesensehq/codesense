@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * What a story workspace's header reads, as pure functions: the chain of who launched the story's
- * lead, the needs chip from the needs-you set narrowed to the story, and the Diff button's state.
+ * lead, the needs chip from the needs-you set narrowed to the story, and the Diff button's state;
+ * and the breadcrumb of any nested workspace.
  * The header component draws them; these never read a store.
  */
 import type { LeadDiff } from "@/features/git-sync/lib/types";
@@ -9,6 +10,12 @@ import {
   diffWorktreeOfRow,
   type StoryWorktreeRow,
 } from "@/features/git-sync/lib/use-story-worktrees";
+import {
+  ancestors,
+  childrenOf,
+  parentOf,
+  type ParentMap,
+} from "@/features/workspaces-nav/lib/workspace-parents";
 import { extractFrontmatterBlock } from "@/shared/lib/worktree/resolve";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import type { SessionListRow } from "@/tauri/commands";
@@ -197,4 +204,61 @@ export function spanText(ms: number): string {
   if (minutes >= 24 * 60) return `${Math.round(minutes / (24 * 60))}d`;
   if (minutes >= 60) return `${Math.round(minutes / 60)}h`;
   return `${minutes}m`;
+}
+
+/** One step of the breadcrumb: a workspace and the name it shows. */
+export interface Crumb {
+  id: string;
+  name: string;
+}
+
+/**
+ * The breadcrumb for workspace `id`, top-level first and ending with `id` itself: `Checkout ›
+ * Payments › Card form`. A top-level workspace without children has none, so it looks as it did
+ * before nesting, and one with children has its own name as the only crumb. A parent `known`
+ * doesn't hold ends the chain there. `nameOf` gives a workspace's name.
+ */
+export function crumbsOf(
+  parents: ParentMap,
+  id: string,
+  known: ReadonlySet<string>,
+  nameOf: (id: string) => string,
+): Crumb[] {
+  const chain: string[] = [];
+  for (const up of ancestors(parents, id)) {
+    if (!known.has(up)) break;
+    chain.unshift(up);
+  }
+  if (chain.length === 0 && !childrenOf(parents, id).some((c) => known.has(c))) return [];
+  return [...chain, id].map((at) => ({ id: at, name: nameOf(at) }));
+}
+
+/** The crumbs a narrow header draws: the first, "…" standing for the middle ones, then the
+ *  current. With nothing in the middle there is nothing to fold. */
+export function foldCrumbs(crumbs: readonly Crumb[]): {
+  head: Crumb[];
+  hidden: Crumb[];
+  tail: Crumb[];
+} {
+  if (crumbs.length <= 2)
+    return { head: [...crumbs.slice(0, -1)], hidden: [], tail: crumbs.slice(-1) };
+  return { head: crumbs.slice(0, 1), hidden: crumbs.slice(1, -1), tail: crumbs.slice(-1) };
+}
+
+/**
+ * The workspaces ▾ lists for `id`: its parent's other children, or at the top level its own
+ * children. `back`, the workspace the person came from, comes first when it is known and isn't
+ * `id`, even when it is no sibling, so returning is one click; the rest keep their placed order.
+ */
+export function siblingIds(
+  parents: ParentMap,
+  id: string,
+  known: ReadonlySet<string>,
+  back?: string,
+): { ids: string[]; back: string | null } {
+  const parent = parentOf(parents, id);
+  const group = parent !== undefined && known.has(parent) ? parent : id;
+  const others = childrenOf(parents, group).filter((c) => c !== id && known.has(c));
+  const from = back && back !== id && known.has(back) ? back : null;
+  return { ids: from ? [from, ...others.filter((c) => c !== from)] : others, back: from };
 }
