@@ -83,6 +83,7 @@ export const META = {
 
   // ---- Arc C: Workspaces & Worktrees ----
   workspace_group_list: { arc: "C", write: false },
+  workspace_move: { arc: "C", write: true },
   workspace_group_create: { arc: "C", write: true },
   workspace_group_rename: { arc: "C", write: true },
   workspace_group_set_members: { arc: "C", write: true },
@@ -244,6 +245,12 @@ export const META = {
   group_list: { arc: "I", write: false },
   group_get: { arc: "I", write: false },
   tile_open: { arc: "I", write: true },
+  tile_list: { arc: "I", write: false },
+  tile_close: { arc: "I", write: true },
+  tile_minimize: { arc: "I", write: true },
+  tile_move: { arc: "I", write: true },
+  tile_rename: { arc: "I", write: true },
+  tile_restore: { arc: "I", write: true },
   pane_write: { arc: "I", write: true },
   read_rendered_document: { arc: "I", write: false },
   render_canvas: { arc: "I", write: true },
