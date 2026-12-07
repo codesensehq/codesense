@@ -3244,6 +3244,7 @@ const AgentListRow = memo(function AgentListRow({
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
   const mood = readAgentMood(progress?.mood);
+  const dotIsNeeds = avatarStatusGroup(rowMark) === "needs";
   const waiting =
     status === "awaiting-answer"
       ? (question ?? "Waiting for your answer")
@@ -3424,19 +3425,22 @@ const AgentListRow = memo(function AgentListRow({
                 size={AVATAR_PX}
                 tag={facts.faceTag}
               />
-              {mood && <AgentMoodBadge mood={mood} topRight={needsYou} />}
-              <AvatarStatusDot
-                mark={rowMark}
-                sizePx={STATUS_DOT_PX}
-                label={withActivityQualifiers(
-                  rowMark === "offline"
-                    ? MARK_WORDS.offline
-                    : limited
-                      ? LIMITED_WORD
-                      : agentStatusWords(status, subagents),
-                  [qualifier],
-                )}
-              />
+              {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
+              {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
+              {(!mood || dotIsNeeds) && (
+                <AvatarStatusDot
+                  mark={rowMark}
+                  sizePx={STATUS_DOT_PX}
+                  label={withActivityQualifiers(
+                    rowMark === "offline"
+                      ? MARK_WORDS.offline
+                      : limited
+                        ? LIMITED_WORD
+                        : agentStatusWords(status, subagents),
+                    [qualifier],
+                  )}
+                />
+              )}
             </span>
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
               <span className="ag-line1 flex min-w-0 items-baseline">

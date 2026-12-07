@@ -1543,7 +1543,7 @@
         font-weight: 700;
       }
       /* The mood on a face: a 14px disc with a 12px glyph, bottom right, or top right while the
-         amber ? holds the bottom corner. A steady agent has none. */
+         amber ? holds the bottom corner. A steady agent has none; a mood takes the status dot's place. */
       .al-mood {
         position: absolute;
         right: -5px;
@@ -1556,7 +1556,7 @@
         border-radius: 50%;
         color: var(--al-faint);
         background: var(--al-row-bg);
-        box-shadow: 0 0 0 1.5px var(--al-row-bg);
+        box-shadow: inset 0 0 0 1px currentColor;
       }
       .al-mood[data-corner="top-right"] {
         top: -5px;
@@ -2291,6 +2291,13 @@
             dot.replaceChildren(mark(live.mark));
           }
         }
+        const faceKey = (row.s.mood || "") + "|" + live.mark + "|" + live.label,
+          av = item.querySelector(".al-av");
+        if (av && item.__face !== faceKey) {
+          item.__face = faceKey;
+          av.querySelectorAll(".al-mood, .al-dot").forEach((el) => el.remove());
+          av.append(...faceStatus(row.s, live).filter(Boolean));
+        }
         const main = item.querySelector(".al-main"),
           tip = tooltipOf(row, live);
         if (main && main.title !== tip) main.title = tip;
@@ -3011,6 +3018,21 @@
         badge.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${entry[1]}</svg>`;
         return badge;
       }
+      // What sits on the face's corners: the mood badge, and the status dot. A mood takes the dot's
+      // place, except the amber ?, which keeps the bottom right (the mood moves to the top right).
+      function faceStatus(s, live) {
+        const needs = live.mark === "question",
+          badge = moodBadge(s.mood, needs);
+        if (badge && !needs) return [badge];
+        return [
+          badge,
+          h(
+            "span",
+            { class: "al-dot", role: "img", "aria-label": live.label },
+            mark(live.mark),
+          ),
+        ];
+      }
       function faceOf(session, label) {
         if (session.face?.kind === "image")
           return h("img", { class: "al-face", src: session.face.src, alt: "" });
@@ -3325,6 +3347,7 @@
           offline = s.state === "offline",
           depth = Math.min(row.depth, MAX_INDENT_LEVELS);
         item.__live = JSON.stringify(live);
+        item.__face = (s.mood || "") + "|" + live.mark + "|" + live.label;
         const root = h("div", {
           class: "al-row",
           id: "agent-row:" + (row.pinnedCopy ? "pinned:" : "") + ref.id,
@@ -3451,16 +3474,7 @@
                   text: String(s.faceTag),
                 })
               : null,
-            moodBadge(s.mood, live.mark === "question"),
-            h(
-              "span",
-              {
-                class: "al-dot",
-                role: "img",
-                "aria-label": live.label,
-              },
-              mark(live.mark),
-            ),
+            faceStatus(s, live),
           ),
           h(
             "span",

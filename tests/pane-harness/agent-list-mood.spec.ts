@@ -54,6 +54,48 @@ test("a mood badge is a 14px disc with a 12px glyph at the bottom right of the f
   expect(geometry).toEqual({ disc: [14, 14], glyph: [12, 12], right: true, bottom: true });
 });
 
+test("a mood takes the status dot's place, and a steady row keeps its dot", async ({
+  mountPane,
+}) => {
+  const fixtures = agentListFixtures(4);
+  (fixtures.sessions![0] as { mood?: string }).mood = "blocked";
+  const pane = await mountPane(AGENT_LIST_PANE, fixtures);
+  const { frame } = pane;
+  await expect(frame.locator('[data-agent-id="s0"] .al-mood')).toHaveCount(1);
+  await expect(frame.locator('[data-agent-id="s0"] .al-dot')).toHaveCount(0);
+  await expect(frame.locator('[data-agent-id="s1"] .al-dot')).toHaveCount(1);
+  // The amber ? keeps the bottom right, so its row keeps the dot beside the mood.
+  (fixtures.sessions![2] as { mood?: string }).mood = "cloudy";
+  const again = await mountPane(AGENT_LIST_PANE, fixtures);
+  await expect(again.frame.locator('[data-agent-id="s2"] .al-dot')).toHaveCount(1);
+  await expect(again.frame.locator('[data-agent-id="s2"] .al-mood')).toHaveCount(1);
+});
+
+test("the mood disc is filled with the row's colour and rings its glyph", async ({ mountPane }) => {
+  const fixtures = agentListFixtures(2);
+  (fixtures.sessions![0] as { mood?: string }).mood = "struggling";
+  const pane = await mountPane(AGENT_LIST_PANE, fixtures);
+  const style = await pane.frame.locator('[data-agent-id="s0"] .al-mood').evaluate((disc) => {
+    const css = getComputedStyle(disc);
+    return { fill: css.backgroundColor, ring: css.boxShadow };
+  });
+  expect(style.fill).not.toBe("rgba(0, 0, 0, 0)");
+  expect(style.ring).toMatch(/inset/);
+  expect(style.ring).toMatch(/ 1px/);
+});
+
+test("a mood set after the row is drawn swaps the dot for the badge", async ({ mountPane }) => {
+  const pane = await mountPane(AGENT_LIST_PANE, agentListFixtures(2));
+  const row = pane.frame.locator('[data-agent-id="s0"]');
+  await expect(row.locator(".al-dot")).toHaveCount(1);
+  await pane.upsert("sessions", {
+    ...(agentListFixtures(2).sessions![0] as object),
+    mood: "sunny",
+  });
+  await expect(row.locator(".al-mood")).toHaveCount(1);
+  await expect(row.locator(".al-dot")).toHaveCount(0);
+});
+
 test("every mood has its own glyph", async ({ mountPane }) => {
   const fixtures = agentListFixtures(5);
   const moods = ["sunny", "cloudy", "struggling", "blocked"];

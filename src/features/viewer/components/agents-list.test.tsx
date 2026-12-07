@@ -371,7 +371,7 @@ const setWorkspacePanelCollapsed = vi.fn((collapsed: boolean) => {
 // live progress and assert the activity line.
 let progressBySessionMock: Record<
   string,
-  { phase: string; note?: string; step?: number; total?: number; settled?: boolean }
+  { phase: string; note?: string; step?: number; total?: number; settled?: boolean; mood?: string }
 > = {};
 
 function findLoc(map: typeof terminalTabIndex, sid: string) {
@@ -963,6 +963,21 @@ describe("AgentsList", () => {
     );
     // No workspace sections: one tree.
     expect(screen.queryByRole("region", { name: "SW-A-1" })).toBeNull();
+  });
+
+  it("a reported mood takes the status dot's place, and a steady row keeps its dot", async () => {
+    listResult = [row({ handle: "moody" }), row({ handle: "steady" })];
+    progressBySessionMock = { "sid-moody": { phase: "dev", mood: "struggling" } };
+    renderList();
+    await waitFor(() => expect(rowOf("moody")).toBeInTheDocument());
+    const moody = rowOf("moody");
+    expect(moody.querySelector(".ag-mood")).toHaveAttribute("data-mood", "struggling");
+    expect(moody.querySelector(".ag-mood")).toHaveAttribute("data-corner", "bottom-right");
+    expect(moody.querySelector(".ag-avatar-dot")).toBeNull();
+    expect(moody.querySelector(".ag-piece")).toBeNull();
+    const steady = rowOf("steady");
+    expect(steady.querySelector(".ag-mood")).toBeNull();
+    expect(steady.querySelector(".ag-avatar-dot")).not.toBeNull();
   });
 
   it("SW-AA-1: shows the agent's latest `signal_progress` note on the row", async () => {
