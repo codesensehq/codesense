@@ -156,7 +156,7 @@ impl RepoRoles {
                         label: handle.zip(name).map(|(handle, name)| HolderLabel {
                             handle,
                             name,
-                            workspace: r.get(5).ok().flatten(),
+                            workspace: r.get::<_, Option<String>>(5).ok().flatten(),
                         }),
                         phase: if r.get::<_, String>(6)? == "stopping" {
                             Phase::Stopping
