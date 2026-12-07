@@ -8918,3 +8918,202 @@ fn only_read_messages_and_workspace_chat_read_answer_with_images() {
         ["mcp/caller_tools.rs", "mcp/workspace_chat_tools.rs"]
     );
 }
+
+/// What a role's holder would claim from `fake`'s "default" team, by taking the role as
+/// `instance` now.
+fn take_and_claim(fake: &FakeHost, role: &str, instance: &str) -> Vec<String> {
+    let paths = crate::commands::role_inbox::RoleStorePaths::from_team_store(
+        fake.team_store("default"),
+        "default",
+    )
+    .unwrap();
+    let roles = paths.open().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let reg = roles
+        .register(
+            role,
+            instance,
+            &crate::weft::role_inbox::RegisterOptions::default(),
+            now,
+        )
+        .unwrap();
+    roles
+        .claim(role, instance, reg.generation, 50, now, 60)
+        .unwrap()
+        .into_iter()
+        .map(|d| d.text)
+        .collect()
+}
+
+/// `send_message {to: "role:x"}` queues for the role in the sender's team, whoever holds
+/// it, and says so to the routines and holders that watch the queue.
+#[tokio::test]
+async fn send_message_to_a_role_queues_it_for_the_role() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let id = sent_id(
+        send_message(
+            &host,
+            Some("S1"),
+            "role:coordinator",
+            "status?",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(
+        *fake.queued.lock().unwrap(),
+        vec![("default".into(), "coordinator".into(), id, "H1".into())]
+    );
+    assert!(
+        fake.rows().iter().all(|m| m.to != "role:coordinator"),
+        "the role is a queue, not a session's inbox"
+    );
+    // No one held it: the mail waited, and the next take receives it.
+    assert_eq!(take_and_claim(&fake, "coordinator", "S2"), vec!["status?"]);
+}
+
+/// A holder who is already there is reached through the same queue: the send wakes it
+/// (the queue notice) and it claims the mail.
+#[tokio::test]
+async fn send_message_to_a_held_role_reaches_the_holder() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let paths = crate::commands::role_inbox::RoleStorePaths::from_team_store(
+        fake.team_store("default"),
+        "default",
+    )
+    .unwrap();
+    let roles = paths.open().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let reg = roles
+        .register(
+            "coordinator",
+            "S2",
+            &crate::weft::role_inbox::RegisterOptions::default(),
+            now,
+        )
+        .unwrap();
+    sent_id(
+        send_message(
+            &host,
+            None,
+            "role:coordinator",
+            "from the human",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(fake.queued.lock().unwrap()[0].3, HUMAN);
+    let got = roles
+        .claim("coordinator", "S2", reg.generation, 50, now, 60)
+        .unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].text, "from the human");
+}
+
+#[tokio::test]
+async fn send_message_to_a_role_keeps_its_idempotency_and_refusals() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let send = |to: &'static str, text: &'static str, request: Option<&'static str>| {
+        let host = host.clone();
+        async move {
+            send_message_request(
+                &host,
+                Some("S1"),
+                to,
+                text,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                request,
+                None,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let first = sent_id(send("role:qa", "one", Some("k")).await);
+    assert_eq!(sent_id(send("role:qa", "one", Some("k")).await), first);
+    assert_eq!(
+        fake.rows().iter().filter(|m| m.text == "one").count(),
+        1,
+        "a replay stores nothing new"
+    );
+    assert!(is_invalid(&send("role:qa", "two", Some("k")).await));
+    assert!(is_invalid(&send("role:", "no role", None).await));
+    assert!(is_invalid(&send("role:qa", "  ", None).await));
+    // `role:human` is the human, as it is for a replyTo.
+    let to_human = sent_id(send("role:human", "hi", None).await);
+    assert_eq!(
+        fake.rows().iter().find(|m| m.id == to_human).unwrap().to,
+        HUMAN
+    );
+}
+
+/// Session-addressed mail is untouched by role addressing: a handle, a session id and
+/// `human` still deliver, a reply follows the sender, and a `replyTo` naming a role still
+/// sends the answer to the role's queue.
+#[tokio::test]
+async fn session_addressed_messaging_still_works_beside_role_mail() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let by_handle = sent_id(
+        send_message(&host, Some("S1"), "H2", "by handle", None, None, None, None, None)
+            .await
+            .unwrap(),
+    );
+    let by_session = sent_id(
+        send_message(&host, Some("S1"), "S2", "by session id", None, None, None, None, None)
+            .await
+            .unwrap(),
+    );
+    let rows = fake.rows();
+    let row = |id: i64| rows.iter().find(|m| m.id == id).unwrap();
+    for id in [by_handle, by_session] {
+        assert_eq!((row(id).from.as_str(), row(id).to.as_str()), ("H1", "H2"));
+    }
+    assert!(
+        fake.queued.lock().unwrap().is_empty(),
+        "session mail is no role mail"
+    );
+    // A role among the sessions' own names does not capture a handle that merely starts alike.
+    let unknown = send_message(&host, Some("S1"), "roles", "x", None, None, None, None, None)
+        .await
+        .unwrap();
+    assert!(is_invalid(&unknown), "an unknown session is still refused");
+
+    // The answer to a message that names a role goes to the role's queue.
+    let asked = sent_id(
+        send_message(
+            &host,
+            Some("S1"),
+            "H2",
+            "answer the role",
+            None,
+            None,
+            None,
+            Some("role:manager"),
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+    sent_id(reply(&host, Some("S2"), asked, "done", None).await.unwrap());
+    assert_eq!(fake.queued.lock().unwrap().len(), 1);
+    assert_eq!(take_and_claim(&fake, "manager", "S1"), vec!["done"]);
+}

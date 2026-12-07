@@ -8,6 +8,7 @@ import {
   formatLauncher,
   formatSessionHandle,
   isHeadlessSession,
+  roleRowNames,
 } from "./agent-row-presentation";
 import type { AgentSessionRow } from "@/tauri/commands";
 
@@ -100,5 +101,25 @@ describe("row display helpers", () => {
     expect(formatLauncher("mycorp/9north-context:smart-web::DEMO-1888")).toBe("DEMO-1888");
     expect(formatLauncher(null)).toBeNull();
     expect(formatLauncher("")).toBeNull();
+  });
+});
+
+describe("roleRowNames", () => {
+  const names = { primary: "Sprint 1", secondary: null, full: "Sprint 1 · reviewing" };
+
+  it("shows the held role as the primary label and keeps the session's own name in the tooltip", () => {
+    expect(roleRowNames(names, [{ label: "Coordinator" }])).toEqual({
+      primary: "Coordinator",
+      secondary: null,
+      full: "Coordinator (session: Sprint 1 · reviewing)",
+    });
+  });
+
+  it("leaves a row that holds no role, or is already named for it, as it was", () => {
+    expect(roleRowNames(names, [])).toBe(names);
+    expect(roleRowNames({ ...names, primary: "Coordinator" }, [{ label: "Coordinator" }])).toEqual({
+      ...names,
+      primary: "Coordinator",
+    });
   });
 });

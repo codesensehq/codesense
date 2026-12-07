@@ -13,6 +13,7 @@ import type {
   ConversationMessage,
   GifProvider,
   HumanStatusView,
+  InboxConversationSummary,
   InboxDelivery,
   InboxMediaAttachment,
   SessionListRow,
@@ -603,6 +604,38 @@ export function roleChatInboxRows(search: string): MockInboxRow[] {
       createdAtMs: at(r.startedMinutesAgo - 30),
     },
   ]);
+}
+
+/** `?rolemail=1` adds mail with the running reviewer, the holder of the `reviewer` role: a note
+ *  it wrote to the person, and what the person sent to the role. */
+export function roleHolderInboxRows(search: string): MockInboxRow[] {
+  if (new URLSearchParams(search).get("rolemail") !== "1") return [];
+  const at = (minutesAgo: number) => Date.now() - minutesAgo * MINUTE;
+  return [
+    {
+      messageId: 960,
+      from: "BUG-142#crosscheck",
+      fromName: "Cross-check token refresh",
+      to: "human",
+      toName: "human",
+      text: "The digest job hits the same expired-token path.",
+      createdAtMs: at(12),
+      inReplyTo: null,
+      unread: true,
+    },
+    {
+      messageId: 961,
+      from: "human",
+      fromName: "human",
+      to: "reviewer",
+      toName: "reviewer",
+      text: "Please review the retry fix when it lands.",
+      createdAtMs: at(5),
+      inReplyTo: null,
+      unread: false,
+      delivery: queued(),
+    },
+  ];
 }
 
 /** A headless run in the login lead's workspace: running, but with no tab to hold a chat. */
@@ -1202,6 +1235,47 @@ export function agentTeamInboxHandlers(
       ...(r.attachments ? { attachments: r.attachments } : {}),
     };
   };
+  // The conversation a message belongs to, as the host keys it: the root's sender, or for the
+  // person's own message its role queue (`#role`) or recipient.
+  const conversationOf = (r: MockInboxRow): string => {
+    let root = r;
+    const seen = new Set<number>();
+    while (root.inReplyTo && !seen.has(root.messageId)) {
+      seen.add(root.messageId);
+      const parent = rows.find((p) => p.messageId === root.inReplyTo);
+      if (!parent) break;
+      root = parent;
+    }
+    if (root.from !== "human") return root.from;
+    return ROLE_INBOXES.has(root.to) ? `#${root.to}` : root.to;
+  };
+  /** The rollup's messages, each with its conversation, and the conversations' summaries. */
+  const rollupConversations = () => {
+    const team = { org: MOCK_ORG_SLUG, team: MOCK_TEAM_NAME };
+    const sorted = [...rows].sort((a, b) => a.createdAtMs - b.createdAtMs);
+    const messages = sorted.map((r) => ({ ...toConversation(r), conversation: conversationOf(r) }));
+    const summaries = new Map<string, InboxConversationSummary>();
+    for (const [i, r] of sorted.entries()) {
+      if (r.archivedAtMs || (r.from !== "human" && r.to !== "human")) continue;
+      const key = messages[i]!.conversation;
+      const c = summaries.get(key) ?? {
+        with: key,
+        team,
+        unread: 0,
+        messageCount: 0,
+        lastAt: 0,
+        lastMessageId: 0,
+        lastPreview: "",
+      };
+      c.messageCount += 1;
+      if (r.to === "human" && r.unread) c.unread += 1;
+      c.lastAt = r.createdAtMs;
+      c.lastMessageId = r.messageId;
+      c.lastPreview = r.summary || r.text.split("\n")[0]!.slice(0, 120);
+      summaries.set(key, c);
+    }
+    return { messages, conversations: [...summaries.values()] };
+  };
   const sessionRows = (): SessionListRow[] =>
     sessions.map((s) => ({
       handle: s.handle,
@@ -1413,7 +1487,7 @@ export function agentTeamInboxHandlers(
       };
     },
     list_inbox_rollup: () => ({
-      messages: [...rows].sort((a, b) => a.createdAtMs - b.createdAtMs).map(toConversation),
+      ...rollupConversations(),
       roles: [...ROLE_INBOXES].map((role) => {
         const holder = sessions.find((s) => s.alive && s.role === role)?.handle ?? null;
         const name = sessions.find((s) => s.handle === holder)?.displayName ?? holder;

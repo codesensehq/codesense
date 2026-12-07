@@ -43,6 +43,7 @@ import {
   mockGifWorld,
   workerInboxRows,
   roleChatInboxRows,
+  roleHolderInboxRows,
   agentTeamSessions,
   HAND_STARTED_STATUS,
   isAgentTeamWorld,
@@ -1510,7 +1511,11 @@ export function agentHandlers(
     simulate: true,
     sessions: teamSessions,
     gif: mockGifWorld(search),
-    extraRows: [...workerInboxRows(search), ...roleChatInboxRows(search)],
+    extraRows: [
+      ...workerInboxRows(search),
+      ...roleChatInboxRows(search),
+      ...roleHolderInboxRows(search),
+    ],
   });
   const hub = agentListHub(events, {
     ...agentTeamListWorld(search, () => teamSessions),
