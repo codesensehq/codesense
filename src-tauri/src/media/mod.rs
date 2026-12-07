@@ -7,8 +7,8 @@ pub(crate) mod ingest;
 pub(crate) mod memory;
 pub(crate) mod preview;
 pub(crate) mod purge;
-mod strip;
 mod state;
+mod strip;
 #[cfg(test)]
 pub(crate) use state::{FakeFetch, Fetch};
 pub(crate) use state::{MediaState, ServeHook};
@@ -662,9 +662,14 @@ pub(crate) async fn config(
     };
     let root =
         crate::context_repo::path_to_org_root(&ctx.codesense_home, &ctx.principal(), &team.org)?;
-    let dir = crate::context_repo::path_to_team_config_dir(&root, &team.team);
+    let dir = team_config_dir(&root, &team.team);
     crate::commands::await_blocking("media.config", move || Ok(Config::load(&dir))).await
 }
+/// The media config dir for `team`: its own `config/` in an Old repo, the repo's in a New one.
+fn team_config_dir(root: &Path, team: &str) -> PathBuf {
+    crate::context_repo::team_view_dir(root, team, crate::context_repo::DirKind::Config)
+}
+
 pub(crate) async fn prepare(
     app: &tauri::AppHandle,
     team: &crate::commands::dashboard_launch::LaunchTeam,
@@ -1016,9 +1021,7 @@ pub(crate) fn config_sync<R: tauri::Runtime>(
         let profile = crate::commands::local_profile::active(app).ok()?;
         let root =
             crate::context_repo::path_to_org_root(&home, &profile.principal, &team.org).ok()?;
-        Some(crate::context_repo::path_to_team_config_dir(
-            &root, &team.team,
-        ))
+        Some(team_config_dir(&root, &team.team))
     })();
     dir.map(|dir| config_in(&dir)).unwrap_or_else(|| Config {
         remote: Remote::Off,

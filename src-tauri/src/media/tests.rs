@@ -384,7 +384,11 @@ fn config_sync_cached_until_config_path_noted() {
     assert_eq!(config_in(&dir).remote, Remote::Off);
     assert_eq!(config_in(&dir).remote, Remote::Off);
     let reads = CONFIGS.reads(&dir);
-    assert_eq!((reads.stamps, reads.loads), (1, 1), "second read: no file read");
+    assert_eq!(
+        (reads.stamps, reads.loads),
+        (1, 1),
+        "second read: no file read"
+    );
 
     std::fs::write(dir.join("inbox.yml"), "media: {remote: ask}").unwrap();
     note_config_path(
@@ -394,7 +398,11 @@ fn config_sync_cached_until_config_path_noted() {
         "team",
         &dir.join("inbox.yml"),
     );
-    assert_eq!(config_in(&dir).remote, Remote::Ask, "a noted write shows at once");
+    assert_eq!(
+        config_in(&dir).remote,
+        Remote::Ask,
+        "a noted write shows at once"
+    );
 
     std::fs::write(dir.join("inbox.yml"), "media: {remote: auto, hosts: []}").unwrap();
     CONFIGS.expire();
@@ -1657,4 +1665,19 @@ async fn still_bytes_checks_host_address_and_image() {
         ..Default::default()
     };
     assert!(preview::still_bytes(&junk, GIPHY_HOSTS, url).await.is_err());
+}
+
+#[test]
+fn the_config_dir_is_the_teams_in_an_old_repo_and_the_roots_in_a_new_one() {
+    use crate::context_repo::{test_repo, ContextLayout};
+    let old = test_repo(ContextLayout::Old, &["web"]);
+    assert_eq!(
+        team_config_dir(old.path(), "web"),
+        old.path().join("web/config")
+    );
+    let new = test_repo(ContextLayout::New, &[]);
+    assert_eq!(
+        team_config_dir(new.path(), "web"),
+        new.path().join("config")
+    );
 }

@@ -485,7 +485,8 @@ fn content_relative(
 ) -> Result<String, String> {
     crate::context_repo::org_slug::require_valid_org_slug(org)?;
     let org_root = crate::context_repo::path_to_org_root(home, principal, org)?;
-    let content = crate::context_repo::path_to_team_content_dir(&org_root, team);
+    let content =
+        crate::context_repo::team_view_dir(&org_root, team, crate::context_repo::DirKind::Content);
     // Lexically first, then through symlinks (`/var` ⇄ `/private/var`, a
     // symlinked home): the same file spelled either way is inside.
     let lexical = Path::new(abs)
@@ -1256,6 +1257,48 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[test]
+    fn content_relative_is_against_the_teams_folder_in_an_old_repo_and_the_roots_in_a_new_one() {
+        let home = tempfile::tempdir().unwrap();
+        let org_root =
+            crate::context_repo::path_to_org_root(home.path(), &Principal::from(UID), ORG).unwrap();
+        let principal = Principal::from(UID);
+        let abs = |dir: &str| org_root.join(dir).join("guide/start.md");
+        // Old: the team's own content.
+        write_content(&org_root, "web", "guide/start.md");
+        crate::context_repo::invalidate_layout(&org_root);
+        let rel = content_relative(
+            home.path(),
+            &principal,
+            ORG,
+            "web",
+            abs("web/content").to_str().unwrap(),
+        );
+        assert_eq!(rel.unwrap(), "guide/start.md");
+        assert!(content_relative(
+            home.path(),
+            &principal,
+            ORG,
+            "web",
+            abs("content").to_str().unwrap()
+        )
+        .is_err());
+        // New: the repo-level content, whatever the team.
+        std::fs::remove_dir_all(org_root.join("web")).unwrap();
+        std::fs::create_dir_all(org_root.join("content/guide")).unwrap();
+        std::fs::create_dir_all(org_root.join("agents")).unwrap();
+        std::fs::write(org_root.join("content/guide/start.md"), "x").unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        let rel = content_relative(
+            home.path(),
+            &principal,
+            ORG,
+            "web",
+            abs("content").to_str().unwrap(),
+        );
+        assert_eq!(rel.unwrap(), "guide/start.md");
     }
 
     fn write_content(org_root: &Path, team: &str, rel: &str) -> PathBuf {
