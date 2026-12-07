@@ -11,6 +11,9 @@
  * 160 px: the order comes from how much each part shrinks, so it follows the header's own fit and
  * not the window's width.
  *
+ * A nested story workspace also starts with the breadcrumb (`workspace-breadcrumb.tsx`), which
+ * folds its middle crumbs before it takes more than 40% of the row.
+ *
  * Each part reads only what it shows: the chip reads the needs-you set narrowed to this story, so
  * another team's agent starting or asking re-renders the chip and nothing else here.
  */
@@ -31,6 +34,8 @@ import {
   useInboxSessionsStore,
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
+import { NO_PARENTS } from "@/features/workspaces-nav/lib/workspace-parents";
+import { repoKeyOf } from "@/features/workspaces-nav/lib/workspace-group-migration";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
 import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { StatusSelectorPopover } from "@/shared/components/status-selector-popover";
@@ -62,6 +67,7 @@ import { AbsentAgentsItem } from "./workspace-header-slot";
 import { partyReason, partyTarget } from "../lib/party-member";
 import { openPartyChat } from "../lib/open-party-tab";
 import { WorkspacePartyButton } from "./workspace-party-button";
+import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
 import {
   leadChain,
   mergedLine,
@@ -74,27 +80,66 @@ import {
 /** The header's row: its height is the one the tiles below are laid out under. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace when it is a story's. Any other workspace has no
- *  header row: the top row's active pill names it, and its room's Party chat opens with ⌥⌘G, as a
- *  Party tab in the tiles. The row is held while a story workspace is a tile on screen, so the tiles
- *  never move as a click makes it active and its header fills in. */
+/** The header of `teamKey`'s active workspace when it is a story's, or when it is nested or has
+ *  child workspaces, which get the breadcrumb alone. Any other workspace has no header row: the
+ *  top row's active pill names it, and its room's Party chat opens with ⌥⌘G, as a Party tab in the
+ *  tiles. The row is held while such a workspace is a tile on screen, so the tiles never move as a
+ *  click makes it active and its header fills in. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
     teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
   );
-  const storyTile = useViewerStore((s) => !!teamKey && storyTileOnScreen(s, teamKey));
+  const headed = useViewerStore((s) => !!teamKey && headedTileOnScreen(s, teamKey));
+  const breadcrumb = useBreadcrumb(teamKey, activeId);
   if (teamKey && workspace?.kind === "story" && workspace.storyId) {
     return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
   }
-  if (!storyTile) return null;
+  if (teamKey && activeId && breadcrumb) {
+    return <BreadcrumbHeader teamKey={teamKey} workspaceId={activeId} breadcrumb={breadcrumb} />;
+  }
+  if (!headed) return null;
   return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
 }
 
-/** Whether one of `teamKey`'s story workspaces is a leaf of the tiles on screen. */
-function storyTileOnScreen(s: ViewerState, teamKey: string): boolean {
+/** Whether one of `teamKey`'s story workspaces, or one that sits in the tree of workspaces, is a
+ *  leaf of the tiles on screen. */
+function headedTileOnScreen(s: ViewerState, teamKey: string): boolean {
   const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
-  return !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId && leaves.has(w.id));
+  const parents = s.workspaceParentsByRepo[repoKeyOf(teamKey)] ?? NO_PARENTS;
+  const placed = new Set([...Object.keys(parents), ...Object.values(parents)]);
+  return !!s.workspaces[teamKey]?.some(
+    (w) => leaves.has(w.id) && ((w.kind === "story" && w.storyId) || placed.has(w.id)),
+  );
+}
+
+/** A nested workspace's header: the breadcrumb alone, an F6 stop above the tiles. */
+function BreadcrumbHeader({
+  teamKey,
+  workspaceId,
+  breadcrumb,
+}: {
+  teamKey: string;
+  workspaceId: string;
+  breadcrumb: Breadcrumb;
+}) {
+  const landmarkRef = useLandmark("workspace-header");
+  return (
+    <div
+      ref={landmarkRef}
+      role="toolbar"
+      aria-label="Workspace header"
+      data-testid="workspace-header"
+      className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
+    >
+      <WorkspaceBreadcrumb
+        teamKey={teamKey}
+        workspaceId={workspaceId}
+        breadcrumb={breadcrumb}
+        cap={1}
+      />
+    </div>
+  );
 }
 
 /** The story's stage pill: a press opens the stage picker, as the CLI area's tile does. A
@@ -142,6 +187,7 @@ export function WorkspaceHeader({
   storyId: string;
 }) {
   const landmarkRef = useLandmark("workspace-header");
+  const breadcrumb = useBreadcrumb(teamKey, workspace.id);
   // Read again when the stage changes, from the stage picker or anywhere else.
   const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
   const title = facts.title ?? workspace.storyTitle ?? null;
@@ -156,6 +202,14 @@ export function WorkspaceHeader({
       data-testid="workspace-header"
       className={`${HEADER_ROW} flex items-center gap-2 overflow-hidden px-2 text-xs`}
     >
+      {breadcrumb && (
+        <WorkspaceBreadcrumb
+          teamKey={teamKey}
+          workspaceId={workspace.id}
+          breadcrumb={breadcrumb}
+          cap={0.4}
+        />
+      )}
       <LeadChain storyId={storyId} />
       <span className="shrink-0 font-medium" data-testid="workspace-header-id">
         {storyId}

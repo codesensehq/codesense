@@ -48,26 +48,18 @@ import { blockedLine } from "@/features/viewer/components/agents-tree-view";
 import { closeChip } from "@/features/viewer/components/open-work-strip";
 import { useTabFace } from "@/features/viewer/components/terminal-tab-bar";
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
-import {
-  projectedAgentStatus,
-  useAgentStatusOf,
-} from "@/features/viewer/hooks/use-agent-status-of";
+import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
 import { activityLine } from "@/features/viewer/lib/agent-list-search";
-import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
 import { agentRowLabel, formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
 import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
-import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
-import { leaveGroupFor } from "@/features/viewer/lib/group-menu";
 import {
   closeNamedWorkspaceTile,
   deleteNamedWorkspaceTile,
   duplicateNamedWorkspaceTile,
   nameNamedWorkspace,
   newNamedWorkspace,
-  openSavedNamedWorkspace,
-  showInPrimaryArea,
 } from "@/features/viewer/lib/named-workspaces-app";
 import {
   isMainSlot,
@@ -86,7 +78,6 @@ import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { questionFor } from "@/shared/lib/managed-session";
 import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
-import { basename } from "@/shared/lib/path";
 import { markOfAgentStatus, markWithAvailability } from "@/shared/lib/status-mark";
 import { agentStatusWord } from "@/shared/lib/terminal-dot-words";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
@@ -104,8 +95,8 @@ import type { AgentSessionRow } from "@/tauri/commands";
 import {
   agentsByWorkspace,
   buildWorkspaceList,
+  openWorkspaceInput,
   parseWorkspaceQuery,
-  type PlacedAgent,
   RECENT_LIMIT,
   type UsedAt,
   type WorkspaceListRow,
@@ -113,6 +104,8 @@ import {
   type WorkspaceSort,
   whenText,
 } from "../lib/workspace-list-model";
+import { openWorkspaceRow } from "../lib/open-workspace-row";
+import { ownMarkOf, placeAgents } from "../lib/workspace-marks";
 import {
   migrateWorkspaceGroups,
   moveWorkspace,
@@ -235,20 +228,6 @@ function useReveal(teamKey: string, activeId: string | undefined): Reveal | null
   );
 }
 
-/** Every running agent of the team with the workspace its tab sits in. */
-function placeAgents(nodes: readonly AgentTreeNode[]): PlacedAgent<AgentSessionRow>[] {
-  const out: PlacedAgent<AgentSessionRow>[] = [];
-  const walk = (list: readonly AgentTreeNode[]) => {
-    for (const node of list) {
-      if (node.row.alive && !node.scopeContext)
-        out.push({ workspaceId: node.workspace?.id ?? null, agent: node.row });
-      walk(node.children);
-    }
-  };
-  walk(nodes);
-  return out;
-}
-
 export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const named = useNamedWorkspaces();
   const workspaces = useTeamWorkspaces(teamKey);
@@ -261,18 +240,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const usedAt = useMemo<UsedAt>(() => new Map(Object.entries(usedRecord)), [usedRecord]);
   const [frozen, setFrozen] = useState<UsedAt | null>(null);
   const holds = useRef({ pointer: false, focus: false });
-  const openWorkspaces = useMemo(
-    () =>
-      workspaces.map((ws) => ({
-        id: ws.id,
-        name: ws.storyId ?? ws.storyTitle ?? (basename(ws.cwd) || undefined) ?? ws.id,
-        cwd: ws.cwd,
-        storyId: ws.storyId,
-        storyTitle: ws.storyTitle,
-        storyFilePath: ws.kind === "story" ? ws.storyFilePath : undefined,
-      })),
-    [workspaces],
-  );
+  const openWorkspaces = useMemo(() => workspaces.map(openWorkspaceInput), [workspaces]);
   const nodes = useAgentListNodes(teamKey);
   const agents = useMemo(() => agentsByWorkspace(placeAgents(nodes)), [nodes]);
   const agentNames = useMemo(
@@ -394,15 +362,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     [named, openWorkspaces],
   );
   const ownMark = useCallback(
-    (id: string): RollMark | undefined => {
-      let mark: RollMark | undefined;
-      for (const agent of agents.get(id) ?? NO_AGENTS) {
-        if (agent.sessionId && waiting.has(agent.sessionId)) return "needs";
-        const kind = markOfAgentStatus(projectedAgentStatus(agent));
-        if (kind === "thinking" || kind === "tool") mark = "working";
-      }
-      return mark;
-    },
+    (id: string): RollMark | undefined => ownMarkOf(agents.get(id) ?? NO_AGENTS, waiting),
     [agents, waiting],
   );
 
@@ -670,17 +630,7 @@ interface WorkspaceRowProps {
   forceOpen?: boolean;
 }
 
-/** Shows a row's workspace in the window's primary area, opening a saved one first; an open one
- *  another area shows moves there. */
-function openRow(teamKey: string, row: WorkspaceListRow): void {
-  if (row.named && !row.open) {
-    withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
-    return;
-  }
-  leaveGroupFor(teamKey, row.id);
-  showInPrimaryArea(teamKey, row.id);
-  activateAndFocusTrayWorkspace(teamKey, row.id);
-}
+const openRow = openWorkspaceRow;
 
 const WorkspaceRow = memo(function WorkspaceRow({
   teamKey,

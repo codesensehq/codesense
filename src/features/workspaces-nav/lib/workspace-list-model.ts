@@ -10,6 +10,7 @@
  */
 import { basename, dirname } from "@/shared/lib/path";
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
+import type { Workspace } from "@/shared/stores/viewer-store";
 
 import { NO_PARENTS, parentOf, type ParentMap } from "./workspace-parents";
 
@@ -57,6 +58,19 @@ export interface OpenWorkspaceInput {
   storyId?: string;
   storyTitle?: string;
   storyFilePath?: string;
+}
+
+/** An open workspace of the viewer's strip, as the list needs it: a story is named by its id or
+ *  title, any other by its folder. */
+export function openWorkspaceInput(ws: Workspace): OpenWorkspaceInput {
+  return {
+    id: ws.id,
+    name: ws.storyId ?? ws.storyTitle ?? (basename(ws.cwd) || undefined) ?? ws.id,
+    cwd: ws.cwd,
+    storyId: ws.storyId,
+    storyTitle: ws.storyTitle,
+    storyFilePath: ws.kind === "story" ? ws.storyFilePath : undefined,
+  };
 }
 
 /** A row with the child workspaces shown under it. */
