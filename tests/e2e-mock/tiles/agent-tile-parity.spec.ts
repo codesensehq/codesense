@@ -12,7 +12,7 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
 /**
  * Agents in tiles keep what the agent chat gives: with two or four agent tiles, each tile's
  * Chat | CLI flips on its own and keeps its view as focus moves between them, and an agent tile
- * at the 250 × 250 floor still shows its thread, composer, switch and Dev | Party rooms with
+ * at the 250 × 250 floor still shows its thread, composer, Chat | CLI rows and Dev | Party rooms with
  * nothing scrolling sideways.
  */
 
@@ -82,17 +82,39 @@ async function openWorld(page: Page, workers: number, viewport = { width: 2200, 
 }
 
 const tile = (page: Page, name: Worker) => page.locator(`[data-tile-body="${keyOf(name)}"]`);
-const radio = (page: Page, name: Worker, view: "chat" | "cli") =>
-  page.getByTestId(`chat-cli-switch-${sessionOf(name)}-${view}`);
+/** The tile's ⋯, where its Chat and CLI rows are the first two. */
+const moreOf = (page: Page, name: Worker) =>
+  page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.locator(`[data-tile-tab="${keyOf(name)}"]`) })
+    .getByRole("button", { name: /^More for/ });
+const viewRow = (page: Page, view: "chat" | "cli") =>
+  page.getByRole("menuitemcheckbox", { name: view === "chat" ? /^Chat/ : /^CLI/ });
+/** Opens the tile's ⋯ to read or pick a view row, then closes it if the run left it open. */
+async function withMenu(page: Page, name: Worker, run: () => Promise<void>) {
+  await moreOf(page, name).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await run();
+  if (await page.getByRole("menu").isVisible()) await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+}
+const pickView = (page: Page, name: Worker, view: "chat" | "cli") =>
+  withMenu(page, name, () => viewRow(page, view).click());
 const focusTile = (page: Page, name: Worker) =>
   tile(page, name)
     .locator(`[data-tile-tab="${keyOf(name)}"]`)
     .first()
     .click();
 
-/** The worker's tile shows `view`: its switch says so, and its composer shows or not. */
+/** The worker's tile shows `view`: its ⋯ rows say so, and its composer shows or not. */
 async function expectView(page: Page, name: Worker, view: "chat" | "cli") {
-  await expect(radio(page, name, view)).toHaveAttribute("aria-checked", "true");
+  await withMenu(page, name, async () => {
+    await expect(viewRow(page, view)).toHaveAttribute("aria-checked", "true");
+    await expect(viewRow(page, view === "chat" ? "cli" : "chat")).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
   const composer = tile(page, name).getByPlaceholder(`Message ${titled(name)}`);
   if (view === "chat") await expect(composer).toBeVisible();
   else await expect(composer).toBeHidden();
@@ -123,8 +145,8 @@ for (const count of [2, 4] as const) {
     const all = (view: "chat" | "cli") => Object.fromEntries(shown.map((name) => [name, view]));
     await expectViews(page, all("chat"));
 
-    // A click on one tile's switch flips that tile alone.
-    await radio(page, a, "cli").click();
+    // Picking one tile's CLI row flips that tile alone.
+    await pickView(page, a, "cli");
     await expectViews(page, { ...all("chat"), [a]: "cli" });
 
     // ⌘I flips the focused tile alone; the first keeps its CLI as focus leaves it.
@@ -218,7 +240,7 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
   expect(box.width).toBeGreaterThanOrEqual(250);
   expect(box.height).toBeGreaterThanOrEqual(250);
 
-  // The thread's latest message, the composer and both halves of the switch, inside the frame.
+  // The thread's latest message, the composer and the ⋯ (its menu holds the Chat and CLI rows), inside the frame.
   const inFrame = async (locator: ReturnType<Page["locator"]>) => {
     await expect(locator).toBeVisible();
     const at = (await locator.boundingBox())!;
@@ -230,15 +252,14 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
   await inFrame(composer);
   await composer.fill("Which caller retries twice?");
   await expect(composer).toHaveValue("Which caller retries twice?");
-  await inFrame(radio(page, "scout", "chat"));
-  await inFrame(radio(page, "scout", "cli"));
+  await inFrame(moreOf(page, "scout"));
+  await expect(page.getByTestId(`chat-cli-switch-${sessionOf("scout")}`)).toHaveCount(0);
+  await withMenu(page, "scout", async () => {
+    await expect(viewRow(page, "chat")).toBeVisible();
+    await expect(viewRow(page, "cli")).toBeVisible();
+  });
 
-  // The Chat icon counts the agent's direct mail alone (none unread here), with no Party badge,
-  // and the chat's Dev | Party rooms switch to the room, all inside the frame.
-  const chat = radio(page, "scout", "chat");
-  await expect(chat.locator("[data-party-count]")).toHaveCount(0);
-  await expect(chat).not.toHaveAccessibleName(/Party chat/);
-  await expect(chat).toHaveText("");
+  // The chat's Dev | Party rooms switch to the room, inside the frame.
   const rooms = body.getByTestId("chat-overlay-rooms");
   await inFrame(rooms);
   await rooms.getByRole("radio", { name: "Party" }).click();
