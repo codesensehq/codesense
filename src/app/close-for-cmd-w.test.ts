@@ -9,7 +9,11 @@ vi.mock("@tauri-apps/api/event", async (importActual) => ({
   emitTo,
 }));
 
-import { closeForCmdW, type MainCmdWCases } from "./close-for-cmd-w";
+const area = vi.hoisted(() => ({ close: vi.fn(() => false), tile: vi.fn(() => false) }));
+vi.mock("@/features/shell/file-area/file-area", () => ({ closeFocusedFileAreaTab: area.close }));
+vi.mock("@/features/viewer/lib/tile-key-actions", () => ({ closeFocusedTab: area.tile }));
+
+import { closeForCmdW, mainCmdWCases, type MainCmdWCases } from "./close-for-cmd-w";
 
 /** `main`'s cases with none applying; `calls` records each effect. */
 function cases(over: Partial<MainCmdWCases> = {}): MainCmdWCases & { calls: string[] } {
@@ -79,6 +83,28 @@ describe("⌘W in main", () => {
 
   it("passes with nothing to close, so the window closes", () => {
     expect(closeForCmdW({ window: "main", cases: cases() })).toBe("pass");
+  });
+});
+
+describe("⌘W with focus in the file area", () => {
+  it("closes the area's shown tab before any tile's, and a tile's when focus is not in the area", () => {
+    area.close.mockReturnValueOnce(true);
+    expect(mainCmdWCases().closeFocusedTile()).toBe(true);
+    expect(area.tile).not.toHaveBeenCalled();
+    area.tile.mockReturnValueOnce(true);
+    expect(mainCmdWCases().closeFocusedTile()).toBe(true);
+    expect(area.tile).toHaveBeenCalledOnce();
+  });
+
+  it("ends ⌘W there: no terminal, file tab or workspace hop runs after it", () => {
+    const c = cases({
+      closeFocusedTile: () => true,
+      terminalFocused: () => true,
+      activeFileTab: () => "/a.md",
+      rootToFocus: () => "root-1",
+    });
+    expect(closeForCmdW({ window: "main", cases: c })).toBe("handled");
+    expect(c.calls).toEqual([]);
   });
 });
 
