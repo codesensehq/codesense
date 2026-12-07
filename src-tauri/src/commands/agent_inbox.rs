@@ -1688,6 +1688,28 @@ pub(crate) async fn send_message_stored_with(
         inbox::request_payload_hash(&payload)
     });
     let sessions = host.sessions().await?;
+    // `role:<id>` is the role's queue, not a session: it reaches the current holder, or
+    // waits for the next one. `role:human` is the human, as it is for a `replyTo`.
+    let mut to = to;
+    if let ReplyTo::Role(role) = ReplyTo::parse(to) {
+        if role.eq_ignore_ascii_case(HUMAN) {
+            to = HUMAN;
+        } else {
+            let send = RoleMail {
+                role,
+                text,
+                attach_file,
+                on_click,
+                content_type,
+                reply_to,
+                summary,
+                request_id,
+                story_id: story_id.as_deref(),
+                has_media: media.is_some() || local_image.is_some(),
+            };
+            return Ok((send_to_role(host, &sessions, session_id, send).await?, None));
+        }
+    }
     let Some(to) = recipient_address(&**host, &sessions, to) else {
         return Ok((
             SendResult::invalid(format_args!(
@@ -1776,6 +1798,83 @@ pub(crate) async fn send_message_stored_with(
         result
     };
     Ok((result, stored))
+}
+
+/// What `send_message` hands to a role's queue.
+struct RoleMail<'a> {
+    role: &'a str,
+    text: &'a str,
+    attach_file: Option<&'a str>,
+    on_click: Option<MessageOnClick>,
+    content_type: Option<inbox::MessageContentType>,
+    reply_to: Option<&'a str>,
+    summary: Option<&'a str>,
+    request_id: Option<&'a str>,
+    story_id: Option<&'a str>,
+    has_media: bool,
+}
+
+/// Queue a `send_message` for the role `mail.role` in the sender's team, exactly as
+/// `send_role_message` does: the current holder is offered the mail and claims it, and with
+/// no holder it waits for the next `register_role` or `role_take`. A clashing role id
+/// (`<team>/<role>`) reaches the team that owns it.
+async fn send_to_role(
+    host: &Arc<dyn InboxHost>,
+    sessions: &KnownSessions,
+    caller: Caller<'_>,
+    mail: RoleMail<'_>,
+) -> Result<SendResult, String> {
+    if mail.role.is_empty() {
+        return Ok(SendResult::invalid(
+            "\"role:\" names no role; pass role:<id>",
+        ));
+    }
+    if mail.has_media {
+        return Ok(SendResult::invalid(
+            "a picture can't go to a role's queue; send it to a session",
+        ));
+    }
+    let sender = match caller_handle(sessions, caller) {
+        Ok(sender) => sender,
+        Err(message) => return Ok(SendResult::invalid(message)),
+    };
+    let location = match sender.as_deref() {
+        Some(sender) => session_store(&**host, sender).await?,
+        None => active_store(&**host).await?,
+    };
+    let reply_to = match reply_to_address(&**host, sessions, mail.reply_to) {
+        Ok(address) => address,
+        Err(message) => return Ok(SendResult::invalid(message)),
+    };
+    let from = sender.unwrap_or_else(|| HUMAN.to_string());
+    let (team, path, role) =
+        super::role_inbox::route_send(location.team, location.path, mail.role.to_string()).await?;
+    let send = super::role_inbox::RoleSend {
+        sender: from.clone(),
+        role,
+        text: mail.text.to_string(),
+        request_id: mail.request_id.map(str::to_string),
+        attach_file: mail
+            .attach_file
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        on_click: mail.on_click,
+        content_type: mail.content_type,
+        reply_to,
+        summary: mail.summary.map(str::to_string),
+        story_id: mail.story_id.map(str::to_string),
+    };
+    let outcome = super::role_inbox::send_role_and_notify(path, send, |role, message_id| {
+        host.inbox_event(InboxEvent::new(InboxChange::Stored, &team, [message_id]));
+        host.role_message_queued(&team, role, message_id, &from);
+        host.roles_changed();
+    })
+    .await?;
+    Ok(match outcome["status"].as_str() {
+        Some("sent") => SendResult::sent(outcome["messageId"].as_i64().unwrap_or_default()),
+        Some("conflict") => SendResult::invalid("that requestId was used for a different message"),
+        _ => SendResult::invalid(outcome["message"].as_str().unwrap_or("the role mail was refused")),
+    })
 }
 
 /// Return the original stored lane and hint before any live-session or role checks.

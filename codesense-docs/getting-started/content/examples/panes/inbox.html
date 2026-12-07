@@ -2638,10 +2638,18 @@
           (m.from === human &&
             m.messageId <= sentArchivedThrough[historyKey(m.conversation, m.team || activeTeam)]);
         const participant = (key) => (crossTeam && key?.startsWith("[") ? JSON.parse(key)[2] : key);
-        const conversationKey = (key, team) =>
-          crossTeam && key !== human && !isRole(key)
-            ? JSON.stringify([team.org, team.team, key])
-            : key;
+        // A conversation with a session that holds a role is the role's: one thread that goes
+        // on when another session takes the role over.
+        const heldRole = (key, team) =>
+          (crossTeam ? rolesFor(team || activeTeam) : roles).find((r) =>
+            r.registrations.some((holder) => holder.live && holder.instanceId === key),
+          )?.role;
+        const conversationKey = (key, team) => {
+          if (key === human || isRole(key)) return key;
+          const role = heldRole(key, team);
+          if (role) return "#" + role;
+          return crossTeam ? JSON.stringify([team.org, team.team, key]) : key;
+        };
         const writeTeam = (team) => (crossTeam ? team : {});
         const distinctTeams = (ms) => [
           ...new Map(ms.map((m) => [teamKey(m.team), m.team])).values(),
@@ -2731,7 +2739,7 @@
         }
         function defaultRecipient(t) {
           if (!t.messages.length) return participant(t.key);
-          if (crossTeam && isRole(t.key)) return t.key;
+          if (isRole(t.key)) return t.key;
           const lastInbound = [...t.messages].reverse().find((m) => m.toHuman && m.from !== human);
           return lastInbound ? replyTarget(lastInbound) : toKey(t.last);
         }
@@ -4496,13 +4504,15 @@
           $("thread-meta").textContent = t
             ? t.messageCount + (t.messageCount === 1 ? " message" : " messages")
             : "Choose who to message";
-          if (crossTeam && t && isRole(t.key))
-            $("thread-meta").textContent =
-              "role in " +
-              threadLabel(t) +
-              (roleHolders(t.key)
-                ? " · " + roleHolders(t.key) + " holds it in " + teamLabel(composeTeam)
-                : "");
+          if (t && isRole(t.key)) {
+            const holders = roleHolders(t.key);
+            const waiting = "no one right now · messages will wait";
+            $("thread-meta").textContent = crossTeam
+              ? "role in " +
+                threadLabel(t) +
+                (holders ? " · " + holders + " holds it in " + teamLabel(composeTeam) : " · " + waiting)
+              : $("thread-meta").textContent + " · " + (holders ? "held by " + holders : waiting);
+          }
           $("archive-thread").hidden = !t;
           $("goto-thread").hidden = !sessionTarget();
           const nodes = [];

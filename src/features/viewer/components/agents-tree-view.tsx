@@ -124,6 +124,7 @@ import {
   agentRowNames,
   formatElapsed,
   isHeadlessSession,
+  roleRowNames,
 } from "@/features/viewer/lib/agent-row-presentation";
 import type {
   PanePlan,
@@ -3149,7 +3150,7 @@ const AgentListRow = memo(function AgentListRow({
   );
   const model = useRowModel(row);
   const needsYou = isNeedsYouStatus(status);
-  const names = agentRowNames(row);
+  const names = roleRowNames(agentRowNames(row), facts.holds);
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
   const face = resolveAgentFace(row, { name: label, choice: facts.choice, faces: facts.faces });

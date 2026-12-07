@@ -1427,6 +1427,51 @@ describe("human inbox pane through the real bridge", () => {
     });
   });
 
+  describe("a role's thread", () => {
+    const holding = (live: boolean) => async (cmd: string, args?: Record<string, any>) =>
+      cmd === "agent_read_roles"
+        ? {
+            roles: [
+              {
+                role: "docs",
+                roleName: "Docs",
+                registrations: [{ live, instanceId: "Mia", instanceName: "Mia" }],
+              },
+            ],
+          }
+        : stubTauri(cmd, args);
+
+    it("files the holder's conversation under the role, names the holder and replies to the role", async () => {
+      messages = [
+        row(1, "Mia"),
+        row(2, "human", null, { toHuman: false, unread: false, delivery: { state: "pending" } }),
+      ];
+      messages[1]!.to = "role:docs";
+      tauriInvoke.mockImplementation(holding(true));
+      const p = await openInbox(false);
+      await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
+      await openThread(p, "#docs");
+      expect(el(p, "thread-meta").textContent).toContain("held by Mia");
+      expect(el(p, "recipient").textContent).toBe("#docs");
+      type(p, "Go ahead");
+      fireEvent.click(el(p, "send"));
+      await waitFor(() => expect(calls("send_inbox_as_human")).toHaveLength(1));
+      expect(calls("send_inbox_as_human")[0][1]).toMatchObject({ to: "#docs", text: "Go ahead" });
+    });
+
+    it("says no one holds the role and messages will wait", async () => {
+      messages = [
+        row(2, "human", null, { toHuman: false, unread: false, delivery: { state: "pending" } }),
+      ];
+      messages[0]!.to = "role:docs";
+      tauriInvoke.mockImplementation(holding(false));
+      const p = await openInbox(false);
+      await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
+      await openThread(p, "#docs");
+      expect(el(p, "thread-meta").textContent).toContain("no one right now · messages will wait");
+    });
+  });
+
   it("derives queued and ended state from live sessions and offers the ended session's role", async () => {
     const p = await openInbox();
     await openThread(p);

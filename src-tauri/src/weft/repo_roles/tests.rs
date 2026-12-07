@@ -479,3 +479,60 @@ fn a_lease_only_grows_across_holders_and_names_every_former_session() {
     assert_eq!(holds[0].lease, two.lease);
     assert_eq!(holds[0].former_sessions, vec!["tab-1", "tab-2"]);
 }
+
+#[test]
+fn mail_waits_for_the_next_take_and_accepted_work_passes_to_the_new_holder() {
+    let org = Org::new();
+    let roles = org.roles("alpha");
+    let me = RegisterOptions::default();
+    let first = roles.register("boss", "one", &me, NOW).unwrap();
+    send(&roles.teams[0].1, "boss", "accepted before the handoff");
+    send(&roles.teams[0].1, "boss", "claimed but not accepted");
+    let got = roles
+        .claim("boss", "one", first.generation, 1, NOW, 60)
+        .unwrap();
+    assert_eq!(texts(&got), vec!["accepted before the handoff"]);
+    roles
+        .accept(
+            got[0].delivery_id,
+            &got[0].claim_token,
+            "one",
+            first.generation,
+            AcceptKind::Work,
+            "",
+            NOW,
+        )
+        .unwrap();
+    let unaccepted = roles
+        .claim("boss", "one", first.generation, 1, NOW, 60)
+        .unwrap();
+    assert_eq!(texts(&unaccepted), vec!["claimed but not accepted"]);
+
+    // The holder leaves; mail sent with no holder waits.
+    assert_eq!(
+        roles.release("boss", "one", first.generation, NOW + 1).unwrap(),
+        1,
+        "the claimed, unaccepted mail goes back to the queue"
+    );
+    send(&roles.teams[0].1, "boss", "sent to no one");
+
+    let second = roles.register("boss", "two", &me, NOW + 2).unwrap();
+    assert_eq!(second.pending_count, 2);
+    assert_eq!(
+        second.accepted_unacked.len(),
+        1,
+        "the accepted work is the new holder's to finish"
+    );
+    let next = roles
+        .claim("boss", "two", second.generation, 10, NOW + 2, 60)
+        .unwrap();
+    assert_eq!(
+        texts(&next),
+        vec!["claimed but not accepted", "sent to no one"],
+        "the queue is delivered once; the accepted work is not delivered again"
+    );
+    assert_eq!(
+        second.accepted_unacked[0].delivery_id, got[0].delivery_id,
+        "the accepted work handed over is the one the first holder accepted"
+    );
+}
