@@ -108,7 +108,7 @@ test("focusing a file's tile selects its row and scrolls the tree to it @p0", as
   await expect.poll(() => selectedRows(page)).toEqual([EARLY]);
 });
 
-test("a double-click on a file's tab pill in the file area reveals its row @p0", async ({
+test("a double-click on a file's tab pill in the file area renames it instead of revealing its row @p0", async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -133,10 +133,9 @@ test("a double-click on a file's tab pill in the file area reveals its row @p0",
     .getByRole("tab", { name: /^note-02/ });
   await expect(pill).toBeVisible({ timeout: 30_000 });
 
-  // The tree scrolls away from the file, then the pill's double-click brings it back.
-  await scrollNav(page, "bottom");
-  await expect(row(page, EARLY)).toHaveCount(0);
+  // A file's tab renames on a double-click now; the tree's reveal is the focus-driven one above.
   await pill.dblclick();
-  await expect(row(page, EARLY)).toBeInViewport({ timeout: 10_000 });
-  await expect.poll(() => selectedRows(page)).toEqual([EARLY]);
+  await expect(page.getByRole("textbox", { name: "Tab name" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("textbox", { name: "Tab name" })).toHaveCount(0);
 });
