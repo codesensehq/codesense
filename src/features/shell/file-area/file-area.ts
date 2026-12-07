@@ -48,6 +48,7 @@ import {
   type FileAreaSide,
   type FileAreaState,
 } from "@/shared/stores/file-area-state";
+import { useFileAreaExpand } from "@/shared/stores/file-area-expand";
 import { closedOf } from "@/shared/stores/layout-store-client";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -210,6 +211,17 @@ export function setFileAreaHidden(hidden: boolean): boolean {
   write(hideInFileArea(area, hidden));
   if (!hidden) focusFileArea();
   else if (hadFocus) refocusMain();
+  return true;
+}
+
+/** Expands the area to fill main's row, or restores it: the one expand key's (⇧⌘M) action while
+ *  focus is in the area, and the header's box button. False (nothing changes) unless the area
+ *  shows beside a workspace, which is all there is to give its room to. */
+export function toggleFileAreaExpanded(): boolean {
+  const area = areaNow();
+  if (!isFileAreaOpen(area) || area.hidden || !hasWorkspace()) return false;
+  const { expanded, set } = useFileAreaExpand.getState();
+  set(!expanded);
   return true;
 }
 
@@ -395,6 +407,7 @@ export function takeTabIntoFileArea(key: string, at: number = areaNow().tabs.len
 /** Forgets what the area closed, so each test starts with nothing to reopen. */
 export function resetFileAreaForTests(): void {
   closedTabs = [];
+  useFileAreaExpand.getState().set(false);
   moved.clear();
   setLayoutRestoredListener(null);
 }

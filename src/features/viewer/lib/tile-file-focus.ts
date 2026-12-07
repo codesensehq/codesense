@@ -21,7 +21,7 @@ import { focusedFileAreaKey } from "@/features/shell/file-area/file-area";
 import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
 import { isMarkdownFile, readTileDocFile } from "./tile-doc-file";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
-import { setTileFilePanel } from "./tile-file-panels";
+import { isTilePanelOpenNow, setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
 
 /** The key of the file the file area shows with focus in it, else the focused tile of `teamKey`, or null: the flag is off, focus is
@@ -42,6 +42,17 @@ export function openFindInFocusedFileTile(teamKey = getActiveTeamKey()): boolean
   const key = focusedFileTileKey(teamKey);
   if (!key) return false;
   setTileFilePanel(key, "find", true);
+  return true;
+}
+
+/** The Metadata hotkey with a file tile focused: opens its band, or closes it while it is open (a
+ *  tile that is editing has none). False when no file tile is focused. */
+export function toggleMetadataInFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+  const key = focusedFileTileKey(teamKey);
+  if (!key) return false;
+  const copy = focusedFileAreaKey() ? "area" : "tiles";
+  if (isTileFileEditing(key, copy)) return true;
+  setTileFilePanel(key, "metadata", !isTilePanelOpenNow(key, "metadata"));
   return true;
 }
 

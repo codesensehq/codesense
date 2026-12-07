@@ -90,7 +90,12 @@ import {
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
-import { reopenFileAreaTab, toggleFileArea } from "@/features/shell/file-area/file-area";
+import {
+  isFocusInFileArea,
+  reopenFileAreaTab,
+  toggleFileArea,
+  toggleFileAreaExpanded,
+} from "@/features/shell/file-area/file-area";
 import { requestSendList } from "@/features/shell/file-area/file-area-send";
 import {
   focusActiveWorkspaceTerminal,
@@ -130,7 +135,10 @@ import {
   isRightSlot,
 } from "@/features/viewer/lib/terminal-column";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
-import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
+import {
+  exportFocusedFileTile,
+  toggleMetadataInFocusedFileTile,
+} from "@/features/viewer/lib/tile-file-focus";
 import {
   clearFocusedTerminal,
   findInFocusedTerminal,
@@ -1101,6 +1109,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
+      // Focus in the file area expands the area over main's row, or restores it.
+      if (isFocusInFileArea() && toggleFileAreaExpanded()) return;
       // With tiles on, the focused tile expands in place (nothing is saved).
       if (toggleTileExpand()) return;
       // One key in and out: the workspace view → Expanded → Expanded · all tabs,
@@ -1860,6 +1870,21 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: tileKeysOn,
     run: () => {
       toggleFileArea();
+    },
+  },
+  {
+    // Opens the focused file tile's Metadata band, or closes it: the ⋯ menu's Metadata row, by key.
+    // The band's own × closes it too.
+    id: "viewer.toggle-file-metadata",
+    label: "Toggle File Metadata",
+    defaultKeystroke: "CmdOrCtrl+Alt+P",
+    scope: "team",
+    windowScope: "focused",
+    palette: "View",
+    satellite: shellRunsHere,
+    available: tileKeysOn,
+    run: () => {
+      toggleMetadataInFocusedFileTile();
     },
   },
   {
