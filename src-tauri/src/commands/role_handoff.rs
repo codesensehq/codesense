@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::agent_inbox::{AppInboxHost, InboxHost};
 use super::await_blocking;
 use super::dashboard_launch::LaunchTeam;
-use super::role_inbox::{role_store_paths, RoleStorePaths};
+use super::role_inbox::RoleStorePaths;
 use crate::agents::handoff::{self, Handoff};
 use super::workspace_open::{ActiveTeam, OpenRequest, OpenStatus};
 use crate::weft::repo_roles::swap::{
@@ -565,7 +565,7 @@ pub(crate) fn refuse_frozen_role_note(path: &std::path::Path) -> Result<(), Stri
         return Ok(());
     };
     run_scoped(app, move |app| async move {
-        frozen_in(&app, Some(&content), &id).await
+        frozen_in(&app, Some(content), &id).await
     })
 }
 
