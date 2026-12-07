@@ -23,6 +23,8 @@ import { blobToBase64 } from "@/shared/lib/blob-to-base64";
 import { canvasPngPath } from "@/shared/lib/viewer-file-type";
 import type { ResolverContext } from "@/shared/hooks/use-resolver-context";
 import { logger } from "@/shared/lib/logger";
+import { getErrorMessage } from "@/shared/lib/error-message";
+import { noteOwnWrite, setFileSaveState } from "@/shared/tiling/file-save-state";
 import { libraryEnvelope, packBlob } from "@/features/dashboard/lib/canvas-library-merge";
 import type { ExcalidrawScene } from "./excalidraw-viewer";
 import { sceneForLoad } from "@/features/dashboard/lib/excalidraw-scene";
@@ -227,7 +229,11 @@ export default function ExcalidrawCanvas({
           const writtenSig = args[1] as string;
           try {
             const gen = adoptGenRef.current;
+            // The tab bar's save state, and the watcher's stamp for this write is not an outside one.
+            setFileSaveState(filePath, { kind: "saving" });
+            noteOwnWrite(filePath);
             await writer.writeText(filePath, content, adoptedRef.current);
+            noteOwnWrite(filePath);
             // The disk now holds what was written, whatever the user drew since.
             if (adoptGenRef.current === gen) adoptedRef.current = content;
             // Advance the disk baseline only if the canvas still holds exactly
@@ -236,7 +242,13 @@ export default function ExcalidrawCanvas({
             // — `liveSig` has moved on, so skipping here prevents a stale write
             // from corrupting dirty/echo tracking for the rest of the session.
             if (liveSigRef.current === writtenSig) diskSigRef.current = writtenSig;
+            // A scene drawn while this write was out is still to be saved.
+            setFileSaveState(
+              filePath,
+              liveSigRef.current === writtenSig ? { kind: "saved" } : { kind: "edited" },
+            );
           } catch (e) {
+            setFileSaveState(filePath, { kind: "error", message: getErrorMessage(e) });
             toast.error("Couldn't save canvas changes to disk.", {
               id: `excalidraw-save-error:${filePath}`,
             });
@@ -369,6 +381,7 @@ export default function ExcalidrawCanvas({
         return;
       }
       liveSigRef.current = sig;
+      setFileSaveState(filePath, { kind: "edited" });
       save.trigger(json, sig);
       // SW-SC-2: same signature gate drives the PNG — schedule a render of the
       // current scene (exportToBlob wants a non-null files map).

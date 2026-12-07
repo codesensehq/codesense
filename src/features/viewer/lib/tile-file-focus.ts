@@ -20,7 +20,7 @@ import { focusedFileAreaKey } from "@/features/shell/file-area/file-area";
 
 import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
 import { isMarkdownFile, readTileDocFile } from "./tile-doc-file";
-import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
+import { isTileFileEditing, toggleTileFileEditing } from "./tile-file-edit";
 import { isTilePanelOpenNow, setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
 
@@ -56,7 +56,7 @@ export function toggleMetadataInFocusedFileTile(teamKey = getActiveTeamKey()): b
   return true;
 }
 
-/** ⌘E with a file tile focused: a markdown file's tile edits (an HTML file has no Edit). False
+/** ⌘E with a file tile focused: a markdown file's tile toggles its source mode (an HTML file has none). False
  *  when no file tile is focused, so the caller keeps today's edit. */
 export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const key = focusedFileTileKey(teamKey);
@@ -64,8 +64,7 @@ export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const ref = tileRefOfKey(key);
   // Focus in the file area edits the area's copy; a file also in the tiles keeps its own mode.
   const copy = focusedFileAreaKey() ? "area" : "tiles";
-  if (ref?.kind === "file" && isMarkdownFile(ref.path) && !isTileFileEditing(key, copy))
-    setTileFileEditing(key, true, copy);
+  if (ref?.kind === "file" && isMarkdownFile(ref.path)) toggleTileFileEditing(key, copy);
   return true;
 }
 

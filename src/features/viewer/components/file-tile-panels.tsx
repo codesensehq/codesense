@@ -6,7 +6,8 @@
  * isn't editing (raw edit is the one frontmatter writer, as in the viewer); and the "Relate a
  * file…" picker. A click anywhere in the tile outside a frame focuses its panels, which focuses
  * the tile (`tile-focus-feed.ts`), as a click in the viewer focuses its content. The body keeps its place in the tree as a
- * panel opens or closes, so it never remounts. A file tile never holds a read-only layered doc,
+ * panel opens or closes, so it never remounts. Under the body, a line says when an outside change
+ * reloaded the file (`FileTileFooter`). A file tile never holds a read-only layered doc,
  * so the band opens writable.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
@@ -21,8 +22,10 @@ import { listSourceReposForTeam, type SourceRepoOption } from "@/tauri/commands"
 
 import type { TileDocFile } from "../lib/tile-doc-file";
 import { useFileCopy } from "../lib/tile-file-copy";
+import { useDirtyTileFiles } from "../lib/tile-dirty-guard";
 import { useTileFileEditing } from "../lib/tile-file-edit";
 import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
+import { FileTileFooter } from "./file-tile-footer";
 import { FindBar } from "./find-bar";
 import { MetadataBand } from "./metadata-band";
 import { QuickOpenDialog } from "./quick-open-dialog";
@@ -37,7 +40,9 @@ interface Props {
 export function FileTilePanels({ tileKey, file, children }: Props) {
   const metadataOpen = useTileFilePanel(tileKey, "metadata");
   const findOpen = useTileFilePanel(tileKey, "find");
-  const editing = useTileFileEditing(tileKey, useFileCopy());
+  const copy = useFileCopy();
+  const editing = useTileFileEditing(tileKey, copy);
+  const dirty = useDirtyTileFiles(copy).has(tileKey);
   const panelsRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // Edit closes find: the editor has its own, and find's marks never land in it.
@@ -62,9 +67,11 @@ export function FileTilePanels({ tileKey, file, children }: Props) {
         scopeName={basename(file.filePath)}
       />
       {metadataOpen && !editing && <TileMetadataBand tileKey={tileKey} file={file} />}
-      <div ref={bodyRef} className="relative min-h-0 flex-1">
-        {children}
-      </div>
+      <FileTileFooter path={file.filePath} dirty={dirty}>
+        <div ref={bodyRef} className="relative h-full min-h-0">
+          {children}
+        </div>
+      </FileTileFooter>
       <TileRelatePicker tileKey={tileKey} file={file} />
     </div>
   );

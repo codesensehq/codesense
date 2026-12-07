@@ -54,6 +54,7 @@ import { ImageViewer } from "@/features/dashboard/components/image-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
+import { FileTileFooter } from "@/features/viewer/components/file-tile-footer";
 import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
@@ -345,11 +346,13 @@ export function ExcalidrawDocBody({ tileKey }: { tileKey: string }) {
   if (!file) return null;
   return (
     <ViewerPath filePath={file.filePath}>
-      <ExcalidrawViewer
-        filePath={file.filePath}
-        teamContentPath={file.teamContentPath}
-        refreshKey={0}
-      />
+      <FileTileFooter path={file.filePath}>
+        <ExcalidrawViewer
+          filePath={file.filePath}
+          teamContentPath={file.teamContentPath}
+          refreshKey={0}
+        />
+      </FileTileFooter>
     </ViewerPath>
   );
 }

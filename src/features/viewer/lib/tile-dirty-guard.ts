@@ -9,8 +9,9 @@
  * - The close: a check registered with `registerBeforeClose`, so every tile close (a tab's ✕ or
  *   its unsaved dot, ⌘W, Close Others, a verb) asks before the tab leaves its cell, by the copy
  *   being closed (`scope.inArea`: the area's, else the tiles'). A dirty file
- *   asks through the scope's `ask` ("Discard"); with no asker it refuses, naming the files and
- *   the fix (`confirm`, a verb's `{discard:true}`). The check drops no mark: the close drops it
+ *   saves first (`flushTileFile`), with no dialog; a save that fails keeps the tab and says why. A
+ *   file with no editor to save asks through the scope's `ask` ("Discard"); with no asker it
+ *   refuses, naming the files and the fix (`confirm`, a verb's `{discard:true}`). The check drops no mark: the close drops it
  *   once the tab has left its cell (`tile-terminal-close.ts`, the tile keys), so a close that a
  *   later check refuses, or that fails, keeps the dot and the keep-alive.
  * - The host's keep-alive: a keep predicate, dirty in any copy, so a dirty file's body is never evicted, even when
@@ -34,6 +35,7 @@ import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
 import { FILE_COPIES, type FileCopy } from "./tile-file-edit";
+import { flushTileFile, hasTileFlush } from "./tile-save-flush";
 
 const dirty: Record<FileCopy, Set<string>> = { area: new Set(), tiles: new Set() };
 const closing = new Set<string>();
@@ -145,7 +147,23 @@ const confirmClose: BeforeCloseCheck = async (tileKeys, { ask, confirm, inArea }
   const held = inArea ? tileKeys : tileKeys.flatMap(tabsHeldBy);
   const unsaved = [...new Set(held)].filter((k) => dirty[copy].has(k));
   if (unsaved.length === 0) return CLOSED;
-  const files = unsaved.map(fileName);
+  // A tile with an editor saves first; a save that fails keeps the tab, with its error in words.
+  const saved = await Promise.all(
+    unsaved.map(async (k) => (hasTileFlush(k, copy) ? await flushTileFile(k, copy) : undefined)),
+  );
+  const failed = unsaved.flatMap((k, i) => (typeof saved[i] === "string" ? [k] : []));
+  if (failed.length > 0) {
+    for (const key of tileKeys) closing.delete(key);
+    return {
+      closed: false,
+      reason: "saveFailed",
+      fix: `Couldn't save ${failed.map(fileName).join(", ")}: ${saved.find((r) => typeof r === "string")}`,
+      files: failed.map(fileName),
+    };
+  }
+  const left = unsaved.filter((_, i) => saved[i] === undefined);
+  if (left.length === 0) return CLOSED;
+  const files = left.map(fileName);
   const discard =
     confirm ||
     (!!ask &&

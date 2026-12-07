@@ -364,15 +364,31 @@ export function TileTabBar({
     ) : (
       (ownMenu ?? columnMenu)
     );
+  // Under the folders threshold the bar keeps its controls, ⋯ and ✕; expand and minimize fold into ⋯.
+  const narrow = !fit.folders;
+  const foldExpand = narrow ? column?.expand : undefined;
+  const foldMinimize = narrow ? onMinimize : undefined;
+  const foldsControls = !!(foldExpand || foldMinimize);
   const menu =
-    hide && hideInMenu ? (
+    (hide && hideInMenu) || foldsControls ? (
       <>
         {withColumn}
         {withColumn && <DropdownMenuSeparator />}
-        <DropdownMenuItem onSelect={hide.onHide}>
-          {hide.label}
-          <DropdownMenuShortcut>{hide.keys}</DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {hide && hideInMenu && (
+          <DropdownMenuItem onSelect={hide.onHide}>
+            {hide.label}
+            <DropdownMenuShortcut>{hide.keys}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+        {foldExpand && (
+          <DropdownMenuItem onSelect={foldExpand.onToggle}>
+            {foldExpand.label}
+            <DropdownMenuShortcut>{foldExpand.keys}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+        {foldMinimize && (
+          <DropdownMenuItem onSelect={foldMinimize}>Minimize group</DropdownMenuItem>
+        )}
       </>
     ) : (
       withColumn
@@ -936,7 +952,7 @@ export function TileTabBar({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {column?.expand && (
+        {column?.expand && !foldExpand && (
           <InfoTip
             label={`${column.expand.expanded ? "Restore" : "Expand"} ${column.expand.keys}`}
             side="bottom"
@@ -974,7 +990,7 @@ export function TileTabBar({
             </button>
           </InfoTip>
         )}
-        {onMinimize && (
+        {onMinimize && !foldMinimize && (
           <button
             type="button"
             aria-label="Minimize group"

@@ -13,7 +13,7 @@ import {
 } from "./fixtures/file-tiles";
 
 /**
- * One file shown twice, in the file area and in main's workspace: Edit on one copy turns only that
+ * One file shown twice, in the file area and in main's workspace: Edit source on one copy turns only that
  * copy to the editor, and the other keeps previewing, so one tab can read while the other edits.
  */
 
@@ -93,8 +93,11 @@ const navRow = (page: Page, name: string) =>
 
 const area = (page: Page) => page.getByTestId("file-area");
 const areaEditor = (page: Page) => area(page).locator(".cm-content");
-const editIn = (scope: ReturnType<Page["locator"]>) =>
-  scope.getByRole("button", { name: "Edit", exact: true });
+/** Turns a copy's source mode on from its ⋯ menu (the stopgap until the mode switch lands). */
+const editIn = async (page: Page, scope: ReturnType<Page["locator"]>) => {
+  await scope.getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: "Edit source" }).click();
+};
 
 test.beforeEach(({ page }) => installWorld(page));
 
@@ -108,7 +111,7 @@ const openAsMainTile = (page: Page, key: string) =>
     [STORES.keys, TEAM_KEY, key] as const,
   );
 
-test("Edit on one copy of a file edits only that copy, the file area's or main's @p0", async ({
+test("Edit source on one copy of a file edits only that copy, the file area's or main's @p0", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -124,13 +127,13 @@ test("Edit on one copy of a file edits only that copy, the file area's or main's
   await expect(main.getByText("lanterns").first()).toBeVisible({ timeout: 30_000 });
 
   // Edit in the area: it edits there, and main's copy still previews.
-  await editIn(page.getByTestId("title-bar-file-tabs")).click();
+  await editIn(page, page.getByTestId("title-bar-file-tabs"));
   await expect(areaEditor(page)).toBeVisible();
   await expect(main.locator(".cm-content")).toHaveCount(0);
   await expect(main.getByText("lanterns").first()).toBeVisible();
 
   // Edit in main: it edits there too, while the area stays as it is.
-  await editIn(main).click();
+  await editIn(page, main);
   await expect(main.locator(".cm-content")).toBeVisible();
   await expect(areaEditor(page)).toBeVisible();
 });

@@ -116,7 +116,7 @@ export function FileAreaRegion({
       onRevealTab: base.onRevealTab,
       onSelect: (_cell, key) => activateFileAreaTab(key),
       onClose: (_cell, key) => sayIfCloseFails(closeFileAreaTab(key), base.describe(key).name),
-      controlsOf: (key) => controlsOfTab(key, NO_REPLACE, "area"),
+      controlsOf: (key) => controlsOfTab(key, NO_REPLACE),
       menuOf: (key) => {
         const own = menuOfTab(key, teamKey ?? "", "area");
         if (!teamKey) return own;

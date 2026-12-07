@@ -15,6 +15,7 @@ import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { beforeClose, CLOSED, registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { evictHidden } from "@/shared/tiling/tile-keep-alive";
 
+import { registerTileFlush, resetTileFlushesForTests } from "./tile-save-flush";
 import {
   carryTileFileDirty,
   isTileClosing,
@@ -32,7 +33,34 @@ const HANDBOOK = "doc:acme:core/team-handbook.md";
 
 afterEach(() => {
   resetTileDirtyForTests();
+  resetTileFlushesForTests();
   useTileCellTabs.setState({ byTeam: {} });
+});
+
+describe("the close of a file tile that saves itself", () => {
+  it("saves first and closes with no ask", async () => {
+    setTileFileDirty(PLAN, true);
+    const flush = vi.fn(async () => null);
+    registerTileFlush(PLAN, "tiles", flush);
+    const ask = vi.fn(async () => true);
+    await expect(beforeClose([PLAN], { ask })).resolves.toEqual(CLOSED);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("keeps the tab when the save fails, saying why", async () => {
+    setTileFileDirty(PLAN, true);
+    registerTileFlush(PLAN, "tiles", async () => "disk full");
+    const ask = vi.fn(async () => true);
+    await expect(beforeClose([PLAN], { ask })).resolves.toEqual({
+      closed: false,
+      reason: "saveFailed",
+      fix: "Couldn't save plan.md: disk full",
+      files: ["plan.md"],
+    });
+    expect(ask).not.toHaveBeenCalled();
+    expect(isTileFileDirty(PLAN)).toBe(true);
+  });
 });
 
 describe("the close of a dirty file tile", () => {

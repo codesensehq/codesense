@@ -59,6 +59,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 // Imported after the mocks so the canvas binds to them.
 import { toast } from "sonner";
+import { fileSaveStateOf, resetFileSaveStateForTests } from "@/shared/tiling/file-save-state";
 import ExcalidrawCanvas, { type CanvasWriter } from "./excalidraw-canvas";
 import type { ExcalidrawScene } from "./excalidraw-viewer";
 
@@ -674,6 +675,61 @@ describe("ExcalidrawCanvas co-owned delete + anonymous ink", () => {
       // Verbatim pass-through: no fields added (authorship/provenance) or removed.
       expect(JSON.parse(json)).toEqual(elements);
       expect(json).not.toMatch(/author|createdBy|provenance|owner/i);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("ExcalidrawCanvas save state", () => {
+  const draw = () => act(() => latestOnChange?.([{ id: "a" }, { id: "b" }], {}, {}));
+
+  it("reads Edited on a change, Saving… while it writes, then Saved", async () => {
+    vi.useFakeTimers();
+    resetFileSaveStateForTests();
+    try {
+      let release: () => void = () => {};
+      writeContentFileMock.mockReturnValueOnce(new Promise<void>((r) => (release = r)));
+      render(
+        <ExcalidrawCanvas
+          filePath="/x.excalidraw"
+          scene={scene(["a"])}
+          externalScene={null}
+          reloadNonce={0}
+        />,
+      );
+      draw();
+      expect(fileSaveStateOf("/x.excalidraw").kind).toBe("edited");
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      expect(fileSaveStateOf("/x.excalidraw").kind).toBe("saving");
+      await act(async () => {
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fileSaveStateOf("/x.excalidraw").kind).toBe("saved");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads the error in words when the write fails", async () => {
+    vi.useFakeTimers();
+    resetFileSaveStateForTests();
+    try {
+      writeContentFileMock.mockRejectedValueOnce(new Error("disk full"));
+      render(
+        <ExcalidrawCanvas
+          filePath="/x.excalidraw"
+          scene={scene(["a"])}
+          externalScene={null}
+          reloadNonce={0}
+        />,
+      );
+      draw();
+      await act(() => vi.advanceTimersByTimeAsync(1100));
+      const state = fileSaveStateOf("/x.excalidraw");
+      expect(state.kind).toBe("error");
+      expect(state.kind === "error" && state.message).toContain("disk full");
     } finally {
       vi.useRealTimers();
     }

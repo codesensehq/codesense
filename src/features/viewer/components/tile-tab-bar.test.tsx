@@ -416,6 +416,22 @@ describe("TileTabBar in a narrow tile", () => {
     );
   });
 
+  it("under 420 px folds minimize into ⋯ and keeps ⋯ and ✕; at 420 it stays a button", async () => {
+    const onMinimize = vi.fn();
+    const { unmount } = narrow(419, { onMinimize, tileMenu: <div role="menuitem">Own</div> });
+    expect(screen.queryByRole("button", { name: "Minimize group" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Close/ })).toBeTruthy();
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^More for/ }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Minimize group" }));
+    expect(onMinimize).toHaveBeenCalledTimes(1);
+    unmount();
+    narrow(420, { onMinimize, tileMenu: <div role="menuitem">Own</div> });
+    expect(screen.getByRole("button", { name: "Minimize group" })).toBeTruthy();
+  });
+
   it.each([
     [250, 1, "+3"],
     [300, 1, "+3"],

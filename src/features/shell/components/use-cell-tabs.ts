@@ -175,7 +175,7 @@ export function useCellTabs(
       },
       onMinimize: scopeId ? (cell) => void minimizeTileGroup(scopeId, cell) : undefined,
       controlsOf: (key, cell) =>
-        controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to)), copy),
+        controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
       // The tile host mounts only with the flag on; + New tab still asks it. In a shown
       // workspace's own tree it offers only the rows that open into that tree.

@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
 /**
  * Which file tiles are editing, by copy and tile key, with the tiles flag on. A file shows twice in
- * a window only as one copy in the file area and one in the tiles; each copy edits on its own. The tab's Edit turns a
- * tile's edit mode on; its Done asks the tile's editor to leave (`askTileEditDone`), and the
- * editor turns it off once its text is saved or discarded. Editing pins a preview tab; a closing window refuses it. Window-local
+ * a window only as one copy in the file area and one in the tiles; each copy edits on its own. A
+ * Markdown tile's edit mode is its Source mode: the Edit source item and ⌘E turn it on, and leaving
+ * it (`leaveTileFileEditing`) saves first, so nothing asks to discard. Editing pins a preview tab; a closing window refuses it. Window-local
  * state: it is not in the group file and is not a kit op.
+ * TODO(modes): the Rendered/Source switch and ⇧⌘V bind to this flag, and replace the stopgap item.
  */
 import { useSyncExternalStore } from "react";
 
 import { isWindowClosing } from "@/shared/windows/closing";
 
 import { pinTilePreview } from "./tile-preview";
+import { flushTileFile } from "./tile-save-flush";
 
 /** Where a file's body is drawn: the file area, or a workspace's tiles. A file shows at most once
  *  in each, so the copy and the tile key name one body. */
@@ -19,10 +21,7 @@ export type FileCopy = "area" | "tiles";
 export const FILE_COPIES: readonly FileCopy[] = ["area", "tiles"];
 
 const editing: Record<FileCopy, Set<string>> = { area: new Set(), tiles: new Set() };
-const doneAsks = new Map<string, number>();
 const listeners = new Set<() => void>();
-
-const askKey = (key: string, copy: FileCopy) => `${copy}|${key}`;
 
 const notify = () => {
   for (const listener of [...listeners]) listener();
@@ -72,22 +71,25 @@ export function carryTileFileEditing(key: string, from: FileCopy, to: FileCopy):
   setTileFileEditing(key, false, from);
 }
 
-/** Asks the file tile `key`'s editor in `copy` to leave editing, as its own Done does. */
-export function askTileEditDone(key: string, copy: FileCopy = "tiles"): void {
-  const id = askKey(key, copy);
-  doneAsks.set(id, (doneAsks.get(id) ?? 0) + 1);
-  notify();
+/** Turns the file tile `key`'s edit mode off in `copy` once its text is saved: null when it left,
+ *  else why the save failed, and the tile keeps editing so nothing is lost. */
+export async function leaveTileFileEditing(
+  key: string,
+  copy: FileCopy = "tiles",
+): Promise<string | null> {
+  const failed = await flushTileFile(key, copy);
+  if (failed === null) setTileFileEditing(key, false, copy);
+  return failed;
 }
 
-/** How many times the tile `key` was asked to leave editing in `copy`; the editor acts on each
- *  change. */
-export function useTileEditDoneAsk(key: string, copy: FileCopy = "tiles"): number {
-  return useSyncExternalStore(subscribe, () => doneAsks.get(askKey(key, copy)) ?? 0);
+/** Turns the file tile `key`'s edit mode on, or off once it is saved. */
+export function toggleTileFileEditing(key: string, copy: FileCopy = "tiles"): void {
+  if (editing[copy].has(key)) void leaveTileFileEditing(key, copy);
+  else setTileFileEditing(key, true, copy);
 }
 
 /** Forgets every tile's edit mode, so a test starts clean. */
 export function resetTileFileEditForTests(): void {
   for (const copy of FILE_COPIES) editing[copy].clear();
-  doneAsks.clear();
   notify();
 }
