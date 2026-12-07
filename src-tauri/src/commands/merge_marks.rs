@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::context_repo::path_to_team_config_dir;
+use crate::commands::paths::{team_own_config_dir, NO_TEAM_CONFIG_DIR};
 use crate::install::merge_marks::{clear_merge_mark, load_merge_marks_from, set_merge_mark};
 
 /// Mark a content-relative path as structured-merge (with optional per-array
@@ -23,7 +23,8 @@ pub async fn set_content_merge_mark(
     array_keys: BTreeMap<String, String>,
 ) -> Result<(), String> {
     crate::commands::await_blocking("set_content_merge_mark", move || {
-        let config_dir = path_to_team_config_dir(Path::new(&org_root), &team);
+        let config_dir = team_own_config_dir(Path::new(&org_root), &team)
+            .ok_or_else(|| NO_TEAM_CONFIG_DIR.to_string())?;
         set_merge_mark(&config_dir, &logical_path, array_keys).map_err(|e| e.to_string())
     })
     .await
@@ -38,7 +39,8 @@ pub async fn clear_content_merge_mark(
     logical_path: String,
 ) -> Result<(), String> {
     crate::commands::await_blocking("clear_content_merge_mark", move || {
-        let config_dir = path_to_team_config_dir(Path::new(&org_root), &team);
+        let config_dir = team_own_config_dir(Path::new(&org_root), &team)
+            .ok_or_else(|| NO_TEAM_CONFIG_DIR.to_string())?;
         clear_merge_mark(&config_dir, &logical_path).map_err(|e| e.to_string())
     })
     .await
@@ -55,8 +57,63 @@ pub async fn list_content_merge_marks(
     team: String,
 ) -> Result<Vec<String>, String> {
     crate::commands::await_blocking("list_content_merge_marks", move || {
-        let config_dir = path_to_team_config_dir(Path::new(&org_root), &team);
+        let Some(config_dir) = team_own_config_dir(Path::new(&org_root), &team) else {
+            return Ok(Vec::new());
+        };
         Ok(load_merge_marks_from(&config_dir).marked_paths())
     })
     .await
+}
+
+#[cfg(test)]
+mod one_root_tests {
+    use super::*;
+    use crate::context_repo::{test_repo, ContextLayout};
+
+    fn root(repo: &tempfile::TempDir) -> String {
+        repo.path().to_string_lossy().into_owned()
+    }
+
+    #[tokio::test]
+    async fn marks_live_in_the_teams_config_in_an_old_repo() {
+        let repo = test_repo(ContextLayout::Old, &["alpha"]);
+        set_content_merge_mark(
+            root(&repo),
+            "alpha".into(),
+            "a.json".into(),
+            BTreeMap::new(),
+        )
+        .await
+        .unwrap();
+        let marks = list_content_merge_marks(root(&repo), "alpha".into())
+            .await
+            .unwrap();
+        assert_eq!(marks, vec!["a.json".to_string()]);
+        assert!(repo.path().join("alpha/config").is_dir());
+    }
+
+    #[tokio::test]
+    async fn a_new_repo_has_no_team_config_to_mark() {
+        let repo = test_repo(ContextLayout::New, &[]);
+        let err = set_content_merge_mark(
+            root(&repo),
+            "alpha".into(),
+            "a.json".into(),
+            BTreeMap::new(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, NO_TEAM_CONFIG_DIR);
+        assert!(
+            clear_content_merge_mark(root(&repo), "alpha".into(), "a.json".into())
+                .await
+                .is_err()
+        );
+        assert!(list_content_merge_marks(root(&repo), "alpha".into())
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(!repo.path().join("config").exists());
+        assert!(!repo.path().join("alpha").exists());
+    }
 }

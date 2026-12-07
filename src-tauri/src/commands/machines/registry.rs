@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::context_repo::{path_to_org_root, path_to_team_config_dir, path_to_user_home};
+use crate::context_repo::{path_to_org_root, path_to_user_home};
 use crate::domain::{CredentialRef, Principal};
 
 pub(super) const IDENTITY_CHANGED: &str = "Machine identity changed in team config";
@@ -314,7 +314,9 @@ impl Registry {
                     .try_for_each(|segment| check_segment("org", segment))?;
                 check_segment("team", team)?;
                 let org_root = path_to_org_root(&self.home, &self.principal, org_slug)?;
-                Ok(path_to_team_config_dir(&org_root, team).join(DECLARATIONS_DIR))
+                crate::commands::paths::team_own_config_dir(&org_root, team)
+                    .map(|dir| dir.join(DECLARATIONS_DIR))
+                    .ok_or_else(|| crate::commands::paths::NO_TEAM_CONFIG_DIR.to_string())
             }
         }
     }
@@ -791,5 +793,42 @@ mod stranded_tests {
         );
         std::fs::write(old.join("droplet.yaml"), "machine: {}").unwrap();
         assert_eq!(registry.stranded_personal_machine_dirs(), vec![old]);
+    }
+}
+
+#[cfg(test)]
+mod one_root_tests {
+    use super::*;
+
+    fn team_scope() -> Scope {
+        Scope::Team {
+            org_slug: "acme/ctx".into(),
+            team: "alpha".into(),
+        }
+    }
+
+    #[test]
+    fn a_team_layer_is_under_the_teams_config_in_an_old_repo() {
+        let home = tempfile::tempdir().unwrap();
+        let principal = Principal::from(41u64);
+        let registry = Registry::new(home.path().to_path_buf(), principal.clone());
+        let org_root = path_to_org_root(home.path(), &principal, "acme/ctx").unwrap();
+        assert_eq!(
+            registry.dir(&team_scope()).unwrap(),
+            org_root.join("alpha/config").join(DECLARATIONS_DIR)
+        );
+    }
+
+    #[test]
+    fn a_new_repo_has_no_team_layer() {
+        let home = tempfile::tempdir().unwrap();
+        let principal = Principal::from(41u64);
+        let registry = Registry::new(home.path().to_path_buf(), principal.clone());
+        let org_root = path_to_org_root(home.path(), &principal, "acme/ctx").unwrap();
+        std::fs::create_dir_all(org_root.join("content")).unwrap();
+        std::fs::create_dir_all(org_root.join("agents")).unwrap();
+        crate::context_repo::invalidate_layout(&org_root);
+        assert!(registry.dir(&team_scope()).is_err());
+        assert!(!org_root.join("alpha").exists());
     }
 }

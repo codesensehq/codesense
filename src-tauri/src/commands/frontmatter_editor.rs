@@ -751,8 +751,11 @@ pub async fn get_metadata_model(
         // small YAML parse off the webview thread (AC-6).
         let field_schema = match (org_root.as_deref(), team.as_deref()) {
             (Some(root), Some(team)) => {
-                let content_dir =
-                    crate::context_repo::path_to_team_content_dir(Path::new(root), team);
+                let content_dir = crate::commands::paths::fixed_file_dir(
+                    Path::new(root),
+                    team,
+                    crate::commands::field_schema::SCHEMA_FILENAME,
+                );
                 crate::commands::field_schema::load_field_schema_from(&content_dir)
             }
             _ => crate::commands::field_schema::default_schema(),
