@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, fireEvent, render, screen, within } from "@/test-utils";
+import { act, createEvent, fireEvent, render, screen, within } from "@/test-utils";
 
 const nodes = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
@@ -200,7 +200,11 @@ describe("nested workspaces", () => {
   };
 
   afterEach(() => {
-    useViewerStore.setState({ workspaceParentsByRepo: {}, workspaceParentsMigrated: {} });
+    useViewerStore.setState({
+      workspaceParentsByRepo: {},
+      workspaceParentsMigrated: {},
+      workspaceDrillByRepo: {},
+    });
     localStorage.clear();
   });
 
@@ -255,6 +259,179 @@ describe("nested workspaces", () => {
     expect(child).not.toBeNull();
     expect(child.getAttribute("data-depth")).toBe("1");
     expect(document.querySelector(`[data-workspace-row="${c.id}"]`)).toBeNull();
+  });
+
+  const rowEl = (id: string) => document.querySelector(`[data-workspace-row="${id}"]`)!;
+  const nameButton = (id: string) => rowEl(id).querySelector<HTMLElement>("[data-tree-nav]")!;
+  const dataTransfer = () => ({
+    data: {} as Record<string, string>,
+    effectAllowed: "",
+    dropEffect: "",
+    setData(type: string, value: string) {
+      this.data[type] = value;
+    },
+    getData(type: string) {
+      return this.data[type] ?? "";
+    },
+  });
+  const drag = (from: string, onto: string) => {
+    const transfer = dataTransfer();
+    fireEvent.dragStart(rowEl(from), { dataTransfer: transfer });
+    const over = fireEvent.dragOver(rowEl(onto), { dataTransfer: transfer });
+    fireEvent.drop(rowEl(onto), { dataTransfer: transfer });
+    fireEvent.dragEnd(rowEl(from), { dataTransfer: transfer });
+    return { over, transfer };
+  };
+  const parentsNow = () => useViewerStore.getState().workspaceParentsByRepo.acme ?? {};
+
+  it("nests a dragged workspace under the one it is dropped on, and drops it beside a row", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    open("checkout");
+    expect(drag(c.id, a.id).over).toBe(false);
+    expect(parentsNow()).toEqual({ [b.id]: a.id, [c.id]: a.id });
+    // Beside a top-level row it comes back out.
+    const transfer = dataTransfer();
+    fireEvent.dragStart(rowEl(c.id), { dataTransfer: transfer });
+    vi.spyOn(rowEl(a.id), "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      height: 28,
+    } as DOMRect);
+    // jsdom's drag events carry no pointer position of their own.
+    const at = (make: typeof createEvent.dragOver) => {
+      const event = make(rowEl(a.id), { dataTransfer: transfer });
+      Object.defineProperty(event, "clientY", { value: 2 });
+      fireEvent(rowEl(a.id), event);
+    };
+    at(createEvent.dragOver);
+    expect(rowEl(a.id).getAttribute("data-drop")).toBe("before");
+    at(createEvent.drop);
+    expect(parentsNow()).toEqual({ [b.id]: a.id });
+  });
+
+  it("refuses a drop onto itself or a descendant: no drop cursor, nothing moves", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    open("checkout");
+    const transfer = dataTransfer();
+    fireEvent.dragStart(rowEl(a.id), { dataTransfer: transfer });
+    for (const onto of [b.id, a.id]) {
+      const event = createEvent.dragOver(rowEl(onto), { dataTransfer: transfer });
+      fireEvent(rowEl(onto), event);
+      expect(event.defaultPrevented).toBe(false);
+      expect((event as unknown as DragEvent).dataTransfer?.dropEffect).toBe("none");
+      expect(rowEl(onto).getAttribute("data-drop")).toBe("refused");
+      fireEvent.drop(rowEl(onto), { dataTransfer: transfer });
+    }
+    // A drag that ends over a refusing row leaves no mark on it.
+    fireEvent.dragOver(rowEl(b.id), { dataTransfer: transfer });
+    expect(rowEl(b.id).getAttribute("data-drop")).toBe("refused");
+    fireEvent.dragEnd(rowEl(a.id), { dataTransfer: transfer });
+    expect(rowEl(b.id).getAttribute("data-drop")).toBeNull();
+    expect(parentsNow()).toEqual({ [b.id]: a.id });
+  });
+
+  it("opens a collapsed row after a dragged workspace rests on it for 600 ms", () => {
+    vi.useFakeTimers();
+    try {
+      seedStrip([a, b, c]);
+      nest({ [b.id]: a.id });
+      render(<WorkspacesList teamKey={TEAM} />);
+      pickSort("Name");
+      const transfer = dataTransfer();
+      fireEvent.dragStart(rowEl(c.id), { dataTransfer: transfer });
+      fireEvent.dragOver(rowEl(a.id), { dataTransfer: transfer });
+      act(() => void vi.advanceTimersByTime(500));
+      expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).toBeNull();
+      act(() => void vi.advanceTimersByTime(150));
+      expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("drills into a workspace: its subtree is the list, under a trail, until Esc or back", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    expect(screen.queryByRole("button", { name: "Drill into research" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Drill into checkout" }));
+    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ acme: a.id });
+    expect(rowEl(c.id)).toBeNull();
+    expect(rowEl(b.id)).not.toBeNull();
+    const trail = screen.getByRole("navigation", { name: "Drilled into" });
+    expect(trail.textContent).toBe("All workspacescheckout");
+    // The list has focus on the root, so Esc reaches it.
+    expect(document.activeElement).toBe(nameButton(a.id));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({});
+    expect(rowEl(c.id)).not.toBeNull();
+    expect(screen.queryByTestId("workspaces-drill-trail")).toBeNull();
+  });
+
+  it("walks the trail of a nested drill, one level back at a time, and searches inside it", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id, [c.id]: b.id });
+    useViewerStore.setState({ workspaceDrillByRepo: { acme: b.id } });
+    render(<WorkspacesList teamKey={TEAM} />);
+    expect(screen.getByRole("navigation", { name: "Drilled into" }).textContent).toBe(
+      "All workspacescheckoutpayments",
+    );
+    expect(rowEl(a.id)).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a workspace" }), {
+      target: { value: "research" },
+    });
+    expect(rowEl(c.id)).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ acme: a.id });
+    fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({});
+  });
+
+  it("keeps what was open while drilled in, and shows the whole list when the drill's workspace is gone", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    open("checkout");
+    fireEvent.click(screen.getByRole("button", { name: "Drill into checkout" }));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(rowEl(b.id)).not.toBeNull();
+    act(() => useViewerStore.setState({ workspaceDrillByRepo: { acme: "gone" } }));
+    expect(rowEl(c.id)).not.toBeNull();
+    expect(screen.queryByTestId("workspaces-drill-trail")).toBeNull();
+  });
+
+  it("goes to the parent row on ←, expands on →, and to the top-level row on ⌘↑", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id, [c.id]: b.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    open("checkout");
+    open("payments");
+    nameButton(c.id).focus();
+    fireEvent.keyDown(nameButton(c.id), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(nameButton(b.id));
+    // An open row closes first.
+    fireEvent.keyDown(nameButton(b.id), { key: "ArrowLeft" });
+    expect(rowEl(c.id)).toBeNull();
+    expect(document.activeElement).toBe(nameButton(b.id));
+    fireEvent.keyDown(nameButton(b.id), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(nameButton(a.id));
+    fireEvent.keyDown(nameButton(b.id), { key: "ArrowRight" });
+    expect(rowEl(c.id)).not.toBeNull();
+    fireEvent.keyDown(nameButton(c.id), { key: "ArrowUp", metaKey: true });
+    expect(document.activeElement).toBe(nameButton(a.id));
+    // ⌘↓ drills into a row with workspaces inside; a leaf has nothing to drill into.
+    fireEvent.keyDown(nameButton(c.id), { key: "ArrowDown", metaKey: true });
+    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({});
+    fireEvent.keyDown(nameButton(b.id), { key: "ArrowDown", metaKey: true });
+    expect(useViewerStore.getState().workspaceDrillByRepo).toEqual({ acme: b.id });
   });
 
   it("draws no group sections: a saved group is not a header", () => {
