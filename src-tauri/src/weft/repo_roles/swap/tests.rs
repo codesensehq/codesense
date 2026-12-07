@@ -11,26 +11,26 @@ use crate::weft::role_inbox::{
 };
 use crate::weft::store::WeftStore;
 
-const NOW: i64 = 1_000;
-const NOTE: &str =
+pub(super) const NOW: i64 = 1_000;
+pub(super) const NOTE: &str =
     "# Goal\nShip the thing\n\n## Done so far\nA lot\n\n## Next action\nRun the tests\n";
 
-struct Org {
+pub(super) struct Org {
     dir: TempDir,
 }
 
 impl Org {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             dir: TempDir::new().unwrap(),
         }
     }
 
-    fn store(&self, name: &str) -> WeftStore {
+    pub(super) fn store(&self, name: &str) -> WeftStore {
         WeftStore::open(self.dir.path().join(format!("{name}.sqlite3"))).unwrap()
     }
 
-    fn roles(&self) -> RepoRoles {
+    pub(super) fn roles(&self) -> RepoRoles {
         RepoRoles::new(
             self.store("repo"),
             "alpha",
@@ -40,12 +40,23 @@ impl Org {
 }
 
 #[derive(Default)]
-struct FakeHost {
-    launched: RefCell<Vec<(String, String)>>,
-    stopped: RefCell<Vec<String>>,
-    alive: RefCell<BTreeSet<String>>,
-    freed: RefCell<Vec<String>>,
-    fail_launch: RefCell<Option<String>>,
+pub(super) struct FakeHost {
+    pub(super) launched: RefCell<Vec<(String, String)>>,
+    pub(super) stopped: RefCell<Vec<String>>,
+    pub(super) alive: RefCell<BTreeSet<String>>,
+    pub(super) freed: RefCell<Vec<String>>,
+    pub(super) fail_launch: RefCell<Option<String>>,
+    /// Refuses `can_refresh` with this sentence.
+    pub(super) refuse_refresh: RefCell<Option<String>>,
+    /// Overrides the successor's state; absent, a live session is ready.
+    pub(super) successor: RefCell<Option<SuccessorState>>,
+    /// The old holder's state and prompt line; absent, idle and empty.
+    pub(super) holder: RefCell<Option<HolderState>>,
+    pub(super) draft: RefCell<Option<Draft>>,
+    /// What the old holder was told in its inbox: (role, goal, next).
+    pub(super) told: RefCell<Vec<(String, String, String)>>,
+    /// Every input the swap wrote to the old holder's terminal. Nothing should.
+    pub(super) old_pty_input: RefCell<Vec<String>>,
 }
 
 impl SwapHost for FakeHost {
@@ -78,9 +89,41 @@ impl SwapHost for FakeHost {
     fn note_role_free(&self, role: &str, _reason: &str) {
         self.freed.borrow_mut().push(role.to_string());
     }
+
+    fn can_refresh(&self, _old_session: &str) -> Result<(), String> {
+        match self.refuse_refresh.borrow().clone() {
+            Some(why) => Err(why),
+            None => Ok(()),
+        }
+    }
+
+    fn successor_state(&self, session: &str) -> SuccessorState {
+        if let Some(state) = *self.successor.borrow() {
+            return state;
+        }
+        if self.alive.borrow().contains(session) {
+            SuccessorState::Ready
+        } else {
+            SuccessorState::Gone
+        }
+    }
+
+    fn holder_state(&self, _old: &SwapHolder) -> HolderState {
+        self.holder.borrow().unwrap_or(HolderState::Idle)
+    }
+
+    fn holder_draft(&self, _old: &SwapHolder) -> Draft {
+        self.draft.borrow().unwrap_or(Draft::Empty)
+    }
+
+    fn tell_old_holder(&self, role: &str, _old: &SwapHolder, goal: &str, next: &str) {
+        self.told
+            .borrow_mut()
+            .push((role.to_string(), goal.to_string(), next.to_string()));
+    }
 }
 
-fn hold(roles: &RepoRoles, instance: &str, exclusive: bool) -> i64 {
+pub(super) fn hold(roles: &RepoRoles, instance: &str, exclusive: bool) -> i64 {
     let options = RegisterOptions {
         session_id: Some(instance.to_string()),
         exclusive,
@@ -92,11 +135,11 @@ fn hold(roles: &RepoRoles, instance: &str, exclusive: bool) -> i64 {
         .generation
 }
 
-fn on() -> Handoff {
+pub(super) fn on() -> Handoff {
     Handoff::default()
 }
 
-fn start<'a>(settings: &'a Handoff, note: Option<&'a str>, remote: bool) -> StartRequest<'a> {
+pub(super) fn start<'a>(settings: &'a Handoff, note: Option<&'a str>, remote: bool) -> StartRequest<'a> {
     StartRequest {
         role: "coordinator",
         instance: "old",
@@ -106,7 +149,7 @@ fn start<'a>(settings: &'a Handoff, note: Option<&'a str>, remote: bool) -> Star
     }
 }
 
-fn live_holders(conn: &rusqlite::Connection, now: i64) -> Vec<String> {
+pub(super) fn live_holders(conn: &rusqlite::Connection, now: i64) -> Vec<String> {
     let mut stmt = conn
         .prepare(
             "SELECT instance_id FROM wv_role_registration \
@@ -122,7 +165,7 @@ fn live_holders(conn: &rusqlite::Connection, now: i64) -> Vec<String> {
 }
 
 /// A swap taken as far as `ready`, with its successor live.
-fn ready_swap(roles: &RepoRoles, host: &FakeHost) -> SwapRecord {
+pub(super) fn ready_swap(roles: &RepoRoles, host: &FakeHost) -> SwapRecord {
     hold(roles, "old", false);
     let swapper = Swapper { roles, host };
     let settings = on();

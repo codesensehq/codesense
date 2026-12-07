@@ -379,8 +379,10 @@ pub(crate) fn move_between_contexts_for(
         // SW-OC-16: nothing lands in, or moves out of, the read-only CodeSense docs (copying
         // out of them is a read and stays allowed).
         crate::context_repo::codesense_docs::refuse_write_at(&to_path)?;
+        super::role_handoff::refuse_frozen_role_note(&to_path)?;
         if !params.retain_source {
             crate::context_repo::codesense_docs::refuse_write_at(&from_path)?;
+            super::role_handoff::refuse_frozen_role_note(&from_path)?;
         }
 
         // Same content root AND same name ⇒ nothing to move (a same-context no-op).

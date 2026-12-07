@@ -560,6 +560,11 @@ impl RepoRoles {
         self.migrate(now)?;
         let repo_role = self.repo_role(role, now)?;
         check_registration(&self.repo, &repo_role, instance, generation, now)?;
+        // The holder a swap is moving the role away from takes nothing new: mail that
+        // arrives meanwhile stays pending, for the new holder.
+        if self.claims_held_back(&repo_role, instance)? {
+            return Ok(Vec::new());
+        }
         let mut remaining = limit.clamp(1, super::role_inbox::MAX_CLAIM_LIMIT);
         let mut out = Vec::new();
         for (store, local) in self.targets(&repo_role)? {

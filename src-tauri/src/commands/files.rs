@@ -467,6 +467,8 @@ pub(crate) fn validate_context_write_path_owned<R: tauri::Runtime>(
         &crate::context_repo::caller_scope::CallerScope::Human,
     )?;
     refuse_read_only_context_write(&p)?;
+    // A role's record file is frozen while its context swap runs.
+    super::role_handoff::refuse_frozen_role_note(&p)?;
     // The context-root check above is lexical; a link inside a team (or one
     // org's scratch space) must never carry a write into a scratch space.
     if let Some(refusal) = crate::context_repo::scratch_space::write_refusal(&p, true) {

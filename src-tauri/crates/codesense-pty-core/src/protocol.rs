@@ -532,6 +532,12 @@ pub enum Request {
     AgentsAlive {
         queries: Vec<(PtySessionId, String)>,
     },
+    /// Whether text typed into `session`'s prompt is still unsent: the host's input
+    /// stamp names the agent's current invocation and turn. Gated by
+    /// `Capability::InputDraftV1`. Answered with [`Reply::InputDraft`].
+    InputDraft {
+        session: PtySessionId,
+    },
     /// Answered with [`Reply::Pids`].
     LiveChildPids {
         sessions: Vec<PtySessionId>,
@@ -852,6 +858,9 @@ pub enum Reply {
     },
     AgentsAlive {
         alive: Vec<bool>,
+    },
+    InputDraft {
+        draft: bool,
     },
     Pids {
         pids: Vec<Option<u32>>,

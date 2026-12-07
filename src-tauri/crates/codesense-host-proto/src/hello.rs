@@ -176,6 +176,10 @@ pub enum Capability {
     /// input while the session asks, checked before every keystroke. Gated by
     /// this capability alone (no protocol-minor bump).
     InputOriginV1,
+    /// Answers whether a session's prompt holds typed, unsent text (`InputDraft`),
+    /// so the app can wait out a person who is typing. Gated by this capability
+    /// alone (no protocol-minor bump).
+    InputDraftV1,
     #[serde(other)]
     Unsupported,
 }

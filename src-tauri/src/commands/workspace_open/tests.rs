@@ -531,6 +531,43 @@ async fn named_workspace_without_a_resolved_name_is_invalid() {
     assert!(host.launches().is_empty());
 }
 
+#[tokio::test]
+async fn a_hidden_open_is_a_background_entry_nothing_reveals_and_keeps_its_agent_mode() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let result = open_agent(
+        &host,
+        &active(),
+        &OpenRequest {
+            mode: Some("visible-unfocused".into()),
+            hidden: true,
+            defer_role_join: true,
+            ..team_workspace("Lead·2", Some("_worker/acme/widgets-context/default/lead"))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.status, OpenStatus::Opened, "{}", result.message);
+    let launches = host.launches();
+    assert_eq!(launches[0].view, crate::commands::mcp_workspace::SessionView::Background);
+    assert!(launches[0].agent.defer_role_join);
+    assert!(host.reveals().is_empty());
+    assert_eq!(
+        launches[0].record.meta.launched_by.as_deref(),
+        Some("_worker/acme/widgets-context/default/lead")
+    );
+}
+
+#[tokio::test]
+async fn an_ordinary_open_is_shown_and_joins_its_role() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    open_agent(&host, &active(), &team_workspace("Lead", None)).await.unwrap();
+    let launches = host.launches();
+    assert!(!launches[0].agent.defer_role_join);
+    assert_ne!(launches[0].view, crate::commands::mcp_workspace::SessionView::Background);
+}
+
 const SPRINT_1: &str = "_worker/acme/widgets-context/default/sprint-1";
 
 /// Check the facts the real open and reservation pass to session and task capture.

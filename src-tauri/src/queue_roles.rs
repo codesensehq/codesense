@@ -161,6 +161,28 @@ fn path(content: &Path, id: &str) -> PathBuf {
     content.join("roles").join(format!("{key}.yaml"))
 }
 
+/// The role id a file at `path` holds the record of: the inverse of [`path`], `None` for
+/// any file that is not `roles/<encoded id>.yaml`.
+pub fn id_from_record_path(path: &Path) -> Option<String> {
+    if path.extension()? != "yaml" || path.parent()?.file_name()? != "roles" {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?.as_bytes();
+    let mut id = Vec::new();
+    let mut i = 0;
+    while i < stem.len() {
+        if stem[i] == b'%' {
+            let hex = std::str::from_utf8(stem.get(i + 1..i + 3)?).ok()?;
+            id.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            id.push(stem[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(id).ok().filter(|id| !id.is_empty())
+}
+
 pub fn list(content: &Path) -> Result<Vec<RoleConfig>, String> {
     list_for(content, &Default::default())
 }
@@ -401,6 +423,21 @@ mod tests {
         role.icon = Some("builtin-chess:knight".into());
         let role = save(tmp.path(), role).unwrap();
         assert_eq!(list(tmp.path()).unwrap(), vec![role]);
+    }
+
+    #[test]
+    fn a_record_path_names_the_role_it_holds() {
+        let content = Path::new("/ctx/content");
+        for id in ["qa", "QA", "lead-2", "a b", "ünï"] {
+            assert_eq!(
+                id_from_record_path(&path(content, id)).as_deref(),
+                Some(id),
+                "{id}"
+            );
+        }
+        assert_eq!(id_from_record_path(Path::new("/ctx/content/roles/x.md")), None);
+        assert_eq!(id_from_record_path(Path::new("/ctx/content/notes/x.yaml")), None);
+        assert_eq!(id_from_record_path(Path::new("/ctx/content/roles/%ZZ.yaml")), None);
     }
 
     #[test]

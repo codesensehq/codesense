@@ -800,6 +800,12 @@ pub trait TerminalDomain: Send + Sync {
         ))
     }
 
+    /// Whether `session`'s prompt holds text typed and not sent. Older hosts, and
+    /// hosts that don't stamp input, leave it unknown.
+    fn input_draft(&self, _session: &PtySessionId) -> Result<bool, PortUnavailable> {
+        Err(PortUnavailable("typed-text telemetry unavailable".into()))
+    }
+
     /// `(total, dead_retained)` sessions, or `None` when the registry was busy
     /// (the memory sampler never blocks on it).
     /// Architecture: only current hosts can positively confirm canonical source-path usage.

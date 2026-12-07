@@ -643,6 +643,7 @@ pub(crate) async fn run_route_for(
     // `TeamWorkspace` deserializes to it, and `TeamRepo` is refused at the
     // parameter boundary.
     let LayerId::TeamProjection = layer;
+    super::role_handoff::refuse_frozen_role_name(&logical_name).map_err(RouteError::Message)?;
     let ctx = derive_ctx(app).await?;
     tokio::task::spawn_blocking(move || {
         let target = crate::agents::ManifestTarget {
@@ -774,6 +775,7 @@ pub(crate) async fn run_unroute(
     _slug: SourceRepoSlug,
     logical_name: String,
 ) -> Result<(), RouteError> {
+    super::role_handoff::refuse_frozen_role_name(&logical_name).map_err(RouteError::Message)?;
     let ctx = derive_ctx(app).await?;
     tokio::task::spawn_blocking(move || {
         // The workspace's own registration (its org, team and repo), as the

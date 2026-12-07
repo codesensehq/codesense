@@ -580,6 +580,12 @@ fn agent_basename(claude: &Path) -> String {
         .to_string()
 }
 
+/// The role a launch joins as it starts. A deferred join registers nothing here and adds
+/// no role facts to the prompt; the session joins later.
+fn startup_role(queue_role: Option<&str>, defer_join: bool) -> Option<&str> {
+    queue_role.filter(|_| !defer_join)
+}
+
 /// SW-WA-F11 — the string that identifies the agent on a telemetry record:
 /// the saved Agent key (`alderco/api/backend/triage`) rendered via
 /// `ScopedKey`'s Display — always non-empty by construction, so this mirrors
@@ -2327,7 +2333,10 @@ async fn spawn_and_bind(
     let startup = super::role_startup::start_argv(
         &super::agent_inbox::AppInboxHost { app: app.clone() },
         role_meta.as_ref().and_then(|m| m.team.as_ref()),
-        role_meta.as_ref().and_then(|m| m.queue_role.as_deref()),
+        startup_role(
+            role_meta.as_ref().and_then(|m| m.queue_role.as_deref()),
+            agent.defer_role_join,
+        ),
         &session_id,
         agent.runtime,
         launch_args,
@@ -2753,6 +2762,13 @@ fn managed_usage_owner(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_deferred_join_starts_with_no_role() {
+        assert_eq!(super::startup_role(Some("lead"), false), Some("lead"));
+        assert_eq!(super::startup_role(Some("lead"), true), None);
+        assert_eq!(super::startup_role(None, true), None);
+    }
+
     use super::*;
     use crate::test_support::git_fixture::{committed_repo, fn_source, porcelain};
 
