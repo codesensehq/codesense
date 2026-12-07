@@ -440,13 +440,11 @@ mod tests {
             from: "/w/a.md".into(),
             to: "/w/b.md".into(),
         };
-        assert_eq!(
-            renamed_request(&moved),
-            serde_json::json!({ "from": "/w/a.md", "to": "/w/b.md" })
-        );
-        assert_eq!(
-            writer_request("/w/b.md", "Ada"),
-            serde_json::json!({ "path": "/w/b.md", "name": "Ada" })
-        );
+        // The same fixture the viewer's tests read, so a field renamed on one side fails both.
+        let wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/file-requests.json"))
+                .unwrap();
+        assert_eq!(renamed_request(&moved), wire["renamed"]["args"]);
+        assert_eq!(writer_request("/w/b.md", "Ada"), wire["writer"]["args"]);
     }
 }
