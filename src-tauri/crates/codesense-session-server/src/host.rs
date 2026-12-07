@@ -2292,6 +2292,7 @@ impl Host {
         hello.capabilities.push(Capability::ViewerDetachV1);
         hello.capabilities.push(Capability::InputOriginV1);
         hello.capabilities.push(Capability::InputDraftV1);
+        hello.capabilities.push(Capability::InheritSlotV1);
         if lock(&self.activity_service).is_some() {
             hello.capabilities.push(Capability::ActivityV1);
             hello.capabilities.push(Capability::SessionOutputV1);
@@ -4104,6 +4105,14 @@ impl Host {
             })),
             Request::RenameTab { session, name } => blocking(Box::new(move |host| {
                 layout(host.terminal.rename_tab(&session, name).map(done))
+            })),
+            Request::InheritSlot { from, to } => blocking(Box::new(move |host| {
+                layout(host.terminal.inherit_slot(&from, &to).map(done))
+            })),
+            Request::InboxRecoveryHold { session, held } => blocking(Box::new(move |host| {
+                host.terminal
+                    .inbox_recovery_hold(&session, held)
+                    .map(done)
             })),
             Request::MoveTab { session, to_index } => blocking(Box::new(move |host| {
                 layout(host.terminal.move_tab(&session, to_index).map(done))
@@ -6089,6 +6098,69 @@ mod tests {
         );
     }
 
+    /// While a role's holder is swapped out, its guarded recovery types nothing into
+    /// its terminal, as the production inbox path runs it (no User or Agent input).
+    #[test]
+    fn a_held_session_is_never_typed_an_inbox_notice_and_hears_it_when_released() {
+        use codesense_pty_core::inbox_host::InboxOutlet;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let host = Host::new(
+            "instance".into(),
+            ServerIdentity::ephemeral("test"),
+            crate::testing::host_environment(),
+            runtime.handle().clone(),
+        );
+        let rig = crate::session_wake::tests::rig();
+        rig.idle("s");
+        *lock(&host.wake) = Some(rig.wake.clone());
+        let route = Arc::new(InboxRoute(Arc::downgrade(&host)));
+        rig.owner().set_inbox_outlet(route.clone());
+        let (conn, frames, _peer) = test_conn(32);
+        host.connect(&conn);
+        host.identify_client(conn.id, Some("app".into()));
+        host.handle(
+            &conn,
+            1,
+            Request::LocalMcpSessions {
+                sessions: vec![PtySessionId::new("s")],
+            },
+        );
+        // The request reaches the host's own inbox; this rig's owner stands in for it.
+        host.handle(
+            &conn,
+            2,
+            Request::InboxRecoveryHold {
+                session: PtySessionId::new("s"),
+                held: true,
+            },
+        );
+        assert_eq!(reply_to(&frames, 2), Ok(Reply::Done));
+        assert!(host.terminal.activity().inbox().recovery_held("s"));
+        rig.owner().inbox().hold_recovery("s", true);
+        rig.owner()
+            .inbox_mail("s", "You have mail.".into(), "held".into())
+            .unwrap();
+        let inbox = rig.owner().inbox();
+        for _ in 0..3 {
+            inbox.recover(&*route, "s");
+        }
+        assert!(rig.writes().is_empty(), "no terminal input while held");
+        assert!(inbox.holds("s"), "the notice is kept for its waiter");
+        host.handle(
+            &conn,
+            3,
+            Request::InboxRecoveryHold {
+                session: PtySessionId::new("s"),
+                held: false,
+            },
+        );
+        assert_eq!(reply_to(&frames, 3), Ok(Reply::Done));
+        assert!(!host.terminal.activity().inbox().recovery_held("s"));
+        inbox.hold_recovery("s", false);
+        inbox.recover(&*route, "s");
+        assert_eq!(rig.writes().len(), 2, "recovery resumes once released");
+    }
+
     #[test]
     fn local_inbox_waits_for_its_mcp_link_then_tells_held_mail_once() {
         use codesense_pty_core::inbox_host::InboxOutlet;
@@ -6360,6 +6432,7 @@ mod tests {
         let hello: Hello = host.greeting().unwrap()[0].decode_json().unwrap();
         assert!(hello.supports(&Capability::InputOriginV1));
         assert!(hello.supports(&Capability::InputDraftV1));
+        assert!(hello.supports(&Capability::InheritSlotV1));
         host.terminal.kill(&session).unwrap();
     }
 

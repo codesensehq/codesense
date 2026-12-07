@@ -9,6 +9,7 @@
 //! holder is idle, its prompt line is empty and it holds no claimed or accepted role
 //! mail. A holder that is busy, or has text typed and not sent, is waited for.
 
+use super::view::{SwapMoved, ViewStep, ViewWait};
 use super::{Draft, HolderState, SuccessorState, SwapError, SwapHolder, SwapState, Swapper};
 use super::{SwapRecord, Transfer};
 use crate::weft::repo_roles::RepoRoles;
@@ -25,6 +26,9 @@ pub struct SwapTimers {
     pub drain_timeout: i64,
     /// How often the app looks at a swap in flight.
     pub poll: i64,
+    /// How long, after the role moves, the old session has to exit before the new one
+    /// takes its name anyway.
+    pub old_exit_wait: i64,
 }
 
 impl Default for SwapTimers {
@@ -34,6 +38,7 @@ impl Default for SwapTimers {
             reject_window: 30,
             drain_timeout: 30 * 60,
             poll: 2,
+            old_exit_wait: 30,
         }
     }
 }
@@ -59,6 +64,8 @@ pub enum Wait {
     /// The old holder may still reject.
     RejectWindow,
     Drain(DrainWait),
+    /// The role moved; the new session's tab and name are being settled.
+    Settling(ViewWait),
 }
 
 /// What one look at a swap did.
@@ -71,6 +78,8 @@ pub enum Tick {
     Transferred(Transfer),
     /// The swap ended `rolled-back`, for this reason.
     RolledBack(String),
+    /// The role moved and the new session now shows in the old tab's place.
+    Completed(SwapMoved),
 }
 
 impl RepoRoles {
@@ -108,7 +117,12 @@ impl Swapper<'_> {
             .swap_get(role, now)?
             .filter(|s| s.state.is_active())
         else {
-            return Ok(Tick::Nothing);
+            // The role has moved, or no swap ran: what is left is the tab and the name.
+            return Ok(match self.finish_view(role, timers, now)? {
+                ViewStep::Nothing => Tick::Nothing,
+                ViewStep::Waiting(wait) => Tick::Waiting(Wait::Settling(wait)),
+                ViewStep::Finished(moved) => Tick::Completed(moved),
+            });
         };
         let rolled = |why: &str| -> Result<Tick, SwapError> {
             self.rollback(role, why, now)?;

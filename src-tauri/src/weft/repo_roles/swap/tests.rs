@@ -57,6 +57,34 @@ pub(super) struct FakeHost {
     pub(super) told: RefCell<Vec<(String, String, String)>>,
     /// Every input the swap wrote to the old holder's terminal. Nothing should.
     pub(super) old_pty_input: RefCell<Vec<String>>,
+    /// Each `hold_recovery(instance, held)` the swap asked for.
+    pub(super) recovery: RefCell<Vec<(String, bool)>>,
+    /// The old tab's label; absent, the usual one.
+    pub(super) label: RefCell<Option<Option<HolderLabel>>>,
+    /// What the swap did after the role moved, in order.
+    pub(super) calls: RefCell<Vec<String>>,
+    pub(super) retired: RefCell<Vec<String>>,
+    pub(super) inherited: RefCell<Vec<(String, String)>>,
+    /// The old tab is gone: `inherit_slot` is refused.
+    pub(super) old_tab_gone: RefCell<bool>,
+    pub(super) revealed: RefCell<Vec<(String, Option<String>)>>,
+    pub(super) fail_reveal: RefCell<bool>,
+    pub(super) stopped_old: RefCell<Vec<String>>,
+    pub(super) fail_stop_old: RefCell<bool>,
+    /// The old process outlives its stop.
+    pub(super) old_survives_stop: RefCell<bool>,
+    pub(super) renamed: RefCell<Vec<(HolderLabel, String)>>,
+    pub(super) fail_rename: RefCell<bool>,
+    pub(super) swapped: RefCell<Vec<SwapMoved>>,
+    pub(super) tokens: RefCell<Option<u64>>,
+}
+
+pub(super) fn lead_label() -> HolderLabel {
+    HolderLabel {
+        handle: "_worker/acme/web/lead".into(),
+        name: "Lead".into(),
+        workspace: Some("w1".into()),
+    }
 }
 
 impl SwapHost for FakeHost {
@@ -120,6 +148,76 @@ impl SwapHost for FakeHost {
         self.told
             .borrow_mut()
             .push((role.to_string(), goal.to_string(), next.to_string()));
+    }
+
+    fn hold_recovery(&self, old: &SwapHolder, held: bool) {
+        self.recovery.borrow_mut().push((old.instance.clone(), held));
+    }
+
+    fn holder_label(&self, _old: &SwapHolder) -> Option<HolderLabel> {
+        match self.label.borrow().clone() {
+            Some(label) => label,
+            None => Some(lead_label()),
+        }
+    }
+
+    fn retire_old(&self, session: &str) {
+        self.calls.borrow_mut().push("retire".into());
+        self.retired.borrow_mut().push(session.to_string());
+    }
+
+    fn inherit_slot(&self, old: &str, new: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("inherit".into());
+        if *self.old_tab_gone.borrow() {
+            return Err(format!("no such session: {old}"));
+        }
+        self.inherited
+            .borrow_mut()
+            .push((old.to_string(), new.to_string()));
+        Ok(())
+    }
+
+    fn reveal_successor(&self, new: &str, workspace: Option<&str>) -> Result<(), String> {
+        self.calls.borrow_mut().push("reveal".into());
+        if *self.fail_reveal.borrow() {
+            return Err("no tab".into());
+        }
+        self.revealed
+            .borrow_mut()
+            .push((new.to_string(), workspace.map(str::to_string)));
+        Ok(())
+    }
+
+    fn stop_old(&self, old: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("stop".into());
+        self.stopped_old.borrow_mut().push(old.to_string());
+        if *self.fail_stop_old.borrow() {
+            return Err("the host didn't answer".into());
+        }
+        if !*self.old_survives_stop.borrow() {
+            self.alive.borrow_mut().remove(old);
+        }
+        Ok(())
+    }
+
+    fn take_over_identity(&self, label: &HolderLabel, _old: &str, new: &str) -> Result<(), String> {
+        self.calls.borrow_mut().push("identity".into());
+        if *self.fail_rename.borrow() {
+            return Err("the host didn't answer".into());
+        }
+        self.renamed
+            .borrow_mut()
+            .push((label.clone(), new.to_string()));
+        Ok(())
+    }
+
+    fn successor_tokens(&self, _session: &str) -> Option<u64> {
+        *self.tokens.borrow()
+    }
+
+    fn announce_swapped(&self, moved: &SwapMoved) {
+        self.calls.borrow_mut().push("announce".into());
+        self.swapped.borrow_mut().push(moved.clone());
     }
 }
 
@@ -1034,4 +1132,400 @@ fn the_packet_is_read_from_goal_and_next_action_headings() {
         }
     );
     assert!(read_packet(Some("# Goal\nA\n## Open threads\nNext action: C")).is_err());
+}
+
+// ---- after the role moves: the successor's tab, the old process, the old name ----
+
+fn view_timers() -> SwapTimers {
+    SwapTimers {
+        ready_timeout: 180,
+        reject_window: 3,
+        drain_timeout: 600,
+        poll: 2,
+        old_exit_wait: 30,
+    }
+}
+
+/// A swap whose role has moved: the successor is `new-1` and the old holder `old`.
+fn moved_swap(roles: &RepoRoles, host: &FakeHost) -> SwapRecord {
+    let swap = ready_swap(roles, host);
+    let tick = Swapper { roles, host }
+        .tick("coordinator", &view_timers(), NOW + 10)
+        .unwrap();
+    assert!(matches!(tick, Tick::Transferred(_)), "{tick:?}");
+    swap
+}
+
+fn look(roles: &RepoRoles, host: &FakeHost, at: i64) -> Tick {
+    Swapper { roles, host }
+        .tick("coordinator", &view_timers(), at)
+        .unwrap()
+}
+
+#[test]
+fn the_successor_takes_the_old_slot_and_name_once_the_role_has_moved() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.tokens.borrow_mut() = Some(4_200);
+    host.alive.borrow_mut().insert("old".into());
+    moved_swap(&roles, &host);
+
+    // The old process is cut off from CodeSense as the role moves, before anything else.
+    assert_eq!(host.calls.borrow().as_slice(), ["retire"]);
+    assert_eq!(live_holders(&roles.repo.conn().unwrap(), NOW + 10), vec!["new-1"]);
+
+    let Tick::Completed(moved) = look(&roles, &host, NOW + 12) else {
+        panic!("the swap should finish");
+    };
+    assert_eq!(
+        host.calls.borrow().as_slice(),
+        ["retire", "retire", "inherit", "stop", "identity", "announce"],
+        "fence, then the slot, then the stop; the name once the old one is gone"
+    );
+    assert_eq!(
+        host.inherited.borrow().as_slice(),
+        [("old".to_string(), "new-1".to_string())]
+    );
+    assert_eq!(host.stopped_old.borrow().as_slice(), ["old"]);
+    assert_eq!(
+        host.renamed.borrow().as_slice(),
+        [(lead_label(), "new-1".to_string())]
+    );
+    assert_eq!(moved.old_session, "old");
+    assert_eq!(moved.new_session, "new-1");
+    assert_eq!(moved.role, "coordinator");
+    assert_eq!(moved.at, NOW + 12);
+    assert_eq!(moved.tokens, Some(4_200));
+    assert_eq!(moved.slot, SlotMove::Inherited);
+    assert_eq!(host.swapped.borrow().as_slice(), [moved]);
+    assert!(roles.views_pending().unwrap().is_empty());
+    assert_eq!(look(&roles, &host, NOW + 14), Tick::Nothing);
+    assert_eq!(host.swapped.borrow().len(), 1, "announced once");
+    assert!(host.old_pty_input.borrow().is_empty());
+}
+
+#[test]
+fn the_new_name_waits_for_the_old_process_to_exit_and_never_forever() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    host.alive.borrow_mut().insert("old".into());
+    *host.old_survives_stop.borrow_mut() = true;
+    moved_swap(&roles, &host);
+
+    assert_eq!(
+        look(&roles, &host, NOW + 12),
+        Tick::Waiting(Wait::Settling(ViewWait::OldExit))
+    );
+    assert!(host.renamed.borrow().is_empty());
+    // The slot moved and the stop was asked for once, however often it is looked at.
+    look(&roles, &host, NOW + 14);
+    assert_eq!(host.stopped_old.borrow().len(), 1);
+    assert_eq!(host.inherited.borrow().len(), 1);
+
+    // It exits: the successor takes the name.
+    host.alive.borrow_mut().remove("old");
+    assert!(matches!(look(&roles, &host, NOW + 16), Tick::Completed(_)));
+    assert_eq!(host.renamed.borrow().len(), 1);
+}
+
+#[test]
+fn an_old_process_that_will_not_exit_does_not_hold_the_name_forever() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    host.alive.borrow_mut().insert("old".into());
+    *host.old_survives_stop.borrow_mut() = true;
+    moved_swap(&roles, &host);
+    assert!(matches!(look(&roles, &host, NOW + 12), Tick::Waiting(_)));
+    assert!(matches!(look(&roles, &host, NOW + 10 + 30), Tick::Completed(_)));
+}
+
+#[test]
+fn a_stop_that_fails_leaves_the_swap_done() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.fail_stop_old.borrow_mut() = true;
+    moved_swap(&roles, &host);
+    assert!(matches!(look(&roles, &host, NOW + 12), Tick::Completed(_)));
+    assert_eq!(host.stopped_old.borrow().as_slice(), ["old"], "it was tried");
+    assert_eq!(live_holders(&roles.repo.conn().unwrap(), NOW + 12), vec!["new-1"]);
+    assert_eq!(host.swapped.borrow().len(), 1);
+}
+
+#[test]
+fn an_old_tab_that_is_gone_falls_back_to_a_plain_reveal_in_its_workspace() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.old_tab_gone.borrow_mut() = true;
+    moved_swap(&roles, &host);
+    let Tick::Completed(moved) = look(&roles, &host, NOW + 12) else {
+        panic!("the swap should finish");
+    };
+    assert_eq!(moved.slot, SlotMove::Revealed);
+    assert_eq!(
+        host.revealed.borrow().as_slice(),
+        [("new-1".to_string(), Some("w1".to_string()))]
+    );
+    assert_eq!(host.renamed.borrow().len(), 1, "it still takes the old name");
+}
+
+#[test]
+fn a_reveal_without_a_known_old_workspace_uses_the_successors_own() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.old_tab_gone.borrow_mut() = true;
+    *host.label.borrow_mut() = Some(Some(HolderLabel {
+        workspace: None,
+        ..lead_label()
+    }));
+    moved_swap(&roles, &host);
+    assert!(matches!(look(&roles, &host, NOW + 12), Tick::Completed(_)));
+    assert_eq!(
+        host.revealed.borrow().as_slice(),
+        [("new-1".to_string(), None)]
+    );
+}
+
+#[test]
+fn a_successor_that_cannot_be_shown_is_tried_again_not_left_hidden() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.old_tab_gone.borrow_mut() = true;
+    *host.fail_reveal.borrow_mut() = true;
+    moved_swap(&roles, &host);
+    assert_eq!(
+        look(&roles, &host, NOW + 12),
+        Tick::Waiting(Wait::Settling(ViewWait::Slot))
+    );
+    assert!(host.stopped_old.borrow().is_empty(), "the old one stays until it is shown");
+    *host.fail_reveal.borrow_mut() = false;
+    assert!(matches!(look(&roles, &host, NOW + 14), Tick::Completed(_)));
+}
+
+#[test]
+fn a_rename_that_fails_is_retried_and_announced_once() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.fail_rename.borrow_mut() = true;
+    moved_swap(&roles, &host);
+    assert_eq!(
+        look(&roles, &host, NOW + 12),
+        Tick::Waiting(Wait::Settling(ViewWait::Name))
+    );
+    assert!(host.swapped.borrow().is_empty());
+    *host.fail_rename.borrow_mut() = false;
+    assert!(matches!(look(&roles, &host, NOW + 14), Tick::Completed(_)));
+    assert_eq!(host.swapped.borrow().len(), 1);
+    assert_eq!(host.inherited.borrow().len(), 1, "the slot moved once");
+}
+
+#[test]
+fn an_old_tab_with_no_known_label_still_moves_the_slot() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    *host.label.borrow_mut() = Some(None);
+    moved_swap(&roles, &host);
+    assert!(matches!(look(&roles, &host, NOW + 12), Tick::Completed(_)));
+    assert!(host.renamed.borrow().is_empty());
+    assert_eq!(host.inherited.borrow().len(), 1);
+}
+
+#[test]
+fn a_new_swap_waits_while_the_last_one_settles() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    moved_swap(&roles, &host);
+    let settings = on();
+    let e = Swapper {
+        roles: &roles,
+        host: &host,
+    }
+    .start(
+        &StartRequest {
+            instance: "new-1",
+            ..start(&settings, Some(NOTE), false)
+        },
+        NOW + 11,
+    )
+    .unwrap_err();
+    assert_eq!(e.to_string(), "coordinator is already refreshing its context");
+    look(&roles, &host, NOW + 12);
+}
+
+#[test]
+fn the_old_holders_guarded_recovery_is_held_for_the_whole_swap_and_freed_on_rollback() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    let swap = ready_swap(&roles, &host);
+    assert_eq!(host.recovery.borrow().as_slice(), [("old".to_string(), true)]);
+    Swapper {
+        roles: &roles,
+        host: &host,
+    }
+    .reject("coordinator", "old", "not yet", NOW + 3)
+    .unwrap();
+    assert_eq!(
+        host.recovery.borrow().as_slice(),
+        [("old".to_string(), true), ("old".to_string(), false)]
+    );
+    assert!(host.old_pty_input.borrow().is_empty());
+    let _ = swap;
+}
+
+#[test]
+fn the_hold_stays_through_the_transfer() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    moved_swap(&roles, &host);
+    assert_eq!(host.recovery.borrow().as_slice(), [("old".to_string(), true)]);
+}
+
+// restart
+
+#[test]
+fn startup_finishes_the_slot_move_and_the_rename_of_a_transfer_the_exit_cut_short() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    ready_swap(&roles, &host);
+    roles.swap_mark_transferring("coordinator", NOW + 5).unwrap();
+
+    let swapper = Swapper {
+        roles: &roles,
+        host: &host,
+    };
+    let settled = swapper.reconcile(NOW + 20).unwrap();
+    assert_eq!(settled, vec![("coordinator".to_string(), Reconciled::Finished)]);
+    assert_eq!(live_holders(&roles.repo.conn().unwrap(), NOW + 20), vec!["new-1"]);
+    assert_eq!(
+        host.inherited.borrow().as_slice(),
+        [("old".to_string(), "new-1".to_string())]
+    );
+    assert_eq!(host.renamed.borrow().len(), 1);
+    assert_eq!(host.swapped.borrow().len(), 1);
+    assert!(host.retired.borrow().contains(&"old".to_string()));
+
+    // Again: nothing is owed, nothing repeats.
+    let calls = host.calls.borrow().len();
+    assert!(swapper.reconcile(NOW + 30).unwrap().is_empty());
+    assert_eq!(host.calls.borrow().len(), calls);
+    assert_eq!(host.swapped.borrow().len(), 1);
+}
+
+#[test]
+fn startup_finishes_a_move_whose_role_transferred_before_the_exit() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    host.alive.borrow_mut().insert("old".into());
+    *host.old_survives_stop.borrow_mut() = true;
+    moved_swap(&roles, &host);
+    // The app exits with the old process still running; it is back later, the old one
+    // gone, and the swap journal already `done`.
+    assert!(roles.swaps_in_flight().unwrap().is_empty());
+    host.alive.borrow_mut().remove("old");
+    let calls_before = host.inherited.borrow().len();
+    let settled = Swapper {
+        roles: &roles,
+        host: &host,
+    }
+    .reconcile(NOW + 500)
+    .unwrap();
+    assert!(settled.is_empty());
+    assert_eq!(host.inherited.borrow().len(), calls_before + 1);
+    assert_eq!(host.renamed.borrow().len(), 1);
+    assert_eq!(host.swapped.borrow().len(), 1);
+}
+
+#[test]
+fn a_successor_gone_mid_transfer_leaves_no_move_owed() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    hold(&roles, "old", false);
+    let swap = ready_swap_again(&roles, &host);
+    roles.swap_mark_transferring("coordinator", NOW + 5).unwrap();
+    host.alive.borrow_mut().remove(swap.new.as_deref().unwrap());
+    Swapper {
+        roles: &roles,
+        host: &host,
+    }
+    .reconcile(NOW + 20)
+    .unwrap();
+    assert!(roles.views_pending().unwrap().is_empty());
+    assert!(host.inherited.borrow().is_empty());
+    assert_eq!(
+        host.recovery.borrow().last(),
+        Some(&("old".to_string(), false)),
+        "the old holder is freed to be woken the usual way"
+    );
+}
+
+fn ready_swap_again(roles: &RepoRoles, host: &FakeHost) -> SwapRecord {
+    let swapper = Swapper { roles, host };
+    let settings = on();
+    let started = swapper
+        .start(&start(&settings, Some(NOTE), false), NOW)
+        .unwrap();
+    let new = started.new.clone().unwrap();
+    swapper
+        .ready("coordinator", &new, "g", "n", NOW + 1)
+        .unwrap()
+}
+
+// Codex starts and goes quiet its own way, but the swap after the transfer is the same.
+#[test]
+fn a_codex_swap_finishes_through_the_same_steps() {
+    let org = Org::new();
+    let roles = org.roles();
+    let host = FakeHost::default();
+    hold(&roles, "old", false);
+    let swapper = Swapper {
+        roles: &roles,
+        host: &host,
+    };
+    let settings = on();
+    let started = swapper
+        .start(&start(&settings, Some(NOTE), false), NOW)
+        .unwrap();
+    let new = started.new.clone().unwrap();
+    // The engine hasn't reported the successor's start: it can't say it is ready.
+    *host.successor.borrow_mut() = Some(SuccessorState::Starting);
+    assert!(matches!(
+        swapper.ready("coordinator", &new, "g", "n", NOW + 1),
+        Err(SwapError::StillStarting(_))
+    ));
+    *host.successor.borrow_mut() = Some(SuccessorState::Ready);
+    swapper.ready("coordinator", &new, "g", "n", NOW + 2).unwrap();
+    // The old Codex is mid-turn, then quiet.
+    *host.holder.borrow_mut() = Some(HolderState::Busy);
+    assert_eq!(
+        swapper.tick("coordinator", &view_timers(), NOW + 6).unwrap(),
+        Tick::Waiting(Wait::Drain(DrainWait::Busy))
+    );
+    *host.holder.borrow_mut() = Some(HolderState::Idle);
+    assert!(matches!(
+        swapper.tick("coordinator", &view_timers(), NOW + 8).unwrap(),
+        Tick::Transferred(_)
+    ));
+    assert!(matches!(
+        swapper.tick("coordinator", &view_timers(), NOW + 10).unwrap(),
+        Tick::Completed(_)
+    ));
+    assert_eq!(
+        host.calls.borrow().as_slice(),
+        ["retire", "retire", "inherit", "stop", "identity", "announce"]
+    );
+    assert!(host.old_pty_input.borrow().is_empty());
 }

@@ -3709,6 +3709,57 @@ impl DashboardLaunchState {
             .and_then(|e| e.meta.display_name.clone())
     }
 
+    /// Move the entry `session` is bound under to `handle`, and name it `name`: the
+    /// handle a retired session left becomes the one its successor answers to, so a
+    /// message to the old handle reaches it. The session id and everything else on the
+    /// entry stay. Refused while another live session is still bound under `handle`;
+    /// the entry of `replacing` (the retired session that held it), or a stale one (its
+    /// session gone), is replaced. Repeating it is harmless.
+    pub(crate) fn take_handle(
+        &self,
+        session: &str,
+        handle: &str,
+        name: Option<&str>,
+        replacing: Option<&str>,
+    ) -> Result<(), String> {
+        let mut inner = self.lock();
+        let Some(current) = inner.by_session.get(session).cloned() else {
+            return Err("the new session is not bound to a handle".into());
+        };
+        if current != handle {
+            if let Some(other) = inner.by_handle.get(handle) {
+                if other
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|s| s != session && Some(s) != replacing)
+                {
+                    return Err(format!("'{handle}' is still bound to another session"));
+                }
+            }
+            if let Some(stale) = inner.by_handle.remove(handle) {
+                if let Some(gone) = stale.session_id {
+                    inner.by_session.remove(&gone);
+                }
+            }
+            let Some(entry) = inner.by_handle.remove(&current) else {
+                return Err("the new session's launch entry is missing".into());
+            };
+            inner.by_handle.insert(handle.to_string(), entry);
+            inner
+                .by_session
+                .insert(session.to_string(), handle.to_string());
+        }
+        if let (Some(name), Some(entry)) = (name, inner.by_handle.get_mut(handle)) {
+            entry.meta.display_name = Some(name.to_string());
+        }
+        drop(inner);
+        if current != handle {
+            self.queue_persist(&current);
+        }
+        self.queue_persist(handle);
+        Ok(())
+    }
+
     /// Stamp `name` as the display label on `handle`'s entry. No-op when the
     /// handle is unknown. Called by registration paths (such as MCP's
     /// `open_terminal_tab`) that mint a memorable default name after a tab

@@ -638,6 +638,18 @@ pub enum Request {
         session: PtySessionId,
         name: String,
     },
+    /// `to` takes `from`'s place in the layout (strip position, grid pane, folder) and
+    /// `from`'s entry is removed. Gated by `Capability::InheritSlotV1`.
+    InheritSlot {
+        from: PtySessionId,
+        to: PtySessionId,
+    },
+    /// Holds `session`'s guarded inbox recovery back (or lifts the hold), so no inbox
+    /// notice is typed into its terminal. Gated by `Capability::InheritSlotV1`.
+    InboxRecoveryHold {
+        session: PtySessionId,
+        held: bool,
+    },
     MoveTab {
         session: PtySessionId,
         to_index: usize,
@@ -2025,6 +2037,14 @@ mod tests {
             Request::RenameTab {
                 session: session("s1"),
                 name: "build".into(),
+            },
+            Request::InheritSlot {
+                from: session("s1"),
+                to: session("s2"),
+            },
+            Request::InboxRecoveryHold {
+                session: session("s1"),
+                held: true,
             },
             Request::MoveTab {
                 session: session("s1"),

@@ -879,6 +879,33 @@ pub trait TerminalDomain: Send + Sync {
 
     fn rename_tab(&self, session: &PtySessionId, name: String) -> Result<(), LayoutError>;
 
+    /// Whether this host moves a tab's place between sessions (`inherit_slot`) and holds
+    /// a session's inbox recovery back (`inbox_recovery_hold`).
+    fn can_inherit_slot(&self) -> bool {
+        false
+    }
+
+    /// `to` takes `from`'s place in the layout: strip position, grid pane and folder.
+    /// Names and ids stay; `from`'s entry is removed. Older hosts refuse it.
+    fn inherit_slot(&self, from: &PtySessionId, to: &PtySessionId) -> Result<(), LayoutError> {
+        let _ = (from, to);
+        Err(LayoutError::Unreachable(
+            "slot inheritance unavailable; host upgrade required".into(),
+        ))
+    }
+
+    /// Holds `session`'s guarded inbox recovery back, or lifts the hold. Nothing else
+    /// about its inbox changes: its waiter and hooks still deliver.
+    fn inbox_recovery_hold(
+        &self,
+        _session: &PtySessionId,
+        _held: bool,
+    ) -> Result<(), PortUnavailable> {
+        Err(PortUnavailable(
+            "inbox recovery hold unavailable; host upgrade required".into(),
+        ))
+    }
+
     fn move_tab(&self, session: &PtySessionId, to_index: usize) -> Result<(), LayoutError>;
 
     /// Focus `session` in `workspace` for `viewer` only; it also becomes the
