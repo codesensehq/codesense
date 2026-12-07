@@ -285,8 +285,12 @@ for (const scheme of ["light", "dark"] as const) {
       scheme === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/,
     );
     for (const mid of [MINE, THEIRS, CODE_MINE, CODE_THEIRS]) {
-      const ratio = await contrastOf(row(mid).locator(".bub .inbox-md p").first(), bubble(mid));
-      expect(ratio, `${mid} text`).toBeGreaterThanOrEqual(4.5);
+      // Read until the theme's colours have settled; the 4.5:1 floor itself is unchanged.
+      await expect
+        .poll(() => contrastOf(row(mid).locator(".bub .inbox-md p").first(), bubble(mid)), {
+          message: `${mid} text`,
+        })
+        .toBeGreaterThanOrEqual(4.5);
     }
     // Yours is blue (a blue channel above red), theirs a neutral step off the chat.
     const [own, other] = await Promise.all(
