@@ -25,17 +25,39 @@ function setup(
 }
 
 describe("MessageReactions", () => {
-  it("draws a chip per emoji with its count, mine marked", () => {
+  it("draws a tapback per emoji, labelled by who reacted, with a count only above one", () => {
     setup();
-    const chips = [...document.querySelectorAll<HTMLElement>(".rx-chip")];
+    const chips = [...document.querySelectorAll<HTMLElement>(".ibx-tapback")];
     expect(chips.map((c) => c.dataset.e)).toEqual(["👍", "🦀"]);
     expect(chips[0].classList.contains("mine")).toBe(true);
-    expect(chips[0].querySelector(".n")?.textContent).toBe("2");
+    expect(chips.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "👍 by you and builder",
+      "🦀 by builder",
+    ]);
+    expect(chips[0].querySelector("[data-testid=tapback-count]")?.textContent).toBe("2");
+    expect(chips[1].querySelector("[data-testid=tapback-count]")).toBeNull();
+    expect(screen.getByTestId("message-reactions").dataset.corner).toBe("top-right");
   });
 
-  it("removes my reaction when I click my own chip", async () => {
+  it("lists who reacted on a click, and closes on Escape with focus back on the tapback", () => {
+    setup();
+    const chip = document.querySelector<HTMLElement>('.ibx-tapback[data-e="👍"]')!;
+    fireEvent.click(chip);
+    expect(chip.getAttribute("aria-expanded")).toBe("true");
+    const names = screen.getByRole("group", { name: "Reacted 👍" });
+    expect([...names.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "you",
+      "builder",
+    ]);
+    fireEvent.keyDown(names, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Reacted 👍" })).toBeNull();
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it("removes my reaction from the list a click on my own tapback opens", async () => {
     const { onReact } = setup();
-    fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="👍"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="👍"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "Remove your reaction" }));
     await waitFor(() => expect(onReact).toHaveBeenCalledWith("👍", true));
   });
 
@@ -50,7 +72,7 @@ describe("MessageReactions", () => {
     fireEvent.click(crab);
     await waitFor(() => expect(onReact).toHaveBeenCalledWith("✅", false));
     // Shown at once, before the thread is read again.
-    await waitFor(() => expect(document.querySelector('.rx-chip[data-e="✅"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('.ibx-tapback[data-e="✅"]')).not.toBeNull());
   });
 
   it("offers All emoji in the strip", () => {
@@ -65,7 +87,8 @@ describe("MessageReactions", () => {
       .mockRejectedValueOnce(new Error("no"))
       .mockResolvedValue(undefined);
     setup(onReact);
-    fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="🦀"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "React 🦀 too" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Couldn’t save 🦀");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -107,8 +130,12 @@ describe("MessageReactions", () => {
     it("lets me take my reaction back, and adds none", async () => {
       onReactOwn.mockClear();
       own();
-      fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="🦀"]')!);
-      fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="👍"]')!);
+      // Someone else's reaction lists its names and offers no toggle.
+      fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+      expect(screen.queryByRole("button", { name: /too$|^Remove/ })).toBeNull();
+      fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="👍"]')!);
+      expect(screen.getByTestId("message-reactions").dataset.corner).toBe("top-left");
+      fireEvent.click(screen.getByRole("button", { name: "Remove your reaction" }));
       await waitFor(() => expect(onReactOwn).toHaveBeenCalledWith("👍", true));
       expect(onReactOwn).toHaveBeenCalledTimes(1);
     });

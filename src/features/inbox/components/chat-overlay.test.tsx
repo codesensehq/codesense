@@ -1975,7 +1975,7 @@ describe("ChatOverlay: the person pins a message", () => {
         expect.objectContaining({ messageId: 4, emoji: "✅", remove: false }),
       ),
     );
-    await waitFor(() => expect(row(4).querySelector('.rx-chip[data-e="✅"]')).not.toBeNull());
+    await waitFor(() => expect(row(4).querySelector('.ibx-tapback[data-e="✅"]')).not.toBeNull());
   });
 
   it("unpins from the pinned bar, without finding the message, and its Undo puts the pin back", async () => {

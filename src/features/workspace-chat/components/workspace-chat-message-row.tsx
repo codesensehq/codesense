@@ -137,7 +137,11 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
             {formatMessageTime(message.createdAtMs)}
           </time>
         </div>
-        <div className="wc-msg__content">
+        <div
+          className="wc-msg__content"
+          // One to three emoji, or a picture alone, sit on the page with no bubble round them.
+          data-bare={lone || (media && !hasText) ? "true" : undefined}
+        >
           {lone ? (
             <div className="wc-msg__lone">
               <InboxMessageContent text={message.text} contentType={message.contentType} />
@@ -155,18 +159,18 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
               maxHeight={hasText ? undefined : BARE_MEDIA_MAX_HEIGHT}
             />
           )}
+          {!send && message.kind === "chat" && (
+            <MessageReactions
+              messageKey={message.messageId}
+              reactions={message.reactions}
+              own={isHuman}
+              whose={isHuman ? "your message" : `${name}'s message`}
+              onReact={(emoji, remove) =>
+                workspaceChatReact(message.workspaceId, message.messageId, emoji, remove)
+              }
+            />
+          )}
         </div>
-        {!send && message.kind === "chat" && (
-          <MessageReactions
-            messageKey={message.messageId}
-            reactions={message.reactions}
-            own={isHuman}
-            whose={isHuman ? "your message" : `${name}'s message`}
-            onReact={(emoji, remove) =>
-              workspaceChatReact(message.workspaceId, message.messageId, emoji, remove)
-            }
-          />
-        )}
         {send?.status === "failed" && (
           <div className="wc-msg__failed" role="alert">
             <span>Not sent{send.error ? `: ${send.error}` : ""}</span>

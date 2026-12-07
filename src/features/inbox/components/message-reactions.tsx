@@ -6,7 +6,6 @@ import {
   createReactions,
   fillStrip,
   reactionBar,
-  reactionChips,
   stripEntry,
   syncStrip,
   type RawReaction,
@@ -14,6 +13,7 @@ import {
   type ReactionEntry,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/reactions.js";
 import { mountEmojiPicker } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js";
+import { tapbackCorner, tapbackCount, tapbackLabel, tapbackNames } from "../lib/tapback";
 import { toTuples } from "../../workspace-chat/lib/emoji-prefs";
 import { useEmojiPrefs } from "../../workspace-chat/lib/emoji-prefs";
 import { loadEmojiData } from "../../workspace-chat/lib/use-emoji-compose";
@@ -21,10 +21,13 @@ import { loadEmojiData } from "../../workspace-chat/lib/use-emoji-compose";
 const ME = "human";
 
 /**
- * The reaction chips under a message and the control that adds one, for every React chat row
- * (agent chat and party chat). It draws nothing itself: the strip, the chips and the toggle are
- * the kit's `reactions.js` (the Inbox pane's), and "All emoji" is the kit's picker, with the
- * pane's Recent and tone. `onReact` makes the bridge call and rejects when it was refused.
+ * A message's reactions as tapbacks, and the control that adds one, for every React chat row
+ * (agent chat, workspace chat and party chat). It draws over the message's bubble, so it goes
+ * inside the bubble's positioned box: each tapback is a small round bubble on the bubble's top
+ * outer corner (top-left on your own messages, top-right on everyone else's), and a click lists
+ * who reacted. The grouping, the strip and the toggle are the kit's `reactions.js` (the Inbox
+ * pane's), and "All emoji" is the kit's picker, with the pane's Recent and tone. `onReact` makes
+ * the bridge call and rejects when it was refused.
  */
 export function MessageReactions(props: ReactionsProps) {
   // A long thread draws one of these per message, so a message nobody reacted to costs a button:
@@ -100,7 +103,8 @@ function ReactionsLive({
       latest.current.prefs.remember({ e, name, toneable }),
   });
   const kit = reacts.current;
-  const chipsRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [who, setWho] = useState<string | null>(null);
   const stripRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
@@ -118,12 +122,26 @@ function ReactionsLive({
     redraw();
   }, [reactions, key, kit]);
 
-  useLayoutEffect(() => {
-    const host = chipsRef.current;
-    if (!host) return;
-    const chips = reactionChips(kit.groups(key, list), { key, label, me: ME });
-    host.replaceChildren(...(chips ? [chips] : []));
-  });
+  const groups = kit.groups(key, list);
+  const whoGroup = groups.find((g) => g.emoji === who);
+  const closeWho = (refocus: boolean) => {
+    setWho(null);
+    if (refocus)
+      rootRef.current?.querySelector<HTMLElement>(".ibx-tapback[aria-expanded='true']")?.focus();
+  };
+  // The list of who reacted closes on a press anywhere else.
+  useEffect(() => {
+    if (who === null) return;
+    const away = (e: PointerEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) setWho(null);
+    };
+    document.addEventListener("pointerdown", away);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [who]);
+  // A reaction taken back closes its own list.
+  useEffect(() => {
+    if (who !== null && !whoGroup) setWho(null);
+  }, [who, whoGroup]);
 
   const mine = kit.mine(key, list);
   useLayoutEffect(() => {
@@ -166,16 +184,68 @@ function ReactionsLive({
 
   const failed = kit.failure(key, list);
   return (
-    <div className="ibx-rx" data-testid="message-reactions">
-      <div
-        ref={chipsRef}
-        className="ibx-rx-chips"
-        onClick={(e) => {
-          const chip = (e.target as HTMLElement).closest<HTMLElement>(".rx-chip");
-          if (chip?.dataset.e && canToggleReaction(own, chip.classList.contains("mine")))
-            toggle(chip.dataset.e);
-        }}
-      />
+    <div
+      ref={rootRef}
+      className="ibx-rx"
+      data-testid="message-reactions"
+      data-corner={tapbackCorner(own)}
+    >
+      {groups.length > 0 && (
+        <div className="ibx-tapbacks" role="group" aria-label="Reactions">
+          {groups.map((g) => {
+            const count = tapbackCount(g);
+            return (
+              <button
+                key={g.emoji}
+                type="button"
+                className={`ibx-tapback${g.mine ? " mine" : ""}${g.pending ? " pending" : ""}${g.failed ? " failed" : ""}`}
+                data-e={g.emoji}
+                aria-label={tapbackLabel(g, label, ME)}
+                aria-haspopup="true"
+                aria-expanded={who === g.emoji}
+                onClick={() => setWho((w) => (w === g.emoji ? null : g.emoji))}
+              >
+                <span className="ibx-tapback-e" aria-hidden>
+                  {g.emoji}
+                </span>
+                {count !== null && (
+                  <span className="ibx-tapback-n" data-testid="tapback-count">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {whoGroup && (
+        <div
+          className="ibx-tapback-who"
+          role="group"
+          aria-label={`Reacted ${whoGroup.emoji}`}
+          onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), closeWho(true))}
+        >
+          <ul>
+            {tapbackNames(whoGroup, label, ME).map((name, i) => (
+              <li key={`${name}-${i}`}>{name}</li>
+            ))}
+          </ul>
+          {canToggleReaction(own, whoGroup.mine) && (
+            <button
+              type="button"
+              className="ibx-tapback-toggle"
+              autoFocus
+              onClick={() => {
+                const emoji = whoGroup.emoji;
+                closeWho(false);
+                toggle(emoji);
+              }}
+            >
+              {whoGroup.mine ? "Remove your reaction" : `React ${whoGroup.emoji} too`}
+            </button>
+          )}
+        </div>
+      )}
       {!own && (
         <>
           <button

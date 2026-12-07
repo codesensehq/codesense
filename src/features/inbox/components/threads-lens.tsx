@@ -1019,20 +1019,20 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         <MessageBody m={m} liveDashboards={me === HUMAN && !view.self} />
+        {!send && (
+          <MessageReactions
+            messageKey={msgKey(m)}
+            reactions={m.reactions}
+            label={(reactor) => labelOf(dir, reactor)}
+            own={isOwnMessage(m.from)}
+            whose={out ? "your message" : `${labelOf(dir, m.from)}'s message`}
+            onReact={async (emoji, remove) => {
+              const r = await reactAsHuman(m.team, m.id, emoji, remove);
+              if (r.status !== "reacted") throw new Error(r.message);
+            }}
+          />
+        )}
       </div>
-      {!send && (
-        <MessageReactions
-          messageKey={msgKey(m)}
-          reactions={m.reactions}
-          label={(reactor) => labelOf(dir, reactor)}
-          own={isOwnMessage(m.from)}
-          whose={out ? "your message" : `${labelOf(dir, m.from)}'s message`}
-          onReact={async (emoji, remove) => {
-            const r = await reactAsHuman(m.team, m.id, emoji, remove);
-            if (r.status !== "reacted") throw new Error(r.message);
-          }}
-        />
-      )}
       {send?.status === "failed" && (
         <div className="ibx-sendfail" role="alert" data-testid="ibx-send-row-failed">
           <span>Not sent{send.error ? `: ${send.error.replace(/[\s.]+$/, "")}` : ""}</span>

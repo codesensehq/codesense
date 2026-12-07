@@ -27,6 +27,9 @@
   --wc-accent-fg: var(--accent-foreground);
   --wc-accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
   --wc-warning: var(--cs-warning-text);
+  /* Everyone else's bubble: a step off the chat's colour, as texting draws it. Yours is the
+     accent in blue (--ibx-bubble-out, inbox-tokens.css). */
+  --wc-bubble-in: color-mix(in oklab, var(--wc-fg) 10%, var(--wc-surface));
 
   --wc-radius-xs: 4px;
   --wc-radius-sm: 6px;
@@ -155,6 +158,53 @@
 .wc-msg__content {
   /* InboxMessageContent carries its own layout; keep this cell honest. */
   min-width: 0;
+  /* The message's bubble, and the box its tapbacks sit on: positioned, and nothing here clips. The
+     width leaves room at its outer side for the reaction add button. */
+  position: relative;
+  width: fit-content;
+  max-width: calc(100% - 36px);
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: var(--wc-bubble-in);
+  color: var(--wc-fg);
+}
+/* One to three emoji, or a picture alone, sit on the page with no bubble. */
+.wc-msg__content[data-bare] {
+  padding: 0;
+  background: none;
+}
+/* Room above a message that has tapbacks, so they sit clear of the line above. */
+.wc-msg__content:has(> .ibx-rx .ibx-tapbacks) {
+  margin-top: 10px;
+  /* ...and the bubble's own text starts below them. */
+  padding-top: 19px;
+}
+.wc-msg__content[data-bare]:has(> .ibx-rx .ibx-tapbacks) {
+  padding-top: 0;
+}
+.wc .ibx-rx {
+  --tb-bg: var(--wc-bubble-in);
+  --tb-ring: var(--wc-surface);
+}
+/* Your messages: right-aligned, in the accent's blue. */
+.wc-msg[data-you] .wc-msg__body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.wc-msg[data-you] .wc-msg__hdr {
+  justify-content: flex-end;
+}
+.wc-msg[data-you] .wc-msg__time {
+  margin-left: 0;
+}
+.wc-msg[data-you] .wc-msg__content {
+  background: var(--ibx-bubble-out);
+  color: var(--ibx-bubble-out-fg);
+}
+.wc-msg[data-you] .wc-msg__content[data-bare] {
+  background: none;
+  color: inherit;
 }
 /* A send the log does not show yet: muted, no spinner over the text. A failed one stays in the
    warning ink, with its reason and Retry under it. */
@@ -199,6 +249,17 @@
   grid-template-columns: var(--wc-face, 28px) 1fr;
   column-gap: 10px;
   padding: 8px 16px;
+}
+.wc[data-density="b"] .wc-msg[data-you] {
+  grid-template-columns: 1fr var(--wc-face, 28px);
+}
+.wc[data-density="b"] .wc-msg[data-you] .wc-msg__ava {
+  grid-column: 2;
+  grid-row: 1;
+}
+.wc[data-density="b"] .wc-msg[data-you] .wc-msg__body {
+  grid-column: 1;
+  grid-row: 1;
 }
 .wc[data-density="b"] .wc-msg__ava {
   display: inline-flex;
