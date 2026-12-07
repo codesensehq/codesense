@@ -22,7 +22,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use crate::context_repo::scratch_space::{self, is_scratch_team, SCRATCH_TEAM};
-use crate::context_repo::{path_to_org_root, path_to_team_config_dir};
+use crate::context_repo::{path_to_org_root, team_view_dir, DirKind};
 use crate::domain::Principal;
 
 #[cfg(test)]
@@ -126,7 +126,7 @@ fn team_roots(codesense_home: &Path, principal: &Principal) -> Result<Vec<TeamRo
             path_to_org_root(codesense_home, principal, &ctx.org_slug).map_err(RoutineError::Io)?;
         roots.push(TeamRoot {
             org: ctx.org_slug.clone(),
-            config_dir: path_to_team_config_dir(&org_root, &team),
+            config_dir: team_view_dir(&org_root, &team, DirKind::Config),
             team,
             org_root,
         });

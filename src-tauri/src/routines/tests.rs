@@ -2375,3 +2375,56 @@ fn seam_personal_routine_is_never_hydrated() {
         .collect();
     assert!(leaked.is_empty(), "personal routine leaked: {leaked:?}");
 }
+
+/// A locally-cloned org in the New layout: one root `content/` and `agents/`, no
+/// team folders, with `backend` listed in `teams.yml`.
+fn write_new_org(home: &Path, user_id: u64) -> PathBuf {
+    let org_root = path_to_org_root(home, &Principal::from(user_id), ORG).unwrap();
+    crate::context_repo::scratch_space::set_active_org(home, Some(ORG));
+    std::fs::create_dir_all(org_root.join(".git")).unwrap();
+    std::fs::write(
+        org_root.join("org.yml"),
+        format!("slug: {ORG}\ndisplay_name: Test Org\ncreated_at: \"2026-01-01T00:00:00Z\"\n"),
+    )
+    .unwrap();
+    std::fs::write(org_root.join("people.yml"), PEOPLE_YML).unwrap();
+    std::fs::write(org_root.join("teams.yml"), TEAMS_YML).unwrap();
+    std::fs::create_dir_all(org_root.join("content")).unwrap();
+    std::fs::create_dir_all(org_root.join("agents")).unwrap();
+    crate::context_repo::invalidate_layout(&org_root);
+    super::test_support::save_team_agent(
+        home,
+        &Principal::from(user_id),
+        super::test_support::agent("triage", codesense_pty_core::agent_cli::AgentCli::Claude),
+    );
+    org_root
+}
+
+#[test]
+fn a_routine_is_created_and_found_in_a_new_repos_root_config() {
+    let home = tempfile::tempdir().unwrap();
+    let org_root = write_new_org(home.path(), 1);
+    assert_eq!(
+        crate::context_repo::detect_layout(&org_root),
+        crate::context_repo::ContextLayout::New
+    );
+    let def = create(home.path(), "triage");
+    assert_eq!(def.revision, 1);
+
+    let dir = org_root.join("config/agents/triage/routines/triage");
+    assert!(dir.is_dir(), "{} missing", dir.display());
+    assert!(!org_root.join(TEAM).exists(), "no team folder is made");
+    let found = discover_routines(home.path(), &alice()).unwrap();
+    assert_eq!(
+        found.iter().filter(|r| r.def.id == "triage").count(),
+        1,
+        "the shared root config is scanned once, not once per team"
+    );
+    assert_eq!(
+        service::get(home.path(), &alice(), &key("triage"))
+            .unwrap()
+            .def
+            .id,
+        "triage"
+    );
+}
