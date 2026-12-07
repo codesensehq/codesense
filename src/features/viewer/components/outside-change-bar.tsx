@@ -13,8 +13,11 @@ export function OutsideChangeBar({
   name,
   onReview,
   onKeepMine,
+  reviewLabel = "Review changes",
 }: {
   name: string;
+  /** The first button's words; a file with no merge view says what it does instead. */
+  reviewLabel?: string;
   onReview: () => void;
   onKeepMine: () => void;
 }) {
@@ -30,7 +33,7 @@ export function OutsideChangeBar({
           : `${name} changed this file`}
       </span>
       <button type="button" className={BUTTON} onClick={onReview}>
-        Review changes
+        {reviewLabel}
       </button>
       <button type="button" className={BUTTON} onClick={onKeepMine}>
         Keep mine

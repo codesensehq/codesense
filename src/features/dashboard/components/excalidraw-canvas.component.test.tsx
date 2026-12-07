@@ -115,7 +115,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
     expect(arg.appState).toEqual({ viewBackgroundColor: "#000" });
     expect(arg.appState).not.toHaveProperty("scrollX");
     // No nudge banner — it applied silently.
-    expect(screen.queryByText(/canvas updated on disk/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/changed outside codesense/i)).not.toBeInTheDocument();
   });
 
   it("nudges instead of clobbering when the user has unsaved edits (AC-3)", () => {
@@ -145,14 +145,14 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
 
     // Must NOT auto-apply over the user's work.
     expect(updateScene).not.toHaveBeenCalled();
-    const banner = screen.getByText(/canvas updated on disk/i);
+    const banner = screen.getByText(/changed outside codesense/i);
     expect(banner).toBeInTheDocument();
 
     // Accepting the nudge applies the external scene.
-    fireEvent.click(screen.getByRole("button", { name: /reload/i }));
+    fireEvent.click(screen.getByRole("button", { name: /load theirs/i }));
     expect(updateScene).toHaveBeenCalledTimes(1);
     expect(updateScene.mock.calls[0][0].elements).toEqual(sceneB.elements);
-    expect(screen.queryByText(/canvas updated on disk/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/changed outside codesense/i)).not.toBeInTheDocument();
   });
 
   describe("save lock: the version the canvas adopted", () => {
@@ -171,7 +171,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
     const V1 = json(["a"]);
     const V2 = json(["b"]);
 
-    it("a dirty canvas keeps its lock across a nudged reload, so its save is refused", async () => {
+    it("a dirty canvas holds its save while the bar shows, and Keep mine saves over the newer version", async () => {
       vi.useFakeTimers();
       try {
         const { state, writeText, writer } = lockingWriter(V1);
@@ -199,17 +199,23 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
             writer={writer}
           />,
         );
-        expect(screen.getByText(/canvas updated on disk/i)).toBeInTheDocument();
+        expect(screen.getByText(/changed outside codesense/i)).toBeInTheDocument();
 
-        await act(() => vi.advanceTimersByTimeAsync(2000));
+        await act(() => vi.advanceTimersByTimeAsync(3000));
 
-        expect(writeText).toHaveBeenCalledWith("/x.excalidraw", json(["a", "c"]), V1);
+        // Autosave waits: nothing is written over the newer version, and nothing is refused.
+        expect(writeText).not.toHaveBeenCalled();
         expect(state.disk).toBe(V2);
-        expect(toast.error).toHaveBeenCalledWith(
-          "Couldn't save canvas changes to disk.",
-          expect.anything(),
-        );
-        expect(screen.getByText(/canvas updated on disk/i)).toBeInTheDocument();
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(screen.getByText(/changed outside codesense/i)).toBeInTheDocument();
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: /keep mine/i }));
+          await vi.advanceTimersByTimeAsync(0);
+        });
+        expect(writeText).toHaveBeenCalledWith("/x.excalidraw", json(["a", "c"]), V2);
+        expect(state.disk).toBe(json(["a", "c"]));
+        expect(screen.queryByText(/changed outside codesense/i)).not.toBeInTheDocument();
       } finally {
         vi.useRealTimers();
       }
@@ -243,7 +249,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
           />,
         );
         act(() => {
-          fireEvent.click(screen.getByRole("button", { name: /reload/i }));
+          fireEvent.click(screen.getByRole("button", { name: /load theirs/i }));
         });
         act(() => latestOnChange?.([{ id: "b" }, { id: "d" }], {}, {}));
         await act(() => vi.advanceTimersByTimeAsync(2000));
@@ -344,7 +350,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
           />,
         );
         act(() => {
-          fireEvent.click(screen.getByRole("button", { name: /reload/i }));
+          fireEvent.click(screen.getByRole("button", { name: /load theirs/i }));
         });
         await act(async () => {
           release();
@@ -424,7 +430,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
     );
 
     expect(updateScene).not.toHaveBeenCalled();
-    expect(screen.queryByText(/canvas updated on disk/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/changed outside codesense/i)).not.toBeInTheDocument();
   });
 
   it("cancels a pending local save when a reload is accepted, so it can't clobber the applied scene", () => {
@@ -453,7 +459,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
         />,
       );
       act(() => {
-        fireEvent.click(screen.getByRole("button", { name: /reload/i }));
+        fireEvent.click(screen.getByRole("button", { name: /load theirs/i }));
       });
 
       // Drain the debounce window: the queued local save must have been
@@ -561,7 +567,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
         reloadNonce={1}
       />,
     );
-    expect(screen.getByText(/canvas updated on disk/i)).toBeInTheDocument();
+    expect(screen.getByText(/changed outside codesense/i)).toBeInTheDocument();
 
     // A newer external write reverts disk to our saved baseline (noop) → the
     // stale banner (pointing at the intermediate scene) must clear.
@@ -573,7 +579,7 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
         reloadNonce={2}
       />,
     );
-    expect(screen.queryByText(/canvas updated on disk/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/changed outside codesense/i)).not.toBeInTheDocument();
   });
 
   // SW-SC-4 AC-8: the mid-draw conflict surfaces as a NON-MODAL banner — its
@@ -601,8 +607,8 @@ describe("ExcalidrawCanvas hot-reload apply/nudge", () => {
       />,
     );
 
-    const label = screen.getByText(/canvas updated on disk/i);
-    const banner = label.parentElement!; // the interactive banner box
+    const label = screen.getByText(/changed outside codesense/i);
+    const banner = label.closest("[data-testid='outside-change-bar']")!.parentElement!; // the interactive banner box
     const overlay = banner.parentElement!; // the full-width positioning layer
     expect(overlay).toHaveClass("pointer-events-none");
     expect(banner).toHaveClass("pointer-events-auto");
