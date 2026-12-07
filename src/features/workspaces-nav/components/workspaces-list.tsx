@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * The left nav's Workspaces view: what's open, saved and unsaved. Open rows come first, then
- * saved ones by last use, each group's members under its header. A workspace's icon is in the
- * foreground colour while it is open and muted while it is closed; "Unsaved" is a word in amber
- * that turns into Save… on hover. A workspace opens to its tile groups, and its running agents
- * are tiles in them.
+ * saved ones by last use. A workspace's icon is in the foreground colour while it is open and
+ * muted while it is closed; "Unsaved" is a word in amber that turns into Save… on hover. A
+ * workspace opens to its tile groups, and its running agents are tiles in them; below them, after
+ * a separator, come its child workspaces, which open the same way.
  */
 import {
   ArrowRight,
@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -24,6 +25,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { toast } from "sonner";
 
 import {
   DropdownMenu,
@@ -44,10 +46,12 @@ import {
 import { useAgentStop } from "@/features/viewer/components/agent-stop-dialog";
 import { blockedLine } from "@/features/viewer/components/agents-tree-view";
 import { closeChip } from "@/features/viewer/components/open-work-strip";
-import { useGroupKeyText } from "@/features/viewer/components/group-menu-button";
 import { useTabFace } from "@/features/viewer/components/terminal-tab-bar";
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
-import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
+import {
+  projectedAgentStatus,
+  useAgentStatusOf,
+} from "@/features/viewer/hooks/use-agent-status-of";
 import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
 import { activityLine } from "@/features/viewer/lib/agent-list-search";
@@ -55,7 +59,7 @@ import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
 import { agentRowLabel, formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
 import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
-import { leaveGroupFor, switchToGroup } from "@/features/viewer/lib/group-menu";
+import { leaveGroupFor } from "@/features/viewer/lib/group-menu";
 import {
   closeNamedWorkspaceTile,
   deleteNamedWorkspaceTile,
@@ -94,7 +98,7 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useWorkspaceUse } from "@/shared/stores/workspace-use";
 import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
-import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
 
 import {
@@ -105,9 +109,25 @@ import {
   RECENT_LIMIT,
   type UsedAt,
   type WorkspaceListRow,
+  type WorkspaceNode,
   type WorkspaceSort,
   whenText,
 } from "../lib/workspace-list-model";
+import {
+  migrateWorkspaceGroups,
+  moveWorkspace,
+  parentMapOf,
+  useParentMap,
+} from "../lib/workspace-placement";
+import {
+  ancestors,
+  childrenOf,
+  indentLevel,
+  rollUp,
+  strongestMark,
+  type RollMark,
+  type RollUp,
+} from "../lib/workspace-parents";
 import {
   type GroupNode,
   namesOfGroups,
@@ -118,6 +138,7 @@ import {
 } from "../lib/workspace-tree";
 import { loadStoredLayout } from "../lib/stored-layouts";
 import { NAV_ROW } from "./nav-row";
+import { MoveIntoMenu } from "./workspace-move-menu";
 
 const SORTS: readonly WorkspaceSort[] = ["recent", "open", "name"];
 const SORT_LABEL: Record<WorkspaceSort, string> = {
@@ -180,6 +201,16 @@ function moveInTree(event: KeyboardEvent<HTMLElement>): void {
   next.focus();
 }
 
+/** A workspace the list brings into view: its parents open once per `n`, and with `scroll` it
+ *  scrolls to the row. */
+interface Showing {
+  id: string;
+  n: number;
+  scroll: boolean;
+  /** The workspace's parents. */
+  path: ReadonlySet<string>;
+}
+
 /** The tile that has focus in the active workspace: the list shows it, opening only its own
  *  ancestors. */
 interface Reveal {
@@ -221,7 +252,7 @@ function placeAgents(nodes: readonly AgentTreeNode[]): PlacedAgent<AgentSessionR
 export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const named = useNamedWorkspaces();
   const workspaces = useTeamWorkspaces(teamKey);
-  const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
+  const parents = useParentMap(teamKey);
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useSortChoice(teamKey);
@@ -313,7 +344,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       buildWorkspaceList({
         named,
         openWorkspaces,
-        groups,
+        parents,
         query,
         sort,
         agentNames,
@@ -321,12 +352,59 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         usedAt,
         frozen,
       }),
-    [named, openWorkspaces, groups, query, sort, agentNames, tileNames, usedAt, frozen],
+    [named, openWorkspaces, parents, query, sort, agentNames, tileNames, usedAt, frozen],
   );
   const find = parseWorkspaceQuery(query).text;
   const reveal = useReveal(teamKey, activeId);
   const waiting = useWaitingSessions(teamPlace(teamKey));
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
+  const deletingKids = deleting ? childrenOf(parents, deleting.id).length : 0;
+
+  // The groups the old list drew as sections become parent workspaces, once per repo.
+  useEffect(() => {
+    withErrorToast(migrateWorkspaceGroups(teamKey), "Couldn't move your workspace groups: ");
+  }, [teamKey]);
+
+  // A workspace the list shows: after a move, or when it becomes the active one, its parents
+  // open, once per show; a move also scrolls it into view.
+  const [showing, setShowing] = useState<Showing | null>(null);
+  const showCount = useRef(0);
+  const show = useCallback(
+    (id: string, scroll: boolean) =>
+      setShowing({
+        id,
+        scroll,
+        n: ++showCount.current,
+        path: new Set(ancestors(parentMapOf(teamKey), id)),
+      }),
+    [teamKey],
+  );
+  useEffect(() => {
+    if (activeId) show(activeId, false);
+  }, [activeId, show]);
+  useEffect(() => {
+    if (!showing) return;
+    const timer = setTimeout(() => setShowing(null), 1500);
+    return () => clearTimeout(timer);
+  }, [showing]);
+
+  // What each workspace says to its parents: an agent needs the person, or one is working.
+  const existing = useMemo(
+    () => new Set([...named.map((n) => n.id), ...openWorkspaces.map((w) => w.id)]),
+    [named, openWorkspaces],
+  );
+  const ownMark = useCallback(
+    (id: string): RollMark | undefined => {
+      let mark: RollMark | undefined;
+      for (const agent of agents.get(id) ?? NO_AGENTS) {
+        if (agent.sessionId && waiting.has(agent.sessionId)) return "needs";
+        const kind = markOfAgentStatus(projectedAgentStatus(agent));
+        if (kind === "thinking" || kind === "tool") mark = "working";
+      }
+      return mark;
+    },
+    [agents, waiting],
+  );
 
   const rowProps = (row: WorkspaceListRow) => ({
     teamKey,
@@ -338,7 +416,22 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     tree: trees.get(row.id) ?? NO_TREE,
     find,
     reveal: reveal?.workspaceId === row.id ? reveal : null,
+    moveTree: model.moveTree,
+    showing,
+    onMoved: (id: string) => show(id, true),
+    forceOpen: model.forcedOpen.has(row.id),
   });
+  /** A top-level or nested row with its child workspaces under it. */
+  const renderNode = (node: WorkspaceNode, depth = 0): ReactNode => (
+    <WorkspaceRow
+      key={node.row.id}
+      {...rowProps(node.row)}
+      depth={depth}
+      roll={rollUp(parents, node.row.id, ownMark, (id) => existing.has(id))}
+    >
+      {node.children.length > 0 ? node.children.map((child) => renderNode(child, depth + 1)) : null}
+    </WorkspaceRow>
+  );
   const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
@@ -418,37 +511,22 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
             {sort === "open" ? (
               <>
                 {openSection}
-                {model.open.map((row) => (
-                  <WorkspaceRow key={row.id} {...rowProps(row)} />
-                ))}
-                {(model.groups.length > 0 || model.saved.length > 0) && (
-                  <SectionHead
-                    label="Saved"
-                    count={model.saved.length + model.groups.reduce((n, g) => n + g.rows.length, 0)}
-                  />
+                {model.openRoots.map((node) => renderNode(node))}
+                {model.savedRoots.length > 0 && (
+                  <SectionHead label="Saved" count={model.savedRoots.length} />
                 )}
-                {model.groups.map((group) => (
-                  <div key={group.id} role="group" aria-label={group.name}>
-                    <GroupHead
-                      teamKey={teamKey}
-                      id={group.id}
-                      name={group.name}
-                      n={group.index < 9 ? group.index + 1 : null}
-                    />
-                    {group.rows.map((row) => (
-                      <WorkspaceRow key={row.id} {...rowProps(row)} inGroup />
-                    ))}
-                  </div>
-                ))}
-                {model.saved.map((row) => (
-                  <WorkspaceRow key={row.id} {...rowProps(row)} />
-                ))}
+                {model.savedRoots.map((node) => renderNode(node))}
+              </>
+            ) : sort === "name" || searching ? (
+              <>
+                {openSection}
+                {model.roots.map((node) => renderNode(node))}
               </>
             ) : (
               <>
                 {openSection}
                 {shownFlat.map((row) => (
-                  <WorkspaceRow key={row.id} {...rowProps(row)} />
+                  <WorkspaceRow key={row.id} {...rowProps(row)} showPath />
                 ))}
                 {limited && (
                   <button
@@ -486,7 +564,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           if (!open) setDeleting(null);
         }}
         title={`Delete “${deleting?.name ?? ""}”?`}
-        description="The layout is forgotten. Its agents keep their chats under their roles, and no files are touched."
+        description={`The layout is forgotten. Its agents keep their chats under their roles, and no files are touched.${
+          deletingKids > 0
+            ? ` Its ${deletingKids} workspace${deletingKids === 1 ? "" : "s"} move up a level; none is deleted.`
+            : ""
+        }`}
         confirmLabel="Delete"
         loadingLabel="Deleting…"
         loading={false}
@@ -533,33 +615,6 @@ function EmptyNote({ title, body }: { title: string; body: string }) {
   );
 }
 
-/** A group's header, by its name and its ⌃⌘ key: a click shows the group's tiles. */
-function GroupHead({
-  teamKey,
-  id,
-  name,
-  n,
-}: {
-  teamKey: string;
-  id: string;
-  name: string;
-  n: number | null;
-}) {
-  const key = useGroupKeyText(n);
-  return (
-    <button
-      type="button"
-      data-workspace-group={id}
-      className="flex h-6 w-full items-center gap-1.5 rounded px-1 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-      onClick={() => void switchToGroup(teamKey, id)}
-    >
-      <Layers size={12} aria-hidden />
-      <span className="truncate font-medium">{name}</span>
-      {key && <kbd className="ml-auto font-sans tabular-nums">{key}</kbd>}
-    </button>
-  );
-}
-
 /** The story's stage as a word in the stage's colour, on a button of its own that opens the story
  *  page. A story with no stage reads "no stage" in grey. */
 function StoryBadge({ teamKey, storyId }: { teamKey: string; storyId: string }) {
@@ -597,7 +652,22 @@ interface WorkspaceRowProps {
   find: string;
   /** The focused tile, when it is in this workspace. */
   reveal: Reveal | null;
-  inGroup?: boolean;
+  /** How many levels down the row sits: 0 at the top level. */
+  depth?: number;
+  /** What its child workspaces say while it is collapsed. */
+  roll?: RollUp;
+  /** Its child workspaces' rows, shown below its tiles, after a separator. */
+  children?: ReactNode;
+  /** Recent's muted suffix: the parents' names. */
+  showPath?: boolean;
+  /** Every workspace as a tree, for "Move into". */
+  moveTree: readonly WorkspaceNode[];
+  /** The workspace the list is bringing into view. */
+  showing: Showing | null;
+  /** Called with a workspace id once it has moved, to bring it into view. */
+  onMoved: (id: string) => void;
+  /** A search opens the row: a match is under it. */
+  forceOpen?: boolean;
 }
 
 /** Shows a row's workspace in the window's primary area, opening a saved one first; an open one
@@ -622,10 +692,28 @@ const WorkspaceRow = memo(function WorkspaceRow({
   tree,
   find,
   reveal,
-  inGroup = false,
+  depth = 0,
+  roll,
+  children,
+  showPath = false,
+  moveTree,
+  showing,
+  onMoved,
+  forceOpen = false,
 }: WorkspaceRowProps) {
   const { groups } = tree;
   const [open, setOpen] = useState(false);
+  // A workspace brought into view opens its parents, once per show.
+  const [shown, setShown] = useState(0);
+  if (showing && showing.n !== shown && showing.path.has(row.id)) {
+    setShown(showing.n);
+    setOpen(true);
+  }
+  const rowEl = useRef<HTMLDivElement>(null);
+  const scrollTo = showing?.scroll && showing.id === row.id ? showing.n : 0;
+  useEffect(() => {
+    if (scrollTo) rowEl.current?.scrollIntoView?.({ block: "nearest" });
+  }, [scrollTo]);
   // A focused tile in this workspace opens it, once per focus; the person can close it again.
   const [seen, setSeen] = useState<string | null>(null);
   if (reveal && reveal.id !== seen) {
@@ -637,7 +725,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   // A search opens the rows whose tiles match; clearing it puts back what was open.
   const hits = find ? groups.filter((g) => groupMatches(g, find)) : [];
   const forced = hits.length > 0;
-  const expanded = open || forced;
+  const expanded = open || forced || forceOpen;
   // A workspace no area shows reads its own layout when its row opens.
   const fileKey = expanded ? tree.fileKey : undefined;
   useEffect(() => {
@@ -653,11 +741,14 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? row.id) : null));
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
   const unsaved = row.named && !row.saved;
+  const inside = roll?.count ?? 0;
   const name = [
     row.name,
     row.open ? "open" : "saved, not open",
     unsaved && "unsaved",
     needs && "needs you",
+    inside > 0 && `${inside} workspace${inside === 1 ? "" : "s"} inside`,
+    roll?.mark === "needs" && "one needs you",
   ]
     .filter(Boolean)
     .join(", ");
@@ -675,13 +766,16 @@ const WorkspaceRow = memo(function WorkspaceRow({
   return (
     <div role="treeitem" aria-expanded={expanded} aria-label={name}>
       <div
+        ref={rowEl}
         data-workspace-row={row.id}
         data-state={unsaved ? "unsaved" : row.open ? "open" : "saved"}
+        data-depth={depth > 0 ? depth : undefined}
         className={cn(
           NAV_ROW,
-          inGroup && "pl-4",
           current && "cs-workspace-card-selected",
           focusedCell && "border-l-2 border-primary",
+          // A closed workspace under a parent reads muted.
+          depth > 0 && !row.open && "text-muted-foreground",
         )}
       >
         <button
@@ -741,12 +835,22 @@ const WorkspaceRow = memo(function WorkspaceRow({
                   {row.suffix}
                 </span>
               )}
+              {showPath && row.path && (
+                <span data-name-path="" className="text-[var(--cs-muted-fg)]">
+                  {" · "}
+                  {row.path}
+                </span>
+              )}
             </span>
           </button>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1 text-xs">
           {row.storyId && <StoryBadge teamKey={teamKey} storyId={row.storyId} />}
-          {needs && !expanded && <StatusMark mark="question" size="sm" />}
+          {inside > 0 && !expanded ? (
+            <RollUpChip roll={roll!} needs={needs} />
+          ) : (
+            needs && !expanded && <StatusMark mark="question" size="sm" />
+          )}
           {unsaved && (
             <>
               <span className="rounded border border-dashed border-muted-foreground px-1 text-muted-foreground group-hover/ws:hidden">
@@ -784,8 +888,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
           <RowMenu
             teamKey={teamKey}
             row={row}
+            nested={depth > 0 || row.path !== undefined}
+            moveTree={moveTree}
             onRename={() => setRenaming(true)}
             onDelete={onDelete}
+            onMoved={onMoved}
+            onOpened={() => setExpanded(true)}
           />
         </span>
       </div>
@@ -809,9 +917,41 @@ const WorkspaceRow = memo(function WorkspaceRow({
           ))}
         </div>
       )}
+      {expanded && children && (
+        <>
+          <div
+            role="separator"
+            data-nested-separator=""
+            className="my-0.5 ml-5 mr-1 h-px bg-border"
+          />
+          <div
+            role="group"
+            aria-label={`${row.name}'s workspaces`}
+            className={cn(indentLevel(depth + 1) > indentLevel(depth) && "pl-3")}
+          >
+            {children}
+          </div>
+        </>
+      )}
     </div>
   );
 });
+
+/** A collapsed workspace's roll-up: the strongest mark among its descendants (its own question
+ *  counts too), then how many workspaces sit under it. */
+function RollUpChip({ roll, needs }: { roll: RollUp; needs: boolean }) {
+  const mark = strongestMark(roll.mark, needs ? "needs" : undefined);
+  return (
+    <span
+      data-rollup={roll.count}
+      className="flex items-center gap-1 tabular-nums text-muted-foreground"
+      title={`${roll.count} workspace${roll.count === 1 ? "" : "s"} inside`}
+    >
+      {mark && <StatusMark mark={mark === "needs" ? "question" : "thinking"} size="sm" />}
+      {roll.count}
+    </span>
+  );
+}
 
 const groupMatches = (g: GroupNode, find: string) =>
   g.name.toLowerCase().includes(find) || g.tiles.some((t) => t.name.toLowerCase().includes(find));
@@ -985,6 +1125,19 @@ function TileButton({
   );
 }
 
+/** Moves workspace `id` under `parentId` (null: to the top level) and brings it into view; a
+ *  refused move says why. */
+function place(
+  teamKey: string,
+  id: string,
+  parentId: string | null,
+  onMoved: (id: string) => void,
+): void {
+  const result = moveWorkspace(teamKey, id, parentId);
+  if (result.ok) onMoved(id);
+  else toast.error(result.reason);
+}
+
 const save = (id: string) => withErrorToast(saveNamedWorkspace(id), "Couldn't save: ");
 
 function MadeBy({ session }: { session: string }) {
@@ -1017,13 +1170,23 @@ function RenameInput({ name, onDone }: { name: string; onDone: (name: string | n
 function RowMenu({
   teamKey,
   row,
+  nested,
+  moveTree,
   onRename,
   onDelete,
+  onMoved,
+  onOpened,
 }: {
   teamKey: string;
   row: WorkspaceListRow;
+  /** The row sits under a parent. */
+  nested: boolean;
+  moveTree: readonly WorkspaceNode[];
   onRename: () => void;
   onDelete: (row: WorkspaceListRow) => void;
+  onMoved: (id: string) => void;
+  /** Opens the row, to show a child just made in it. */
+  onOpened: () => void;
 }) {
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   const openLabel = openWorkspaceLabel(useViewerStore(isMainSlot));
@@ -1065,6 +1228,31 @@ function RowMenu({
             <span className="ml-auto text-xs text-muted-foreground">agents keep running</span>
           </DropdownMenuItem>
         )}
+        <MoveIntoMenu
+          workspaceId={row.id}
+          name={row.name}
+          tree={moveTree}
+          onMove={(parentId) => place(teamKey, row.id, parentId, onMoved)}
+        />
+        {nested && (
+          <DropdownMenuItem onSelect={() => place(teamKey, row.id, null, onMoved)}>
+            Move to top level
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          onSelect={() =>
+            withErrorToast(
+              newNamedWorkspace(teamKey).then((id) => {
+                if (!id) return;
+                place(teamKey, id, row.id, onMoved);
+                onOpened();
+              }),
+              "Couldn't make a workspace: ",
+            )
+          }
+        >
+          New workspace inside
+        </DropdownMenuItem>
         {row.named && (
           <>
             <DropdownMenuItem onSelect={onRename}>

@@ -7,6 +7,7 @@ import {
   buildWorkspaceList,
   folderOf,
   matchesWorkspace,
+  moveTargetsOf,
   parseWorkspaceQuery,
   sortSaved,
   whenText,
@@ -26,8 +27,7 @@ const row = (over: Partial<NamedWorkspaceRow> & { id: string }): NamedWorkspaceR
 const build = (
   named: NamedWorkspaceRow[],
   more: Partial<Parameters<typeof buildWorkspaceList>[0]> = {},
-) =>
-  buildWorkspaceList({ named, openWorkspaces: [], groups: [], query: "", sort: "recent", ...more });
+) => buildWorkspaceList({ named, openWorkspaces: [], query: "", sort: "recent", ...more });
 
 describe("buildWorkspaceList", () => {
   it("puts open rows first in the strip's order, then saved rows by last use", () => {
@@ -54,20 +54,84 @@ describe("buildWorkspaceList", () => {
     expect(build([row({ id: "x", saved: false })]).saved).toEqual([]);
   });
 
-  it("shows grouped saved rows under their group, once", () => {
-    const model = build([row({ id: "a" }), row({ id: "b" }), row({ id: "c" })], {
-      groups: [
-        { id: "g1", name: "One", workspaceIds: ["a"] },
-        { id: "g2", name: "Two", workspaceIds: ["a", "b"] },
-        { id: "g3", name: "Empty", workspaceIds: [] },
-      ],
-      sort: "name",
+  describe("nested workspaces", () => {
+    const rows = [
+      row({ id: "a", name: "Checkout", lastOpenedAtMs: 1 }),
+      row({ id: "b", name: "Payments", lastOpenedAtMs: 5 }),
+      row({ id: "c", name: "Card form", lastOpenedAtMs: 9 }),
+      row({ id: "d", name: "Solo", lastOpenedAtMs: 3 }),
+    ];
+    const parents = { b: "a", c: "b" };
+    const shape = (nodes: ReturnType<typeof build>["roots"]): unknown[] =>
+      nodes.map((n) => (n.children.length ? [n.row.id, shape(n.children)] : n.row.id));
+
+    it("nests rows under their parents, top-level ones sorted by the sort", () => {
+      expect(shape(build(rows, { parents }).roots)).toEqual(["d", ["a", [["b", ["c"]]]]]);
+      expect(shape(build(rows, { parents, sort: "name" }).roots)).toEqual([
+        ["a", [["b", ["c"]]]],
+        "d",
+      ]);
+      expect(build(rows, { parents }).saved.map((r) => r.id)).toEqual(["d", "a"]);
     });
-    expect(model.groups.map((g) => [g.id, g.index, g.rows.map((r) => r.id)])).toEqual([
-      ["g1", 0, ["a"]],
-      ["g2", 1, ["b"]],
-    ]);
-    expect(model.saved.map((r) => r.id)).toEqual(["c"]);
+
+    it("sorts children by last use, or by name for Name", () => {
+      const kids = [
+        row({ id: "p", name: "P" }),
+        row({ id: "x", name: "Zed", lastOpenedAtMs: 9 }),
+        row({ id: "y", name: "Abe", lastOpenedAtMs: 1 }),
+      ];
+      const nested = { x: "p", y: "p" };
+      expect(shape(build(kids, { parents: nested }).roots)).toEqual([["p", ["x", "y"]]]);
+      expect(shape(build(kids, { parents: nested, sort: "name" }).roots)).toEqual([
+        ["p", ["y", "x"]],
+      ]);
+    });
+
+    it("keeps Recent flat and tells each nested row its parents", () => {
+      const model = build(rows, { parents });
+      expect(model.flat.map((r) => r.id)).toEqual(["c", "b", "d", "a"]);
+      expect(model.flat.map((r) => r.path)).toEqual([
+        "Checkout › Payments",
+        "Checkout",
+        undefined,
+        undefined,
+      ]);
+    });
+
+    it("shows a match under its parents and opens them", () => {
+      const model = build(rows, { parents, query: "card" });
+      expect(shape(model.roots)).toEqual([["a", [["b", ["c"]]]]]);
+      expect([...model.forcedOpen].sort()).toEqual(["a", "b"]);
+      expect(model.noMatch).toBe(false);
+    });
+
+    it("nests a closed row under an open parent, and an open one under a closed parent", () => {
+      const model = build(
+        [row({ id: "a", open: true }), row({ id: "b" }), row({ id: "c", open: true })],
+        {
+          parents: { b: "a", c: "b" },
+          openWorkspaces: [
+            { id: "a", name: "a" },
+            { id: "c", name: "c" },
+          ],
+        },
+      );
+      expect(model.open.map((r) => r.id)).toEqual(["a"]);
+      expect(shape(model.openRoots)).toEqual([["a", [["b", ["c"]]]]]);
+      expect(model.saved).toEqual([]);
+    });
+
+    it("lists a row whose parent isn't in the list, or runs in a loop, at the top level", () => {
+      expect(shape(build(rows, { parents: { b: "gone" } }).roots).flat()).toContain("b");
+      const loop = build(rows, { parents: { a: "b", b: "a" } });
+      expect(loop.roots.map((n) => n.row.id).sort()).toEqual(["a", "b", "c", "d"]);
+    });
+
+    it("leaves an unnested list as it was", () => {
+      const model = build(rows);
+      expect(model.roots.every((n) => n.children.length === 0)).toBe(true);
+      expect(model.flat.every((r) => r.path === undefined)).toBe(true);
+    });
   });
 
   it("searches names, story ids and story titles, and says when nothing matches", () => {
@@ -246,5 +310,39 @@ describe("whenText", () => {
     expect(whenText(new Date(2026, 10, 1).getTime(), now)).toBe(
       new Date(2026, 10, 1).toLocaleDateString(undefined, { day: "numeric", month: "short" }),
     );
+  });
+});
+
+describe("moveTargetsOf", () => {
+  const rows = [
+    row({ id: "a", name: "Checkout", lastOpenedAtMs: 1 }),
+    row({ id: "b", name: "Payments", lastOpenedAtMs: 5 }),
+    row({ id: "c", name: "Card form", lastOpenedAtMs: 9 }),
+    row({ id: "d", name: "Solo", lastOpenedAtMs: 3 }),
+  ];
+  const tree = buildWorkspaceList({
+    named: rows,
+    openWorkspaces: [],
+    parents: { b: "a", c: "b" },
+    query: "zzz",
+    sort: "recent",
+  }).moveTree;
+
+  it("lists every workspace as a tree even while the list is searched", () => {
+    expect(moveTargetsOf(tree, "none").map((t) => [t.id, t.depth])).toEqual([
+      ["d", 0],
+      ["a", 0],
+      ["b", 1],
+      ["c", 2],
+    ]);
+  });
+
+  it("leaves out the workspace and everything under it", () => {
+    expect(moveTargetsOf(tree, "b").map((t) => t.id)).toEqual(["d", "a"]);
+    expect(moveTargetsOf(tree, "a").map((t) => t.id)).toEqual(["d"]);
+  });
+
+  it("searches names and keeps the parents of a match", () => {
+    expect(moveTargetsOf(tree, "d", "card").map((t) => t.id)).toEqual(["a", "b", "c"]);
   });
 });

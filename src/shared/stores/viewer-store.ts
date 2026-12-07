@@ -14,6 +14,12 @@ import {
   type GroupResult,
   type GroupSnapshot,
 } from "@/features/viewer/lib/workspace-groups";
+import {
+  NO_PARENTS,
+  sameParents,
+  sanitizeMigratedRepos,
+  sanitizeParentsByRepo,
+} from "@/features/workspaces-nav/lib/workspace-parents";
 import { agentListPushFields } from "@/features/viewer/lib/agent-list-inputs";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import {
@@ -3267,6 +3273,19 @@ export interface ViewerState {
   namedGroupsByTeam: Record<string, WorkspaceGroup[]>;
   /** Sets `teamKey`'s named groups (tiles on) and the rail index over them. */
   setNamedGroups: (teamKey: string, groups: WorkspaceGroup[]) => void;
+  /**
+   * Where each workspace sits in the Workspaces list, by context repo (the org part of a team
+   * key, so every team in a repo shares one tree): child id to parent id. A workspace with no
+   * entry is at the top level; any workspace id works (named, story, scratch). Nesting is
+   * placement in the list only. PERSISTED (additive slice, absent → {}).
+   */
+  workspaceParentsByRepo: Record<string, Record<string, string>>;
+  /** The repos whose groups were already turned into parent workspaces. PERSISTED. */
+  workspaceParentsMigrated: Record<string, true>;
+  /** Replaces `repoKey`'s placements; the pure edits live in `workspaces-nav/lib`. */
+  setWorkspaceParents: (repoKey: string, parents: Readonly<Record<string, string>>) => void;
+  /** Records that `repoKey`'s groups were migrated. */
+  markWorkspaceParentsMigrated: (repoKey: string) => void;
   applyWorkspaceGroups: (snapshot: GroupSnapshot) => void;
   editWorkspaceGroup: (teamKey: string, edit: GroupEdit) => Promise<GroupResult>;
   createWorkspaceGroup: (
@@ -6727,6 +6746,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     customGroupsByTeam,
     namedGroupsByTeam,
     workspaceGroupVersionsByTeam,
+    workspaceParentsByRepo,
+    workspaceParentsMigrated,
     trayBaseOrderByTeam,
     rightPaneOpen,
     rightPaneRatio,
@@ -6899,6 +6920,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // With tiles on, the named groups, under their own key: today's groups above never change.
     namedGroupsByTeam: sanitizeWorkspaceGroups(namedGroupsByTeam),
     workspaceGroupVersionsByTeam,
+    workspaceParentsByRepo,
+    workspaceParentsMigrated,
     workspaceOrderByTeam: sanitizeWorkspaceOrders(
       workspaceOrderByTeam,
       workspaces,
@@ -8034,6 +8057,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   trayFullOrderByTeam: {},
   workspaceGroupVersionsByTeam: {},
   customGroupsByTeam: {},
+  workspaceParentsByRepo: {},
+  workspaceParentsMigrated: {},
   namedGroupsByTeam: {},
   setNamedGroups: (teamKey, groups) => {
     set((s) => {
@@ -8050,6 +8075,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         trayBaseOrderByTeam: updateTeamKeyed(s.trayBaseOrderByTeam, teamKey, baseOrder),
       };
     });
+    get().persistState();
+  },
+  setWorkspaceParents: (repoKey, parents) => {
+    const current = get().workspaceParentsByRepo[repoKey] ?? NO_PARENTS;
+    if (sameParents(current, parents)) return;
+    set((s) => ({
+      workspaceParentsByRepo: { ...s.workspaceParentsByRepo, [repoKey]: { ...parents } },
+    }));
+    get().persistState();
+  },
+  markWorkspaceParentsMigrated: (repoKey) => {
+    if (get().workspaceParentsMigrated[repoKey]) return;
+    set((s) => ({ workspaceParentsMigrated: { ...s.workspaceParentsMigrated, [repoKey]: true } }));
     get().persistState();
   },
   applyWorkspaceGroups: ({ teamKey, groups, revision }) => {
@@ -13726,6 +13764,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           customGroupsByTeam: savedCustomGroupsByTeam,
           namedGroupsByTeam: savedNamedGroupsByTeam,
           workspaceGroupVersionsByTeam: savedGroupVersions,
+          workspaceParentsByRepo: savedParentsByRepo,
+          workspaceParentsMigrated: savedParentsMigrated,
           trayBaseOrderByTeam: savedTrayBaseOrderByTeam,
           // Right-pane open/width: prefer the new keys, fall back to the legacy
           // `scratchNoteOpen` / `scratchNoteWidth` so existing installs keep
@@ -14087,7 +14127,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // SW-EW-38: new persisted slice — no migration, absent → {}
           // (mirrors SW-FX-8 navCollapsed). selectedEpicDirName is runtime-only
           // (R3) so it has no restore line — it starts {} and follow-focus fills it.
-          trayMode: pruneTeamKeyed((savedTrayMode ?? {}) as Record<string, "flat" | "grouped">),
+          // The tray no longer groups by epic and nothing switches it there: a saved "grouped"
+          // opens flat, so no one is left in a mode they can't leave.
+          trayMode: Object.fromEntries(
+            Object.keys(
+              pruneTeamKeyed((savedTrayMode ?? {}) as Record<string, "flat" | "grouped">),
+            ).map((teamKey) => [teamKey, "flat" as const]),
+          ),
           // Additive slices, absent → {}: each team's ids de-duplicated and kept to the
           // workspaces that came back (open or minimized; a remote one is restored as a record).
           customGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedCustomGroupsByTeam)),
@@ -14095,6 +14141,9 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           workspaceGroupVersionsByTeam: pruneTeamKeyed(
             (savedGroupVersions ?? {}) as Record<string, number>,
           ),
+          // Keyed by context repo, not team: no team sweep applies. Absent → {}.
+          workspaceParentsByRepo: sanitizeParentsByRepo(savedParentsByRepo),
+          workspaceParentsMigrated: sanitizeMigratedRepos(savedParentsMigrated),
           workspaceOrderByTeam: pruneTeamKeyed(
             sanitizeWorkspaceOrders(
               savedWorkspaceOrderByTeam,

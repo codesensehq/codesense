@@ -74,6 +74,10 @@ const VIEWER: &[&str] = &[
     "customGroupsByTeam",
     "namedGroupsByTeam",
     "workspaceGroupVersionsByTeam",
+    // Where a workspace sits in the Workspaces list, by context repo, and the repos whose groups
+    // were already turned into parents.
+    "workspaceParentsByRepo",
+    "workspaceParentsMigrated",
     // The computed tray order the shared order applies over; it only makes sense beside it.
     "trayBaseOrderByTeam",
     "activeWorkspace",
@@ -995,7 +999,7 @@ mod tests {
         save(
             &path,
             "41",
-            r#"{"viewer":{"workspaceOrderByTeam":{"acme/widgets:core":["ws-2","ws-1"]},"trayBaseOrderByTeam":{"acme/widgets:core":["ws-1","ws-2"]},"agentsPaneFolds":{"acme/widgets:core":true},"agentsWorkspaceFilter":{"teamKey":"acme/widgets:core","workspaceId":"ws-1"}}}"#,
+            r#"{"viewer":{"workspaceOrderByTeam":{"acme/widgets:core":["ws-2","ws-1"]},"trayBaseOrderByTeam":{"acme/widgets:core":["ws-1","ws-2"]},"workspaceParentsByRepo":{"acme/widgets":{"ws-2":"ws-1"}},"workspaceParentsMigrated":{"acme/widgets":true},"agentsPaneFolds":{"acme/widgets:core":true},"agentsWorkspaceFilter":{"teamKey":"acme/widgets:core","workspaceId":"ws-1"}}}"#,
         )
         .unwrap();
         let a: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
@@ -1007,12 +1011,16 @@ mod tests {
             a["viewer"]["trayBaseOrderByTeam"]["acme/widgets:core"],
             serde_json::json!(["ws-1", "ws-2"])
         );
+        assert_eq!(a["viewer"]["workspaceParentsByRepo"]["acme/widgets"]["ws-2"], "ws-1");
+        assert_eq!(a["viewer"]["workspaceParentsMigrated"]["acme/widgets"], true);
         assert_eq!(a["viewer"]["agentsPaneFolds"]["acme/widgets:core"], true);
         assert_eq!(a["viewer"]["agentsWorkspaceFilter"]["workspaceId"], "ws-1");
         let b: Value = serde_json::from_str(&load(&path, Some("42")).unwrap()).unwrap();
         for key in [
             "workspaceOrderByTeam",
             "trayBaseOrderByTeam",
+            "workspaceParentsByRepo",
+            "workspaceParentsMigrated",
             "agentsPaneFolds",
             "agentsWorkspaceFilter",
         ] {

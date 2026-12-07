@@ -5,7 +5,7 @@ import { customGroupId } from "../lib/workspace-groups";
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, EyeOff, Plus, X, Rows3, Layers } from "lucide-react";
+import { ChevronDown, EyeOff, Plus, X } from "lucide-react";
 import { useDraggable } from "@dnd-kit/core";
 import type { PipelineStatus, DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { selectHiddenTerminalTabs, useViewerStore } from "@/shared/stores/viewer-store";
@@ -71,8 +71,6 @@ import { StatusMark } from "@/shared/components/status-mark";
 import { isQuietMark } from "@/shared/lib/status-mark";
 import { startDragging } from "@/shared/lib/titlebar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { CHROME_ICON, CHROME_ICON_BUTTON } from "@/shared/components/chrome-control";
 import { overflowLabel } from "../lib/tile-chrome-fit";
 import type { Workspace } from "@/shared/stores/viewer-store";
 import { useToastBottomClearance } from "@/shared/hooks/use-toast-bottom-clearance";
@@ -878,7 +876,6 @@ export function WorkspaceTray({
   // SW-EW-38: tray lens + selected epic-rail key (default flat / "").
   const mode = useViewerStore((s) => s.trayMode[teamKey]) ?? "flat";
   const selectedRaw = useViewerStore((s) => s.selectedEpicDirName[teamKey]) ?? "";
-  const setTrayMode = useViewerStore((s) => s.setTrayMode);
   const setSelectedEpicGroup = useViewerStore((s) => s.setSelectedEpicGroup);
   const [statusPopover, setStatusPopover] = useState<string | null>(null);
   // SW-EW-33 (AC-6): right-click chip menu — Hide / Restore + End.
@@ -1422,42 +1419,6 @@ export function WorkspaceTray({
     </button>
   );
 
-  // SW-EW-38 (AC-2): the Flat/Grouped lens toggle. Lives in the right cluster
-  // (the SW-EW-35 controls slot) in BOTH modes so it's always reachable — incl.
-  // an empty grouped tray (R6). Reflects the current mode; flips per-team.
-  const modeToggleLabel = grouped
-    ? "Tray mode: grouped (switch to flat)"
-    : "Tray mode: flat (switch to grouped)";
-  const modeToggle = (
-    // The fixed control slot also fits the epic rail's chrome-height row.
-    <div className="flex h-8 max-h-full flex-shrink-0 items-center self-start">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            type="button"
-            data-testid="workspace-tray-mode-toggle"
-            aria-label={modeToggleLabel}
-            aria-pressed={grouped}
-            className={CHROME_ICON_BUTTON}
-            onClick={() => {
-              closeMenu(); // the chip a menu was opened from relocates between strips
-              setTrayMode(teamKey, grouped ? "flat" : "grouped");
-            }}
-          >
-            {grouped ? (
-              <Layers {...CHROME_ICON} aria-hidden="true" />
-            ) : (
-              <Rows3 {...CHROME_ICON} aria-hidden="true" />
-            )}
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side={topChrome ? "bottom" : "top"}>
-          {grouped ? "Grouped by epic — switch to flat" : "Flat — switch to grouped by epic"}
-        </TooltipContent>
-      </Tooltip>
-    </div>
-  );
-
   // Strip building blocks. Bottom strips carry the SW-EW-33 chrome (top border +
   // muted bg); the strip portaled into the title bar (console) blends in with no
   // border/bg (SW-EW-34) via `blend`.
@@ -1557,7 +1518,6 @@ export function WorkspaceTray({
         ))}
       </div>
       {railOverflowButton}
-      {modeToggle}
       {trailing}
     </div>
   );
@@ -1615,10 +1575,9 @@ export function WorkspaceTray({
       </div>
       {overflowButton}
       {launcher}
-      {/* SW-EW-38 mode toggle, then SW-EW-35 right-pinned CLI controls (trailing
-          self-gates; undefined in console where the controls live in the title
-          bar). The controls stay pinned beside the scrolling chip area. */}
-      {modeToggle}
+      {/* SW-EW-35 right-pinned CLI controls (trailing self-gates; undefined in console where
+          the controls live in the title bar). The controls stay pinned beside the scrolling
+          chip area. */}
       {trailing && <div className="flex h-8 items-center self-start">{trailing}</div>}
     </div>
   );
