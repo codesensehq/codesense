@@ -143,6 +143,21 @@ export type RollMark = "needs" | "working";
 
 const STRENGTH: Record<RollMark, number> = { needs: 2, working: 1 };
 
+/** The status-mark glyph each roll-up mark draws. */
+export const ROLL_MARK_GLYPH: Record<RollMark, "question" | "thinking"> = {
+  needs: "question",
+  working: "thinking",
+};
+
+/** The word each roll-up mark says for a workspace. */
+export const ROLL_MARK_WORD: Record<RollMark, string> = {
+  needs: "needs you",
+  working: "working",
+};
+
+/** What a roll-up mark adds to a collapsed workspace's accessible name; working adds none. */
+export const ROLL_MARK_NAME: Partial<Record<RollMark, string>> = { needs: "one needs you" };
+
 /** The stronger of two marks; needs-you beats working. */
 export function strongestMark(
   a: RollMark | undefined,
