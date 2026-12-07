@@ -55,3 +55,39 @@ pub async fn role_save(
     super::agent_read_model::agent_state_changed(&app);
     Ok(result)
 }
+
+/// The record of role `id` in `org`'s `team`, if there is one.
+pub(crate) async fn role_get_for(
+    app: &AppHandle,
+    org: &str,
+    team: &str,
+    id: &str,
+) -> Result<Option<RoleConfig>, String> {
+    let ctx = route_to_context::derive_context_uncached(app, org, team).await?;
+    let id = id.to_string();
+    await_blocking("role_get", move || {
+        crate::queue_roles::get(&content(&ctx)?, &id)
+    })
+    .await
+}
+
+/// Make the record of role `id`, or return the one that exists. Idempotent.
+pub(crate) async fn role_create_for(
+    app: &AppHandle,
+    org: &str,
+    team: &str,
+    id: &str,
+    request: crate::queue_roles::RoleCreate,
+) -> Result<(RoleConfig, bool), String> {
+    let ctx = route_to_context::derive_context_uncached(app, org, team).await?;
+    let id = id.to_string();
+    let (config, created) = await_blocking("role_create", move || {
+        crate::queue_roles::create(&content(&ctx)?, &id, request)
+    })
+    .await?;
+    if created {
+        let _ = app.emit(ROLES_CHANGED, ());
+        super::agent_read_model::agent_state_changed(app);
+    }
+    Ok((config, created))
+}

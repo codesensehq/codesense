@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use super::super::agent_inbox::{InboxHost, KnownSessions};
 use super::*;
+use crate::weft::WeftStore;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -57,7 +58,7 @@ impl InboxHost for StartupHost {
 async fn a_cold_provider_receives_task_and_pending_facts_on_argv_after_registration() {
     use codesense_pty_core::agent_cli::AgentCli;
     let tmp = tempfile::tempdir().unwrap();
-    let host = StartupHost::new(tmp.path().join("inbox.sqlite3"));
+    let host = StartupHost::new(tmp.path().join("acme/backend/inbox.sqlite3"));
     let now = chrono::Utc::now().timestamp();
     role_inbox::send_role_message_commit(
         &host.store(),
@@ -117,13 +118,25 @@ async fn a_cold_provider_receives_task_and_pending_facts_on_argv_after_registrat
         .await
         .unwrap();
     }
-    assert_eq!(host.noted.lock().unwrap().len(), 2);
+    // Each launch notes the repo store and the team store for the renewer.
+    let noted = host.noted.lock().unwrap();
+    assert_eq!(noted.len(), 4);
+    assert!(noted.contains(&host.path));
+    assert!(noted.contains(
+        &host
+            .path
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("_repo/inbox.sqlite3")
+    ));
 }
 
 #[tokio::test]
 async fn unsupported_startup_or_provider_failure_is_reported_and_releases_membership() {
     let tmp = tempfile::tempdir().unwrap();
-    let host = StartupHost::new(tmp.path().join("inbox.sqlite3"));
+    let host = StartupHost::new(tmp.path().join("acme/backend/inbox.sqlite3"));
     let team = LaunchTeam {
         org: "acme".into(),
         team: "backend".into(),

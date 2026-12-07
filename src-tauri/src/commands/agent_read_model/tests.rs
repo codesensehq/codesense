@@ -471,6 +471,10 @@ async fn role_state_names_the_role_its_instances_and_senders() {
             name: "Reviewer".into(),
             icon: None,
             default_handler: None,
+            scope: None,
+            created_at: None,
+            note: None,
+            takers: None,
         },
     )
     .unwrap();
@@ -2049,6 +2053,10 @@ async fn the_rollup_includes_a_configured_empty_queue_before_its_store_or_first_
             name: "Fresh verification".into(),
             icon: Some("builtin-chess:rook".into()),
             default_handler: None,
+            scope: None,
+            created_at: None,
+            note: None,
+            takers: None,
         },
     )
     .unwrap();

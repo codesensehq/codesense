@@ -31,6 +31,27 @@ describe("roleHandlers", () => {
     expect(rows.map((r) => r.id)).toContain("docs");
   });
 
+  it("keeps the record fields a settings save leaves out", async () => {
+    const h = roleHandlers(new MockEventBus());
+    const teamKey = "acme/widgets:default";
+    await h.role_save({
+      teamKey,
+      config: {
+        id: "docs",
+        name: "Docs",
+        icon: null,
+        defaultHandler: null,
+        takers: "any",
+        note: "n",
+      },
+    });
+    const saved = await h.role_save({
+      teamKey,
+      config: { id: "docs", name: "Docs team", icon: null, defaultHandler: null },
+    });
+    expect(saved).toMatchObject({ name: "Docs team", takers: "any", note: "n" });
+  });
+
   it("keeps one team's roles apart from another's", async () => {
     const h = roleHandlers(new MockEventBus());
     expect(await h.roles_list({ teamKey: "other:team" })).toEqual([]);

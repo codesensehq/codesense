@@ -150,6 +150,8 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "restart_machine_terminal_server",
     "restart_terminal_server",
     "retry_machine",
+    "role_create",
+    "role_get",
     "role_save",
     "role_state",
     "roles_list",

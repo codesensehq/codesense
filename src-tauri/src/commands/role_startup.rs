@@ -2,7 +2,7 @@
 //! Queue registration and read-only startup facts for a newly bound session.
 use super::agent_inbox::{AppInboxHost, InboxHost};
 use super::dashboard_launch::{DashboardLaunchState, LaunchTeam};
-use crate::weft::{role_inbox, WeftStore};
+use crate::weft::{repo_roles::RepoRoles, role_inbox};
 use tauri::{AppHandle, Manager};
 
 pub(crate) fn environment(team: &LaunchTeam, role: Option<&str>) -> Vec<(String, String)> {
@@ -14,7 +14,7 @@ pub(crate) fn environment(team: &LaunchTeam, role: Option<&str>) -> Vec<(String,
 }
 
 pub(crate) fn join(
-    store: &WeftStore,
+    roles: &RepoRoles,
     team: &LaunchTeam,
     role: &str,
     session: &str,
@@ -27,18 +27,14 @@ pub(crate) fn join(
         ttl_secs: if remote {
             role_inbox::REMOTE_REGISTRATION_TTL_SECS
         } else {
-            role_inbox::DEFAULT_REGISTRATION_TTL_SECS
+            role_inbox::SESSION_REGISTRATION_TTL_SECS
         },
     };
-    let registration = role_inbox::register_role_as(store, role, session, &options, now)
+    let registration = roles
+        .register(role, session, &options, now)
         .map_err(|e| e.to_string())?;
     // This inspection leaves every delivery pending and available for an explicit claim.
-    let queues = crate::weft::role_state::role_state_read(store, Some(role), now, 1)
-        .map_err(|e| e.to_string())?;
-    let pending = queues
-        .first()
-        .map(|q| i64::from(q.counts.pending))
-        .unwrap_or(registration.pending_count);
+    let pending = registration.pending_count;
     Ok(format!("You hold role {role} in team {}/{}; {pending} messages are pending. Role inbox inspection is available through role_state; claim_role_messages is a separate action. Registration instanceId={session}, generation={}.", team.org, team.team, registration.generation))
 }
 
@@ -56,19 +52,20 @@ pub(crate) async fn start<T, F>(
 where
     F: std::future::Future<Output = Result<T, String>>,
 {
-    let mut store_path = None;
+    let mut store_paths = None;
     let facts = match role {
         Some(role) => {
             let team = team.ok_or("the launch has no team for this queue")?;
-            let path = host.team_store(team).await?;
-            store_path = Some(path.clone());
-            host.note_role_store(path.clone());
+            let paths = super::role_inbox::role_store_paths(host, team).await?;
+            store_paths = Some(paths.clone());
+            for path in paths.paths() {
+                host.note_role_store(path);
+            }
             let (team, role, session) = (team.clone(), role.to_string(), session.to_string());
             let facts = super::await_blocking("launch_role_startup", move || {
-                // RI-2-ALLOW: inside await_blocking, off the async runtime.
-                let store = WeftStore::open(path).map_err(|e| e.to_string())?;
+                let roles = paths.open()?;
                 join(
-                    &store,
+                    &roles,
                     &team,
                     &role,
                     &session,
@@ -89,23 +86,25 @@ where
     };
     let result = spawn(prompt).await;
     if result.is_err() {
-        if let Some(path) = store_path {
+        if let Some(paths) = store_paths {
             let session = session.to_string();
             let _ = super::await_blocking("failed_launch_role_release", move || {
-                // RI-2-ALLOW: inside await_blocking, off the async runtime.
-                let store = WeftStore::open(path).map_err(|e| e.to_string())?;
-                role_inbox::renew_session_registrations(
-                    &store,
-                    chrono::Utc::now().timestamp(),
-                    |id| {
-                        if id == session {
-                            role_inbox::SessionLiveness::Ended
-                        } else {
-                            role_inbox::SessionLiveness::Unknown
-                        }
-                    },
-                )
-                .map_err(|e| e.to_string())
+                let roles = paths.open()?;
+                for store in roles.stores() {
+                    role_inbox::renew_session_registrations(
+                        store,
+                        chrono::Utc::now().timestamp(),
+                        |id| {
+                            if id == session {
+                                role_inbox::SessionLiveness::Ended
+                            } else {
+                                role_inbox::SessionLiveness::Unknown
+                            }
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                Ok::<(), String>(())
             })
             .await;
             host.roles_changed();

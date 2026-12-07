@@ -23,6 +23,11 @@ use super::store::WeftStore;
 /// elapses; one with a session is renewed by the app while the session runs.
 pub const DEFAULT_REGISTRATION_TTL_SECS: i64 = 60;
 
+/// Registration TTL for a local session-held registration. The app renews it every
+/// [`crate::commands::role_inbox::ROLE_RENEW_INTERVAL`] while the holder's tab runs, so
+/// a holder that dies without releasing frees its role after this long, not a minute.
+pub const SESSION_REGISTRATION_TTL_SECS: i64 = 15;
+
 /// Default claim TTL. A claim stale past this is eligible for reclaim.
 pub const DEFAULT_CLAIM_TTL_SECS: i64 = 60;
 
@@ -425,15 +430,34 @@ pub fn register_role_as(
         write_audit_public(&tx, REG, "mutate", 0)?;
     }
 
-    let pending_count: i64 = tx.query_row(
+    let (pending_count, rows) = role_snapshot(&tx, role)?;
+
+    tx.commit()?;
+
+    Ok(RegistrationOutcome {
+        instance_id: instance.to_string(),
+        session_id: session.map(str::to_string),
+        exclusive: options.exclusive,
+        generation,
+        expires_at,
+        pending_count,
+        accepted_unacked: rows,
+    })
+}
+
+/// What a registering instance is told about `role`'s queue in one store: how many
+/// deliveries wait, and the work an earlier instance accepted and never acknowledged
+/// (so a re-registering instance may adopt it).
+pub(crate) fn role_snapshot(
+    conn: &rusqlite::Connection,
+    role: &str,
+) -> rusqlite::Result<(i64, Vec<AcceptedWork>)> {
+    let pending_count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM wv_role_delivery WHERE role=?1 AND state='pending'",
         params![role],
         |r| r.get(0),
     )?;
-
-    // Collect accepted-but-unacknowledged deliveries for this role so the caller
-    // can adopt them. A fresh register with no prior work returns an empty vec.
-    let mut stmt = tx.prepare(
+    let mut stmt = conn.prepare(
         "SELECT d.delivery_id, d.role, r.receipt_id, d.message_id, r.kind, r.queue_item_id \
          FROM wv_role_delivery d \
          JOIN wv_role_acceptance_receipt r ON r.delivery_id = d.delivery_id \
@@ -452,19 +476,7 @@ pub fn register_role_as(
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    drop(stmt);
-
-    tx.commit()?;
-
-    Ok(RegistrationOutcome {
-        instance_id: instance.to_string(),
-        session_id: session.map(str::to_string),
-        exclusive: options.exclusive,
-        generation,
-        expires_at,
-        pending_count,
-        accepted_unacked: rows,
-    })
+    Ok((pending_count, rows))
 }
 
 /// Claim up to `limit` pending deliveries for `role` under this registration.
