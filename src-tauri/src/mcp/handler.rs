@@ -4514,7 +4514,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Report WHERE IN THE RUN you are, mid-task, so dashboards show live per-story progress. Call repeatedly as you advance (contrast signal_done, which is your FINAL act). Fire-and-forget; routes over the same story-keyed stream as signal_done. `phase` is one of: `planning` | `dev` | `review` | `pr` | `blocked` (call this whenever you stop to wait on the human — surfaces that you need them) | `done`. Optional `step`/`total` drive an N-of-M sub-bar; `note` is a short safe-DOM line. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `phase`."
+        description = "Report WHERE IN THE RUN you are, mid-task, so dashboards show live per-story progress. Call repeatedly as you advance (contrast signal_done, which is your FINAL act). Fire-and-forget; routes over the same story-keyed stream as signal_done. `phase` is one of: `planning` | `dev` | `review` | `pr` | `blocked` (call this whenever you stop to wait on the human — surfaces that you need them) | `done`. Optional `step`/`total` drive an N-of-M sub-bar; `note` is a short safe-DOM line. Optional `mood` (`sunny` | `cloudy` | `struggling` | `blocked` | `steady`) is how you say you are going, shown as a badge on your row in the agent list: set it when it changes (stuck, slowing down, going well) and `steady` to clear it; leave it out to keep the last one. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `phase`."
     )]
     async fn signal_progress(
         &self,
@@ -4530,21 +4530,25 @@ impl CodesenseHandler {
                 None,
             ));
         };
+        let mood = parse_signal_mood(params.mood.as_deref())?;
         let activity = super::activity::capture(&self.app_handle, &params.session_id).await;
         // Fan the progress into the dashboard-stream hub as a
         // SessionProgress delta (mirror of signal_done's SessionStatus fan). Before
         // the emit, which moves the params fields into the JSON payload.
+        // The mood in force: the one named, else the last this session reported.
+        let mut mood_in_force = mood.clone();
         if let Some(hub) = self
             .app_handle
             .try_state::<crate::dashboard_stream::DashboardStreamHub>()
             .map(|s| s.inner().clone())
         {
-            hub.on_session_progress(
+            mood_in_force = hub.on_session_progress(
                 &params.session_id,
                 phase,
                 params.step,
                 params.total,
                 params.note.clone(),
+                mood,
             );
         }
         crate::session_usage::timing::note_now(
@@ -4565,6 +4569,7 @@ impl CodesenseHandler {
                     "step": params.step,
                     "total": params.total,
                     "note": params.note,
+                    "mood": mood_in_force,
                 }),
             )
             .map_err(|e| ErrorData::internal_error(format!("emit failed: {e}"), None))?;
@@ -7253,7 +7258,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List every session CodeSense runs, local + remote. Returns `{sessions: [{handle, displayName, state, sessionId, effectiveStatus, crashId?, needsYouKind?, launchedBy, unread, oldestUnreadAt, mailNotice, notifiedAt, inboxWaiter, held?, subagents?, story?, workspace?, machine?, machineId?, workspaceHandle?, role?, avatar?, agent?, progress?, launchTelemetry?, deadlineAtMs?, expiring?}]}`. `effectiveStatus` is the display status; `crashId` names the current crash/failure mark for dismiss_agent_mark; `needsYouKind` says why it needs you (`startup`: stuck on a startup screen). `deadlineAtMs`: epoch-ms deadline of a bounded local launch (`open_workspace`'s `maxRuntime`), pushed back while someone types in its pane; absent if unbounded or remote. `expiring: true` marks the ~30s grace between the sweep's `/exit` and its kill; the row goes once the kill releases it. `progress`: its latest signal_progress `{phase, step?, total?, note?, atMs}` (`step` of `total`, `atMs` epoch ms), kept while the app runs. `launchTelemetry`: the saved-agent launch's record once finalized, `{sessionId, agent, launchMode: \"shell\"|\"argv\", metricsVersion, startedAtMs, ptyFirstByteMs?, settleMs?, injectedAtMs?, agentLiveMs?, outcome: \"succeeded\"|\"settle_timeout\"|\"wait_live_elapsed\"|\"spawn_failed\"|\"canceled\", errorText?, binaryPath?, binaryVersion?}`; `binaryPath`/`binaryVersion` once it resolved the CLI (metricsVersion 3+); shell-only `settleMs`/`injectedAtMs` are null on argv launches; absent on older sessions. `releaseQualified: false` (+`releaseNote`): an unqualified CLI release; status, wake and usage may fail. Else absent. `agent`: the saved Agent it runs (an agent_list id; agent_get shows its running instances); `role`, `avatar`: display labels from its launcher, not a role inbox. `state`: `running` | `idle` (turn finished) | `needs-you` (a real permission prompt, an open ask_user question, or blocked progress; never a completed needs-attention outcome) | `exited` | `offline` (machine disconnected; may still run there) | `unknown` (no observation). `subagents` counts running subagents (absent at 0); `state` stays the agent's own: a finished turn with subagents working is `idle` with `subagents: N` and gets mail like any idle agent. `displayName`: live tab name; `machine`: \"This Mac\" for local tabs; `launchedBy`: launcher handle, null if human-launched. `unread`: its unread inbox count (as read_messages for its session id, excluding role-inbox mail; null when the team isn't synced here); `oldestUnreadAt`: the oldest unread's RFC 3339 time, null at 0. `mailNotice`: whether its inbox notice told the agent of that mail: `told` (all of it; told is not read, the agent decides when), `pending` (newer mail not announced yet), `held` (held back from its waiter for over one notice cycle), null with none unread; `notifiedAt`: when last told (RFC 3339) or null. `held` (only while held) is `{gate, sinceMs}`: `gate` is what holds it (`hold: <reason>` for a wake hold, `hold: undecided` before one is decided, `tools` while the agent lacks its CodeSense tools), `sinceMs` when that began (epoch ms). `inboxWaiter`: true when new mail reaches the agent at once (an idle agent starts a turn, a running one hears at its next step or turn); false when CodeSense can't tell it (no CLI wake path, an unnamed process, a gone waiter), so its mail stays held; \"unknown\" for a tab on a machine not connected now (its waiter may still wait there). An idle Claude with a dead waiter gets a one-line inbox notice only while its input box is empty and nobody types; else wake it with send_to_session saying to call read_messages. A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers say so; startup menus, approvals and unavailable engines keep it unready. Listing marks nothing read (inbox_list {sessionId: handle} peeks). Optional {launched_by} filters to sessions that launcher started."
+        description = "List every session CodeSense runs, local + remote. Returns `{sessions: [{handle, displayName, state, sessionId, effectiveStatus, crashId?, needsYouKind?, launchedBy, unread, oldestUnreadAt, mailNotice, notifiedAt, inboxWaiter, held?, subagents?, story?, workspace?, machine?, machineId?, workspaceHandle?, role?, avatar?, agent?, progress?, launchTelemetry?, deadlineAtMs?, expiring?}]}`. `effectiveStatus` is the display status; `crashId` names the current crash/failure mark for dismiss_agent_mark; `needsYouKind` says why it needs you (`startup`: stuck on a startup screen). `deadlineAtMs`: epoch-ms deadline of a bounded local launch (`open_workspace`'s `maxRuntime`), pushed back while someone types in its pane; absent if unbounded or remote. `expiring: true` marks the ~30s grace between the sweep's `/exit` and its kill; the row goes once the kill releases it. `progress`: its latest signal_progress `{phase, step?, total?, note?, mood?, atMs}` (`step` of `total`, `atMs` epoch ms), kept while the app runs. `launchTelemetry`: the saved-agent launch's record once finalized, `{sessionId, agent, launchMode: \"shell\"|\"argv\", metricsVersion, startedAtMs, ptyFirstByteMs?, settleMs?, injectedAtMs?, agentLiveMs?, outcome: \"succeeded\"|\"settle_timeout\"|\"wait_live_elapsed\"|\"spawn_failed\"|\"canceled\", errorText?, binaryPath?, binaryVersion?}`; `binaryPath`/`binaryVersion` once it resolved the CLI (metricsVersion 3+); shell-only `settleMs`/`injectedAtMs` are null on argv launches; absent on older sessions. `releaseQualified: false` (+`releaseNote`): an unqualified CLI release; status, wake and usage may fail. Else absent. `agent`: the saved Agent it runs (an agent_list id; agent_get shows its running instances); `role`, `avatar`: display labels from its launcher, not a role inbox. `state`: `running` | `idle` (turn finished) | `needs-you` (a real permission prompt, an open ask_user question, or blocked progress; never a completed needs-attention outcome) | `exited` | `offline` (machine disconnected; may still run there) | `unknown` (no observation). `subagents` counts running subagents (absent at 0); `state` stays the agent's own: a finished turn with subagents working is `idle` with `subagents: N` and gets mail like any idle agent. `displayName`: live tab name; `machine`: \"This Mac\" for local tabs; `launchedBy`: launcher handle, null if human-launched. `unread`: its unread inbox count (as read_messages for its session id, excluding role-inbox mail; null when the team isn't synced here); `oldestUnreadAt`: the oldest unread's RFC 3339 time, null at 0. `mailNotice`: whether its inbox notice told the agent of that mail: `told` (all of it; told is not read, the agent decides when), `pending` (newer mail not announced yet), `held` (held back from its waiter for over one notice cycle), null with none unread; `notifiedAt`: when last told (RFC 3339) or null. `held` (only while held) is `{gate, sinceMs}`: `gate` is what holds it (`hold: <reason>` for a wake hold, `hold: undecided` before one is decided, `tools` while the agent lacks its CodeSense tools), `sinceMs` when that began (epoch ms). `inboxWaiter`: true when new mail reaches the agent at once (an idle agent starts a turn, a running one hears at its next step or turn); false when CodeSense can't tell it (no CLI wake path, an unnamed process, a gone waiter), so its mail stays held; \"unknown\" for a tab on a machine not connected now (its waiter may still wait there). An idle Claude with a dead waiter gets a one-line inbox notice only while its input box is empty and nobody types; else wake it with send_to_session saying to call read_messages. A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers say so; startup menus, approvals and unavailable engines keep it unready. Listing marks nothing read (inbox_list {sessionId: handle} peeks). Optional {launched_by} filters to sessions that launcher started."
     )]
     async fn list_sessions(
         &self,
@@ -11736,6 +11741,22 @@ fn dispatch_rendered_document_request<R: tauri::Runtime>(
 /// Upper bound on how long `render_canvas` waits for the webview to
 /// reply before returning an actionable "app not running" error.
 const RENDER_CANVAS_TIMEOUT_SECS: u64 = 6;
+
+/// The moods `signal_progress` takes (the same words as the agent list's mood badge).
+const SIGNAL_PROGRESS_MOODS: &[&str] = &["sunny", "cloudy", "struggling", "blocked", "steady"];
+
+/// A `signal_progress` mood: absent stays absent (the last mood is kept), a value off the
+/// fixed set is a typed error.
+fn parse_signal_mood(raw: Option<&str>) -> Result<Option<String>, ErrorData> {
+    match raw.map(str::trim) {
+        None => Ok(None),
+        Some(mood) if SIGNAL_PROGRESS_MOODS.contains(&mood) => Ok(Some(mood.to_string())),
+        Some(_) => Err(ErrorData::invalid_params(
+            "mood must be one of: sunny | cloudy | struggling | blocked | steady",
+            None,
+        )),
+    }
+}
 
 /// An open workspace as the viewer-state mirror has it: its team, id, kind,
 /// frontmatter `story_id` (a story's) and directory.
@@ -16235,6 +16256,10 @@ pub struct SignalProgressParams {
     /// Optional short, human-readable note (rendered untrusted / safe-DOM).
     #[serde(default)]
     pub note: Option<String>,
+    /// Optional: how you are going — `sunny` | `cloudy` | `struggling` | `blocked` |
+    /// `steady`. Left out, the last mood stays; `steady` clears it.
+    #[serde(default)]
+    pub mood: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -22630,5 +22655,34 @@ mod team_history_path_tests {
             team_history_path(new.path(), "web").as_deref(),
             Some("content")
         );
+    }
+}
+
+#[cfg(test)]
+mod signal_progress_mood_tests {
+    use super::parse_signal_mood;
+
+    #[test]
+    fn every_listed_mood_is_taken_trimmed() {
+        for mood in ["sunny", "cloudy", "struggling", "blocked", "steady"] {
+            let parsed = parse_signal_mood(Some(&format!(" {mood} "))).unwrap();
+            assert_eq!(parsed.as_deref(), Some(mood));
+        }
+    }
+
+    #[test]
+    fn an_omitted_mood_stays_omitted() {
+        assert_eq!(parse_signal_mood(None).unwrap(), None);
+    }
+
+    #[test]
+    fn a_mood_off_the_list_is_refused() {
+        for bad in ["", "happy", "Sunny"] {
+            let err = parse_signal_mood(Some(bad)).unwrap_err();
+            assert!(
+                err.message.contains("mood must be one of"),
+                "{bad}: {err:?}"
+            );
+        }
     }
 }

@@ -67,6 +67,7 @@ pub enum StatusDelta {
         step: Option<u32>,
         total: Option<u32>,
         note: Option<String>,
+        mood: Option<String>,
     },
 }
 

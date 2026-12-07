@@ -51,6 +51,10 @@ pub struct SessionProgress {
     pub total: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// How the agent says it is going: `sunny` | `cloudy` | `struggling` | `blocked` |
+    /// `steady`. A progress signal that names none keeps the last one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mood: Option<String>,
     pub at_ms: i64,
 }
 
@@ -130,7 +134,8 @@ impl DashboardStreamHub {
 
     /// An agent `signal_progress` (SW-GW-4) — broadcast a mid-run progress delta.
     /// Self-guarding like `on_session_status`: an unknown `phase` (already rejected
-    /// by the MCP handler) is a no-op, never a broadcast of garbage.
+    /// by the MCP handler) is a no-op, never a broadcast of garbage. Returns the mood
+    /// now in force: the one given, else the last the session reported.
     pub fn on_session_progress(
         &self,
         session_id: &str,
@@ -138,11 +143,17 @@ impl DashboardStreamHub {
         step: Option<u32>,
         total: Option<u32>,
         note: Option<String>,
-    ) {
-        let Some(parsed) = crate::roles::Phase::from_wire(phase) else {
-            return;
-        };
+        mood: Option<String>,
+    ) -> Option<String> {
+        let parsed = crate::roles::Phase::from_wire(phase)?;
+        let mut effective_mood = mood;
         let added = self.inner.latest_progress.lock().is_ok_and(|mut latest| {
+            // A signal that names no mood keeps the last one the session reported.
+            if effective_mood.is_none() {
+                effective_mood = latest
+                    .get(session_id)
+                    .and_then(|(last, _)| last.mood.clone());
+            }
             latest
                 .insert(
                     session_id.to_string(),
@@ -152,6 +163,7 @@ impl DashboardStreamHub {
                             step,
                             total,
                             note: note.clone(),
+                            mood: effective_mood.clone(),
                             at_ms: now_ms(),
                         },
                         self.next_seq(),
@@ -170,8 +182,10 @@ impl DashboardStreamHub {
                 step,
                 total,
                 note,
+                mood: effective_mood.clone(),
             },
         });
+        effective_mood
     }
 }
 
@@ -289,13 +303,61 @@ mod tests {
     }
 
     #[test]
+    fn a_mood_is_stored_kept_when_omitted_and_replaced_when_named() {
+        let hub = DashboardStreamHub::new();
+        let mut rx = hub.subscribe();
+        let progress = |sid: &str, phase: &str, mood: Option<&str>| {
+            hub.on_session_progress(sid, phase, None, None, None, mood.map(str::to_string))
+        };
+        assert_eq!(progress("s1", "dev", None), None);
+        assert_eq!(hub.latest_progress("s1").unwrap().mood, None);
+        assert_eq!(
+            progress("s1", "dev", Some("sunny")).as_deref(),
+            Some("sunny")
+        );
+        // Omitted keeps the last mood, on the stored progress and on the event.
+        assert_eq!(progress("s1", "review", None).as_deref(), Some("sunny"));
+        let stored = hub.latest_progress("s1").unwrap();
+        assert_eq!(stored.mood.as_deref(), Some("sunny"));
+        // Another session is not touched.
+        assert_eq!(progress("s2", "dev", None), None);
+        // `steady` clears it by naming it.
+        progress("s1", "dev", Some("steady"));
+        let stored = hub.latest_progress("s1").unwrap();
+        assert_eq!(stored.mood.as_deref(), Some("steady"));
+        let moods: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|event| match event {
+                StreamEvent::Session {
+                    delta:
+                        StatusDelta::SessionProgress {
+                            session_id, mood, ..
+                        },
+                } if session_id == "s1" => Some(mood),
+                _ => None,
+            })
+            .collect();
+        let sunny = Some("sunny".to_string());
+        assert_eq!(
+            moods,
+            [None, sunny.clone(), sunny, Some("steady".to_string())]
+        );
+    }
+
+    #[test]
     fn latest_maps_are_bounded() {
         let hub = DashboardStreamHub::new();
         // The oldest session reported both progress and a finish.
-        hub.on_session_progress("s0", "dev", None, None, Some("old".into()));
+        hub.on_session_progress("s0", "dev", None, None, Some("old".into()), None);
         hub.on_session_status("s0", "success", Some("old".into()));
         for n in 1..5_000 {
-            hub.on_session_progress(&format!("s{n}"), "dev", None, None, Some("working".into()));
+            hub.on_session_progress(
+                &format!("s{n}"),
+                "dev",
+                None,
+                None,
+                Some("working".into()),
+                None,
+            );
         }
         hub.on_session_status("s4999", "success", Some("finished".into()));
         let (progress, done) = hub.tracked();
@@ -325,7 +387,7 @@ mod tests {
         hub.on_session_status("s1", "needs-attention", Some("why".into()));
         hub.on_session_status("s1", "bogus", None);
         hub.on_session_message("s1", "agent", "hi");
-        hub.on_session_progress("s1", "not-a-phase", None, None, None);
+        hub.on_session_progress("s1", "not-a-phase", None, None, None, None);
         match rx.try_recv().unwrap() {
             StreamEvent::Session {
                 delta:
