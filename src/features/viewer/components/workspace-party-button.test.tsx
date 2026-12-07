@@ -57,10 +57,16 @@ beforeEach(() => {
 });
 
 describe("WorkspacePartyButton", () => {
-  it("is hidden while the workspace has no room", async () => {
+  it("is dimmed, saying why, and opens nothing while no agent has joined", async () => {
     useInboxSessionsStore.setState({ sessions: [row({ chatWorkspaceId: null })] });
     await renderButton();
-    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    const dimmed = screen.getByTestId("workspace-header-party");
+    expect(dimmed.getAttribute("aria-disabled")).toBe("true");
+    expect(dimmed.getAttribute("title")).toBe(
+      "No agent has joined this workspace’s party chat yet.",
+    );
+    fireEvent.click(dimmed);
+    expect(acts.open).not.toHaveBeenCalled();
   });
 
   it("reads Party with no badge at 0", async () => {
@@ -68,6 +74,8 @@ describe("WorkspacePartyButton", () => {
     expect(button().getAttribute("aria-label")).toBe("Party chat");
     expect(button().getAttribute("title")).toBe("Party chat");
     expect(button().textContent).toBe("Party");
+    expect(button().getAttribute("aria-disabled")).toBeNull();
+    expect(button().querySelector("svg.lucide-party-popper")).toBeTruthy();
     expect(screen.queryByTestId("workspace-header-party-badge")).toBeNull();
     expect(unread.rooms).toContain(ROOM);
   });
@@ -106,11 +114,11 @@ describe("WorkspacePartyButton", () => {
     fireEvent.click(button());
     expect(acts.open).toHaveBeenLastCalledWith(TEAM, `party:${ROOM}`);
     expect(unread.rooms).not.toContain("generic:/wt/one");
-    // Every live member gone: the button goes, and the room's unread is no longer read.
+    // Every live member gone: the button dims, and the room's unread is no longer read.
     act(() => {
       useInboxSessionsStore.setState({ sessions: [row({ state: "exited" })] });
     });
-    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
+    expect(screen.getByTestId("workspace-header-party").getAttribute("aria-disabled")).toBe("true");
     expect(unread.rooms.at(-1)).toBeNull();
   });
 

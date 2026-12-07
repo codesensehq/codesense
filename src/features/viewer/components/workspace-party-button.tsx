@@ -2,9 +2,10 @@
 /**
  * The workspace header's Party button: the workspace's room (`chatIdForWorkspace`: `story:<id>`
  * for a story workspace), with the person's unread there as a violet square on the icon's corner.
- * It shows once an agent joins: a live member of the story holding a room, the story lead first,
- * or in any other workspace a live session whose room is the workspace's. The member only decides
- * whether the button shows; the room, and so the Party tab's key and its history, is always the
+ * It always shows with the room. Once an agent joins (a live member of the story holding a room,
+ * the story lead first, or in any other workspace a live session whose room is the workspace's) it
+ * opens the room; before that it is dimmed and its tooltip says why. The member only decides
+ * whether it is live; the room, and so the Party tab's key and its history, is always the
  * workspace's own, so a lead that changes, exits or is rebound between a close and a reopen never
  * opens a different, empty room.
  *
@@ -13,7 +14,7 @@
  * (`openPartyTab`). Shown, the tab marks the room read everywhere. The button is pressed while the tab is
  * open, and the tab's × closes it.
  */
-import { Users } from "lucide-react";
+import { PartyPopper } from "lucide-react";
 import { memo } from "react";
 
 import { countLabel } from "@/features/inbox/lib/count-label";
@@ -24,7 +25,7 @@ import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import "@/features/inbox/inbox.css";
 
 import { openPartyTab } from "../lib/open-party-tab";
-import { partyMember } from "../lib/party-member";
+import { partyMember, partyReason } from "../lib/party-member";
 import { isKeyInTiles } from "../lib/tile-key-actions";
 
 /** `storyId` finds the member (`partyMember`); `room` is the workspace's room
@@ -43,19 +44,27 @@ export const WorkspacePartyButton = memo(function WorkspacePartyButton({
   const key = tileKeyOf({ kind: "party", room });
   // Pressed while the room's tab is open in a tile; the tab's × closes it.
   const pressed = useTileCellTabs(() => shown && isKeyInTiles(teamKey, key));
-  if (!shown) return null;
+  // Before any agent joins the button stays, dimmed, and its tooltip says why.
+  const reason = shown ? null : partyReason({ kind: "no-member" });
   return (
     <button
       type="button"
       data-testid="workspace-header-party"
       aria-pressed={pressed}
+      aria-disabled={reason ? "true" : undefined}
       aria-label={unread > 0 ? `Party chat, ${unread} unread` : "Party chat"}
-      title="Party chat"
-      className="flex shrink-0 items-center gap-1 rounded px-1.5 hover:bg-muted aria-pressed:bg-muted"
-      onClick={() => openPartyTab(teamKey, key)}
+      title={reason ?? "Party chat"}
+      className={`flex shrink-0 items-center gap-1 rounded px-1.5 hover:bg-muted aria-pressed:bg-muted ${reason ? "opacity-50" : ""}`}
+      onClick={() => {
+        if (!reason) openPartyTab(teamKey, key);
+      }}
     >
       <span className="relative flex">
-        <Users className="size-3.5" style={{ color: "var(--theme-chat-party-bg)" }} aria-hidden />
+        <PartyPopper
+          className="size-3.5"
+          style={{ color: "var(--theme-chat-party-bg)" }}
+          aria-hidden
+        />
         {unread > 0 && (
           <span
             className="ibx-sw-party absolute -right-2.5 -top-2"

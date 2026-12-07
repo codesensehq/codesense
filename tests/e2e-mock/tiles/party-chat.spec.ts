@@ -8,7 +8,7 @@ import { leaf } from "./fixtures/tile-host";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A story workspace's party chat with tiles on (`?tiles=on`): ⌥⌘G and the header's ⋯ "Party chat"
+ * A story workspace's party chat with tiles on (`?tiles=on`): ⌥⌘G and the header's ⋯ "Open Party"
  * open the story room's Party tab once an agent has joined it. Before one has, ⌥⌘G says so in a
  * toast, and the ⋯ item is dimmed with the same sentence, and stays put when chosen.
  */
@@ -79,12 +79,12 @@ async function openStory(page: Page) {
     },
     [TEAM_KEY, STORY_WS, leaf(STORY_WS)] as const,
   );
-  await expect(page.getByTestId("workspace-header-id")).toHaveText("431");
+  await expect(page.getByTestId("workspace-header-name")).toHaveText("431");
 }
 
 const partyTab = (page: Page) => page.locator(`[data-tile-tab="party:${ROOM}"]:visible`);
 
-test("before an agent joins, ⌥⌘G says why and the ⋯ Party chat item is dimmed with it @p0", async ({
+test("before an agent joins, ⌥⌘G says why and the ⋯ Open Party item is dimmed with it @p0", async ({
   page,
 }) => {
   await openStory(page);
@@ -107,7 +107,7 @@ test("before an agent joins, ⌥⌘G says why and the ⋯ Party chat item is dim
   await expect(partyTab(page)).toHaveCount(0);
 });
 
-test("once an agent joins, ⌥⌘G and the ⋯ Party chat item open the story room's Party tab @p0", async ({
+test("once an agent joins, ⌥⌘G and the ⋯ Open Party item open the story room's Party tab @p0", async ({
   page,
 }) => {
   await openStory(page);
