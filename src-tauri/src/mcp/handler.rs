@@ -8768,7 +8768,7 @@ impl CodesenseHandler {
     // viewer-state mirror.
     // -----------------------------------------------------------------
     #[tool(
-        description = "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }."
+        description = "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id, or a story workspace's bare story id; your own workspace — who_am_i's `workspace` — always counts as open; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }."
     )]
     async fn open_terminal_tab(
         &self,
@@ -8780,6 +8780,19 @@ impl CodesenseHandler {
         // effect. A headed open is a first-class visible tab (focused).
         InteractiveGate::admit("open_terminal_tab").map_err(gate_err)?;
         ok_json(self.open_tab_in_workspace(params, None).await?)
+    }
+
+    /// The caller's own workspace, when `wanted` names it: open even where the
+    /// viewer does not show it. None for an unbound or remote caller.
+    fn own_workspace(&self, wanted: &str) -> Option<OpenWorkspace> {
+        if self.remote_authority.is_some() {
+            return None;
+        }
+        let session = self.own_session(None).ok()?;
+        let boot = crate::commands::pty_layout::webview_boot()?;
+        let layouts =
+            crate::commands::pty_backend::layout_snapshots(&self.app_handle, &boot).ok()?;
+        own_workspace_in_layouts(&layouts, &session, wanted)
     }
 
     /// Open a tab in an open workspace and return `{handle, headed, kind}`. A shell
@@ -8832,6 +8845,7 @@ impl CodesenseHandler {
             ));
         }
         let ws = find_open_workspace(&viewer, active_team.as_deref(), &params.workspace_id)
+            .or_else(|| self.own_workspace(&params.workspace_id))
             .ok_or_else(|| {
                 ErrorData::invalid_params(
                     format!("unavailable: no open workspace \"{}\"", params.workspace_id),
@@ -11752,19 +11766,55 @@ struct OpenWorkspace {
     cwd: String,
 }
 
-/// The team whose row for workspace `id` an open addresses: `prefer_team` when it
-/// holds one (never another team's same-named workspace), else the first team
-/// holding it.
+/// How a caller may name a workspace: its viewer id, its bare story id,
+/// `story:<id>`, or the full terminal layout key `{team}|{id}` (`who_am_i`'s
+/// `workspace` is the id without the team).
+struct WorkspaceName<'a> {
+    /// The id as given, less the team a layout key carries.
+    id: &'a str,
+    /// The team a layout key names.
+    team: Option<&'a str>,
+    /// `id` less a `story:` prefix.
+    bare: &'a str,
+}
+
+impl<'a> WorkspaceName<'a> {
+    fn new(given: &'a str) -> Self {
+        let (team, id) =
+            match given.split_once(crate::commands::pty_layout::WORKSPACE_KEY_SEPARATOR) {
+                Some((team, id)) if !team.is_empty() => (Some(team), id),
+                _ => (None, given),
+            };
+        Self {
+            id,
+            team,
+            bare: id.strip_prefix("story:").unwrap_or(id),
+        }
+    }
+
+    /// Whether the viewer row `ws` of team `team_key` is the workspace named.
+    fn is_row(&self, team_key: &str, ws: &serde_json::Value) -> bool {
+        let field = |name: &str| ws.get(name).and_then(|v| v.as_str());
+        self.team.is_none_or(|team| team == team_key)
+            && (field("id") == Some(self.id)
+                || (field("kind") == Some("story") && field("storyId") == Some(self.bare)))
+    }
+}
+
+/// The team whose row for workspace `id` (see [`WorkspaceName`]) an open
+/// addresses: `prefer_team` when it holds one (never another team's same-named
+/// workspace), else the first team holding it.
 fn workspace_row<'a>(
     viewer: &'a serde_json::Value,
     prefer_team: Option<&str>,
     id: &str,
 ) -> Option<(&'a String, &'a serde_json::Value)> {
     let teams = viewer.get("workspaces")?.as_object()?;
+    let name = WorkspaceName::new(id);
     let row = |(team_key, rows): (&'a String, &'a serde_json::Value)| {
         rows.as_array()?
             .iter()
-            .find(|ws| ws.get("id").and_then(|v| v.as_str()) == Some(id))
+            .find(|ws| name.is_row(team_key, ws))
             .map(|ws| (team_key, ws))
     };
     prefer_team
@@ -11803,12 +11853,13 @@ fn find_open_workspace(
         let text = |field: &str| ws.get(field).and_then(|v| v.as_str()).map(str::to_string);
         let kind = text("kind")?;
         let story_id = text("storyId").filter(|_| kind == "story");
+        let row_id = text("id")?;
         Some(OpenWorkspace {
             team_key: team_key.to_string(),
-            id: id.to_string(),
+            id: row_id.clone(),
             display_name: text("storyTitle")
                 .or_else(|| story_id.clone())
-                .unwrap_or_else(|| id.to_string()),
+                .unwrap_or(row_id),
             repo: text("sourceRepoSlug"),
             story_id,
             kind,
@@ -11816,6 +11867,52 @@ fn find_open_workspace(
         })
     };
     in_team(team_key)
+}
+
+/// The workspace the tab `session` runs in, from the terminal hosts' layouts, when
+/// `wanted` (see [`WorkspaceName`]) names it: a caller's own workspace is open
+/// whether or not the viewer shows it.
+pub(crate) fn own_workspace_in_layouts(
+    layouts: &[codesense_pty_core::layout::LayoutSnapshot],
+    session: &str,
+    wanted: &str,
+) -> Option<OpenWorkspace> {
+    let name = WorkspaceName::new(wanted);
+    let (key, layout) = layouts
+        .iter()
+        .flat_map(|snapshot| &snapshot.workspaces)
+        .find(|(_, layout)| {
+            layout
+                .tabs
+                .iter()
+                .any(|tab| tab.session.as_str() == session)
+        })?;
+    let (team_key, form) = key
+        .as_str()
+        .split_once(crate::commands::pty_layout::WORKSPACE_KEY_SEPARATOR)?;
+    if name.team.is_some_and(|team| team != team_key) || (name.id != form && name.bare != form) {
+        return None;
+    }
+    let descriptor = &layout.descriptor;
+    let story_id = descriptor
+        .story_id
+        .clone()
+        .filter(|_| descriptor.kind == "story");
+    Some(OpenWorkspace {
+        team_key: team_key.to_string(),
+        id: form.to_string(),
+        kind: descriptor.kind.clone(),
+        display_name: story_id
+            .clone()
+            .unwrap_or_else(|| descriptor.display_name.clone()),
+        story_id,
+        repo: descriptor.repo.clone(),
+        cwd: descriptor
+            .worktree_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .filter(|cwd| !cwd.is_empty())?,
+    })
 }
 
 /// Mint an OPAQUE, process-unique handle for an opened terminal tab.
@@ -17416,6 +17513,108 @@ pub(crate) mod tests {
         assert!(found(None, "creating").is_none(), "no directory yet");
         assert!(found(None, "closed").is_none());
         assert!(find_open_workspace(&json!({}), None, "generic:/orgs/acme").is_none());
+    }
+
+    /// A story workspace is addressed by its viewer id, its bare story id,
+    /// `story:<id>` or its full layout key: all four reach the one row.
+    #[test]
+    fn a_story_workspace_resolves_by_every_name_a_caller_has() {
+        let viewer = json!({
+            "workspaces": {
+                "acme:core": [
+                    { "id": "demo-1-slug", "kind": "story", "storyId": "DEMO-1", "cwd": "/wt/demo-1" },
+                    { "id": "DEMO-2", "kind": "generic", "storyId": "DEMO-2", "cwd": "/wt/other" }
+                ],
+                "acme:infra": [
+                    { "id": "demo-1-slug", "kind": "story", "storyId": "DEMO-1", "cwd": "/wt/infra-demo-1" }
+                ]
+            }
+        });
+        for name in [
+            "demo-1-slug",
+            "DEMO-1",
+            "story:DEMO-1",
+            "acme:core|DEMO-1",
+            "acme:core|story:DEMO-1",
+            "acme:core|demo-1-slug",
+        ] {
+            let ws = find_open_workspace(&viewer, Some("acme:core"), name)
+                .unwrap_or_else(|| panic!("{name} resolves"));
+            assert_eq!(
+                (ws.team_key.as_str(), ws.cwd.as_str()),
+                ("acme:core", "/wt/demo-1"),
+                "{name}"
+            );
+            assert_eq!(
+                (ws.id.as_str(), ws.story_id.as_deref()),
+                ("demo-1-slug", Some("DEMO-1"))
+            );
+        }
+        // A full key pins its team, whatever team is preferred.
+        let pinned = find_open_workspace(&viewer, Some("acme:core"), "acme:infra|DEMO-1").unwrap();
+        assert_eq!(pinned.cwd, "/wt/infra-demo-1");
+        assert!(find_open_workspace(&viewer, None, "acme:other|DEMO-1").is_none());
+        // A bare story id names story workspaces only.
+        assert!(find_open_workspace(&viewer, None, "story:DEMO-2").is_none());
+    }
+
+    fn layouts_with(
+        key: &str,
+        session: &str,
+        kind: &str,
+    ) -> Vec<codesense_pty_core::layout::LayoutSnapshot> {
+        use codesense_pty_core::domain::{PtySessionId, ServerId, WorkspaceKey};
+        use codesense_pty_core::layout::{
+            EntryState, LayoutSnapshot, Placement, TabEntry, ViewerLayout, WorkspaceLayout,
+        };
+        let mut layout = WorkspaceLayout::default();
+        layout.descriptor.kind = kind.into();
+        layout.descriptor.display_name = "Demo".into();
+        layout.descriptor.story_id = Some("DEMO-1".into());
+        layout.descriptor.worktree_path = Some("/wt/demo-1".into());
+        layout.tabs.push(TabEntry {
+            session: PtySessionId::new(session),
+            name: "Terminal 1".into(),
+            role: None,
+            placement: Placement::Tab,
+            state: EntryState::Live,
+            tags: Default::default(),
+        });
+        vec![LayoutSnapshot {
+            schema: 1,
+            server_id: ServerId::new("s"),
+            server_name: "s".into(),
+            epoch: "e".into(),
+            rev: 1,
+            workspaces: [(WorkspaceKey::new(key), layout)].into(),
+            viewer: ViewerLayout::default(),
+        }]
+    }
+
+    /// The caller's own workspace is open though the viewer lists none, under
+    /// the id `who_am_i` gives (`terminal_tabs::LiveTab::workspace`: the layout
+    /// key's tail, here `DEMO-1`) and the other names.
+    #[test]
+    fn the_callers_own_workspace_counts_as_open() {
+        let layouts = layouts_with("acme:core|DEMO-1", "pty-1", "story");
+        for name in ["DEMO-1", "story:DEMO-1", "acme:core|DEMO-1"] {
+            let ws = own_workspace_in_layouts(&layouts, "pty-1", name)
+                .unwrap_or_else(|| panic!("{name} is open"));
+            assert_eq!(
+                (
+                    ws.team_key.as_str(),
+                    ws.id.as_str(),
+                    ws.story_id.as_deref(),
+                    ws.cwd.as_str()
+                ),
+                ("acme:core", "DEMO-1", Some("DEMO-1"), "/wt/demo-1"),
+                "{name}"
+            );
+        }
+        // Not another session's workspace, nor another one's of the caller's.
+        assert!(own_workspace_in_layouts(&layouts, "pty-2", "DEMO-1").is_none());
+        assert!(own_workspace_in_layouts(&layouts, "pty-1", "DEMO-2").is_none());
+        assert!(own_workspace_in_layouts(&layouts, "pty-1", "acme:infra|DEMO-1").is_none());
     }
 
     /// A workspace on a machine is never answered with another team's local
