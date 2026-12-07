@@ -83,8 +83,10 @@ impl ActiveContext {
                 &self.org_slug,
             )
             .ok()?;
-            Some(crate::context_repo::path_to_team_content_dir(
-                &org_root, team,
+            Some(crate::context_repo::team_view_dir(
+                &org_root,
+                team,
+                crate::context_repo::DirKind::Content,
             ))
         })
     }
@@ -224,7 +226,12 @@ fn team_sync_states(org_slug: &str, org_root: &Path) -> Vec<OrgTeamEntry> {
             // `.is_dir()` (not `.exists()`): a stray file or dangling symlink at the
             // content path is not a usable content dir — report it not-synced so a
             // downstream writer never targets a non-directory.
-            let synced = crate::context_repo::path_to_team_content_dir(org_root, &t.name).is_dir();
+            let synced = crate::context_repo::team_view_dir(
+                org_root,
+                &t.name,
+                crate::context_repo::DirKind::Content,
+            )
+            .is_dir();
             OrgTeamEntry {
                 org: org_slug.to_string(),
                 team: t.name,

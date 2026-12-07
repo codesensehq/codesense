@@ -169,7 +169,11 @@ pub async fn create_scratch_file(
             let principal = Principal::from(user_id);
             let synced = crate::mcp::setup_tools::synced_org_slugs(&home, user_id)?;
             let org_root = crate::context_repo::path_to_org_root(&home, &principal, &org_slug)?;
-            let team_content = crate::context_repo::path_to_team_content_dir(&org_root, &t);
+            let team_content = crate::context_repo::team_view_dir(
+                &org_root,
+                &t,
+                crate::context_repo::DirKind::Content,
+            );
             let private_content =
                 scratch_space::org_space_at(&home, &principal, &org_slug)?.content_dir();
             let content_root =

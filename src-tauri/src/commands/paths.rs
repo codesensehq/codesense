@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 use std::path::{Path, PathBuf};
 
-use crate::context_repo::path_to_team_content_dir;
+use crate::context_repo::{
+    detect_layout, resolve_content_path_for_team, team_view_dir, write_target, ContextLayout,
+    DirKind,
+};
 
 /// Returns `~/.codesense/` — the single source of truth for all CodeSense
 /// user-scoped data (managed binaries, scratch notes, MCP socket, manifests).
@@ -71,8 +74,34 @@ pub fn resolve_bundled_resource(app: &tauri::AppHandle, rel: &str) -> Option<Pat
 /// consumer of `${contextRepoPath}/${viewerRoot}` to consume this field.
 #[tauri::command]
 pub async fn resolve_team_content_dir(org_root: String, team: String) -> Result<String, String> {
-    let path = path_to_team_content_dir(&PathBuf::from(&org_root), &team);
+    let path = team_view_dir(&PathBuf::from(&org_root), &team, DirKind::Content);
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// A team's `config/` dir for its own settings (merge marks, exclude patterns,
+/// sprint ledger): `<team>/config` in an Old repo, the root `config/` in a New
+/// one. A team name that is not one plain path segment is refused.
+pub(crate) fn team_config_dir(org_root: &Path, team: &str) -> Result<PathBuf, String> {
+    if let Some(why) = crate::content_engine::layers::validate_path_segment(team) {
+        return Err(why.to_string());
+    }
+    Ok(team_view_dir(org_root, team, DirKind::Config))
+}
+
+/// The dir a team's loader of the fixed content file `rel` (e.g. the status
+/// taxonomy) should be handed. An Old repo: that team's `content/`, as ever.
+/// A New or Mixed one: the dir the file actually lives in, else where a write of
+/// it would land (the root's `content/` in a New repo).
+pub(crate) fn fixed_file_dir(org_root: &Path, team: &str, rel: &str) -> PathBuf {
+    let own = team_view_dir(org_root, team, DirKind::Content);
+    if detect_layout(org_root) == ContextLayout::Old {
+        return own;
+    }
+    resolve_content_path_for_team(org_root, rel, team)
+        .map(|hit| hit.path)
+        .or_else(|| write_target(org_root, rel))
+        .and_then(|file| file.parent().map(Path::to_path_buf))
+        .unwrap_or(own)
 }
 
 /// Sanitize a name into a safe slug: lowercase, dashes for spaces/underscores,
@@ -189,8 +218,54 @@ mod tests {
             .await
             .expect("delegate should not fail");
 
-        let expected = path_to_team_content_dir(&PathBuf::from(org_root), team);
+        let expected = team_view_dir(&PathBuf::from(org_root), team, DirKind::Content);
         assert_eq!(result, expected.to_string_lossy());
         assert!(result.ends_with("/default/content"));
+    }
+
+    #[tokio::test]
+    async fn resolve_team_content_dir_is_the_root_content_in_a_new_repo() {
+        let repo = crate::context_repo::test_repo(ContextLayout::New, &[]);
+        let result = resolve_team_content_dir(
+            repo.path().to_string_lossy().into_owned(),
+            "default".to_string(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(PathBuf::from(result), repo.path().join("content"));
+    }
+
+    #[test]
+    fn fixed_file_dir_is_the_teams_own_dir_in_an_old_repo() {
+        let repo = crate::context_repo::test_repo(ContextLayout::Old, &["alpha", "beta"]);
+        // Only beta has the file: alpha's view stays alpha's dir, as today.
+        std::fs::write(repo.path().join("beta/content/f.yml"), "x").unwrap();
+        assert_eq!(
+            fixed_file_dir(repo.path(), "alpha", "f.yml"),
+            repo.path().join("alpha/content")
+        );
+    }
+
+    #[test]
+    fn fixed_file_dir_is_the_root_content_in_a_new_repo() {
+        let repo = crate::context_repo::test_repo(ContextLayout::New, &[]);
+        assert_eq!(
+            fixed_file_dir(repo.path(), "alpha", "f.yml"),
+            repo.path().join("content")
+        );
+    }
+
+    #[test]
+    fn fixed_file_dir_follows_the_file_in_a_mixed_repo() {
+        let repo = crate::context_repo::test_repo(ContextLayout::Mixed, &["alpha"]);
+        std::fs::write(repo.path().join("alpha/content/f.yml"), "x").unwrap();
+        assert_eq!(
+            fixed_file_dir(repo.path(), "alpha", "f.yml"),
+            repo.path().join("alpha/content")
+        );
+        assert_eq!(
+            fixed_file_dir(repo.path(), "alpha", "g.yml"),
+            repo.path().join("content")
+        );
     }
 }

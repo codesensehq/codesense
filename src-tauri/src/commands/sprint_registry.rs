@@ -26,11 +26,11 @@ use std::path::Path;
 use log::{debug, warn};
 use serde::{Deserialize, Serialize};
 
+use crate::commands::paths::team_config_dir;
 use crate::commands::pipeline_scanner::{
     default_summary_headings, scan_pipeline_tree_impl_with_cache, DerivedPipelineTree,
     MetadataValidityConfig, StoryRef,
 };
-use crate::context_repo::path_to_team_config_dir;
 
 /// The single app-managed ledger filename under `{org_root}/{team}/config/`.
 const SPRINTS_LEDGER_FILENAME: &str = "sprints.yaml";
@@ -437,7 +437,7 @@ pub async fn load_sprint_registry(
     team: String,
 ) -> Result<SprintRegistry, String> {
     crate::commands::await_blocking("load_sprint_registry", move || {
-        let config_dir = path_to_team_config_dir(Path::new(&org_root), &team);
+        let config_dir = team_config_dir(Path::new(&org_root), &team)?;
         Ok(load_sprint_registry_from(&config_dir))
     })
     .await
@@ -969,5 +969,48 @@ mod tests {
         let mut out = Vec::new();
         walk(tree, &mut out);
         out
+    }
+}
+
+#[cfg(test)]
+mod one_root_tests {
+    use super::*;
+    use crate::context_repo::{test_repo, ContextLayout};
+
+    #[tokio::test]
+    async fn the_ledger_is_read_from_the_teams_config_in_an_old_repo() {
+        let repo = test_repo(ContextLayout::Old, &["alpha"]);
+        let config = repo.path().join("alpha/config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            config.join("sprints.yaml"),
+            "sprints:\n  s1:\n    state: planning\n    goal: g\n",
+        )
+        .unwrap();
+        let reg = load_sprint_registry(repo.path().to_string_lossy().into_owned(), "alpha".into())
+            .await
+            .unwrap();
+        assert_eq!(reg.sprints.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_repo_reads_the_ledger_from_the_root_config() {
+        let repo = test_repo(ContextLayout::New, &[]);
+        std::fs::create_dir_all(repo.path().join("config")).unwrap();
+        std::fs::write(
+            repo.path().join("config/sprints.yaml"),
+            "sprints:\n  s1:\n    state: planning\n    goal: g\n",
+        )
+        .unwrap();
+        let reg = load_sprint_registry(repo.path().to_string_lossy().into_owned(), "alpha".into())
+            .await
+            .unwrap();
+        assert_eq!(reg.sprints.len(), 1);
+        assert!(!repo.path().join("alpha").exists());
+        assert!(
+            load_sprint_registry(repo.path().to_string_lossy().into_owned(), "..".into())
+                .await
+                .is_err()
+        );
     }
 }

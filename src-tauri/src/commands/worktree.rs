@@ -436,7 +436,11 @@ pub async fn set_team_nav_pin(
         return Err("pin path must not be empty".to_string());
     }
     tokio::task::spawn_blocking(move || {
-        let content_dir = crate::context_repo::path_to_team_content_dir(&org_root_path, &team);
+        let content_dir = crate::commands::paths::fixed_file_dir(
+            &org_root_path,
+            &team,
+            crate::install::team_pins::TEAM_PINS_FILENAME,
+        );
         crate::install::team_pins::set_team_pin(&content_dir, &path, pinned).map(|_| ())
     })
     .await
@@ -456,8 +460,11 @@ pub async fn get_team_nav_pins(org_root: String, team: String) -> Vec<String> {
         if org_root.is_empty() || !org_root_path.is_absolute() || team.trim().is_empty() {
             return Vec::new();
         }
-        let content_dir =
-            crate::context_repo::path_to_team_content_dir(&org_root_path, team.trim());
+        let content_dir = crate::commands::paths::fixed_file_dir(
+            &org_root_path,
+            team.trim(),
+            crate::install::team_pins::TEAM_PINS_FILENAME,
+        );
         crate::install::team_pins::load_team_pins(&content_dir).team_pins()
     })
     .await
@@ -4819,6 +4826,36 @@ timeout_seconds: 900
         assert!(get_team_nav_pins("/org/root".to_string(), "".to_string())
             .await
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn team_nav_pins_live_in_the_teams_content_in_an_old_repo() {
+        let repo =
+            crate::context_repo::test_repo(crate::context_repo::ContextLayout::Old, &["alpha"]);
+        let root = repo.path().to_string_lossy().into_owned();
+        set_team_nav_pin(root.clone(), "alpha".into(), "docs/a.md".into(), true)
+            .await
+            .unwrap();
+        assert!(repo.path().join("alpha/content/designations.yml").is_file());
+        assert_eq!(
+            get_team_nav_pins(root, "alpha".into()).await,
+            vec!["docs/a.md"]
+        );
+    }
+
+    #[tokio::test]
+    async fn team_nav_pins_live_in_the_root_content_in_a_new_repo() {
+        let repo = crate::context_repo::test_repo(crate::context_repo::ContextLayout::New, &[]);
+        let root = repo.path().to_string_lossy().into_owned();
+        set_team_nav_pin(root.clone(), "alpha".into(), "docs/a.md".into(), true)
+            .await
+            .unwrap();
+        assert!(repo.path().join("content/designations.yml").is_file());
+        assert!(!repo.path().join("alpha").exists());
+        assert_eq!(
+            get_team_nav_pins(root, "alpha".into()).await,
+            vec!["docs/a.md"]
+        );
     }
 
     /// SW-WT-6 (AC-2): an empty (whitespace-only) file is a first-class

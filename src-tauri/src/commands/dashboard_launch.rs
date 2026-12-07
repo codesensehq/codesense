@@ -7033,7 +7033,7 @@ fn resolve_team_content_root(
     team: &str,
 ) -> Result<PathBuf, String> {
     let org_root = crate::context_repo::path_to_org_root(codesense_home, principal, org_slug)?;
-    crate::context_repo::path_to_team_content_dir(&org_root, team)
+    crate::context_repo::team_view_dir(&org_root, team, crate::context_repo::DirKind::Content)
         .canonicalize()
         .map_err(|_| format!("unavailable: no content for team '{team}'"))
 }

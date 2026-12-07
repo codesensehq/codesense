@@ -28,7 +28,6 @@ use log::{debug, warn};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::pipeline_scanner::VALID_STATUSES;
-use crate::context_repo::path_to_team_content_dir;
 
 /// The per-team taxonomy file under a team's `content/` dir (sibling of
 /// the team pins file / `sprints/`).
@@ -404,7 +403,7 @@ fn normalize(raw_states: Vec<RawState>, warnings: &mut Vec<String>) -> Vec<Statu
 
 /// Load + resolve the status taxonomy rooted at a team `content/` dir. Pure over the
 /// filesystem (no app/Tauri state) so it is directly unit-testable; the command
-/// wrapper resolves `content_dir` via [`path_to_team_content_dir`] and delegates
+/// wrapper resolves `content_dir` via [`crate::commands::paths::fixed_file_dir`] and delegates
 /// here. **Never returns an error and never writes** — the tolerant posture is
 /// encoded in the return shape (defaults + `warnings`).
 pub fn load_status_taxonomy_from(content_dir: &Path) -> StatusTaxonomy {
@@ -486,7 +485,8 @@ pub async fn load_status_taxonomy(
     team: String,
 ) -> Result<StatusTaxonomy, String> {
     crate::commands::await_blocking("load_status_taxonomy", move || {
-        let content_dir = path_to_team_content_dir(Path::new(&org_root), &team);
+        let content_dir =
+            crate::commands::paths::fixed_file_dir(Path::new(&org_root), &team, TAXONOMY_FILENAME);
         Ok(load_status_taxonomy_from(&content_dir))
     })
     .await
@@ -878,5 +878,42 @@ mod tests {
                 .delivered,
             Some(true)
         );
+    }
+}
+
+#[cfg(test)]
+mod one_root_tests {
+    use super::*;
+    use crate::context_repo::{test_repo, ContextLayout};
+
+    const DOC: &str = "states:\n  - id: queued\n    label: Queued\n    role: todo\n";
+
+    async fn ids(repo: &tempfile::TempDir, team: &str) -> Vec<String> {
+        load_status_taxonomy(repo.path().to_string_lossy().into_owned(), team.into())
+            .await
+            .unwrap()
+            .states
+            .into_iter()
+            .map(|s| s.id)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn an_old_repo_reads_the_teams_own_taxonomy() {
+        let repo = test_repo(ContextLayout::Old, &["alpha", "beta"]);
+        std::fs::write(
+            repo.path().join("alpha/content").join(TAXONOMY_FILENAME),
+            DOC,
+        )
+        .unwrap();
+        assert!(ids(&repo, "alpha").await.contains(&"queued".to_string()));
+        assert!(!ids(&repo, "beta").await.contains(&"queued".to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_new_repo_reads_the_root_taxonomy_for_any_team() {
+        let repo = test_repo(ContextLayout::New, &[]);
+        std::fs::write(repo.path().join("content").join(TAXONOMY_FILENAME), DOC).unwrap();
+        assert!(ids(&repo, "alpha").await.contains(&"queued".to_string()));
     }
 }
