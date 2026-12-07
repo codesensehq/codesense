@@ -326,6 +326,16 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the outside press closes this composer's own popup, and the suggestion id is derived from the instance's own list id; the Inbox is not a retained team view.",
   },
+  "src/features/inbox/components/message-reactions.tsx": {
+    count: 1,
+    reason:
+      "closes this message's own who-reacted list on a press outside it; only while that list is open, tested against its own root ref, no id lookup.",
+  },
+  "src/features/workspaces-nav/components/workspaces-list.tsx": {
+    count: 2,
+    reason:
+      "dragend and drop clear this list's own drag state, installed only for the duration of the user's own drag; no input, no id lookup.",
+  },
   "src/features/inbox/hooks/use-document-visible.ts": {
     count: 1,
     reason: "visibilitychange subscription; page-level.",
