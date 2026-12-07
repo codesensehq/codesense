@@ -317,17 +317,11 @@ describe("WorkspaceTray (SW-EW-33)", () => {
     expect(useViewerStore.getState().workspaceTraySeenCoachmark).toBe(true);
   });
 
-  it("renders the flat/grouped mode toggle in flat mode too (reachable to switch)", () => {
+  it("offers no way to group the strip by epic: no toggle, and no epic rail in flat mode", () => {
     renderTray();
-    expect(screen.getByTestId("workspace-tray-mode-toggle")).toBeInTheDocument();
-    // flat mode → no epic rail
+    expect(screen.queryByTestId("workspace-tray-mode-toggle")).not.toBeInTheDocument();
     expect(screen.queryByTestId("workspace-epic-rail")).not.toBeInTheDocument();
-  });
-
-  it("the toggle flips trayMode flat → grouped (AC-2)", () => {
-    renderTray();
-    fireEvent.click(screen.getByTestId("workspace-tray-mode-toggle"));
-    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
+    expect(useViewerStore.getState().trayMode[TEAM] ?? "flat").toBe("flat");
   });
 
   // SW-CW-2: the 2px left bar's "one meaning at a time" precedence. The epic hue is the epic
@@ -565,7 +559,7 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
         onNewWorkspace={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByTestId("workspace-tray-mode-toggle")); // flat → grouped
+    act(() => useViewerStore.getState().setTrayMode(TEAM, "grouped"));
     expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe("beta");
   });
 
@@ -630,17 +624,7 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
     expect(chipIds()).toEqual([A1]);
   });
 
-  it("closes an open chip context menu when the tray mode flips (no orphaned menu)", () => {
-    renderGroupedTray(A1);
-    const chipBtn = document.querySelector(`[data-tray-chip="${A1}"] button`) as HTMLElement;
-    fireEvent.contextMenu(chipBtn);
-    expect(screen.getByText("Hide")).toBeInTheDocument();
-    // Flip grouped → flat: the chip the menu came from can unmount; menu must close.
-    fireEvent.click(screen.getByTestId("workspace-tray-mode-toggle"));
-    expect(screen.queryByText("Hide")).not.toBeInTheDocument();
-  });
-
-  it("AC-8/R6: an empty grouped tray still shows the launcher + the mode toggle", () => {
+  it("AC-8/R6: an empty grouped tray still shows the launcher", () => {
     useViewerStore.setState({
       workspaces: { [TEAM]: [] },
       softClosedWorkspaces: { [TEAM]: {} },
@@ -657,7 +641,6 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
       />,
     );
     expect(screen.getByTestId("workspace-tray-launcher")).toBeInTheDocument();
-    expect(screen.getByTestId("workspace-tray-mode-toggle")).toBeInTheDocument();
     expect(railKeys()).toEqual([]);
   });
 
@@ -723,9 +706,9 @@ describe("WorkspaceTray — grouped mode (SW-EW-38)", () => {
     expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(B1);
   });
 
-  it("OC-6 AC3: the rail keydown self-gate leaves the mode toggle's native behavior intact", () => {
+  it("OC-6 AC3: the rail keydown self-gate leaves a control beside the rail alone", () => {
     renderGroupedTray(A1);
-    const toggle = screen.getByTestId("workspace-tray-mode-toggle");
+    const toggle = screen.getByTestId("workspace-tray-launcher");
     const alpha = document.querySelector('[data-epic-rail-pill="alpha"]') as HTMLButtonElement;
     toggle.focus();
     const ev = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
@@ -787,11 +770,6 @@ describe("WorkspaceTray — console (full-screen CLI) placement", () => {
     expect(screen.getByTestId("workspace-tray-children")).toBeInTheDocument();
     expect(slot.querySelector('[data-testid="workspace-tray-children"]')).toBeNull();
     expect(chipIds()).toEqual([B1]); // beta's story
-  });
-
-  it("grouped: the mode toggle is reachable in the title-bar slot", () => {
-    const slot = setupConsole("grouped");
-    expect(slot.querySelector('[data-testid="workspace-tray-mode-toggle"]')).toBeTruthy();
   });
 
   it("flat: portals the whole switcher into the slot, NO bottom story row", () => {
@@ -910,16 +888,6 @@ describe("WorkspaceTray — shared one-row bar in both placements", () => {
     expect(inner.className).toContain("overflow-x-auto");
     expect(inner.className).not.toContain("flex-wrap");
     expect(inner.className).not.toContain("max-h-[6.5rem]");
-  });
-
-  it("flat shared: the right-pinned mode toggle stays on row 1 (no h-full, self-start)", () => {
-    useViewerStore.setState({ trayMode: { [TEAM]: "flat" } });
-    renderTray();
-    // The pin lives on the toggle's row-1 slot: a fixed 32px row, pinned to the top.
-    const slot = screen.getByTestId("workspace-tray-mode-toggle").parentElement!;
-    expect(slot.className).not.toMatch(/(^|\s)h-full(\s|$)/);
-    expect(slot.className).toContain("self-start");
-    expect(slot.className).toContain("h-8");
   });
 
   it("flat shared: the trailing CLI controls are pinned to row 1 at fixed height", () => {

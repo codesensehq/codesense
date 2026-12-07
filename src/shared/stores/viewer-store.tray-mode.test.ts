@@ -71,7 +71,7 @@ describe("selectedEpicDirName — setter + default (rail key)", () => {
 });
 
 describe("trayMode — persistence (AC-2); selectedEpicDirName runtime-only (R3)", () => {
-  it("trayMode round-trips through persist → reload", async () => {
+  it("a saved grouped mode reloads flat: nothing switches the tray to epic grouping now", async () => {
     useViewerStore.getState().setTrayMode(TEAM, "grouped");
 
     let captured: string | null = null;
@@ -86,7 +86,7 @@ describe("trayMode — persistence (AC-2); selectedEpicDirName runtime-only (R3)
     loadAppStateMock.mockResolvedValue(captured!);
     await useViewerStore.getState().loadPersistedState();
 
-    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
   });
 
   it("selectedEpicDirName is NOT persisted (follow-focus rebuilds it on load)", async () => {
@@ -107,7 +107,7 @@ describe("trayMode — persistence (AC-2); selectedEpicDirName runtime-only (R3)
     loadAppStateMock.mockResolvedValue(captured!);
     await useViewerStore.getState().loadPersistedState();
 
-    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
     expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBeUndefined();
   });
 

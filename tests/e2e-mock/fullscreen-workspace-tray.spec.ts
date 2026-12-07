@@ -16,7 +16,9 @@ async function targetStripWidth(page: Page, chip: Locator, target: number, toler
     );
     return chip.evaluate((el) => parseFloat(getComputedStyle(el.parentElement!).width));
   };
-  let lo = 600,
+  // 480, not 600: the strip no longer carries the group-by-epic toggle, so it is wider at 600
+  // than the narrowest target.
+  let lo = 480,
     hi = 2400;
   expect(await atWidth(lo)).toBeLessThan(target);
   expect(await atWidth(hi)).toBeGreaterThan(target);
@@ -144,9 +146,18 @@ async function activeFits(tray: Locator) {
     .toBe(true);
 }
 
+/** Sets the tray's mode where a saved one would be: the strip has no toggle to group by epic. */
+async function setTrayMode(page: Page, mode: "flat" | "grouped") {
+  await page.evaluate((next) => {
+    const st = window.__stores!.useViewerStore.getState();
+    const team = Object.keys(st.workspaces).find((key) => st.workspaces[key].length)!;
+    st.setTrayMode(team, next);
+  }, mode);
+}
+
 /** Controls must have an unobscured hit point, not merely a DOM node. */
 async function controlsReachable(page: Page, tray: Locator) {
-  for (const id of ["workspace-tray-launcher", "workspace-tray-mode-toggle"]) {
+  for (const id of ["workspace-tray-launcher"]) {
     const control = page.getByTestId(id);
     await expect(control).toBeVisible();
     await control.click({ trial: true });
@@ -1310,7 +1321,7 @@ for (const {
         await page.screenshot({ path: test.info().outputPath("hidden-boundary-restored.png") });
       }
       if (profile === "combined" && width === 600) {
-        await page.getByTestId("workspace-tray-mode-toggle").click();
+        await setTrayMode(page, "grouped");
         const rail = page.getByTestId("workspace-epic-rail");
         const children = page.getByTestId("workspace-tray-children");
         await expect(rail).toBeVisible();
@@ -1324,7 +1335,7 @@ for (const {
           true,
         );
         hiddenReceiving.grouped = await usable();
-        await page.getByTestId("workspace-tray-mode-toggle").click();
+        await setTrayMode(page, "flat");
         await expect(children).toHaveCount(0);
         hiddenReceiving.flatRestored = await usable();
       }
@@ -1539,7 +1550,6 @@ for (const placement of ["shared", "console"] as const) {
     }, team);
     await expect(tray.locator("[data-tray-chip]")).toHaveCount(0);
     await page.getByTestId("workspace-tray-launcher").click({ trial: true });
-    await page.getByTestId("workspace-tray-mode-toggle").click({ trial: true });
   });
 }
 
@@ -1550,7 +1560,7 @@ for (const placement of ["shared", "console"] as const) {
     }) => {
       await boot(page, 600);
       const { team } = await seed(page, placement, size);
-      await page.getByTestId("workspace-tray-mode-toggle").click();
+      await setTrayMode(page, "grouped");
       const rail = page.getByTestId("workspace-epic-rail");
       const children = page.getByTestId("workspace-tray-children");
       await expect(rail.locator("[data-epic-rail-pill]")).toHaveCount(3);

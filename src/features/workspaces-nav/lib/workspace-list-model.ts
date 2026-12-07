@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 /**
- * The Workspaces list's rows, from the named workspaces, the team's open workspaces and its
- * groups: Recent sorts open and saved rows together by last use; Open first keeps the open ones
- * in the strip's order, then the saved by last use, each group's members under its header. Search matches names and linked stories, and takes
- * `agent:<name>` (workspaces holding that agent) and `kind:story|named|scratch` tokens.
+ * The Workspaces list's rows, from the named workspaces and the team's open workspaces: Recent
+ * sorts open and saved rows together by last use, flat, each nested one with its parents as a
+ * muted suffix; Open first keeps the open top-level ones in the strip's order, then the saved by
+ * last use; Name sorts by name. Any workspace can have child workspaces (`parents`): the rows come
+ * back as a tree too, top-level rows ordered by the sort and each row's children under it. Search
+ * matches names and linked stories, and takes `agent:<name>` (workspaces holding that agent) and
+ * `kind:story|named|scratch` tokens; a match shows under its parents, which a search opens.
  */
 import { basename, dirname } from "@/shared/lib/path";
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
+
+import { NO_PARENTS, parentOf, type ParentMap } from "./workspace-parents";
 
 /** Recent: open and saved together by last use; Open first: the open ones, then the saved. */
 export type WorkspaceSort = "recent" | "open" | "name";
@@ -34,6 +39,9 @@ export interface WorkspaceListRow {
   folder?: string;
   /** Set on a row whose name another row has: the muted " · ‹folder›" after it. */
   suffix?: string;
+  /** The names of its parents, top-level first, joined by " › "; Recent's muted suffix. Unset on
+   *  a top-level row. */
+  path?: string;
   lastOpenedAtMs: number;
   /** The last landing; 0 for a workspace not used since the window started and not named. */
   lastUsedAtMs: number;
@@ -51,28 +59,30 @@ export interface OpenWorkspaceInput {
   storyFilePath?: string;
 }
 
-export interface GroupInput {
-  id: string;
-  name: string;
-  workspaceIds: readonly string[];
-}
-
-interface WorkspaceListGroup {
-  id: string;
-  name: string;
-  /** Its place among the team's groups, for its ⌃⌘ key. */
-  index: number;
-  rows: WorkspaceListRow[];
+/** A row with the child workspaces shown under it. */
+export interface WorkspaceNode {
+  row: WorkspaceListRow;
+  children: WorkspaceNode[];
 }
 
 export interface WorkspaceListModel {
+  /** The open top-level rows, in the strip's order. */
   open: WorkspaceListRow[];
-  /** Every row, open and closed, by the chosen sort: Recent's and Name's one list. */
+  /** Every row, open and closed, nested or not, by the chosen sort: Recent's one flat list. */
   flat: WorkspaceListRow[];
-  /** Saved and closed rows in a group, under the group's header. */
-  groups: WorkspaceListGroup[];
-  /** Saved and closed rows in no group. */
+  /** The saved and closed top-level rows. */
   saved: WorkspaceListRow[];
+  /** The open top-level rows with their children: Open first's first section. */
+  openRoots: WorkspaceNode[];
+  /** The closed top-level rows with their children. */
+  savedRoots: WorkspaceNode[];
+  /** Every top-level row with its children, by the chosen sort: Name's tree, and the tree a
+   *  search shows. */
+  roots: WorkspaceNode[];
+  /** Every row with its children, whatever the search says: what "Move into" lists. */
+  moveTree: WorkspaceNode[];
+  /** The rows a search opens: the parents of a match. */
+  forcedOpen: ReadonlySet<string>;
   /** Nothing matches the search. */
   noMatch: boolean;
 }
@@ -153,7 +163,8 @@ export function buildWorkspaceList(input: {
   named: readonly NamedWorkspaceRow[];
   /** The team's open workspaces, in the strip's order. */
   openWorkspaces: readonly OpenWorkspaceInput[];
-  groups: readonly GroupInput[];
+  /** Where each workspace sits: child id to parent id. Absent, every row is top-level. */
+  parents?: ParentMap;
   query: string;
   sort: WorkspaceSort;
   /** The names of the agents running in each workspace, for `agent:`. */
@@ -166,7 +177,8 @@ export function buildWorkspaceList(input: {
    *  landing doesn't move rows under the pointer. A row it doesn't hold uses its live stamp. */
   frozen?: UsedAt | null;
 }): WorkspaceListModel {
-  const { named, openWorkspaces, groups, query, sort, agentNames, tileNames } = input;
+  const { named, openWorkspaces, query, sort, agentNames, tileNames } = input;
+  const parents = input.parents ?? NO_PARENTS;
   const stamp = (id: string, live: number) => input.frozen?.get(id) ?? live;
   const namedById = new Map(named.map((n) => [n.id, n]));
   const titles = new Map<string, string>();
@@ -224,29 +236,108 @@ export function buildWorkspaceList(input: {
       tileNames?.get(row.id),
     );
 
-  const grouped = new Set<string>();
-  const listGroups: WorkspaceListGroup[] = [];
-  groups.forEach((group, index) => {
-    const members = new Set(group.workspaceIds);
-    const rows = closed.filter((row) => members.has(row.id) && !grouped.has(row.id));
-    for (const row of rows) grouped.add(row.id);
-    const shown = sortSaved(rows.filter(matches), sort);
-    if (shown.length > 0) listGroups.push({ id: group.id, name: group.name, index, rows: shown });
-  });
-  const saved = sortSaved(
-    closed.filter((row) => !grouped.has(row.id) && matches(row)),
-    sort,
-  );
-  const shownOpen = open.filter(matches);
-  const flat = sortSaved([...open, ...closed].filter(matches), sort === "name" ? "name" : "recent");
-  const searching = query.trim() !== "";
-  return {
-    open: shownOpen,
-    flat,
-    groups: listGroups,
-    saved,
-    noMatch: searching && shownOpen.length === 0 && saved.length === 0 && listGroups.length === 0,
+  const all = [...open, ...closed];
+  const rowById = new Map(all.map((row) => [row.id, row]));
+  // A workspace sits under its parent when the list holds the parent and no loop runs through
+  // it; any other is top-level.
+  const placedUnder = (id: string): string | undefined => {
+    const parent = parentOf(parents, id);
+    if (parent === undefined || !rowById.has(parent) || inLoop(parents, id)) return undefined;
+    return parent;
   };
+  const childIds = new Map<string, string[]>();
+  for (const row of all) {
+    const parent = placedUnder(row.id);
+    if (parent === undefined) continue;
+    const list = childIds.get(parent);
+    if (list) list.push(row.id);
+    else childIds.set(parent, [row.id]);
+  }
+  for (const row of all) {
+    const names: string[] = [];
+    for (let at = placedUnder(row.id); at !== undefined; at = placedUnder(at))
+      names.unshift(rowById.get(at)!.name);
+    if (names.length > 0) row.path = names.join(" › ");
+  }
+  const searching = query.trim() !== "";
+  const forcedOpen = new Set<string>();
+  // The children order: by name for Name, else by last use.
+  const order = sort === "name" ? "name" : "recent";
+  // `narrow` keeps only the rows that match the search and the parents above them.
+  const treeOf = (narrow: boolean) => {
+    const nodeOf = (row: WorkspaceListRow): WorkspaceNode | null => {
+      const kids = sortSaved(
+        (childIds.get(row.id) ?? []).map((id) => rowById.get(id)!),
+        order,
+      )
+        .map(nodeOf)
+        .filter((node): node is WorkspaceNode => node !== null);
+      if (narrow && !matches(row) && kids.length === 0) return null;
+      if (narrow && searching && kids.length > 0) forcedOpen.add(row.id);
+      return { row, children: kids };
+    };
+    return (rows: WorkspaceListRow[]) =>
+      rows.map(nodeOf).filter((node): node is WorkspaceNode => node !== null);
+  };
+  const nodesOf = treeOf(true);
+  const topLevel = (rows: WorkspaceListRow[]) =>
+    rows.filter((r) => placedUnder(r.id) === undefined);
+  const openRoots = nodesOf(topLevel(open));
+  const savedRoots = nodesOf(sortSaved(topLevel(closed), sort));
+  const roots = nodesOf(sortSaved(topLevel(all), order));
+  const flat = sortSaved(all.filter(matches), order);
+  const moveTree = treeOf(false)(sortSaved(topLevel(all), order));
+  return {
+    open: openRoots.map((n) => n.row),
+    flat,
+    saved: savedRoots.map((n) => n.row),
+    openRoots,
+    savedRoots,
+    roots,
+    moveTree,
+    forcedOpen,
+    noMatch: searching && roots.length === 0,
+  };
+}
+
+/** One line of the "Move into" tree: a workspace a row can move under, and how deep it sits. */
+export interface MoveTarget {
+  id: string;
+  name: string;
+  depth: number;
+}
+
+/**
+ * The workspaces `id` can move under, as a tree in reading order: everything but `id` itself and
+ * what sits under it. A search keeps the names that match and the parents above them.
+ */
+export function moveTargetsOf(
+  tree: readonly WorkspaceNode[],
+  id: string,
+  query = "",
+): MoveTarget[] {
+  const q = query.trim().toLowerCase();
+  const walk = (nodes: readonly WorkspaceNode[], depth: number): MoveTarget[] =>
+    nodes.flatMap((node) => {
+      if (node.row.id === id) return [];
+      const below = walk(node.children, depth + 1);
+      const hit = !q || node.row.name.toLowerCase().includes(q);
+      return hit || below.length > 0
+        ? [{ id: node.row.id, name: node.row.name, depth }, ...below]
+        : [];
+    });
+  return walk(tree, 0);
+}
+
+/** Whether `id`'s parents lead back to `id`. */
+function inLoop(parents: ParentMap, id: string): boolean {
+  const seen = new Set<string>();
+  for (let at = parentOf(parents, id); at !== undefined; at = parentOf(parents, at)) {
+    if (at === id) return true;
+    if (seen.has(at)) return false;
+    seen.add(at);
+  }
+  return false;
 }
 
 /** An agent session placed in the list: under its workspace's row, or in no workspace. */

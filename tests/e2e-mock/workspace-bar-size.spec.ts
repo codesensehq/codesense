@@ -35,9 +35,18 @@ async function setSize(page: Page, size: Size) {
 }
 
 async function setGrouped(page: Page, grouped: boolean) {
-  const toggle = page.getByTestId("workspace-tray-mode-toggle");
-  if ((await toggle.getAttribute("aria-pressed")) !== String(grouped)) await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", String(grouped));
+  // The strip has no toggle to group by epic; the mode is set where a saved one would be.
+  await page.evaluate(
+    (mode) => {
+      const st = window.__stores!.useViewerStore.getState();
+      const team = Object.keys(st.workspaces).find((key) => st.workspaces[key].length)!;
+      st.setTrayMode(team, mode);
+    },
+    grouped ? "grouped" : "flat",
+  );
+  const rail = page.getByTestId("workspace-epic-rail");
+  if (grouped) await expect(rail).toBeVisible();
+  else await expect(rail).toHaveCount(0);
 }
 
 /** Everything the "fully visible" claim rests on, measured in the page. */
@@ -482,7 +491,7 @@ test.describe("workspace bar size", () => {
     test(`${size}: a control's tooltip anchors on the control`, async ({ page }) => {
       await boot(page);
       await setSize(page, size);
-      const toggle = page.getByTestId("workspace-tray-mode-toggle");
+      const toggle = page.getByTestId("cli-chrome-layout");
       await toggle.hover();
       const tip = page.getByRole("tooltip").first();
       await expect(tip).toBeVisible();

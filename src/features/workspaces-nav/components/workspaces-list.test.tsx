@@ -37,6 +37,7 @@ import {
   storyWs,
 } from "@/features/viewer/components/test-utils/open-work-strip";
 import { workspaceKey } from "@/shared/lib/workspace-key";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import type { AgentSessionRow } from "@/tauri/commands";
 
@@ -180,5 +181,86 @@ describe("the empty state", () => {
     render(<WorkspacesList teamKey={TEAM} />);
     expect(screen.queryByText("No saved workspaces yet")).toBeNull();
     expect(within(screen.getByRole("tree")).getAllByRole("treeitem").length).toBeGreaterThan(0);
+  });
+});
+
+describe("nested workspaces", () => {
+  const a = shellWs("checkout");
+  const b = shellWs("payments");
+  const c = shellWs("research");
+  // The repo is the org part of the team key; every team in it shares the placements.
+  const nest = (parents: Record<string, string>) =>
+    act(() => useViewerStore.setState({ workspaceParentsByRepo: { acme: parents } }));
+  const pickSort = (label: string) => {
+    for (let i = 0; i < 3; i++) {
+      const button = screen.getByTestId("workspaces-sort");
+      if (button.textContent === label) return;
+      fireEvent.click(button);
+    }
+  };
+
+  afterEach(() => {
+    useViewerStore.setState({ workspaceParentsByRepo: {}, workspaceParentsMigrated: {} });
+    localStorage.clear();
+  });
+
+  it("shows a child under its parent after the parent's tiles, behind a 1px separator", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    expect(document.querySelector(`[data-workspace-row="${b.id}"]`)).toBeNull();
+    const roll = document.querySelector("[data-rollup]");
+    expect(roll?.textContent).toBe("1");
+    open("checkout");
+    expect(document.querySelector("[data-rollup]")).toBeNull();
+    const sep = document.querySelector("[data-nested-separator]");
+    expect(sep).not.toBeNull();
+    const child = document.querySelector(`[data-workspace-row="${b.id}"]`)!;
+    expect(sep!.compareDocumentPosition(child) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(child.getAttribute("data-depth")).toBe("1");
+    expect(screen.getByRole("group", { name: "checkout's workspaces" })).toContainElement(
+      child as HTMLElement,
+    );
+  });
+
+  it("looks as it does today when nothing is nested", () => {
+    seedStrip([a, b]);
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Name");
+    expect(document.querySelector("[data-rollup]")).toBeNull();
+    expect(document.querySelector("[data-depth]")).toBeNull();
+    open("checkout");
+    expect(document.querySelector("[data-nested-separator]")).toBeNull();
+  });
+
+  it("keeps Recent flat, with the parents as a muted suffix", () => {
+    seedStrip([a, b]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    pickSort("Recent");
+    const row = document.querySelector(`[data-workspace-row="${b.id}"]`)!;
+    expect(row.getAttribute("data-depth")).toBeNull();
+    expect(row.querySelector("[data-name-path]")?.textContent).toBe(" · checkout");
+  });
+
+  it("shows a search match under its parents, open", () => {
+    seedStrip([a, b, c]);
+    nest({ [b.id]: a.id });
+    render(<WorkspacesList teamKey={TEAM} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find a workspace" }), {
+      target: { value: "payments" },
+    });
+    const child = document.querySelector(`[data-workspace-row="${b.id}"]`)!;
+    expect(child).not.toBeNull();
+    expect(child.getAttribute("data-depth")).toBe("1");
+    expect(document.querySelector(`[data-workspace-row="${c.id}"]`)).toBeNull();
+  });
+
+  it("draws no group sections: a saved group is not a header", () => {
+    seedStrip([a, b], { groups: [{ id: "g1", name: "Old group", workspaceIds: [a.id] }] });
+    useViewerStore.setState({ workspaceParentsMigrated: { acme: true } });
+    render(<WorkspacesList teamKey={TEAM} />);
+    expect(document.querySelector("[data-workspace-group]")).toBeNull();
   });
 });

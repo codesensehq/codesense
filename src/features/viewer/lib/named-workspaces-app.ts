@@ -82,6 +82,7 @@ import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-wor
 import { rememberAgentLaunch } from "./agent-launch-retry";
 import { openInMain } from "./main-open-redirect";
 import { setUntitledOpener } from "./tile-key-actions";
+import { removeFromTree } from "@/features/workspaces-nav/lib/workspace-placement";
 
 /** The `agentKey` a plain terminal tab records. */
 export const TERMINAL_AGENT = "terminal";
@@ -411,6 +412,8 @@ export async function deleteNamedWorkspaceTile(teamKey: string, id: string): Pro
   if (!(await tilesEnabled())) return;
   if (namedWorkspaceById(id)?.open) viewer().requestCloseWorkspace(teamKey, id);
   await deleteNamedWorkspace(id);
+  // Its child workspaces move up to its parent's place; none is deleted with it.
+  removeFromTree(teamKey, id);
 }
 
 /** Ends the tabs a Discard stops. */
