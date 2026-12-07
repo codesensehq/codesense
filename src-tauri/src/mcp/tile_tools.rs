@@ -1078,10 +1078,10 @@ mod file_tool_tests {
         assert_eq!(view.mode.as_deref(), Some("source"));
         assert_eq!(view.at.as_deref(), Some("42"));
         let shown = file_show_request("doc:o:t/b.md", &view);
-        assert_eq!(
-            shown,
-            json!({ "tileKey": "doc:o:t/b.md", "mode": "source", "at": "42" })
-        );
+        let wire: Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/file-requests.json"))
+                .unwrap();
+        assert_eq!(shown, wire["show"]["args"]);
         let only_at = file_view(&open("file:/a/b.md", None, Some("Intro")))
             .unwrap()
             .unwrap();
@@ -1130,6 +1130,14 @@ mod file_tool_tests {
         let (op, args) = export_request(&export(src, "PDF", out)).unwrap();
         assert_eq!(op, "file.export");
         assert_eq!(args, json!({ "path": src, "format": "pdf", "dest": out }));
+        // The fields the viewer's tests read: same names, same format spelling.
+        let wire: Value =
+            serde_json::from_str(include_str!("../../../tests/fixtures/file-requests.json"))
+                .unwrap();
+        assert_eq!(wire["export"]["op"], op);
+        let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&wire["export"]["args"]), keys(&args));
+        assert_eq!(wire["export"]["args"]["format"], args["format"]);
         assert!(export_request(&export(src, "docx", out)).is_err());
         assert!(export_request(&export(src, "pdf", "a.pdf")).is_err());
         assert!(export_request(&export(src, "pdf", src)).is_err());

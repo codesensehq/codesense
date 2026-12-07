@@ -42,6 +42,7 @@ const exp = vi.hoisted(() => ({ exportFileToPath: vi.fn(async () => {}) }));
 vi.mock("./export-pdf", () => exp);
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
+import requests from "../../../../tests/fixtures/file-requests.json";
 import { noteFileWriter } from "@/shared/tiling/file-save-state";
 import { isTileFileEditing, resetTileFileEditForTests, setTileFileEditing } from "./tile-file-edit";
 import { requestReveal } from "./tile-file-reveal";
@@ -139,30 +140,28 @@ describe("followFileRename", () => {
 
 describe("handleFileRequest", () => {
   it("file.writer names the agent for the path", async () => {
-    await handleFileRequest("file.writer", { path: "/c/a.md", name: "Ada" });
-    expect(noteFileWriter).toHaveBeenCalledWith("/c/a.md", "Ada");
+    // The payload is the one the Rust side's tests pin (tests/fixtures/file-requests.json).
+    const { op, args } = requests.writer;
+    await handleFileRequest(op, args);
+    expect(noteFileWriter).toHaveBeenCalledWith(args.path, args.name);
   });
   it("file.renamed moves the open tab", async () => {
-    expect(await handleFileRequest("file.renamed", { from: "/c/a.md", to: "/c/b.md" })).toEqual({
-      followed: true,
-    });
+    const { op, args } = requests.renamed;
+    expect(await handleFileRequest(op, args)).toEqual({ followed: true });
   });
   it("file.show sets Source mode and queues the reveal", async () => {
-    const key = "doc:o:t/a.ts";
-    expect(
-      await handleFileRequest("file.show", { tileKey: key, mode: "source", at: "42" }),
-    ).toEqual({
-      shown: true,
-    });
-    expect(isTileFileEditing(key)).toBe(true);
-    expect(requestReveal).toHaveBeenCalledWith(key, { line: 42 });
+    const { op, args } = requests.show;
+    expect(await handleFileRequest(op, args)).toEqual({ shown: true });
+    expect(isTileFileEditing(args.tileKey)).toBe(true);
+    expect(requestReveal).toHaveBeenCalledWith(args.tileKey, { line: 42 });
   });
   it("file.show ignores a key that isn't a file tile", async () => {
     expect(await handleFileRequest("file.show", { tileKey: "agent:x" })).toEqual({ shown: false });
   });
   it("file.export renders to the destination", async () => {
-    await handleFileRequest("file.export", { path: "/c/a.md", format: "pdf", dest: "/tmp/a.pdf" });
-    expect(exp.exportFileToPath).toHaveBeenCalledWith("/c/a.md", "/c", "pdf", "/tmp/a.pdf");
+    const { op, args } = requests.export;
+    await handleFileRequest(op, args);
+    expect(exp.exportFileToPath).toHaveBeenCalledWith(args.path, "/c", args.format, args.dest);
   });
   it("rejects an unknown op", async () => {
     await expect(handleFileRequest("file.nope", {})).rejects.toThrow();
