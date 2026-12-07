@@ -16,7 +16,7 @@ use crate::agents::handoff::{self, Handoff};
 use super::workspace_open::{ActiveTeam, OpenRequest, OpenStatus};
 use crate::weft::repo_roles::swap::{
     Draft, HolderLabel, HolderState, Reconciled, SlotMove, StartRequest, SuccessorState, SwapError,
-    SwapHolder, SwapHost, SwapMoved, SwapTimers, Swapper, Tick, ViewWait, Wait,
+    SwapHolder, SwapHost, SwapMoved, SwapTimers, Swapper, Tick, Wait,
 };
 
 fn now_secs() -> i64 {

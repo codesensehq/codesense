@@ -6102,7 +6102,6 @@ mod tests {
     /// its terminal, as the production inbox path runs it (no User or Agent input).
     #[test]
     fn a_held_session_is_never_typed_an_inbox_notice_and_hears_it_when_released() {
-        use codesense_pty_core::inbox_host::InboxOutlet;
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let host = Host::new(
             "instance".into(),

@@ -2095,7 +2095,7 @@ mod tests {
         ];
         assert_eq!(
             requests.len(),
-            23,
+            25,
             "layout verbs, viewer detach, writable ownership and uncertain reservation reconciliation"
         );
         for request in requests {
