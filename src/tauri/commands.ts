@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import type { AgentMood } from "@/shared/lib/agent-mood";
 import type { AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import { rendererPrincipal } from "@/shared/lib/local-profile-session";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -1547,6 +1548,8 @@ export interface SessionProgress {
   step?: number;
   total?: number;
   note?: string;
+  /** How the agent says it is going; absent is steady. */
+  mood?: AgentMood;
   /** When it reported (epoch ms). */
   atMs: number;
 }

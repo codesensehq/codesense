@@ -151,6 +151,8 @@ import { cn } from "@/lib/utils";
 import { RepoGlyph } from "@/shared/components/repo-glyph";
 import { StageRail } from "@/shared/components/stage-rail";
 import { StatusMark } from "@/shared/components/status-mark";
+import { AgentMoodBadge } from "@/features/viewer/components/agent-mood-badge";
+import { readAgentMood } from "@/shared/lib/agent-mood";
 import { StatusSelectorPopover } from "@/shared/components/status-selector-popover";
 import { activityQualifier, withActivityQualifiers } from "@/shared/lib/agent-activity-words";
 import { type AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
@@ -201,9 +203,6 @@ const AVATAR_PX = 26;
 /** The ink a role piece wears in the pane: neutral, since the pane's colours mean status and
  *  machine. */
 const NEUTRAL_PIECE = "var(--ag-piece-ink)";
-/** A row's role badge: smaller than the face's 45%, so the three corners it shares with the
- *  number tag and the status dot each keep the face between them. */
-const ROW_PIECE_PX = 11;
 /** The in-avatar status dot. The CSS inflates its visual halo on `running` so the pulse reads
  *  from across the pane. */
 const STATUS_DOT_PX = 10;
@@ -3203,8 +3202,8 @@ const AgentListRow = memo(function AgentListRow({
   const detail = [teamWord, agentDetailLine({ role: roleWord, workspace: place, machine, model })]
     .filter(Boolean)
     .join(" · ");
-  // Line two leaves out what goes without saying; the tooltip keeps the full line. The piece says
-  // a manager's or a worker's role, an agent on This Mac says nothing about its machine (a remote
+  // Line two leaves out what goes without saying; the tooltip keeps the full line. A manager's or
+  // a worker's role is the tooltip's (the face wears the mood, not the role), an agent on This Mac says nothing about its machine (a remote
   // one names its machine and shows its mark), and under its workspace card the row leaves the
   // workspace out: the card names it. What runs it and for how long take the room instead; an
   // ended run's clock stops counting, so it shows none (an offline machine's agent runs on).
@@ -3244,6 +3243,7 @@ const AgentListRow = memo(function AgentListRow({
   // session only, so another session's progress tick leaves the row alone. It also carries the
   // note of a block the agent reports; on the other waiting rows their own ask line wins.
   const progress = useSessionProgress(row.sessionId ?? "");
+  const mood = readAgentMood(progress?.mood);
   const waiting =
     status === "awaiting-answer"
       ? (question ?? "Waiting for your answer")
@@ -3419,12 +3419,12 @@ const AgentListRow = memo(function AgentListRow({
             <span className="ag-avatar-wrap mt-px" data-tone={avatarStatusGroup(rowMark)}>
               <AgentAvatar
                 face={face}
-                role={role}
+                role={null}
                 pieceTone={NEUTRAL_PIECE}
                 size={AVATAR_PX}
-                pieceSize={ROW_PIECE_PX}
                 tag={facts.faceTag}
               />
+              {mood && <AgentMoodBadge mood={mood} topRight={needsYou} />}
               <AvatarStatusDot
                 mark={rowMark}
                 sizePx={STATUS_DOT_PX}

@@ -613,6 +613,11 @@ const CTL = `${CONTENT_DIR}#controller`;
 const agentRow = (re: RegExp) => (name: string) =>
   re.test(name) && !/^(Expand|Collapse|Select) /.test(name);
 const agentRowButton = (re: RegExp) => screen.getByRole("button", { name: agentRow(re) });
+/** The role is not a badge on the row's face: it reads in the row's tooltip. */
+function expectRoleInTooltip(row: HTMLElement, role: string): void {
+  expect(row.querySelector(".ag-piece")).toBeNull();
+  expect(row.getAttribute("title")).toContain(role);
+}
 /** A row's own button, by the agent's handle (its name also reads its details). */
 const rowOf = (handle: string) =>
   document.querySelector<HTMLElement>(`[data-agent-handle="${handle}"] .ag-main`)!;
@@ -1511,10 +1516,7 @@ describe("AgentsList", () => {
       expect(screen.queryByRole("region", { name: "Controller" })).toBeNull();
       expect(screen.queryByRole("button", { name: /Start Controller/ })).toBeNull();
       // Its role comes from the launch tree like any agent's: it launched one, so a manager.
-      expect(ctl.querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Manager · launched 1",
-      );
+      expectRoleInTooltip(ctl, "Manager");
       expect(ctl.querySelector(".ag-face")).toHaveAttribute("data-face");
       // Role and Show under are offered, as for every agent.
       fireEvent.contextMenu(ctl);
@@ -1758,17 +1760,14 @@ describe("AgentsList", () => {
     });
   });
 
-  it("gives each agent a face with its role piece badged on it, the launcher a manager's", async () => {
+  it("gives each agent a face, and the role reads in its tooltip: the launcher a manager's", async () => {
     listResult = [row({ handle: "lead" }), row({ handle: "dev", launchedBy: "lead" })];
     renderList();
     await waitFor(() => expect(rowOf("lead")).toBeInTheDocument());
     const lead = rowOf("lead");
     expect(lead.querySelector(".ag-avatar .ag-face img")).not.toBeNull();
-    expect(lead.querySelector(".ag-avatar .ag-piece")).toHaveAttribute(
-      "title",
-      "Hierarchy: Manager · launched 1",
-    );
-    expect(rowOf("dev").querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Worker");
+    expectRoleInTooltip(lead, "Manager");
+    expectRoleInTooltip(rowOf("dev"), "Worker");
   });
 
   it("shows the role and avatar a launch assigned, through the roster's live union", async () => {
@@ -1786,18 +1785,16 @@ describe("AgentsList", () => {
     // The durable ledger never carries launch identity; reload unions it from the live rows.
     await act(() => useAgentListProjectionStore.getState().reload());
     const reviewer = await screen.findByRole("button", { name: agentRow(/Reviewer|reviewer/) });
-    expect(reviewer.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Reviewer");
+    expectRoleInTooltip(reviewer, "Reviewer");
     expect(reviewer.querySelector(".ag-face")).toHaveAttribute(
       "data-face",
       "builtin-funny:skeptical-goat",
     );
     // Without them, the derived role and the fallback face apply.
     const worker = agentRowButton(/worker/i);
-    expect(worker.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Worker");
+    expectRoleInTooltip(worker, "Worker");
     expect(worker.querySelector(".ag-face img")).not.toBeNull();
-    expect(
-      agentRowButton(/^(?!.*(reviewer|worker)).*SW-1/i).querySelector(".ag-piece"),
-    ).toHaveAttribute("title", "Hierarchy: Manager · launched 2");
+    expectRoleInTooltip(agentRowButton(/^(?!.*(reviewer|worker)).*SW-1/i), "Manager");
   });
 
   it("marks due the remote session a routine's wake is queued on, never a local one (SW-AGR-5)", async () => {
@@ -1896,7 +1893,7 @@ describe("AgentsList", () => {
     ];
     renderList();
     const remote = await screen.findByRole("button", { name: agentRow(/Worker 1/) });
-    expect(remote.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Reviewer");
+    expectRoleInTooltip(remote, "Reviewer");
     expect(remote.querySelector(".ag-face")).toHaveAttribute(
       "data-face",
       "builtin-funny:skeptical-goat",
@@ -2494,7 +2491,7 @@ describe("AgentsList", () => {
       renderList();
       const agent = await screen.findByRole("button", { name: agentRow(/remote codesensemcp/) });
       expect(agent.querySelector(".ag-face img")).not.toBeNull();
-      expect(agent.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: Worker");
+      expectRoleInTooltip(agent, "Worker");
       expect(agent).toHaveTextContent("Waiting for your approval");
       // The pawn says Worker; line two says what runs it.
       expect(within(agent).getByTestId("agent-detail")).toHaveTextContent(/^Claude/);
@@ -2599,10 +2596,7 @@ describe("AgentsList", () => {
       await hook("pty-hand", "PreToolUse");
       renderList();
       await screen.findAllByRole("button", { name: agentRow(/remote codesensemcp/) });
-      expect(rowOf("pty-hand").querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Manager · launched 1",
-      );
+      expectRoleInTooltip(rowOf("pty-hand"), "Manager");
     });
   });
 
@@ -2623,12 +2617,9 @@ describe("AgentsList", () => {
       renderList();
       await waitFor(() => expect(rowOf("dev")).toBeInTheDocument());
       const dev = rowOf("dev");
-      expect(dev.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: QA");
+      expectRoleInTooltip(dev, "QA");
       expect(dev.querySelector(".ag-face")).toHaveAttribute("data-face", "builtin-crest:red-bolt");
-      expect(rowOf("lead").querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Worker",
-      );
+      expectRoleInTooltip(rowOf("lead"), "Worker");
     });
 
     it("lists the row's own team's packs in its Face menu, and offers no share for another team", async () => {
@@ -3920,10 +3911,7 @@ describe("AgentsList", () => {
         rowOf(handle).closest<HTMLElement>("[data-row-index]")!.dataset.statusSection;
       expect(sectionOf("lead")).toBe("needs");
       expect(sectionOf("worker")).toBe("working");
-      expect(rowOf("lead").querySelector(".ag-piece")).toHaveAttribute(
-        "title",
-        "Hierarchy: Manager · launched 1",
-      );
+      expectRoleInTooltip(rowOf("lead"), "Manager");
     });
 
     it("the Teams checklist is grouped by organisation, and Show lists four options", async () => {
@@ -5308,7 +5296,7 @@ describe("the pane across teams", () => {
     agentIdentity = { "acme:ops": { elsewhere: { role: "qa" } } };
     renderList();
     const far = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-    expect(far.querySelector(".ag-piece")).toHaveAttribute("title", "Hierarchy: QA");
+    expectRoleInTooltip(far, "QA");
     fireEvent.contextMenu(far);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Role" }));
     fireEvent.click(await screen.findByRole("menuitemradio", { name: "Reviewer" }));
@@ -6524,10 +6512,7 @@ describe("the Agents pane, round three", () => {
     agentIdentity = { "acme:ops": { "ops-peer": { manager: "elsewhere" } } };
     renderList();
     const elsewhere = await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-    expect(elsewhere.querySelector(".ag-piece")).toHaveAttribute(
-      "title",
-      "Hierarchy: Manager · launched 1",
-    );
+    expectRoleInTooltip(elsewhere, "Manager");
     // elsewhere cannot go under ops-peer: that would make a loop.
     fireEvent.contextMenu(elsewhere);
     fireEvent.click(await screen.findByRole("menuitem", { name: "Manager" }));

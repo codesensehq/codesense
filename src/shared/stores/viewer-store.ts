@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import type { AgentMood } from "@/shared/lib/agent-mood";
 import { DEFAULT_APP_THEME, type AppTheme } from "@/themes";
 import { warmScopes } from "@/shared/lib/warm-scopes";
 import { isMainWindow } from "@/shared/lib/current-window";
@@ -428,6 +429,8 @@ export type SessionProgress = {
   step?: number;
   total?: number;
   note?: string;
+  /** How the agent says it is going; absent is steady. */
+  mood?: AgentMood;
   settled?: boolean;
 };
 

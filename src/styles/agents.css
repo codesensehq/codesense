@@ -929,12 +929,6 @@
   display: inline-flex;
   flex: none;
 }
-/* In a row the status dot owns the bottom-right corner, so the role piece takes the
-   bottom-left one (the face's number tag is top-left). Cards have no dot and keep it right. */
-.ag-avatar-wrap .ag-piece {
-  right: auto;
-  left: -3px;
-}
 .ag-avatar-dot {
   position: absolute;
   right: -2px;
@@ -2335,4 +2329,33 @@ html[data-ag-card-drag="refused"] * {
 .cs-preview-badge {
   border-color: var(--cs-preview-line, var(--border));
   color: var(--cs-preview-ink, color-mix(in oklab, var(--foreground) 82%, var(--background)));
+}
+
+/* The mood on a row's face: a 14px disc with a 12px glyph, cut out of the face by a ring of the
+   pane colour. Bottom right, or top right while the amber ? holds the bottom corner. */
+.ag-avatar-wrap .ag-mood {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  z-index: 1;
+  border-radius: 50%;
+  color: var(--ag-mood-color, var(--ag-muted));
+  background: var(--ag-bg);
+  box-shadow: 0 0 0 1.5px var(--ag-bg);
+  pointer-events: none;
+}
+.ag-avatar-wrap .ag-mood[data-corner="top-right"] {
+  top: -4px;
+  bottom: auto;
+}
+.ag-mood[data-mood="sunny"] {
+  --ag-mood-color: var(--cs-state-ok, #d19a1a);
+}
+.ag-mood[data-mood="struggling"],
+.ag-mood[data-mood="blocked"] {
+  --ag-mood-color: var(--cs-state-failed, #d14343);
 }
