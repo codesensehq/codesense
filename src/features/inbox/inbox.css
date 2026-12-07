@@ -1462,11 +1462,17 @@ button.ibx-chip::after,
   text-underline-offset: 2px;
   cursor: pointer;
 }
+.ibx-m {
+  /* Texting colours: everyone else's bubble is a step off the chat's own colour, and yours is
+     the accent in blue (--ibx-bubble-out, inbox-tokens.css). */
+  --ibx-bubble-in: color-mix(in oklab, var(--ibx-fg) 10%, var(--ibx-bg));
+}
 .ibx-m .bub {
   padding: 8px 11px;
   border-radius: 12px;
-  background: var(--ibx-card);
-  border: 1px solid var(--ibx-hair);
+  background: var(--ibx-bubble-in);
+  border: 1px solid transparent;
+  color: var(--ibx-fg);
   overflow-wrap: anywhere;
   font-size: 12.8px;
   line-height: 1.5;
@@ -1501,9 +1507,51 @@ button.ibx-chip::after,
   justify-content: flex-end;
 }
 .ibx-m.out .bub {
-  background: var(--ibx-out-bg);
-  border-color: var(--ibx-out-line);
+  background: var(--ibx-bubble-out);
+  color: var(--ibx-bubble-out-fg);
   border-top-right-radius: 4px;
+}
+/* On a blue bubble (yours, here and in the workspace chat) the text stays white and the pieces
+   inside stay readable: links underlined in the text's colour, code on a light plate in the
+   bubble's blue, chips in white. */
+.ibx-m.out .bub strong,
+.ibx-m.out .bub a,
+.wc-msg[data-you] .wc-msg__content strong,
+.wc-msg[data-you] .wc-msg__content a {
+  color: inherit;
+}
+.ibx-m.out .bub a,
+.wc-msg[data-you] .wc-msg__content a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ibx-m.out .bub .inbox-md.inbox-md blockquote,
+.wc-msg[data-you] .wc-msg__content .inbox-md.inbox-md blockquote {
+  color: inherit !important;
+  border-left-color: currentcolor;
+}
+.ibx-m.out .bub .inbox-md.inbox-md :is(code, pre),
+.wc-msg[data-you] .wc-msg__content .inbox-md.inbox-md :is(code, pre) {
+  background: var(--ibx-bubble-out-fg);
+  color: var(--ibx-bubble-out) !important;
+  border-color: transparent;
+}
+.ibx-m.out .bub .inbox-md.inbox-md pre code,
+.wc-msg[data-you] .wc-msg__content .inbox-md.inbox-md pre code {
+  background: none;
+}
+.ibx-m.out .bub .ibx-chip,
+.ibx-m.out .bub .ibx-chip.role,
+.wc-msg[data-you] .wc-msg__content .ibx-chip,
+.wc-msg[data-you] .wc-msg__content .ibx-chip.role {
+  border-color: color-mix(in oklab, var(--ibx-bubble-out-fg) 45%, transparent);
+  background: color-mix(in oklab, var(--ibx-bubble-out-fg) 16%, transparent);
+  color: var(--ibx-bubble-out-fg);
+}
+/* A link on everyone else's bubble: the accent, leaned toward the text so it reads on the grey. */
+.ibx-m.in .bub a,
+.wc-msg:not([data-you]) .wc-msg__content a {
+  color: color-mix(in oklab, var(--accent) 70%, var(--ibx-fg));
 }
 .ibx-m.term .bub {
   background: var(--ibx-term);
@@ -3505,60 +3553,139 @@ button.ibx-media-open {
   height: calc(var(--cs-gif-room) + 100%);
 }
 
-/* Reactions under a message (message-reactions.tsx): the kit's chips and strip (chat/reactions.js), the Inbox pane's, in this
-   chat's tokens. The add button shows with the message's other actions. */
+/* Reactions on a message (message-reactions.tsx), drawn over the message's bubble: each is a
+   tapback, a small round bubble half over the bubble's top outer corner (top-left on yours,
+   top-right on everyone else's), cut out of it by a 2 px ring in the chat's colour. The kit's
+   strip and picker (chat/reactions.js, the Inbox pane's) open from the add button at the
+   bubble's outer side. The box fills the bubble (`.bub` here, `.wc-msg__content` in the
+   workspace chat; both are positioned and neither clips) and takes no clicks but its own. */
+.ibx-m .ibx-rx {
+  --tb-bg: var(--ibx-bubble-in);
+  --tb-ring: var(--ibx-bg);
+}
 .ibx-rx {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  margin-top: 2px;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
 }
-.ibx-rx-chips {
-  display: contents;
+.ibx-rx > * {
+  pointer-events: auto;
 }
-.ibx-rx .ib-rx {
+/* Room above a message that has tapbacks, so they sit clear of the line above. */
+.ibx-m .bub:has(> .ibx-rx .ibx-tapbacks) {
+  margin-top: 8px;
+  /* ...and the bubble's own text starts below them. */
+  padding-top: 18px;
+}
+.ibx-tapbacks {
+  position: absolute;
+  top: -8px;
   display: flex;
   gap: 3px;
 }
-.ibx-rx .rx-chip {
+.ibx-rx[data-corner="top-right"] .ibx-tapbacks {
+  right: -8px;
+}
+.ibx-rx[data-corner="top-left"] .ibx-tapbacks {
+  left: -8px;
+}
+.ibx-tapback {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 22px;
+  justify-content: center;
+  gap: 2px;
   min-width: 24px;
-  padding: 0 7px 0 6px;
-  border: 1px solid var(--ibx-border);
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
   border-radius: 999px;
-  background: var(--ibx-bg);
-  color: inherit;
-  font-size: 11px;
-  font-weight: 600;
+  background: var(--tb-bg);
+  color: var(--ibx-fg);
+  box-shadow: 0 0 0 2px var(--tb-ring);
+  font-size: 14px;
   line-height: 1;
   cursor: pointer;
 }
-.ibx-rx .rx-chip:hover {
-  background: var(--ibx-hover, var(--ibx-bg));
+.ibx-tapback:hover {
+  background: color-mix(in oklab, var(--tb-bg) 85%, var(--ibx-fg));
 }
-.ibx-rx .rx-chip .e {
-  font-size: 13px;
-  font-weight: 400;
+.ibx-tapback:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
 }
-.ibx-rx .rx-chip.mine {
-  border-color: var(--ibx-accent-line);
+.ibx-tapback.mine {
+  box-shadow:
+    inset 0 0 0 1.5px var(--ibx-accent-line),
+    0 0 0 2px var(--tb-ring);
 }
-.ibx-rx .rx-chip.pending {
+.ibx-tapback.pending {
   opacity: 0.6;
 }
-.ibx-rx .rx-chip.failed {
-  border-color: var(--destructive, #c0392b);
+.ibx-tapback.failed {
+  box-shadow:
+    inset 0 0 0 1.5px var(--destructive),
+    0 0 0 2px var(--tb-ring);
 }
+.ibx-tapback-n {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ibx-fg2);
+}
+/* Who reacted: under the corner's end of the bubble, reaching inward. */
+.ibx-tapback-who {
+  position: absolute;
+  top: 22px;
+  z-index: 2;
+  display: grid;
+  gap: 6px;
+  min-width: 140px;
+  max-width: min(240px, 100vw);
+  padding: 8px 10px;
+  border: 1px solid var(--ibx-border);
+  border-radius: 8px;
+  background: var(--popover);
+  color: var(--popover-foreground, var(--ibx-fg));
+  box-shadow: var(--ibx-shadow);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ibx-rx[data-corner="top-right"] .ibx-tapback-who {
+  left: 0;
+}
+.ibx-rx[data-corner="top-left"] .ibx-tapback-who {
+  right: 0;
+}
+.ibx-tapback-who ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ibx-tapback-toggle {
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ibx-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.ibx-tapback-toggle:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* The add button sits at the bubble's outer side, shown with the message's other actions. */
 .ibx-rx-add {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 4px);
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -3567,10 +3694,29 @@ button.ibx-media-open {
   cursor: pointer;
   opacity: 0;
 }
+.ibx-rx-add:focus-visible {
+  outline: 2px solid var(--ring);
+}
 .ibx-m:hover .ibx-rx-add,
 .ibx-m:focus-within .ibx-rx-add,
+.wc-msg:hover .ibx-rx-add,
+.wc-msg:focus-within .ibx-rx-add,
 .ibx-rx-add[aria-expanded="true"] {
   opacity: 1;
+}
+/* The strip opens under the bubble, from its inner edge. */
+.ibx-rx-strip {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 4;
+}
+/* Your message's action row and a tapback share the top corner: the row moves in. */
+.ibx-m.in:has(> .bub > .ibx-rx .ibx-tapbacks) .ibx-acts {
+  right: 36px;
+}
+.ibx-m.out:has(> .bub > .ibx-rx .ibx-tapbacks) .ibx-acts {
+  left: 36px;
 }
 .ibx-rx .ib-react {
   display: inline-flex;
@@ -3611,8 +3757,16 @@ button.ibx-media-open {
   font-size: 14px;
 }
 .ibx-rx-err {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 2;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ibx-bg);
   font-size: 11px;
   color: var(--ibx-mfg);
+  white-space: nowrap;
 }
 /* The picker sits on this box's top edge, at its right (the kit's own placement), so the box
    spans the row: at zero width, "right" is the row's left edge and the picker is off the list. */

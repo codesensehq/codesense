@@ -370,22 +370,26 @@ describe("WorkspaceChatMessageRow lone emoji", () => {
 describe("WorkspaceChatMessageRow reactions", () => {
   beforeEach(() => workspaceChatReact.mockReset().mockResolvedValue("added"));
 
-  it("draws the message's reactions as chips with their counts, mine marked", () => {
+  it("draws the message's reactions as tapbacks with their counts, mine marked", () => {
     row({
       reactions: [
         { emoji: "🦀", count: 2, reactors: ["human", "agent-a"] },
         { emoji: "👍", count: 1, reactors: ["agent-a"] },
       ],
     });
-    const chips = [...document.querySelectorAll<HTMLElement>(".rx-chip")];
+    const chips = [...document.querySelectorAll<HTMLElement>(".ibx-tapback")];
     expect(chips.map((c) => c.dataset.e)).toEqual(["🦀", "👍"]);
     expect(chips[0].classList.contains("mine")).toBe(true);
-    expect(chips[0].querySelector(".n")?.textContent).toBe("2");
+    expect(chips[0].getAttribute("aria-label")).toBe("🦀 by you and agent-a");
+    expect(chips[0].querySelector("[data-testid=tapback-count]")?.textContent).toBe("2");
+    expect(chips[1].querySelector("[data-testid=tapback-count]")).toBeNull();
   });
 
-  it("removes my reaction when I click my own chip", async () => {
+  it("removes my reaction from the list a click on my own tapback opens", async () => {
     row({ reactions: [{ emoji: "🦀", count: 1, reactors: ["human"] }] });
-    fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="🦀"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    expect(screen.getByRole("group", { name: "Reacted 🦀" }).textContent).toContain("you");
+    fireEvent.click(screen.getByRole("button", { name: "Remove your reaction" }));
     await waitFor(() =>
       expect(workspaceChatReact).toHaveBeenCalledWith("story:ws-1", 7, "🦀", true),
     );
@@ -404,13 +408,14 @@ describe("WorkspaceChatMessageRow reactions", () => {
     await waitFor(() =>
       expect(workspaceChatReact).toHaveBeenCalledWith("story:ws-1", 7, "✅", false),
     );
-    await waitFor(() => expect(document.querySelector('.rx-chip[data-e="✅"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('.ibx-tapback[data-e="✅"]')).not.toBeNull());
   });
 
   it("says a refused reaction failed", async () => {
     workspaceChatReact.mockReset().mockRejectedValueOnce(new Error("no message 7"));
     row({ reactions: [{ emoji: "🦀", count: 1, reactors: ["agent-a"] }] });
-    fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="🦀"]')!);
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "React 🦀 too" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Couldn’t save 🦀");
   });
 

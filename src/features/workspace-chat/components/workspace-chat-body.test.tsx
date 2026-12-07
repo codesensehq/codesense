@@ -246,8 +246,9 @@ describe("WorkspaceChatBody reactions", () => {
         density="b"
       />,
     );
-    // My own chip removes my reaction; a message with none adds from the strip.
-    fireEvent.click(document.querySelector<HTMLElement>('.rx-chip[data-e="🦀"]')!);
+    // My own tapback lists who reacted and takes my reaction back; a message with none adds from the strip.
+    fireEvent.click(document.querySelector<HTMLElement>('.ibx-tapback[data-e="🦀"]')!);
+    fireEvent.click(screen.getByRole("button", { name: "Remove your reaction" }));
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("workspace_chat_react", {
         workspaceId: "story:ws-1",
