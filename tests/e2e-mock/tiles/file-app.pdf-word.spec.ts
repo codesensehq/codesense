@@ -21,14 +21,14 @@ const PDF = docKey("deck.pdf");
 const DOC = docKey("plan.docx");
 const BIG_DOC = docKey("huge.docx");
 const BIG_PDF = docKey("huge.pdf");
-const SHEET = docKey("budget.xlsx");
+const LEGACY = docKey("legacy.xls");
 const REMOTE_HOST = new URL(REMOTE_IMAGE).hostname;
 const TILE_FILES = {
   "deck.pdf": "",
   "plan.docx": "",
   "huge.docx": "",
   "huge.pdf": "",
-  "budget.xlsx": "",
+  "legacy.xls": "",
 };
 
 async function open(page: Page, key: string, files: Parameters<typeof serveBinaryFrames>[1]) {
@@ -101,7 +101,7 @@ test("a file over its size gate offers Open in default app instead @p0", async (
   await expect(frameOf(page, BIG_DOC).getByTestId("doc-page")).toHaveCount(0);
 });
 
-test("a PDF over 100 MB and an Excel file get a placeholder, not a viewer @p1", async ({
+test("a PDF over 100 MB and a legacy .xls file get a placeholder, not a viewer @p1", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -110,9 +110,11 @@ test("a PDF over 100 MB and an Excel file get a placeholder, not a viewer @p1", 
   await expect(gate).toBeVisible({ timeout: 120_000 });
   await expect(gate.getByRole("button", { name: "Open in default app" })).toBeVisible();
 
-  await open(page, SHEET, { "budget.xlsx": Buffer.from("PK") });
-  const sheet = frameOf(page, SHEET).getByTestId("sheet-placeholder");
-  await expect(sheet).toContainText("Excel files open in a later update", { timeout: 30_000 });
+  await open(page, LEGACY, { "legacy.xls": Buffer.from("not read") });
+  const sheet = frameOf(page, LEGACY).getByTestId("xls-placeholder");
+  await expect(sheet).toContainText("Legacy .xls files open in your default app", {
+    timeout: 30_000,
+  });
   await expect(sheet.getByRole("button", { name: "Open in default app" })).toBeVisible();
 });
 

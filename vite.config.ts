@@ -44,6 +44,7 @@ export default defineConfig(async () => ({
     entries: [
       "**/*.html",
       "src/shared/lib/markdown-worker/parse.worker.ts",
+      "src/features/viewer/lib/sheet.worker.ts",
       "!**/__tests__/**",
       "!**/coverage/**",
     ],
