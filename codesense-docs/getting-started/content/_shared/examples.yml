@@ -372,7 +372,7 @@
     {
       "id": "arc-f",
       "title": "Role registration and claims",
-      "tools": ["register_role", "role_take", "accept_role_message", "ack_role_message"],
+      "tools": ["register_role", "role_take", "handoff_start", "handoff_ready", "handoff_reject", "accept_role_message", "ack_role_message"],
       "docs": "arc-f-inboxes-and-triage/index.html",
       "searchTerms": ["role", "registration", "claims"],
       "calls": [{"tool": "register_role", "arguments": {"team": {"org": "example/team-context", "team": "engineering"}, "role": "reviewer"}}]
