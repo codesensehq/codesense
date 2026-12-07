@@ -9,6 +9,7 @@ import { selectRunningTerminalTabIndex, useViewerStore } from "@/shared/stores/v
 import { findOpenStoryWorkspace } from "@/shared/lib/workspace-liveness";
 import type { SessionStatus } from "@/shared/lib/dashboard-stream/types";
 import { asPhase } from "@/shared/lib/roles";
+import { readAgentMood } from "@/shared/lib/agent-mood";
 import { createSessionProgressLifetime } from "./session-progress-lifetime";
 
 /** Payload shapes of the agent emits (`mcp/handler.rs`). */
@@ -26,6 +27,8 @@ type AgentProgressPayload = {
   step?: number | null;
   total?: number | null;
   note?: string | null;
+  /** The mood in force (the last one named stays); `steady` and anything unknown read as none. */
+  mood?: string | null;
 };
 
 const AGENT_DONE_EVENT = "mcp:agent-done";
@@ -176,6 +179,7 @@ export function useDashboardStream(): void {
             step: p.step ?? undefined,
             total: p.total ?? undefined,
             note: normalizeNote(p.note),
+            mood: readAgentMood(p.mood) ?? undefined,
           });
         }
       }),

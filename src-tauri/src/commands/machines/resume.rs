@@ -844,6 +844,7 @@ mod tests {
             step: Some(2),
             total: Some(5),
             note: Some("login test".into()),
+            mood: None,
             at_ms: 0,
         };
         assert_eq!(progress_line(&progress), "dev 2/5: login test");
