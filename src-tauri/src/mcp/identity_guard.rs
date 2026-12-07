@@ -251,6 +251,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
             "target.workspace",
         ],
     ),
+    ("tile_list", &["workspace"]),
     ("tile_rename", &["tileId", "name"]),
     ("tile_minimize", &["tileId", "name", "workspace"]),
     ("tile_restore", &["tileId", "name", "workspace"]),
