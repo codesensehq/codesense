@@ -153,7 +153,12 @@ describe("useDashboardStream", () => {
     await act(async () => {});
 
     await act(async () => {
-      emit("mcp:agent-progress", { sessionId: "s1", phase: "dev", note: "wip", mood: "struggling" });
+      emit("mcp:agent-progress", {
+        sessionId: "s1",
+        phase: "dev",
+        note: "wip",
+        mood: "struggling",
+      });
     });
     expect(useViewerStore.getState().progressBySession["s1"]?.mood).toBe("struggling");
 
