@@ -38,6 +38,7 @@ vi.mock("@/shared/lib/team-key", async (original) => ({
   getActiveTeamKey: () => TEAM,
 }));
 
+import { useFileAreaExpand } from "@/shared/stores/file-area-expand";
 import { EMPTY_FILE_AREA } from "@/shared/stores/file-area-state";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -58,6 +59,7 @@ import {
   setFileAreaSplit,
   showInWorkspace,
   toggleFileArea,
+  toggleFileAreaExpanded,
 } from "./file-area";
 
 const TEAM = "acme/widgets:default";
@@ -362,5 +364,31 @@ describe("hiding the area", () => {
     useTileFocus.setState({ byTeam: { [TEAM]: { focused: "cell-1", last: "cell-1" } } as never });
     setFileAreaHidden(true);
     expect(keys.refocusTileCell).toHaveBeenCalledWith(TEAM, "cell-1");
+  });
+});
+
+describe("expanding the area", () => {
+  const expanded = () => useFileAreaExpand.getState().expanded;
+
+  it("expands and restores, window-local and not saved", () => {
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    expect(expanded()).toBe(false);
+    expect(toggleFileAreaExpanded()).toBe(true);
+    expect(expanded()).toBe(true);
+    expect(toggleFileAreaExpanded()).toBe(true);
+    expect(expanded()).toBe(false);
+    expect(area()).not.toHaveProperty("expanded");
+  });
+
+  it("does nothing with no tab, a hidden area, or no workspace beside it", () => {
+    expect(toggleFileAreaExpanded()).toBe(false);
+    openNavFileInFileArea(TEAM, `${ROOT}/a.md`);
+    setFileAreaHidden(true);
+    expect(toggleFileAreaExpanded()).toBe(false);
+    setFileAreaHidden(false);
+    mainWithWorkspace({ workspaces: 0 });
+    useViewerStore.setState({ fileArea: { ...area(), tabs: [key("a.md")], active: key("a.md") } });
+    expect(toggleFileAreaExpanded()).toBe(false);
+    expect(expanded()).toBe(false);
   });
 });

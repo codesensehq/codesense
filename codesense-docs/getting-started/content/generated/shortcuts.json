@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-06T16:04:41.554Z",
+  "generatedAt": "2026-12-07T02:41:53.081Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 110,
+  "totalCount": 111,
   "groups": [
     {
       "slug": "global",
@@ -454,6 +454,13 @@
           "mac": "⌥⌘B",
           "winLinux": "Ctrl+Alt+B",
           "menu": "View → Hide File Area"
+        },
+        {
+          "id": "viewer.toggle-file-metadata",
+          "label": "Toggle File Metadata",
+          "mac": "⌥⌘P",
+          "winLinux": "Ctrl+Alt+P",
+          "menu": "A file tab's ⋯ menu → Metadata"
         },
         {
           "id": "viewer.minimize-tile-group",

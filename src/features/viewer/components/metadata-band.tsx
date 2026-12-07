@@ -545,6 +545,7 @@ export function MetadataBand({
             Viewing metadata from another layer — read-only
           </span>
         )}
+        <RemoveButton label="Close metadata" onClick={onClose} />
       </div>
 
       {model && <StoryFileFindings filePath={filePath} revision={model} />}

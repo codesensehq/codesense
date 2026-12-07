@@ -58,6 +58,8 @@ import {
   GitCompare,
   Inbox,
   LayoutDashboard,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
   Minus,
   PanelLeft,
@@ -205,6 +207,10 @@ export interface TileTabBarProps {
     /** A hide button after ⋯, which takes it into ⋯ as its last row when the cell is too narrow
      *  for both, +N and the active pill. `keys` is its shortcut, as the tooltip shows it. */
     hide?: { label: string; keys: string; onHide: () => void; side?: "left" | "right" };
+    /** An expand button after ⋯ and before hide: a box icon that fills the row, or restores when
+     *  `expanded`. `label` is its steady name, with `aria-pressed` for the state; `keys` is its
+     *  shortcut, as the tooltip shows it. */
+    expand?: { label: string; keys: string; expanded: boolean; onToggle: () => void };
     /** The column's own rows (`DropdownMenuItem`s) at the end of ⋯, after the active tab's. */
     menu?: ReactNode;
   };
@@ -929,6 +935,27 @@ export function TileTabBar({
               {menu}
             </DropdownMenuContent>
           </DropdownMenu>
+        )}
+        {column?.expand && (
+          <InfoTip
+            label={`${column.expand.expanded ? "Restore" : "Expand"} ${column.expand.keys}`}
+            side="bottom"
+          >
+            <button
+              type="button"
+              aria-label={column.expand.label}
+              aria-pressed={column.expand.expanded}
+              data-testid="file-area-expand"
+              onClick={column.expand.onToggle}
+              className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            >
+              {column.expand.expanded ? (
+                <Minimize2 size={ICON_SIZE} />
+              ) : (
+                <Maximize2 size={ICON_SIZE} />
+              )}
+            </button>
+          </InfoTip>
         )}
         {hide && !hideInMenu && (
           <InfoTip label={`${hide.label} ${hide.keys}`} side="bottom">

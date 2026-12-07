@@ -25,6 +25,7 @@ import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
 import { NewWorkspaceButton } from "@/features/viewer/components/open-work-strip";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { useFileAreaExpand } from "@/shared/stores/file-area-expand";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -40,6 +41,7 @@ import {
   FILE_TABS_LABEL,
   isFocusInFileArea,
   setFileAreaHidden,
+  toggleFileAreaExpanded,
 } from "./file-area";
 import { FileAreaMenuItems } from "./file-area-menu";
 import { SendListMenu, SendToWorkspaceItem } from "./file-area-send-menu";
@@ -84,6 +86,10 @@ export function FileAreaRegion({
   const noWorkspace = useViewerStore((s) => !teamKey || (s.workspaces[teamKey]?.length ?? 0) === 0);
   const columnCell = useUiStore((s) => s.topRowFileTabsSlot);
   const hideKeys = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-file-area"));
+  const expandKeys = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-terminal-zoom"));
+  const expanded = useFileAreaExpand((s) => s.expanded);
+  // An area that stops drawing (hidden, closed) comes back at its width.
+  useEffect(() => () => useFileAreaExpand.getState().set(false), []);
   // An F6 stop, with the area's shown tab as its entry, and its tabs in the top row part of it.
   const landmarkRef = useLandmark("file-area", true, SHOWN_TAB);
   const setRegion = useCallback(
@@ -143,7 +149,15 @@ export function FileAreaRegion({
             host: columnCell,
             label: FILE_TABS_LABEL,
             menu: <FileAreaMenuItems />,
-            // With no workspace open the area fills main: nothing to hide it for.
+            // With no workspace open the area fills main: nothing to hide it for, or to expand.
+            expand: noWorkspace
+              ? undefined
+              : {
+                  label: "Expand file area",
+                  keys: expandKeys,
+                  expanded,
+                  onToggle: () => void toggleFileAreaExpanded(),
+                },
             hide: noWorkspace
               ? undefined
               : {
@@ -155,7 +169,19 @@ export function FileAreaRegion({
           }
         : undefined,
     };
-  }, [tabs, active, base, teamKey, focused, noWorkspace, columnCell, hideKeys, side]);
+  }, [
+    tabs,
+    active,
+    base,
+    teamKey,
+    focused,
+    noWorkspace,
+    columnCell,
+    hideKeys,
+    expandKeys,
+    expanded,
+    side,
+  ]);
   return (
     <div
       ref={setRegion}

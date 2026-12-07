@@ -85,6 +85,8 @@ export interface TileTabsView {
     label: string;
     /** The bar's hide button, as `TileTabBar`'s `column.hide`. */
     hide?: { label: string; keys: string; onHide: () => void; side?: "left" | "right" };
+    /** The bar's expand button, as `TileTabBar`'s `column.expand`. */
+    expand?: { label: string; keys: string; expanded: boolean; onToggle: () => void };
     /** The column's own rows at the end of its ⋯, as `TileTabBar`'s `column.menu`. */
     menu?: ReactNode;
   };
@@ -253,6 +255,7 @@ function CellFrame({
           label: columnBar.label,
           onTabOut: () => focusFirstStop(frameRef.current),
           hide: columnBar.hide,
+          expand: columnBar.expand,
           menu: columnBar.menu,
         }
       }

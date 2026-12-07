@@ -454,6 +454,13 @@
           "menu": "View → Hide File Area"
         },
         {
+          "id": "viewer.toggle-file-metadata",
+          "label": "Toggle File Metadata",
+          "mac": "⌥⌘P",
+          "winLinux": "Ctrl+Alt+P",
+          "menu": "A file tab's ⋯ menu → Metadata"
+        },
+        {
           "id": "viewer.minimize-tile-group",
           "label": "Minimize Group",
           "mac": "⌘⌥⇧M",

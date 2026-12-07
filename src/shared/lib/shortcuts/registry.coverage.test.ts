@@ -129,8 +129,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // The right panel's mode: + 1 (viewer.panel-mode-right — unbound, over main or push).
     // The file area's Send: + 1 (viewer.send-to-workspace — ⇧⌘S).
     // Hide or show the file area: + 1 (viewer.toggle-file-area — ⌥⌘B).
+    // Toggle a file's Metadata: + 1 (viewer.toggle-file-metadata — ⌥⌘P).
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
-    expect(SHORTCUT_ACTIONS).toHaveLength(125);
+    expect(SHORTCUT_ACTIONS).toHaveLength(126);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -630,9 +631,13 @@ describe("SHORTCUT_ACTIONS", () => {
   });
 
   it("every action has menuPath set, except those with no native menu item", () => {
-    // Party chat (⌥⌘G) and New in Context (⌥⌘N) have no item in the native menu, so no path that
-    // names one.
-    const notInMenu = new Set(["viewer.open-group-chat", "nav.new-in-context"]);
+    // Party chat (⌥⌘G), New in Context (⌥⌘N) and Toggle File Metadata (⌥⌘P) have no item in the
+    // native menu, so no path that names one.
+    const notInMenu = new Set([
+      "viewer.open-group-chat",
+      "nav.new-in-context",
+      "viewer.toggle-file-metadata",
+    ]);
     for (const action of SHORTCUT_ACTIONS) {
       if (notInMenu.has(action.id)) expect(action.menuPath, action.id).toBeUndefined();
       else expect(action.menuPath, action.id).toBeDefined();

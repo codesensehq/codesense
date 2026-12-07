@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import {
+  isTilePanelOpenNow,
   resetTileFilePanelsForTests,
   setTileFilePanel,
   useTileFilePanel,
@@ -25,5 +26,12 @@ describe("a file tile's panels", () => {
     expect(planMeta.result.current).toBe(false);
     act(() => setTileFilePanel(NOTES, "metadata", false));
     expect(notesMeta.result.current).toBe(false);
+  });
+
+  it("reads whether a panel is open outside a render", () => {
+    expect(isTilePanelOpenNow(NOTES, "metadata")).toBe(false);
+    setTileFilePanel(NOTES, "metadata", true);
+    expect(isTilePanelOpenNow(NOTES, "metadata")).toBe(true);
+    expect(isTilePanelOpenNow(PLAN, "metadata")).toBe(false);
   });
 });

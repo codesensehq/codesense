@@ -92,6 +92,7 @@ import {
   usePanelSize,
 } from "@/shared/stores/panel-behaviour";
 import { useViewerStore, whenTileLayoutsRestored } from "@/shared/stores/viewer-store";
+import { useFileAreaExpand } from "@/shared/stores/file-area-expand";
 import { FILE_AREA_DEFAULT_SPLIT, isFileAreaShown } from "@/shared/stores/file-area-state";
 import { migrateNotesToTile, returnPinnedTiles } from "@/features/shell/lib/pinned-edge-store";
 import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
@@ -291,7 +292,8 @@ export function Workbench() {
   const fileAreaOnLeft = useViewerStore((s) => s.fileArea.side === "left");
   // With no team on screen, main's slot and the file area beside it hide.
   const mainHidden = cliTeam && !showTeamEmptyState ? {} : { display: "none" };
-  const fileAreaFills = fileAreaShown && noWorkspace;
+  const fileAreaExpanded = useFileAreaExpand((s) => s.expanded);
+  const fileAreaFills = fileAreaShown && (noWorkspace || fileAreaExpanded);
   // Under the right slot the bar's pinned tiles come back into the tiles, once the launch's tile
   // layouts are restored and the org is known; a second org's when it is first shown.
   useEffect(() => {

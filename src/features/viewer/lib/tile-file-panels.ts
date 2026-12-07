@@ -37,6 +37,11 @@ export function closeTileFilePanels(key: string): void {
   for (const listener of [...listeners]) listener();
 }
 
+/** Whether the file tile `key`'s `panel` is open now, outside a render. */
+export function isTilePanelOpenNow(key: string, panel: Panel): boolean {
+  return open[panel].has(key);
+}
+
 /** Whether the file tile `key`'s `panel` is open; a render reading it redraws when that changes. */
 export function useTileFilePanel(key: string, panel: Panel): boolean {
   return useSyncExternalStore(subscribe, () => open[panel].has(key));
