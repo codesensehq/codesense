@@ -114,6 +114,8 @@ export function FileAreaRegion({
       describe: base.describe,
       identityOf: base.identityOf,
       onRevealTab: base.onRevealTab,
+      canRename: base.canRename,
+      onRename: base.onRename,
       onSelect: (_cell, key) => activateFileAreaTab(key),
       onClose: (_cell, key) => sayIfCloseFails(closeFileAreaTab(key), base.describe(key).name),
       controlsOf: (key) => controlsOfTab(key, NO_REPLACE),

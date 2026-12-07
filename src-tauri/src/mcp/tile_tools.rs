@@ -451,6 +451,150 @@ pub struct TileOpenParams {
     /// Omit to land by the landing rule.
     #[serde(default)]
     pub target: Option<TileOpenTarget>,
+    /// With a `file:` ref: `rendered` or `source`, for a Markdown or HTML file.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// With a `file:` ref: where to scroll to, a line number or, for Markdown, a heading.
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+/// `file_rename` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileRenameParams {
+    /// The file's absolute path.
+    pub path: String,
+    /// The new name: a bare file name, in the same folder.
+    pub new_name: String,
+}
+
+/// `file_duplicate` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileDuplicateParams {
+    /// The file's absolute path.
+    pub path: String,
+}
+
+/// `file_history` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileHistoryParams {
+    /// The file's absolute path.
+    pub path: String,
+    /// How many revisions at most: 30 when omitted, at most 100.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+/// `file_export` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FileExportParams {
+    /// The file's absolute path.
+    pub path: String,
+    /// `pdf` (any Markdown or HTML file) or `html` (Markdown).
+    pub format: String,
+    /// The absolute path to write; its folder must exist and the file must not.
+    pub dest: String,
+}
+
+/// The formats `file_export` writes.
+const EXPORT_FORMATS: [&str; 2] = ["pdf", "html"];
+
+/// The viewer's request for a `file_export`, which renders it: `dest` is absolute, in a folder
+/// that exists, and not yet a file; `format` is one the viewer writes.
+pub fn export_request(params: &FileExportParams) -> Result<(&'static str, Value), String> {
+    let format = params.format.trim().to_ascii_lowercase();
+    if !EXPORT_FORMATS.contains(&format.as_str()) {
+        return Err(format!(
+            "format is one of {}, not {:?}",
+            EXPORT_FORMATS.join(", "),
+            params.format
+        ));
+    }
+    let (path, dest) = (
+        std::path::Path::new(&params.path),
+        std::path::Path::new(&params.dest),
+    );
+    if !path.is_absolute() || !dest.is_absolute() {
+        return Err("path and dest are absolute paths".into());
+    }
+    if !path.is_file() {
+        return Err(format!("{} is not a file", params.path));
+    }
+    if dest.exists() {
+        return Err(format!("{} already exists", params.dest));
+    }
+    if !dest.parent().is_some_and(std::path::Path::is_dir) {
+        return Err("dest's folder does not exist".into());
+    }
+    Ok((
+        "file.export",
+        json!({ "path": params.path, "format": format, "dest": params.dest }),
+    ))
+}
+
+/// What `tile_open` asked of a `file:` tile's view once it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileView {
+    pub mode: Option<String>,
+    pub at: Option<String>,
+}
+
+/// The view `params` asks for: none when it names no `mode` or `at`, and an error when it names
+/// one without a `file:` ref or with a mode that is not one.
+pub fn file_view(params: &TileOpenParams) -> Result<Option<FileView>, String> {
+    if params.mode.is_none() && params.at.is_none() {
+        return Ok(None);
+    }
+    if !params.tile.starts_with("file:") {
+        return Err("`mode` and `at` go with a `file:` ref".into());
+    }
+    let mode = match params.mode.as_deref().map(str::trim) {
+        None => None,
+        Some(m @ ("rendered" | "source")) => Some(m.to_owned()),
+        Some(other) => return Err(format!("mode is rendered or source, not {other:?}")),
+    };
+    let at = params
+        .at
+        .as_deref()
+        .map(str::trim)
+        .filter(|at| !at.is_empty())
+        .map(str::to_owned);
+    if at.as_deref().is_some_and(|at| at.chars().count() > 512) {
+        return Err("`at` is a line number or a heading, at most 512 characters".into());
+    }
+    Ok(Some(FileView { mode, at }))
+}
+
+/// The viewer's request to show a file tile's `view`.
+pub fn file_show_request(tile_key: &str, view: &FileView) -> Value {
+    json!({ "tileKey": tile_key, "mode": view.mode, "at": view.at })
+}
+
+/// The tile ref of the `file:` ref `tile`'s path: the `doc:` ref of a file in the content of the
+/// first of `teams` (`<org>:<team>` with its org's root) that holds it, else the `docpath:` ref of
+/// the first team, which opens the file from outside the team's content.
+pub fn file_tile_ref(path: &str, teams: &[(String, std::path::PathBuf)]) -> Result<String, String> {
+    let file = std::path::Path::new(path);
+    if !file.is_absolute() {
+        return Err("a `file:` ref takes an absolute path".into());
+    }
+    let tile = teams
+        .iter()
+        .find_map(|(team_key, root)| doc_ref_of_path(root, team_key, file))
+        .or_else(|| {
+            teams
+                .first()
+                .map(|(team_key, _)| format!("docpath:{team_key}/{path}"))
+        })
+        .ok_or_else(|| "no team is active to open the file from".to_string())?;
+    match crate::groups::leaf_id::leaf_ref_problem(&tile, crate::groups::leaf_id::Layer::Private) {
+        Some(why) => Err(why),
+        None => Ok(tile),
+    }
 }
 
 /// What the landing window is told of an agent's open.
@@ -619,7 +763,7 @@ pub fn viewer_group<R: tauri::Runtime>(app: &tauri::AppHandle<R>, tiles: bool) -
 }
 
 /// The agent's display name: the last segment of its handle.
-fn agent_name(handle: Option<&str>) -> String {
+pub(crate) fn agent_name(handle: Option<&str>) -> String {
     handle
         .and_then(|h| h.rsplit('/').next())
         .filter(|name| !name.is_empty())
@@ -767,6 +911,21 @@ pub fn canvas_ref<R: tauri::Runtime>(
     if !tiles {
         return None;
     }
+    let teams = open_teams(app, session, codesense_home, principal);
+    Iterator::find_map(&mut teams.iter(), |(team_key, root)| {
+        doc_ref_of_path(root, team_key, path)
+    })
+}
+
+/// The teams a file opened for `session` may belong to, nearest first, each as `<org>:<team>`
+/// with its org's root: the team of the session's workspace, of the current workspace, then the
+/// active team. A team whose org has no root here is left out.
+pub fn open_teams<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &str,
+    codesense_home: &std::path::Path,
+    principal: &crate::domain::Principal,
+) -> Vec<(String, std::path::PathBuf)> {
     let (own, current) = workspaces_of(app, session);
     let active = app
         .try_state::<super::state::ActiveTeamState>()
@@ -777,15 +936,18 @@ pub fn canvas_ref<R: tauri::Runtime>(
         current.map(|ws| ws.team_key),
         active,
     ];
-    Iterator::find_map(&mut Iterator::flatten(teams.into_iter()), |team_key| {
-        let (org, _) = team_key.split_once(':')?;
-        let root = Result::ok(crate::context_repo::path_to_org_root(
-            codesense_home,
-            principal,
-            org,
-        ))?;
-        doc_ref_of_path(&root, &team_key, path)
-    })
+    Iterator::collect(Iterator::filter_map(
+        Iterator::flatten(teams.into_iter()),
+        |team_key| {
+            let (org, _) = team_key.split_once(':')?;
+            let root = Result::ok(crate::context_repo::path_to_org_root(
+                codesense_home,
+                principal,
+                org,
+            ))?;
+            Some((team_key, root))
+        },
+    ))
 }
 
 /// The dashboard tile ref of a pane's panel id (`pane:<org>:<team>/<id>` or
@@ -896,5 +1058,83 @@ mod tests {
     fn an_agent_is_named_by_its_handles_last_segment() {
         assert_eq!(agent_name(Some("_worker/acme/core/dev")), "dev");
         assert_eq!(agent_name(None), "An agent");
+    }
+}
+
+#[cfg(test)]
+mod file_tool_tests {
+    use super::*;
+
+    fn open(tile: &str, mode: Option<&str>, at: Option<&str>) -> TileOpenParams {
+        serde_json::from_value(json!({ "ref": tile, "mode": mode, "at": at })).unwrap()
+    }
+
+    #[test]
+    fn a_file_ref_takes_its_mode_and_line() {
+        assert_eq!(file_view(&open("file:/a/b.md", None, None)), Ok(None));
+        let view = file_view(&open("file:/a/b.rs", Some("source"), Some(" 42 ")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(view.mode.as_deref(), Some("source"));
+        assert_eq!(view.at.as_deref(), Some("42"));
+        let shown = file_show_request("doc:o:t/b.md", &view);
+        assert_eq!(
+            shown,
+            json!({ "tileKey": "doc:o:t/b.md", "mode": "source", "at": "42" })
+        );
+        let only_at = file_view(&open("file:/a/b.md", None, Some("Intro")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            file_show_request("k", &only_at),
+            json!({ "tileKey": "k", "mode": null, "at": "Intro" })
+        );
+    }
+
+    #[test]
+    fn mode_and_at_need_a_file_ref_and_a_known_mode() {
+        assert!(file_view(&open("doc:o:t/a.md", Some("source"), None)).is_err());
+        assert!(file_view(&open("inbox:o", None, Some("3"))).is_err());
+        assert!(file_view(&open("file:/a/b.md", Some("wysiwyg"), None)).is_err());
+    }
+
+    #[test]
+    fn a_file_of_the_teams_content_opens_as_its_doc_and_any_other_by_path() {
+        let org = tempfile::tempdir().unwrap();
+        let teams = vec![("acme:docs".to_string(), org.path().to_path_buf())];
+        let inside = org.path().join("docs/content/notes/a.md");
+        let doc = file_tile_ref(inside.to_str().unwrap(), &teams).unwrap();
+        assert!(doc.starts_with("doc:acme:docs/"), "{doc}");
+        let outside = file_tile_ref("/work/repo/src/lib.rs", &teams).unwrap();
+        assert_eq!(outside, "docpath:acme:docs//work/repo/src/lib.rs");
+    }
+
+    #[test]
+    fn a_file_ref_needs_an_absolute_path_and_a_team() {
+        let teams = vec![("acme:docs".to_string(), std::path::PathBuf::from("/x"))];
+        assert!(file_tile_ref("rel/a.md", &teams).is_err());
+        assert!(file_tile_ref("/a/b.md", &[]).is_err());
+    }
+
+    fn export(path: &str, format: &str, dest: &str) -> FileExportParams {
+        serde_json::from_value(json!({ "path": path, "format": format, "dest": dest })).unwrap()
+    }
+
+    #[test]
+    fn an_export_asks_the_window_to_render_to_a_free_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("a.md");
+        std::fs::write(&src, "# a").unwrap();
+        let (src, out) = (src.to_str().unwrap(), dir.path().join("a.pdf"));
+        let out = out.to_str().unwrap();
+        let (op, args) = export_request(&export(src, "PDF", out)).unwrap();
+        assert_eq!(op, "file.export");
+        assert_eq!(args, json!({ "path": src, "format": "pdf", "dest": out }));
+        assert!(export_request(&export(src, "docx", out)).is_err());
+        assert!(export_request(&export(src, "pdf", "a.pdf")).is_err());
+        assert!(export_request(&export(src, "pdf", src)).is_err());
+        assert!(export_request(&export(src, "pdf", "/no/such/dir/a.pdf")).is_err());
+        let missing = dir.path().join("none.md");
+        assert!(export_request(&export(missing.to_str().unwrap(), "pdf", out)).is_err());
     }
 }

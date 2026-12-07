@@ -32,9 +32,11 @@ import {
   takeNewTabMenuRequest,
   useTileNewTabRequest,
 } from "@/features/viewer/lib/tile-new-tab-request";
+import { renameFileTile } from "@/features/viewer/lib/file-ops";
 import { revealTabInNav } from "@/features/viewer/lib/reveal-tab-in-nav";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
 import {
+  canRenameFileTab,
   canRenameTileTab,
   renameTileTab,
   tileTabLabelsOf,
@@ -191,7 +193,7 @@ export function useCellTabs(
         : {}),
       menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
-      canRename: canRenameTileTab,
+      canRename: (key) => canRenameTileTab(key) || canRenameFileTab(key),
       onRevealTab: (key: string) => {
         if (teamKey) revealTabInNav(teamKey, key);
       },
@@ -205,7 +207,9 @@ export function useCellTabs(
           }
         : {}),
       onRename: (_cell, key, name) => {
-        if (teamKey) renameTileTab(teamKey, key, name, useInboxSessionsStore.getState().sessions);
+        if (canRenameFileTab(key)) void renameFileTile(key, name);
+        else if (teamKey)
+          renameTileTab(teamKey, key, name, useInboxSessionsStore.getState().sessions);
       },
       // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
       onDragPress: (cell, key, e) => {

@@ -136,6 +136,10 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "tile_restore",
     "tile_move",
     "tile_close",
+    "file_rename",
+    "file_duplicate",
+    "file_history",
+    "file_export",
     "pane_open",
     "reorder_workspace",
     // Named workspaces: list, save and close (creator-only discard).

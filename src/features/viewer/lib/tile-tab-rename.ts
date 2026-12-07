@@ -7,8 +7,8 @@
  * A rename changes the tab's label only, written as a rename on a strip writes it
  * (`renameTerminalTab`): a shell's label is its terminal tab's name, an agent's the name chosen
  * for its session, and the agent keeps its own name in the tab's tooltip and in the lists. It is
- * no layout change and records nothing. A file tab's label and an agent's name everywhere are not
- * renamed here.
+ * no layout change and records nothing. An agent's name everywhere is not renamed here. A file's
+ * tab edits the same way, but a name typed there renames the file (`renameFileTile`).
  */
 import type { SessionListRow } from "@/tauri/commands";
 import { buildTeamKey } from "@/shared/lib/team-key";
@@ -23,6 +23,13 @@ import { tileKeysOn } from "./tile-key-actions";
 export function canRenameTileTab(key: string): boolean {
   const kind = tileKindOf(key);
   return kind === "shell" || kind === "agent";
+}
+
+/** Whether the tab `key` is a file's, which renames the file itself (not a label): the tab bar's
+ *  double-click and its ⋯'s Rename… open the edit, and a name typed there renames the file. */
+export function canRenameFileTab(key: string): boolean {
+  const kind = tileKindOf(key);
+  return kind === "file" || kind === "path";
 }
 
 /** The session a shell or agent tab runs, and the team its label is kept under. */
