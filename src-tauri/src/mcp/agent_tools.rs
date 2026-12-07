@@ -980,6 +980,7 @@ fn field_of(e: &ValidationError) -> Option<String> {
         ValidationError::RuntimeUnavailable(_) => "runtime".into(),
         ValidationError::InvalidId(_) => "id".into(),
         ValidationError::InvalidBudget(_) => "budgetUsd".into(),
+        ValidationError::InvalidHandoff(_) => "handoff".into(),
         ValidationError::EmptyName => "name".into(),
         ValidationError::InvalidArg(_) => "args".into(),
         ValidationError::TooManyEnvVars(_)

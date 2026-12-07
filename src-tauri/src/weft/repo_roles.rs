@@ -30,6 +30,7 @@ use super::store::WeftStore;
 pub const REPO_TEAM: &str = "_repo";
 
 mod events;
+pub mod swap;
 pub use events::{EventKind, LineKind, RoleEvent, ThreadLine, HANDOFF_WINDOW_SECS};
 
 const MAP: &str = "wv_role_repo_map";
