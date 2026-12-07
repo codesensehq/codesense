@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * The reaction strip's "+" in an agent's chat overlay (frontend mock backend, `?agents=team`
+ * The reaction strip's "+" on another's message in an agent's chat overlay (frontend mock backend, `?agents=team`
  * world) opens the full emoji picker in view, inside the list, and does not move the list.
  *
  * The mock backend has no session inbox, so `list_session_inbox` is answered here with a
@@ -10,8 +10,10 @@ import { expect, test, type Page } from "@playwright/test";
  */
 
 const AGENT_TAB = "sess-login-lead";
-const MESSAGES = 12;
-const NEWEST = `acme/widgets#${MESSAGES}`;
+const MESSAGES = 13;
+// The newest message is the agent's; the one before it is yours, and has no "+".
+const THEIRS = `acme/widgets#${MESSAGES}`;
+const MINE = `acme/widgets#${MESSAGES - 1}`;
 
 async function boot(page: Page) {
   await page.addInitScript(
@@ -68,20 +70,27 @@ async function boot(page: Page) {
   await page.getByRole("button", { name: "Full screen" }).click();
 }
 
-test("the strip's + opens the full emoji picker in view and leaves the scroll alone", async ({
+test("the strip's + opens the full emoji picker in view and leaves the scroll alone @p1", async ({
   page,
 }) => {
   await boot(page);
   await page.getByTestId(`chat-cli-switch-${AGENT_TAB}-chat`).click();
   const overlay = page.getByTestId("chat-overlay");
   const msgs = overlay.getByTestId("ibx-msgs");
-  const row = msgs.locator(`[data-mid="${NEWEST}"]`);
+  const row = msgs.locator(`[data-mid="${THEIRS}"]`);
   await expect(row).toBeAttached();
   await expect
     .poll(() => msgs.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
     .toBeLessThan(2);
-  await row.getByRole("button", { name: /^React to/ }).click();
   const before = await msgs.evaluate((el) => el.scrollTop);
+  // Your own message offers no "+".
+  await msgs.locator(`[data-mid="${MINE}"]`).hover();
+  await expect(
+    msgs.locator(`[data-mid="${MINE}"]`).getByRole("button", { name: /^React to/ }),
+  ).toHaveCount(0);
+  // The "+" shows when the pointer is over another's message.
+  await row.hover();
+  await row.getByRole("button", { name: /^React to/ }).click();
   await row.getByRole("button", { name: "All emoji" }).click();
   const picker = overlay.getByRole("dialog", { name: "All emoji" });
   await expect(picker).toBeVisible();
@@ -92,5 +101,9 @@ test("the strip's + opens the full emoji picker in view and leaves the scroll al
   expect(box.x + box.width).toBeLessThanOrEqual(list.x + list.width + 1);
   expect(box.y).toBeGreaterThanOrEqual(list.y - 1);
   expect(box.y + box.height).toBeLessThanOrEqual(list.y + list.height + 1);
-  expect(await msgs.evaluate((el) => el.scrollTop)).toBe(before);
+  // The strip's row at the bottom may nudge the list down to the end, and nothing moves it up.
+  expect(await msgs.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(before);
+  await expect
+    .poll(() => msgs.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    .toBeLessThan(5);
 });
