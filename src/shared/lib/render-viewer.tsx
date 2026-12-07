@@ -6,6 +6,7 @@ import { HtmlViewer, type FrameShortcutHandler } from "@/features/dashboard/comp
 import { ExcalidrawViewer } from "@/features/dashboard/components/excalidraw-viewer";
 import type { CanvasWriter } from "@/features/dashboard/components/excalidraw-canvas";
 import { ImageViewer } from "@/features/dashboard/components/image-viewer";
+import { renderFileAppViewer } from "@/features/viewer/components/lazy-file-viewers";
 import { CodeFileViewer } from "@/features/viewer/components/code-file-viewer";
 import { type MarkdownExtras } from "@/features/dashboard/components/markdown-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
@@ -100,6 +101,13 @@ export function renderViewer(
       return (
         <CodeFileViewer {...common} changedPaths={md.changedPaths} viewStateKey={md.viewStateKey} />
       );
+    case "pdf":
+    case "doc":
+    case "sheet":
+      return renderFileAppViewer(fileType, {
+        filePath: common.filePath,
+        teamContentPath: common.teamContentPath,
+      });
     default: {
       const _exhaustive: never = fileType;
       void _exhaustive;

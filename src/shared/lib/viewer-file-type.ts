@@ -25,7 +25,15 @@ export const BASELINE_SANDBOX = "allow-scripts";
  */
 
 /** Viewer file types supported by the renderer routing layer. */
-export type ViewerFileType = "markdown" | "html" | "excalidraw" | "image" | "code";
+export type ViewerFileType =
+  | "markdown"
+  | "html"
+  | "excalidraw"
+  | "image"
+  | "code"
+  | "pdf"
+  | "doc"
+  | "sheet";
 
 /**
  * Map of lowercase file extensions (without leading dot) to their viewer
@@ -69,6 +77,12 @@ export const VIEWER_EXTENSIONS = {
   gif: "image",
   webp: "image",
   svg: "image",
+  // PDF, Word and Excel open read-only, each as its own app (`file-app.ts`), served as bytes by
+  // `buildViewerUrl` like an image. Keep in sync with VIEWABLE_EXTENSIONS in file_index.rs.
+  pdf: "pdf",
+  docx: "doc",
+  xlsx: "sheet",
+  xls: "sheet",
   // SW-VE-2: code / config / data files render read-only + syntax-highlighted
   // in the CM6 `CodeEditor` (the `code` render case in renderViewer). This is
   // the explicit named set; an UNKNOWN text extension still routes to `code`
@@ -396,7 +410,14 @@ export function isKnownBinaryPath(filePath: string): boolean {
  * a listed text file renders, a listed binary shows a placeholder.
  */
 export function isPreviewableFilePath(filePath: string): boolean {
-  return !isKnownBinaryPath(filePath);
+  // A binary document with a viewer of its own (PDF, Word, Excel) previews as that viewer.
+  return !isKnownBinaryPath(filePath) || isBinaryDocumentViewerPath(filePath);
+}
+
+/** True for the binary documents the viewer draws as an app of their own: PDF, Word, Excel. */
+export function isBinaryDocumentViewerPath(filePath: string): boolean {
+  const type = getViewerFileType(filePath);
+  return type === "pdf" || type === "doc" || type === "sheet";
 }
 
 /**

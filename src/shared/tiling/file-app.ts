@@ -29,7 +29,7 @@ export interface FileAppSlotProps {
 }
 
 export interface FileAppSpec {
-  id: "markdown" | "html" | "code" | "excalidraw";
+  id: "markdown" | "html" | "code" | "excalidraw" | "pdf" | "doc" | "sheet";
   label: string;
   save: FileAppSave;
   modes?: readonly FileAppMode[];
@@ -39,6 +39,9 @@ export interface FileAppSpec {
   statusLine?: ComponentType<FileAppSlotProps>;
   /** The type's own ⋯ items, ahead of the shared ones. */
   typeMenu?: ComponentType<FileAppSlotProps>;
+  /** A type whose page can follow the theme or be Classic (a white page on a light grey desk):
+   *  `classic` is the look it opens with until the person chooses. */
+  page?: { classic: boolean };
 }
 
 const specs = new Map<FileAppSpec["id"], FileAppSpec>();
@@ -68,6 +71,9 @@ const SPEC_OF_VIEWER: Partial<Record<ViewerFileType, FileAppSpec["id"]>> = {
   html: "html",
   excalidraw: "excalidraw",
   code: "code",
+  pdf: "pdf",
+  doc: "doc",
+  sheet: "sheet",
 };
 
 /** The spec for the file at `path`, or null for a type that is not a file app (an image). */
@@ -90,3 +96,8 @@ registerFileApp({ id: "markdown", label: "Markdown", save: "auto", modes: RENDER
 registerFileApp({ id: "html", label: "HTML", save: "auto", modes: RENDERED_SOURCE_MODES });
 registerFileApp({ id: "code", label: "Code", save: "auto" });
 registerFileApp({ id: "excalidraw", label: "Excalidraw", save: "auto" });
+// The second slice: read-only viewers for PDF, Word and Excel, each with a page that follows the
+// theme or shows Classic. PDF opens Classic, because the theme filter turns photos wrong.
+registerFileApp({ id: "pdf", label: "PDF", save: "none", page: { classic: true } });
+registerFileApp({ id: "doc", label: "Word", save: "none", page: { classic: false } });
+registerFileApp({ id: "sheet", label: "Excel", save: "none", page: { classic: false } });

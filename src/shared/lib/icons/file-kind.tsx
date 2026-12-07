@@ -112,6 +112,11 @@ export function fileKindOf(path: string): FileKind {
       return "canvas";
     case "image":
       return "image";
+    case "pdf":
+    case "doc":
+      return "pdf";
+    case "sheet":
+      return "table";
     case "code":
       if (ext === "json" || ext === "jsonc" || ext === "json5") return "json";
       if (CONFIG_EXTENSIONS.has(ext)) return "config";

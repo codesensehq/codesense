@@ -42,6 +42,11 @@ const VIEWABLE_EXTENSIONS: &[&str] = &[
     "rs",
     "ts",
     "js",
+    // Read-only documents, each drawn in its own viewer
+    "pdf",
+    "docx",
+    "xlsx",
+    "xls",
 ];
 
 pub(crate) fn is_viewable_extension(ext: &str) -> bool {
@@ -58,8 +63,19 @@ pub(crate) fn is_viewable_extension(ext: &str) -> bool {
 /// catch-all types every non-binary file — incl. unknown/extensionless ones — as
 /// editable `code`), so its overwrite MUST surface live. Superset of the binary
 /// members of `VIEWABLE_EXTENSIONS`.
-const BINARY_REDRAW_EXTENSIONS: &[&str] =
-    &["excalidraw", "png", "jpg", "jpeg", "gif", "webp", "svg"];
+const BINARY_REDRAW_EXTENSIONS: &[&str] = &[
+    "excalidraw",
+    "png",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "svg",
+    "pdf",
+    "docx",
+    "xlsx",
+    "xls",
+];
 
 /// SW-VE-4: whether `ext` is a rendered binary format whose overwrite is a redraw
 /// the FE must stay silent on. The complement — every other extension, plus

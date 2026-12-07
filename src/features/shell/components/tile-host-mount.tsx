@@ -84,6 +84,8 @@ import { isRightSlot } from "@/features/viewer/lib/terminal-column";
 import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
 import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
 import { renderViewer } from "@/shared/lib/render-viewer";
+import { getViewerFileType } from "@/shared/lib/viewer-file-type";
+import { renderFileAppViewer } from "@/features/viewer/components/lazy-file-viewers";
 import {
   setTileFileEditing,
   toggleTileFileMode,
@@ -184,6 +186,10 @@ interface BodyKind {
 }
 
 const isHtml = (path: string) => /\.html?$/i.test(path);
+const isFileAppDocument = (path: string) => {
+  const type = getViewerFileType(path);
+  return type === "pdf" || type === "doc" || type === "sheet";
+};
 
 /** ⌘F pressed inside an HTML file's frame docks find under its tile's bar, as it does outside. */
 const isFindKey = (key: KeyboardEventInit & { key: string }) =>
@@ -366,6 +372,24 @@ export function ImageDocBody({ tileKey }: { tileKey: string }) {
   );
 }
 
+/** A PDF, Word or Excel file: read only, in its own viewer inside the file frame. */
+export function FileAppDocBody({ tileKey }: { tileKey: string }) {
+  const file = useTileDocFile(tileKey);
+  const type = file ? getViewerFileType(file.filePath) : null;
+  if (!file || (type !== "pdf" && type !== "doc" && type !== "sheet")) return null;
+  return (
+    <ViewerPath filePath={file.filePath}>
+      <FileTilePanels tileKey={tileKey} file={file}>
+        {renderFileAppViewer(type, {
+          filePath: file.filePath,
+          teamContentPath: file.teamContentPath,
+          tileKey,
+        })}
+      </FileTilePanels>
+    </ViewerPath>
+  );
+}
+
 /** An Excalidraw drawing in its team's content, on the canvas an `.excalidraw` tab opens: editable,
  *  saving back to the file. */
 export function ExcalidrawDocBody({ tileKey }: { tileKey: string }) {
@@ -516,6 +540,11 @@ const KINDS: readonly BodyKind[] = [
       return (ref?.kind === "file" || ref?.kind === "path") && fileAppOf(ref.path)?.id === "code";
     },
     Body: changeAware(CodeDocBody),
+    skeleton: docSkeleton,
+  },
+  {
+    matches: (key) => isFileAppDocument(docRef(key)?.path ?? ""),
+    Body: changeAware(FileAppDocBody),
     skeleton: docSkeleton,
   },
   {
