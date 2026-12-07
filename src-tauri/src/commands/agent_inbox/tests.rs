@@ -6525,10 +6525,60 @@ async fn an_agent_reacts_only_to_mail_it_is_party_to_and_with_one_emoji() {
             .unwrap();
         assert!(matches!(refused, ReactResult::Invalid { .. }), "{bad:?}");
     }
-    let sender = react_request(&*fake, Some("S1"), private, "👍", None)
+    let recipient = react_request(&*fake, Some("S2"), private, "👍", None)
         .await
         .unwrap();
-    assert_eq!(reacted(sender), crate::weft::reactions::ReactOutcome::Added);
+    assert_eq!(
+        reacted(recipient),
+        crate::weft::reactions::ReactOutcome::Added
+    );
+}
+
+#[tokio::test]
+async fn an_agent_cannot_react_to_a_message_it_sent_but_can_take_a_reaction_back() {
+    let fake = FakeHost::new();
+    let own = sent_id(
+        send_message(
+            &port(&fake),
+            Some("S1"),
+            "H2",
+            "my own words",
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap(),
+    );
+    for remove in [None, Some(false)] {
+        let refused = react_request(&*fake, Some("S1"), own, "👍", remove)
+            .await
+            .unwrap();
+        assert!(
+            matches!(&refused, ReactResult::Invalid { message }
+                if message.contains("your own") && message.contains("remove:true")),
+            "{remove:?}: {refused:?}"
+        );
+    }
+    let store = WeftStore::open(fake.team_store("default")).unwrap();
+    assert!(crate::weft::reactions::reactions_all(&store)
+        .unwrap()
+        .is_empty());
+    // Taking a reaction back is not refused: here there is none, so nothing changes.
+    let removal = react_request(&*fake, Some("S1"), own, "👍", Some(true))
+        .await
+        .unwrap();
+    assert_eq!(
+        reacted(removal),
+        crate::weft::reactions::ReactOutcome::Unchanged
+    );
+    // The other party still reacts to it.
+    let other = react_request(&*fake, Some("S2"), own, "👍", None)
+        .await
+        .unwrap();
+    assert_eq!(reacted(other), crate::weft::reactions::ReactOutcome::Added);
 }
 
 #[tokio::test]
