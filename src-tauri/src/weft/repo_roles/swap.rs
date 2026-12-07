@@ -173,6 +173,34 @@ pub trait SwapHost {
     /// Post the successor's goal and next action to the old holder's inbox. It must not
     /// type into the old holder's terminal.
     fn tell_old_holder(&self, role: &str, old: &SwapHolder, goal: &str, next: &str);
+    /// Hold back (or release) the guarded recovery that types an inbox notice into the
+    /// old holder's terminal. It is held for as long as the old holder is in a swap.
+    /// The notice still reaches it through its inbox waiter or hook.
+    fn hold_recovery(&self, old: &SwapHolder, held: bool);
+    /// How the old holder's tab is known (handle, name, workspace), read before the role
+    /// moves; `None` when the host can't say.
+    fn holder_label(&self, old: &SwapHolder) -> Option<HolderLabel>;
+    /// Close the old session's access to CodeSense: it gets no further tool calls.
+    /// Closing a closed session is fine.
+    fn retire_old(&self, session: &str);
+    /// The successor takes the old tab's place (strip position, grid pane, folder) and the
+    /// old tab's entry goes. Repeating it once done is fine; an old tab that is already
+    /// gone while the successor is still hidden is an error.
+    fn inherit_slot(&self, old: &str, new: &str) -> Result<(), String>;
+    /// Show the hidden successor as a normal tab: at the end of `workspace` (the old
+    /// tab's) when that is still open, else in its own workspace.
+    fn reveal_successor(&self, new: &str, workspace: Option<&str>) -> Result<(), String>;
+    /// Stop the old session, by its own id alone. Stopping a stopped session is fine.
+    fn stop_old(&self, old: &str) -> Result<(), String>;
+    /// The successor answers to the old tab's handle and display name; `old` is the
+    /// session that held them.
+    fn take_over_identity(&self, label: &HolderLabel, old: &str, new: &str) -> Result<(), String>;
+    /// The tokens the successor read of the handoff, when the host knows.
+    fn successor_tokens(&self, _session: &str) -> Option<u64> {
+        None
+    }
+    /// A role's session was swapped: tell whoever shows it.
+    fn announce_swapped(&self, moved: &SwapMoved);
 }
 
 /// How far the successor's start has got.
@@ -373,6 +401,10 @@ impl RepoRoles {
     ) -> Result<SwapRecord, SwapError> {
         let repo_role = self.repo_role(role, now)?;
         self.ensure_swap()?;
+        // The last swap's tab and name are still being settled.
+        if self.view_get(&repo_role)?.is_some() {
+            return Err(SwapError::AlreadyRefreshing(role.to_string()));
+        }
         let mut conn = self.repo.conn()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if read(&tx, &repo_role)?.is_some_and(|s| s.state.is_active()) {
@@ -759,6 +791,7 @@ impl Swapper<'_> {
                         .swap_rollback(request.role, "journal write failed", now);
                     return Err(e);
                 }
+                self.host.hold_recovery(&swap.old, true);
                 Ok(SwapRecord {
                     new: Some(session),
                     ..swap
@@ -821,6 +854,8 @@ impl Swapper<'_> {
     /// Roll an in-flight swap back and stop its successor. Nothing in flight: nothing to do.
     pub fn rollback(&self, role: &str, reason: &str, now: i64) -> Result<(), SwapError> {
         if let Some(swap) = self.roles.swap_rollback(role, reason, now)? {
+            self.roles.view_discard(&swap.role)?;
+            self.host.hold_recovery(&swap.old, false);
             if let Some(session) = swap.new {
                 self.host.stop_successor(&session);
             }
@@ -831,9 +866,22 @@ impl Swapper<'_> {
     /// Roll forward: journal `transferring`, then move the role. A failure before the
     /// transaction commits rolls the swap back.
     pub fn transfer(&self, role: &str, remote: bool, now: i64) -> Result<Transfer, SwapError> {
-        self.roles.swap_mark_transferring(role, now)?;
+        let swap = self
+            .roles
+            .swap_get(role, now)?
+            .filter(|s| s.state.is_active())
+            .ok_or_else(|| SwapError::NotRefreshing(role.to_string()))?;
+        // What the old tab was known as is read now: after the move it has no holder.
+        self.begin_view(&swap, now)?;
+        if let Err(e) = self.roles.swap_mark_transferring(role, now) {
+            self.roles.view_discard(&swap.role)?;
+            return Err(e);
+        }
         match self.roles.role_transfer(role, ttl(remote), now) {
-            Ok(done) => Ok(done),
+            Ok(done) => {
+                self.retire_old(&swap.old);
+                Ok(done)
+            }
             Err(e) => {
                 self.rollback(role, &format!("transfer failed: {e}"), now)?;
                 Err(e)
@@ -856,8 +904,12 @@ impl Swapper<'_> {
                     Reconciled::RolledBack
                 }
                 SwapState::Transferring if alive => {
+                    self.begin_view(&swap, now)?;
                     match self.roles.role_transfer(&role, ttl(false), now) {
-                        Ok(_) => Reconciled::Finished,
+                        Ok(_) => {
+                            self.retire_old(&swap.old);
+                            Reconciled::Finished
+                        }
                         Err(e) => {
                             self.rollback(&role, &format!("transfer failed: {e}"), now)?;
                             Reconciled::OldKeepsRole
@@ -883,12 +935,24 @@ impl Swapper<'_> {
             };
             out.push((role, what));
         }
+        // A restart can also come after the role moved and before the tab did.
+        for role in self.roles.views_pending()? {
+            match self.finish_view(&role, &SwapTimers::default(), now) {
+                Ok(ViewStep::Waiting(wait)) => {
+                    log::info!(target: "agents::roles", "{role}: still settling after a restart ({wait:?})");
+                }
+                Ok(_) => {}
+                Err(e) => log::warn!(target: "agents::roles", "{role}: couldn't settle after a restart: {e}"),
+            }
+        }
         Ok(out)
     }
 }
 
 mod drive;
+mod view;
 pub use drive::{DrainWait, SwapTimers, Tick, Wait};
+pub use view::{HolderLabel, SlotMove, SwapMoved, ViewStep, ViewWait};
 
 #[cfg(test)]
 mod tests;

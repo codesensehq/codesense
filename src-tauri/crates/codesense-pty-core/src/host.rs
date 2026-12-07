@@ -894,6 +894,25 @@ impl TerminalDomain for TerminalHost {
         self.apply_ok(self.layout.rename(session, name))
     }
 
+    fn can_inherit_slot(&self) -> bool {
+        true
+    }
+
+    fn inherit_slot(&self, from: &PtySessionId, to: &PtySessionId) -> Result<(), LayoutError> {
+        self.apply_ok(self.layout.inherit_slot(from, to))
+    }
+
+    fn inbox_recovery_hold(
+        &self,
+        session: &PtySessionId,
+        held: bool,
+    ) -> Result<(), PortUnavailable> {
+        self.activity()
+            .inbox()
+            .hold_recovery(session.as_str(), held);
+        Ok(())
+    }
+
     fn move_tab(&self, session: &PtySessionId, to_index: usize) -> Result<(), LayoutError> {
         self.apply_ok(self.layout.move_to(session, to_index))
     }

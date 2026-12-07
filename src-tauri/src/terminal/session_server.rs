@@ -4443,6 +4443,42 @@ impl TerminalDomain for SessionServerClient {
         })
     }
 
+    fn can_inherit_slot(&self) -> bool {
+        self.hello.supports(&Capability::InheritSlotV1)
+    }
+
+    fn inherit_slot(&self, from: &PtySessionId, to: &PtySessionId) -> Result<(), LayoutError> {
+        if !self.hello.supports(&Capability::InheritSlotV1) {
+            return Err(LayoutError::Unreachable(
+                "slot inheritance unavailable; host upgrade required".into(),
+            ));
+        }
+        self.layout_done(Request::InheritSlot {
+            from: from.clone(),
+            to: to.clone(),
+        })
+    }
+
+    fn inbox_recovery_hold(
+        &self,
+        session: &PtySessionId,
+        held: bool,
+    ) -> Result<(), PortUnavailable> {
+        if !self.hello.supports(&Capability::InheritSlotV1) {
+            return Err(PortUnavailable(
+                "inbox recovery hold unavailable; host upgrade required".into(),
+            ));
+        }
+        self.ask(
+            Request::InboxRecoveryHold {
+                session: session.clone(),
+                held,
+            },
+            READ_TIMEOUT,
+            reply!(Reply::Done => ()),
+        )
+    }
+
     fn move_tab(&self, session: &PtySessionId, to_index: usize) -> Result<(), LayoutError> {
         self.layout_done(Request::MoveTab {
             session: session.clone(),

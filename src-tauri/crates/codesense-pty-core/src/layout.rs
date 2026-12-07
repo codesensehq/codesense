@@ -1235,6 +1235,76 @@ impl LayoutModel {
         Ok(state.publish([from, workspace.clone()]))
     }
 
+    /// `to` takes `from`'s place in the layout: its strip position, its grid pane and
+    /// its focus. Only placement moves. Ids never change, and neither do names or tags:
+    /// `to` keeps its own session, name, tags and folder, and the paned sessions stay
+    /// tab entries. `from`'s entry is removed, with the folder it recorded; its process
+    /// is the caller's to stop.
+    ///
+    /// Repeating it is harmless: once `from` is gone and `to` shows as a tab, there is
+    /// nothing left to move. A `from` that is gone while `to` is still hidden is
+    /// refused, because the slot it held is not known.
+    pub(crate) fn inherit_slot(
+        &self,
+        from: &PtySessionId,
+        to: &PtySessionId,
+    ) -> Result<Effects, LayoutError> {
+        let mut state = self.lock()?;
+        let to_key = state.workspace_of(to)?;
+        if from == to {
+            return Ok(Effects::default());
+        }
+        let Ok(slot) = state.workspace_of(from) else {
+            let shown = state
+                .workspaces
+                .get(&to_key)
+                .is_some_and(|ws| ws.has_tab(to));
+            return if shown {
+                Ok(Effects::default())
+            } else {
+                Err(LayoutError::UnknownSession(from.clone()))
+            };
+        };
+        // `to` leaves where it sits first, so `from`'s position is read without it.
+        let (_, to_at, mut entry, to_dir) = state
+            .detach_entry(to)
+            .ok_or_else(|| LayoutError::UnknownSession(to.clone()))?;
+        if let Some(ws) = state.workspaces.get_mut(&to_key) {
+            ws.grid.paned.retain(|s| s != to);
+        }
+        if to_key != slot {
+            state.refocus_away_from(&to_key, to, to_at);
+        }
+        let (_, from_at, from_entry, _) = state
+            .detach_entry(from)
+            .ok_or_else(|| LayoutError::UnknownSession(from.clone()))?;
+        entry.placement = from_entry.placement;
+        let shown = entry.placement == Placement::Tab;
+        let ws = state.workspace_mut(&slot)?;
+        // The tab keeps the folder it runs in; the one `from` recorded went with it.
+        ws.set_tab_dir(to, to_dir);
+        ws.insert_at(Some(from_at), entry);
+        for pane in ws.grid.paned.iter_mut().filter(|s| *s == from) {
+            *pane = to.clone();
+        }
+        if ws.last_active.as_ref() == Some(from) {
+            ws.last_active = shown.then(|| to.clone());
+        }
+        state.placed.insert(to.clone(), slot.clone());
+        for viewer in state.viewers.values_mut() {
+            if viewer.focus.get(&slot) == Some(from) {
+                if shown {
+                    viewer.focus.insert(slot.clone(), to.clone());
+                } else {
+                    viewer.focus.remove(&slot);
+                }
+            }
+            viewer.views.remove(from);
+            viewer.hidden.remove(from);
+        }
+        Ok(state.publish([slot, to_key]))
+    }
+
     pub(crate) fn rename(
         &self,
         session: &PtySessionId,

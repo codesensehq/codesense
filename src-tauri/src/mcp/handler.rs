@@ -331,6 +331,7 @@ impl CodesenseHandler {
     ) -> Result<(), ErrorData> {
         let session = self.connection_session();
         if let Some(binding) = super::local_identity::stored(&self.caller_session) {
+            super::local_identity::check_not_retired(&binding.session)?;
             let app = self.app_handle.clone();
             let peer = self.local_peer;
             commands::await_blocking("mcp.revalidate_caller", move || {

@@ -525,6 +525,40 @@ mod tests {
         );
     }
 
+    // A server without slot inheritance can't finish a swap: both calls say so in plain
+    // words and send nothing, so the swap is refused up front and never guessed at.
+    #[test]
+    fn a_server_without_slot_inheritance_is_sent_no_slot_or_hold_request() {
+        use codesense_pty_core::domain::{PtySessionId, TerminalDomain};
+        let root = short_root();
+        let hello = Hello {
+            proto_major: codesense_host_proto::PROTO_MAJOR,
+            proto_minor: 10,
+            server_name: "codesense-test-1".into(),
+            instance_id: instance_id(root.path()),
+            capabilities: vec![Capability::Terminals, Capability::InputDraftV1],
+            pid: 1,
+            emulator: Some(codesense_host_proto::EmulatorHello::current()),
+            ..Hello::default()
+        };
+        let server = old_server(root.path(), hello, |other| {
+            Err(format!("unexpected {other:?}"))
+        });
+        let client = connect(root.path());
+        assert!(!client.can_inherit_slot());
+        let (old, new) = (PtySessionId::new("s-1"), PtySessionId::new("s-2"));
+        let error = client.inherit_slot(&old, &new).unwrap_err();
+        assert!(error.to_string().contains("host upgrade required"), "{error}");
+        let error = client.inbox_recovery_hold(&old, true).unwrap_err();
+        assert!(error.to_string().contains("host upgrade required"), "{error}");
+        drop(client);
+        let requests = server.join().unwrap();
+        assert!(
+            requests.iter().all(|r| matches!(r, Request::Listen)),
+            "{requests:?}"
+        );
+    }
+
     // SW-AGR-13: a server of minor 12 offers wakes but would ignore a
     // routine's limits: a limited wake (or a timer with a min_gap) is refused
     // before anything is sent; an unlimited one still goes.

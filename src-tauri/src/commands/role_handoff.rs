@@ -15,8 +15,8 @@ use super::role_inbox::RoleStorePaths;
 use crate::agents::handoff::{self, Handoff};
 use super::workspace_open::{ActiveTeam, OpenRequest, OpenStatus};
 use crate::weft::repo_roles::swap::{
-    Draft, HolderState, Reconciled, StartRequest, SuccessorState, SwapError, SwapHolder, SwapHost,
-    SwapTimers, Swapper, Tick,
+    Draft, HolderLabel, HolderState, Reconciled, SlotMove, StartRequest, SuccessorState, SwapError,
+    SwapHolder, SwapHost, SwapMoved, SwapTimers, Swapper, Tick, Wait,
 };
 
 fn now_secs() -> i64 {
@@ -133,12 +133,15 @@ fn holder_state_of(
     }
 }
 
-/// A refresh needs the host to say whether the old holder's prompt is empty. A host that
-/// can't is refused up front, before anything launches.
-fn refresh_refusal(draft_read: Result<bool, String>) -> Result<(), String> {
+/// A refresh needs the host to say whether the old holder's prompt is empty, and to move
+/// a tab's place to the new session. A host that can't do either is refused up front,
+/// before anything launches. There is no guessing at a swap the host can't finish.
+fn refresh_refusal(draft_read: Result<bool, String>, moves_slots: bool) -> Result<(), String> {
     draft_read
+        .ok()
+        .filter(|_| moves_slots)
         .map(|_| ())
-        .map_err(|_| "Context refresh needs an updated terminal server".to_string())
+        .ok_or_else(|| "Context refresh needs an updated terminal server".to_string())
 }
 
 impl SwapHost for AppSwapHost {
@@ -223,11 +226,16 @@ impl SwapHost for AppSwapHost {
         if !handle.starts_with(&format!("{}/", crate::context_repo::WORKER_DIR)) {
             return Err("Context refresh works for team workspace sessions".into());
         }
-        refresh_refusal(self.domain(old_session).and_then(|domain| {
-            domain
-                .input_draft(&codesense_pty_core::domain::PtySessionId::new(old_session))
-                .map_err(|e| e.to_string())
-        }))
+        let domain = self.domain(old_session);
+        let moves_slots = domain.as_ref().is_ok_and(|d| d.can_inherit_slot());
+        refresh_refusal(
+            domain.and_then(|domain| {
+                domain
+                    .input_draft(&codesense_pty_core::domain::PtySessionId::new(old_session))
+                    .map_err(|e| e.to_string())
+            }),
+            moves_slots,
+        )
     }
 
     fn successor_state(&self, session: &str) -> SuccessorState {
@@ -286,6 +294,112 @@ impl SwapHost for AppSwapHost {
         ));
         if let Err(e) = sent {
             log::warn!(target: "agents::roles", "couldn't tell the old {role} session: {e}");
+        }
+    }
+
+    fn hold_recovery(&self, old: &SwapHolder, held: bool) {
+        use codesense_pty_core::domain::PtySessionId;
+        let Some(session) = old.session.as_deref() else {
+            return;
+        };
+        let done = self.domain(session).and_then(|domain| {
+            domain
+                .inbox_recovery_hold(&PtySessionId::new(session), held)
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = done {
+            log::warn!(target: "agents::roles", "couldn't {} the old session's inbox recovery: {e}",
+                if held { "hold back" } else { "release" });
+        }
+    }
+
+    fn holder_label(&self, old: &SwapHolder) -> Option<HolderLabel> {
+        let session = old.session.as_deref()?;
+        let inbox = self.inbox();
+        let handle = inbox.handle_for_session(session)?;
+        let name = tauri::async_runtime::block_on(async { inbox.display_name(&handle) })
+            .unwrap_or_else(|| handle.rsplit('/').next().unwrap_or("agent").to_string());
+        let workspace = super::pty_layout::workspace_of_session(
+            &self.app,
+            &codesense_pty_core::domain::PtySessionId::new(session),
+        )
+        .map(|key| key.as_str().to_string());
+        Some(HolderLabel {
+            handle,
+            name,
+            workspace,
+        })
+    }
+
+    fn retire_old(&self, session: &str) {
+        crate::mcp::local_identity::retire_session(session);
+    }
+
+    fn inherit_slot(&self, old: &str, new: &str) -> Result<(), String> {
+        use codesense_pty_core::domain::PtySessionId;
+        self.domain(new)?
+            .inherit_slot(&PtySessionId::new(old), &PtySessionId::new(new))
+            .map_err(|e| e.to_string())
+    }
+
+    fn reveal_successor(&self, new: &str, workspace: Option<&str>) -> Result<(), String> {
+        use codesense_pty_core::domain::PtySessionId;
+        use codesense_pty_core::layout::Placement;
+        let domain = self.domain(new)?;
+        let session = PtySessionId::new(new);
+        // The old tab's workspace when it is still open, else the one the successor
+        // started in.
+        let own = super::pty_layout::workspace_of_session(&self.app, &session);
+        let wanted = workspace.map(codesense_pty_core::domain::WorkspaceKey::new);
+        for key in wanted.into_iter().chain(own) {
+            if domain
+                .place_tab(&session, &key, Placement::Tab, None, None)
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Err("the new session has no workspace to show in".into())
+    }
+
+    fn stop_old(&self, old: &str) -> Result<(), String> {
+        // By its own session id, through the host's own stop path: never a pattern.
+        super::pty::try_kill_session(&self.app, old)
+    }
+
+    fn take_over_identity(&self, label: &HolderLabel, old: &str, new: &str) -> Result<(), String> {
+        use codesense_pty_core::domain::PtySessionId;
+        use tauri::Manager;
+        let launch = self
+            .app
+            .try_state::<super::dashboard_launch::DashboardLaunchState>()
+            .ok_or("the launch registry isn't ready")?;
+        launch.take_handle(new, &label.handle, Some(&label.name), Some(old))?;
+        self.domain(new)?
+            .rename_tab(&PtySessionId::new(new), label.name.clone())
+            .map_err(|e| e.to_string())?;
+        // The tab carries its launch tags, so a restart restores the old handle.
+        tauri::async_runtime::block_on(super::dashboard_launch::tag_bound_launch(
+            &self.app, new,
+        ));
+        Ok(())
+    }
+
+    fn announce_swapped(&self, moved: &SwapMoved) {
+        use tauri::Emitter;
+        let payload = json!({
+            "role": moved.role,
+            "oldSession": moved.old_session,
+            "newSession": moved.new_session,
+            "at": moved.at,
+            "tokens": moved.tokens,
+            "slot": match moved.slot {
+                SlotMove::Inherited => "inherited",
+                SlotMove::Revealed => "revealed",
+            },
+        });
+        if let Err(e) = self.app.emit("role-swapped", payload) {
+            log::warn!(target: "agents::roles", "couldn't announce the swap of {}: {e}", moved.role);
         }
     }
 }
@@ -402,6 +516,9 @@ fn role_of(started: &Value) -> String {
     started["role"].as_str().unwrap_or_default().to_string()
 }
 
+/// How many looks a driver gives the tab and name to settle after the role moved.
+const SETTLING_LOOKS: u32 = 150;
+
 /// Move the swap of `role` along on the app's clock until it is over. The swap waits and
 /// never interrupts: each look either waits, hands the role over, or rolls the swap back.
 pub(crate) fn spawn_driver(
@@ -413,6 +530,7 @@ pub(crate) fn spawn_driver(
 ) {
     tauri::async_runtime::spawn(async move {
         let mut failures = 0;
+        let mut settling = 0;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(timers.poll.max(1) as u64)).await;
             let looked = async {
@@ -438,10 +556,22 @@ pub(crate) fn spawn_driver(
             }
             .await;
             match looked {
+                Ok(Tick::Waiting(Wait::Settling(wait))) => {
+                    failures = 0;
+                    settling += 1;
+                    if settling >= SETTLING_LOOKS {
+                        // Startup takes it up again from the journal.
+                        log::warn!(target: "agents::roles", "{role}: its tab and name are still settling ({wait:?}); will finish at the next start");
+                        break;
+                    }
+                }
                 Ok(Tick::Waiting(_)) => failures = 0,
                 Ok(Tick::Nothing) => break,
                 Ok(Tick::Transferred(_)) => {
                     log::info!(target: "agents::roles", "{role} moved to its new session");
+                }
+                Ok(Tick::Completed(moved)) => {
+                    log::info!(target: "agents::roles", "{role} now shows as {} ({:?})", moved.new_session, moved.slot);
                     break;
                 }
                 Ok(Tick::RolledBack(why)) => {
@@ -764,10 +894,13 @@ mod tests {
 
     #[test]
     fn a_host_that_cannot_read_typed_text_is_refused_in_plain_words() {
-        assert_eq!(refresh_refusal(Ok(false)), Ok(()));
+        let upgrade = Err("Context refresh needs an updated terminal server".to_string());
+        assert_eq!(refresh_refusal(Ok(false), true), Ok(()));
         assert_eq!(
-            refresh_refusal(Err("typed-text telemetry unavailable".into())),
-            Err("Context refresh needs an updated terminal server".to_string())
+            refresh_refusal(Err("typed-text telemetry unavailable".into()), true),
+            upgrade
         );
+        // A server that reads typed text but can't move a tab's place is refused too.
+        assert_eq!(refresh_refusal(Ok(false), false), upgrade);
     }
 }

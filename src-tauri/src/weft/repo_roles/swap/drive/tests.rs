@@ -9,6 +9,7 @@ fn timers() -> SwapTimers {
         reject_window: 3,
         drain_timeout: 600,
         poll: 2,
+        old_exit_wait: 30,
     }
 }
 

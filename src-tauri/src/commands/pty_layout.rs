@@ -574,6 +574,21 @@ fn recorded_workspace_folder(app: &tauri::AppHandle, session: &PtySessionId) -> 
         .worktree_path
 }
 
+/// The workspace holding `session`'s tab, as This Mac's hosts record it. Unknown until the
+/// webview has booted and read the layout.
+pub(crate) fn workspace_of_session(
+    app: &tauri::AppHandle,
+    session: &PtySessionId,
+) -> Option<WorkspaceKey> {
+    let boot = webview_boot()?;
+    pty_backend::layout_snapshots(app, &boot)
+        .ok()?
+        .into_iter()
+        .flat_map(|snapshot| snapshot.workspaces.into_iter())
+        .find(|(_, ws)| ws.tabs.iter().any(|tab| &tab.session == session))
+        .map(|(key, _)| key)
+}
+
 /// A `terminal_open_tab` request; the session id is the tab id.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
