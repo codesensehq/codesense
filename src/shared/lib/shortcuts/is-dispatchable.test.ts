@@ -33,9 +33,14 @@ const TILES_OFF_ONLY = new Set(["nav.open-teams", "viewer.toggle-pane-full-scree
 // An area's ▾ is offered only while its area is registered, which this state doesn't do
 // (`registry.area-switcher.test.ts` pins that gate for both areas).
 const AREA_GATED = new Set(["viewer.change-bottom-workspace", "viewer.change-right-workspace"]);
-// A panel's mode switch is offered only while that panel is a workspace slot, which this
-// state isn't (`panel-behaviour.test.ts` pins that gate).
-const BOTTOM_SLOT_GATED = new Set(["viewer.panel-mode-bottom", "viewer.panel-mode-right"]);
+// A panel's mode switch, and the right area's full screen, are offered only while that panel is a
+// workspace slot, which this state isn't (`panel-behaviour.test.ts` and `global-panes.test.ts`
+// pin those gates).
+const BOTTOM_SLOT_GATED = new Set([
+  "viewer.panel-mode-bottom",
+  "viewer.panel-mode-right",
+  "viewer.toggle-right-full-screen",
+]);
 const gated = (a: ShortcutAction) =>
   ITEM_GATED.has(a.id) ||
   TILES_OFF_ONLY.has(a.id) ||
@@ -70,6 +75,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "viewer.toggle-terminal",
   "viewer.toggle-nav",
   "viewer.toggle-right-pane",
+  "viewer.toggle-right-full-screen",
   "viewer.toggle-pane-full-screen",
   "viewer.toggle-console",
   "viewer.cycle-foreground-layout",
@@ -303,7 +309,7 @@ describe("isDispatchable", () => {
       expect(teamIds).toEqual([...TEAM_ALLOWED_ON_SETTINGS, ...TEAM_BLOCKED_ON_SETTINGS].sort());
       expect([...SETTINGS_TAB_BLOCKED].sort()).toEqual([...TEAM_BLOCKED_ON_SETTINGS].sort());
       for (const id of TEAM_ALLOWED_ON_SETTINGS) {
-        if (TILES_OFF_ONLY.has(id)) continue;
+        if (TILES_OFF_ONLY.has(id) || BOTTOM_SLOT_GATED.has(id)) continue;
         expect(isDispatchable(registered(id), state({ settingsPanelOpen: true })), id).toBe(true);
       }
       for (const id of TEAM_BLOCKED_ON_SETTINGS) {

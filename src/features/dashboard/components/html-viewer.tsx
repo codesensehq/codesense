@@ -2006,7 +2006,10 @@ export function HtmlViewer({
       if (type === "codesense:key-escape") {
         if (dispatchFrameKey({ key: "Escape", code: "Escape" })) return;
         const overlay = focusElement?.closest('[data-fullscreen="true"]');
-        if (overlay) requestOverlayExit(overlay);
+        // Esc never leaves a global pane's full screen (`data-esc-exits="false"`).
+        if (overlay) {
+          if (overlay.getAttribute("data-esc-exits") !== "false") requestOverlayExit(overlay);
+        }
         // A frame in the right bar open over the tiles closes it, as Esc does on the page.
         else if (focusElement?.closest('[data-tile-pane="over"]')) closePinOverlay();
         // A tile's frame hands focus back to its tile, not to the terminal beside the right pane.

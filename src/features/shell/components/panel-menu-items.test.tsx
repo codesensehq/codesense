@@ -97,9 +97,11 @@ describe.each(Object.keys(MENUS))("PanelMenuItems in a %s", (name) => {
     expect(useViewerStore.getState().rightPaneOpen).toBe(false);
   });
 
-  it("has no rows past the modes for the bottom", () => {
+  it("has one row past the modes for the bottom: its full screen, and back", () => {
     open("bottom");
     expect(screen.getAllByRole("menuitemradio")).toHaveLength(2);
-    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Full screen/ }));
+    expect(useViewerStore.getState().layoutMode).toBe("console");
   });
 });

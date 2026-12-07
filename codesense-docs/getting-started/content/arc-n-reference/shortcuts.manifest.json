@@ -168,6 +168,13 @@
           "menu": "View → Toggle Right Pane"
         },
         {
+          "id": "viewer.toggle-right-full-screen",
+          "label": "Toggle Right Area Full Screen",
+          "mac": "⌥⌘J",
+          "winLinux": "Ctrl+Alt+J",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.toggle-console",
           "label": "Toggle Console",
           "mac": "⌘⇧\\",

@@ -200,12 +200,12 @@ describe("⌘\\", () => {
     }
   });
 
-  it("the full-screen toggle still does nothing and is not listed with the bottom slot", () => {
+  it("the full-screen toggle fills the window with the bottom slot, and is listed", () => {
     useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
     try {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-console");
-      expect(action?.available?.()).toBe(false);
-      expect(action?.unlisted?.()).toMatch(/^The bottom slot [^.]*; drag its top edge [^.]*\.$/);
+      expect(action?.available?.() ?? true).toBe(true);
+      expect(action?.unlisted?.()).toBeUndefined();
     } finally {
       useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: false });
     }

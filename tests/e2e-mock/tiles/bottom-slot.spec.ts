@@ -21,7 +21,7 @@ import { leaf, split } from "./fixtures/tile-host";
  * the pane. Its top edge resizes it up over main to main's 80px floor and collapses it as the pane's
  * border did, staying as the way back while it is hidden; the size is the saved split. A file, an agent and a
  * terminal open into it and work there, and a running terminal's close asks first. A saved
- * full-screen CLI still shows the slot; a saved hidden one starts it hidden.
+ * full-screen CLI starts it full screen, and ⌘⇧\ gives main back; a saved hidden one starts it hidden.
  *
  * With main's slot on too (`tilesMainWorkspace`), main is the primary area: the foreground's tiles,
  * strip and opens are main's, and the bottom, bound to nothing, is its one line.
@@ -203,7 +203,7 @@ const hostPlaces = (page: Page) =>
     ),
   );
 
-test("the bottom is the slot: the strip on top, the tiles under it, and no full screen @p0", async ({
+test("the bottom is the slot: the strip on top, the tiles under it, and ⌘⇧\\ fills the window with it @p0", async ({
   page,
 }) => {
   await openSlot(page);
@@ -227,17 +227,17 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
     const stripBox = (await strip.boundingBox())!;
     const hostBox = (await page.locator("[data-tile-host-mount]").boundingBox())!;
     expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(hostBox.y + 1);
-    await expect(page.getByRole("button", { name: "Full screen" })).toHaveCount(0);
-    await expect(page.getByTestId("cli-chrome-console-toggle")).toHaveCount(0);
-    // No full screen: main keeps its height. From outside any terminal, since off macOS a
-    // terminal's ⌘\ answers to ⌘⇧\.
+    // ⌘⇧\ fills the window with the slot, hiding main; the same key gives main its height back.
+    // From outside any terminal, since off macOS a terminal's ⌘\ answers to ⌘⇧\.
     const before = (await mainFrame(page).boundingBox())!.height;
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+    await expect(mainFrame(page)).toBeHidden();
+    expect(await page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode)).toBe(
+      "console",
+    );
+    await page.keyboard.press("ControlOrMeta+Shift+Backslash");
     await expect(mainFrame(page)).toBeVisible();
-    expect(
-      await page.evaluate(() => window.__stores!.useViewerStore.getState().layoutMode),
-    ).not.toBe("console");
     expect((await mainFrame(page).boundingBox())!.height).toBeCloseTo(before, 0);
     await expect(
       page.getByRole("button", { name: "Bottom pane: no workspace. Pick a workspace" }),
@@ -262,15 +262,17 @@ test("the bottom is the slot: the strip on top, the tiles under it, and no full 
   const sectionBox = (await section(page).boundingBox())!;
   expect(sectionBox.y + sectionBox.height).toBeGreaterThan(950 - 40);
 
-  // No full screen, and the edge is a separator: ⌘⇧\ doesn't hide the slot.
-  await expect(page.getByRole("button", { name: "Full screen" })).toHaveCount(0);
-  await expect(page.getByTestId("cli-chrome-console-toggle")).toHaveCount(0);
+  // The edge is a separator: ⌘⇧\ fills the window with the slot, and back returns its height.
   await expect(edge(page)).not.toHaveAttribute("aria-expanded");
   const before = await height(page, "terminal-section");
   // From outside the slot's terminal, which answers ⌘⇧\ as its ⌘\ off macOS.
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+  await expect(page.getByTestId("workbench-viewer-region")).toBeHidden();
   await expect(section(page)).toBeVisible();
+  expect(await height(page, "terminal-section")).toBeGreaterThan(before + 100);
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+  await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
   expect(await height(page, "terminal-section")).toBeCloseTo(before, 0);
   expect(await hostPlaces(page)).toEqual(["slot"]);
 });
@@ -949,7 +951,7 @@ test("a saved hidden CLI starts the slot hidden, with a way back on screen @p1",
   await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
 });
 
-test("a saved full screen CLI still shows the slot at its saved size, and opens leave it showing @p1", async ({
+test("a saved full screen CLI is the slot's full screen, and back returns the saved size @p1", async ({
   page,
 }) => {
   await savedCliChrome(page, { layoutMode: "console", visible: true, splitRatio: 0.6 });
@@ -959,29 +961,18 @@ test("a saved full screen CLI still shows the slot at its saved size, and opens 
       const s = window.__stores!.useViewerStore.getState();
       return { layoutMode: s.layoutMode, ratio: s.terminalSplitRatio };
     });
-  expect((await state()).ratio).toBe(0.6);
-  await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
+  expect(await state()).toEqual({ layoutMode: "console", ratio: 0.6 });
+  // Full screen: main gives way and the slot fills the column.
+  await expect(page.getByTestId("workbench-viewer-region")).toBeHidden();
   await expect(section(page)).toBeVisible();
-  // The foreground's place: main's slot, at main's height, or the bottom at its saved size.
-  const placeHeight = async () => (await (await place(page)).boundingBox())!.height;
-  const shown = await placeHeight();
-  expect(shown).toBeGreaterThan(SLOT_FLOOR);
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(950 - 140);
 
-  await holdLayout(page, TEAM_KEY);
-  expect(
-    (
-      await openInTile(
-        page,
-        { kind: "shell", tabId: SHELL },
-        { beside: CONTENT_WS, axis: "row", side: "after" },
-      )
-    ).status,
-  ).toBe("opened");
-  await expect(page.locator(`[data-tile-body="${SHELL}"] .xterm`)).toHaveCount(1);
-  await expect(section(page)).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
   await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
-  expect(await placeHeight()).toBeCloseTo(shown, -1);
-  expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
+  expect(await state()).toEqual({ layoutMode: "shared", ratio: 0.6 });
+  // At the saved size.
+  await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
 });
 
 test("the strip's + opens a new workspace in the slot, focused @p1", async ({ page }) => {

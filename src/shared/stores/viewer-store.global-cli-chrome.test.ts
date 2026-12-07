@@ -500,7 +500,7 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     useViewerStore.getState().reopenSoftClosedWorkspace(TEAM_A, "A-2");
     expect(chrome()).toMatchObject({ layoutMode: "shared", lastTerminalMode: "shared" });
   });
-  it("the bottom slot hides with a saved hidden CLI, shows over a full-screen one, and saves no slot", async () => {
+  it("the bottom slot hides with a saved hidden CLI, fills the window for a full-screen one, and saves no slot", async () => {
     try {
       for (const cliChrome of [
         { layoutMode: "viewer", visible: false },
@@ -512,10 +512,12 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         const shown = (on = true) => {
           const s = useViewerStore.getState();
           expect(isTerminalColumnShown(s), cliChrome.layoutMode).toBe(on);
-          expect(isTerminalSplitShown(s), cliChrome.layoutMode).toBe(on);
-          expect(isConsoleLayout(s), cliChrome.layoutMode).toBe(false);
+          expect(isTerminalSplitShown(s), cliChrome.layoutMode).toBe(
+            on && cliChrome.layoutMode !== "console",
+          );
+          expect(isConsoleLayout(s), cliChrome.layoutMode).toBe(cliChrome.layoutMode === "console");
         };
-        // Hidden, as ⌘\\ hid the pane; full screen shows as the split.
+        // Hidden, as ⌘\\ hid the pane; a saved full screen is the slot's full screen.
         shown(cliChrome.layoutMode !== "viewer");
         // Turning the slot on writes none of the saved chrome.
         expect(chrome()).toMatchObject({ layoutMode: cliChrome.layoutMode });
@@ -560,7 +562,7 @@ describe("D39: the CLI chrome is one setting for every team", () => {
     }
   });
 
-  it("with the slot over a saved hidden or full-screen CLI, ⌘` cycles viewer and slot and writes no layout", () => {
+  it("with the slot over a saved hidden or full-screen CLI, ⌘` cycles what shows and writes no layout", () => {
     try {
       for (const layoutMode of ["viewer", "console"] as const) {
         useViewerStore.setState({ layoutMode, rightPaneOpen: false });
@@ -568,10 +570,12 @@ describe("D39: the CLI chrome is one setting for every team", () => {
         expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toHaveLength(1);
         useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true });
         const setLayoutMode = vi.spyOn(useViewerStore.getState(), "setLayoutMode");
-        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual(["file", "terminal"]);
+        // Full screen hides main, as the classic pane's does.
+        const main = layoutMode === "console" ? [] : ["file"];
+        expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual([...main, "terminal"]);
         useViewerStore.setState({ rightPaneOpen: true });
         expect(cyclePanesOf(useViewerStore.getState()), layoutMode).toEqual([
-          "file",
+          ...main,
           "terminal",
           "scratch-note",
         ]);

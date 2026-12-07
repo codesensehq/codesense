@@ -131,7 +131,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // Hide or show the file area: + 1 (viewer.toggle-file-area — ⌥⌘B).
     // Toggle a file's Metadata: + 1 (viewer.toggle-file-metadata — ⌥⌘P).
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
-    expect(SHORTCUT_ACTIONS).toHaveLength(126);
+    // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
+    expect(SHORTCUT_ACTIONS).toHaveLength(127);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -536,9 +537,9 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(openCodesenseDocs).toHaveBeenCalledTimes(1);
   });
 
-  it("has ONE what-needs-you chord: the ⌘⌥J variant is retired", () => {
+  it("has ONE what-needs-you chord: the ⌘⌥J variant is retired and is the right area's full screen", () => {
     expect(SHORTCUT_ACTIONS.some((a) => a.id === "viewer.jump-next-needs-you-tab")).toBe(false);
-    expect(findConflict("CmdOrCtrl+Alt+J", {}, "")).toBeNull();
+    expect(findConflict("CmdOrCtrl+Alt+J", {}, "")).toBe("viewer.toggle-right-full-screen");
   });
 
   it("marks every terminal tab verb ⌘-only on macOS", () => {
@@ -631,9 +632,10 @@ describe("SHORTCUT_ACTIONS", () => {
   });
 
   it("every action has menuPath set, except those with no native menu item", () => {
-    // Party chat (⌥⌘G), New in Context (⌥⌘N) and Toggle File Metadata (⌥⌘P) have no item in the
-    // native menu, so no path that names one.
+    // Party chat (⌥⌘G), New in Context (⌥⌘N), Toggle File Metadata (⌥⌘P) and the right area's
+    // full screen (⌥⌘J) have no item in the native menu, so no path that names one.
     const notInMenu = new Set([
+      "viewer.toggle-right-full-screen",
       "viewer.open-group-chat",
       "nav.new-in-context",
       "viewer.toggle-file-metadata",

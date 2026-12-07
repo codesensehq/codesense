@@ -57,15 +57,17 @@ describe("the bottom slot", () => {
     { layoutMode: null, terminalVisible: false },
   ];
 
-  it("shows as a split unless hidden, and is never full screen", () => {
+  it("shows as a split unless hidden or full screen, which hides main and the divider", () => {
     for (const saved of SAVED) {
       const s = { ...saved, ...slot };
       // ⌘\ hides it as it hid the pane: the collapsed (viewer) layout.
       const shown = saved.layoutMode !== "viewer";
       expect(isBottomSlot(s), JSON.stringify(saved)).toBe(true);
       expect(isTerminalColumnShown(s), JSON.stringify(saved)).toBe(shown);
-      expect(isTerminalSplitShown(s), JSON.stringify(saved)).toBe(shown);
-      expect(isConsoleLayout(s), JSON.stringify(saved)).toBe(false);
+      // Full screen is the `console` layout, as in the classic pane: no split, and main hidden.
+      const full = saved.layoutMode === "console";
+      expect(isTerminalSplitShown(s), JSON.stringify(saved)).toBe(shown && !full);
+      expect(isConsoleLayout(s), JSON.stringify(saved)).toBe(full);
       expect(isTerminalVisible(s), JSON.stringify(saved)).toBe(shown);
     }
   });
