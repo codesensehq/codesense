@@ -2,7 +2,7 @@
 /**
  * Which tab the nav's Agents section shows, Agent management or Live agents, and the way to open
  * Live from anywhere (the ended-agent toast, the reveal paths). Per window and not persisted: a
- * new window starts on Agent management.
+ * new window starts on Live agents.
  */
 import { create } from "zustand";
 
@@ -18,7 +18,7 @@ export const useAgentsNavTabStore = create<{
   history: boolean;
   /** Bumped by each open request, so a repeat of the same request is seen. */
   nonce: number;
-}>(() => ({ tab: "management", history: false, nonce: 0 }));
+}>(() => ({ tab: "live", history: false, nonce: 0 }));
 
 /** Open Agents ▸ Live agents: in its run history with `history`, narrowed to one agent with
  *  `agentKey` (the same chip the dock's reveal sets). Shows no bottom pane or dock. */

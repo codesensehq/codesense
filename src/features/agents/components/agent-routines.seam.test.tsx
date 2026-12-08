@@ -23,6 +23,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { MachineSummary } from "@/tauri/commands";
 
 import { resetAgentsStoreForTests } from "../stores/agents-store";
+import { SidebarAgentsListFixture } from "./sidebar-agents-list-fixture";
 import { AgentsTab } from "./agents-tab";
 
 /**
@@ -150,6 +151,7 @@ const rowOf = (key: string) =>
 async function openAgent(key: string, name: string) {
   render(
     <TooltipProvider>
+      <SidebarAgentsListFixture />
       <AgentsTab filePath="virtual://agents" teamContentPath="" />
     </TooltipProvider>,
   );

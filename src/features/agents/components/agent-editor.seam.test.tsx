@@ -16,6 +16,7 @@ import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import { resetAgentsStoreForTests, useAgentsStore } from "../stores/agents-store";
+import { SidebarAgentsListFixture } from "./sidebar-agents-list-fixture";
 import { AgentsTab } from "./agents-tab";
 import { applyAgentDefinitions } from "../lib/agent-definitions";
 import { liveHub, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
@@ -47,6 +48,7 @@ function mount(options: Parameters<typeof createMockAgents>[1] = {}) {
   w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   render(
     <TooltipProvider>
+      <SidebarAgentsListFixture />
       <AgentsTab filePath="virtual://agents" teamContentPath="/content/acme/backend" />
     </TooltipProvider>,
   );
