@@ -22,7 +22,7 @@ const pane = (id: "management" | "live") =>
 describe("NavAgentsSection", () => {
   beforeEach(() => {
     counts.needsYou = 0;
-    useAgentsNavTabStore.setState({ tab: "management", history: false, nonce: 0 });
+    useAgentsNavTabStore.setState({ tab: "live", history: false, nonce: 0 });
   });
 
   it("offers both tabs, always available, with no count when nothing needs you", () => {
@@ -33,13 +33,27 @@ describe("NavAgentsSection", () => {
     expect(tab("Live agents").hasAttribute("disabled")).toBe(false);
   });
 
+  it("opens a new window on Live agents, focusable first; management is one click away", async () => {
+    const { openAgentManagement } = await import("../lib/agents-nav-tab");
+    useAgentsNavTabStore.setState(useAgentsNavTabStore.getInitialState());
+    render(<NavAgentsSection teamKey="org:team" />);
+    expect(tab("Live agents").getAttribute("aria-selected")).toBe("true");
+    expect(tab("Live agents").getAttribute("tabindex")).toBe("0");
+    expect(tab("Agent management").getAttribute("tabindex")).toBe("-1");
+    fireEvent.click(tab("Agent management"));
+    expect(tab("Agent management").getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(tab("Live agents"));
+    act(() => openAgentManagement());
+    expect(tab("Agent management").getAttribute("aria-selected")).toBe("true");
+  });
+
   it("keeps two separate lists: switching only hides the other", () => {
     render(<NavAgentsSection teamKey="org:team" />);
-    expect(pane("management")?.hidden).toBe(false);
-    expect(pane("live")?.hidden).toBe(true);
-    fireEvent.click(tab("Live agents"));
     expect(pane("management")?.hidden).toBe(true);
     expect(pane("live")?.hidden).toBe(false);
+    fireEvent.click(tab("Agent management"));
+    expect(pane("management")?.hidden).toBe(false);
+    expect(pane("live")?.hidden).toBe(true);
     expect(pane("management")?.textContent).toBe("saved agents");
     expect(pane("live")?.textContent).toBe("running sessions");
   });
@@ -52,15 +66,15 @@ describe("NavAgentsSection", () => {
 
   it("moves between tabs with the arrow, Home and End keys, on a roving tab stop", () => {
     render(<NavAgentsSection teamKey="org:team" />);
-    const management = tab("Agent management");
-    expect(management.getAttribute("tabindex")).toBe("0");
-    expect(tab("Live agents").getAttribute("tabindex")).toBe("-1");
-    fireEvent.keyDown(management, { key: "ArrowRight" });
-    expect(tab("Live agents").getAttribute("aria-selected")).toBe("true");
-    fireEvent.keyDown(tab("Live agents"), { key: "Home" });
+    const live = tab("Live agents");
+    expect(live.getAttribute("tabindex")).toBe("0");
+    expect(tab("Agent management").getAttribute("tabindex")).toBe("-1");
+    fireEvent.keyDown(live, { key: "Home" });
     expect(tab("Agent management").getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(tab("Agent management"), { key: "End" });
     expect(tab("Live agents").getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(tab("Live agents"), { key: "ArrowLeft" });
+    expect(tab("Agent management").getAttribute("aria-selected")).toBe("true");
   });
 
   it("opens Live when asked from elsewhere, in its history when it says so", async () => {

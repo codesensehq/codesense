@@ -5,8 +5,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * The redesigned Agents tab (SV-AGP-13) in a real browser, against the frontend mock backend
- * (`?scenario=onboarded&agents=team`, whose Triage has two live sessions and a spend cap): the list, an agent's Overview, Running, Edit with the Model field,
- * the launch window, New agent, Schedule and Roles, in light and dark. Each stop saves a
+ * (`?scenario=onboarded&agents=team`, whose Triage has two live sessions and a spend cap): the empty state, an agent's Overview, Running, Edit with the Model field,
+ * the launch window, Schedule and Roles, in light and dark. Each stop saves a
  * screenshot to `test-results/agp13/` (or `AGP13_SHOTS`) for the design review.
  *
  * `CI=1 PORT=<free port> pnpm test:e2e:mock tests/e2e-mock/agents-tab.spec.ts`
@@ -28,7 +28,22 @@ async function openAgentsTab(page: Page, scheme: "light" | "dark") {
   // The team world also fills the bottom agents pane; hide it so the tab has the window.
   await page.waitForFunction(() => !!window.__stores?.useViewerStore);
   await page.evaluate(() => window.__stores!.useViewerStore.setState({ terminalVisible: false }));
-  await expect(page.getByTestId("agent-row").first()).toBeVisible();
+  // The tab shows a definition only: the list and New agent live in the sidebar's Agents section.
+  await expect(page.getByTestId("agent-detail-empty")).toContainText("Agents list in the sidebar");
+  await expect(page.getByTestId("agent-row")).toHaveCount(0);
+}
+
+/** Selects the Triage agent the way the sidebar's list does: through `showAgent`. */
+async function showTriage(page: Page) {
+  await page.evaluate(async () => {
+    const { useAgentsStore } = await import("/src/features/agents/stores/agents-store.ts");
+    const { showAgent } = await import("/src/features/agents/components/agents-tab-nav.ts");
+    const find = () => useAgentsStore.getState().rows?.find((r) => r.key.endsWith("/triage"))?.key;
+    for (let i = 0; i < 100 && !find(); i++) await new Promise((r) => setTimeout(r, 100));
+    const key = find();
+    if (!key) throw new Error("no Triage agent in the mock team");
+    showAgent(key);
+  });
 }
 
 async function shot(page: Page, scheme: string, name: string) {
@@ -40,15 +55,13 @@ for (const scheme of ["light", "dark"] as const) {
   test(`the Agents tab, ${scheme}`, async ({ page }) => {
     await openAgentsTab(page, scheme);
 
-    // The list: Mine first, then each team; every row reads runtime, model and account.
-    const list = page.getByTestId("agent-list");
-    await expect(list).toBeVisible();
-    const triage = page.locator('[data-testid="agent-row"][data-agent-key$="/triage"]');
-    await expect(triage.getByTestId("agent-row-line")).toContainText(/Claude/);
-    await shot(page, scheme, "1-list");
+    // No list in the tab: it opens empty, then on the agent the sidebar's list selected.
+    await expect(page.getByTestId("agent-list")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New agent" })).toHaveCount(0);
+    await shot(page, scheme, "1-empty");
+    await showTriage(page);
 
     // Overview: the profile header, its four facts and the fact sheet, spend meter included.
-    await triage.getByRole("button", { name: /^Open / }).click();
     await expect(page.getByTestId("agent-overview")).toBeVisible();
     await expect(page.getByTestId("agent-strip-runs-on")).toBeVisible();
     await expect(page.getByTestId("agent-fact-tools")).toBeVisible();
@@ -81,13 +94,6 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.getByTestId("agent-instance").first()).toBeVisible();
     await page.waitForTimeout(150);
     await shot(page, scheme, "3-running");
-
-    // The running count is a link: it stays visible and clickable while the row is hovered.
-    await triage.hover();
-    await expect(triage.getByTestId("agent-running-action")).toBeVisible();
-    await expect(triage.getByTestId("agent-running")).toBeHidden();
-    await expect(triage.getByTestId("agent-row-launch")).toBeVisible();
-    await page.mouse.move(700, 600);
 
     // Edit: sections, the Model field and the save bar's count.
     await page.getByRole("tab", { name: "Edit" }).click();
@@ -131,15 +137,6 @@ for (const scheme of ["light", "dark"] as const) {
     await shot(page, scheme, "5-launch-branch");
     await page.keyboard.press("Escape");
     await expect(sheet).toBeHidden();
-
-    // New agent: who can use it, then a template or a blank agent.
-    await page.getByRole("button", { name: "New agent" }).click();
-    const dialog = page.getByTestId("new-agent-dialog");
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId("new-agent-blank")).toBeVisible();
-    await shot(page, scheme, "6-new-agent");
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
 
     // Schedule.
     await page.getByTestId("agents-view-schedule").click();

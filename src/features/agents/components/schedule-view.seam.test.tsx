@@ -25,6 +25,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { MachineSummary } from "@/tauri/commands";
 
 import { resetAgentsStoreForTests, useAgentsStore } from "../stores/agents-store";
+import { SidebarAgentsListFixture } from "./sidebar-agents-list-fixture";
 import { AgentsTab } from "./agents-tab";
 
 /**
@@ -131,6 +132,7 @@ afterEach(() => {
 function renderTab() {
   return render(
     <TooltipProvider>
+      <SidebarAgentsListFixture />
       <AgentsTab filePath="virtual://agents" teamContentPath="" />
     </TooltipProvider>,
   );
@@ -308,14 +310,16 @@ describe("Agents | Schedule", () => {
     const tabs = screen.getByRole("tablist", { name: "Agents tab views" });
     const agents = within(tabs).getByRole("tab", { name: "Agents" });
     expect(agents.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("button", { name: /New agent/ })).toBeTruthy();
+    // New agent lives in the sidebar list, not in the tab, in either view.
+    const inTab = within(screen.getByTestId("agents-tab"));
+    expect(inTab.queryByRole("button", { name: /New agent/ })).toBeNull();
     // Unassigned + the unknown and undelivered latest runs: 3.
     const schedule = await within(tabs).findByRole("tab", { name: "Schedule, 3 need attention" });
     fireEvent.keyDown(agents, { key: "ArrowRight" });
     await waitFor(() => expect(schedule.getAttribute("aria-selected")).toBe("true"));
     expect(document.activeElement).toBe(schedule);
     const scheduleView = await screen.findByTestId("schedule-view");
-    expect(screen.queryByRole("button", { name: /New agent/ })).toBeNull();
+    expect(inTab.queryByRole("button", { name: /New agent/ })).toBeNull();
     // The needs-attention filter is offered once, in the Schedule's own header, never in the
     // tab strip above it; and its chip does the same when it is on.
     const offer = within(scheduleView).getByRole("button", {

@@ -80,7 +80,7 @@ export function AgentDetailPane({ contentRoot }: { contentRoot: string }) {
         className="pt-24"
         icon={<Users />}
         title="Select an agent"
-        body="Pick one on the left to see what it does, what it runs on and what is running it."
+        body="Pick one in the Agents list in the sidebar to see what it does, what it runs on and what is running it."
       />
     );
   }

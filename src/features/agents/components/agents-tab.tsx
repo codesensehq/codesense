@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { useRoleEditorStore } from "../stores/role-editor-store";
 import { RolesView, RoleLeaveGuard } from "./roles-view";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Plus } from "lucide-react";
+import { useEffect, useMemo } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { InlineAlert } from "@/components/ui/inline-alert";
-import { AppButton as Button } from "@/shared/components/app-button";
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
 import type { CommonViewerProps } from "@/shared/lib/viewer-file-type";
 import type { AgentRow } from "@/tauri/commands";
@@ -23,8 +21,6 @@ import { useAgentsStore, watchAgentList, type AgentsTabView } from "../stores/ag
 import { switchView } from "./agents-tab-nav";
 import { ScheduleView } from "./schedule-view";
 import { AgentDetailPane } from "./agent-detail";
-import { AgentList } from "./agent-list";
-import { NewAgentDialog } from "./new-agent-dialog";
 import { isConsoleLayout } from "@/features/viewer/lib/terminal-column";
 
 /** What a delete confirm says: a teammate's personal routine using the agent can't be seen
@@ -34,8 +30,8 @@ export const DELETE_WARNING =
 
 /**
  * The Agents tab (`virtual://agents`): your agents and your teams', each in a sentence,
- * with which of your accounts runs it, what uses it and what is running it. The list sits
- * on the left in a fixed order; the selected agent opens on the right.
+ * with which of your accounts runs it, what uses it and what is running it. It shows only the
+ * selected agent's definition; the list of agents is the left nav's Agents section.
  */
 export function AgentsTab({
   teamContentPath,
@@ -64,12 +60,10 @@ export function AgentsTab({
   const dismiss = useAgentsStore((s) => s.dismissActionError);
   const notice = useAgentsStore((s) => s.notice);
   const dismissNotice = useAgentsStore((s) => s.dismissNotice);
-  const [confirmDelete, setConfirmDelete] = useState<AgentRow | null>(null);
   const pendingLeave = useAgentsStore((s) => s.pendingLeave);
   const confirmLeave = useAgentsStore((s) => s.confirmLeave);
   const cancelLeave = useAgentsStore((s) => s.cancelLeave);
   const creating = useAgentsStore((s) => s.creating);
-  const [newAgentOpen, setNewAgentOpen] = useState(false);
   const tabView = useAgentsStore((s) => s.tabView);
   const now = useNowClock(30_000);
   return (
@@ -135,7 +129,6 @@ export function AgentsTab({
         onConfirm={confirmRoutineLeave}
         testId="routine-discard-confirm"
       />
-      <AgentDeleteConfirm row={confirmDelete} onClose={() => setConfirmDelete(null)} />
       <ConfirmActionDialog
         open={pendingLeave !== null}
         onOpenChange={(open) => {
@@ -154,20 +147,7 @@ export function AgentsTab({
         testId="agent-discard-confirm"
       />
       <RoleLeaveGuard />
-      <AgentsTabHeader>
-        {tabView === "agents" && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={creating}
-            onClick={() => setNewAgentOpen(true)}
-          >
-            <Plus />
-            New agent
-          </Button>
-        )}
-      </AgentsTabHeader>
-      <NewAgentDialog open={newAgentOpen} onClose={() => setNewAgentOpen(false)} />
+      <AgentsTabHeader />
       {tabView === "roles" ? (
         <div id="agents-panel-roles" role="tabpanel" className="flex min-h-0 flex-1">
           <RolesView />
@@ -178,9 +158,6 @@ export function AgentsTab({
         </div>
       ) : (
         <div id="agents-panel-agents" role="tabpanel" className="flex min-h-0 flex-1">
-          <div className="flex w-[min(25rem,45%)] shrink-0 flex-col border-r border-border">
-            <AgentList onDelete={setConfirmDelete} />
-          </div>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
             <AgentDetailPane contentRoot={teamContentPath} />
           </div>
@@ -228,9 +205,8 @@ const VIEWS: { id: AgentsTabView; label: string }[] = [
   { id: "roles", label: "Roles" },
 ];
 
-/** The tab's header: the Agents | Schedule switch, the Schedule filter, and the view's one
- *  primary action (design §4.1). */
-function AgentsTabHeader({ children }: { children: ReactNode }) {
+/** The tab's header: the Agents | Schedule | Roles switch. */
+function AgentsTabHeader() {
   const tabView = useAgentsStore((s) => s.tabView);
   const seen = useAgentsStore((s) => s.seenRuns);
   const rows = useRoutinesStore((s) => s.rows);
@@ -275,7 +251,6 @@ function AgentsTabHeader({ children }: { children: ReactNode }) {
           );
         })}
       </LineTabs>
-      <div className="ml-auto flex items-center">{children}</div>
     </div>
   );
 }
