@@ -70,7 +70,13 @@ async fn run<R: tauri::Runtime>(
         return Err("codesense calls run in the page bridge".into());
     }
     let result = match frame_hub(&app, &frame).await {
-        Ok(hub) => mcp_call::hub_op(&hub, &frame.grant.dashboard, &server, op).await,
+        Ok(hub) => {
+            let caller = crate::mcp::hub::Caller::Tile {
+                dashboard: frame.grant.dashboard.clone(),
+                grants: frame.effective_grant.clone(),
+            };
+            mcp_call::hub_op(&hub, &caller, &server, op).await
+        }
         Err(error) => Err(error),
     };
     Ok(result.unwrap_or_else(|error| error.to_value()))
