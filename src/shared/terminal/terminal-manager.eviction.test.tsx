@@ -425,6 +425,17 @@ describe("restore look", () => {
     expect(active.viewportY).toBe(active.baseY);
   });
 
+  it("restore_look: an eviction under a covering chat never says Restoring session…", async () => {
+    const m = newManager();
+    const el = slot();
+    await shownThenHidden(m, el);
+    // The pane is visible, but its chat covers the terminal: the panel passes `visible && !covered`.
+    const { result } = renderHook(() => useEvictedRestore("s1", false, () => {}, m));
+    act(() => void expect(m.evict("s1")).toBe(true));
+    await act(() => vi.advanceTimersByTimeAsync(PANE_SPINNER_DELAY_MS * 3));
+    expect(result.current.label).toBe(false);
+  });
+
   it("restore_look: a slow restore says Restoring session… until it lands", async () => {
     const m = newManager();
     const el = slot();

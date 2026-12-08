@@ -44,3 +44,16 @@ export function forgetFreshOpen(sessionId: string): void {
 export function isFreshOpen(sessionId: string): boolean {
   return freshOpens.has(sessionId);
 }
+
+const painted = new Set<string>();
+
+/** `sessionId` drew a frame in this run: it is live, so no later rebuild, eviction or remount of
+ *  its pane is a restore. */
+export function notePainted(sessionId: string): void {
+  painted.add(sessionId);
+}
+
+/** Whether `sessionId` has drawn a frame in this run. */
+export function hasPainted(sessionId: string): boolean {
+  return painted.has(sessionId);
+}
