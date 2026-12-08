@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { AgentRowFace } from "@/features/notes/components/agent-row-face";
 import { openRoutines } from "@/features/routines/routines-virtual-tab";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import type { AgentRow } from "@/tauri/commands";
@@ -51,11 +52,17 @@ import { BuiltinBadge, RuntimeBadge } from "./agent-bits";
 import { localMachineLabel } from "@/shared/lib/local-machine";
 
 function PlaceLine({ row }: { row: AgentRow }) {
+  // Tiles on, no team or org is named: Mine, or Shared.
+  const teamless = useTilesFlag() === true;
   const Icon = row.scope === "personal" ? User : Users;
   return (
     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
       <Icon aria-hidden="true" className="size-3" />
-      {row.scope === "personal" ? "Mine · only you" : `${placeLabel(row)} · shared`}
+      {row.scope === "personal"
+        ? "Mine · only you"
+        : teamless
+          ? "Shared"
+          : `${placeLabel(row)} · shared`}
     </span>
   );
 }

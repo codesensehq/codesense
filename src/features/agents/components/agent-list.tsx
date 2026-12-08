@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { useOrgStore } from "@/shared/stores/org-store";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { showAgent } from "./agents-tab-nav";
 import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from "react";
@@ -40,7 +41,12 @@ import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
 import { ConfirmActionDialog } from "@/features/settings/components/confirm-action-dialog";
 import type { AgentRow, RoutineRow } from "@/tauri/commands";
 
-import { groupAgents, isBuiltin, type AgentTeamGroup } from "../lib/agent-display";
+import {
+  groupAgents,
+  inOpenContextRepo,
+  isBuiltin,
+  type AgentTeamGroup,
+} from "../lib/agent-display";
 import {
   agentRowLineParts,
   agentRowStatus,
@@ -97,6 +103,7 @@ export function AgentList({
   const setIncludeArchived = useAgentsStore((s) => s.setIncludeArchived);
   // Tiles on, the list is flat: no Mine or team headings.
   const flat = useTilesFlag() === true;
+  const activeOrg = useOrgStore((s) => s.activeOrgSlug);
   if (rows === null) {
     return listError ? (
       <InlineAlert
@@ -110,7 +117,9 @@ export function AgentList({
       <AgentListSkeleton />
     );
   }
-  const { mine, teams } = groupAgents(filter ? rows.filter(filter) : rows);
+  // Tiles on, only the open context repo's agents (and Mine) show; the store keeps every row.
+  const shown = flat ? rows.filter((r) => inOpenContextRepo(r, activeOrg)) : rows;
+  const { mine, teams } = groupAgents(filter ? shown.filter(filter) : shown);
   const empty = mine.length === 0 && teams.length === 0;
   const count = mine.length + teams.reduce((n, g) => n + g.rows.length, 0);
   return (

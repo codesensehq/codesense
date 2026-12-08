@@ -22,6 +22,17 @@ describe("WhoCanUseItField — one field for scratch vs team (SLW-PT-21)", () =>
     expect(onChange).toHaveBeenCalledWith(ONLY_ME);
   });
 
+  it("teamless: Personal and one shared choice, with no team name in the hint", () => {
+    render(
+      <WhoCanUseItField value="acme/ctx:default" onChange={() => {}} teams={TEAMS} teamless />,
+    );
+    expect(screen.getByRole("option", { name: "Personal" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Only me" })).toBeNull();
+    expect(screen.getByTestId("who-can-use-it-hint")).toHaveTextContent(
+      "Anyone with this repo can use it.",
+    );
+  });
+
   it("Only me says where it goes", () => {
     render(<WhoCanUseItField value={ONLY_ME} onChange={() => {}} teams={TEAMS} />);
     expect(screen.getByTestId("who-can-use-it-hint")).toHaveTextContent(

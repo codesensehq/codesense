@@ -25,4 +25,13 @@ describe("agentFilter", () => {
     expect(names("team:acme")).toEqual(["Reviewer", "Planner"]);
     expect(names("team:web stories")).toEqual([]);
   });
+
+  it("with tiles on (teamless), team: is plain text and matches no agent", () => {
+    const keep = agentFilter("team:api", true)!;
+    expect(rows.filter((r) => keep(r))).toEqual([]);
+    const text = agentFilter("diffs team:web", true)!;
+    expect(rows.filter((r) => text(r))).toEqual([]);
+    const plain = agentFilter("reads diffs", true)!;
+    expect(rows.filter((r) => plain(r)).map((r) => r.name)).toEqual(["Reviewer"]);
+  });
 });

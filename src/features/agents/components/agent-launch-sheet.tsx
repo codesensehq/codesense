@@ -109,7 +109,14 @@ import {
 } from "@/tauri/commands";
 
 import { useLaunchStories } from "../lib/use-launch-stories";
-import { groupAgents, placeLabel, runtimeLabel, accountLine } from "../lib/agent-display";
+import {
+  groupAgents,
+  inOpenContextRepo,
+  isBuiltin,
+  placeLabel,
+  runtimeLabel,
+  accountLine,
+} from "../lib/agent-display";
 import { AGENTS_LAUNCHER, toAgentOpenWorkspaceArg } from "../lib/agent-launch";
 import {
   modelWord,
@@ -139,6 +146,7 @@ import { useAgentsStore, watchAgentList } from "../stores/agents-store";
 import { draftFromDefinition, emptyDraft, formFromDraft } from "../lib/agent-form";
 import { useAgentPreview } from "../lib/use-agent-preview";
 import { FacePicker } from "./face-picker";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import {
   formatKeystrokeDisplay,
@@ -363,6 +371,13 @@ export function AgentLaunchSheet({
   const teamless = useTilesFlag() === true;
   useEffect(() => watchAgentList(false), []);
   const agents = useMemo(() => (rows ?? []).filter((r) => !r.archived), [rows]);
+  const openOrg = useOrgStore((s) => s.activeOrgSlug);
+  // Tiles on, the menu lists the open context repo's agents, Mine and the templates. A key
+  // from the request outside it still resolves through `agents`.
+  const menuAgents = useMemo(
+    () => (teamless ? agents.filter((r) => isBuiltin(r) || inOpenContextRepo(r, openOrg)) : agents),
+    [agents, teamless, openOrg],
+  );
 
   const identities = useTeamAgentIdentities(request.teamKey);
   const avatars = useAvatarPacks();
@@ -434,7 +449,7 @@ export function AgentLaunchSheet({
   };
 
   // The agent defaults once the list lands; the name follows the agent until it is edited.
-  const agentKey = form.agentKey || defaultAgentKey(agents);
+  const agentKey = form.agentKey || defaultAgentKey(menuAgents);
   const agent = agents.find((a) => a.key === agentKey);
   const { roles: queueRoles } = useRoleConfigs(request.teamKey);
   const effectiveQueue = form.queueRole === undefined ? agent?.role : form.queueRole;
@@ -847,7 +862,8 @@ export function AgentLaunchSheet({
             <div className="grid grid-cols-2 gap-3">
               <Field label="Agent" error={shownError("agentKey")}>
                 <AgentPicker
-                  agents={agents}
+                  agents={menuAgents}
+                  picked={agent}
                   value={agentKey}
                   loading={rows === null}
                   teamless={teamless}
@@ -1371,18 +1387,20 @@ const TRIGGER = "ls-input ls-trigger";
 
 function AgentPicker({
   agents,
+  picked,
   value,
   loading,
   teamless,
   onChange,
 }: {
   agents: readonly AgentRow[];
+  /** The selected agent, which the menu may not list (another repo's). */
+  picked: AgentRow | undefined;
   value: string;
   loading: boolean;
   teamless: boolean;
   onChange: (key: string) => void;
 }): React.JSX.Element {
-  const picked = agents.find((a) => a.key === value);
   const noteId = useId();
   const { mine, teams, builtin } = groupAgents(agents);
   // One-off launches still reach the templates, grouped at the bottom under "Templates".

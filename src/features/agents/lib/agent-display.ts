@@ -76,6 +76,17 @@ export function groupAgents(rows: readonly AgentRow[]): AgentGroups {
   };
 }
 
+/** Whether a saved agent belongs in the list for the open context repo: the caller's own
+ *  (personal) agents always, and any agent whose `org` is that repo. Reads `org` only, never
+ *  `team`, so it keeps holding when teams stop being a path. A starter is not a repo's agent
+ *  and is never kept by this alone. */
+export function inOpenContextRepo(
+  row: Pick<AgentRow, "scope" | "org">,
+  activeOrgSlug: string | null,
+): boolean {
+  return row.scope === "personal" || (activeOrgSlug !== null && row.org === activeOrgSlug);
+}
+
 /** A team as a group heading: its name, with the org it belongs to. */
 function teamLabel(row: Pick<AgentRow, "org" | "team">): string {
   return `${row.team} · ${row.org}`;

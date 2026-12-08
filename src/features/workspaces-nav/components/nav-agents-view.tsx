@@ -13,6 +13,7 @@ import { AgentDeleteConfirm } from "@/features/agents/components/agents-tab";
 import { showAgent as showDefinition } from "@/features/agents/components/agents-tab-nav";
 import { NewAgentDialog } from "@/features/agents/components/new-agent-dialog";
 import { useAgentsStore, watchAgentList } from "@/features/agents/stores/agents-store";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { watchRoutineList } from "@/features/routines/stores/routines-store";
 import { AppButton as Button } from "@/shared/components/app-button";
 import type { AgentRow } from "@/tauri/commands";
@@ -26,7 +27,9 @@ export function NavAgentsView() {
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<AgentRow | null>(null);
   const [query, setQuery] = useState("");
-  const filter = useMemo(() => agentFilter(query), [query]);
+  // Tiles on, the search has no team word.
+  const teamless = useTilesFlag() === true;
+  const filter = useMemo(() => agentFilter(query, teamless), [query, teamless]);
   const onShow = useCallback((key: string, after?: () => void) => {
     showDefinition(key, false, after);
     openAgentsTab();
@@ -47,7 +50,7 @@ export function NavAgentsView() {
               }
             }}
             placeholder="Find an agent"
-            aria-label="Find an agent (team:‹name› for a team)"
+            aria-label={teamless ? "Find an agent" : "Find an agent (team:‹name› for a team)"}
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
           />
         </label>

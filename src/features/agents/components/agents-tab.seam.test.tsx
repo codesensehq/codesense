@@ -328,6 +328,36 @@ describe("Agents tab", () => {
     ).toBeInTheDocument();
   });
 
+  describe("the open context repo", () => {
+    const elsewhere = () => {
+      const row = useAgentsStore.getState().rows!.find((r) => r.key === TRIAGE)!;
+      return { ...row, key: "elsewhere/ops/outsider", org: "elsewhere", name: "Outsider" };
+    };
+    const addOutsider = () =>
+      act(() => useAgentsStore.setState((s) => ({ rows: [...(s.rows ?? []), elsewhere()] })));
+
+    it("with tiles on, lists Mine and the open repo's agents, not another repo's", async () => {
+      tiles.on = true;
+      await loaded();
+      addOutsider();
+      expect(rowKeys()).not.toContain("elsewhere/ops/outsider");
+      expect(rowKeys()).toEqual(expect.arrayContaining(["_personal/1/personal/dev", TRIAGE]));
+      // Opening another repo changes the list with no reload; the store keeps every row.
+      act(() => useOrgStore.setState({ activeOrgSlug: "elsewhere" }));
+      await waitFor(() => expect(rowKeys()).toContain("elsewhere/ops/outsider"));
+      expect(rowKeys()).not.toContain(TRIAGE);
+      expect(rowKeys()).toContain("_personal/1/personal/dev");
+      expect(useAgentsStore.getState().rows!.some((r) => r.key === TRIAGE)).toBe(true);
+    });
+
+    it("with tiles off, lists every repo's agents in team groups", async () => {
+      await loaded();
+      addOutsider();
+      expect(rowKeys()).toContain("elsewhere/ops/outsider");
+      expect(screen.getAllByTestId("agent-team-group").length).toBeGreaterThan(1);
+    });
+  });
+
   it("with tiles on and no agents, still says there are none", async () => {
     tiles.on = true;
     await loaded();
