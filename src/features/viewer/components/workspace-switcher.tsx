@@ -47,7 +47,7 @@ import { useBoundWorkspace, useShownElsewhere } from "@/features/shell/slots/use
 import { registerAreaSwitcherOpener } from "../lib/area-switcher-opener";
 import { isPickable, slotPickerItems, type SlotPickerRow } from "../lib/slot-picker-items";
 import { syncStripSlots } from "../stores/strip-slots-store";
-import { UnsavedName, joinName, useUnsaved } from "./open-work-strip";
+import { joinName } from "./open-work-strip";
 import { pillLabelNow, usePillLabel } from "./workspace-pill";
 
 const TRIGGER_CLASS =
@@ -172,14 +172,13 @@ interface TriggerProps {
 /** The ▾ naming the shown workspace as its chip does. Radix's trigger props pass through. */
 function ShownTrigger({ workspace, ...props }: TriggerProps & { workspace: Workspace }) {
   const name = usePillLabel(workspace);
-  const unsaved = useUnsaved(workspace);
   return (
     <TriggerButton
       {...props}
-      ariaLabel={`${props.label} pane: ${joinName(name, unsaved && "unsaved")} workspace. Change workspace`}
+      ariaLabel={`${props.label} pane: ${name} workspace. Change workspace`}
     >
       <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
-        <UnsavedName label={name} unsaved={unsaved} />
+        <span className="truncate">{name}</span>
       </span>
     </TriggerButton>
   );
@@ -353,7 +352,6 @@ function Picker({
                 key={row.id}
                 id={optionId(row.id)}
                 row={row}
-                workspace={workspace}
                 active={row.id === activeRow?.id}
                 onPick={() => pick(row.id)}
               />
@@ -380,25 +378,22 @@ const ROW_CLASS =
 function PickerRow({
   id,
   row,
-  workspace,
   active,
   onPick,
 }: {
   id: string;
   row: SlotPickerRow;
-  workspace: Workspace;
   active: boolean;
   onPick: () => void;
 }) {
-  const unsaved = useUnsaved(workspace);
   const where = row.here ? "here" : row.elsewhere;
   const pickable = isPickable(row);
   return (
     <div
       id={id}
       role="option"
-      // Named as its chip is: the name, unsaved, then where it shows.
-      aria-label={joinName(row.label, unsaved && "unsaved", where)}
+      // Named as its chip is: the name, then where it shows.
+      aria-label={joinName(row.label, where)}
       data-slot-picker-row={row.id}
       aria-selected={active}
       aria-disabled={!pickable || undefined}
@@ -408,7 +403,7 @@ function PickerRow({
       className={ROW_CLASS}
     >
       <span data-slot-picker-name="" className="flex min-w-0 flex-1 items-center gap-1">
-        <UnsavedName label={row.label} unsaved={unsaved} />
+        <span className="truncate">{row.label}</span>
       </span>
       {where && <span className="text-xs text-muted-foreground">{where}</span>}
     </div>

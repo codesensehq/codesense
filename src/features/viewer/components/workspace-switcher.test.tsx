@@ -86,15 +86,13 @@ describe.each(AREAS)("the %s area's ▾", (area, Name, other, OtherName) => {
     expect(trigger().querySelector("[data-area-switcher-chevron]")).not.toBeNull();
   });
 
-  it("carries the chip's never-saved mark and word for an unsaved named workspace", () => {
+  it("names a new named workspace by its name alone, with no unsaved mark or word", () => {
     const id = createNamedWorkspace({ name: "Bug hunt", createdBy: "person" });
     const named: Workspace = { id, kind: "named", cwd: "/repo", status: "ready" };
     seed(named, null, [named]);
     renderSwitcher();
-    expect(trigger()).toHaveAccessibleName(
-      `${Name} pane: Bug hunt, unsaved workspace. Change workspace`,
-    );
-    expect(trigger().querySelector("[data-strip-unsaved]")).not.toBeNull();
+    expect(trigger()).toHaveAccessibleName(`${Name} pane: Bug hunt workspace. Change workspace`);
+    expect(trigger().querySelector("[data-strip-unsaved]")).toBeNull();
   });
 
   it("reads Pick a workspace with nothing bound", () => {

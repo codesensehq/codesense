@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The Workspaces list's rows, from the named workspaces and the team's open workspaces: Recent
- * sorts open and saved rows together by last use, flat, each nested one with its parents as a
- * muted suffix; Open first keeps the open top-level ones in the strip's order, then the saved by
+ * sorts open and closed rows together by last use, flat, each nested one with its parents as a
+ * muted suffix; Open first keeps the open top-level ones in the strip's order, then the closed by
  * last use; Name sorts by name. Any workspace can have child workspaces (`parents`): the rows come
  * back as a tree too, top-level rows ordered by the sort and each row's children under it. Search
  * matches names and linked stories, and takes `agent:<name>` (workspaces holding that agent) and
@@ -14,7 +14,7 @@ import type { Workspace } from "@/shared/stores/viewer-store";
 
 import { NO_PARENTS, parentOf, type ParentMap } from "./workspace-parents";
 
-/** Recent: open and saved together by last use; Open first: the open ones, then the saved. */
+/** Recent: open and closed together by last use; Open first: the open ones, then the closed. */
 export type WorkspaceSort = "recent" | "open" | "name";
 
 /** How many rows Recent shows before "Show all". */
@@ -28,9 +28,7 @@ export interface WorkspaceListRow {
   name: string;
   /** Open in the window: in main's slot or below it. */
   open: boolean;
-  /** Saved at least once. A story's workspace counts as saved: it always comes back. */
-  saved: boolean;
-  /** A named workspace (rename, duplicate, save, delete apply), or another kind of open one. */
+  /** A named workspace (rename, duplicate, delete apply), or another kind of open one. */
   named: boolean;
   kind: WorkspaceKind;
   storyId?: string;
@@ -46,7 +44,7 @@ export interface WorkspaceListRow {
   lastOpenedAtMs: number;
   /** The last landing; 0 for a workspace not used since the window started and not named. */
   lastUsedAtMs: number;
-  /** An agent made it, and it is still unsaved or nobody has opened it since. */
+  /** An agent made it, and nobody has opened it since. */
   madeBy?: string;
 }
 
@@ -84,7 +82,7 @@ export interface WorkspaceListModel {
   open: WorkspaceListRow[];
   /** Every row, open and closed, nested or not, by the chosen sort: Recent's one flat list. */
   flat: WorkspaceListRow[];
-  /** The saved and closed top-level rows. */
+  /** The closed top-level rows. */
   saved: WorkspaceListRow[];
   /** The open top-level rows with their children: Open first's first section. */
   openRoots: WorkspaceNode[];
@@ -171,7 +169,7 @@ function withSuffixes(rows: WorkspaceListRow[]): void {
 }
 
 const madeByOf = (row: NamedWorkspaceRow): string | undefined =>
-  row.createdBy !== "person" && (!row.saved || !row.open) ? row.createdBy.agentSession : undefined;
+  row.createdBy !== "person" && !row.open ? row.createdBy.agentSession : undefined;
 
 export function buildWorkspaceList(input: {
   named: readonly NamedWorkspaceRow[];
@@ -200,7 +198,6 @@ export function buildWorkspaceList(input: {
     id: n.id,
     name: n.name,
     open: n.open,
-    saved: n.saved,
     named: true,
     kind: "named",
     storyId: n.storyId,
@@ -223,7 +220,6 @@ export function buildWorkspaceList(input: {
             id: ws.id,
             name: ws.name,
             open: true,
-            saved: true,
             named: false,
             kind: ws.storyId ? "story" : "scratch",
             storyId: ws.storyId,
@@ -238,7 +234,7 @@ export function buildWorkspaceList(input: {
   for (const n of named) if (n.open && !seen.has(n.id)) open.push(fromNamed(n));
   for (const n of named) if (n.open) seen.add(n.id);
 
-  const closed = named.filter((n) => n.saved && !seen.has(n.id)).map(fromNamed);
+  const closed = named.filter((n) => !seen.has(n.id)).map(fromNamed);
   withSuffixes([...open, ...closed]);
   const parsed = parseWorkspaceQuery(query);
   const matches = (row: WorkspaceListRow) =>

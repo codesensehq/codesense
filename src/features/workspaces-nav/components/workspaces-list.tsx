@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The left nav's Workspaces view: what's open, saved and unsaved. Open rows come first, then
- * saved ones by last use. A workspace's icon is in the foreground colour while it is open and
- * muted while it is closed; "Unsaved" is a word in amber that turns into Save… on hover. A
- * workspace opens to its tile groups, and its running agents are tiles in them; below them, after
+ * The left nav's Workspaces view: what's open and what's closed. Open rows come first, then
+ * closed ones by last use. A workspace's icon is in the foreground colour while it is open and
+ * muted while it is closed. A workspace opens to its tile groups, and its running agents are tiles in them; below them, after
  * a separator, come its child workspaces, which open the same way.
  */
 import {
@@ -60,6 +59,7 @@ import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/te
 import {
   closeNamedWorkspaceTile,
   deleteNamedWorkspaceTile,
+  deleteStopsText,
   duplicateNamedWorkspaceTile,
   nameNamedWorkspace,
   newNamedWorkspace,
@@ -86,7 +86,11 @@ import { markOfAgentStatus, markWithAvailability } from "@/shared/lib/status-mar
 import { agentStatusWord } from "@/shared/lib/terminal-dot-words";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
-import { saveNamedWorkspace, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
+import {
+  agentsDiscardStops,
+  namedWorkspaceById,
+  useNamedWorkspaces,
+} from "@/shared/stores/named-workspaces";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useTileFocus } from "@/shared/stores/tile-focus";
@@ -611,7 +615,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
                 {openSection}
                 {model.openRoots.map((node) => renderNode(node))}
                 {model.savedRoots.length > 0 && (
-                  <SectionHead label="Saved" count={model.savedRoots.length} />
+                  <SectionHead label="Closed" count={model.savedRoots.length} />
                 )}
                 {model.savedRoots.map((node) => renderNode(node))}
               </>
@@ -649,7 +653,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
             )}
             {model.flat.length === 0 && (
               <EmptyNote
-                title="No saved workspaces yet"
+                title="No workspaces yet"
                 body="Press + to make one, or ask the Foreman to build one."
               />
             )}
@@ -662,7 +666,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           if (!open) setDeleting(null);
         }}
         title={`Delete “${deleting?.name ?? ""}”?`}
-        description={`The layout is forgotten. Its agents keep their chats under their roles, and no files are touched.${
+        description={`The layout is forgotten. ${deleteStopsText(
+          agentsDiscardStops(
+            deleting ? (namedWorkspaceById(deleting.id) ?? { agents: [] }) : { agents: [] },
+          ),
+        )} Agents keep their chats under their roles, and no files are touched.${
           deletingKids > 0
             ? ` Its ${deletingKids} workspace${deletingKids === 1 ? "" : "s"} move up a level; none is deleted.`
             : ""
@@ -674,7 +682,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           const row = deleting;
           if (!row) return;
           setDeleting(null);
-          // An open one closes first; its agents keep running.
+          // An open one closes first; the agents launched into it stop.
           withErrorToast(
             deleteNamedWorkspaceTile(teamKey, row.id),
             "Couldn't delete the workspace: ",
@@ -911,12 +919,10 @@ const WorkspaceRow = memo(function WorkspaceRow({
   // With no tile focused in the store, the active workspace's own tile has focus.
   const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? row.id) : null));
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
-  const unsaved = row.named && !row.saved;
   const inside = roll?.count ?? 0;
   const name = [
     row.name,
-    row.open ? "open" : "saved, not open",
-    unsaved && "unsaved",
+    row.open ? "open" : "closed",
     needs && "needs you",
     inside > 0 && `${inside} workspace${inside === 1 ? "" : "s"} inside`,
     roll?.mark && ROLL_MARK_NAME[roll.mark],
@@ -1030,7 +1036,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
       <div
         ref={rowEl}
         data-workspace-row={row.id}
-        data-state={unsaved ? "unsaved" : row.open ? "open" : "saved"}
+        data-state={row.open ? "open" : "closed"}
         data-depth={depth > 0 ? depth : undefined}
         data-drop={dropZone ?? undefined}
         {...dragHandlers}
@@ -1122,20 +1128,6 @@ const WorkspaceRow = memo(function WorkspaceRow({
           ) : (
             needs && !expanded && <StatusMark mark="question" size="sm" />
           )}
-          {unsaved && (
-            <>
-              <span className="rounded border border-dashed border-muted-foreground px-1 text-muted-foreground group-hover/ws:hidden">
-                Unsaved
-              </span>
-              <button
-                type="button"
-                className="hidden rounded px-1 text-muted-foreground hover:bg-accent/40 group-hover/ws:inline"
-                onClick={() => save(row.id)}
-              >
-                Save…
-              </button>
-            </>
-          )}
           {row.madeBy && <MadeBy session={row.madeBy} />}
           {!row.open && agents.length > 0 && (
             <button
@@ -1148,7 +1140,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <ArrowRight size={11} aria-hidden />
             </button>
           )}
-          {!row.madeBy && !unsaved && agents.length === 0 && row.lastUsedAtMs > 0 && (
+          {!row.madeBy && agents.length === 0 && row.lastUsedAtMs > 0 && (
             <span
               className="text-muted-foreground tabular-nums group-hover/ws:hidden"
               title={new Date(row.lastUsedAtMs).toLocaleString()}
@@ -1423,8 +1415,6 @@ function place(
   else toast.error(result.reason);
 }
 
-const save = (id: string) => withErrorToast(saveNamedWorkspace(id), "Couldn't save: ");
-
 function MadeBy({ session }: { session: string }) {
   const face = useTabFace(session);
   return (
@@ -1451,7 +1441,7 @@ function RenameInput({ name, onDone }: { name: string; onDone: (name: string | n
   );
 }
 
-/** The row's menu: only what fits its state (saved and closed, open, or unsaved). */
+/** The row's menu: only what fits its state (closed or open). */
 function RowMenu({
   teamKey,
   row,
@@ -1476,7 +1466,6 @@ function RowMenu({
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   const openLabel = openWorkspaceLabel(useViewerStore(isMainSlot));
   if (!row.named && !workspace) return null;
-  const unsaved = row.named && !row.saved;
   // The Foreman workspace is never duplicated (a copy would run a second Foreman), closed or
   // deleted.
   const stays = isForemanWorkspaceId(row.id);
@@ -1495,13 +1484,7 @@ function RowMenu({
         {!row.open && (
           <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>{openLabel}</DropdownMenuItem>
         )}
-        {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save…</DropdownMenuItem>}
-        {row.open && unsaved && !stays && (
-          <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, row.id)}>
-            Close…
-          </DropdownMenuItem>
-        )}
-        {row.open && !unsaved && !stays && (
+        {row.open && !stays && (
           <DropdownMenuItem
             onSelect={() =>
               row.named
@@ -1549,7 +1532,7 @@ function RowMenu({
                 Duplicate
               </DropdownMenuItem>
             )}
-            {!unsaved && !stays && (
+            {!stays && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => onDelete(row)}>

@@ -35,7 +35,6 @@ const CELLS = "/src/shared/stores/tile-cell-tabs.ts";
 const TABS = "/src/shared/tiling/tile-tabs.ts";
 const CLIENT = "/src/shared/stores/layout-store-client.ts";
 const NAMED_APP = "/src/features/viewer/lib/named-workspaces-app.ts";
-const NAMED = "/src/shared/stores/named-workspaces.ts";
 const URL = "/?agents=team&tiles=on&persist=session";
 
 /** The layout as the person sees it: the tree with its sizes, the preset, each tile's tabs and
@@ -205,14 +204,11 @@ async function build(page: Page, { secondTerminal = true } = {}) {
   await holdLayout(page, TEAM_KEY);
 
   const ws = (await page.evaluate(
-    async ([app, named, teamKey]) => {
+    async ([app, teamKey]) => {
       const { newNamedWorkspace } = await import(/* @vite-ignore */ app);
-      const { saveNamedWorkspace } = await import(/* @vite-ignore */ named);
-      const id = (await newNamedWorkspace(teamKey, { name: "Release prep" })) as string;
-      await saveNamedWorkspace(id);
-      return id;
+      return (await newNamedWorkspace(teamKey, { name: "Release prep" })) as string;
     },
-    [NAMED_APP, NAMED, TEAM_KEY] as const,
+    [NAMED_APP, TEAM_KEY] as const,
   )) as string;
   expect(ws).toMatch(/^ws:/);
   await expect(barOf(page, ws).getByRole("tab")).toHaveCount(1);
@@ -332,7 +328,7 @@ test("(c) after the app reloads, the workspace reopened comes back as it was @p0
   await page.getByRole("button", { name: "Back to bottom pane" }).click();
   await page.getByRole("radio", { name: "Workspaces" }).click();
   const list = page.getByRole("tree", { name: "Workspaces" });
-  await list.getByRole("treeitem", { name: /^Release prep, saved, not open/ }).hover();
+  await list.getByRole("treeitem", { name: /^Release prep, closed/ }).hover();
   await list.getByRole("button", { name: "More for Release prep" }).click();
   // "Open below", or "Open" while main's slot shows workspaces.
   await page.getByRole("menuitem", { name: /^Open( below)?$/ }).click();

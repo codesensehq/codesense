@@ -66,10 +66,10 @@ describe("the Foreman workspace stays open", () => {
   it("through a named workspace's Close and Delete", async () => {
     const hide = vi.fn();
     useViewerStore.setState({ requestCloseWorkspace: hide });
-    await closeNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID, { discard: true });
+    await closeNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID);
     await deleteNamedWorkspaceTile(TEAM, FOREMAN_WORKSPACE_ID);
     expect(hide).not.toHaveBeenCalled();
-    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: true });
   });
 
   it("is never duplicated: a copy would run a second Foreman", async () => {

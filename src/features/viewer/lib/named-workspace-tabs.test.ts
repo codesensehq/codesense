@@ -13,12 +13,12 @@ vi.mock("@/shared/stores/viewer-store", async (importOriginal) => ({
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
+  deleteNamedWorkspace,
   duplicateNamedWorkspace,
   loadNamedWorkspaces,
   namedWorkspaceById,
   openNamedWorkspace,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
   setDiscardedTabsDropper,
   setNamedWorkspacesPersistence,
   TABS_SAVE_DELAY_MS,
@@ -68,6 +68,9 @@ afterEach(() => {
   useTileCellTabs.setState({ byTeam: {} });
 });
 
+/** Waits out the debounce that saves a workspace's tab change. */
+const tabsSettled = () => new Promise<void>((r) => setTimeout(r, TABS_SAVE_DELAY_MS + 50));
+
 describe("joinedTabsOf", () => {
   it("keeps the joined keys, never the workspace's own id or a terminal tab", () => {
     join("ws:a", DOC);
@@ -87,7 +90,7 @@ describe("a named workspace's joined tabs", () => {
     join(id, DASH);
     join(id, ROOM);
     useTileCellTabs.getState().update(TEAM, (c) => openTab(c, id, DASH));
-    await saveNamedWorkspace(id);
+    await tabsSettled();
     expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC, DASH, ROOM], active: DASH });
 
     // A change after the save autosaves once it settles.
@@ -113,7 +116,7 @@ describe("a named workspace's joined tabs", () => {
     const id = createNamedWorkspace({ name: "Ensured", createdBy: "person" });
     join(id, DOC);
     join(id, DASH);
-    await saveNamedWorkspace(id);
+    await tabsSettled();
 
     // Restart, then an open that marks it open but puts back nothing (an MCP ensure).
     unfollow();
@@ -138,7 +141,7 @@ describe("a named workspace's joined tabs", () => {
     const id = createNamedWorkspace({ name: "Pruned", createdBy: "person" });
     join(id, DOC);
     join(id, DASH);
-    await saveNamedWorkspace(id);
+    await tabsSettled();
 
     unfollow();
     resetNamedWorkspacesForTests();
@@ -205,20 +208,19 @@ describe("a named workspace's joined tabs", () => {
     expect(namedWorkspaceById(id)?.tabs?.keys).toEqual([DOC]);
   });
 
-  it("closing a saved workspace keeps its record when the cell changes after", async () => {
+  it("closing a workspace keeps its record when the cell changes after", async () => {
     const id = createNamedWorkspace({ name: "Closed", createdBy: "person" });
     join(id, DOC);
-    await saveNamedWorkspace(id);
-    await closeNamedWorkspace(id, { interactive: false });
+    closeNamedWorkspace(id);
     dropJoinedTabs(id);
     expect((await backend.list())[0]?.tabs).toEqual({ keys: [DOC], active: DOC });
   });
 
-  it("discard drops the workspace's cell", async () => {
+  it("delete drops the workspace's cell", async () => {
     const id = createNamedWorkspace({ name: "Gone", createdBy: "person" });
     join(id, DOC);
     join("ws:other", ROOM);
-    expect(await closeNamedWorkspace(id, { discard: true, interactive: false })).toBe("discarded");
+    await deleteNamedWorkspace(id);
     expect(cells().has(id)).toBe(false);
     expect(cells().has("ws:other")).toBe(true);
   });

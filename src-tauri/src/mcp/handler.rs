@@ -7469,7 +7469,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name): saved ones and open unsaved ones. Returns `{workspaces: [{id, name, saved, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents}]}`: `id` is `ws:<slug>`; `saved: false` means never saved (closing it asks Save / Discard / Cancel); `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}."
+        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name); every one is saved when it is made and stays until it is deleted. Returns `{workspaces: [{id, name, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents, running}]}`: `id` is `ws:<slug>`; `running` counts the tabs running in it now; `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}."
     )]
     async fn workspace_list(
         &self,
@@ -7484,60 +7484,74 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Save a named workspace (by name or `ws:<slug>` id) so it stays listed after it closes and after a restart, and reopens with its layout and agents (Claude agents resume their session). From then on it saves itself. Args: {name}. Returns `{status:\"saved\", id, name}`, or `{status:\"invalid\", message}` for an unknown name."
-    )]
-    async fn workspace_save(
-        &self,
-        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceSaveParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_save")
-            .map_err(gate_err)?;
-        let Some(row) = self.named_workspace_row(&params.name).await? else {
-            return ok_json(unknown_named_workspace(&params.name));
-        };
-        let id = row["id"].as_str().unwrap_or_default().to_string();
-        super::named_workspace_tools::request(
-            &self.app_handle,
-            "save",
-            serde_json::json!({ "id": id }),
-        )
-        .await
-        .map_err(|e| ErrorData::invalid_params(e, None))?;
-        ok_json(serde_json::json!({ "status": "saved", "id": id, "name": row["name"] }))
-    }
-
-    #[tool(
-        description = "Close a named workspace (by name or `ws:<slug>` id). A saved workspace just closes and stays listed. {discard: true} throws an unsaved workspace away with no prompt, stopping only the agents launched into it (never ones it adopted), and only for a workspace you created; any other close of an unsaved workspace shows the person Save / Discard / Cancel and returns at once with `asked`. Args: {name}, optional {discard}. Returns `{status: \"closed\" | \"discarded\" | \"asked\" | \"invalid\", id?, name?, message?}`. Closing never stops an agent otherwise."
+        description = "Close a named workspace (by name or `ws:<slug>` id). It stays listed, with its layout and agents, and reopens later; closing never stops an agent and never asks. Args: {name}. Returns `{status: \"closed\" | \"invalid\", id?, name?, message?}`. To remove a workspace use workspace_delete."
     )]
     async fn workspace_close(
         &self,
         Parameters(params): Parameters<super::named_workspace_tools::WorkspaceCloseParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use super::named_workspace_tools::{close_action, CloseAction, CloseTarget};
         crate::commands::interactive_gate::InteractiveGate::admit("workspace_close")
             .map_err(gate_err)?;
         let Some(row) = self.named_workspace_row(&params.name).await? else {
             return ok_json(unknown_named_workspace(&params.name));
         };
-        let target: CloseTarget = serde_json::from_value(row.clone())
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        let callers = self.caller_names();
-        let callers: Vec<&str> = callers.iter().map(String::as_str).collect();
-        let action = close_action(&target, &callers, params.discard.unwrap_or(false));
+        let id = row["id"].as_str().unwrap_or_default().to_string();
         let reply = super::named_workspace_tools::request(
             &self.app_handle,
             "close",
-            serde_json::json!({ "id": target.id, "action": action }),
+            serde_json::json!({ "id": id }),
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
-        let mut out = serde_json::json!({ "status": reply["status"], "id": target.id, "name": row["name"] });
-        if action == CloseAction::Ask && params.discard == Some(true) {
-            out["message"] = serde_json::json!(
-                "Only the workspace's creator discards it unprompted; the person was asked to Save, Discard or Cancel."
-            );
+        ok_json(serde_json::json!({ "status": reply["status"], "id": id, "name": row["name"] }))
+    }
+
+    #[tool(
+        description = "Delete a named workspace (by name or `ws:<slug>` id) you created, stopping the agents launched into it (never ones it adopted). Delete is the only way a workspace goes; close keeps it. You may delete only a workspace you created; one a person or another agent made is refused. If a terminal, agent or other tile is running in it, the call is refused with `status: \"confirmationNeeded\"`: ask the user first, and only after they say yes call again with {confirm: true}. Args: {name}, optional {confirm}. Returns `{status: \"deleted\" | \"refused\" | \"confirmationNeeded\" | \"invalid\", id?, name?, running?, message?}`."
+    )]
+    async fn workspace_delete(
+        &self,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceDeleteParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use super::named_workspace_tools::{delete_decision, DeleteDecision, DeleteTarget};
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_delete")
+            .map_err(gate_err)?;
+        let Some(row) = self.named_workspace_row(&params.name).await? else {
+            return ok_json(unknown_named_workspace(&params.name));
+        };
+        let target: DeleteTarget = serde_json::from_value(row.clone())
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let callers = self.caller_names();
+        let callers: Vec<&str> = callers.iter().map(String::as_str).collect();
+        let name = &row["name"];
+        match delete_decision(&target, &callers, params.confirm.unwrap_or(false)) {
+            DeleteDecision::NotCreator => ok_json(serde_json::json!({
+                "status": "refused",
+                "id": target.id,
+                "name": name,
+                "message": "Only the agent that created a workspace may delete it. Ask the user to delete this one.",
+            })),
+            DeleteDecision::AskFirst => ok_json(serde_json::json!({
+                "status": "confirmationNeeded",
+                "id": target.id,
+                "name": name,
+                "running": target.running,
+                "message": format!(
+                    "{} running in this workspace. Ask the user whether to delete it; only after they say yes, call workspace_delete again with confirm: true.",
+                    target.running
+                ),
+            })),
+            DeleteDecision::Delete => {
+                super::named_workspace_tools::request(
+                    &self.app_handle,
+                    "delete",
+                    serde_json::json!({ "id": target.id }),
+                )
+                .await
+                .map_err(|e| ErrorData::invalid_params(e, None))?;
+                ok_json(serde_json::json!({ "status": "deleted", "id": target.id, "name": name }))
+            }
         }
-        ok_json(out)
     }
 
     #[tool(
@@ -19567,8 +19581,8 @@ pub(crate) mod tests {
         // worktree directory is not reaped yet).
         "close_workspace",
         "workspace_list",
-        "workspace_save",
         "workspace_close",
+        "workspace_delete",
         "workspace_move",
         "workspace_group_list",
         "workspace_group_create",
