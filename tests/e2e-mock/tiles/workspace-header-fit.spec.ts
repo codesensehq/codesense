@@ -6,7 +6,7 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A story workspace's header in the app with tiles on (`?tiles=on`), from 700 down to 360 px wide: the
- * name truncates first, and Party, ⋯, minimize, maximize and close never drop.
+ * name truncates first, and Party, ⋯ and close never drop.
  */
 
 const STORY = "431";
@@ -58,13 +58,7 @@ async function openStoryWorkspace(page: Page, title: string) {
   await expect(page.getByRole("toolbar", { name: "Workspace header" })).toBeVisible();
 }
 
-const CONTROLS = [
-  "workspace-header-party",
-  "workspace-header-more",
-  "workspace-header-minimize",
-  "workspace-header-maximize",
-  "workspace-header-close",
-];
+const CONTROLS = ["workspace-header-party", "workspace-header-more", "workspace-header-close"];
 
 /** The header's box, the name's width and whether it is cut, and each control's box. */
 const measure = (page: Page) =>

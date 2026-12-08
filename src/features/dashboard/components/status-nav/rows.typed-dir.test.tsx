@@ -2,9 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const entry = vi.hoisted(() => ({ resolve: vi.fn(async (dir: string) => `${dir}/index.html`) }));
+const entry = vi.hoisted(() => ({
+  resolve: vi.fn(async (dir: string) => `${dir}/index.html`),
+  title: vi.fn(async (_dir: string): Promise<string | null> => null),
+}));
 vi.mock("@/features/dashboard/lib/dashboard-entry", () => ({
   resolveDashboardEntry: entry.resolve,
+  readDashboardTitle: entry.title,
 }));
 
 import type { FlatNavItem } from "@/features/dashboard/lib/flatten-nav-tree";
@@ -50,7 +54,10 @@ function model(over: Partial<RowInteractionModel> = {}): RowInteractionModel {
   };
 }
 
-beforeEach(() => entry.resolve.mockClear());
+beforeEach(() => {
+  entry.resolve.mockClear();
+  entry.title.mockReset().mockResolvedValue(null);
+});
 
 describe("a folder with a manifest, as a row", () => {
   it("draws the dashboard file icon and no disclosure chevron, and is not a folder row", () => {
@@ -59,6 +66,13 @@ describe("a folder with a manifest, as a row", () => {
     expect(container.querySelector('[data-file-kind="folder"]')).toBeNull();
     expect(container.querySelector("[aria-expanded]")).toBeNull();
     expect(screen.getByText("demo-board")).toBeInTheDocument();
+  });
+
+  it("reads the manifest's title, else the folder's name", async () => {
+    entry.title.mockResolvedValue("Sales board");
+    render(renderRow(dirItem(true), model()));
+    expect(await screen.findByText("Sales board")).toBeInTheDocument();
+    expect(screen.queryByText("demo-board")).toBeNull();
   });
 
   it("opens its entry page on a click, and expands nothing", async () => {

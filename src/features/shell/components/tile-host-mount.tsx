@@ -70,6 +70,7 @@ import {
   TerminalTabBody,
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
+import { StoryWorkspaceHeader } from "@/features/viewer/components/workspace-header";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { switcherTileOf } from "@/features/viewer/lib/switcher-tile";
 import { useEmptyWorkspaceTileClose } from "@/features/viewer/hooks/use-empty-workspace-tile-close";
@@ -155,6 +156,7 @@ import {
   type TileWidthFloor,
 } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { startBodyMovable } from "@/shared/windows/body-movable";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
 import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
@@ -589,14 +591,37 @@ const WORKSPACE_KIND: BodyKind = {
   skeleton: terminalSkeleton,
 };
 
-/** A workspace leaf's tab bar, drawn in the frame of `frameKey`: a tab per terminal of the
- *  workspace. */
+/** A workspace leaf's bar, drawn in the frame of `frameKey`: its header, which spans this tile
+ *  alone, then a tab per terminal of the workspace. */
 function WorkspaceLeafTabBar({ workspaceId, frameKey }: { workspaceId: string; frameKey: string }) {
   const { teamKey } = useContext(LeavesContext);
   const leading = useTileLeading(frameKey);
   return teamKey ? (
-    <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} leading={leading} />
+    <>
+      <WorkspaceLeafHeader teamKey={teamKey} workspaceId={workspaceId} frameKey={frameKey} />
+      <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} leading={leading} />
+    </>
   ) : null;
+}
+
+/** The workspace's header in the frame of `frameKey`, drawn in the frame of the cell's shown tab
+ *  only, so it mounts once. */
+function WorkspaceLeafHeader({
+  teamKey,
+  workspaceId,
+  frameKey,
+}: {
+  teamKey: string;
+  workspaceId: string;
+  frameKey: string;
+}) {
+  const { workspaceIds } = useContext(LeavesContext);
+  const view = useContext(TileTabsContext);
+  if (!view || tabsOf(view.cells, cellOf(view.cells, frameKey)).active !== frameKey) return null;
+  const focused = view.focused && workspaceIds.has(view.focused) ? view.focused : null;
+  return (
+    <StoryWorkspaceHeader teamKey={teamKey} workspaceId={workspaceId} focusedWorkspace={focused} />
+  );
 }
 
 /** The workspace leaves of the window, and whether the host draws them. */

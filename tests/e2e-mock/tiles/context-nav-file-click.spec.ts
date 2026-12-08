@@ -151,7 +151,11 @@ const dir = (path: string, over: Record<string, unknown> = {}) =>
   entry(path, { is_dir: true, extension: null, size: null, ...over });
 
 /** The team's content root lists a dashboard folder, a plain site folder and a file. */
-async function listDashboardFolders(page: Page, nested = false) {
+async function listDashboardFolders(
+  page: Page,
+  nested = false,
+  manifests: Record<string, string> = {},
+) {
   const node = (name: string, parent: string, subEpics: unknown[] = []) => ({
     dirPath: name,
     dirName: name,
@@ -195,7 +199,7 @@ async function listDashboardFolders(page: Page, nested = false) {
     [PLAIN]: [entry(`${PLAIN}/index.html`)],
   };
   await page.addInitScript(
-    ([root, listings, scanned]) => {
+    ([root, listings, scanned, manifests]) => {
       type Internals = {
         invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
       };
@@ -211,12 +215,14 @@ async function listDashboardFolders(page: Page, nested = false) {
               return Promise.resolve(listings[String(args.dirPath)]);
             if (command === "scan_pipeline_tree" && args.teamContentPath === root)
               return Promise.resolve(scanned);
+            if (command === "read_file" && String(args.path) in manifests)
+              return Promise.resolve(manifests[String(args.path)]);
             return original(command, args);
           };
         },
       });
     },
-    [CONTENT_ROOT, listings, scanned] as const,
+    [CONTENT_ROOT, listings, scanned, manifests] as const,
   );
 }
 
@@ -307,4 +313,44 @@ test("a dashboard folder nested in a scanned folder is one dashboard file too @p
   await expect
     .poll(async () => Object.values(await cellTabs(page)).flat())
     .toContain(docKey("dashboards/nested-board/index.html"));
+});
+
+const tabOf = (page: Page, key: string) =>
+  page.locator(`[data-tile-shown="true"] [data-tile-tab="${key}"] [role="tab"]`);
+
+test("a dashboard's tab and its nav row read its manifest title, else the folder name @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await serveHtmlFrames(page, "<h1>Titled board</h1>");
+  // `demo-board` has a title in its manifest; `nested-board`'s manifest has none.
+  await listDashboardFolders(page, true, {
+    [`${BOARD}/dashboard.yml`]: "title: Sales board\n",
+    [`${NESTED_BOARD}/dashboard.yml`]: "entry: index.html\n",
+  });
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?tiles=on");
+  await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
+
+  // The nav row and the tab read the title, never the page's file name; the tab's hover title
+  // still names the file.
+  const board = rowOf(page, BOARD);
+  await expect(board.getByRole("button", { name: "Sales board", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await board.getByRole("button", { name: "Sales board" }).click();
+  await expect.poll(async () => Object.values(await cellTabs(page)).flat()).toContain(BOARD_KEY);
+  await expect(tabOf(page, BOARD_KEY)).toContainText("Sales board");
+  await expect(tabOf(page, BOARD_KEY)).not.toContainText("index.html");
+  await expect(tabOf(page, BOARD_KEY)).toHaveAttribute("title", /index\.html/);
+
+  // With no title the row and the tab read the folder name.
+  await page.getByRole("button", { name: "dashboards", exact: true }).click();
+  const nested = rowOf(page, NESTED_BOARD);
+  await expect(nested.getByRole("button", { name: "nested-board", exact: true })).toBeVisible();
+  await nested.getByRole("button", { name: "nested-board" }).click();
+  const nestedKey = docKey("dashboards/nested-board/index.html");
+  await expect.poll(async () => Object.values(await cellTabs(page)).flat()).toContain(nestedKey);
+  await expect(tabOf(page, nestedKey)).toContainText("nested-board");
+  await expect(tabOf(page, nestedKey)).not.toContainText("index.html");
 });

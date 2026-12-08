@@ -76,6 +76,10 @@ const activeId = (page: Page) =>
     RIVERSIDE,
   );
 
+/** The header in workspace `id`'s own tile: every nested workspace's tile draws one. */
+const headerOf = (page: Page, id: string) =>
+  page.locator(`[data-tile-frame="${id}"]`).getByTestId("workspace-header");
+
 const open = (page: Page, id: string) =>
   page.evaluate(
     ([team, ws]) => window.__stores!.useViewerStore.getState().switchWorkspace(team, ws),
@@ -91,7 +95,7 @@ test("a 3-level nest shows its crumbs, a crumb opens its workspace, and ↑ open
   await place(page, { [mid]: top, [leaf]: mid });
   await open(page, leaf);
 
-  const header = page.getByTestId("workspace-header");
+  const header = headerOf(page, leaf);
   const crumbs = header.getByRole("navigation", { name: "Breadcrumb" });
   await expect(crumbs).toBeVisible();
   await expect(crumbs.locator("li")).toHaveCount(3);
@@ -104,17 +108,18 @@ test("a 3-level nest shows its crumbs, a crumb opens its workspace, and ↑ open
   // A crumb opens its workspace; the parent itself, not a child.
   await crumbs.locator(`[data-crumb='${mid}']`).click();
   await expect.poll(() => activeId(page)).toBe(mid);
-  await expect(header.locator("[aria-current='page']")).toHaveText(names[1]);
+  await expect(headerOf(page, mid).locator("[aria-current='page']")).toHaveText(names[1]);
 
   // ↑ opens the parent, and is greyed once the workspace is at the top level.
-  const up = header.getByTestId("workspace-breadcrumb-up");
+  const up = headerOf(page, mid).getByTestId("workspace-breadcrumb-up");
   await expect(up).toBeEnabled();
   await up.click();
   await expect.poll(() => activeId(page)).toBe(top);
-  await expect(header.locator("[aria-current='page']")).toHaveText(names[0]);
-  await expect(up).toBeDisabled();
+  const topHeader = headerOf(page, top);
+  await expect(topHeader.locator("[aria-current='page']")).toHaveText(names[0]);
+  await expect(topHeader.getByTestId("workspace-breadcrumb-up")).toBeDisabled();
   // A top-level workspace with children shows its name as the only crumb.
-  await expect(header.locator("[data-crumb]")).toHaveCount(0);
+  await expect(topHeader.locator("[data-crumb]")).toHaveCount(0);
 });
 
 test("▾ lists the siblings with the workspace you came from first, marked back @p1", async ({
@@ -128,8 +133,7 @@ test("▾ lists the siblings with the workspace you came from first, marked back
   await open(page, c);
   await open(page, b);
 
-  const header = page.getByTestId("workspace-header");
-  await header.getByTestId("workspace-breadcrumb-siblings").click();
+  await headerOf(page, b).getByTestId("workspace-breadcrumb-siblings").click();
   const items = page.getByTestId("workspace-breadcrumb-menu").locator("[data-sibling]");
   // Never the current one; the workspace left last comes first, marked back.
   await expect(items).toHaveCount(2);
@@ -156,8 +160,7 @@ test("a top-level workspace with children lists them under ▾, and one without 
   await place(page, { [kid]: top });
   await open(page, kid);
   await open(page, top);
-  const header = page.getByTestId("workspace-header");
-  await header.getByTestId("workspace-breadcrumb-siblings").click();
+  await headerOf(page, top).getByTestId("workspace-breadcrumb-siblings").click();
   const items = page.getByTestId("workspace-breadcrumb-menu").locator("[data-sibling]");
   await expect(items).toHaveCount(1);
   await expect(items.first()).toHaveAttribute("data-sibling", kid);
@@ -166,7 +169,9 @@ test("a top-level workspace with children lists them under ▾, and one without 
 
   // Unnested, it looks as it did: no breadcrumb.
   await open(page, alone);
-  await expect(page.getByTestId("workspace-breadcrumb")).toHaveCount(0);
+  await expect(
+    page.locator(`[data-tile-frame="${alone}"]`).getByTestId("workspace-breadcrumb"),
+  ).toHaveCount(0);
 });
 
 test("a narrow header folds the middle crumbs into … and shows them as a menu @p1", async ({
@@ -177,7 +182,7 @@ test("a narrow header folds the middle crumbs into … and shows them as a menu 
   const [top, mid, leaf] = ids;
   await place(page, { [mid]: top, [leaf]: mid });
   await open(page, leaf);
-  const header = page.getByTestId("workspace-header");
+  const header = headerOf(page, leaf);
   await expect(header.getByTestId("workspace-breadcrumb-fold")).toHaveCount(0);
 
   // A header too narrow for the whole trail.

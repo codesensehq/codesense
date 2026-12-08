@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 /**
- * A story workspace's header, above its tiles while tiles are on: one line of the workspace's
- * name, its status (a seam that shows nothing yet), the Party button, ⋯ (Open Party, Copy link)
- * and the window controls: – minimizes to the strip, □/⧉ maximizes and restores (a double-click
- * on empty header space does too) and × closes and saves the layout. The header shows nothing
- * story-specific.
+ * A story workspace's header, drawn at the top of the workspace's own tile (`tile-host-mount.tsx`)
+ * while tiles are on, so it spans that tile alone: one line of the workspace's name, its status (a
+ * seam that shows nothing yet), the Party button, ⋯ (Open Party, Copy link) and × (closes and
+ * saves the layout). The header shows nothing story-specific, and has no minimize or maximize.
  *
- * It is the `workspace-header` F6 stop, between the nav and the tiles. As it narrows the name
- * truncates first; Party, ⋯ and the window controls never drop.
+ * It is the `workspace-header` F6 stop, between the nav and the tiles: with several workspace
+ * tiles, the focused one's header, else the active workspace's. As it narrows the name truncates
+ * first; Party, ⋯ and × never drop.
  *
  * A nested workspace also starts with the breadcrumb (`workspace-breadcrumb.tsx`), which folds its
  * middle crumbs before it takes more than 40% of the row.
  */
-import { Maximize, Minimize, Minus, MoreHorizontal, X } from "lucide-react";
+import { MoreHorizontal, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
@@ -27,80 +27,99 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { NO_PARENTS } from "@/features/workspaces-nav/lib/workspace-parents";
-import { repoKeyOf } from "@/features/workspaces-nav/lib/workspace-group-migration";
 import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
-import {
-  selectForegroundTileRoot,
-  useViewerStore,
-  type ViewerState,
-  type Workspace,
-} from "@/shared/stores/viewer-store";
-import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
 import { useStoryFacts } from "../hooks/use-story-facts";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { agentsClosingEnds, isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
-import { toggleTileExpand } from "../lib/tile-key-actions";
-import { hideWorkspace } from "../lib/terminal-close";
 import { partyReason, partyTarget } from "../lib/party-member";
 import { openPartyChat } from "../lib/open-party-tab";
 import { WorkspacePartyButton } from "./workspace-party-button";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
 
-/** The header's row: its height is the one the tiles below are laid out under. */
+/** The header's row. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace when it is a story's, or when it is nested or has
- *  child workspaces, which get the breadcrumb alone. Any other workspace has no header row: the
- *  top row's active pill names it, and its room's Party chat opens with ⌥⌘G, as a Party tab in the
- *  tiles. The row is held while such a workspace is a tile on screen, so the tiles never move as a
- *  click makes it active and its header fills in. */
-export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
-  const activeId = useActiveWorkspaceId(teamKey ?? "");
+/** The header of the workspace `workspaceId`, for its tile's frame: a story's, or, for one that is
+ *  nested or has child workspaces, the breadcrumb alone. Any other workspace has none: the top
+ *  row's active pill names it, and its room's Party chat opens with ⌥⌘G, as a Party tab in the
+ *  tiles. Only one header is the `workspace-header` F6 stop: the focused workspace tile's
+ *  (`focusedWorkspace`, null while no workspace tile holds focus) when it has a header, else the
+ *  active workspace's. */
+export function StoryWorkspaceHeader({
+  teamKey,
+  workspaceId,
+  focusedWorkspace = null,
+}: {
+  teamKey: string | null;
+  workspaceId: string;
+  focusedWorkspace?: string | null;
+}) {
+  const landmark = useIsHeaderStop(teamKey, workspaceId, focusedWorkspace);
   const workspace = useViewerStore((s) =>
-    teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
+    teamKey ? s.workspaces[teamKey]?.find((w) => w.id === workspaceId) : undefined,
   );
-  const headed = useViewerStore((s) => !!teamKey && headedTileOnScreen(s, teamKey));
-  const breadcrumb = useBreadcrumb(teamKey, activeId);
+  const breadcrumb = useBreadcrumb(teamKey, workspaceId);
   if (teamKey && workspace?.kind === "story" && workspace.storyId) {
-    return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+    return (
+      <WorkspaceHeader
+        teamKey={teamKey}
+        workspace={workspace}
+        storyId={workspace.storyId}
+        landmark={landmark}
+      />
+    );
   }
-  if (teamKey && activeId && breadcrumb) {
-    return <BreadcrumbHeader teamKey={teamKey} workspaceId={activeId} breadcrumb={breadcrumb} />;
+  if (teamKey && breadcrumb) {
+    return (
+      <BreadcrumbHeader
+        teamKey={teamKey}
+        workspaceId={workspaceId}
+        breadcrumb={breadcrumb}
+        landmark={landmark}
+      />
+    );
   }
-  if (!headed) return null;
-  return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
+  return null;
 }
 
-/** Whether one of `teamKey`'s story workspaces, or one that sits in the tree of workspaces, is a
- *  leaf of the tiles on screen. */
-function headedTileOnScreen(s: ViewerState, teamKey: string): boolean {
-  const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
-  const parents = s.workspaceParentsByRepo[repoKeyOf(teamKey)] ?? NO_PARENTS;
-  const placed = new Set([...Object.keys(parents), ...Object.values(parents)]);
-  return !!s.workspaces[teamKey]?.some(
-    (w) => leaves.has(w.id) && ((w.kind === "story" && w.storyId) || placed.has(w.id)),
+/** Whether the header of `workspaceId` is the F6 stop: the focused workspace tile's when that has a
+ *  header, else the active workspace's. */
+function useIsHeaderStop(
+  teamKey: string | null,
+  workspaceId: string,
+  focusedWorkspace: string | null,
+): boolean {
+  const activeId = useActiveWorkspaceId(teamKey ?? "");
+  const focused = useViewerStore((s) =>
+    teamKey && focusedWorkspace
+      ? s.workspaces[teamKey]?.find((w) => w.id === focusedWorkspace)
+      : undefined,
   );
+  const focusedCrumb = useBreadcrumb(teamKey, focusedWorkspace ?? undefined);
+  const focusedHeaded = (focused?.kind === "story" && !!focused.storyId) || !!focusedCrumb;
+  return focusedHeaded ? focusedWorkspace === workspaceId : activeId === workspaceId;
 }
 
-/** A nested workspace's header: the breadcrumb alone, an F6 stop above the tiles. */
+/** A nested workspace's header: the breadcrumb alone. */
 function BreadcrumbHeader({
   teamKey,
   workspaceId,
   breadcrumb,
+  landmark,
 }: {
   teamKey: string;
   workspaceId: string;
   breadcrumb: Breadcrumb;
+  landmark: boolean;
 }) {
-  const landmarkRef = useLandmark("workspace-header");
+  const landmarkRef = useLandmark("workspace-header", landmark);
   return (
     <div
       ref={landmarkRef}
@@ -131,12 +150,14 @@ export function WorkspaceHeader({
   teamKey,
   workspace,
   storyId,
+  landmark = true,
 }: {
   teamKey: string;
   workspace: Workspace;
   storyId: string;
+  landmark?: boolean;
 }) {
-  const landmarkRef = useLandmark("workspace-header");
+  const landmarkRef = useLandmark("workspace-header", landmark);
   const breadcrumb = useBreadcrumb(teamKey, workspace.id);
   // Read again when the file changes; the name falls back to the id until it loads.
   const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
@@ -144,9 +165,6 @@ export function WorkspaceHeader({
   const merged = isMergedStage(facts.stage);
   // The Party tab's room is the workspace's own, never the lead's binding.
   const room = chatIdForWorkspace(workspace);
-  // Maximize is the tiles' Expand: this workspace's tile fills the area, and restores.
-  const maximized = useTileExpand((s) => tileViewOf(s.byTeam, teamKey)?.cell === workspace.id);
-  const toggleMaximize = () => void toggleTileExpand(teamKey, workspace.id);
   return (
     <div
       ref={landmarkRef}
@@ -154,10 +172,6 @@ export function WorkspaceHeader({
       aria-label="Workspace header"
       data-testid="workspace-header"
       className={`${HEADER_ROW} flex items-center gap-1 overflow-hidden px-2 text-xs`}
-      onDoubleClick={(e) => {
-        // Empty header space only: not a button, the menu or the breadcrumb.
-        if (!(e.target as HTMLElement).closest("button, a, [role=menuitem]")) toggleMaximize();
-      }}
     >
       {breadcrumb && (
         <WorkspaceBreadcrumb
@@ -178,28 +192,6 @@ export function WorkspaceHeader({
       <span className="ml-auto" />
       {room && <WorkspacePartyButton teamKey={teamKey} storyId={storyId} room={room} />}
       <HeaderMenu teamKey={teamKey} workspace={workspace} />
-      <InfoTip label="Minimize · keeps running" side="bottom">
-        <button
-          type="button"
-          data-testid="workspace-header-minimize"
-          aria-label="Minimize"
-          className={CONTROL}
-          onClick={() => hideWorkspace(teamKey, workspace.id)}
-        >
-          <Minus size={12} />
-        </button>
-      </InfoTip>
-      <InfoTip label={maximized ? "Restore" : "Maximize"} side="bottom">
-        <button
-          type="button"
-          data-testid="workspace-header-maximize"
-          aria-label={maximized ? "Restore" : "Maximize"}
-          className={CONTROL}
-          onClick={toggleMaximize}
-        >
-          {maximized ? <Minimize size={12} /> : <Maximize size={12} />}
-        </button>
-      </InfoTip>
       <HeaderClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} merged={merged} />
     </div>
   );

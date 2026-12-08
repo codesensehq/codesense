@@ -739,6 +739,16 @@ describe("a tile's view", () => {
     expect(client.saveLayout).not.toHaveBeenCalled();
   });
 
+  it("never expands a workspace, whatever the mode, and a tile beside it still does", () => {
+    seed(TREE, PLAN);
+    for (const mode of ["fill", "width", "height"] as const)
+      expect(toggleTileExpand(TEAM, "w1", mode)).toBe(false);
+    expect(view()).toBeUndefined();
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(toggleTileExpand(TEAM, PLAN)).toBe(true);
+    expect(view()).toEqual({ cell: PLAN, mode: "fill" });
+  });
+
   it("restored from the chip or Esc is a step too", () => {
     seed(TREE, PLAN);
     expect(toggleTileExpand(TEAM)).toBe(true);

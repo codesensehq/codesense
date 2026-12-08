@@ -85,7 +85,7 @@ beforeEach(() => {
 });
 
 describe("WorkspaceHeader", () => {
-  it("is one line: the name, Party with its unread count, ⋯, minimize, maximize and close", async () => {
+  it("is one line: the name, Party with its unread count, ⋯ and close, with no minimize or maximize", async () => {
     acts.unread = 3;
     withRoom();
     await renderHeader();
@@ -100,8 +100,6 @@ describe("WorkspaceHeader", () => {
       null,
       "workspace-header-party",
       "workspace-header-more",
-      "workspace-header-minimize",
-      "workspace-header-maximize",
       "workspace-header-close",
     ]);
     for (const gone of ["diff", "stage", "team", "threads", "merged", "needs", "chain", "id"]) {
@@ -135,26 +133,13 @@ describe("WorkspaceHeader", () => {
     expect(party.tab).not.toHaveBeenCalled();
   });
 
-  it("minimizes to the strip without asking, agents still running", async () => {
+  it("has no minimize or maximize, and a double-click on empty header space does nothing", async () => {
     await renderHeader();
-    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
-    expect(acts.hide).toHaveBeenCalledWith(TEAM, "ws-431");
-    expect(acts.close).not.toHaveBeenCalled();
-  });
-
-  it("maximizes and restores from the button and a double-click on empty header space", async () => {
-    await renderHeader();
-    fireEvent.click(screen.getByRole("button", { name: "Maximize" }));
-    expect(acts.expand).toHaveBeenCalledWith(TEAM, "ws-431");
-    acts.expand.mockClear();
-    // A double-click on a button is not empty space.
-    fireEvent.doubleClick(screen.getByTestId("workspace-header-minimize"));
-    expect(acts.expand).not.toHaveBeenCalled();
+    for (const name of ["Minimize", "Maximize", "Restore"])
+      expect(screen.queryByRole("button", { name })).toBeNull();
     fireEvent.doubleClick(screen.getByTestId("workspace-header"));
-    expect(acts.expand).toHaveBeenCalledWith(TEAM, "ws-431");
-    // Expanded, the button reads Restore.
-    act(() => useTileExpand.getState().show(TEAM, { cell: "ws-431", mode: "fill" }));
-    expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+    expect(acts.expand).not.toHaveBeenCalled();
+    expect(acts.hide).not.toHaveBeenCalled();
   });
 
   it("closes without a question before the story merges", async () => {
@@ -371,10 +356,9 @@ describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
         sessions: sampleDayRows().map((r, i) => (i === 0 ? { ...r, chatWorkspaceId: ws.id } : r)),
       });
       useViewerStore.setState({ workspaces: { [TEAM]: [ws] }, activeWorkspace: { [TEAM]: ws.id } });
-      const { container } = render(<StoryWorkspaceHeader teamKey={TEAM} />);
+      render(<StoryWorkspaceHeader teamKey={TEAM} workspaceId={ws.id} />);
       expect(screen.queryByTestId("workspace-header")).toBeNull();
       expect(screen.queryByTestId("workspace-header-party")).toBeNull();
-      expect(container.querySelector("[data-workspace-header-row]")).toBeNull();
     },
   );
 
@@ -384,7 +368,7 @@ describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
       workspaces: { [TEAM]: [root] },
       activeWorkspace: { [TEAM]: "root" },
     });
-    render(<StoryWorkspaceHeader teamKey={TEAM} />);
+    render(<StoryWorkspaceHeader teamKey={TEAM} workspaceId="root" />);
     expect(screen.queryByTestId("workspace-header")).toBeNull();
   });
 });
