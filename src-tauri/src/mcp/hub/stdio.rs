@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: MIT
+//! The child process of a command (stdio) server: started with the entry's command, arguments,
+//! `env` and `cwd`, in a process group of its own, with stdin and stdout for MCP and stderr kept
+//! in a bounded ring (the last [`STDERR_LINES`] lines, a line that looks like a secret replaced).
+//!
+//! A watcher task per child ends it when its [`Child`] handle is dropped or after [`IDLE`]
+//! without use, and reports a crash (the child ended on its own) through the callback it was
+//! given, after recording the backoff in the server's [`Health`]: 1 s, 2 s, 4 s .. at most 60 s.
+//! A child that stayed up [`STEADY`] starts the backoff over. Every child is killed when the app
+//! quits ([`kill_all`]).
+use super::list::{secret_like, Command, EnvValue};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tokio::io::AsyncBufReadExt;
+use tokio::process::{ChildStdin, ChildStdout};
+
+pub(crate) const STDERR_LINES: usize = 200;
+/// A server unused this long is stopped; the next use starts it again.
+pub(crate) const IDLE: Duration = Duration::from_secs(10 * 60);
+/// A child that stayed up this long starts the backoff over when it next crashes.
+const STEADY: Duration = Duration::from_secs(60);
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// The longest stderr line kept in a reason.
+const REASON_CHARS: usize = 200;
+
+/// The wait before restart number `crashes` (1-based): 1 s, 2 s, 4 s .. at most 60 s.
+pub(crate) fn backoff(crashes: u32) -> Duration {
+    let doubled = 1u64 << crashes.saturating_sub(1).min(6);
+    Duration::from_secs(doubled).min(MAX_BACKOFF)
+}
+
+/// `line`, or a fixed marker when it looks like it carries a secret.
+pub(crate) fn redact(line: &str) -> String {
+    if secret_like(line) {
+        "[redacted]".to_string()
+    } else {
+        line.to_string()
+    }
+}
+
+/// The last [`STDERR_LINES`] lines a child wrote to stderr, redacted.
+#[derive(Clone, Default)]
+pub(crate) struct Stderr(Arc<Mutex<VecDeque<String>>>);
+
+impl Stderr {
+    pub(crate) fn push(&self, line: &str) {
+        let mut lines = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if lines.len() == STDERR_LINES {
+            lines.pop_front();
+        }
+        lines.push_back(redact(line));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lines(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .cloned()
+            .collect()
+    }
+
+    /// The last line that says something, cut to [`REASON_CHARS`].
+    pub(crate) fn last(&self) -> Option<String> {
+        let lines = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let line = lines.iter().rev().find(|l| !l.trim().is_empty())?;
+        Some(line.trim().chars().take(REASON_CHARS).collect())
+    }
+}
+
+/// How a server's child has been doing, kept across its restarts.
+#[derive(Default)]
+pub(crate) struct Health {
+    crashes: u32,
+    not_before: Option<Instant>,
+    reason: Option<String>,
+    started: Option<Instant>,
+    last_used: Option<Instant>,
+}
+
+impl Health {
+    pub(crate) fn used(&mut self) {
+        self.last_used = Some(Instant::now());
+    }
+
+    pub(crate) fn idle_for(&self, idle: Duration) -> bool {
+        self.last_used.is_none_or(|t| t.elapsed() >= idle)
+    }
+
+    /// A child started and answered.
+    pub(crate) fn started(&mut self) {
+        self.started = Some(Instant::now());
+        self.not_before = None;
+        self.reason = None;
+    }
+
+    /// A child crashed or could not start: count it and set the wait before the next start.
+    pub(crate) fn crashed(&mut self, reason: String) {
+        if self.started.is_some_and(|t| t.elapsed() >= STEADY) {
+            self.crashes = 0;
+        }
+        self.crashes += 1;
+        self.started = None;
+        self.not_before = Some(Instant::now() + backoff(self.crashes));
+        self.reason = Some(reason);
+    }
+
+    /// While a restart must wait: why, and for how long.
+    pub(crate) fn waiting(&self) -> Option<(String, Duration)> {
+        let left = self.not_before?.checked_duration_since(Instant::now())?;
+        let reason = self
+            .reason
+            .clone()
+            .unwrap_or_else(|| "the server stopped".into());
+        Some((reason, left))
+    }
+
+    /// How long until the next start may run; zero when it may run now.
+    pub(crate) fn wait_left(&self) -> Duration {
+        self.not_before
+            .and_then(|t| t.checked_duration_since(Instant::now()))
+            .unwrap_or_default()
+    }
+}
+
+pub(crate) type SharedHealth = Arc<Mutex<Health>>;
+
+fn lock(health: &SharedHealth) -> std::sync::MutexGuard<'_, Health> {
+    health.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The pids of the children running now, each its own process group's leader.
+fn running() -> &'static Mutex<HashSet<u32>> {
+    static RUNNING: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+fn kill_group(pid: u32) {
+    #[cfg(unix)]
+    // Safety: `killpg` only sends a signal; a group that is gone is a harmless ESRCH.
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+    }
+    #[cfg(not(unix))]
+    let _ = pid;
+}
+
+/// Kills every command server's process group: the app is quitting.
+pub(crate) fn kill_all() {
+    let pids: Vec<u32> = running()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .collect();
+    for pid in pids {
+        kill_group(pid);
+    }
+}
+
+/// A running child. Dropping it stops the child.
+pub(crate) struct Child {
+    _stop: tokio::sync::oneshot::Sender<()>,
+    pub(crate) stderr: Stderr,
+}
+
+/// Why a child could not be started.
+fn spawn_error(e: &std::io::Error) -> String {
+    match e.kind() {
+        std::io::ErrorKind::NotFound => "the command was not found".into(),
+        std::io::ErrorKind::PermissionDenied => "the command may not be run".into(),
+        _ => "the command could not be started".into(),
+    }
+}
+
+fn exit_reason(status: Option<std::process::ExitStatus>, stderr: &Stderr) -> String {
+    let how = match status.and_then(|s| s.code()) {
+        Some(code) => format!("the server exited with code {code}"),
+        None => "the server stopped".to_string(),
+    };
+    match stderr.last() {
+        Some(line) => format!("{how}: {line}"),
+        None => how,
+    }
+}
+
+/// Starts `command`. `on_crash` runs when the child ends on its own (not when it is stopped or
+/// idles out), after the crash is recorded in `health`.
+pub(crate) fn spawn(
+    command: &Command,
+    health: SharedHealth,
+    idle: Duration,
+    on_crash: Box<dyn FnOnce() + Send>,
+) -> Result<(Child, ChildStdout, ChildStdin), String> {
+    let mut cmd = tokio::process::Command::new(&command.command);
+    cmd.args(&command.args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    for (name, value) in &command.env {
+        match value {
+            // A variable the app does not have is left unset, as a shell would.
+            EnvValue::Ref(from) => {
+                if let Some(found) = std::env::var_os(from) {
+                    cmd.env(name, found);
+                }
+            }
+            EnvValue::Literal(text) => {
+                cmd.env(name, text);
+            }
+        }
+    }
+    if let Some(cwd) = &command.cwd {
+        cmd.current_dir(cwd);
+    }
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd.spawn().map_err(|e| spawn_error(&e))?;
+    let pid = child.id();
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or("the server's stdin is unavailable")?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("the server's stdout is unavailable")?;
+    let stderr = Stderr::default();
+    if let Some(err) = child.stderr.take() {
+        let ring = stderr.clone();
+        tokio::spawn(async move {
+            let mut lines = tokio::io::BufReader::new(err).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                ring.push(&line);
+            }
+        });
+    }
+    if let Some(pid) = pid {
+        running()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(pid);
+    }
+    lock(&health).used();
+    let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+    let ring = stderr.clone();
+    tokio::spawn(async move {
+        enum End {
+            Exited(Option<std::process::ExitStatus>),
+            Stopped,
+        }
+        let end = loop {
+            let idle_left = {
+                let h = lock(&health);
+                h.last_used
+                    .map(|t| idle.saturating_sub(t.elapsed()))
+                    .unwrap_or_default()
+            };
+            tokio::select! {
+                status = child.wait() => break End::Exited(status.ok()),
+                _ = &mut stopped => break End::Stopped,
+                () = tokio::time::sleep(idle_left) => {
+                    if lock(&health).idle_for(idle) {
+                        break End::Stopped;
+                    }
+                }
+            }
+        };
+        if let Some(pid) = pid {
+            running()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&pid);
+        }
+        match end {
+            End::Stopped => {
+                if let Some(pid) = pid {
+                    kill_group(pid);
+                }
+                let _ = child.kill().await;
+            }
+            // Stopped while it was ending on its own: not a crash.
+            End::Exited(_)
+                if matches!(
+                    stopped.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                ) => {}
+            End::Exited(status) => {
+                // Let the stderr reader catch the last words.
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                lock(&health).crashed(exit_reason(status, &ring));
+                on_crash();
+            }
+        }
+    });
+    Ok((
+        Child {
+            _stop: stop,
+            stderr,
+        },
+        stdout,
+        stdin,
+    ))
+}

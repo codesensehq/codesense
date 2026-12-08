@@ -2208,6 +2208,8 @@ fn graceful_exit_cleanup() {
     // SS-FU-17 AC-5: drop the liveness heartbeat on graceful exit (the staleness window covers
     // the crash path).
     runtime::clear_heartbeat();
+    // The team MCP servers' command children: none outlives the app.
+    mcp::hub::stop_all_children();
 }
 
 /// Exit-time PTY teardown (AC-10/AC-11): complement-kill every session NOT in the

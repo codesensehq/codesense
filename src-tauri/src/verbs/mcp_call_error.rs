@@ -69,6 +69,10 @@ impl From<crate::mcp::hub::CallError> for McpCallError {
             CallError::NotGranted => Self::NotGranted,
             CallError::UnknownServer => Self::UnknownServer,
             CallError::NeedsLogin { server } => Self::NeedsLogin { server },
+            // Pages have no code of their own for it: the person approves in the app.
+            approval @ CallError::NeedsApproval { .. } => Self::Upstream {
+                message: approval.to_string(),
+            },
             CallError::ToolRefused { .. } => Self::ToolRefused,
             CallError::Upstream(message) => Self::Upstream { message },
             CallError::Timeout => Self::Timeout,

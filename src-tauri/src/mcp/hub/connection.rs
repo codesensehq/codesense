@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! One long-lived rmcp client connection to one HTTP server, over the relay's bounded client.
-use super::list::Source;
+//! One long-lived rmcp client connection to one server: an HTTP server over the relay's bounded
+//! client, or a command server's child process over its stdin and stdout.
+use super::list::{Command, Source};
+use super::stdio;
 use crate::commands::credential_store::Secret;
 use crate::mcp::local_mcp_relay::{http::BoundedHttp, Failures};
 use rmcp::{
@@ -26,6 +28,8 @@ const DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConnectError {
     NeedsLogin,
+    /// A command server the person has not approved yet; it was not started.
+    NeedsApproval,
     Error(String),
 }
 
@@ -36,6 +40,8 @@ pub(crate) struct Connection {
     pub(super) token: Option<Secret>,
     /// The tools the server listed last, kept for search so a search never connects.
     tools: Mutex<Vec<Tool>>,
+    /// A command server's child; dropping the connection stops it.
+    child: Option<stdio::Child>,
 }
 
 /// What a tool call to the server can end in, short of a result.
@@ -78,7 +84,7 @@ impl Upstream {
 impl Connection {
     pub(crate) async fn open(source: &Source, token: Option<Secret>) -> Result<Self, ConnectError> {
         let Source::Http { url } = source else {
-            return Err(ConnectError::Error("stdio comes in a later slice".into()));
+            return Err(ConnectError::Error("the entry has no usable url".into()));
         };
         let failures = Failures::default();
         let client = reqwest_mcp::Client::builder()
@@ -111,10 +117,45 @@ impl Connection {
                 failures,
                 token,
                 tools: Mutex::default(),
+                child: None,
             }),
             _ if rejected(&failures) => Err(ConnectError::NeedsLogin),
             Ok(Err(_)) => Err(ConnectError::Error("could not connect".into())),
             Err(_) => Err(ConnectError::Error("server did not answer in time".into())),
+        }
+    }
+
+    /// Starts `command` and opens MCP over its stdin and stdout. A failure's reason is fixed
+    /// words, or the child's last stderr line, redacted.
+    pub(crate) async fn open_stdio(
+        command: &Command,
+        health: stdio::SharedHealth,
+        idle: Duration,
+        on_crash: Box<dyn FnOnce() + Send>,
+    ) -> Result<Self, ConnectError> {
+        let (child, stdout, stdin) =
+            stdio::spawn(command, health, idle, on_crash).map_err(ConnectError::Error)?;
+        let served = tokio::time::timeout(DEADLINE, ().serve((stdout, stdin))).await;
+        let failed = |child: &stdio::Child, what: &str| {
+            ConnectError::Error(match child.stderr.last() {
+                Some(line) => format!("{what}: {line}"),
+                None => what.to_string(),
+            })
+        };
+        match served {
+            Ok(Ok(service)) => Ok(Self {
+                service,
+                failures: Failures::default(),
+                token: None,
+                tools: Mutex::default(),
+                child: Some(child),
+            }),
+            Ok(Err(_)) => {
+                // Let the stderr reader catch why it ended.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                Err(failed(&child, "the server did not start"))
+            }
+            Err(_) => Err(failed(&child, "the server did not answer in time")),
         }
     }
 

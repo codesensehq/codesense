@@ -38,6 +38,7 @@ pub(crate) enum CallError {
     NotGranted,
     UnknownServer,
     NeedsLogin { server: String },
+    NeedsApproval { server: String },
     ToolRefused { reason: String },
     Upstream(String),
     Timeout,
@@ -50,6 +51,7 @@ impl CallError {
             Self::NotGranted => "not-granted",
             Self::UnknownServer => "unknown-server",
             Self::NeedsLogin { .. } => "needs-login",
+            Self::NeedsApproval { .. } => "needs-approval",
             Self::ToolRefused { .. } => "tool-refused",
             Self::Upstream(_) => "upstream",
             Self::Timeout => "timeout",
@@ -63,6 +65,10 @@ impl std::fmt::Display for CallError {
             Self::NotGranted => f.write_str("this caller has no grant for the server"),
             Self::UnknownServer => f.write_str("unknown server id; see mcp_list"),
             Self::NeedsLogin { server } => write!(f, "{server} needs a login; see mcp_login"),
+            Self::NeedsApproval { server } => write!(
+                f,
+                "{server} starts a command the person has not approved; see mcp_approve"
+            ),
             Self::ToolRefused { reason } => write!(f, "the tool was refused: {reason}"),
             Self::Upstream(reason) => write!(f, "the server failed: {reason}"),
             Self::Timeout => f.write_str("the server did not answer in time"),
@@ -80,6 +86,9 @@ fn connect_error(server: &str, error: ConnectError) -> CallError {
         ConnectError::NeedsLogin => CallError::NeedsLogin {
             server: server.to_string(),
         },
+        ConnectError::NeedsApproval => CallError::NeedsApproval {
+            server: server.to_string(),
+        },
         ConnectError::Error(reason) => CallError::Upstream(reason),
     }
 }
@@ -94,7 +103,8 @@ fn read_only(tool: &Tool) -> bool {
 impl Hub {
     /// Whether `caller` may use `server`, and `tool` when it is known. The one place access is
     /// decided; per-agent rules come here later. An agent may call any tool for now; a tile
-    /// needs `mcp:call:<server>` and only calls tools the server marks read-only.
+    /// needs `mcp:call:<server>` and only calls tools the server marks read-only, or that the
+    /// entry's `read_tools` names (many servers set no readOnlyHint).
     pub(crate) fn admit(
         &self,
         caller: &Caller,
@@ -109,13 +119,22 @@ impl Hub {
                     return Err(CallError::NotGranted);
                 }
                 match tool {
-                    Some(tool) if !read_only(tool) => Err(CallError::ToolRefused {
-                        reason: "a tile may only call a tool the server marks read-only".into(),
-                    }),
+                    Some(tool) if !read_only(tool) && !self.listed_read(server, &tool.name) => {
+                        Err(CallError::ToolRefused {
+                            reason: "a tile may only call a tool the server marks read-only \
+                                     or the entry lists in read_tools"
+                                .into(),
+                        })
+                    }
                     _ => Ok(()),
                 }
             }
         }
+    }
+
+    /// Whether entry `server` lists `tool` in its `read_tools`.
+    fn listed_read(&self, server: &str, tool: &str) -> bool {
+        matches!(self.entry(server), Ok(Some(entry)) if entry.read_tools.iter().any(|t| t == tool))
     }
 
     /// The tools server `server` lists, connecting it when it is not connected.
