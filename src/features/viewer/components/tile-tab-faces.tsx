@@ -40,6 +40,7 @@ import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { pageNameOfKey, tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
+import { terminalTabNameOf } from "../lib/tab-names-by-session";
 import { MiddleTruncate } from "./middle-truncate";
 import type { TileTab } from "./tile-tab-bar";
 
@@ -204,7 +205,8 @@ export function tabFaceOfKey(
       };
     }
     case "shell":
-      return { key, kind, name: key };
+      // The terminal's own name once its tab is known; a bare id may also be a workspace's.
+      return { key, kind, name: terminalTabNameOf(key) ?? key };
     case "party":
       return partyTabFace({ key, room: key.slice("party:".length) });
     case "page": {

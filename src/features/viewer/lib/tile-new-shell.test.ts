@@ -298,6 +298,46 @@ describe("a new shell into a tile", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
+  it("starts in the first open workspace when none is the team's active one", async () => {
+    seed();
+    // A group outside any workspace: the team has none active (or its active one is not open).
+    useViewerStore.setState({ activeWorkspace: {} });
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(true);
+    const shell = opened()[0];
+    expect(tabsOf(cells(), BOARD).active).toBe(shell);
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: "gone" } });
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(true);
+    expect(opened()).toHaveLength(2);
+  });
+
+  it("restarts a shell with its name and folder, in the workspace it ran in", async () => {
+    seed();
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      activeWorkspace: { [TEAM]: "w1" },
+    });
+    await expect(
+      openNewShellInTile(
+        TEAM,
+        { cell: BOARD },
+        { name: "Trevor's terminal", cwd: "/w2/sub", workspaceId: "w2" },
+      ),
+    ).resolves.toBe(true);
+    expect(terminalHost().opened[0]).toMatchObject({
+      workspace: `${TEAM}|w2`,
+      name: "Trevor's terminal",
+      spawn: { targetCwd: "/w2/sub" },
+    });
+  });
+
+  it("says why on the status line when the team has no open workspace", async () => {
+    seed();
+    useViewerStore.setState({ workspaces: { [TEAM]: [] }, activeWorkspace: {} });
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(false);
+    expect(opened()).toEqual([]);
+    expect(statusText()).toContain("no open workspace");
+  });
+
   it("opens nothing with the flag off", async () => {
     backend.tiles = false;
     resetTilesEnabledForTests();

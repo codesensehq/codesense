@@ -26,6 +26,7 @@ import {
   minimizeTileGroup,
   renameTileGroup,
   tileKeysOn,
+  workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import {
   requestNewTabMenu,
@@ -35,6 +36,7 @@ import {
 import { renameFileTile } from "@/features/viewer/lib/file-ops";
 import { revealTabInNav } from "@/features/viewer/lib/reveal-tab-in-nav";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
+import { TERMINAL_FALLBACK_NAME } from "@/features/viewer/lib/tab-names-by-session";
 import {
   canRenameFileTab,
   canRenameTileTab,
@@ -146,7 +148,13 @@ export function useCellTabs(
         onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
         badge: badges.get(key) ?? null,
       });
-      const label = labels[key];
+      // A shell tab never shows its session id: its terminal's name, else "Terminal". A bare id
+      // that is a workspace's keeps its own face.
+      const unnamedShell =
+        face.kind === "shell" &&
+        face.name === key &&
+        !(teamKey && workspaceLeavesOf(teamKey).has(key));
+      const label = labels[key] ?? (unnamedShell ? TERMINAL_FALLBACK_NAME : undefined);
       const file = {
         dirty: dirtyFiles.has(key) || (notesUnsaved && tileKindOf(key) === "notes"),
         preview: isPreviewIn(cells, previews, key),

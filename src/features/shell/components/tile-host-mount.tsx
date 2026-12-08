@@ -65,6 +65,7 @@ import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { useBarDocked, useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
+import { EndedShellBody, useShellGone } from "@/features/viewer/components/ended-shell-body";
 import {
   TerminalTabBody,
   WorkspaceLeafBody,
@@ -509,6 +510,9 @@ function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: Tile
   const [tileTeam] = useState(onScreen);
   const tabId = tileKey;
   const teamKey = useSessionTeamKey(tabId);
+  const gone = useShellGone(tabId, !!teamKey);
+  // A shell no workspace holds any more says it ended, with Restart and Close.
+  if (gone && tileTeam) return <EndedShellBody teamKey={tileTeam} tabId={tabId} />;
   if (!tabId || !teamKey || teamKey !== tileTeam) return null;
   return <TerminalTabBody teamKey={teamKey} tabId={tabId} context={context} />;
 }
