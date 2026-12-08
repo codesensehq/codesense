@@ -23,7 +23,7 @@ const STREAM_IDLE: u8 = 0;
 const STREAM_ARMED: u8 = 1;
 const STREAM_TAKEN: u8 = 2;
 const STREAM_OPENED: u8 = 3;
-pub(super) struct BoundedHttp {
+pub(crate) struct BoundedHttp {
     pub client: Client,
     pub valid: super::Validate,
     pub cancel: tokio_util::sync::CancellationToken,

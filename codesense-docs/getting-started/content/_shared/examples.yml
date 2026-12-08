@@ -194,6 +194,14 @@
       "calls": [{"tool": "group_get", "arguments": {}}, {"tool": "file_duplicate", "arguments": {"path": "/path/to/notes.md"}}]
     },
     {
+      "id": "mcp-servers",
+      "title": "MCP servers",
+      "tools": ["mcp_list", "mcp_status"],
+      "docs": "arc-e-agents/mcp-only-agents.html",
+      "searchTerms": ["mcp", "server", "servers", "login", "status"],
+      "calls": [{"tool": "mcp_list", "arguments": {}}]
+    },
+    {
       "id": "canvas",
       "title": "Canvases",
       "tools": ["apply_canvas", "render_canvas"],

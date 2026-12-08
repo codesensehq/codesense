@@ -84,12 +84,12 @@ async fn write_message<W: tokio::io::AsyncWrite + Unpin>(
 
 // Architecture: authority and framing failures stay terminal across reconnects.
 #[derive(Clone, Default)]
-pub(super) struct Failures {
+pub(crate) struct Failures {
     pub authentication_required: Arc<std::sync::Mutex<Option<Value>>>,
     pub policy: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Failures {
-    pub(super) fn terminal(&self) -> bool {
+    pub(crate) fn terminal(&self) -> bool {
         self.policy.load(std::sync::atomic::Ordering::Acquire)
     }
 }

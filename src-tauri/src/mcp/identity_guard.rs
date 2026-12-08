@@ -260,6 +260,8 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("file_duplicate", &["path"]),
     ("file_history", &["path", "limit"]),
     ("file_export", &["path", "format", "dest"]),
+    ("mcp_list", &[]),
+    ("mcp_status", &["id"]),
     ("tile_list", &["workspace"]),
     ("tile_rename", &["tileId", "name"]),
     ("tile_minimize", &["tileId", "name", "workspace"]),

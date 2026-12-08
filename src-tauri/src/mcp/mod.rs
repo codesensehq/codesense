@@ -92,6 +92,7 @@ pub(crate) mod remote_workspace_fetch;
 pub(crate) mod workspace_base;
 
 pub(crate) mod local_identity;
+pub(crate) mod hub;
 pub(crate) mod local_mcp_relay;
 
 #[cfg(unix)]

@@ -151,7 +151,8 @@ async fn handle(
         if let Some((key, value)) = line.split_once(':') {
             match key.to_ascii_lowercase().as_str() {
                 "content-length" => length = value.trim().parse().unwrap_or(usize::MAX),
-                "x-fixture-auth" => auth = value.trim() == SENTINEL,
+                "x-fixture-auth" => auth |= value.trim() == SENTINEL,
+                "authorization" => auth |= value.trim() == format!("Bearer {SENTINEL}"),
                 "mcp-session-id" => session = value.trim() == "fixture-session",
                 "last-event-id" => resume = true,
                 _ => {}

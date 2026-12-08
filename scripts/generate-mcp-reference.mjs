@@ -244,6 +244,8 @@ export const META = {
   pane_open: { arc: "I", write: true },
   group_list: { arc: "I", write: false },
   group_get: { arc: "I", write: false },
+  mcp_list: { arc: "I", write: false },
+  mcp_status: { arc: "I", write: false },
   tile_open: { arc: "I", write: true },
   tile_list: { arc: "I", write: false },
   tile_close: { arc: "I", write: true },
