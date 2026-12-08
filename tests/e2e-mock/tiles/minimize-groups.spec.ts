@@ -62,7 +62,7 @@ const undo = (page: Page, redo = false) =>
   );
 
 const minimize = (page: Page, cell: string) =>
-  shownFrame(page, cell).getByRole("button", { name: "Minimize group" }).click();
+  shownFrame(page, cell).getByRole("button", { name: "Minimize tile group" }).click();
 
 test("the – parks the middle of three columns in a bar, and its chip puts it back @p0", async ({
   page,
@@ -203,7 +203,7 @@ test.describe("a workspace tile's bar @p0", () => {
     await openWorkspaceTiles(page);
     const scratch = wsTile(page, SCRATCH);
 
-    await scratch.getByRole("button", { name: "Minimize group" }).click();
+    await scratch.getByRole("button", { name: "Minimize tile group" }).click();
     await expect(wsTile(page, SCRATCH)).toHaveCount(0);
     await expect(chips(page)).toHaveCount(1);
 

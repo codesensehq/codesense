@@ -159,8 +159,15 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
-  /** – before ×: parks the whole tile in the bottom bar. Unset, no button. */
+  /** – before □ and ×: parks the whole tile in the bottom bar. Unset, no button. */
   onMinimize?: () => void;
+  /** □ / ⧉ before ×: expands the whole tile over its area, or restores it when `maximized`.
+   *  Unset, no button; with `canMaximize` false it is disabled (nothing else to hide). */
+  onMaximize?: () => void;
+  maximized?: boolean;
+  canMaximize?: boolean;
+  /** ×: closes the whole tile, all its tabs. Unset, × closes the active tab. */
+  onCloseGroup?: () => void;
   /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
    *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
@@ -269,6 +276,10 @@ export function TileTabBar({
   onSelect,
   onClose,
   onMinimize,
+  onMaximize,
+  maximized = false,
+  canMaximize = true,
+  onCloseGroup,
   onNewTab,
   newTabMenu,
   newTabOpen = false,
@@ -364,11 +375,14 @@ export function TileTabBar({
     ) : (
       (ownMenu ?? columnMenu)
     );
-  // Under the folders threshold the bar keeps its controls, ⋯ and ✕; expand and minimize fold into ⋯.
+  // Under the folders threshold the bar keeps its controls, ⋯ and ✕; expand, maximize and minimize
+  // fold into ⋯.
   const narrow = !fit.folders;
   const foldExpand = narrow ? column?.expand : undefined;
   const foldMinimize = narrow ? onMinimize : undefined;
-  const foldsControls = !!(foldExpand || foldMinimize);
+  const foldMaximize = narrow ? onMaximize : undefined;
+  const maximizeLabel = maximized ? "Restore tile group" : "Maximize tile group";
+  const foldsControls = !!(foldExpand || foldMinimize || foldMaximize);
   const menu =
     (hide && hideInMenu) || foldsControls ? (
       <>
@@ -384,6 +398,11 @@ export function TileTabBar({
           <DropdownMenuItem onSelect={foldExpand.onToggle}>
             {foldExpand.label}
             <DropdownMenuShortcut>{foldExpand.keys}</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+        {foldMaximize && (
+          <DropdownMenuItem disabled={!canMaximize} onSelect={foldMaximize}>
+            {canMaximize ? maximizeLabel : "Nothing else to hide"}
           </DropdownMenuItem>
         )}
         {foldMinimize && (
@@ -993,24 +1012,50 @@ export function TileTabBar({
         {onMinimize && !foldMinimize && (
           <button
             type="button"
-            aria-label="Minimize group"
-            title="Minimize group"
+            aria-label="Minimize tile group"
+            title="Minimize tile group"
             onClick={onMinimize}
             className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           >
             <Minus size={ICON_SIZE} />
           </button>
         )}
-        {/* A column bar's active pill carries its own ✕. */}
-        {active && !column && (
+        {onMaximize && !foldMaximize && (
           <button
             type="button"
-            aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
-            onClick={() => onClose(active.key)}
+            aria-label={maximizeLabel}
+            title={canMaximize ? maximizeLabel : "Nothing else to hide"}
+            aria-pressed={maximized}
+            disabled={!canMaximize}
+            onClick={onMaximize}
+            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
+          >
+            {maximized ? <Minimize2 size={ICON_SIZE} /> : <Maximize2 size={ICON_SIZE} />}
+          </button>
+        )}
+        {/* A column bar's active pill carries its own ✕. */}
+        {onCloseGroup && !column ? (
+          <button
+            type="button"
+            aria-label="Close tile group"
+            title="Close tile group"
+            onClick={onCloseGroup}
             className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           >
-            {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
+            <X size={ICON_SIZE} />
           </button>
+        ) : (
+          active &&
+          !column && (
+            <button
+              type="button"
+              aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
+              onClick={() => onClose(active.key)}
+              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            >
+              {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
+            </button>
+          )
         )}
       </div>
     </div>

@@ -44,6 +44,15 @@ export interface TileTabsView {
   onClose(cell: string, key: string): void;
   /** – on `cell`'s bar: minimizes its tile to the bottom bar. Unset, no button. */
   onMinimize?(cell: string): void;
+  /** □ / ⧉ on `cell`'s bar: expands its tile over the area, or restores it. Unset, no button. */
+  onMaximize?(cell: string): void;
+  /** Whether `cell`'s tile is the expanded one, so its □ reads ⧉ and restores. */
+  maximizedOf?(cell: string): boolean;
+  /** Whether expanding `cell` hides anything; false (it is alone), □ is disabled. */
+  canMaximize?(cell: string): boolean;
+  /** × on `cell`'s bar: closes the whole tile, as its menu's Close tile does. Unset, × closes the
+   *  shown tab. */
+  onCloseGroup?(cell: string): void;
   /** + New tab on `cell`'s bar: asks for its menu, which opens through `onNewTabRequest`. */
   onNewTab?(cell: string): void;
   /** + New tab's menu items for `cell`; a pick calls `close`. */
@@ -226,6 +235,10 @@ function CellFrame({
       }}
       onClose={(key) => view.onClose(cell, key)}
       onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
+      onMaximize={view.onMaximize && (() => view.onMaximize?.(cell))}
+      maximized={view.maximizedOf?.(cell)}
+      canMaximize={view.canMaximize?.(cell)}
+      onCloseGroup={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
       onNewTab={onNewTab && (() => onNewTab(cell))}
       newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
       newTabOpen={newTabOpen}

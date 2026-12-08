@@ -111,7 +111,7 @@ test("an agent that is a workspace's active tab in main flips Chat and CLI with 
   await page
     .getByTestId("tile-tab-bar")
     .filter({ has: page.getByRole("tab", { name: "zsh" }) })
-    .getByRole("button", { name: "Minimize group" })
+    .getByRole("button", { name: "Minimize tile group" })
     .click();
   await page.getByRole("tab", { name: /^remote codese/ }).click();
   const chat = page.getByTestId(`chat-cli-switch-${HAND_TAB}-chat`);

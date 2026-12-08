@@ -2,7 +2,8 @@
 /**
  * The chip an expanded tile leaves over the tiles ("Expanded · 3 hidden · ⇧⌘M", "Full width ·
  * 1 hidden · ⌃⇧⌘→", "Full height · 1 hidden · ⌃⇧⌘↓"), with the key as bound now, and the polite
- * live region that says what expanded. Clicking the chip restores. Esc restores only from the
+ * live region that says what expanded. Clicking the chip restores. It sits under the tab bars, so
+ * the expanded group's own □ / ⧉ and × stay clickable. Esc restores only from the
  * chip or a tab bar; inside a tile body Esc stays the body's.
  */
 import { useEffect, useState } from "react";
@@ -66,7 +67,7 @@ export function TileExpandChip({
         <button
           type="button"
           data-tile-expand-chip=""
-          className="pointer-events-auto absolute right-2 top-2 z-20 rounded-full border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow"
+          className="pointer-events-auto absolute right-2 top-10 z-20 rounded-full border border-border bg-popover px-2.5 py-1 text-xs text-popover-foreground shadow"
           onClick={() => {
             restoreTileView(teamKey);
             if (cell) focusTileCell(teamKey, cell);
