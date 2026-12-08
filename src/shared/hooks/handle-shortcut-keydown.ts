@@ -19,6 +19,7 @@ import {
   unavailableHere,
   type DispatchGateState,
 } from "@/shared/lib/shortcuts/is-dispatchable";
+import { focusedTabTileOf } from "@/features/viewer/lib/tile-key-actions";
 import {
   isTextEditorTarget,
   editorOwnsShortcut,
@@ -94,11 +95,13 @@ export function matchShortcut(
     // A frame's focused field is invisible to the split action's host-DOM check.
     if (action.id === "viewer.split-terminal" && (editorTarget || textFieldTarget)) continue;
     // The viewer owns shifted brackets outside the terminal; its own listener may
-    // run before or after this one. Named terminal menu actions stay available.
+    // run before or after this one. Named terminal menu actions stay available. A focused
+    // tile's own tabs are the exception: the registry steps them, the viewer's listener has none.
     if (
       (action.id === "viewer.cycle-terminal-tab-next" ||
         action.id === "viewer.cycle-terminal-tab-prev") &&
-      (e.defaultPrevented || getActivePaneType() !== "terminal")
+      (e.defaultPrevented || getActivePaneType() !== "terminal") &&
+      !focusedTabTileOf()
     )
       continue;
     const macCmdOnly = action.macCmdOnly || (!!action.command && terminal);

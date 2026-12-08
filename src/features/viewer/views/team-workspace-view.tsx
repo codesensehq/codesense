@@ -96,7 +96,7 @@ import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approva
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
-import { openFileInTiles } from "../lib/tile-key-actions";
+import { focusedTabTileOf, openFileInTiles } from "../lib/tile-key-actions";
 import { openNavFileInFileArea } from "@/features/shell/file-area/file-area";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
@@ -790,6 +790,8 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
         e.shiftKey &&
         !e.altKey &&
         getActivePaneType() !== "terminal" &&
+        // A focused tile's own tabs step through the registry's ⇧⌘[ and ⇧⌘].
+        !focusedTabTileOf() &&
         !inPopup &&
         !quickOpenVisible &&
         !findVisible &&

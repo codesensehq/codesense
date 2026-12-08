@@ -282,7 +282,7 @@ describe("SHORTCUT_ACTIONS", () => {
     for (const [id, chord] of moves) {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
       expect(action?.defaultKeystroke, id).toBe(chord);
-      expect(action?.scope, id).toBe("workspace");
+      expect(action?.scope, id).toBe("team");
       // With the flag off the chord fires nothing, so the key does what it did before.
       expect(action?.available, id).toBeDefined();
       expect(findConflict(chord, {}, id), id).toBeNull();
@@ -503,14 +503,14 @@ describe("SHORTCUT_ACTIONS", () => {
     const expected: Record<string, [string, "workspace" | "team"]> = {
       "viewer.new-terminal-tab": ["CmdOrCtrl+T", "workspace"],
       "viewer.reopen-closed-tab": ["CmdOrCtrl+Shift+T", "team"],
-      "viewer.rename-terminal-tab": ["F2", "workspace"],
+      "viewer.rename-terminal-tab": ["F2", "team"],
       "viewer.find-in-terminal": ["CmdOrCtrl+F", "workspace"],
       "viewer.clear-terminal": ["CmdOrCtrl+Shift+K", "workspace"],
       "viewer.split-terminal": ["CmdOrCtrl+D", "workspace"],
       ...Object.fromEntries(
         Array.from({ length: 9 }, (_, i) => [
           `viewer.jump-terminal-tab-${i + 1}`,
-          [`CmdOrCtrl+Alt+${i + 1}`, "workspace"],
+          [`CmdOrCtrl+Alt+${i + 1}`, "team"],
         ]),
       ),
     };

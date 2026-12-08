@@ -148,7 +148,7 @@ describe("⌥⇧⌘N", () => {
     expect(newTile.menuPath).toEqual(["File", "New Tab in Tile"]);
     expect(newTile.defaultKeystroke).toBe(CHORD);
     expect(newTile.macCmdOnly).toBe(true);
-    expect(newTile.scope).toBe("workspace");
+    expect(newTile.scope).toBe("team");
     expect(newTile.available).toBeDefined();
     expect(isReservedKeystroke(CHORD)).toBeNull();
     expect(findConflict(CHORD, {}, ID)).toBeNull();
