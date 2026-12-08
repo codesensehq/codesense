@@ -991,11 +991,7 @@ describe("ensureWorktree — SW-SO-1 opening overlay flag", () => {
     expect(opening()?.has(storyId) ?? false).toBe(false);
   });
 
-  it("review r1 (AC-1): reveals the terminal region synchronously when raising the flag, so the overlay isn't clipped in viewer/collapsed mode", async () => {
-    // The overlay is hosted inside the terminal flex region, which is 0px-tall
-    // while `terminalVisible` is false. Raising the flag must also reveal it — at
-    // intent time, not the post-probe `onCreating` — or there's no visible
-    // spinner during the exact pre-flight stall AC-1 targets.
+  it("raising the flag leaves a hidden bottom pane hidden", async () => {
     findOnDiskMock.mockResolvedValue(null);
     probeMock.mockResolvedValue({ status: { kind: "present" }, config: baseConfig });
     setupMock.mockResolvedValue({ worktreePath: "/wt/feat-34-9-worktree-gate", results: [] });
@@ -1006,11 +1002,11 @@ describe("ensureWorktree — SW-SO-1 opening overlay flag", () => {
     const p = useViewerStore
       .getState()
       .ensureWorktree(repo, storyFile, undefined, undefined, { onCreating: vi.fn() });
-    // Revealed synchronously (before any probe await), so the overlay is visible.
-    expect(useViewerStore.getState().terminalVisible).toBe(true);
-    expect(useViewerStore.getState().layoutMode).toBe("shared");
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
+    expect(useViewerStore.getState().layoutMode).not.toBe("shared");
 
     await p;
+    expect(useViewerStore.getState().terminalVisible).toBe(false);
   });
 
   it("review r1: the fast path does NOT reveal the terminal (no flag → no side effects)", async () => {

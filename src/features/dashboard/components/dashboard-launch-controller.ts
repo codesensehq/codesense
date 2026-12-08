@@ -298,6 +298,8 @@ async function connectInTile<T>(
  *  workspace into the tile for its directory. A session no tab holds yet (its tab is still on
  *  its way) only reveals the terminal column of `teamKey`, the launch's team. */
 function revealAgentSession(teamKey: string, sessionId: string): void {
+  // A headed launch asks to see the agent: that is a request for the pane, unlike a plain open.
+  useViewerStore.getState().revealTerminalInPlace(teamKey);
   const row = {
     handle: sessionId,
     sessionId,
