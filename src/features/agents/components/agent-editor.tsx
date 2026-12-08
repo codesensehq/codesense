@@ -16,6 +16,7 @@ import {
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { AppButton as Button } from "@/shared/components/app-button";
 import { ONLY_ME, WhoCanUseItField, resolveAudience } from "@/shared/components/who-can-use-it";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { cn } from "@/lib/utils";
 import type {
@@ -519,6 +520,8 @@ export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
   const rows = useAgentsStore((s) => s.rows);
   const activeTeam = useActiveTeam();
   const activeOrg = useOrgStore((s) => s.activeOrgSlug);
+  // Tiles on, the form offers Personal and one shared choice, with no team name.
+  const teamless = useTilesFlag() === true;
   const [draft, setDraft] = useState<AgentDraft>(emptyDraft);
   const [choice, setChoice] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<{ field: string | null; message: string } | null>(null);
@@ -529,21 +532,21 @@ export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
   // The teams a new agent can go to: the active one and every team that has agents here.
   const teams = new Map<string, AgentTeamRef>();
   if (activeTeam) teams.set(`${activeTeam.org}/${activeTeam.team}`, activeTeam);
-  for (const row of rows ?? []) {
+  for (const row of teamless ? [] : (rows ?? [])) {
     if (row.scope === "team") teams.set(`${row.org}/${row.team}`, { org: row.org, team: row.team });
   }
   // Name each team with its org only when the list spans more than one org.
   const manyOrgs = new Set([...teams.values()].map((t) => t.org)).size > 1;
   const audience = [...teams.entries()].map(([id, t]) => ({
     value: id,
-    label: manyOrgs ? `${t.team} · ${t.org}` : t.team,
+    label: teamless ? "Shared" : manyOrgs ? `${t.team} · ${t.org}` : t.team,
   }));
   // Default to the open team, else a team of the open org; with neither, ask for a pick
   // (never a team of another org).
   const fallback =
     (activeTeam && `${activeTeam.org}/${activeTeam.team}`) ??
     audience.find((a) => teams.get(a.value)?.org === activeOrg)?.value ??
-    null;
+    (teamless ? ONLY_ME : null);
   const where = resolveAudience(choice, audience, fallback);
   const team = where === ONLY_ME ? undefined : teams.get(where);
   const placement: AgentPlacement = team ? { scope: "team", ...team } : { scope: "personal" };
@@ -580,7 +583,7 @@ export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
           Describe it to an agent
         </Button>
       </header>
-      <WhoCanUseItField value={where} onChange={setChoice} teams={audience} />
+      <WhoCanUseItField value={where} onChange={setChoice} teams={audience} teamless={teamless} />
       <AgentFormBody
         draft={draft}
         onChange={setDraft}
@@ -601,7 +604,9 @@ export function AgentCreateForm({ contentRoot }: { contentRoot: string }) {
       )}
       <div className="flex items-center gap-3">
         <span className="text-xs text-muted-foreground">
-          Saved here as a file in the context repo; teammates get a team agent when you push.
+          {teamless
+            ? "Saved here as a file in the context repo."
+            : "Saved here as a file in the context repo; teammates get a team agent when you push."}
         </span>
         <Button
           size="sm"

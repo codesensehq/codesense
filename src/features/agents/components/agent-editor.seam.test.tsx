@@ -29,6 +29,12 @@ import type { AgentDetailView } from "@/tauri/commands";
 
 vi.mock("@/shared/lib/open-management-tab", () => ({ openManagementTab: () => {} }));
 
+const { tiles } = vi.hoisted(() => ({ tiles: { on: false } }));
+vi.mock("@/features/shell/lib/use-tiles-flag", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/shell/lib/use-tiles-flag")>()),
+  useTilesFlag: () => tiles.on,
+}));
+
 const TRIAGE = "acme/backend/triage";
 const SCRIBE = "acme/backend/scribe";
 const REVIEWER = "acme/backend/reviewer";
@@ -53,6 +59,7 @@ function mount(options: Parameters<typeof createMockAgents>[1] = {}) {
 }
 
 beforeEach(() => {
+  tiles.on = false;
   resetAgentsStoreForTests();
   useLocalProfileStore.setState({
     status: { active: { principal: "1", displayName: "Alice" } },
@@ -212,6 +219,25 @@ describe("Agent editor", () => {
     expect(within(form).getByRole("combobox", { name: "Who can use it" })).toHaveValue(
       "acme/backend",
     );
+    fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Helper" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(useAgentsStore.getState().selectedKey).toBe("acme/backend/helper"));
+  });
+
+  it("with tiles on, the New agent form offers the open team as Shared and Personal, no other team", async () => {
+    tiles.on = true;
+    await loaded();
+    await clickNewAgentBlank();
+    const form = await screen.findByTestId("agent-create");
+    const who = within(form).getByRole("combobox", { name: "Who can use it" });
+    expect(who).toHaveValue("acme/backend");
+    expect(
+      within(form)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Shared", "Personal"]);
+    expect(within(form).queryByText(/backend/)).toBeNull();
+    expect(within(form).queryByText(/teammates/i)).toBeNull();
     fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Helper" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create agent" }));
     await waitFor(() => expect(useAgentsStore.getState().selectedKey).toBe("acme/backend/helper"));

@@ -5,7 +5,13 @@ import adapterGolden from "../../../../src-tauri/src/commands/agents_launch/adap
 import { hermesGolden, hermesGenerated, hermesAdmission } from "@/app/mock/handlers/hermes-golden";
 import nativePermissions from "./opencode-permissions.fixture.json";
 
-import { accountLine, accountReasonCopy, agentSentence } from "./agent-display";
+import {
+  accountLine,
+  accountReasonCopy,
+  agentSentence,
+  groupAgents,
+  inOpenContextRepo,
+} from "./agent-display";
 
 function opencodeDetail(content: Record<string, unknown>, own: Record<string, string>) {
   return {
@@ -203,4 +209,36 @@ describe("Hermes Overview and mock read native per-mode golden facts", () => {
         expect(hermesGenerated(false, true)).not.toEqual(hermesGenerated(false, false));
     },
   );
+});
+
+describe("inOpenContextRepo", () => {
+  const row = (scope: "personal" | "team" | "builtin", org: string, team = "t") =>
+    ({ scope, org, team }) as never;
+
+  it("keeps Mine whichever repo is open, and agents whose org is the open repo", () => {
+    expect(inOpenContextRepo(row("personal", "_personal"), "acme/widgets")).toBe(true);
+    expect(inOpenContextRepo(row("personal", "_personal"), null)).toBe(true);
+    expect(inOpenContextRepo(row("team", "acme/widgets"), "acme/widgets")).toBe(true);
+  });
+
+  it("drops another repo's agents, and every team agent when no repo is open", () => {
+    expect(inOpenContextRepo(row("team", "other/repo"), "acme/widgets")).toBe(false);
+    expect(inOpenContextRepo(row("team", "acme/widgets"), null)).toBe(false);
+  });
+
+  it("reads the org, never the team", () => {
+    expect(inOpenContextRepo(row("team", "acme/widgets", "a"), "acme/widgets")).toBe(true);
+    expect(inOpenContextRepo(row("team", "acme/widgets", "b"), "acme/widgets")).toBe(true);
+    expect(inOpenContextRepo(row("team", "other/repo", "acme/widgets"), "acme/widgets")).toBe(
+      false,
+    );
+  });
+
+  it("leaves today's grouping alone: groupAgents still splits by team", () => {
+    const rows = [
+      { name: "A", key: "a", scope: "team", org: "o", team: "x" },
+      { name: "B", key: "b", scope: "team", org: "o", team: "y" },
+    ] as never;
+    expect(groupAgents(rows).teams.map((t) => t.id)).toEqual(["o/x", "o/y"]);
+  });
 });

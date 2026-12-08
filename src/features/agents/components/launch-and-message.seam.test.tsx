@@ -1558,6 +1558,8 @@ describe("launch sheet: context worktrees", () => {
       expect(note.textContent?.includes("default/content")).toBe(!on);
     });
     it("the agent picker lists Mine and each team's group only with tiles off", async () => {
+      // The fixture's team agents live in the repo `acme`.
+      useOrgStore.setState({ activeOrgSlug: "acme" });
       const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
       await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Triage"));
       fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
@@ -1569,6 +1571,46 @@ describe("launch sheet: context worktrees", () => {
       expect(screen.queryByText("Mine") !== null).toBe(!on);
       expect(groups.some((g) => (g.getAttribute("aria-label") ?? "").includes(" · "))).toBe(!on);
       if (on) expect(groups.some((g) => g.getAttribute("aria-label") === null)).toBe(true);
+    });
+  });
+  describe("the agent menu follows the open context repo", () => {
+    const outside = (id: string) => {
+      const row = useAgentsStore.getState().rows!.find((r) => r.key === TRIAGE)!;
+      return { ...row, key: `elsewhere/ops/${id}`, org: "elsewhere", name: "Outsider" };
+    };
+    const withOutsider = async () => {
+      useOrgStore.setState({ activeOrgSlug: "acme" });
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: TRIAGE });
+      await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Triage"));
+      act(() =>
+        useAgentsStore.setState((s) => ({ rows: [...(s.rows ?? []), outside("outsider")] })),
+      );
+      return sheet;
+    };
+    it("with tiles on, leaves another repo's agent out of the menu", async () => {
+      tiles.on = true;
+      const sheet = await withOutsider();
+      fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
+      const choices = await screen.findAllByRole("menuitem");
+      expect(choices.some((c) => c.textContent?.includes("Triage"))).toBe(true);
+      expect(choices.some((c) => c.textContent?.includes("Outsider"))).toBe(false);
+    });
+    it("with tiles off, still lists it", async () => {
+      tiles.on = false;
+      const sheet = await withOutsider();
+      fireEvent.pointerDown(sheet.getByTestId("launch-agent"), { button: 0, ctrlKey: false });
+      const choices = await screen.findAllByRole("menuitem");
+      expect(choices.some((c) => c.textContent?.includes("Outsider"))).toBe(true);
+    });
+    it("with tiles on, a request naming that agent still selects it", async () => {
+      tiles.on = true;
+      useOrgStore.setState({ activeOrgSlug: "acme" });
+      const { sheet } = renderSheet({ teamKey: TEAM, agentKey: "elsewhere/ops/outsider" });
+      await waitFor(() => expect(useAgentsStore.getState().rows).not.toBeNull());
+      act(() =>
+        useAgentsStore.setState((s) => ({ rows: [...(s.rows ?? []), outside("outsider")] })),
+      );
+      await waitFor(() => expect(sheet.getByTestId("launch-agent")).toHaveTextContent("Outsider"));
     });
   });
   it("waits for placement after sessions before revealing a folded context workspace and keeps its filter", async () => {
