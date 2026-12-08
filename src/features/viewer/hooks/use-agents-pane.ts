@@ -189,10 +189,6 @@ export function useAgentsPane({
       ? "status"
       : storedArrange;
   const setArrange = live ? setOwnArrange : setStoredArrange;
-  const [railScope, setRailScope] = useState<
-    import("@/features/viewer/lib/agents-pane-plan").PaneRailFilter | null
-  >(null);
-  const railKeys = useViewerStore((s) => s.railKeyByWorkspaceId);
   const [arrangeAnchor, setArrangeAnchor] = useState<{
     key: string;
     within: number;
@@ -851,13 +847,11 @@ export function useAgentsPane({
           status: filter.status,
           workspace: arrowFilter,
           agentKey: agentChipKey,
-          rail: railScope,
         },
         {
           statusOf,
           textOf: (node) => searchTextOf(node, searchIdentity),
           manager: arrange === "manager",
-          railKeyOfWorkspace: (tk, id) => railKeys?.[tk]?.[id],
         },
       ),
     [
@@ -867,8 +861,6 @@ export function useAgentsPane({
       filter.status,
       arrowFilter,
       agentChipKey,
-      railScope,
-      railKeys,
       arrange,
       statusOf,
       searchIdentity,
@@ -877,7 +869,6 @@ export function useAgentsPane({
   // Clears the search, the Show filter, the arrow filter and the agent chip, and shows every team
   // again.
   const clearPaneFilters = useCallback(() => {
-    setRailScope(null);
     setFilter({ query: "", status: "all" });
     setWorkspaceFilter(null);
     clearAgentFilter();
@@ -1013,8 +1004,6 @@ export function useAgentsPane({
     onArrangeChange: changeArrange,
     arrangeAnchor,
     onArrangeAnchorConsumed: consumeArrangeAnchor,
-    railScope,
-    onRailScopeChange: setRailScope,
     statusOf,
     needs,
     collapsed: folds,

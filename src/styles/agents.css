@@ -2153,26 +2153,9 @@ html[data-ag-card-drag="refused"] * {
 }
 .ag-view-switch button:focus-visible,
 .ag-manager-fold:focus-visible,
-.ag-native-detail:focus-visible,
-.ag-group-scope select:focus-visible {
+.ag-native-detail:focus-visible {
   outline: 1px solid var(--ag-text);
   outline-offset: 2px;
-}
-.ag-group-scope {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 8px 6px;
-  font-size: 11px;
-  color: var(--ag-muted);
-}
-.ag-group-scope select {
-  min-width: 0;
-  flex: 1;
-  color: var(--ag-text);
-  background: var(--ag-bg);
-  border-radius: 3px;
-  padding: 3px;
 }
 .ag-rail-head {
   margin: 8px 15px 3px;

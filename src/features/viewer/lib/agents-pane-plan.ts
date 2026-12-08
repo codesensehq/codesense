@@ -32,13 +32,7 @@ export interface PaneWorkspaceFilter {
   machineId?: string;
 }
 
-export interface PaneRailFilter {
-  teamKey: string;
-  railKey: string;
-}
-
 export interface PaneFilter {
-  rail?: PaneRailFilter | null;
   query: string;
   status: AgentStatusFilter;
   workspace: PaneWorkspaceFilter | null;
@@ -48,7 +42,6 @@ export interface PaneFilter {
 
 export interface PaneRules {
   manager?: boolean;
-  railKeyOfWorkspace?: (teamKey: string, workspaceId: string) => string | undefined;
   statusOf: (row: AgentSessionRow) => AgentStatus;
   textOf: (node: AgentTreeNode) => string;
 }
@@ -133,9 +126,9 @@ export function planAgentsPane(
       for (const key of kept) keep.add(key);
     }
   }
-  const freezesFolds = filter.query.trim() !== "" || filter.workspace !== null || !!filter.rail;
+  const freezesFolds = filter.query.trim() !== "" || filter.workspace !== null;
   const agentKey = filter.agentKey ?? null;
-  const filtering = searching || filter.workspace !== null || agentKey !== null || !!filter.rail;
+  const filtering = searching || filter.workspace !== null || agentKey !== null;
   const ofChip = (n: AgentTreeNode) =>
     agentKey === null || agentKeyOfRevision(n.row.agentRevision) === agentKey;
 
@@ -151,16 +144,6 @@ export function planAgentsPane(
         filter.workspace.teamKey === team.teamKey
           ? rows.filter(
               (n) => (n.workspace?.id ?? NO_WORKSPACE_ID) === filter.workspace!.workspaceId,
-            )
-          : [];
-    }
-    if (filter.rail) {
-      rows =
-        team.teamKey === filter.rail.teamKey
-          ? rows.filter(
-              (n) =>
-                n.workspace &&
-                rules.railKeyOfWorkspace?.(team.teamKey, n.workspace.id) === filter.rail!.railKey,
             )
           : [];
     }
