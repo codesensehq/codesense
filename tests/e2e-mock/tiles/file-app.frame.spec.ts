@@ -68,7 +68,7 @@ test("an edited Markdown tile saves itself, with no Edit, Save or Done @p1", asy
     await expect(frame.getByRole("button", { name, exact: true })).toHaveCount(0);
 });
 
-test("under 420 px the bar keeps the save state, ⋯ and ✕, and minimize folds into ⋯ @p1", async ({
+test("under 420 px the bar keeps the save state, ⋯ and the group's ×, and minimize and maximize fold into ⋯ @p1", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -87,10 +87,9 @@ test("under 420 px the bar keeps the save state, ⋯ and ✕, and minimize folds
   await expect(cluster.getByTestId("file-save-state")).toBeVisible();
   await expect(cluster.getByRole("radio")).toHaveCount(0);
   await expect(cluster.getByRole("button", { name: "More for note.md" })).toBeVisible();
-  await expect(
-    cluster.getByRole("button", { name: /^(Close note\.md|Unsaved, close)$/ }),
-  ).toBeVisible();
-  await expect(cluster.getByRole("button", { name: "Minimize group" })).toHaveCount(0);
+  await expect(cluster.getByRole("button", { name: "Close tile group" })).toBeVisible();
+  await expect(cluster.getByRole("button", { name: "Minimize tile group" })).toHaveCount(0);
+  await expect(cluster.getByRole("button", { name: "Maximize tile group" })).toHaveCount(0);
 });
 
 test("⇧⌘V switches Rendered and Source, and the Markdown bar shows only in Source @p1", async ({

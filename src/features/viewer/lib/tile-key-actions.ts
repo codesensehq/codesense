@@ -102,6 +102,7 @@ import { forgetPageHistory, movePageHistory } from "./tile-page-history";
 import {
   focusedScopeId,
   resolveScope,
+  scopeHoldingCell,
   targetOfScope,
   teamOfScope,
   undoKeyOf,
@@ -262,6 +263,24 @@ function focusedCellInDom(cells: TileLayout["cells"]): string | null {
   if (!body) return null;
   for (const [cell, tabs] of cells) if (tabs.keys.includes(body)) return cell;
   return body;
+}
+
+/** The scope ⇧⌘M acts in: the tree holding the cell that has keyboard focus, else the focused
+ *  area's when it holds a focused tile, else the tree whose tile the tile-focus store holds focused,
+ *  else a tree with a tile expanded (so a second press restores it). A press in a tile body leaves
+ *  no slot area focused (the body is no stop), so the scope alone falls back to the team's tree and
+ *  misses a group in a workspace's own tree. */
+function scopeOfFocusedCell(): TileScopeId {
+  const scopeId = focusedScopeId();
+  const teamKey = teamOfScope(scopeId);
+  const state = useViewerStore.getState();
+  const cell = focusedCellInDom(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
+  if (cell) return scopeHoldingCell(state, teamKey, cell);
+  if (focusOfTeam(useTileFocus.getState().byTeam, scopeId).focused) return scopeId;
+  const scopes = scopesOfTeam(teamKey);
+  const focused = scopes.find((id) => focusOfTeam(useTileFocus.getState().byTeam, id).focused);
+  const expanded = scopes.find((id) => useTileExpand.getState().byTeam[id]);
+  return focused ?? expanded ?? scopeId;
 }
 
 /** The focused tile when it is a tile with tabs of its own (not a workspace). */
@@ -512,7 +531,7 @@ export function redoTileLayout(scopeId: TileScopeId = getActiveTeamKey()): boole
  * (one leaf for Expand) it does not claim ⇧⌘M either, and full width or height does nothing.
  */
 export function toggleTileExpand(
-  scopeId: TileScopeId = focusedScopeId(),
+  scopeId: TileScopeId = scopeOfFocusedCell(),
   cell?: string,
   mode: TileViewMode = "fill",
 ): boolean {

@@ -106,9 +106,9 @@ const tabs = () =>
 const activeTab = () => selectActiveTerminalTab(s(), TEAM, W);
 
 describe("WorkspaceTileTabBar", () => {
-  it("draws the – Minimize group button, which minimizes this workspace's tile", () => {
+  it("draws the – Minimize tile group button, which minimizes this workspace's tile", () => {
     renderBar();
-    fireEvent.click(screen.getByRole("button", { name: "Minimize group" }));
+    fireEvent.click(screen.getByRole("button", { name: "Minimize tile group" }));
     expect(minimize.run).toHaveBeenCalledWith(TEAM, W);
   });
 

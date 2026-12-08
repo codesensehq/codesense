@@ -22,10 +22,12 @@ import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview
 import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
 import {
   closeTabInTiles,
+  closeTileIn,
   groupNameOfTile,
   minimizeTileGroup,
   renameTileGroup,
   tileKeysOn,
+  toggleTileExpand,
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import {
@@ -48,7 +50,9 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
+import { selectScopeTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { useEvictedKeys } from "@/shared/tiling/tile-keep-alive";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import {
@@ -99,6 +103,14 @@ export function useCellTabs(
       if (teamKey) update(teamKey, change);
     },
     [teamKey, update],
+  );
+  // □ expands a group over its tree, so it needs a second leaf to hide; ⧉ shows on the expanded one.
+  const expandedCell = useTileExpand((s) => {
+    const view = scopeId ? tileViewOf(s.byTeam, scopeId) : null;
+    return view?.mode === "fill" ? view.cell : null;
+  });
+  const hidesSomething = useViewerStore(
+    (s) => !!scopeId && leafWorkspaceIds(selectScopeTileRoot(s, scopeId)).length > 1,
   );
   const [badges, setBadges] = useState(NO_BADGES);
   const dirtyFiles = useDirtyTileFiles(copy);
@@ -184,6 +196,15 @@ export function useCellTabs(
         } else setCells((c) => closeTab(c, cell, key).cells);
       },
       onMinimize: scopeId ? (cell) => void minimizeTileGroup(scopeId, cell) : undefined,
+      ...(scopeId
+        ? {
+            onMaximize: (cell: string) => void toggleTileExpand(scopeId, cell, "fill"),
+            maximizedOf: (cell: string) => cell === expandedCell,
+            canMaximize: () => hidesSomething,
+            // The one tile close: every tab asks before it ends, saving a file's edits first.
+            onCloseGroup: (cell: string) => void closeTileIn(scopeId, cell),
+          }
+        : {}),
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
@@ -249,6 +270,8 @@ export function useCellTabs(
     scopeId,
     copy,
     onNewTabRequest,
+    expandedCell,
+    hidesSomething,
   ]);
   return { view, reportBadge };
 }

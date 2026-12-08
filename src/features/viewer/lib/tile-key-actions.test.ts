@@ -748,6 +748,45 @@ describe("a tile's view", () => {
     expect(view()).toEqual({ cell: PLAN, mode: "fill" });
   });
 
+  describe("⇧⌘M with no scope named, in a workspace's own tree", () => {
+    const W2 = workspaceKey(TEAM, ws("w2"));
+    const own: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      sizes: [50, 50],
+      children: [leaf("w2"), leaf(SPEC)],
+    };
+    beforeEach(() => {
+      seed(TREE, PLAN, [ws("w1"), ws("w2")]);
+      useViewerStore.setState({
+        workspaceTileLayout: { [W2]: own },
+        boundWorkspaceKeys: [W2],
+      } as never);
+      // No slot area holds focus (a press in a tile body leaves none), so the scope reads as the team's.
+      setFocusedAreaScopeReader(() => null);
+    });
+    afterEach(() => {
+      setFocusedAreaScopeReader(() => null);
+      useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
+    });
+
+    it("expands the group holding keyboard focus, and again restores it", () => {
+      focusIn(SPEC);
+      expect(toggleTileExpand()).toBe(true);
+      expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: SPEC, mode: "fill" } });
+      expect(toggleTileExpand()).toBe(true);
+      expect(useTileExpand.getState().byTeam).toEqual({});
+    });
+
+    it("finds the group the tile-focus store holds when no element does", () => {
+      // One tile in the window holds focus: the team's tile lets go as this one takes it.
+      useTileFocus.getState().blurTiles(TEAM);
+      useTileFocus.getState().focusTile(W2, SPEC);
+      expect(toggleTileExpand()).toBe(true);
+      expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: SPEC, mode: "fill" } });
+    });
+  });
+
   it("comes back with the tile a closed tile's undo brings back", async () => {
     seed(TREE, PLAN);
     expect(toggleTileExpand(TEAM)).toBe(true);

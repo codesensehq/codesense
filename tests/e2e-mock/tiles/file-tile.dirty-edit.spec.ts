@@ -92,18 +92,16 @@ async function expectCloseRefused(page: Page, cell: string) {
   );
 }
 
-/** The edit survived, its tab in `cell`: its text, the unsaved dot in place of ✕, and the guard
- *  on both closes. */
+/** The edit survived, its tab in `cell`: its text, the unsaved dot in place of the tab's ✕, and the
+ *  guard on both closes (the bar's × closes the whole group, saving each file first). */
 async function expectEditKept(page: Page, step: string, cell = DRAFT) {
   await test.step(`the edit survives: ${step}`, async () => {
     await expect(editor(page)).toContainText(TYPED);
     const frame = shownFrame(page, cell);
-    const close = frame.locator("[data-tile-controls]").getByRole("button", {
-      name: "Unsaved, close",
-    });
+    const close = frame.getByRole("button", { name: "Close tile group" });
     await expect(close).toBeVisible();
     await expect(frame.getByRole("button", { name: "Close draft.md" })).toHaveCount(0);
-    const dot = await close.locator("[data-tile-tab-dot]").boundingBox();
+    const dot = await frame.locator("[data-tile-tab-close] [data-tile-tab-dot]").boundingBox();
     expect(dot).not.toBeNull();
     expect(Math.round(dot!.width)).toBe(6);
     expect(Math.round(dot!.height)).toBe(6);
@@ -171,7 +169,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await expectEditKept(page, "a sibling moved");
 
   // A sibling closed.
-  await shownFrame(page, SIDE).getByRole("button", { name: "Close side.md" }).click();
+  await shownFrame(page, SIDE).getByRole("button", { name: "Close tile group" }).click();
   await expect
     .poll(async () => leavesOf(await shownTree(page), [DRAFT, SIDE, INBOX]))
     .toEqual([DRAFT, INBOX]);

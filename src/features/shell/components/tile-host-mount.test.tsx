@@ -199,6 +199,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
   selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
+  selectScopeTileRoot: (_: unknown, scopeId: string) => store.roots[scopeId] ?? null,
   terminalTabMirrorRows: () => [],
   activeRailKey: () => null,
   foregroundTarget: (_: unknown, teamKey: string) => ({
