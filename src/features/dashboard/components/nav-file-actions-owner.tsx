@@ -104,6 +104,7 @@ import { useNavItems } from "./status-nav/use-nav-items";
 import { useStoryAuthoringActions } from "@/features/story-authoring/components/story-authoring-actions";
 import type { NavContextMenuState } from "./status-nav/types";
 import type { NavAgentContext } from "@/features/agent-context/lib/nav-agent-context";
+import type { NavAgentContextUnion } from "@/features/agent-context/hooks/use-agent-context-union";
 import { withAgentContext } from "@/features/agent-context/components/agent-context-row";
 import { NavFilterField } from "./status-nav/nav-filter-field";
 import { PaneNavFilterMenu, PaneNavStatusPicker } from "./status-nav/nav-pane-menus";
@@ -237,6 +238,9 @@ export interface PipelineStatusNavProps {
   /** The team's agents, for the search's `agent:<name>` token, which picks that agent's context
    *  and hides the rows outside it while typed. Omitted → the token is plain text. */
   contextAgents?: readonly { key: string; name: string }[];
+  /** The union of every team agent's launch set: the Files view hides it by default, and the
+   *  "Agent context" filter shows only it. Omitted → neither applies. */
+  contextUnion?: NavAgentContextUnion;
   /** The read the list shows: reading, stopped or failed. Null or absent when the list is whole. */
   readState?: NavReadState | null;
 }
@@ -291,6 +295,7 @@ export function NavFileActionsOwner({
   privateFiles,
   agentContext,
   contextAgents,
+  contextUnion,
   readState = null,
   renderNative = (body) => body,
 }: PipelineStatusNavProps & { renderNative?: (body: React.ReactNode) => React.ReactNode }) {
@@ -538,13 +543,6 @@ export function NavFileActionsOwner({
     if (store.selectedAgentContext[teamKey]?.agentKey !== tokenAgent.key)
       store.setSelectedAgentContext(teamKey, { agentKey: tokenAgent.key });
   }, [teamKey, tokenAgent]);
-  const pathFilter = useMemo(
-    () =>
-      tokenAgent && agentContext?.agentName === tokenAgent.name
-        ? agentPathFilter(agentContext)
-        : undefined,
-    [tokenAgent, agentContext],
-  );
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const focusNonce = useUiStore((s) => s.leftNavSearchFocusNonce);
   useEffect(() => {
@@ -560,6 +558,26 @@ export function NavFileActionsOwner({
       useViewerStore.getState().setNavLens(teamKey, patch);
     },
     [teamKey],
+  );
+  // The "Agent context" filter keeps only the files an agent gets at launch (the union over the
+  // team's agents); the `agent:` token keeps one agent's. While the union has not resolved, the
+  // filter keeps everything and says so: a file is never hidden on a guess.
+  const unionFilterOn = view.agentContext && view.view === "files" && !!contextUnion;
+  const unionMembership = contextUnion?.membership ?? null;
+  const pathFilter = useMemo(() => {
+    if (tokenAgent && agentContext?.agentName === tokenAgent.name)
+      return agentPathFilter(agentContext);
+    if (unionFilterOn && contextUnion && unionMembership)
+      return agentPathFilter({ relOf: contextUnion.relOf, membership: unionMembership });
+    return undefined;
+  }, [tokenAgent, agentContext, unionFilterOn, contextUnion, unionMembership]);
+  // The default Files view hides that union, unless an agent is picked (it then mutes instead).
+  const hideContext = useMemo(
+    () =>
+      contextUnion && unionMembership && !view.agentContext && !agentContext
+        ? { relOf: contextUnion.relOf, membership: unionMembership }
+        : undefined,
+    [contextUnion, unionMembership, view.agentContext, agentContext],
   );
   const toggleStageGroup = useCallback(
     () => setView({ doneOpen: !view.doneOpen }),
@@ -684,6 +702,7 @@ export function NavFileActionsOwner({
     onDrillPathChange,
     searchQuery,
     pathFilter,
+    hideContext,
     view,
     agentContext,
     changes,
@@ -1254,7 +1273,8 @@ export function NavFileActionsOwner({
     changesView ||
     historyView ||
     view.lens !== "everything" ||
-    view.arrange === "stage";
+    view.arrange === "stage" ||
+    (view.agentContext && !changesView && !historyView);
   const searchBar = (
     <>
       <div
@@ -1279,6 +1299,16 @@ export function NavFileActionsOwner({
           </span>
         )}
       </div>
+      {unionFilterOn && !unionMembership && (
+        <p
+          role="status"
+          className="px-2 pt-1 text-xs text-muted-foreground"
+          data-testid="left-nav-agent-context-note"
+        >
+          Could not resolve agent context{contextUnion?.resolving ? " yet" : ""}. Showing every
+          file.
+        </p>
+      )}
       {/* The one status line: under the filter row in every branch. */}
       <NavReadStatus
         state={readState}

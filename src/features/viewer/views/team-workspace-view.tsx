@@ -140,6 +140,10 @@ import {
 } from "@/shared/lib/pipeline-graph";
 import { useAgentContext } from "@/features/agent-context/hooks/use-agent-context";
 import {
+  useAgentContextUnion,
+  type NavAgentContextUnion,
+} from "@/features/agent-context/hooks/use-agent-context-union";
+import {
   navRelResolver,
   repoGroupName,
   repoTierFiles,
@@ -1114,6 +1118,19 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
     plan: contextPlan,
     edit: contextEdit,
   } = agentContext;
+  // The union of every team agent's launch set, for the Files view's default hide and its
+  // "Agent context" filter. Read only while the Files view of the active team is on screen.
+  const filesView = useViewerStore((s) => (s.navLens?.[teamKey]?.view ?? "files") === "files");
+  const isActiveTeam = useActiveTeamKey() === teamKey;
+  const contextUnionSets = useAgentContextUnion(
+    agentContext.agents,
+    !isPrivate && filesView && isActiveTeam,
+    contextView,
+  );
+  const contextUnion = useMemo<NavAgentContextUnion>(
+    () => ({ ...contextUnionSets, relOf: teamRelResolver(viewerRootAbsolute) }),
+    [contextUnionSets, viewerRootAbsolute],
+  );
   const navAgentContext = useMemo<NavAgentContext | undefined>(
     () =>
       contextAgent && contextMembership
@@ -1696,6 +1713,7 @@ export function TeamWorkspaceView({ teamKey, viewer = true }: TeamWorkspaceViewP
                   }
                   agentContext={isPrivate ? undefined : navAgentContext}
                   contextAgents={isPrivate ? undefined : agentContext.agents}
+                  contextUnion={isPrivate ? undefined : contextUnion}
                   readState={readState}
                 />
               ) : null

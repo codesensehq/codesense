@@ -22,9 +22,15 @@ const assets: FileEntry = {
   size: null,
 };
 
-function useItems(cold: boolean) {
+function useItems(cold: boolean, extra: Partial<Parameters<typeof useNavItems>[0]> = {}) {
   return useNavItems({
-    tree: buildTree("", { stories: [buildStoryRef("a.md")] }),
+    tree: buildTree("", {
+      stories: [buildStoryRef("a.md")],
+      docs: [
+        { fileName: "CLAUDE.md", filePath: "/ctx/pipe/CLAUDE.md" },
+        { fileName: "notes.md", filePath: "/ctx/pipe/notes.md" },
+      ],
+    }),
     graphProp: undefined,
     expandedPaths: new Set(),
     genericExpandedPaths: new Set(),
@@ -39,6 +45,7 @@ function useItems(cold: boolean) {
     changes: [],
     changesCollapsed: new Set(),
     cold,
+    ...extra,
   });
 }
 
@@ -56,5 +63,47 @@ describe("useNavItems while nothing is read", () => {
     rerender({ cold: false });
     await act(async () => {});
     expect(result.current.flatItems.some((i) => i.type === "generic-dir")).toBe(true);
+  });
+});
+
+describe("useNavItems with the agent context hidden", () => {
+  const hideContext = {
+    relOf: (abs: string) => abs.replace("/ctx/pipe/", ""),
+    membership: (rel: string) => ({
+      state: rel === "CLAUDE.md" ? ("in" as const) : ("out" as const),
+    }),
+  };
+  const docNames = (items: ReturnType<typeof useItems>["flatItems"]) =>
+    items.flatMap((i) => (i.type === "doc" ? [i.filePath.split("/").pop()] : []));
+
+  it("leaves a file in an agent's set out of the Files list, and keeps the rest", async () => {
+    const { result } = renderHook(() => useItems(false, { hideContext }));
+    await act(async () => {});
+    expect(docNames(result.current.flatItems)).toEqual(["notes.md"]);
+  });
+
+  it("hides nothing while the sets are not resolved (no hideContext)", async () => {
+    const { result } = renderHook(() => useItems(false));
+    await act(async () => {});
+    expect(docNames(result.current.flatItems)).toEqual(["CLAUDE.md", "notes.md"]);
+  });
+
+  it("does not hide in the Changes view", async () => {
+    const { result } = renderHook(() =>
+      useItems(false, { hideContext, view: { ...DEFAULT_NAV_LENS, view: "changes" } }),
+    );
+    await act(async () => {});
+    expect(result.current.flatItems.some((i) => i.type === "doc")).toBe(false);
+  });
+
+  it("keeps only agent context under the filter's path filter", async () => {
+    const { result } = renderHook(() =>
+      useItems(false, {
+        pathFilter: (abs) => hideContext.membership(hideContext.relOf(abs)).state !== "out",
+        view: { ...DEFAULT_NAV_LENS, agentContext: true },
+      }),
+    );
+    await act(async () => {});
+    expect(docNames(result.current.flatItems)).toEqual(["CLAUDE.md"]);
   });
 });

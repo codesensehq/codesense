@@ -42,6 +42,34 @@ export function navItemPath(item: FlatNavItem): string | null {
   }
 }
 
+/**
+ * The list without the rows that are wholly agent context: a file in the set, or a folder with
+ * everything under it in it (a folder with only some of its files in the set stays, listing the
+ * rest). The rows under a left-out folder go with it. Rows with no path of their own (a
+ * loading line, a note) follow their parent.
+ */
+export function withoutAgentContext(
+  items: readonly FlatNavItem[],
+  context: Pick<NavAgentContext, "relOf" | "membership">,
+): FlatNavItem[] {
+  const out: FlatNavItem[] = [];
+  let hiddenDepth: number | null = null;
+  for (const item of items) {
+    if (hiddenDepth !== null) {
+      if (item.depth > hiddenDepth) continue;
+      hiddenDepth = null;
+    }
+    const path = navItemPath(item);
+    const rel = path === null ? null : context.relOf(path);
+    if (rel !== null && context.membership(rel).state === "in") {
+      if (item.type === "folder-header" || item.type === "generic-dir") hiddenDepth = item.depth;
+      continue;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
 const INSTALLED_SCHEME = "installed://";
 
 /** The browse-only folder the nav draws a repo's own want-set files in: "codesense content". */

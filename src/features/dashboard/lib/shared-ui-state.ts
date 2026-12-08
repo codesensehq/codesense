@@ -9,6 +9,7 @@ const LENS_FIELDS = [
   "lens",
   "arrange",
   "storiesOnly",
+  "agentContext",
   "doneOpen",
   "historyBranches",
 ] as const;
