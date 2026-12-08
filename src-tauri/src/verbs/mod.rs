@@ -3,6 +3,7 @@ pub mod capabilities;
 pub mod commands;
 mod dispatcher;
 pub mod foreman_launch;
+pub mod mcp_call_error;
 mod policy;
 mod registry;
 mod schema;

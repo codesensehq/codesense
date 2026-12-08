@@ -654,3 +654,137 @@ fn the_host_only_capability_is_never_granted() {
         assert!(!grant.iter().any(|g| g == registry::HOST_ONLY), "{grant:?}");
     }
 }
+
+fn mcp_grant(
+    policy: &Policy,
+    dashboard: &str,
+    slot: &str,
+    scope: &str,
+    declared: &[&str],
+) -> Vec<String> {
+    let declared: Vec<String> = declared.iter().map(|s| (*s).to_owned()).collect();
+    policy
+        .effective_grant(dashboard, slot, scope, &declared, &capabilities::full())
+        .into_iter()
+        .filter(|g| g.starts_with(capabilities::MCP_CALL_PREFIX))
+        .collect()
+}
+
+fn mcp_policy(preset: Preset, overrides: serde_json::Value) -> Policy {
+    serde_json::from_value(json!({"preset": preset, "perDashboard": overrides})).unwrap()
+}
+
+/// Local tiles and private dashboards hold exactly the servers they declare, under either
+/// preset; nothing grants the family wholesale.
+#[test]
+fn private_and_local_pages_hold_the_servers_they_declare() {
+    for preset in [Preset::Open, Preset::TeamSafe] {
+        let policy = mcp_policy(preset, json!({}));
+        for scope in ["private", "built-in"] {
+            assert_eq!(
+                mcp_grant(
+                    &policy,
+                    "board",
+                    "right-pane",
+                    scope,
+                    &[
+                        "mcp:call:codesense",
+                        "mcp:call:gmail",
+                        "mcp:call:gmail",
+                        "mcp:call:*"
+                    ]
+                ),
+                vec!["mcp:call:codesense", "mcp:call:gmail"],
+                "{preset:?} {scope}"
+            );
+            assert!(mcp_grant(&policy, "board", "right-pane", scope, &[]).is_empty());
+        }
+    }
+}
+
+/// Messages never hold it, by declaration or by override, under either preset.
+#[test]
+fn a_message_never_holds_mcp_call() {
+    for preset in [Preset::Open, Preset::TeamSafe] {
+        let policy = mcp_policy(
+            preset,
+            json!({"board": {"grant": ["mcp:call:gmail", "sessions:read"]}}),
+        );
+        for (slot, scope) in [
+            ("message", "message"),
+            ("message", "private"),
+            ("right-pane", "message"),
+        ] {
+            for dashboard in ["board", "other"] {
+                assert!(
+                    mcp_grant(&policy, dashboard, slot, scope, &["mcp:call:gmail"]).is_empty(),
+                    "{preset:?} {dashboard} {slot} {scope}"
+                );
+            }
+        }
+    }
+}
+
+/// Team content never gets it from a preset or a declaration; the person's per-dashboard
+/// override is the only way.
+#[test]
+fn team_content_holds_mcp_call_only_through_a_per_dashboard_override() {
+    for preset in [Preset::Open, Preset::TeamSafe] {
+        let policy = mcp_policy(
+            preset,
+            json!({"board": {"grant": ["mcp:call:gmail", "sessions:read"]}}),
+        );
+        for slot in ["right-pane", "centre", "dock"] {
+            assert!(
+                mcp_grant(&policy, "other", slot, "team", &["mcp:call:gmail"]).is_empty(),
+                "{preset:?} {slot}: declared"
+            );
+            assert_eq!(
+                mcp_grant(&policy, "board", slot, "team", &[]),
+                vec!["mcp:call:gmail"],
+                "{preset:?} {slot}: overridden"
+            );
+        }
+        // The override replaces the declaration: it names the servers, not the page.
+        assert_eq!(
+            mcp_grant(&policy, "board", "right-pane", "team", &["mcp:call:other"]),
+            vec!["mcp:call:gmail"]
+        );
+    }
+    // An override that does not name the family grants none, even with it declared.
+    let policy = mcp_policy(Preset::Open, json!({"board": {"grant": ["sessions:read"]}}));
+    assert!(mcp_grant(&policy, "board", "right-pane", "team", &["mcp:call:gmail"]).is_empty());
+}
+
+/// The dock follows the active team, so a declaration does not reach it either.
+#[test]
+fn the_dock_does_not_take_mcp_call_from_a_declaration() {
+    let policy = mcp_policy(Preset::TeamSafe, json!({}));
+    assert!(mcp_grant(&policy, "other", "dock", "private", &["mcp:call:gmail"]).is_empty());
+}
+
+#[test]
+fn the_scope_and_slot_ceilings_exclude_the_family_for_team_and_message() {
+    assert!(capabilities::scope_allows("private", "mcp:call:gmail"));
+    assert!(!capabilities::scope_allows("team", "mcp:call:gmail"));
+    assert!(!capabilities::scope_allows("message", "mcp:call:codesense"));
+    assert!(capabilities::slot_allows("right-pane", "mcp:call:gmail"));
+    assert!(!capabilities::slot_allows("message", "mcp:call:gmail"));
+}
+
+/// A page declares the family in its `codesense:capabilities` meta, and a malformed one is
+/// refused at validation.
+#[test]
+fn a_page_can_declare_a_well_formed_mcp_call_capability() {
+    let html = r#"<meta name="codesense:capabilities" content="sessions:read, mcp:call:gmail">"#;
+    let declaration = crate::panes::DashboardDeclaration::from_html(html);
+    assert_eq!(
+        declaration.capabilities,
+        vec!["sessions:read", "mcp:call:gmail"]
+    );
+    assert!(declaration.validate().is_ok());
+    let bad = r#"<meta name="codesense:capabilities" content="mcp:call:*">"#;
+    assert!(crate::panes::DashboardDeclaration::from_html(bad)
+        .validate()
+        .is_err());
+}

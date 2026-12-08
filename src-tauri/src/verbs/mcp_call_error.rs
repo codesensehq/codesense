@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MIT
+//! The typed errors of the page verbs that call an MCP tool (`mcp.tools`, `mcp.call`).
+//! A frame gets `{status:"error", error, message}` with a kebab-case `error` code, plus
+//! `server` for `needs-login`. No variant carries a credential, and the text of each fixed
+//! variant names none; `Upstream` passes on the server's own message.
+#![allow(dead_code)] // The verbs that return these land with the hub dispatch.
+
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McpCallError {
+    /// The frame does not hold `mcp:call:<server>` for the server it named.
+    NotGranted,
+    /// No such server is configured.
+    UnknownServer,
+    /// The server has no credential yet; the person signs in through `mcp_login`.
+    NeedsLogin { server: String },
+    /// The tool is not read-only (and not allow-listed), or the server's access settings deny it.
+    ToolRefused,
+    /// The server answered with an error.
+    Upstream { message: String },
+    /// The server did not answer within the call's bound.
+    Timeout,
+}
+
+impl McpCallError {
+    /// The code a frame sees.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotGranted => "not-granted",
+            Self::UnknownServer => "unknown-server",
+            Self::NeedsLogin { .. } => "needs-login",
+            Self::ToolRefused => "tool-refused",
+            Self::Upstream { .. } => "upstream",
+            Self::Timeout => "timeout",
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::NotGranted => "This page does not hold the capability for that server.".into(),
+            Self::UnknownServer => "No MCP server has that id.".into(),
+            Self::NeedsLogin { server } => {
+                format!("The {server} server needs the person to sign in first.")
+            }
+            Self::ToolRefused => "That tool is not allowed for pages: it is not read-only.".into(),
+            Self::Upstream { message } => message.clone(),
+            Self::Timeout => "The server did not answer in time.".into(),
+        }
+    }
+
+    /// The frame's error result: `{status:"error", error, message}`, plus `server` when the
+    /// error names one.
+    pub fn to_value(&self) -> Value {
+        let mut value = json!({
+            "status": "error",
+            "error": self.code(),
+            "message": self.message(),
+        });
+        if let Self::NeedsLogin { server } = self {
+            value["server"] = json!(server);
+        }
+        value
+    }
+}
+
+impl std::fmt::Display for McpCallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message())
+    }
+}
+impl std::error::Error for McpCallError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_error_serialises_with_its_wire_code() {
+        let cases = [
+            (McpCallError::NotGranted, "not-granted"),
+            (McpCallError::UnknownServer, "unknown-server"),
+            (
+                McpCallError::NeedsLogin {
+                    server: "gmail".into(),
+                },
+                "needs-login",
+            ),
+            (McpCallError::ToolRefused, "tool-refused"),
+            (
+                McpCallError::Upstream {
+                    message: "boom".into(),
+                },
+                "upstream",
+            ),
+            (McpCallError::Timeout, "timeout"),
+        ];
+        for (error, code) in cases {
+            let value = error.to_value();
+            assert_eq!(value["status"], "error");
+            assert_eq!(value["error"], code);
+            assert_eq!(value["message"], error.message());
+            assert_eq!(error.code(), code);
+        }
+    }
+
+    #[test]
+    fn needs_login_names_the_server_and_upstream_carries_the_message() {
+        let login = McpCallError::NeedsLogin {
+            server: "gmail".into(),
+        }
+        .to_value();
+        assert_eq!(login["server"], "gmail");
+        assert!(login["message"].as_str().unwrap().contains("gmail"));
+        let upstream = McpCallError::Upstream {
+            message: "quota exceeded".into(),
+        }
+        .to_value();
+        assert_eq!(upstream["message"], "quota exceeded");
+        assert!(upstream.get("server").is_none());
+        assert!(McpCallError::Timeout.to_value().get("server").is_none());
+    }
+}
