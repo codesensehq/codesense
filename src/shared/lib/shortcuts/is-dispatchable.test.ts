@@ -62,8 +62,44 @@ const registered = (id: string): ShortcutAction => {
   return found;
 };
 
+/** The keys that act on the focused tile group (its tiles, tabs and layout) and whose run() copes
+ *  with no workspace: team-scoped, so a group of files and notes with none open still gets them. */
+const TILE_GROUP_KEYS = [
+  "viewer.move-tab-left",
+  "viewer.move-tab-right",
+  "viewer.move-tab-up",
+  "viewer.move-tab-down",
+  "viewer.swap-tile-left",
+  "viewer.swap-tile-right",
+  "viewer.swap-tile-up",
+  "viewer.swap-tile-down",
+  "viewer.even-out-tiles",
+  "viewer.full-width-tile-left",
+  "viewer.full-width-tile-right",
+  "viewer.full-height-tile-up",
+  "viewer.full-height-tile-down",
+  "viewer.close-tile",
+  "viewer.minimize-tile-group",
+  "viewer.restore-minimized-tile",
+  "viewer.undo-tile-layout",
+  "viewer.redo-tile-layout",
+  "viewer.move-tab-earlier",
+  "viewer.move-tab-later",
+  "viewer.new-tile-tab",
+  "viewer.split-tile-tab-right",
+  "viewer.split-tile-tab-down",
+  "viewer.move-tile-tab-to",
+  "viewer.open-to-the-side",
+  "viewer.rename-terminal-tab",
+  "viewer.toggle-terminal-zoom",
+  "viewer.cycle-terminal-tab-next",
+  "viewer.cycle-terminal-tab-prev",
+  ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
+];
+
 /** Team actions whose target stays on screen around the Settings tab. */
 const TEAM_ALLOWED_ON_SETTINGS = [
+  ...TILE_GROUP_KEYS,
   "nav.open-workspace",
   "nav.quick-open",
   "nav.show-context",
@@ -103,11 +139,8 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.toggle-code-editor",
   "viewer.toggle-agent-inbox",
   "viewer.open-group-chat",
-  "viewer.toggle-terminal-zoom",
   "viewer.cycle-workspace-next",
   "viewer.cycle-workspace-prev",
-  "viewer.cycle-terminal-tab-next",
-  "viewer.cycle-terminal-tab-prev",
   "viewer.cycle-epic-next",
   "viewer.cycle-epic-prev",
   "viewer.focus-pane-left",
@@ -119,36 +152,9 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.hard-close-workspace",
   "viewer.new-terminal-tab",
   "viewer.new-terminal-on-machine",
-  "viewer.new-tile-tab",
-  "viewer.open-to-the-side",
   "viewer.split-terminal",
-  "viewer.rename-terminal-tab",
   "viewer.find-in-terminal",
   "viewer.clear-terminal",
-  "viewer.move-tab-left",
-  "viewer.move-tab-right",
-  "viewer.move-tab-up",
-  "viewer.move-tab-down",
-  "viewer.move-tab-earlier",
-  "viewer.move-tab-later",
-  "viewer.split-tile-tab-right",
-  "viewer.split-tile-tab-down",
-  "viewer.move-tile-tab-to",
-  "viewer.swap-tile-left",
-  "viewer.swap-tile-right",
-  "viewer.swap-tile-up",
-  "viewer.swap-tile-down",
-  "viewer.even-out-tiles",
-  "viewer.full-width-tile-left",
-  "viewer.full-width-tile-right",
-  "viewer.full-height-tile-up",
-  "viewer.full-height-tile-down",
-  "viewer.close-tile",
-  "viewer.minimize-tile-group",
-  "viewer.restore-minimized-tile",
-  "viewer.undo-tile-layout",
-  "viewer.redo-tile-layout",
-  ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ];
 /** Workspace actions on the active viewer document, which Settings is not: the story keys
  *  open the story there (a shell tab's ⌘⇧H, and ⌘⇧U). */
@@ -225,6 +231,18 @@ describe("isDispatchable", () => {
         expect(isDispatchable(a, state({ hasActiveWorkspace: false })), a.id).toBe(false);
       }
     });
+  });
+
+  describe("the tile group keys need a team, not a workspace", () => {
+    it.each(TILE_GROUP_KEYS)(
+      "%s fires with a team and no workspace, and not without a team",
+      (id) => {
+        expect(isDispatchable(registered(id), state(NO_WORKSPACE))).toBe(true);
+        expect(isDispatchable(registered(id), state({ ...NO_WORKSPACE, hasTeam: false }))).toBe(
+          false,
+        );
+      },
+    );
   });
 
   it("always dispatches global actions", () => {

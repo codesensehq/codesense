@@ -9,6 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({ toast }));
 
+const tabTile = vi.hoisted(() => ({ focused: null as string | null }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  focusedTabTileOf: () => tabTile.focused,
+}));
+
 import { useSlotAreas } from "@/features/shell/slots/slot-areas";
 import { RIGHT_AREA } from "@/features/shell/lib/right-area";
 import { ARRANGE_NOT_IN_RIGHT } from "@/shared/lib/shortcuts/registry";
@@ -94,5 +100,35 @@ describe("handleShortcutKeydown and an action that says why it can't act", () =>
     handleShortcutKeydown(arrangeKey(), { shortcuts: {}, gate, run });
     expect(run).toHaveBeenCalled();
     expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe("handleShortcutKeydown and ⇧⌘] outside a terminal", () => {
+  const nextTabKey = () =>
+    new KeyboardEvent("keydown", {
+      key: "}",
+      code: "BracketRight",
+      metaKey: true,
+      shiftKey: true,
+      cancelable: true,
+    });
+
+  afterEach(() => {
+    tabTile.focused = null;
+  });
+
+  it("is left to the viewer with no tile focused", () => {
+    const run = vi.fn();
+    handleShortcutKeydown(nextTabKey(), { shortcuts: {}, gate, run });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("steps a focused tile's tabs through the registry", () => {
+    tabTile.focused = "tile";
+    const run = vi.fn();
+    handleShortcutKeydown(nextTabKey(), { shortcuts: {}, gate, run });
+    expect(run).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "viewer.cycle-terminal-tab-next" }),
+    );
   });
 });

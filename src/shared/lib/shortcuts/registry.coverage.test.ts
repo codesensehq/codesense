@@ -182,7 +182,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(SHORTCUT_ACTIONS.some((a) => a.defaultKeystroke === "CmdOrCtrl+Alt+M")).toBe(false);
   });
 
-  it("includes the OC-7 terminal-tab-cycle actions (Cmd+Shift+[ / ], workspace-scoped, conflict-free)", () => {
+  it("includes the OC-7 terminal-tab-cycle actions (Cmd+Shift+[ / ], team-scoped, conflict-free)", () => {
     const next = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.cycle-terminal-tab-next");
     const prev = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.cycle-terminal-tab-prev");
     // The bracket family's third axis: workspace Cmd+Alt+[/], epic Cmd+Alt+Shift+[/],
@@ -190,8 +190,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // token — and CmdOrCtrl+Tab is the macOS app switcher.)
     expect(next?.defaultKeystroke).toBe("CmdOrCtrl+Shift+]");
     expect(prev?.defaultKeystroke).toBe("CmdOrCtrl+Shift+[");
-    expect(next?.scope).toBe("workspace");
-    expect(prev?.scope).toBe("workspace");
+    // Team scope: a group of files has tabs to step with no workspace open.
+    expect(next?.scope).toBe("team");
+    expect(prev?.scope).toBe("team");
     expect(next?.menuPath).toEqual(["Go", "Cycle Terminal Tab Next"]);
     expect(prev?.menuPath).toEqual(["Go", "Cycle Terminal Tab Prev"]);
     expect(isReservedKeystroke("CmdOrCtrl+Shift+]")).toBeNull();
@@ -281,7 +282,7 @@ describe("SHORTCUT_ACTIONS", () => {
     for (const [id, chord] of moves) {
       const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
       expect(action?.defaultKeystroke, id).toBe(chord);
-      expect(action?.scope, id).toBe("workspace");
+      expect(action?.scope, id).toBe("team");
       // With the flag off the chord fires nothing, so the key does what it did before.
       expect(action?.available, id).toBeDefined();
       expect(findConflict(chord, {}, id), id).toBeNull();
@@ -382,11 +383,11 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(findConflict("CmdOrCtrl+Shift+D", {}, "viewer.toggle-source-diff")).toBeNull();
   });
 
-  it("includes the SW-EW-4 viewer.toggle-terminal-zoom action (CmdOrCtrl+Shift+M, workspace-scoped, no conflict)", () => {
+  it("includes the SW-EW-4 viewer.toggle-terminal-zoom action (CmdOrCtrl+Shift+M, team-scoped, no conflict)", () => {
     const zoom = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal-zoom");
     expect(zoom).toBeDefined();
     expect(zoom?.defaultKeystroke).toBe("CmdOrCtrl+Shift+M");
-    expect(zoom?.scope).toBe("workspace");
+    expect(zoom?.scope).toBe("team");
     expect(findConflict("CmdOrCtrl+Shift+M", {}, "viewer.toggle-terminal-zoom")).toBeNull();
   });
 
@@ -502,14 +503,14 @@ describe("SHORTCUT_ACTIONS", () => {
     const expected: Record<string, [string, "workspace" | "team"]> = {
       "viewer.new-terminal-tab": ["CmdOrCtrl+T", "workspace"],
       "viewer.reopen-closed-tab": ["CmdOrCtrl+Shift+T", "team"],
-      "viewer.rename-terminal-tab": ["F2", "workspace"],
+      "viewer.rename-terminal-tab": ["F2", "team"],
       "viewer.find-in-terminal": ["CmdOrCtrl+F", "workspace"],
       "viewer.clear-terminal": ["CmdOrCtrl+Shift+K", "workspace"],
       "viewer.split-terminal": ["CmdOrCtrl+D", "workspace"],
       ...Object.fromEntries(
         Array.from({ length: 9 }, (_, i) => [
           `viewer.jump-terminal-tab-${i + 1}`,
-          [`CmdOrCtrl+Alt+${i + 1}`, "workspace"],
+          [`CmdOrCtrl+Alt+${i + 1}`, "team"],
         ]),
       ),
     };
