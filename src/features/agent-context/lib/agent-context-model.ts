@@ -268,6 +268,26 @@ export function buildContextMembership(
   };
 }
 
+/**
+ * One membership over several agents' want sets (the nav's "Agent context" filter): a path is
+ * `in` when any agent's set holds it, `partial` when none holds it whole and some hold part of
+ * it, else `out`. The tier is dropped: a path in two agents' sets is one row.
+ */
+export function unionMembership(
+  views: ReadonlyArray<Parameters<typeof buildContextMembership>[0]>,
+): (rel: string) => ContextMembership {
+  const each = views.map(buildContextMembership);
+  return (rel) => {
+    let partial = false;
+    for (const membership of each) {
+      const { state } = membership(rel);
+      if (state === "in") return { state: "in" };
+      if (state === "partial") partial = true;
+    }
+    return partial ? { state: "partial" } : OUT;
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Edit prediction (mirrors `agents/context_edit.rs`).
 // ---------------------------------------------------------------------------

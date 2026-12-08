@@ -3,7 +3,7 @@ import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { useNavSourceCounts } from "@/features/git-sync/lib/use-nav-source-counts";
 import { Lock, GitBranch } from "lucide-react";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
-import { ListFilter, Search, X } from "lucide-react";
+import { Bot, ListFilter, Search, X } from "lucide-react";
 
 import {
   DropdownMenu,
@@ -117,7 +117,7 @@ export function NavLensMenuContent({
 }
 
 /**
- * The filter menu's choices (Source, View, Show stories, Arrange, Stories only). One body for
+ * The filter menu's choices (Source, View, Show stories, Arrange, Stories only, Agent context). One body for
  * the field's own button and for the nav owner's host, which opens it for a pane's button.
  */
 export function NavFilterMenu({ inputRef, ...items }: NavFilterMenuProps) {
@@ -322,6 +322,17 @@ function NavFilterMenuItems({
           >
             Stories only
           </DropdownMenuCheckboxItem>
+          <DropdownMenuCheckboxItem
+            checked={view.agentContext}
+            data-testid="left-nav-agent-context"
+            className="h-6 rounded-[5px] text-[12.5px] text-muted-foreground data-[state=checked]:text-foreground"
+            onSelect={(e) => {
+              e.preventDefault();
+              onViewChange({ agentContext: !view.agentContext });
+            }}
+          >
+            Agent context
+          </DropdownMenuCheckboxItem>
         </>
       )}
     </>
@@ -375,7 +386,7 @@ const OPTION_CLASS =
 /**
  * The left nav's filter field: typed text, the chosen view and lens as chips beside it, an
  * amber count of stories that need you, and the lens menu at the field's end (View: Files,
- * Changes or History; Show stories, with live counts; Arrange by folders or stage; Stories only). Esc
+ * Changes or History; Show stories, with live counts; Arrange by folders or stage; Stories only; Agent context). Esc
  * clears the text, then a chip.
  */
 export function NavFilterField({
@@ -416,7 +427,8 @@ export function NavFilterField({
   const filesView = view.view === "files";
   const lensChip = filesView && view.lens !== "everything";
   const stageChip = filesView && view.arrange === "stage";
-  const anyChip = sourceChip || changesView || historyView || lensChip || stageChip;
+  const contextChip = filesView && view.agentContext;
+  const anyChip = sourceChip || changesView || historyView || lensChip || stageChip || contextChip;
   const needs = counts.needs;
   const pressOnField = (e: React.MouseEvent<HTMLDivElement>): boolean => {
     const target = e.target as HTMLElement;
@@ -428,6 +440,7 @@ export function NavFilterField({
     if (changesView || historyView) onViewChange({ view: "files" });
     else if (lensChip) onViewChange({ lens: "everything" });
     else if (stageChip) onViewChange({ arrange: "folders" });
+    else if (contextChip) onViewChange({ agentContext: false });
     else return false;
     return true;
   };
@@ -500,6 +513,14 @@ export function NavFilterField({
           label="By stage"
           onClear={() => onViewChange({ arrange: "folders" })}
           testId="left-nav-stage-chip"
+        />
+      )}
+      {contextChip && (
+        <Chip
+          icon={<Bot size={11} aria-hidden />}
+          label="Agent context"
+          onClear={() => onViewChange({ agentContext: false })}
+          testId="left-nav-agent-context-chip"
         />
       )}
       {/* A floor so a typed query stays readable; the chips wrap above it instead. */}

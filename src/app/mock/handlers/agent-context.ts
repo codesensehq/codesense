@@ -40,6 +40,8 @@ const TEAM_FILES: Record<string, number> = {
   "_bmad-output/04-sync-engine/SPEC.md": 48_000,
   "_bmad-output/04-sync-engine/stories/SW-XS-15.md": 7_200,
   "dashboards/sprint.html": 12_000,
+  // Named by no agent's context: a file only a `hydrate_worktree` / `hydrate_story` call brings.
+  "hydrated/epic-closure.md": 900,
 };
 const REPO_FILES: Record<string, number> = {
   "docs/architecture/adr-003-repo-only.md": 3_300,
@@ -78,6 +80,8 @@ export function agentContextHandlers(
       revision: 3,
       // In the left nav's demo, Barb works the inbox and left-nav epics: her context
       // holds those two folders beside the runtime default.
+      // Bubbles names her launch files outright (CLAUDE.md and the skills Barb's runtime
+      // default also holds), so a file in both agents' sets is one row under the filter.
       context:
         id === "barb" && isLeftNavDemo(search)
           ? [
@@ -86,7 +90,9 @@ export function agentContextHandlers(
               { path: "26-agent-inbox" },
               { path: "27-left-nav" },
             ]
-          : null,
+          : id === "bubbles"
+            ? [{ path: "CLAUDE.md" }, { path: ".claude/skills" }]
+            : null,
       startup: ["CLAUDE.md"],
       overrides: [],
     };

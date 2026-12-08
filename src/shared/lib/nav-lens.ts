@@ -39,6 +39,9 @@ export interface NavLensState {
   arrange: NavArrange;
   /** Hide every row that is not a story (epics stay as the frame). */
   storiesOnly: boolean;
+  /** Show only the files an agent gets at launch (the union over the team's agents). Off, the
+   *  Files view hides them. */
+  agentContext: boolean;
   /** Arranged by stage, the Done group is collapsed until opened. */
   doneOpen: boolean;
   /** History's branch filter. */
@@ -51,6 +54,7 @@ export const DEFAULT_NAV_LENS: NavLensState = {
   lens: "everything",
   arrange: "folders",
   storiesOnly: false,
+  agentContext: false,
   doneOpen: false,
   historyBranches: { kind: "all" },
 };

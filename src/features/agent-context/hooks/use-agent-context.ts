@@ -40,6 +40,8 @@ export interface PivotAgent {
   name: string;
   /** The face its definition picked, if any (else one is dealt from its key). */
   avatar: string | null;
+  /** The definition's revision, once the list has landed. */
+  revision?: number;
 }
 
 export type ContextEditAction = "add" | "remove";
@@ -82,7 +84,12 @@ function teamAgentsOf(rows: AgentRow[] | null, org: string, team: string | null)
   if (!rows || !team) return [];
   return rows
     .filter((r) => r.scope === "team" && r.org === org && r.team === team && !r.archived)
-    .map((r) => ({ key: r.key, name: r.name.trim() || idOfKey(r.key), avatar: r.avatar }))
+    .map((r) => ({
+      key: r.key,
+      name: r.name.trim() || idOfKey(r.key),
+      avatar: r.avatar,
+      revision: r.revision,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

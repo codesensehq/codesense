@@ -43,7 +43,10 @@ import {
   type LensStory,
   type NavLensState,
 } from "@/shared/lib/nav-lens";
-import type { NavAgentContext } from "@/features/agent-context/lib/nav-agent-context";
+import {
+  withoutAgentContext,
+  type NavAgentContext,
+} from "@/features/agent-context/lib/nav-agent-context";
 import type { PinnedNavItem } from "@/features/dashboard/lib/nav-pins";
 import type { NavSurface } from "@/features/dashboard/lib/use-nav-surface";
 import { flattenChanges } from "@/features/dashboard/lib/flatten-changes";
@@ -73,6 +76,9 @@ interface UseNavItemsArgs {
   searchQuery?: string;
   /** Only rows whose absolute path passes show (the search's `agent:` token). */
   pathFilter?: (absPath: string) => boolean;
+  /** Rows wholly in this membership are left out of the Files tree: the default view hides the
+   *  files agents get at launch. Absent while it has not resolved, so nothing hides on a guess. */
+  hideContext?: Pick<NavAgentContext, "relOf" | "membership">;
   /** The team's lens: which stories show, and how they are arranged. */
   view: NavLensState;
   /** The picked agent's context: its lenses count and show only what that agent gets. */
@@ -104,6 +110,7 @@ export function useNavItems({
   onDrillPathChange,
   searchQuery,
   pathFilter,
+  hideContext,
   view,
   agentContext,
   changes,
@@ -403,7 +410,13 @@ export function useNavItems({
   );
   // The context view is one normal file list: the Pinned section is no longer prepended to it.
   // Pins stay in the data and the API (the menu's pin/unpin, the rows' pin state).
-  const flatItems = baseFlatItems;
+  const flatItems = useMemo(
+    () =>
+      hideContext && !changesView && !byStage
+        ? withoutAgentContext(baseFlatItems, hideContext)
+        : baseFlatItems,
+    [baseFlatItems, hideContext, changesView, byStage],
+  );
 
   // Is the row currently team- / personally-pinned? (drives the menu's pin vs unpin).
   const teamPinSet = useMemo(() => new Set(teamPins.map(normalizePinPath)), [teamPins]);
