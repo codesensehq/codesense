@@ -10,8 +10,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionListRow } from "@/tauri/commands";
 import { seedTerminalTabs, installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 
+const manifests = vi.hoisted(() => ({
+  read: vi.fn(async (_path: string): Promise<string> => {
+    throw new Error("no manifest");
+  }),
+}));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  readFile: manifests.read,
   saveAppState: vi.fn().mockResolvedValue(undefined),
   loadAppState: vi.fn().mockResolvedValue("{}"),
   pushViewerState: vi.fn().mockResolvedValue(undefined),
@@ -59,6 +65,7 @@ import {
 } from "@/features/viewer/lib/tile-private-override";
 import { cellsOfTeam } from "@/shared/stores/tile-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { useCellTabs } from "./use-cell-tabs";
@@ -143,6 +150,39 @@ describe("a tile tab's label in the cell tabs", () => {
     const { hook } = mount();
     act(() => useViewerStore.getState().renameTerminalTab(TEAM, AGENT_SESSION, "reviewer"));
     expect(hook.result.current.view.describe(AGENT).name).toBe("reviewer");
+  });
+});
+
+describe("an HTML tab in a dashboard's folder in the cell tabs", () => {
+  const PAGE = "doc:acme:default/sales/index.html";
+  const PLAIN = "doc:acme:default/site/index.html";
+  const ROOT = "/orgs/acme";
+
+  beforeEach(() => {
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: ROOT }] as never });
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([[PAGE, { keys: [PAGE, PLAIN], active: PAGE }]]));
+    manifests.read.mockImplementation(async (path: string) => {
+      if (path === `${ROOT}/default/content/sales/dashboard.yml`) return "title: Sales board\n";
+      throw new Error("no manifest");
+    });
+  });
+
+  it("is named by the dashboard's title, its tooltip still naming the file", async () => {
+    const { hook } = mount();
+    await vi.waitFor(() =>
+      expect(hook.result.current.view.describe(PAGE).name).toBe("Sales board"),
+    );
+    expect(hook.result.current.view.describe(PAGE).fullName).toContain("index.html");
+  });
+
+  it("keeps the file's name in a folder with no dashboard", async () => {
+    const { hook } = mount();
+    await vi.waitFor(() =>
+      expect(hook.result.current.view.describe(PAGE).name).toBe("Sales board"),
+    );
+    expect(hook.result.current.view.describe(PLAIN).name).toBe("index.html");
   });
 });
 

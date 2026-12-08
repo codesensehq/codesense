@@ -75,6 +75,7 @@ import {
 
 import { ScopeBadge, SourceRepoTint, type NavProvenance } from "../scope-badge";
 import { resolveFileScope } from "@/features/dashboard/lib/file-scope";
+import { useDashboardTitles } from "@/features/dashboard/lib/use-dashboard-titles";
 import { resolveDashboardEntry } from "@/features/dashboard/lib/dashboard-entry";
 import { FileKindIcon, fileKindOf, type FileKind } from "@/shared/lib/icons/file-kind";
 import { useNavChange } from "@/features/git-sync/store/use-context-git-store";
@@ -1504,10 +1505,12 @@ const DashboardDirRow = memo(function DashboardDirRow({
 }) {
   const openEntry = (open?: (path: string) => void) => () =>
     void resolveDashboardEntry(entry.path).then((page) => open?.(page));
+  // The dashboard's own title, else its folder's name.
+  const title = useDashboardTitles([entry.path]).get(entry.path);
   return (
     <FileRowBase
       filePath={entry.path}
-      label={entry.name}
+      label={title ?? entry.name}
       kind="dashboard"
       isSelected={isSelected}
       // The path the row stands for is the folder (its menu, its drag); a click opens its entry.

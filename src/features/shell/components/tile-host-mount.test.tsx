@@ -208,6 +208,12 @@ vi.mock("@/shared/stores/viewer-store", () => ({
     railKey: null,
   }),
 }));
+// A workspace's header reads the whole store, which this one mocks; its own tests cover it.
+vi.mock("@/features/viewer/components/workspace-header", () => ({
+  StoryWorkspaceHeader: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-testid="workspace-header" data-workspace={workspaceId} />
+  ),
+}));
 // The name reads the whole store, which this one mocks; `tiles-landmark-label.test.ts` covers it.
 vi.mock("@/features/viewer/lib/tiles-landmark-label", () => ({
   tilesLandmarkLabel: () => "Workspace: Core",
@@ -445,6 +451,21 @@ describe("the tile host mount", () => {
     act(() => doc.querySelector<HTMLElement>('[role="tab"]')!.focus());
     expect(workspace.hasAttribute("data-tile-focused")).toBe(false);
     expect(doc.hasAttribute("data-tile-focused")).toBe(true);
+  });
+
+  it("draws a workspace leaf's header in its own frame, above its terminals' bar, and no tile ref's", async () => {
+    flag.on = true;
+    const view = render(<TileHostMount teamKey="acme:core" workspaceLeaves />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const frameOf = (cell: string) =>
+      view.container.querySelector<HTMLElement>(`[data-tile-frame="${cell}"]`)!;
+    const header = frameOf("ws-1").querySelector('[data-testid="workspace-header"]');
+    expect(header?.getAttribute("data-workspace")).toBe("ws-1");
+    expect(header?.nextElementSibling?.getAttribute("data-workspace-bar-of")).toBe("ws-1");
+    expect(frameOf("doc:acme:core/board.html").querySelector("[data-workspace]")).toBeNull();
+    expect(view.container.querySelectorAll('[data-testid="workspace-header"]')).toHaveLength(1);
   });
 
   it("never reads a workspace id as a terminal tab, hosted or not", async () => {
@@ -692,7 +713,11 @@ describe("the tile host mount", () => {
     ).toBeTruthy();
     expect(doc?.querySelector("[data-tile-tab-name]")?.textContent).toContain("board.html");
     const workspace = container.querySelector('[data-tile-body="ws-1"] [data-tile-frame="ws-1"]');
-    expect(workspace?.firstElementChild?.getAttribute("data-workspace-bar-of")).toBe("ws-1");
+    // Its header heads the frame, then its terminals' bar.
+    expect(workspace?.firstElementChild?.getAttribute("data-workspace")).toBe("ws-1");
+    expect(
+      workspace?.firstElementChild?.nextElementSibling?.getAttribute("data-workspace-bar-of"),
+    ).toBe("ws-1");
     expect(workspace?.querySelector('[data-workspace-of="ws-1"]')).toBeTruthy();
   });
 

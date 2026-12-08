@@ -312,9 +312,9 @@ export function TabMoveItems({ teamKey: team, cell, tabKey }: MoveMenuProps & { 
       >
         Split Down
       </DropdownMenuItem>
-      {VIEW_ROWS.map((row) => (
-        <ViewItem key={row.mode} teamKey={teamKey} cell={cell} row={row} />
-      ))}
+      {/* A workspace never expands, so its tabs offer no view rows. */}
+      {!workspaceLeavesOf(teamKey).has(cell) &&
+        VIEW_ROWS.map((row) => <ViewItem key={row.mode} teamKey={teamKey} cell={cell} row={row} />)}
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
       {teamKey === team && <MoveToNewWindowItem teamKey={teamKey} tabKey={tabKey} />}
     </>

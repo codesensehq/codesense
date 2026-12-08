@@ -14,6 +14,7 @@ import { createContext, useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
+import { useDashboardTabTitles } from "@/features/dashboard/lib/use-dashboard-titles";
 import { tabFaceOfKey, withPrivateOverride } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
@@ -120,6 +121,10 @@ export function useCellTabs(
   // Tabs the keep-alive unloaded while hidden: each reloads when it shows.
   const evicted = useEvictedKeys();
   const privateShown = usePrivateShownTiles();
+  // An HTML tab in a dashboard's folder is named by the dashboard's title, not its page's file.
+  const dashboardTitles = useDashboardTabTitles(
+    useMemo(() => [...cells.values()].flatMap(({ keys }) => keys), [cells]),
+  );
   const previews = useTilePreviews();
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
@@ -156,10 +161,13 @@ export function useCellTabs(
   );
   const view = useMemo<TileTabsView>(() => {
     const describe: TileTabsView["describe"] = (key) => {
-      const face = tabFaceOfKey(key, {
+      const base = tabFaceOfKey(key, {
         onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
         badge: badges.get(key) ?? null,
       });
+      // A dashboard's page is named by its title; its tooltip still names the file.
+      const dashboard = dashboardTitles.get(key);
+      const face = dashboard ? { ...base, name: dashboard } : base;
       // A shell tab never shows its session id: its terminal's name, else "Terminal". A bare id
       // that is a workspace's keeps its own face.
       const unnamedShell =
@@ -262,6 +270,7 @@ export function useCellTabs(
     notesUnsaved,
     evicted,
     privateShown,
+    dashboardTitles,
     previews,
     labels,
     orgSlug,

@@ -4,7 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const files = vi.hoisted(() => ({ read: vi.fn(async (_path: string): Promise<string> => "") }));
 vi.mock("@/tauri/commands", () => ({ readFile: files.read }));
 
-import { resolveDashboardEntry } from "./dashboard-entry";
+import {
+  readDashboardTitle,
+  resolveDashboardEntry,
+  resolveDashboardTitle,
+} from "./dashboard-entry";
 
 const DIR = "/ctx/content/demo-board";
 
@@ -43,5 +47,28 @@ describe("a dashboard folder's entry page", () => {
       files.read.mockResolvedValueOnce(`entry: ${JSON.stringify(entry)}\n`);
       expect(await resolveDashboardEntry(DIR)).toBe(`${DIR}/index.html`);
     }
+  });
+});
+
+describe("a dashboard folder's title", () => {
+  it("is the manifest's title:", async () => {
+    files.read.mockResolvedValue("title: Sales board\nentry: index.html\n");
+    expect(await resolveDashboardTitle(DIR)).toBe("Sales board");
+    expect(await readDashboardTitle(DIR)).toBe("Sales board");
+    expect(files.read).toHaveBeenCalledWith(`${DIR}/dashboard.yml`);
+  });
+
+  it("is the folder's name when the manifest has no usable title", async () => {
+    for (const manifest of ["entry: index.html\n", "title: ''\n", "title: 7\n", "title: '  '\n"]) {
+      files.read.mockResolvedValueOnce(manifest);
+      expect(await resolveDashboardTitle(DIR)).toBe("demo-board");
+    }
+  });
+
+  it("is the folder's name when the manifest can't be read, and reads as no dashboard", async () => {
+    files.read.mockRejectedValueOnce(new Error("gone"));
+    expect(await resolveDashboardTitle(DIR)).toBe("demo-board");
+    files.read.mockRejectedValueOnce(new Error("gone"));
+    expect(await readDashboardTitle(DIR)).toBeNull();
   });
 });
