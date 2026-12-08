@@ -11,8 +11,9 @@
  * has no chooser that opens into a tile yet, so neither has a row until one does.
  *
  * In a shown workspace's own tree (a slot area's) the rows are the ones that open into that tree,
- * Inbox and Notes, and Party for a workspace tile (`own`); a terminal, an agent and a file still
- * open into the team's tiles, so they have no row there yet.
+ * Inbox and Notes, and Party for a workspace tile (`own`), and Terminal, which starts a shell in
+ * that workspace (`own.onNewShell`); an agent and a file still open into the team's tiles, so
+ * they have no row there yet.
  */
 import { useAgentRows } from "@/features/agents/lib/agent-names";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -113,8 +114,6 @@ export function useTileNewTabRows(
           },
         ]
       : [];
-  if (scopeId !== teamKey) return [...party, ...intoTree];
-  const agent: NewTabRow = { label: "Agent…", pick: "agents" };
   const terminal: NewTabRow = {
     label: "Terminal",
     key: terminalKey,
@@ -124,6 +123,8 @@ export function useTileNewTabRows(
       void openNewShellInTile(teamKey, { cell });
     },
   };
+  if (scopeId !== teamKey) return [...(own ? [terminal] : []), ...party, ...intoTree];
+  const agent: NewTabRow = { label: "Agent…", pick: "agents" };
   return [
     // A workspace tile leads with its terminal.
     ...(own ? [terminal, agent] : [agent, terminal]),

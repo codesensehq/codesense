@@ -9,6 +9,11 @@ import { fireEvent, render, screen } from "@/test-utils";
 
 const party = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@/features/viewer/lib/open-party-tab", () => ({ openPartyChat: party.open }));
+const shell = vi.hoisted(() => ({ open: vi.fn() }));
+vi.mock("@/features/viewer/lib/terminal-tab-keys", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/terminal-tab-keys")>()),
+  newTerminalTab: shell.open,
+}));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { workspaceKey } from "@/shared/lib/workspace-key";
@@ -21,6 +26,7 @@ const WS = { id: "ws-a", kind: "named", status: "ready" } as never;
 
 beforeEach(() => {
   party.open.mockClear();
+  shell.open.mockClear();
   useViewerStore.setState({
     workspaces: { [TEAM]: [WS] } as never,
     activeWorkspace: { [TEAM]: "ws-a" } as never,
@@ -36,7 +42,7 @@ describe("newTabMenuOf", () => {
   it("adds Party for a tile in a workspace's tree, dimmed with a reason while no agent joined", () => {
     useInboxSessionsStore.setState({ sessions: [] });
     render(<>{newTabMenuOf(TEAM, "c1", () => {}, workspaceKey(TEAM, WS))}</>);
-    expect(rows()).toEqual(["Party", "Inbox", "Notes"]);
+    expect(rows()).toEqual(["Terminal", "Party", "Inbox", "Notes"]);
     const row = screen.getByRole("button", { name: /^Party/ });
     expect(row).toHaveAttribute("aria-disabled", "true");
     expect(row).toHaveAttribute("title", expect.stringContaining("No agent has joined"));
@@ -54,6 +60,13 @@ describe("newTabMenuOf", () => {
       workspaceKey(TEAM, WS),
       expect.objectContaining({ id: "ws-a" }),
     );
+  });
+
+  it("starts a terminal in the workspace from a workspace tree's Terminal row", () => {
+    useInboxSessionsStore.setState({ sessions: [] });
+    render(<>{newTabMenuOf(TEAM, "c1", () => {}, workspaceKey(TEAM, WS))}</>);
+    fireEvent.click(screen.getByRole("button", { name: /^Terminal/ }));
+    expect(shell.open).toHaveBeenCalledWith(TEAM, "ws-a");
   });
 
   it("leaves a main tile with no workspace scope as it was: no Party", () => {

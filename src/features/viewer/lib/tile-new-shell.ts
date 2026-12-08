@@ -82,6 +82,16 @@ export function openNewAgentInTile(
   });
 }
 
+/** The workspace of `teamKey` a new terminal starts in: the active one, else (when none is active
+ *  or the active one is no longer open, as a group outside any workspace has) the first open one.
+ *  Null when the team has no open workspace. */
+function startingWorkspaceOf(teamKey: string): string | null {
+  const s = useViewerStore.getState();
+  const open = s.workspaces[teamKey] ?? [];
+  const active = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
+  return open.find((w) => w.id === active)?.id ?? open[0]?.id ?? null;
+}
+
 /** Starts a terminal with `start` in `teamKey`'s active workspace (it resolves the terminal's
  *  session), then opens it in the tiles at `target`, recorded once and focused once shown. Once
  *  started, a failure says so on the status line ("Couldn't open `what` in this tile"), so a
@@ -93,13 +103,19 @@ async function openStartedInTile(
   start: (workspaceId: string) => Promise<string>,
 ): Promise<boolean> {
   if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey)) return false;
-  const s = useViewerStore.getState();
-  const workspaceId = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
-  if (!s.workspaces[teamKey]?.some((w) => w.id === workspaceId)) return false;
   const failed = () => {
     postStatusLine({ kind: "info", text: `Couldn't open ${what} in this tile` });
     return false;
   };
+  const workspaceId = startingWorkspaceOf(teamKey);
+  if (!workspaceId) {
+    // A press always says what it did: with no open workspace there is nowhere to start one.
+    postStatusLine({
+      kind: "info",
+      text: `Couldn't open ${what} in this tile: this team has no open workspace to start it in`,
+    });
+    return false;
+  }
   let session: string;
   try {
     session = await start(workspaceId);

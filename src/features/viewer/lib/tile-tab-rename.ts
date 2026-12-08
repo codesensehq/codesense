@@ -17,6 +17,7 @@ import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { requestTabRename } from "./terminal-tab-keys";
+import { terminalTabNames } from "./tab-names-by-session";
 import { tileKeysOn } from "./tile-key-actions";
 
 /** Whether a tile tab of `key` renames: a shell's or an agent's. */
@@ -42,23 +43,6 @@ function sessionOf(
   if (ref?.kind !== "agent") return null;
   const session = runningSessionOfAgentKey(key, rows);
   return session ? { session, teamKey: buildTeamKey(ref.org, ref.team) } : null;
-}
-
-/** Each terminal tab's name by its session, wherever its workspace holds it, kept per terminal
- *  layout so every tab bar reads one index between layout changes. */
-const namesByLayout = new WeakMap<ViewerState["terminalLayout"]["byKey"], Map<string, string>>();
-
-function terminalTabNames(s: ViewerState): Map<string, string> {
-  const byKey = s.terminalLayout.byKey;
-  let names = namesByLayout.get(byKey);
-  if (names) return names;
-  names = new Map();
-  for (const layout of Object.values(byKey))
-    for (const tabs of [layout.tiledTabs, layout.tabs, layout.hiddenTabs])
-      for (const tab of tabs ?? [])
-        if (!names.has(tab.sessionId)) names.set(tab.sessionId, tab.name);
-  namesByLayout.set(byKey, names);
-  return names;
 }
 
 /** The label of the tab `key` running `session`: a shell's terminal tab name, an agent's name

@@ -40,7 +40,7 @@ import {
 } from "@/features/viewer/lib/diff-tile-prefs";
 import { workspaceLeavesOf } from "@/features/viewer/lib/tile-key-actions";
 import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
-import { openNewShellInTile } from "@/features/viewer/lib/tile-new-shell";
+import { newTerminalTab } from "@/features/viewer/lib/terminal-tab-keys";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { globalOnlyReason, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -268,8 +268,10 @@ function ScopedNewTabMenu({
       ? undefined
       : s.workspaces[teamKey]?.find((w) => workspaceKey(teamKey, w) === scopeId),
   );
+  // Its terminal starts in the workspace itself: the tree is the workspace's, and a terminal opens
+  // into the team's tiles, so a shell here is a tab of the workspace's own terminals.
   const own = workspace
-    ? { workspace, onNewShell: () => void openNewShellInTile(scopeId, { cell }) }
+    ? { workspace, onNewShell: () => void newTerminalTab(teamKey, workspace.id) }
     : undefined;
   return (
     <TileNewTabMenu teamKey={teamKey} scopeId={scopeId} cell={cell} own={own} onDone={onDone} />
