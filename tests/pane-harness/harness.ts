@@ -43,6 +43,7 @@ export type PaneFixtures = Pick<
   | "budgetDenied"
   | "confirm"
   | "rollupWindow"
+  | "mcp"
 > & {
   slotId?: "right-pane" | "dock" | "file-nav";
   title?: string;

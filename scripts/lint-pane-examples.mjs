@@ -26,6 +26,8 @@ function meta(html, name) {
 // CodeSenseDocsPane wrapper, so this lint does not see them.
 const isPaneExample = (path) =>
   path.startsWith(`${PREFIX}examples/panes/`) || /^[^]*\/examples\/(?:[^]+\/)?panes\//.test(path);
+// Mirrors `verbs::capabilities::valid_server_id`: `[a-z0-9][a-z0-9_-]*`, at most 64 characters.
+const MCP_CALL = /^mcp:call:[a-z0-9][a-z0-9_-]{0,63}$/;
 const json = (files, name) => JSON.parse(files.get(`${PREFIX}generated/${name}`).toString());
 
 export function lintPaneExamples(files) {
@@ -93,7 +95,9 @@ export function lintPaneExamples(files) {
       ["capabilities", caps],
     ]) {
       for (const value of (meta(html, `codesense:${name}`) ?? "").split(/[,\s]+/).filter(Boolean)) {
-        if (!allowed.has(value)) errors.push(`${path}: unknown ${name}: ${value}`);
+        // `mcp:call:<server-id>` is an open-ended family, not listed in capabilities.json.
+        const mcpCall = name === "capabilities" && MCP_CALL.test(value);
+        if (!allowed.has(value) && !mcpCall) errors.push(`${path}: unknown ${name}: ${value}`);
       }
     }
     const raw = meta(html, "codesense:commands");

@@ -48,6 +48,15 @@ export type FakeTauriOptions = {
   /** The rollup carries only this many newest messages, as the real window does; history
    *  reads then filter by conversation and `before`, newest first. Omitted: every message. */
   rollupWindow?: number;
+  /** Hub MCP servers by id: what `mcp_tools` answers, and each tool's answers to `mcp_call`.
+   *  A call takes the first rule whose `when` entries all equal its args, and that rule's
+   *  `results` in order (the last one repeats). Omitted, every server is unknown. */
+  mcp?: Record<string, FakeMcpServer>;
+};
+
+export type FakeMcpServer = {
+  tools: unknown;
+  calls?: Record<string, Array<{ when?: Record<string, unknown>; results: unknown[] }>>;
 };
 
 const session = {
@@ -87,6 +96,8 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
   api.dispatches = [];
   api.answers = [];
   const pending = new Map<string, { verb: string; args: unknown }>();
+  /** How many answers each MCP call rule has given. */
+  const mcpAnswers = new Map<object, number>();
   const grants = new Map<string, unknown>();
   const frameRecords = new Map<string, any>();
   let rebound = 0;
@@ -307,6 +318,20 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
         return { ...call, callId: crypto.randomUUID(), allowAlways: false };
       }
       if (command === "verb_settle") return null;
+      if (command === "mcp_tools" || command === "mcp_call") {
+        const server = options.mcp?.[args.server];
+        if (!server)
+          return { status: "error", error: "unknown-server", message: "No MCP server has that id." };
+        if (command === "mcp_tools") return server.tools;
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        const rule = (server.calls?.[args.tool] ?? []).find((r) =>
+          Object.entries(r.when ?? {}).every(([key, value]) => same(args.args?.[key], value)),
+        );
+        if (!rule) return { status: "error", error: "upstream", message: "No fixture answer." };
+        const taken = mcpAnswers.get(rule) ?? 0;
+        mcpAnswers.set(rule, taken + 1);
+        return rule.results[Math.min(taken, rule.results.length - 1)];
+      }
       if (command === "run_read_list") return options.runs ?? [];
       if (command === "run_read") return options.runReads?.[args.runId] ?? null;
       if (command === "agent_read_roles") return { roles: options.roles ?? [] };
