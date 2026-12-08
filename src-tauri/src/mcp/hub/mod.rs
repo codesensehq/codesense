@@ -38,6 +38,7 @@ mod approvals;
 mod call;
 mod connection;
 mod credentials;
+pub(crate) mod import;
 mod list;
 mod login;
 mod refresh;
@@ -98,6 +99,8 @@ pub(crate) struct ServerInfo {
     pub(crate) command: Option<String>,
     /// The names of the variables a command server is given; never their values.
     pub(crate) env: Vec<String>,
+    /// Where `mcp_import` found it; `None` for an entry added by hand.
+    pub(crate) imported_from: Option<String>,
     pub(crate) status: Status,
 }
 
@@ -175,6 +178,16 @@ impl Hub {
             .clone()
     }
 
+    /// The list file, `config/mcp-servers.yml`.
+    pub(crate) fn file(&self) -> &std::path::Path {
+        &self.file
+    }
+
+    /// The ids of the entries in the list now; `Err` when the file is unusable.
+    pub(crate) fn ids(&self) -> Result<Vec<String>, String> {
+        Ok(self.entries()?.into_iter().map(|e| e.id).collect())
+    }
+
     pub(crate) fn credentials(&self) -> &HubCredentials {
         &self.credentials
     }
@@ -228,6 +241,7 @@ impl Hub {
             auth: entry.auth,
             command: command.map(list::Command::line),
             env: command.map(list::Command::env_names).unwrap_or_default(),
+            imported_from: entry.imported_from.clone(),
             status,
         }
     }

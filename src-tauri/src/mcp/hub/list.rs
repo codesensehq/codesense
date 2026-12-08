@@ -142,6 +142,8 @@ pub(crate) struct Entry {
     pub(crate) client_id: Option<String>,
     /// Tools a tile may call although the server does not mark them read-only.
     pub(crate) read_tools: Vec<String>,
+    /// Where `mcp_import` found the server (`claude`, `agents`); `None` for one added by hand.
+    pub(crate) imported_from: Option<String>,
 }
 
 impl Entry {
@@ -178,6 +180,7 @@ struct Raw {
     cwd: Option<String>,
     client_id: Option<String>,
     read_tools: Option<Vec<String>>,
+    imported_from: Option<String>,
 }
 
 fn valid_env_name(name: &str) -> bool {
@@ -252,6 +255,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         source: Source::Invalid(reason.to_string()),
         client_id: None,
         read_tools: Vec::new(),
+        imported_from: None,
     };
     let raw: Raw = match serde_yaml::from_value(value) {
         Ok(raw) => raw,
@@ -300,6 +304,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         source,
         client_id: raw.client_id.filter(|id| !id.trim().is_empty()),
         read_tools: raw.read_tools.unwrap_or_default(),
+        imported_from: raw.imported_from,
     }
 }
 

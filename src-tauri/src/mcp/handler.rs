@@ -3773,7 +3773,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. Not gated."
+        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated."
     )]
     async fn mcp_list(&self) -> Result<CallToolResult, ErrorData> {
         let ctx = derive_active_context(&self.app_handle).await?;
@@ -3827,6 +3827,22 @@ impl CodesenseHandler {
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
         ok_json(super::hub::tools::approve(&hub, &params.id).await)
+    }
+
+    #[tool(
+        description = "Import MCP servers the person already set up into this team's `config/mcp-servers.yml`. `source`: `claude` (default; the Claude config's top-level and per-project `mcpServers`) or `agents` (the servers this team's agents name in `mcp.servers`, resolved in the Claude config). `dry_run` (default true) returns `{status:\"ok\", result:{source, servers:[{id, scope, transport: http|stdio, url_or_command, auth_guess: none|bearer-env|oauth|server-owned, env_names, header_names, already_in_hub, blocked?}], unresolved?}}`; a bare command shows the absolute path it resolves to. `dry_run:false` with `ids` writes those entries (an http server as `auth: oauth`, or `auth: bearer` when its token came from a header, env or url; a stdio server with its env passed by reference, `NAME: \"$NAME\"`) and returns `{written, skipped:[{id, reason}], notes}`. Never reads out or writes an env or header value. A written stdio server still needs mcp_approve before it starts. Gated by the Interactive tier."
+    )]
+    async fn mcp_import(
+        &self,
+        Parameters(params): Parameters<super::hub::tools::McpImportParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("mcp_import")
+            .map_err(gate_err)?;
+        let ctx = derive_active_context(&self.app_handle).await?;
+        let hub = super::hub::tools::active_hub(ctx.clone())
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(super::hub::tools::import_active(hub, ctx, params).await)
     }
 
     #[tool(
@@ -19440,6 +19456,7 @@ pub(crate) mod tests {
         "mcp_status",
         "mcp_login",
         "mcp_approve",
+        "mcp_import",
         "tile_open",
         "tile_list",
         "tile_rename",

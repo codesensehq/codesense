@@ -62,6 +62,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "mcp_login",
     // Starts a command server the person approves, by its exact command line.
     "mcp_approve",
+    // Reads the person's Claude config (names only) and writes the team's server list.
+    "mcp_import",
     "enroll_private_machine_account",
     "install_terminal_server",
     "prepare_machine_terminal_server_replacement",
