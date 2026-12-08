@@ -32,7 +32,9 @@ fn loader_reads_a_valid_list() {
     assert_eq!(entries[0].auth, AuthKind::Oauth);
     assert_eq!(entries[1].name, "local-dev");
     assert_eq!(entries[1].auth, AuthKind::None);
-    assert!(entries.iter().all(|e| matches!(e.source, Source::Http { .. })));
+    assert!(entries
+        .iter()
+        .all(|e| matches!(e.source, Source::Http { .. })));
 }
 
 #[test]
@@ -62,17 +64,110 @@ fn loader_refuses_http_unless_localhost() {
     assert!(matches!(got[1].1, Source::Http { .. }));
 }
 
-#[tokio::test]
-async fn stdio_entries_parse_and_report_the_later_slice() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("mcp-servers.yml");
-    std::fs::write(&file, "servers:\n  - id: fs\n    command: npx\n    args: [x]\n").unwrap();
-    let hub = Hub::new(file, HubCredentials::new(Arc::new(FakeStore::default())));
-    let info = hub.status("fs").await.unwrap();
+#[test]
+fn loader_reads_a_command_entry() {
+    let entries = list::parse(
+        "servers:\n  - id: files\n    command: /usr/local/bin/files-mcp\n    args: [--root, /srv/my data]\n    env: { GITHUB_TOKEN: \"$GITHUB_TOKEN\", LOG_LEVEL: info }\n    cwd: /srv\n    read_tools: [lookup]\n",
+    )
+    .unwrap();
+    let command = entries[0].command().unwrap();
     assert_eq!(
-        info.status.to_string(),
-        "Error: stdio comes in a later slice"
+        command.line(),
+        "/usr/local/bin/files-mcp --root '/srv/my data'"
     );
+    assert_eq!(command.env_names(), ["GITHUB_TOKEN", "LOG_LEVEL"]);
+    assert!(command.env.contains(&(
+        "GITHUB_TOKEN".to_string(),
+        list::EnvValue::Ref("GITHUB_TOKEN".into())
+    )));
+    assert_eq!(command.cwd.as_deref(), Some("/srv"));
+    assert_eq!(entries[0].read_tools, ["lookup"]);
+    assert_eq!(entries[0].auth, AuthKind::None);
+}
+
+#[test]
+fn loader_refuses_a_secret_written_into_the_file() {
+    let got = infos("servers:\n  - id: a\n    command: x\n    env: { API_KEY: fixture-not-a-real-key }\n  - id: b\n    command: x\n    env: { API_KEY: \"$API_KEY\" }\n");
+    assert!(reason(&got[0].1).contains("looks like a secret"));
+    assert!(!reason(&got[0].1).contains("fixture-not-a-real-key"));
+    assert!(matches!(got[1].1, Source::Stdio(_)));
+}
+
+#[test]
+fn loader_refuses_a_bad_command_entry() {
+    let got = infos("servers:\n  - id: a\n    command: x\n    auth: bearer\n  - id: b\n    command: x\n    cwd: relative/dir\n  - id: c\n    command: x\n    url: https://a.example.com\n  - id: d\n    command: x\n    env: { A: \"$not valid\" }\n");
+    assert!(reason(&got[0].1).contains("logs in on its own"));
+    assert!(reason(&got[1].1).contains("absolute"));
+    assert!(reason(&got[2].1).contains("both url and command"));
+    assert!(reason(&got[3].1).contains("reference"));
+}
+
+#[test]
+fn a_command_digest_changes_with_what_runs() {
+    let digest = |text: &str| list::parse(text).unwrap()[0].command().unwrap().digest();
+    let base = digest("servers:\n  - id: a\n    command: x\n    args: [one]\n");
+    assert_eq!(
+        base,
+        digest("servers:\n  - id: a\n    command: x\n    args: [one]\n    name: Other\n")
+    );
+    assert_ne!(
+        base,
+        digest("servers:\n  - id: a\n    command: x\n    args: [two]\n")
+    );
+    assert_ne!(
+        base,
+        digest("servers:\n  - id: a\n    command: y\n    args: [one]\n")
+    );
+    assert_ne!(
+        base,
+        digest("servers:\n  - id: a\n    command: x\n    args: [one]\n    env: { A: \"$B\" }\n")
+    );
+}
+
+#[test]
+fn an_approval_is_kept_per_server_and_command_and_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("approvals.json");
+    let approvals = Approvals::file(file.clone());
+    assert!(!approvals.approved("a", "one"));
+    approvals.approve("a", "one").unwrap();
+    assert!(Approvals::file(file.clone()).approved("a", "one"));
+    assert!(!Approvals::file(file.clone()).approved("b", "one"));
+    approvals.approve("a", "two").unwrap();
+    let again = Approvals::file(file);
+    assert!(again.approved("a", "two"));
+    assert!(!again.approved("a", "one"));
+}
+
+#[test]
+fn stderr_keeps_the_last_lines_and_redacts_secret_looking_ones() {
+    let ring = stdio::Stderr::default();
+    for i in 0..250 {
+        ring.push(&format!("line {i}"));
+    }
+    let lines = ring.lines();
+    assert_eq!(lines.len(), stdio::STDERR_LINES);
+    assert_eq!(lines[0], "line 50");
+    for secret in [
+        "Authorization: Bearer abc",
+        "api_key=abc",
+        "TOKEN=abc",
+        "password: hunter2",
+        "client secret abc",
+    ] {
+        ring.push(secret);
+        assert_eq!(ring.last().unwrap(), "[redacted]");
+    }
+    assert!(ring
+        .lines()
+        .iter()
+        .all(|l| !l.contains("abc") && !l.contains("hunter2")));
+}
+
+#[test]
+fn the_restart_backoff_doubles_to_a_minute() {
+    let secs: Vec<u64> = (1..=8).map(|n| stdio::backoff(n).as_secs()).collect();
+    assert_eq!(secs, [1, 2, 4, 8, 16, 32, 60, 60]);
 }
 
 fn hub_for(url: &str, auth: &str, store: Arc<FakeStore>) -> (tempfile::TempDir, Hub) {
@@ -109,7 +204,12 @@ async fn no_credential_needs_login() {
     let store = Arc::new(FakeStore::default());
     let (_dir, hub) = hub_for(&fixture.url, "bearer", store);
     assert_eq!(hub.status("up").await.unwrap().status, Status::NeedsLogin);
-    assert_eq!(fixture.initializes.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        fixture
+            .initializes
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
 }
 
 #[tokio::test]
@@ -123,7 +223,12 @@ async fn a_credential_and_a_live_server_connect_and_count_tools() {
     // One connection per server: asking again does not initialize again.
     hub.status("up").await.unwrap();
     hub.connection("up").await.unwrap();
-    assert_eq!(fixture.initializes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        fixture
+            .initializes
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
 }
 
 #[tokio::test]
@@ -197,15 +302,16 @@ fn the_stored_value_is_json_with_a_kind() {
 }
 
 #[test]
-fn the_codesense_tool_list_gains_only_the_three_hub_tools() {
+fn the_codesense_tool_list_gains_only_the_four_hub_tools() {
     let names: Vec<String> = crate::mcp::handler::CodesenseHandler::served_tool_router()
         .list_all()
         .into_iter()
         .map(|t| t.name.to_string())
         .collect();
     let hub: Vec<&String> = names.iter().filter(|n| n.starts_with("mcp_")).collect();
-    assert_eq!(hub.len(), 3, "{hub:?}");
+    assert_eq!(hub.len(), 4, "{hub:?}");
     assert!(names.contains(&"mcp_login".to_string()));
+    assert!(names.contains(&"mcp_approve".to_string()));
     assert!(names.contains(&"mcp_list".to_string()));
     assert!(names.contains(&"mcp_status".to_string()));
     assert!(names.iter().all(|n| !n.contains('.')));
@@ -213,7 +319,11 @@ fn the_codesense_tool_list_gains_only_the_three_hub_tools() {
 
 // ---- OAuth ----
 
-fn oauth_hub(url: &str, client_id: Option<&str>, store: Arc<FakeStore>) -> (tempfile::TempDir, Hub) {
+fn oauth_hub(
+    url: &str,
+    client_id: Option<&str>,
+    store: Arc<FakeStore>,
+) -> (tempfile::TempDir, Hub) {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("mcp-servers.yml");
     let client = client_id
@@ -234,8 +344,11 @@ fn browser(seen: Seen, code: &'static str) -> impl FnOnce(String) -> bool {
     move |url| {
         *seen.lock().unwrap() = Some(url.clone());
         tokio::spawn(async move {
-            let query: std::collections::HashMap<String, String> =
-                url::Url::parse(&url).unwrap().query_pairs().into_owned().collect();
+            let query: std::collections::HashMap<String, String> = url::Url::parse(&url)
+                .unwrap()
+                .query_pairs()
+                .into_owned()
+                .collect();
             let mut back = url::Url::parse(&query["redirect_uri"]).unwrap();
             back.query_pairs_mut()
                 .append_pair("code", code)
@@ -247,8 +360,16 @@ fn browser(seen: Seen, code: &'static str) -> impl FnOnce(String) -> bool {
 }
 
 fn authorize_params(seen: &Seen) -> std::collections::HashMap<String, String> {
-    let url = seen.lock().unwrap().clone().expect("the browser was opened");
-    url::Url::parse(&url).unwrap().query_pairs().into_owned().collect()
+    let url = seen
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("the browser was opened");
+    url::Url::parse(&url)
+        .unwrap()
+        .query_pairs()
+        .into_owned()
+        .collect()
 }
 
 async fn seed_oauth(
@@ -399,7 +520,10 @@ async fn a_token_the_server_refuses_is_refreshed_and_the_call_tried_once_more() 
 #[tokio::test]
 async fn invalid_grant_needs_login() {
     let fixture = Fixture::start().await;
-    fixture.oauth.refresh_mode.store(REFRESH_INVALID_GRANT, SeqCst);
+    fixture
+        .oauth
+        .refresh_mode
+        .store(REFRESH_INVALID_GRANT, SeqCst);
     let store = Arc::new(FakeStore::default());
     seed_oauth(&store, &fixture, "expired-token", Some(1)).await;
     let (_dir, hub) = oauth_hub(&fixture.url, None, store);
@@ -410,7 +534,10 @@ async fn invalid_grant_needs_login() {
 #[tokio::test]
 async fn a_failing_token_server_is_retried_three_times_then_an_error() {
     let fixture = Fixture::start().await;
-    fixture.oauth.refresh_mode.store(REFRESH_SERVER_ERROR, SeqCst);
+    fixture
+        .oauth
+        .refresh_mode
+        .store(REFRESH_SERVER_ERROR, SeqCst);
     let store = Arc::new(FakeStore::default());
     seed_oauth(&store, &fixture, "expired-token", Some(1)).await;
     let (_dir, hub) = oauth_hub(&fixture.url, None, store);
@@ -427,7 +554,10 @@ async fn oauth_tokens_never_show_in_tool_output_or_a_debug_print() {
     let (_dir, hub) = oauth_hub(&fixture.url, None, store);
     let shown = tools::status(&hub, "up").await.to_string();
     let seen = Seen::default();
-    let logged_in = hub.login_with("up", browser(seen, AUTH_CODE)).await.unwrap();
+    let logged_in = hub
+        .login_with("up", browser(seen, AUTH_CODE))
+        .await
+        .unwrap();
     let credential = hub.credentials().read("up").await.unwrap().unwrap();
     let all = format!("{shown} {logged_in:?} {credential:?}");
     for secret in [SENTINEL, "expired-token-value", "fixture-refresh"] {
@@ -479,6 +609,9 @@ fn error_codes_are_stable() {
         CallError::NeedsLogin {
             server: "up".into(),
         },
+        CallError::NeedsApproval {
+            server: "up".into(),
+        },
         CallError::ToolRefused { reason: "r".into() },
         CallError::Upstream("u".into()),
         CallError::Timeout,
@@ -492,6 +625,7 @@ fn error_codes_are_stable() {
             "not-granted",
             "unknown-server",
             "needs-login",
+            "needs-approval",
             "tool-refused",
             "upstream",
             "timeout"
@@ -665,4 +799,295 @@ async fn hub_tools_never_join_tools_list() {
         .collect();
     assert!(names.iter().all(|n| !n.contains('.')), "{names:?}");
     assert!(!names.iter().any(|n| n == "safe" || n == "up.safe"));
+}
+
+// ---- Command (stdio) servers ----
+
+/// A tiny MCP server on stdio: writes its pid to `argv[1]`, says something secret-looking and
+/// something plain on stderr, lists three tools (none marked read-only) and exits with code 3
+/// when `crash` is called.
+#[cfg(unix)]
+const STDIO_FIXTURE: &str = r#"
+import json, os, pathlib, sys
+pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))
+sys.stderr.write('api_key=fixture-not-a-real-key\n')
+sys.stderr.write('fixture ready\n')
+sys.stderr.flush()
+for line in sys.stdin.buffer.raw:
+    message = json.loads(line)
+    if 'id' not in message:
+        continue
+    method = message.get('method')
+    if method == 'initialize':
+        version = message.get('params', {}).get('protocolVersion', '2025-06-18')
+        result = {'protocolVersion': version, 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'stdio-fixture', 'version': '1'}}
+    elif method == 'tools/list':
+        result = {'tools': [
+            {'name': 'lookup', 'description': 'reads, without a hint', 'inputSchema': {'type': 'object'}},
+            {'name': 'write', 'description': 'changes things', 'inputSchema': {'type': 'object'}},
+            {'name': 'crash', 'description': 'falls over', 'inputSchema': {'type': 'object'}},
+        ]}
+    elif method == 'tools/call':
+        name = message['params']['name']
+        if name == 'crash':
+            sys.stderr.write('fatal: the fixture fell over\n')
+            sys.stderr.flush()
+            os._exit(3)
+        result = {'content': [{'type': 'text', 'text': 'called ' + name}]}
+    elif method == 'ping':
+        result = {}
+    else:
+        print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'error': {'code': -32601, 'message': 'no such method'}}), flush=True)
+        continue
+    print(json.dumps({'jsonrpc': '2.0', 'id': message['id'], 'result': result}), flush=True)
+"#;
+
+#[cfg(unix)]
+struct StdioHub {
+    dir: tempfile::TempDir,
+    hub: Hub,
+}
+
+#[cfg(unix)]
+impl StdioHub {
+    fn file(&self) -> std::path::PathBuf {
+        self.dir.path().join("mcp-servers.yml")
+    }
+
+    fn pid_file(&self) -> std::path::PathBuf {
+        self.dir.path().join("child-pid")
+    }
+
+    fn write(&self, extra_args: &[&str]) {
+        let mut args = vec![
+            "-u".to_string(),
+            "-c".to_string(),
+            STDIO_FIXTURE.to_string(),
+            self.pid_file().display().to_string(),
+        ];
+        args.extend(extra_args.iter().map(|a| a.to_string()));
+        let list = serde_json::json!({"servers": [{
+            "id": "files",
+            "command": "/usr/bin/python3",
+            "args": args,
+            "env": {"FIXTURE_MODE": "plain", "FIXTURE_TOKEN": "$FIXTURE_TOKEN_FROM_APP"},
+            "read_tools": ["lookup"],
+        }]});
+        std::fs::write(self.file(), serde_yaml::to_string(&list).unwrap()).unwrap();
+    }
+
+    fn new(idle: std::time::Duration) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mcp-servers.yml");
+        let hub =
+            Hub::new(file, HubCredentials::new(Arc::new(FakeStore::default()))).with_idle(idle);
+        let made = Self { dir, hub };
+        made.write(&[]);
+        made
+    }
+
+    /// Approves the entry as it is now, without starting it.
+    fn pre_approve(&self) {
+        let entry = self.hub.entry("files").unwrap().unwrap();
+        let digest = entry.command().unwrap().digest();
+        self.hub.approvals.approve("files", &digest).unwrap();
+    }
+
+    fn pid(&self) -> Option<u32> {
+        std::fs::read_to_string(self.pid_file())
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    async fn status(&self) -> String {
+        self.hub.status("files").await.unwrap().status.to_string()
+    }
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    // Safety: signal 0 only checks that the process exists.
+    unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+}
+
+#[cfg(unix)]
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !check() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_server_waits_for_approval_and_shows_its_command_line() {
+    let fx = StdioHub::new(stdio::IDLE);
+    let info = fx.hub.status("files").await.unwrap();
+    assert_eq!(info.status, Status::NeedsApproval);
+    assert_eq!(info.status.to_string(), "Needs approval");
+    let command = info.command.unwrap();
+    assert!(command.starts_with("/usr/bin/python3 -u -c '"), "{command}");
+    assert!(command.contains(&fx.pid_file().display().to_string()));
+    assert_eq!(info.env, ["FIXTURE_MODE", "FIXTURE_TOKEN"]);
+    assert_eq!(info.url, None);
+    let err = fx
+        .hub
+        .call(&agent(), "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "needs-approval");
+    assert!(fx.hub.connection("files").await.is_err());
+    assert_eq!(fx.pid(), None, "nothing starts before the approval");
+    let row = tools::status(&fx.hub, "files").await;
+    assert_eq!(row["result"]["status"], "Needs approval");
+    assert_eq!(
+        row["result"]["env"],
+        serde_json::json!(["FIXTURE_MODE", "FIXTURE_TOKEN"])
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_approved_command_server_starts_on_first_use_and_counts_its_tools() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.pre_approve();
+    assert_eq!(fx.pid(), None);
+    fx.hub.connection("files").await.unwrap();
+    let pid = fx.pid().expect("the first use starts the child");
+    assert!(alive(pid));
+    assert_eq!(fx.status().await, "Connected · 3 tools");
+    // A status read neither starts a second child nor restarts this one.
+    assert_eq!(fx.pid(), Some(pid));
+    let result = fx
+        .hub
+        .call(&agent(), "files", "write", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&result).contains("called write"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn approving_starts_the_server_and_a_changed_command_needs_approval_again() {
+    let fx = StdioHub::new(stdio::IDLE);
+    let approved = tools::approve(&fx.hub, "files").await;
+    assert_eq!(approved["status"], "ok", "{approved}");
+    assert_eq!(approved["result"]["status"], "Connected · 3 tools");
+    let first = fx.pid().unwrap();
+    fx.write(&["--changed"]);
+    assert_eq!(fx.status().await, "Needs approval");
+    fx.hub.approve("files").await.unwrap();
+    assert_eq!(fx.status().await, "Connected · 3 tools");
+    assert_ne!(
+        fx.pid(),
+        Some(first),
+        "the changed command runs as a new child"
+    );
+    let refused = tools::approve(&fx.hub, "nope").await;
+    assert_eq!(refused["status"], "error");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn read_tools_lets_a_tile_call_a_tool_the_server_does_not_mark_read_only() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.pre_approve();
+    let caller = tile(&["mcp:call:files"]);
+    let result = fx
+        .hub
+        .call(&caller, "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&result).contains("called lookup"));
+    let err = fx
+        .hub
+        .call(&caller, "files", "write", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "tool-refused");
+    let listed = fx.hub.tools(&caller, "files").await.unwrap();
+    let admitted: Vec<&str> = listed
+        .iter()
+        .filter(|t| fx.hub.admit(&caller, "files", Some(t)).is_ok())
+        .map(|t| &*t.name)
+        .collect();
+    assert_eq!(admitted, ["lookup"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_crash_shows_its_redacted_stderr_then_restarts_after_the_backoff() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.pre_approve();
+    fx.hub.connection("files").await.unwrap();
+    let first = fx.pid().unwrap();
+    let err = fx
+        .hub
+        .call(&agent(), "files", "crash", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "upstream");
+    eventually("the child to exit", || !alive(first)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let status = fx.status().await;
+    assert!(
+        status.starts_with("Error: the server exited with code 3"),
+        "{status}"
+    );
+    assert!(status.contains("fatal: the fixture fell over"), "{status}");
+    assert!(status.contains("restarting in"), "{status}");
+    assert!(!status.contains("fixture-not-a-real-key"));
+    // The watcher restarts it after the first backoff (1 s), without a use.
+    eventually("the restart", || fx.pid().is_some_and(|pid| pid != first)).await;
+    let mut connected = String::new();
+    for _ in 0..100 {
+        connected = fx.status().await;
+        if connected == "Connected · 3 tools" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(connected, "Connected · 3 tools");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unused_command_server_stops_after_the_idle_time_and_starts_on_the_next_use() {
+    let fx = StdioHub::new(std::time::Duration::from_millis(500));
+    fx.pre_approve();
+    fx.hub.connection("files").await.unwrap();
+    let first = fx.pid().unwrap();
+    eventually("the idle stop", || !alive(first)).await;
+    eventually("the connection to close", || {
+        fx.hub.connected_tools().is_empty()
+    })
+    .await;
+    fx.hub.connection("files").await.unwrap();
+    let second = fx.pid().unwrap();
+    assert_ne!(second, first);
+    assert!(alive(second));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_is_not_there_is_an_error_not_a_hang() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mcp-servers.yml");
+    std::fs::write(
+        &file,
+        "servers:\n  - id: gone\n    command: /nonexistent/mcp-server\n",
+    )
+    .unwrap();
+    let hub = Hub::new(file, HubCredentials::new(Arc::new(FakeStore::default())));
+    hub.approve("gone").await.unwrap();
+    let status = hub.status("gone").await.unwrap().status.to_string();
+    assert!(
+        status.starts_with("Error: the command was not found"),
+        "{status}"
+    );
 }

@@ -17,6 +17,7 @@
 //!   call, through [`Hub::admit`], within 30 s.
 //! - [`Hub::connected_tools`]`()` — the tools of the servers connected now, from the last list;
 //!   it never connects, so a search stays fast.
+//! - [`Hub::approve`]`(id)` — the person's approval of a command server's command line.
 //!
 //! An OAuth token within 60 s of its end is refreshed before a connection uses it, once at a time
 //! per server; a server that still answers 401 gets one refresh and one more try. Only a refused
@@ -24,19 +25,28 @@
 //! retried, then reported as an error.
 //!
 //! The list is re-read when the file changes, on the next call (no file watcher in this slice).
-//! A bad entry reports its own `Error: <reason>`; the others still work. Only HTTP
-//! (streamable-http) servers connect here; a `command` entry reports that stdio comes later.
-//! Nothing here returns a token, a header or a full URL.
+//! A bad entry reports its own `Error: <reason>`; the others still work. Nothing here returns a
+//! token, a header or a full URL.
+//!
+//! A `url` entry is a streamable-HTTP server. A `command` entry is a child process speaking MCP
+//! on stdio ([`stdio`]): it starts only once the person approved its exact command line
+//! (`Needs approval` until then, see [`approvals`]), on the first use after that, and stops after
+//! ten minutes unused. A crash restarts it after 1 s, 2 s, 4 s .. at most 60 s; its last stderr
+//! line, redacted, is the `Error:` reason meanwhile. A command server owns its own login, so it
+//! never needs one here. Every child is killed when the app quits ([`stop_all_children`]).
+mod approvals;
 mod call;
 mod connection;
 mod credentials;
 mod list;
 mod login;
 mod refresh;
+mod stdio;
 #[cfg(test)]
 mod tests;
 pub(crate) mod tools;
 
+pub(crate) use approvals::Approvals;
 pub(crate) use call::{CallError, Caller, CALL_TIMEOUT};
 pub(crate) use connection::ConnectError;
 pub(crate) use credentials::{CredentialKind, HubCredentials, StoredCredential};
@@ -49,13 +59,17 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 /// What a server is doing, in the words people see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Status {
     NeedsLogin,
+    /// A command server whose command line the person has not approved yet.
+    NeedsApproval,
+    /// A command server's child is being started.
+    Starting,
     Connected(usize),
     Error(String),
 }
@@ -64,6 +78,8 @@ impl std::fmt::Display for Status {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NeedsLogin => f.write_str("Needs login"),
+            Self::NeedsApproval => f.write_str("Needs approval"),
+            Self::Starting => f.write_str("Starting"),
             Self::Connected(tools) => write!(f, "Connected · {tools} tools"),
             Self::Error(reason) => write!(f, "Error: {reason}"),
         }
@@ -78,6 +94,10 @@ pub(crate) struct ServerInfo {
     /// Without userinfo, query or fragment; `None` for a command entry.
     pub(crate) url: Option<String>,
     pub(crate) auth: AuthKind,
+    /// A command server's command and arguments, as they run; `None` for a url entry.
+    pub(crate) command: Option<String>,
+    /// The names of the variables a command server is given; never their values.
+    pub(crate) env: Vec<String>,
     pub(crate) status: Status,
 }
 
@@ -96,6 +116,15 @@ pub(crate) struct Hub {
     /// One refresh at a time per server, so a burst of calls refreshes once.
     refreshes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     call_timeout: std::time::Duration,
+    approvals: Approvals,
+    /// Per command server: its crashes, backoff and last use, across restarts.
+    health: Mutex<HashMap<String, stdio::SharedHealth>>,
+    idle: Duration,
+}
+
+/// Kills every command server's child: the app is quitting.
+pub(crate) fn stop_all_children() {
+    stdio::kill_all();
 }
 
 impl Hub {
@@ -107,7 +136,21 @@ impl Hub {
             slots: Mutex::new(HashMap::new()),
             refreshes: Mutex::new(HashMap::new()),
             call_timeout: CALL_TIMEOUT,
+            approvals: Approvals::memory(),
+            health: Mutex::new(HashMap::new()),
+            idle: stdio::IDLE,
         }
+    }
+
+    pub(crate) fn with_approvals(mut self, approvals: Approvals) -> Self {
+        self.approvals = approvals;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_idle(mut self, idle: Duration) -> Self {
+        self.idle = idle;
+        self
     }
 
     #[cfg(test)]
@@ -124,7 +167,11 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         hubs.entry(file.clone())
-            .or_insert_with(|| Arc::new(Self::new(file, HubCredentials::keychain())))
+            .or_insert_with(|| {
+                Arc::new(
+                    Self::new(file, HubCredentials::keychain()).with_approvals(Approvals::app()),
+                )
+            })
             .clone()
     }
 
@@ -164,18 +211,60 @@ impl Hub {
     }
 
     async fn info(&self, entry: &Entry) -> ServerInfo {
-        let status = match self.open(entry).await {
-            Ok(tools) => Status::Connected(tools),
-            Err(ConnectError::NeedsLogin) => Status::NeedsLogin,
-            Err(ConnectError::Error(reason)) => Status::Error(reason),
+        let status = match self.stdio_status(entry) {
+            Some(status) => status,
+            None => match self.open(entry).await {
+                Ok(tools) => Status::Connected(tools),
+                Err(ConnectError::NeedsLogin) => Status::NeedsLogin,
+                Err(ConnectError::NeedsApproval) => Status::NeedsApproval,
+                Err(ConnectError::Error(reason)) => Status::Error(reason),
+            },
         };
+        let command = entry.command();
         ServerInfo {
             id: entry.id.clone(),
             name: entry.name.clone(),
             url: entry.display_url(),
             auth: entry.auth,
+            command: command.map(list::Command::line),
+            env: command.map(list::Command::env_names).unwrap_or_default(),
             status,
         }
+    }
+
+    /// A command server's status when it can be told without starting it or keeping it awake:
+    /// not approved, being started, or running. `None` when it has to be opened to tell.
+    fn stdio_status(&self, entry: &Entry) -> Option<Status> {
+        let command = entry.command()?;
+        if !self.approvals.approved(&entry.id, &command.digest()) {
+            return Some(Status::NeedsApproval);
+        }
+        let slot = self.slot(&entry.id);
+        let Ok(held) = slot.try_lock() else {
+            return Some(Status::Starting);
+        };
+        match held.as_ref() {
+            Some((made_from, conn)) if made_from == entry && !conn.is_closed() => {
+                Some(Status::Connected(conn.cached_tools().len()))
+            }
+            _ => None,
+        }
+    }
+
+    fn health(&self, id: &str) -> stdio::SharedHealth {
+        let mut health = self.health.lock().unwrap_or_else(|e| e.into_inner());
+        health.entry(id.to_string()).or_default().clone()
+    }
+
+    /// Records the person's approval of command server `id`'s command line as it is now, then
+    /// starts it. Returns its status afterwards.
+    pub(crate) async fn approve(&self, id: &str) -> Result<ServerInfo, String> {
+        let entry = self.entry(id)?.ok_or("unknown server id; see mcp_list")?;
+        let Some(command) = entry.command() else {
+            return Err("only a command server needs approval".into());
+        };
+        self.approvals.approve(id, &command.digest())?;
+        Ok(self.info(&entry).await)
     }
 
     async fn stored(&self, id: &str) -> Result<StoredCredential, ConnectError> {
@@ -185,9 +274,9 @@ impl Hub {
             Err(credentials::CredentialsError::Unreadable) => {
                 Err(ConnectError::Error("the stored login is unreadable".into()))
             }
-            Err(credentials::CredentialsError::Store) => {
-                Err(ConnectError::Error("the secret store is unavailable".into()))
-            }
+            Err(credentials::CredentialsError::Store) => Err(ConnectError::Error(
+                "the secret store is unavailable".into(),
+            )),
         }
     }
 
@@ -261,6 +350,12 @@ impl Hub {
         if let Source::Invalid(reason) = &entry.source {
             return Err(ConnectError::Error(reason.clone()));
         }
+        if let Source::Stdio(command) = &entry.source {
+            if !self.approvals.approved(&entry.id, &command.digest()) {
+                return Err(ConnectError::NeedsApproval);
+            }
+            lock_health(&self.health(&entry.id)).used();
+        }
         let token = self.token(entry, None).await?;
         let first = self.open_with(entry, token.clone()).await;
         if let (Err(ConnectError::NeedsLogin), Some(sent)) = (&first, &token) {
@@ -282,15 +377,44 @@ impl Hub {
         if stale {
             *held = None;
         }
-        if held.is_none() {
-            let conn = connection::Connection::open(&entry.source, token).await?;
+        let fresh = held.is_none();
+        if fresh {
+            let conn = match &entry.source {
+                Source::Stdio(command) => self.start(entry, command, &slot).await?,
+                source => connection::Connection::open(source, token).await?,
+            };
             *held = Some((entry.clone(), conn));
         }
         let counted = held.as_ref().unwrap().1.tool_count().await;
         if counted.is_err() {
             *held = None;
+        } else if fresh && entry.command().is_some() {
+            lock_health(&self.health(&entry.id)).started();
         }
         counted
+    }
+
+    /// Starts command server `entry`, unless a crash's backoff still runs.
+    async fn start(
+        &self,
+        entry: &Entry,
+        command: &list::Command,
+        slot: &Slot,
+    ) -> Result<connection::Connection, ConnectError> {
+        let health = self.health(&entry.id);
+        if let Some((reason, left)) = lock_health(&health).waiting() {
+            let secs = left.as_secs().max(1);
+            return Err(ConnectError::Error(format!(
+                "{reason}; restarting in {secs} s"
+            )));
+        }
+        let on_crash = restart_later(slot.clone(), entry.clone(), health.clone(), self.idle);
+        let opened =
+            connection::Connection::open_stdio(command, health.clone(), self.idle, on_crash).await;
+        if let Err(ConnectError::Error(reason)) = &opened {
+            lock_health(&health).crashed(reason.clone());
+        }
+        opened
     }
 
     pub(crate) async fn connection(
@@ -386,4 +510,67 @@ impl Hub {
             .map_err(|_| LoginError("the secret store is unavailable"))?;
         Ok(self.info(&entry).await)
     }
+}
+
+fn lock_health(health: &stdio::SharedHealth) -> std::sync::MutexGuard<'_, stdio::Health> {
+    health.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// What a command server's child runs when it crashes: a restart after the backoff.
+fn restart_later(
+    slot: Slot,
+    entry: Entry,
+    health: stdio::SharedHealth,
+    idle: Duration,
+) -> Box<dyn FnOnce() + Send> {
+    Box::new(move || {
+        tokio::spawn(restart(slot, entry, health, idle));
+    })
+}
+
+/// Restarts command server `entry` once its backoff has run, unless it went unused for `idle`,
+/// a use already started it again, or the entry changed. A start that fails waits the next,
+/// longer backoff. Boxed: a restart's own child gets a restart of its own.
+fn restart(
+    slot: Slot,
+    entry: Entry,
+    health: stdio::SharedHealth,
+    idle: Duration,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+    Box::pin(async move {
+        let Source::Stdio(command) = &entry.source else {
+            return;
+        };
+        loop {
+            let left = lock_health(&health).wait_left();
+            tokio::time::sleep(left).await;
+            if lock_health(&health).idle_for(idle) {
+                return;
+            }
+            let mut held = slot.lock().await;
+            match held.as_ref() {
+                Some((made_from, conn)) if *made_from != entry || !conn.is_closed() => return,
+                _ => {}
+            }
+            *held = None;
+            let on_crash = restart_later(slot.clone(), entry.clone(), health.clone(), idle);
+            let reason =
+                match connection::Connection::open_stdio(command, health.clone(), idle, on_crash)
+                    .await
+                {
+                    Ok(conn) => match conn.tool_count().await {
+                        Ok(_) => {
+                            lock_health(&health).started();
+                            *held = Some((entry.clone(), conn));
+                            return;
+                        }
+                        Err(ConnectError::Error(reason)) => reason,
+                        Err(_) => "could not list tools".to_string(),
+                    },
+                    Err(ConnectError::Error(reason)) => reason,
+                    Err(_) => return,
+                };
+            lock_health(&health).crashed(reason);
+        }
+    })
 }

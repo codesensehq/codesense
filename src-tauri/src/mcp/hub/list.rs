@@ -1,7 +1,29 @@
 // SPDX-License-Identifier: MIT
 //! The server list: `config/mcp-servers.yml`, one entry per MCP server. A bad entry is kept and
 //! reports its own reason, so the others still work.
+//!
+//! An entry is reached by `url` (HTTP) or started from `command` (stdio), never both:
+//!
+//! ```yaml
+//! servers:
+//!   - id: linear
+//!     url: https://mcp.example.com/mcp
+//!     auth: oauth
+//!     read_tools: [list_issues]
+//!   - id: files
+//!     command: /usr/local/bin/files-mcp
+//!     args: [--root, /srv/data]
+//!     env: { GITHUB_TOKEN: "$GITHUB_TOKEN", LOG_LEVEL: info }
+//!     cwd: /srv/data
+//! ```
+//!
+//! `env` values are `"$NAME"`, a variable of the app's own environment, or a plain value that is
+//! not a secret. A secret belongs in the person's environment or launcher script, never in this
+//! file: a literal value for a name that looks like a secret (token, secret, key, password,
+//! bearer) is refused. `read_tools` names tools a dashboard tile may call although the server
+//! does not mark them read-only.
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// How a server is logged in to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -22,12 +44,89 @@ impl AuthKind {
     }
 }
 
+/// One `env` value of a command entry.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum EnvValue {
+    /// `"$NAME"`: the app's own variable `NAME`, read when the server starts.
+    Ref(String),
+    /// A plain value that is not a secret.
+    Literal(String),
+}
+
+/// How a command (stdio) server is started.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Command {
+    pub(crate) command: String,
+    pub(crate) args: Vec<String>,
+    pub(crate) env: Vec<(String, EnvValue)>,
+    pub(crate) cwd: Option<String>,
+}
+
+impl Command {
+    /// The command and its arguments as one line, quoted where a word needs it.
+    pub(crate) fn line(&self) -> String {
+        std::iter::once(&self.command)
+            .chain(&self.args)
+            .map(|word| quote(word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The names of the variables the server is given; never their values.
+    pub(crate) fn env_names(&self) -> Vec<String> {
+        self.env.iter().map(|(name, _)| name.clone()).collect()
+    }
+
+    /// A digest of what runs: command, arguments, `env` as written (names and `$` references,
+    /// never the values those resolve to) and `cwd`. An approval holds for one digest, so a
+    /// changed command needs approval again.
+    pub(crate) fn digest(&self) -> String {
+        use sha2::Digest;
+        let env: Vec<(&str, String)> = self
+            .env
+            .iter()
+            .map(|(name, value)| {
+                let written = match value {
+                    EnvValue::Ref(from) => format!("${from}"),
+                    EnvValue::Literal(text) => text.clone(),
+                };
+                (name.as_str(), written)
+            })
+            .collect();
+        let text = serde_json::json!([self.command, self.args, env, self.cwd]).to_string();
+        let hash = sha2::Sha256::digest(text.as_bytes());
+        hash.iter().map(|b| format!("{b:02x}")).collect()
+    }
+}
+
+fn quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:@,+%".contains(&b));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// Whether `text` names something that looks like a secret.
+pub(crate) fn secret_like(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["token", "secret", "key", "password", "bearer"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
 /// Where a server is reached.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Source {
-    Http { url: String },
-    /// Parsed, not run in this slice.
-    Stdio,
+    Http {
+        url: String,
+    },
+    /// Started as a child process that speaks MCP on stdin and stdout.
+    Stdio(Command),
     /// Why the entry cannot be used; shown as `Error: <reason>`.
     Invalid(String),
 }
@@ -41,6 +140,8 @@ pub(crate) struct Entry {
     pub(crate) source: Source,
     /// A client id the team registered with the server (OAuth); tried before any other.
     pub(crate) client_id: Option<String>,
+    /// Tools a tile may call although the server does not mark them read-only.
+    pub(crate) read_tools: Vec<String>,
 }
 
 impl Entry {
@@ -56,6 +157,13 @@ impl Entry {
         parsed.set_fragment(None);
         Some(parsed.to_string())
     }
+
+    pub(crate) fn command(&self) -> Option<&Command> {
+        match &self.source {
+            Source::Stdio(command) => Some(command),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -65,7 +173,53 @@ struct Raw {
     name: Option<String>,
     auth: Option<String>,
     command: Option<String>,
+    args: Option<Vec<String>>,
+    env: Option<BTreeMap<String, String>>,
+    cwd: Option<String>,
     client_id: Option<String>,
+    read_tools: Option<Vec<String>>,
+}
+
+fn valid_env_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn command_of(raw: &Raw, command: &str) -> Result<Command, String> {
+    if command.trim().is_empty() {
+        return Err("command is empty".into());
+    }
+    let mut env = Vec::new();
+    for (name, value) in raw.env.clone().unwrap_or_default() {
+        if !valid_env_name(&name) {
+            return Err(format!("env name {name} is not a valid variable name"));
+        }
+        let value = match value.strip_prefix('$') {
+            Some(from) if valid_env_name(from) => EnvValue::Ref(from.to_string()),
+            Some(_) => return Err(format!("env {name}: write a reference as \"$NAME\"")),
+            None if secret_like(&name) => {
+                return Err(format!(
+                    "env {name} looks like a secret: write \"${name}\" and set it in your environment, not in this file"
+                ))
+            }
+            None => EnvValue::Literal(value),
+        };
+        env.push((name, value));
+    }
+    if let Some(cwd) = &raw.cwd {
+        if !std::path::Path::new(cwd).is_absolute() {
+            return Err("cwd must be an absolute path".into());
+        }
+    }
+    Ok(Command {
+        command: command.to_string(),
+        args: raw.args.clone().unwrap_or_default(),
+        env,
+        cwd: raw.cwd.clone(),
+    })
 }
 
 fn valid_id(id: &str) -> bool {
@@ -97,6 +251,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         auth: AuthKind::None,
         source: Source::Invalid(reason.to_string()),
         client_id: None,
+        read_tools: Vec::new(),
     };
     let raw: Raw = match serde_yaml::from_value(value) {
         Ok(raw) => raw,
@@ -128,8 +283,15 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
             Ok(()) => Source::Http { url: url.clone() },
             Err(reason) => Source::Invalid(reason),
         },
-        (None, Some(_)) => Source::Stdio,
-        (None, None) => Source::Invalid("entry has no url".into()),
+        // A command server owns its own login: the app never sends it a token.
+        (None, Some(_)) if auth != AuthKind::None => {
+            Source::Invalid("auth is for url entries; a command server logs in on its own".into())
+        }
+        (None, Some(command)) => match command_of(&raw, command) {
+            Ok(command) => Source::Stdio(command),
+            Err(reason) => Source::Invalid(reason),
+        },
+        (None, None) => Source::Invalid("entry has no url or command".into()),
     };
     Entry {
         id,
@@ -137,6 +299,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         auth,
         source,
         client_id: raw.client_id.filter(|id| !id.trim().is_empty()),
+        read_tools: raw.read_tools.unwrap_or_default(),
     }
 }
 

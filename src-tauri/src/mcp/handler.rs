@@ -3773,7 +3773,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Connected · N tools` or `Error: <reason>`. Not gated."
+        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. Not gated."
     )]
     async fn mcp_list(&self) -> Result<CallToolResult, ErrorData> {
         let ctx = derive_active_context(&self.app_handle).await?;
@@ -3784,7 +3784,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status}}`, with `status` one of `Needs login`, `Connected · N tools` or `Error: <reason>`. Not gated."
+        description = "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status, command?, env?}}`, with `status` one of `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also shows `command` (the exact command line it runs) and `env` (variable names only). Not gated."
     )]
     async fn mcp_status(
         &self,
@@ -3811,6 +3811,22 @@ impl CodesenseHandler {
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
         ok_json(super::hub::tools::login(&hub, &params.id).await)
+    }
+
+    #[tool(
+        description = "Approve a command (stdio) MCP server from `mcp_list` whose status is `Needs approval`, by `id`: records the person's approval of its exact command line (the `command` and `env` names mcp_status shows) on this Mac, then starts it. A changed command needs approval again. Returns `{status:\"ok\", result:{id, name, url, auth, status, command, env}}` or `{status:\"error\", message}`. Gated by the Interactive tier."
+    )]
+    async fn mcp_approve(
+        &self,
+        Parameters(params): Parameters<super::hub::tools::McpApproveParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("mcp_approve")
+            .map_err(gate_err)?;
+        let ctx = derive_active_context(&self.app_handle).await?;
+        let hub = super::hub::tools::active_hub(ctx)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(super::hub::tools::approve(&hub, &params.id).await)
     }
 
     #[tool(
@@ -11449,7 +11465,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Invoke a CodeSense MCP tool by name with an arguments object — escape hatch for hosts that cannot dispatch outside tools/list. Hosts that already route by name should just call the tool directly after `codesense_get_tool_schema`. Args: {name}, {arguments} (defaults to {}). Returns the inner tool's result verbatim. Cannot invoke itself (returns an error). A `<server-id>.<tool>` name calls that tool on the team's MCP server (mcp_list) and returns its result, or `{status:\"error\", code, message}` with `code` one of `not-granted`, `unknown-server`, `needs-login` (see mcp_login), `tool-refused`, `upstream` or `timeout` (30 s). The usual MCP permission layer applies."
+        description = "Invoke a CodeSense MCP tool by name with an arguments object — escape hatch for hosts that cannot dispatch outside tools/list. Hosts that already route by name should just call the tool directly after `codesense_get_tool_schema`. Args: {name}, {arguments} (defaults to {}). Returns the inner tool's result verbatim. Cannot invoke itself (returns an error). A `<server-id>.<tool>` name calls that tool on the team's MCP server (mcp_list) and returns its result, or `{status:\"error\", code, message}` with `code` one of `not-granted`, `unknown-server`, `needs-login` (see mcp_login), `needs-approval` (see mcp_approve), `tool-refused`, `upstream` or `timeout` (30 s). The usual MCP permission layer applies."
     )]
     async fn codesense_call_tool(
         &self,
@@ -19409,6 +19425,7 @@ pub(crate) mod tests {
         "mcp_list",
         "mcp_status",
         "mcp_login",
+        "mcp_approve",
         "tile_open",
         "tile_list",
         "tile_rename",
