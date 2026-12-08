@@ -62,11 +62,6 @@ export const NEW_FOLDER_NAME = "New folder";
  *  it is named. */
 export const NEW_OTHER_NAME = "Untitled";
 
-/** The pick with `id`, or undefined. */
-export function newPickById(id: string): NewPick | undefined {
-  return NEW_PICKS.find((p) => p.id === id);
-}
-
 /** The picks whose label contains `filter`, case-insensitive; all of them for an empty filter. */
 export function filterNewPicks(filter: string): NewPick[] {
   const q = filter.trim().toLowerCase();

@@ -25,7 +25,7 @@ interface Tool {
 }
 
 /** The tools in the order the bar shows them; the first two survive a narrow tile. */
-export const MARKDOWN_TOOLS: readonly Tool[] = [
+const MARKDOWN_TOOLS: readonly Tool[] = [
   { id: "heading", label: "Heading", Icon: Heading, run: (e) => e.prefixLines("## ") },
   { id: "bold", label: "Bold", Icon: Bold, run: (e) => e.wrapSelection("**") },
   { id: "italic", label: "Italic", Icon: Italic, run: (e) => e.wrapSelection("*") },

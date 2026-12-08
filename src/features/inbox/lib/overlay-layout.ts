@@ -10,7 +10,7 @@ export type OverlayWidth = "XS" | "S" | "M" | "L";
 export type OverlayHeight = "short" | "medium" | "tall";
 /** How the pins are drawn: side-by-side tiles, rows, a column beside the chat, or chips. */
 /** The sender avatar's size: small when narrow or short, the default at M, larger at L. */
-export type OverlayAvatarSize = "sm" | "md" | "lg";
+type OverlayAvatarSize = "sm" | "md" | "lg";
 export type OverlayPinShape = "tiles" | "rows" | "rail" | "line";
 export type OverlayRecordField = "model" | "cost" | "files" | "time" | "story";
 

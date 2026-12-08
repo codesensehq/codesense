@@ -14,7 +14,7 @@ import type { ComponentType } from "react";
 
 import { getViewerFileType, type ViewerFileType } from "@/shared/lib/viewer-file-type";
 
-export type FileAppSave = "auto" | "none";
+type FileAppSave = "auto" | "none";
 
 export interface FileAppMode {
   id: string;
@@ -47,7 +47,7 @@ export interface FileAppSpec {
 const specs = new Map<FileAppSpec["id"], FileAppSpec>();
 
 /** Registers a file type's spec; a second registration under one id replaces the first. */
-export function registerFileApp(spec: FileAppSpec): void {
+function registerFileApp(spec: FileAppSpec): void {
   specs.set(spec.id, spec);
 }
 
@@ -83,7 +83,7 @@ export function fileAppOf(path: string): FileAppSpec | null {
 }
 
 /** Rendered · Source, for the files that show as a page and have text under it. */
-export const RENDERED_SOURCE_MODES: readonly FileAppMode[] = [
+const RENDERED_SOURCE_MODES: readonly FileAppMode[] = [
   { id: "rendered", label: "Rendered" },
   { id: "source", label: "Source", key: "CmdOrCtrl+Shift+V" },
 ];

@@ -2,7 +2,7 @@
 // An agent's mood, as it reports it through `signal_progress`: the badge on its face. A steady
 // agent reports none, and a steady agent shows no badge.
 
-export const AGENT_MOODS = ["sunny", "cloudy", "struggling", "blocked"] as const;
+const AGENT_MOODS = ["sunny", "cloudy", "struggling", "blocked"] as const;
 export type AgentMood = (typeof AGENT_MOODS)[number];
 
 /** The mood in words, for the badge's name. */

@@ -21,7 +21,7 @@ const LETTER_NAME: Record<Letter, string> = {
   R: "Renamed",
 };
 
-export function letterOf(file: PublishFile): Letter {
+function letterOf(file: PublishFile): Letter {
   if (file.renamedFrom || file.badges?.includes("rename")) return "R";
   return file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M";
 }
@@ -63,7 +63,7 @@ function ChangeBar({ added, removed }: { added: number; removed: number }) {
   );
 }
 
-export function DiffFileList({
+function DiffFileList({
   files,
   current,
   onPick,

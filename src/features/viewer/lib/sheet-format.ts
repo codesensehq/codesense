@@ -100,7 +100,7 @@ function formatDateParts(date: Date, format: string): string {
 }
 
 /** True for a format made of date and time codes (outside quotes and brackets). */
-export function isDateFormat(format: string): boolean {
+function isDateFormat(format: string): boolean {
   const bare = format.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
   return /[ymdhs]/i.test(bare) && !/^[#0?.,%\s$€£]*$/.test(bare);
 }

@@ -42,7 +42,8 @@ export function useRoleQueues(teamKey: string) {
       current = false;
       clearInterval(timer);
       clearTimeout(pending);
-      void stop.then((f) => f());
+      // A window torn down first has no bridge left to unlisten through.
+      void stop.then((f) => f()).catch(() => {});
     };
   }, [teamKey]);
   return state.teamKey === teamKey ? state : { teamKey, queues: [], error: null };

@@ -17,7 +17,7 @@ import { roleLabelColour } from "../lib/role-colour";
 import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 /** What hovering a role's name says: who holds the role, and on which build. */
-export function heldBy(holder: NonNullable<WorkspaceChatMessage["roleHolder"]>): string {
+function heldBy(holder: NonNullable<WorkspaceChatMessage["roleHolder"]>): string {
   return `held by ${holder.session}${holder.build ? ` · build ${holder.build}` : ""}`;
 }
 

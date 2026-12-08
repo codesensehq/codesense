@@ -46,9 +46,9 @@ export function diffNavigatorOf(tileKey: string): DiffNavigator | null {
 }
 
 /** From this width the history, the files and the diff sit in three columns. */
-export const WIDE_FROM_PX = 1100;
+const WIDE_FROM_PX = 1100;
 /** Under this width the history, the files and the diff take turns. */
-export const NARROW_BELOW_PX = 560;
+const NARROW_BELOW_PX = 560;
 
 type Band = "wide" | "medium" | "narrow";
 type Step = "history" | "files" | "diff";

@@ -415,7 +415,7 @@ export function isPreviewableFilePath(filePath: string): boolean {
 }
 
 /** True for the binary documents the viewer draws as an app of their own: PDF, Word, Excel. */
-export function isBinaryDocumentViewerPath(filePath: string): boolean {
+function isBinaryDocumentViewerPath(filePath: string): boolean {
   const type = getViewerFileType(filePath);
   return type === "pdf" || type === "doc" || type === "sheet";
 }
