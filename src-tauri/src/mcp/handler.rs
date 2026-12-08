@@ -3766,6 +3766,31 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Connected · N tools` or `Error: <reason>`. Not gated."
+    )]
+    async fn mcp_list(&self) -> Result<CallToolResult, ErrorData> {
+        let ctx = derive_active_context(&self.app_handle).await?;
+        let hub = super::hub::tools::active_hub(ctx)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(super::hub::tools::list(&hub).await)
+    }
+
+    #[tool(
+        description = "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status}}`, with `status` one of `Needs login`, `Connected · N tools` or `Error: <reason>`. Not gated."
+    )]
+    async fn mcp_status(
+        &self,
+        Parameters(params): Parameters<super::hub::tools::McpStatusParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let ctx = derive_active_context(&self.app_handle).await?;
+        let hub = super::hub::tools::active_hub(ctx)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(super::hub::tools::status(&hub, &params.id).await)
+    }
+
+    #[tool(
         description = "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list."
     )]
     async fn tile_move(
@@ -19319,6 +19344,8 @@ pub(crate) mod tests {
         "pane_open",
         "group_list",
         "group_get",
+        "mcp_list",
+        "mcp_status",
         "tile_open",
         "tile_list",
         "tile_rename",
