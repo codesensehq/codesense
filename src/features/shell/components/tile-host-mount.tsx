@@ -206,6 +206,11 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   const hash = useTileFileHash(file?.filePath);
   const copy = useFileCopy();
   const editing = useTileFileEditing(tileKey, copy);
+  // The frame follows its team's content changes, as a Markdown tile does: a file rewritten
+  // outside the app moves the frame's `?v=`, and only that file's change does.
+  const repoPath = useTeamPipelineRepoPath(null, file?.teamKey ?? "");
+  const refreshKey = useFileRefreshStore((s) => s.contentRefreshKeys[repoPath] ?? 0);
+  const changedPaths = useFileRefreshStore((s) => s.lastChangedContextFile[repoPath] ?? null);
   useEffect(() => () => setTileFileEditing(tileKey, false, copy), [tileKey, copy]);
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   useFrameFocusesTile(frame, onScreen);
@@ -236,6 +241,8 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
         <DocFrame
           filePath={file.filePath}
           teamContentPath={file.teamContentPath}
+          refreshKey={refreshKey}
+          changedPaths={changedPaths}
           context={context}
           onBadge={onBadge}
           onFrameElement={setFrame}
@@ -247,10 +254,13 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   );
 }
 
-/** The frame's document is set once: `refreshKey` never changes, so nothing here reloads it. */
+/** The frame reloads when its own file changes: `HtmlViewer` moves its `?v=` when `changedPaths`
+ *  names `filePath`, and holds it for any other change. */
 const DocFrame = memo(function DocFrame({
   filePath,
   teamContentPath,
+  refreshKey,
+  changedPaths,
   context,
   onBadge,
   onFrameElement,
@@ -260,6 +270,8 @@ const DocFrame = memo(function DocFrame({
 }: {
   filePath: string;
   teamContentPath: string;
+  refreshKey: number;
+  changedPaths: Set<string> | null;
   context: TileBodyContext;
   onBadge(badge: DocBadge | null): void;
   onFrameElement(element: HTMLIFrameElement | null): void;
@@ -274,7 +286,8 @@ const DocFrame = memo(function DocFrame({
           key={view.attempt}
           filePath={filePath}
           teamContentPath={teamContentPath}
-          refreshKey={0}
+          refreshKey={refreshKey}
+          changedPaths={changedPaths}
           visible={context.visible}
           onPageStart={() => context.reportLoading(true)}
           onPageLoad={() => context.reportLoading(false)}
