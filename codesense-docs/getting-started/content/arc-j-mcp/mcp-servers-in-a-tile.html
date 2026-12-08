@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="content" />
+    <meta name="codesense:icon" content="mail" />
+    <title>CodeSense — An MCP server in a tile</title>
+    <link rel="stylesheet" href="../_shared/cs-docs.css" />
+    <script src="../_shared/nav.js" defer></script>
+    <style>
+      body[data-page="arc-j-mcp/mcp-servers-in-a-tile"] .cs-main {
+        max-width: 880px;
+      }
+      body[data-page="arc-j-mcp/mcp-servers-in-a-tile"] h1 {
+        font-size: clamp(30px, 4vw, 44px);
+        line-height: 1.08;
+        letter-spacing: -0.025em;
+        font-weight: 600;
+        margin: 20px 0 var(--cs-docs-space-3);
+      }
+      body[data-page="arc-j-mcp/mcp-servers-in-a-tile"] .lede {
+        font-size: 16px;
+        line-height: 1.6;
+        max-width: 62ch;
+        margin: 0 0 var(--cs-docs-space-5);
+      }
+    </style>
+  </head>
+  <body class="cs-page cs-docs" data-page="arc-j-mcp/mcp-servers-in-a-tile">
+    <nav class="cs-topnav" aria-label="CodeSense docs navigation"></nav>
+    <main class="cs-main">
+      <section
+        data-hero
+        data-search="An MCP server in a tile: inbox glance, mcp-servers.yml, mcp_login, mcp_approve"
+        id="hero"
+      >
+        <h1>An MCP server in a tile.</h1>
+        <p class="lede">
+          A dashboard tile can read from any MCP server your team lists, through
+          <code>codesense.mcp.tools</code> and <code>codesense.mcp.call</code>. CodeSense holds
+          the connection and the login, so the tile never sees a token. The
+          <a href="../examples/dashboards/inbox-glance.html">Inbox glance</a> example shows your
+          unread count and newest mail this way.
+        </p>
+      </section>
+
+      <section data-search="Add the server to config/mcp-servers.yml" id="add-the-server">
+        <h2>1. Add the server</h2>
+        <p>
+          List it in your team's <code>config/mcp-servers.yml</code>. A remote server has a
+          <code>url</code>; a local one has a <code>command</code>. A tile may call only the tools
+          the server marks read-only, or the ones you name in <code>read_tools</code>.
+        </p>
+        <pre><code>servers:
+  # A local server that runs on your Mac and owns its own Google login.
+  - id: google-workspace
+    command: /absolute/path/to/your/launcher-script
+    read_tools: [search_gmail_messages, get_gmail_messages_content_batch]
+
+  # A remote server that you log in to with OAuth.
+  - id: linear
+    url: https://mcp.example.com/mcp
+    auth: oauth</code></pre>
+        <p>
+          Keep secrets out of this file. A command entry's <code>env</code> takes
+          <code>"$NAME"</code> references to your environment, so put the secret in your
+          environment or in your launcher script. To copy servers you already use in Claude, ask an
+          agent to run <code>mcp_import</code>: a dry run first, then the ids you pick.
+        </p>
+      </section>
+
+      <section data-search="Log in with mcp_login, or approve a command with mcp_approve" id="log-in">
+        <h2>2. Log in, or approve the command</h2>
+        <ul>
+          <li>
+            <strong>A <code>url</code> server with <code>auth: oauth</code></strong>: ask an agent to
+            run <code>mcp_login &lt;id&gt;</code>. Your browser opens the server's sign-in page, and
+            CodeSense keeps the login in your Keychain.
+          </li>
+          <li>
+            <strong>A <code>command</code> server</strong>: ask an agent to run
+            <code>mcp_approve &lt;id&gt;</code>. It shows the exact command line, and the server
+            starts only after you approve it. A changed command needs approval again. The server
+            handles its own login.
+          </li>
+        </ul>
+        <p>
+          <code>mcp_list</code> shows where each server stands: <code>Needs login</code>,
+          <code>Needs approval</code>, <code>Connected · N tools</code> or
+          <code>Error: &lt;reason&gt;</code>.
+        </p>
+      </section>
+
+      <section data-search="Open the tile; the mcp:call capability; Private content" id="open-the-tile">
+        <h2>3. Open the tile</h2>
+        <p>
+          Copy <code>inbox-glance.html</code> into your <strong>Private</strong> content and open
+          it. The page declares the server it calls:
+        </p>
+        <pre><code>&lt;meta name="codesense:capabilities" content="mcp:call:google-workspace" /&gt;</code></pre>
+        <p>
+          A page in team content can't declare <code>mcp:call</code>, because a teammate's page
+          would then reach your servers. For a tile in team content, you grant the server in that
+          dashboard's own permissions.
+        </p>
+        <p>
+          workspace-mcp asks for your Google address, so set <code>USER_EMAIL</code> at the top of
+          the tile. To read a different server, change <code>SERVER</code> and the capability, and
+          add an adapter for its tools. For a server it has no adapter for, the tile says so.
+        </p>
+      </section>
+
+      <section data-search="What the tile shows: states, refresh, no token, no mail body" id="states">
+        <h2>What the tile shows</h2>
+        <ul>
+          <li>The unread count and the 10 newest inbox messages: sender, subject and time. It never reads a message body.</li>
+          <li>
+            <em>Log in to &lt;server&gt;</em> or <em>Approve &lt;server&gt;</em>, with the tool to
+            run, when the hub needs you first.
+          </li>
+          <li>An empty inbox, and a readable error with <em>Retry</em>.</li>
+          <li>It loads when it opens and when you press <em>Refresh</em>. It never polls.</li>
+        </ul>
+        <p>
+          A failed call returns <code>{status: "error", error, message}</code>, where
+          <code>error</code> is one of <code>not-granted</code>, <code>unknown-server</code>,
+          <code>needs-login</code>, <code>tool-refused</code>, <code>upstream</code> or
+          <code>timeout</code>. A command server that hasn't been approved answers
+          <code>upstream</code>, and its message names <code>mcp_approve</code>.
+        </p>
+      </section>
+
+      <p style="margin-top: 24px">
+        <a href="./index.html">← Arc J index</a> · Previous:
+        <a href="./adding-the-mcp-to-your-agent.html">Adding the MCP to your agent</a>
+      </p>
+    </main>
+    <footer class="cs-footer">
+      <div class="cs-footer__inner">
+        <span>CodeSense docs · Arc J · An MCP server in a tile</span>
+      </div>
+    </footer>
+  </body>
+</html>

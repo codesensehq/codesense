@@ -82,6 +82,9 @@ the [`routine`](skills/routine/SKILL.md) skill.
   turn-link capture work on this Mac, from `codesense.setup()`.
 - [`story-board.html`](dashboards/story-board.html): a live board of open stories in an
   epic, one column per status, built on `codesense.subscribeContext`.
+- [`inbox-glance.html`](dashboards/inbox-glance.html): your unread count and newest inbox
+  messages from a team MCP server, through `codesense.mcp.call`. Keep it in your Private
+  content. See [An MCP server in a tile](../arc-j-mcp/mcp-servers-in-a-tile.html).
 
 Reference dashboards that rebuild built-in panes with only the public bridge and the
 dashboard kit (`window.codesense.kit` and the `cs-` classes every live page gets):
