@@ -50,7 +50,7 @@ const viewers = vi.hoisted(() => ({
   >,
 }));
 vi.mock("@/shared/hooks/use-team-pipeline-repo-path", () => ({
-  useTeamPipelineRepoPath: () => "",
+  useTeamPipelineRepoPath: () => "/repo",
 }));
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
   StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
@@ -67,9 +67,12 @@ vi.mock("@/features/viewer/components/file-tile-panels", () => ({
 }));
 vi.mock("@/features/dashboard/components/html-viewer", async () => {
   const { useEffect } = await import("react");
+  const { useEffectiveRefreshKey } = await import("@/shared/hooks/use-effective-refresh-key");
   return {
     HtmlViewer: ({
       filePath,
+      refreshKey,
+      changedPaths,
       visible,
       onBadge,
       onDocProblem,
@@ -77,6 +80,8 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
       onFrameShortcut,
     }: {
       filePath: string;
+      refreshKey?: number;
+      changedPaths?: Set<string> | null;
       visible: boolean;
       onBadge(badge: { count: number; severity: string } | null): void;
       onDocProblem?(problem: { kind: string; message: string }): void;
@@ -93,7 +98,9 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
         if (el && !el.contentWindow) Object.defineProperty(el, "contentWindow", { value: {} });
         onFrameElement?.(el);
       };
-      return <iframe ref={frameRef} title={filePath} data-visible={String(visible)} />;
+      // The frame's `?v=`: the real gate, so a doc body that feeds it nothing never moves it.
+      const v = useEffectiveRefreshKey(refreshKey, changedPaths, filePath);
+      return <iframe ref={frameRef} title={filePath} data-visible={String(visible)} data-v={v} />;
     },
   };
 });
@@ -229,6 +236,7 @@ import {
   resetTileFilePanelsForTests,
   useTileFilePanel,
 } from "@/features/viewer/lib/tile-file-panels";
+import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { renderHook } from "@testing-library/react";
@@ -293,6 +301,18 @@ describe("the tile host mount", () => {
     const { container } = await mount();
     expect(container.innerHTML).toBe("");
     expect(viewers.mounts).toEqual([]);
+  });
+
+  it("moves an HTML doc's frame version when its own file changes, and not for another file", async () => {
+    flag.on = true;
+    const { container } = await mount();
+    const version = () =>
+      container.querySelector(`iframe[title="${BOARD}"]`)?.getAttribute("data-v");
+    const before = version();
+    act(() => useFileRefreshStore.getState().bumpFileRefresh("/repo", new Set(["/other.html"])));
+    expect(version()).toBe(before);
+    act(() => useFileRefreshStore.getState().bumpFileRefresh("/repo", new Set([BOARD])));
+    expect(version()).not.toBe(before);
   });
 
   it("shows a view's failure over its kept frame, and Reload mounts the frame again", async () => {

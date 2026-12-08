@@ -2,14 +2,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { skipForemanLanding } from "./fixtures/app-layout";
-import { docKey, docPath, openFileTiles, shownFrame } from "./fixtures/file-tiles";
+import { docKey, docPath, openFileTiles, serveHtmlFrames, shownFrame } from "./fixtures/file-tiles";
 import { leaf } from "./fixtures/tile-host";
 
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
  * A file changed outside the app, with real timing (no fake clock). A clean tile reloads in place
- * with a tint and an "Updated by … outside CodeSense" footer. A dirty tile shows the bar instead,
+ * with a tint and a "Reloaded · changed outside CodeSense" footer, as does an HTML dashboard tile. A dirty tile shows the bar instead,
  * autosave holds while it shows (the outside text stays on disk past autosave's second), and
  * Keep mine then saves over it.
  */
@@ -21,6 +21,8 @@ const TEAM = "getting-started";
 const START = "# Note\n\nThe first paragraph.\n";
 const OUTSIDE = "# Note\n\nWritten from outside.\n";
 const MINE = "Mine ";
+const BOARD = docKey("index.html");
+const BOARD_PATH = docPath("index.html");
 
 type Disk = { disk: Record<string, string>; writes: { path: string; content: string }[] };
 type DiskWindow = Window & { __fs: Disk };
@@ -56,10 +58,11 @@ async function installDisk(page: Page) {
 }
 
 /** Something else writes the file: the disk changes and the app is told, as its watcher does. */
-const writeOutside = (page: Page, text: string) =>
+const writeOutside = (page: Page, text: string, file = PATH) =>
   page.evaluate(
     async ([path, text, org, team]) => {
-      (window as unknown as DiskWindow).__fs.disk[path] = text;
+      const owned = (window as unknown as Partial<DiskWindow>).__fs;
+      if (owned) owned.disk[path] = text;
       const { useFileRefreshStore } = await import(
         /* @vite-ignore */ "/src/shared/stores/file-refresh-store.ts"
       );
@@ -70,7 +73,7 @@ const writeOutside = (page: Page, text: string) =>
         .getState()
         .bumpFileRefresh(teamAllContextId(org, team) as string, new Set([path]));
     },
-    [PATH, text, ORG, TEAM] as const,
+    [file, text, ORG, TEAM] as const,
   );
 
 const fs = (page: Page) => page.evaluate(() => (window as unknown as DiskWindow).__fs);
@@ -83,7 +86,7 @@ async function open(page: Page) {
   });
 }
 
-test("a clean Markdown tile reloads in place, tinted, with an Updated by footer @p1", async ({
+test("a clean Markdown tile reloads in place, tinted, with a Reloaded footer @p1", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -94,12 +97,44 @@ test("a clean Markdown tile reloads in place, tinted, with an Updated by footer 
   await expect(frame.getByText("The first paragraph.")).toHaveCount(0);
   await expect(frame.locator("[data-outside-flash]")).toHaveCount(1);
   await expect(frame.getByTestId("file-tile-updated")).toHaveText(
-    /^Updated by outside CodeSense · just now$/,
+    /^Reloaded · changed outside CodeSense · just now$/,
   );
   await expect(frame.getByTestId("outside-change-bar")).toHaveCount(0);
-  // The tint is three seconds, then the footer stays.
+  // The tint is three seconds; the footer goes after ten.
   await expect(frame.locator("[data-outside-flash]")).toHaveCount(0, { timeout: 6000 });
   await expect(frame.getByTestId("file-tile-updated")).toBeVisible();
+  await expect(frame.getByTestId("file-tile-updated")).toHaveCount(0, { timeout: 12_000 });
+});
+
+test("an HTML dashboard tile reloads its frame when its file is written outside, and not for another file @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  let page_ = "<h1>First page</h1>";
+  await serveHtmlFrames(page, () => page_);
+  await openFileTiles(page, leaf(BOARD), {});
+  const frame = shownFrame(page, BOARD);
+  const inner = page.frameLocator(`[data-tile-shown="true"] [data-tile-frame="${BOARD}"] iframe`);
+  await expect(inner.getByText("First page")).toBeVisible({ timeout: 30_000 });
+  const src = () => frame.locator("iframe").getAttribute("src");
+  const before = await src();
+  expect(before).toMatch(/[?&]v=/);
+
+  // A different file in the team changes: the frame holds.
+  page_ = "<h1>Should not show</h1>";
+  await writeOutside(page, "x", docPath("other.html"));
+  await page.waitForTimeout(1000);
+  expect(await src()).toBe(before);
+  await expect(inner.getByText("First page")).toBeVisible();
+
+  // This file changes: the frame loads the new page, and says so.
+  page_ = "<h1>Second page</h1>";
+  await writeOutside(page, "<h1>Second page</h1>", BOARD_PATH);
+  await expect(inner.getByText("Second page")).toBeVisible();
+  expect(await src()).not.toBe(before);
+  await expect(frame.getByTestId("file-tile-updated")).toHaveText(
+    /^Reloaded · changed outside CodeSense · just now$/,
+  );
 });
 
 test("a dirty tile shows the bar, holds autosave past a second, and Keep mine saves over it @p1", async ({
