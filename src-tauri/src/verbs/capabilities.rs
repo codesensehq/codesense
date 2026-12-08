@@ -64,6 +64,9 @@ pub const SLOTS: &[&str] = &["right-pane", "dock", "file-nav"];
 /// no preset grants it wholesale: a page holds only the servers it declares, or the person's
 /// per-dashboard override names.
 pub const MCP_CALL_PREFIX: &str = "mcp:call:";
+/// The grant the `mcp.*` verbs list in the registry. The capability a call needs depends on its
+/// `server` argument (`VerbSpec::required_capability`), so this names the family, not one grant.
+pub const MCP_CALL_GRANT: &str = "mcp:call:<server>";
 /// The longest server id the family accepts.
 pub const MAX_SERVER_ID_LEN: usize = 64;
 

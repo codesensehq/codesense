@@ -63,6 +63,8 @@ pub fn args_schema(name: &str) -> Value {
             json!({"scope":{"enum":["team","private","story","agent"]},"team":string(),"storyId":string(),"agentId":string(),"dir":string()})
         }
         "files.read" => json!({"path":string(),"maxBytes":{"type":"integer","minimum":0}}),
+        "mcp.tools" => json!({"server":string()}),
+        "mcp.call" => json!({"server":string(),"tool":string(),"args":{"type":"object"}}),
         "files.move" => json!({"from":string(),"to":string()}),
         "files.delete" => json!({"path":string()}),
         "files.create" => {
@@ -192,6 +194,8 @@ pub fn args_schema(name: &str) -> Value {
         "loadMedia" => &["messageId"],
         "gifPicked" => &["provider", "id"],
         "files.read" | "files.delete" => &["path"],
+        "mcp.tools" => &["server"],
+        "mcp.call" => &["server", "tool"],
         "files.move" => &["from", "to"],
         "files.create" => &["path", "onCollision"],
         "markUnread" | "unarchive" => &["messageIds"],
@@ -247,7 +251,17 @@ pub fn result_schema(name: &str) -> Value {
     if name == "openDiff" {
         return json!({"oneOf":[{"type":"object","properties":{"status":{"const":"opened"}},"required":["status"]},{"type":"object","properties":{"status":{"const":"commitNotLocal"},"reason":{"type":"string"},"fetchCommand":{"type":"string"}},"required":["status","reason","fetchCommand"]},{"type":"object","properties":{"status":{"enum":["worktreeRemoved","refused","unavailable"]},"reason":{"type":"string"}},"required":["status","reason"]}]});
     }
+    // A refused or failed MCP call: `McpCallError::to_value`.
+    let mcp_error = || json!({"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-server","needs-login","tool-refused","upstream","timeout"]},"message":{"type":"string"},"server":{"type":"string"}},"required":["status","error","message"]});
     match name {
+        "mcp.tools" => json!({"oneOf":[
+            {"type":"object","properties":{"tools":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"inputSchema":{"type":"object"},"readOnly":{"type":"boolean"}},"required":["name","description","inputSchema","readOnly"]}}},"required":["tools"]},
+            mcp_error()
+        ]}),
+        "mcp.call" => json!({"oneOf":[
+            {"type":"object","properties":{"content":{"type":"array"},"structuredContent":{"type":"object"},"isError":{"type":"boolean"}},"required":["content","isError"]},
+            mcp_error()
+        ]}),
         "files.list" => {
             json!({"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"},"name":{"type":"string"},"kind":{"enum":["dir","file","story","epic"]},"size":{"type":["number","null"]},"mtime":{"type":["number","null"]},"inheritedFrom":{"type":"string"},"gitState":{"type":"string"}},"required":["id","path","name","kind"]}}},"required":["rows"]})
         }
