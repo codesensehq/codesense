@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: MIT
+//! The one way into a hub server's tools: [`Hub::tools`] lists them and [`Hub::call`] calls one,
+//! for an agent (through `codesense_call_tool`) or a dashboard tile. Every call passes
+//! [`Hub::admit`] first.
+use super::{connection::Failed, ConnectError, Hub};
+use rmcp::model::{CallToolResult, Tool};
+use serde_json::Value;
+use std::time::Duration;
+
+/// How long one tool call may take before it ends as [`CallError::Timeout`].
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Who is calling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Caller {
+    /// An agent, through the `codesense` MCP.
+    Agent { session: String },
+    /// A dashboard tile, with the grants its page declares.
+    Tile {
+        dashboard: String,
+        grants: Vec<String>,
+    },
+}
+
+impl Caller {
+    /// The session or dashboard, for the log.
+    fn who(&self) -> String {
+        match self {
+            Self::Agent { session } => format!("agent {session}"),
+            Self::Tile { dashboard, .. } => format!("tile on {dashboard}"),
+        }
+    }
+}
+
+/// Why a call did not reach a result. Reasons never carry a token, a header or a URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CallError {
+    NotGranted,
+    UnknownServer,
+    NeedsLogin { server: String },
+    ToolRefused { reason: String },
+    Upstream(String),
+    Timeout,
+}
+
+impl CallError {
+    /// A stable code for callers to match on.
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::NotGranted => "not-granted",
+            Self::UnknownServer => "unknown-server",
+            Self::NeedsLogin { .. } => "needs-login",
+            Self::ToolRefused { .. } => "tool-refused",
+            Self::Upstream(_) => "upstream",
+            Self::Timeout => "timeout",
+        }
+    }
+}
+
+impl std::fmt::Display for CallError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotGranted => f.write_str("this caller has no grant for the server"),
+            Self::UnknownServer => f.write_str("unknown server id; see mcp_list"),
+            Self::NeedsLogin { server } => write!(f, "{server} needs a login; see mcp_login"),
+            Self::ToolRefused { reason } => write!(f, "the tool was refused: {reason}"),
+            Self::Upstream(reason) => write!(f, "the server failed: {reason}"),
+            Self::Timeout => f.write_str("the server did not answer in time"),
+        }
+    }
+}
+
+/// The grant a tile needs to call server `server`.
+pub(crate) fn grant_for(server: &str) -> String {
+    format!("mcp:call:{server}")
+}
+
+fn connect_error(server: &str, error: ConnectError) -> CallError {
+    match error {
+        ConnectError::NeedsLogin => CallError::NeedsLogin {
+            server: server.to_string(),
+        },
+        ConnectError::Error(reason) => CallError::Upstream(reason),
+    }
+}
+
+fn read_only(tool: &Tool) -> bool {
+    tool.annotations
+        .as_ref()
+        .and_then(|a| a.read_only_hint)
+        .unwrap_or(false)
+}
+
+impl Hub {
+    /// Whether `caller` may use `server`, and `tool` when it is known. The one place access is
+    /// decided; per-agent rules come here later. An agent may call any tool for now; a tile
+    /// needs `mcp:call:<server>` and only calls tools the server marks read-only.
+    pub(crate) fn admit(
+        &self,
+        caller: &Caller,
+        server: &str,
+        tool: Option<&Tool>,
+    ) -> Result<(), CallError> {
+        match caller {
+            Caller::Agent { .. } => Ok(()),
+            Caller::Tile { grants, .. } => {
+                let grant = grant_for(server);
+                if !grants.iter().any(|g| *g == grant) {
+                    return Err(CallError::NotGranted);
+                }
+                match tool {
+                    Some(tool) if !read_only(tool) => Err(CallError::ToolRefused {
+                        reason: "a tile may only call a tool the server marks read-only".into(),
+                    }),
+                    _ => Ok(()),
+                }
+            }
+        }
+    }
+
+    /// The tools server `server` lists, connecting it when it is not connected.
+    pub(crate) async fn tools(
+        &self,
+        caller: &Caller,
+        server: &str,
+    ) -> Result<Vec<Tool>, CallError> {
+        self.admit(caller, server, None)?;
+        let entry = self.entry(server).map_err(CallError::Upstream)?;
+        let entry = entry.ok_or(CallError::UnknownServer)?;
+        let (_, tools) = self
+            .ready(&entry)
+            .await
+            .map_err(|e| connect_error(server, e))?;
+        Ok(tools)
+    }
+
+    /// Calls `tool` on server `server` with `args`. A token near its end is refreshed first; a
+    /// server that answers 401 gets one refresh and one more try. One call may take
+    /// [`CALL_TIMEOUT`].
+    pub(crate) async fn call(
+        &self,
+        caller: &Caller,
+        server: &str,
+        tool: &str,
+        args: serde_json::Map<String, Value>,
+    ) -> Result<CallToolResult, CallError> {
+        self.admit(caller, server, None)?;
+        let entry = self.entry(server).map_err(CallError::Upstream)?;
+        let entry = entry.ok_or(CallError::UnknownServer)?;
+        // Never the arguments: they may carry what the caller should not leave in a log.
+        log::debug!("mcp hub: {} calls {server}.{tool}", caller.who());
+        let (upstream, tools) = self
+            .ready(&entry)
+            .await
+            .map_err(|e| connect_error(server, e))?;
+        match tools.iter().find(|t| t.name == tool) {
+            Some(listed) => self.admit(caller, server, Some(listed))?,
+            // An agent may still try a tool the server does not list; the server decides.
+            None if matches!(caller, Caller::Tile { .. }) => {
+                return Err(CallError::ToolRefused {
+                    reason: "the server does not list this tool".into(),
+                })
+            }
+            None => {}
+        }
+        let first = upstream.call(tool, args.clone(), self.call_timeout).await;
+        let result = match first {
+            Err(Failed::Rejected) => {
+                // The server refused the token before it ran the tool: open again, which
+                // refreshes an OAuth login once, and try once more.
+                self.forget(&entry.id).await;
+                let (upstream, _) = self
+                    .ready(&entry)
+                    .await
+                    .map_err(|e| connect_error(server, e))?;
+                upstream.call(tool, args, self.call_timeout).await
+            }
+            other => other,
+        };
+        result.map_err(|failed| match failed {
+            Failed::Rejected => CallError::NeedsLogin {
+                server: server.to_string(),
+            },
+            Failed::Timeout => CallError::Timeout,
+            Failed::Upstream(reason) => CallError::Upstream(reason),
+        })
+    }
+}

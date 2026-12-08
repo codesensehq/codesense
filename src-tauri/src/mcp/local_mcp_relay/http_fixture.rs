@@ -242,7 +242,7 @@ async fn handle(
     }
     let result = match operation {
         "tools/list" => {
-            json!({"tools":[{"name":"safe","description":"authenticated fixture","inputSchema":{"type":"object"}},{"name":"expire","inputSchema":{"type":"object"}},{"name":"lost","inputSchema":{"type":"object"}},{"name":"oversized","inputSchema":{"type":"object"}}]})
+            json!({"tools":[{"name":"safe","description":"authenticated fixture","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}},{"name":"expire","inputSchema":{"type":"object"}},{"name":"lost","inputSchema":{"type":"object"}},{"name":"oversized","inputSchema":{"type":"object"}}]})
         }
         "prompts/list" => {
             json!({"prompts":[{"name":"fixture-prompt","description":"local authenticated prompt"}]})

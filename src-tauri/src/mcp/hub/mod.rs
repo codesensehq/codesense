@@ -12,6 +12,11 @@
 //!   first use and kept; a closed one is opened again.
 //! - [`Hub::credentials`]`() -> &HubCredentials` — the per-server Keychain item (login writes it).
 //! - [`Hub::login`]`(id)` — the OAuth login: opens the system browser, stores the token.
+//! - [`Hub::tools`]`(caller, id) -> Result<Vec<Tool>, CallError>` — a server's tools.
+//! - [`Hub::call`]`(caller, id, tool, args) -> Result<CallToolResult, CallError>` — one tool
+//!   call, through [`Hub::admit`], within 30 s.
+//! - [`Hub::connected_tools`]`()` — the tools of the servers connected now, from the last list;
+//!   it never connects, so a search stays fast.
 //!
 //! An OAuth token within 60 s of its end is refreshed before a connection uses it, once at a time
 //! per server; a server that still answers 401 gets one refresh and one more try. Only a refused
@@ -22,20 +27,22 @@
 //! A bad entry reports its own `Error: <reason>`; the others still work. Only HTTP
 //! (streamable-http) servers connect here; a `command` entry reports that stdio comes later.
 //! Nothing here returns a token, a header or a full URL.
+mod call;
 mod connection;
 mod credentials;
 mod list;
 mod login;
 mod refresh;
-pub(crate) mod tools;
 #[cfg(test)]
 mod tests;
+pub(crate) mod tools;
 
+pub(crate) use call::{CallError, Caller, CALL_TIMEOUT};
 pub(crate) use connection::ConnectError;
 pub(crate) use credentials::{CredentialKind, HubCredentials, StoredCredential};
 pub(crate) use list::AuthKind;
-pub(crate) use login::LoginError;
 use list::{Entry, Source};
+pub(crate) use login::LoginError;
 
 use crate::commands::credential_store::Secret;
 use std::{
@@ -88,6 +95,7 @@ pub(crate) struct Hub {
     slots: Mutex<HashMap<String, Slot>>,
     /// One refresh at a time per server, so a burst of calls refreshes once.
     refreshes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    call_timeout: std::time::Duration,
 }
 
 impl Hub {
@@ -98,7 +106,14 @@ impl Hub {
             loaded: Mutex::new(None),
             slots: Mutex::new(HashMap::new()),
             refreshes: Mutex::new(HashMap::new()),
+            call_timeout: CALL_TIMEOUT,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_call_timeout(mut self, limit: std::time::Duration) -> Self {
+        self.call_timeout = limit;
+        self
     }
 
     /// The app's hub for `file`, over the Keychain. One per file, so its connections are shared.
@@ -131,6 +146,11 @@ impl Hub {
             *loaded = Some(Loaded { stamp, entries });
         }
         loaded.as_ref().map(|l| l.entries.clone()).unwrap()
+    }
+
+    /// Entry `id`, `Ok(None)` when the list has none by that id.
+    fn entry(&self, id: &str) -> Result<Option<Entry>, String> {
+        Ok(self.entries()?.into_iter().find(|e| e.id == id))
     }
 
     pub(crate) async fn servers(&self) -> Result<Vec<ServerInfo>, String> {
@@ -278,10 +298,8 @@ impl Hub {
         id: &str,
     ) -> Result<rmcp::service::Peer<rmcp::RoleClient>, ConnectError> {
         let entry = self
-            .entries()
+            .entry(id)
             .map_err(ConnectError::Error)?
-            .into_iter()
-            .find(|e| e.id == id)
             .ok_or_else(|| ConnectError::Error("unknown server".into()))?;
         self.open(&entry).await?;
         let slot = self.slot(id);
@@ -289,6 +307,52 @@ impl Hub {
         held.as_ref()
             .map(|(_, conn)| conn.peer())
             .ok_or_else(|| ConnectError::Error("could not connect".into()))
+    }
+
+    /// `entry` connected, with its peer and the tools it just listed.
+    async fn ready(
+        &self,
+        entry: &Entry,
+    ) -> Result<(connection::Upstream, Vec<rmcp::model::Tool>), ConnectError> {
+        self.open(entry).await?;
+        let slot = self.slot(&entry.id);
+        let held = slot.lock().await;
+        held.as_ref()
+            .map(|(_, conn)| (conn.upstream(), conn.cached_tools()))
+            .ok_or_else(|| ConnectError::Error("could not connect".into()))
+    }
+
+    /// Drops server `id`'s connection, so the next use opens a new one.
+    async fn forget(&self, id: &str) {
+        *self.slot(id).lock().await = None;
+    }
+
+    /// `(server id, tool)` for every tool of every server connected now, as it last listed
+    /// them. Never connects or waits: a server being opened is left out of this answer.
+    pub(crate) fn connected_tools(&self) -> Vec<(String, rmcp::model::Tool)> {
+        let Ok(entries) = self.entries() else {
+            return Vec::new();
+        };
+        let slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let mut found = Vec::new();
+        for entry in entries {
+            let Some(slot) = slots.get(&entry.id) else {
+                continue;
+            };
+            let Ok(held) = slot.try_lock() else {
+                continue;
+            };
+            if let Some((made_from, conn)) = held.as_ref() {
+                if *made_from == entry && !conn.is_closed() {
+                    found.extend(
+                        conn.cached_tools()
+                            .into_iter()
+                            .map(|t| (entry.id.clone(), t)),
+                    );
+                }
+            }
+        }
+        found
     }
 
     /// The OAuth login of server `id`: opens the system browser, waits for the redirect, and
