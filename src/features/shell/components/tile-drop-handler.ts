@@ -345,7 +345,8 @@ function closedAreaBand(teamKey: string, pinned: boolean): AreaBand | null {
  *  tile holding that one tab; null for anything else, a workspace and a terminal included. */
 function fileAreaKeyOf(teamKey: string, layout: TileLayout, source: TileDragSource): string | null {
   if (source.kind === "terminal" || source.kind === "outside") return null;
-  if (workspaceLeavesOf(teamKey).has(source.cell)) return null;
+  // A workspace's tile drags whole, never into the area; a file tab joined into its bar does.
+  if (source.kind === "tile" && workspaceLeavesOf(teamKey).has(source.cell)) return null;
   const { keys, active } = tabsOf(layout.cells, source.cell);
   if (source.kind === "tile" && keys.length !== 1) return null;
   const key = source.kind === "tab" ? source.key : active;
