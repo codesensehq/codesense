@@ -4439,6 +4439,23 @@ export const whyLine = (params: WhyLineParams, frameId?: string, page?: string) 
     ...(page !== undefined ? { page } : {}),
   });
 
+/** `mcp.tools` for a hub server: its tools, or an MCP call error value. */
+export const mcpTools = (server: string, frameId?: string) =>
+  invoke<unknown>("mcp_tools", { server, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `mcp.call` for a hub server: the tool's result, or an MCP call error value. */
+export const mcpCall = (server: string, tool: string, args: unknown, frameId?: string) =>
+  invoke<unknown>("mcp_call", {
+    server,
+    tool,
+    args,
+    ...(frameId !== undefined ? { frameId } : {}),
+  });
+
+/** `mcp.tools("codesense")`: the tools a page may call in-process, with their descriptions. */
+export const mcpInProcessTools = (frameId?: string) =>
+  invoke<unknown>("mcp_in_process_tools", { ...(frameId !== undefined ? { frameId } : {}) });
+
 /** This machine's attribution and capture status, as MCP describe_setup reports it. */
 export const setupStatus = () => invoke<unknown>("setup");
 

@@ -11,6 +11,9 @@ import {
   agentReadSessions,
   fileSurfaceCall,
   fileSurfacePrepareView,
+  mcpCall,
+  mcpInProcessTools,
+  mcpTools,
 } from "@/tauri/commands";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { openInMain } from "@/shared/windows/move-commands";
@@ -19,6 +22,13 @@ import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
 import { messageDocKey, INITIAL_MESSAGE_HEIGHT } from "@/features/weft/lib/inbox-message-frame";
 import { VERB_REGISTRY } from "../lib/verb-registry.generated";
+import {
+  IN_PROCESS_SERVER,
+  inProcessVerb,
+  mcpCallError,
+  toolFailure,
+  toolResult,
+} from "../lib/mcp-call";
 import { threadOf } from "@/features/inbox/lib/chat-core";
 import { liveHub, type HubFrame } from "../lib/live-hub";
 import { openMessageTab } from "@/features/weft/components/inbox-message-dashboard";
@@ -224,6 +234,9 @@ export type BridgeContext = {
    *  host from what it renders. Absent: the caller has no prefs. */
   prefsKey?: string;
   liveFrame?: () => Promise<HubFrame | null>;
+  /** Runs a page verb for this caller through the same admission as a direct call; `mcp.call`
+   *  uses it for the `codesense` server's tools, which are read verbs. */
+  runVerb?: (verb: string, args: unknown) => Promise<unknown>;
   embedMessage?: (frame: FrameRecord) => void;
   /** Owned message boots inherit the parent’s presentation. */
   presented?: boolean;
@@ -1339,6 +1352,43 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       page: ctx?.docPath,
       team: ctx?.frame?.grant.team ?? undefined,
     }),
+  // [mcp.tools] A server's tools as {name, description, inputSchema, readOnly}. The grant
+  // `mcp:call:<server>` is the dispatcher's; the host command checks it again.
+  "mcp.tools": async (args, ctx) => {
+    const a = argObject(args, "mcp.tools");
+    if (Object.keys(a).some((key) => key !== "server")) throw new Error("mcp.tools: unknown field");
+    const server = requiredId(a, ["server"], "mcp.tools: server is required");
+    return server === IN_PROCESS_SERVER
+      ? mcpInProcessTools(ctx?.frame?.frameId)
+      : mcpTools(server, ctx?.frame?.frameId);
+  },
+  // [mcp.call] One tool call as {content, structuredContent?, isError}, or a typed error. The
+  // `codesense` server runs the read verb its tool twins, admitted like a direct call of it.
+  "mcp.call": async (args, ctx) => {
+    const a = argObject(args, "mcp.call");
+    if (Object.keys(a).some((key) => !["server", "tool", "args"].includes(key)))
+      throw new Error("mcp.call: unknown field");
+    const server = requiredId(a, ["server"], "mcp.call: server is required");
+    const tool = requiredId(a, ["tool"], "mcp.call: tool is required");
+    if (
+      a.args !== undefined &&
+      (a.args === null || typeof a.args !== "object" || Array.isArray(a.args))
+    )
+      throw new Error("mcp.call: args must be an object");
+    const toolArgs = a.args ?? {};
+    if (server !== IN_PROCESS_SERVER) return mcpCall(server, tool, toolArgs, ctx?.frame?.frameId);
+    const verb = inProcessVerb(tool);
+    if (!verb || !ctx?.runVerb)
+      return mcpCallError(
+        "tool-refused",
+        "That tool is not allowed for pages: it is not a read tool with a page verb.",
+      );
+    try {
+      return toolResult(await ctx.runVerb(verb, toolArgs));
+    } catch (error) {
+      return toolFailure(error);
+    }
+  },
   whyLine: (args, ctx) => {
     const a = argObject(args, "whyLine");
     const known = ["repo", "rev", "path", "start", "end"];

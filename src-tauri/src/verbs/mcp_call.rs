@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: MIT
-//! The bodies of the page verbs `mcp.tools` and `mcp.call`. A frame names a `server` and, for a
-//! call, a `tool` and its `args`. Admission has already checked the `mcp:call:<server>` grant
+//! The Rust side of the page verbs `mcp.tools` and `mcp.call`. A frame names a `server` and, for
+//! a call, a `tool` and its `args`. Admission has already checked the `mcp:call:<server>` grant
 //! (`VerbSpec::required_capability`); this module decides what the call may reach.
 //!
-//! - `codesense` is the app's own MCP, dispatched in-process. Only a read-class tool that is the
-//!   twin of a page verb is allowed, and it runs as that page verb, so it answers exactly what
-//!   the verb does under the same frame. Any other tool is refused `tool-refused`.
+//! - `codesense` is the app's own MCP, served in-process. Only a read-class tool that is the
+//!   twin of a page verb is allowed ([`in_process_verb`]), and it runs as that page verb, so it
+//!   answers exactly what the verb does under the same frame. The page bridge runs it (page verbs
+//!   live there), through the same admission as a direct call of that verb; the bridge's
+//!   `mcp-call.ts` carries the same rule, and a test keeps the two in step. Rust lists those
+//!   tools with their descriptions ([`in_process_tools`]).
 //! - Any other id is a hub server. Its call goes through ONE private function, [`dispatch_hub`].
 //!
-//! Results are `{content, structuredContent?, isError}`. Errors are [`McpCallError`]s.
-#![allow(dead_code)] // Called from the verb's host entry once it is wired.
+//! Errors are [`McpCallError`]s.
 
 use super::mcp_call_error::McpCallError;
 use super::{builtin_registry, Class};
 use crate::mcp::hub::{Hub, Status};
 use serde_json::{json, Value};
-use std::future::Future;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// The bound on one call, from the frame's side.
@@ -45,36 +48,25 @@ pub fn in_process_verb(tool: &str) -> Option<&'static str> {
         .map(|v| v.name.as_str())
 }
 
-/// The `{content, structuredContent, isError}` result of a call that succeeded with `value`.
-pub fn tool_result(value: Value) -> Value {
-    let text = match &value {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
-    let mut result = json!({"content": [{"type": "text", "text": text}], "isError": false});
-    if value.is_object() {
-        result["structuredContent"] = value;
-    }
-    result
-}
-
-/// A call to a `codesense` tool: runs the twinned read verb with `run(verb, args)` and wraps what
-/// it returns. A verb that fails is a tool result with `isError`, as an MCP tool's failure is.
-pub async fn call_in_process<F, Fut>(tool: &str, args: Value, run: F) -> Result<Value, McpCallError>
-where
-    F: FnOnce(&'static str, Value) -> Fut,
-    Fut: Future<Output = Result<Value, String>>,
-{
-    let verb = in_process_verb(tool).ok_or(McpCallError::ToolRefused)?;
-    Ok(match run(verb, args).await {
-        Ok(value) => tool_result(value),
-        Err(message) => json!({"content": [{"type": "text", "text": message}], "isError": true}),
-    })
-}
-
 /// `mcp.tools("codesense")`: the tools a page may call in-process, as `{name, description,
-/// inputSchema, readOnly}` rows, from the registry's read-class twins.
+/// inputSchema, readOnly}` rows, from the same tool list `codesense_search_tools` reads.
 pub fn in_process_tools() -> Value {
+    static SERVED: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
+    let served = SERVED.get_or_init(|| {
+        crate::mcp::handler::CodesenseHandler::served_tool_router()
+            .list_all()
+            .into_iter()
+            .map(|tool| {
+                let row = json!({
+                    "name": tool.name,
+                    "description": tool.description.as_deref().unwrap_or(""),
+                    "inputSchema": Value::Object((*tool.input_schema).clone()),
+                    "readOnly": true,
+                });
+                (tool.name.to_string(), row)
+            })
+            .collect()
+    });
     let mut names: Vec<&str> = builtin_registry()
         .all()
         .filter(|v| in_process_target(v))
@@ -82,12 +74,7 @@ pub fn in_process_tools() -> Value {
         .collect();
     names.sort_unstable();
     names.dedup();
-    json!({"tools": names.into_iter().map(|name| json!({
-        "name": name,
-        "description": "",
-        "inputSchema": {"type": "object"},
-        "readOnly": true,
-    })).collect::<Vec<_>>()})
+    json!({"tools": names.into_iter().filter_map(|name| served.get(name)).collect::<Vec<_>>()})
 }
 
 /// The one door to a hub server.
@@ -114,41 +101,14 @@ pub(crate) async fn dispatch_hub(
     }
 }
 
-/// `mcp.call`: one call, bounded by [`TIMEOUT`].
-pub(crate) async fn call<F, Fut>(
+/// A hub server's `mcp.call` or `mcp.tools`, bounded by [`TIMEOUT`].
+pub(crate) async fn hub_op(
     hub: &Hub,
     dashboard: &str,
     server: &str,
-    tool: &str,
-    args: Value,
-    run_verb: F,
-) -> Result<Value, McpCallError>
-where
-    F: FnOnce(&'static str, Value) -> Fut,
-    Fut: Future<Output = Result<Value, String>>,
-{
-    let work = async {
-        if server == IN_PROCESS {
-            call_in_process(tool, args.clone(), run_verb).await
-        } else {
-            dispatch_hub(hub, dashboard, server, HubOp::Call { tool, args: &args }).await
-        }
-    };
-    tokio::time::timeout(TIMEOUT, work)
-        .await
-        .unwrap_or(Err(McpCallError::Timeout))
-}
-
-/// `mcp.tools`: the server's tools, bounded by [`TIMEOUT`].
-pub(crate) async fn tools(hub: &Hub, dashboard: &str, server: &str) -> Result<Value, McpCallError> {
-    let work = async {
-        if server == IN_PROCESS {
-            Ok(in_process_tools())
-        } else {
-            dispatch_hub(hub, dashboard, server, HubOp::Tools).await
-        }
-    };
-    tokio::time::timeout(TIMEOUT, work)
+    op: HubOp<'_>,
+) -> Result<Value, McpCallError> {
+    tokio::time::timeout(TIMEOUT, dispatch_hub(hub, dashboard, server, op))
         .await
         .unwrap_or(Err(McpCallError::Timeout))
 }
@@ -169,50 +129,46 @@ mod tests {
         assert_eq!(in_process_verb("command_run"), None);
     }
 
-    #[tokio::test]
-    async fn a_refused_tool_never_runs_a_verb() {
-        let ran = std::cell::Cell::new(false);
-        let out = call_in_process("send_to_session", json!({}), |_, _| async {
-            ran.set(true);
-            Ok(json!({}))
-        })
-        .await;
-        assert_eq!(out, Err(McpCallError::ToolRefused));
-        assert!(!ran.get());
-    }
-
-    #[tokio::test]
-    async fn a_twinned_read_tool_returns_its_verbs_result_in_the_passthrough_shape() {
-        let out = call_in_process("list_sessions", json!({}), |verb, args| async move {
-            assert_eq!((verb, args), ("sessions", json!({})));
-            Ok(json!({"rows": []}))
-        })
-        .await
-        .unwrap();
-        assert_eq!(out["isError"], false);
-        assert_eq!(out["structuredContent"], json!({"rows": []}));
-        assert_eq!(out["content"][0]["type"], "text");
-        let failed = call_in_process("list_sessions", json!({}), |_, _| async {
-            Err("boom".to_owned())
-        })
-        .await
-        .unwrap();
-        assert_eq!(failed["isError"], true);
-        assert!(failed.get("structuredContent").is_none());
-    }
-
     #[test]
-    fn the_in_process_tool_list_names_only_read_twins() {
+    fn the_in_process_tool_list_names_only_read_twins_with_their_descriptions() {
         let list = in_process_tools();
-        let names: Vec<&str> = list["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap())
-            .collect();
+        let rows = list["tools"].as_array().unwrap();
+        let names: Vec<&str> = rows.iter().map(|t| t["name"].as_str().unwrap()).collect();
         assert!(names.contains(&"list_sessions"));
         assert!(!names.contains(&"send_to_session"));
         assert!(!names.contains(&"codesense_call_tool"));
         assert!(!names.contains(&"command_run"));
+        for row in rows {
+            assert!(!row["description"].as_str().unwrap().is_empty(), "{row}");
+            assert!(row["inputSchema"].is_object(), "{row}");
+            assert_eq!(row["readOnly"], true);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_hub_server_is_unknown_and_nothing_is_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Hub::new(
+            dir.path().join("mcp-servers.yml"),
+            crate::mcp::hub::HubCredentials::keychain(),
+        );
+        let args = json!({});
+        assert_eq!(
+            hub_op(
+                &hub,
+                "board",
+                "nope",
+                HubOp::Call {
+                    tool: "x",
+                    args: &args
+                }
+            )
+            .await,
+            Err(McpCallError::UnknownServer)
+        );
+        assert_eq!(
+            hub_op(&hub, "board", "nope", HubOp::Tools).await,
+            Err(McpCallError::UnknownServer)
+        );
     }
 }
