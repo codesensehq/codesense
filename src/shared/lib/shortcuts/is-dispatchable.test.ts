@@ -64,6 +64,9 @@ const registered = (id: string): ShortcutAction => {
 
 /** Team actions whose target stays on screen around the Settings tab. */
 const TEAM_ALLOWED_ON_SETTINGS = [
+  "viewer.toggle-terminal-zoom",
+  "viewer.cycle-terminal-tab-next",
+  "viewer.cycle-terminal-tab-prev",
   "nav.open-workspace",
   "nav.quick-open",
   "nav.show-context",
@@ -103,11 +106,8 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.toggle-code-editor",
   "viewer.toggle-agent-inbox",
   "viewer.open-group-chat",
-  "viewer.toggle-terminal-zoom",
   "viewer.cycle-workspace-next",
   "viewer.cycle-workspace-prev",
-  "viewer.cycle-terminal-tab-next",
-  "viewer.cycle-terminal-tab-prev",
   "viewer.cycle-epic-next",
   "viewer.cycle-epic-prev",
   "viewer.focus-pane-left",
@@ -225,6 +225,19 @@ describe("isDispatchable", () => {
         expect(isDispatchable(a, state({ hasActiveWorkspace: false })), a.id).toBe(false);
       }
     });
+  });
+
+  it("expand and the tab keys act on a group's tiles, so they fire with a team and no workspace", () => {
+    for (const id of [
+      "viewer.toggle-terminal-zoom",
+      "viewer.cycle-terminal-tab-next",
+      "viewer.cycle-terminal-tab-prev",
+    ]) {
+      expect(isDispatchable(registered(id), state(NO_WORKSPACE)), id).toBe(true);
+      expect(isDispatchable(registered(id), state({ ...NO_WORKSPACE, hasTeam: false })), id).toBe(
+        false,
+      );
+    }
   });
 
   it("always dispatches global actions", () => {

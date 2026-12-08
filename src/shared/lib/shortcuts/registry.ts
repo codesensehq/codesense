@@ -1108,7 +1108,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Expand In / Out",
     menuPath: ["View", "Expand In / Out"],
     defaultKeystroke: "CmdOrCtrl+Shift+M",
-    scope: "workspace",
+    scope: "team",
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
@@ -1173,7 +1173,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Cycle Terminal Tab Next",
     menuPath: ["Go", "Cycle Terminal Tab Next"],
     defaultKeystroke: "CmdOrCtrl+Shift+]",
-    scope: "workspace",
+    scope: "team",
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
@@ -1191,7 +1191,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     label: "Cycle Terminal Tab Prev",
     menuPath: ["Go", "Cycle Terminal Tab Prev"],
     defaultKeystroke: "CmdOrCtrl+Shift+[",
-    scope: "workspace",
+    scope: "team",
     windowScope: "focused",
     satellite: shellRunsHere,
     run: () => {
