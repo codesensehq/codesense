@@ -361,6 +361,8 @@ fn mint_record(
     }
     let scope = grant_scope(args.policy.team_safe, source_scope);
     let kind = if args.slot == "message" || args.message.is_some() {
+        // Whatever the declared source scope, a message frame never holds `mcp:call:*`.
+        effective_grant.retain(|cap| !cap.starts_with(crate::verbs::capabilities::MCP_CALL_PREFIX));
         FrameCallerKind::Message
     } else {
         match source_scope {
@@ -731,18 +733,39 @@ pub(crate) mod tests {
     async fn tab_only_builtin_is_refused_by_mint_frame_but_slot_builtins_still_mint() {
         let fixture = crate::context_repo::caller_scope::tests::AppFixture::new();
         fixture.app.manage(crate::http::HttpApiPort(9400));
-        let listing = crate::panes::list_builtin_panes(&fixture.fixture.home, &crate::domain::Principal::from(1u64), "acme/ctx", "child").unwrap();
-        let args = |id: &str, slot: &str| serde_json::from_value(serde_json::json!({
-            "documentPath": listing.panes.iter().find(|pane| pane.id == id).unwrap().path,
-            "contentRoot": listing.content_root, "slot": slot,
-            "builtinTeam": {"org":"acme/ctx", "team":"child"},
-        })).unwrap();
+        let listing = crate::panes::list_builtin_panes(
+            &fixture.fixture.home,
+            &crate::domain::Principal::from(1u64),
+            "acme/ctx",
+            "child",
+        )
+        .unwrap();
+        let args = |id: &str, slot: &str| {
+            serde_json::from_value(serde_json::json!({
+                "documentPath": listing.panes.iter().find(|pane| pane.id == id).unwrap().path,
+                "contentRoot": listing.content_root, "slot": slot,
+                "builtinTeam": {"org":"acme/ctx", "team":"child"},
+            }))
+            .unwrap()
+        };
         for slot in ["right-pane", "dock", "file-nav"] {
-            let error = mint_frame(fixture.app.handle().clone(), args("story-trail", slot)).await.unwrap_err();
-            assert!(error.contains("Built-in pane does not belong to this principal or slot"), "{error}");
+            let error = mint_frame(fixture.app.handle().clone(), args("story-trail", slot))
+                .await
+                .unwrap_err();
+            assert!(
+                error.contains("Built-in pane does not belong to this principal or slot"),
+                "{error}"
+            );
         }
-        for (id, slot) in [("inbox", "right-pane"), ("agent-list", "dock"), ("files-tree", "file-nav"), ("files-tree", "right-pane")] {
-            let frame = mint_frame(fixture.app.handle().clone(), args(id, slot)).await.unwrap();
+        for (id, slot) in [
+            ("inbox", "right-pane"),
+            ("agent-list", "dock"),
+            ("files-tree", "file-nav"),
+            ("files-tree", "right-pane"),
+        ] {
+            let frame = mint_frame(fixture.app.handle().clone(), args(id, slot))
+                .await
+                .unwrap();
             assert_eq!(frame.kind, FrameCallerKind::Builtin);
             assert_eq!(frame.grant.slot, slot);
         }

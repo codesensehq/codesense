@@ -142,6 +142,8 @@ pub enum PayloadError {
     TooLarge { path: String, size: u64 },
     VersionTooLarge { size: u64 },
     BridgeCalls(Vec<Finding>),
+    /// A published page declares an `mcp:call:*` capability, which hosted pages can never hold.
+    McpCall { path: String },
 }
 
 impl fmt::Display for PayloadError {
@@ -160,6 +162,10 @@ impl fmt::Display for PayloadError {
             PayloadError::VersionTooLarge { size } => write!(
                 f,
                 "the version is {size} bytes; the limit is {MAX_VERSION_BYTES} per version"
+            ),
+            PayloadError::McpCall { path } => write!(
+                f,
+                "published pages cannot call MCP servers; remove the mcp:call capability from {path:?}"
             ),
             PayloadError::BridgeCalls(hits) => {
                 write!(
@@ -249,6 +255,16 @@ fn build_from(
         total += size;
         if total > MAX_VERSION_BYTES {
             return Err(PayloadError::VersionTooLarge { size: total });
+        }
+
+        if mode == Mode::Published
+            && extension(rel) == Some("html")
+            && crate::panes::DashboardDeclaration::from_html(&String::from_utf8_lossy(&bytes))
+                .capabilities
+                .iter()
+                .any(|cap| cap.starts_with(crate::verbs::capabilities::MCP_CALL_PREFIX))
+        {
+            return Err(PayloadError::McpCall { path: rel.into() });
         }
 
         if matches!(extension(rel), Some("html" | "js" | "css")) {
@@ -650,6 +666,22 @@ mod tests {
             }
             other => panic!("expected BridgeCalls, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_published_page_cannot_declare_an_mcp_call_capability() {
+        let page =
+            b"<meta name=\"codesense:capabilities\" content=\"sessions:read, mcp:call:gmail\">";
+        let dir = folder(&[("index.html", page)]);
+        let m = manifest_for(dir.path(), &["index.html"]);
+        assert_eq!(
+            build(&m, Mode::Published, &FolderReader { folder: dir.path() }).unwrap_err(),
+            PayloadError::McpCall {
+                path: "index.html".into()
+            }
+        );
+        // A draft stays on the owner's Mac, so it is not refused.
+        assert!(build(&m, Mode::Draft, &FolderReader { folder: dir.path() }).is_ok());
     }
 
     #[test]
