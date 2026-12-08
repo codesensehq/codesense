@@ -162,7 +162,6 @@ describe("the Foreman workspace's record", () => {
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({
       name: "Foreman",
       cwd: "/docs",
-      saved: true,
       agents: [expect.objectContaining({ agentKey: FOREMAN_AGENT_KEY, cwd: "/docs" })],
     });
     expect(backend.records.has(FOREMAN_WORKSPACE_ID)).toBe(true);
@@ -209,7 +208,7 @@ describe("the Foreman workspace's record", () => {
     await bootNamedWorkspaces();
     await showForemanWorkspace();
     expect(backend.records.get("ws:sprint")).toEqual(mine);
-    expect(namedWorkspaceById("ws:sprint")).toMatchObject({ name: "Sprint", saved: true });
+    expect(namedWorkspaceById("ws:sprint")).toMatchObject({ name: "Sprint" });
     expect(isForemanWorkspaceId("ws:sprint")).toBe(false);
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toBeDefined();
   });

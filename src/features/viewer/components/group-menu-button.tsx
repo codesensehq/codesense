@@ -271,13 +271,11 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
   const workspace = useActiveWorkspace(teamKey);
   const inBottom = useOpensInBottom();
   const [open, setOpen] = useState(false);
-  const [naming, setNaming] = useState<
-    "save" | "rename" | "workspace-save" | "workspace-rename" | null
-  >(null);
+  const [naming, setNaming] = useState<"save" | "rename" | "workspace-rename" | null>(null);
   const namedRows = useNamedWorkspaces();
   const named =
     workspace?.kind === "named" ? namedRows.find((r) => r.id === workspace.id) : undefined;
-  const savedClosed = namedRows.filter((r) => r.saved && !r.open);
+  const closedRows = namedRows.filter((r) => !r.open);
   useGroupKeyHint(teamKey, groups);
   useLeaveGroupOnFocus(teamKey);
 
@@ -408,10 +406,10 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
         <DropdownMenuItem onSelect={() => void newNamedWorkspace(teamKey)}>
           {newWorkspaceLabel(inBottom)}
         </DropdownMenuItem>
-        {savedClosed.length > 0 && (
+        {closedRows.length > 0 && (
           <>
             <DropdownMenuLabel>Saved workspaces</DropdownMenuLabel>
-            {savedClosed.map((row) => (
+            {closedRows.map((row) => (
               <DropdownMenuItem
                 key={row.id}
                 data-named-workspace-row={row.id}
@@ -426,29 +424,6 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
           <>
             <DropdownMenuSeparator />
             <DropdownMenuLabel>{`This workspace (${named.name})`}</DropdownMenuLabel>
-            {!named.saved &&
-              (naming === "workspace-save" ? (
-                <NameField
-                  label="Save workspace"
-                  field="Workspace name"
-                  value={named.name}
-                  hint="Saved, it reopens with its agents and saves each change."
-                  validate={(name) => workspaceNameProblem(name, named.id)}
-                  onSubmit={(name) =>
-                    submit(() => nameNamedWorkspace(named.id, name, { save: true }))()
-                  }
-                  onCancel={close}
-                />
-              ) : (
-                <DropdownMenuItem
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    setNaming("workspace-save");
-                  }}
-                >
-                  Save…
-                </DropdownMenuItem>
-              ))}
             {naming === "workspace-rename" ? (
               <NameField
                 label="Rename workspace"
@@ -479,7 +454,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
                   Duplicate
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, named.id)}>
-                  {named.saved ? "Close" : "Close…"}
+                  Close
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void deleteNamedWorkspaceTile(teamKey, named.id)}>
                   Delete

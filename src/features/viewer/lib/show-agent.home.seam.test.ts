@@ -38,7 +38,6 @@ import {
   createNamedWorkspace,
   namedWorkspaceById,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
   setNamedWorkspaceAgents,
 } from "@/shared/stores/named-workspaces";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -179,8 +178,7 @@ describe("clicking a running agent from another workspace", () => {
     seedTerminalTabs(TEAM, a, ["a-shell"], { active: "a-shell" });
     seedTerminalTabs(TEAM, b, ["s-b", "b-other"], { active: "b-other" });
     await settle();
-    await saveNamedWorkspace(b);
-    await closeNamedWorkspace(b, { interactive: false });
+    closeNamedWorkspace(b);
     act(() => s().requestCloseWorkspace(TEAM, b));
     useViewerStore.setState({ activeWorkspace: { [TEAM]: a } });
     await settle();

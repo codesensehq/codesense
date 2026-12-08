@@ -37,6 +37,11 @@ import {
   storyWs,
 } from "@/features/viewer/components/test-utils/open-work-strip";
 import { workspaceKey } from "@/shared/lib/workspace-key";
+import {
+  closeNamedWorkspace,
+  createNamedWorkspace,
+  resetNamedWorkspacesForTests,
+} from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import type { AgentSessionRow } from "@/tauri/commands";
@@ -175,12 +180,38 @@ describe("the empty state", () => {
   it("shows with no rows, and not above or below rows", () => {
     seedStrip([]);
     const { unmount } = render(<WorkspacesList teamKey={TEAM} />);
-    expect(screen.getByText("No saved workspaces yet")).toBeInTheDocument();
+    expect(screen.getByText("No workspaces yet")).toBeInTheDocument();
     unmount();
     seedStrip([shellWs("one")]);
     render(<WorkspacesList teamKey={TEAM} />);
-    expect(screen.queryByText("No saved workspaces yet")).toBeNull();
+    expect(screen.queryByText("No workspaces yet")).toBeNull();
     expect(within(screen.getByRole("tree")).getAllByRole("treeitem").length).toBeGreaterThan(0);
+  });
+});
+
+describe("a workspace is just open or closed", () => {
+  afterEach(() => resetNamedWorkspacesForTests());
+
+  it("shows no Unsaved word, no Save… action and no Saved head", async () => {
+    resetNamedWorkspacesForTests();
+    seedStrip([]);
+    createNamedWorkspace({ name: "Fresh", createdBy: "person" });
+    const gone = createNamedWorkspace({ name: "Gone", createdBy: "person" });
+    closeNamedWorkspace(gone);
+    render(<WorkspacesList teamKey={TEAM} />);
+    const fresh = screen.getByRole("treeitem", { name: /^Fresh, open/ });
+    const closed = screen.getByRole("treeitem", { name: /^Gone, closed/ });
+    expect(fresh).toBeInTheDocument();
+    expect(closed).toBeInTheDocument();
+    expect(screen.queryByText(/unsaved/i)).toBeNull();
+    expect(screen.queryByText(/Save…/)).toBeNull();
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(screen.queryByText(/No saved workspaces yet/)).toBeNull();
+    fireEvent.keyDown(within(closed).getByRole("button", { name: "More for Gone" }), {
+      key: "Enter",
+    });
+    expect(screen.queryByRole("menuitem", { name: /Save/ })).toBeNull();
+    expect(await screen.findByRole("menuitem", { name: /Delete workspace/ })).toBeInTheDocument();
   });
 });
 

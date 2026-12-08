@@ -13,18 +13,16 @@ import {
   createNamedWorkspace,
   namedWorkspaceById,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
-  setCloseUnsavedPrompt,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { registerSlotArea, useSlotAreas } from "@/features/shell/slots/slot-areas";
 
-import { discardStopsText } from "../components/close-unsaved-workspace-dialog";
 import {
   activeNamedWorkspace,
   closeNamedWorkspaceTile,
   deleteNamedWorkspaceTile,
+  deleteStopsText,
   nameNamedWorkspace,
   newNamedWorkspace,
   openSavedInArea,
@@ -59,24 +57,19 @@ describe("newNamedWorkspace", () => {
 });
 
 describe("closing and deleting", () => {
-  it("keeps the tile when the person cancels, and closes it on Save", async () => {
+  it("closes a new workspace with no question, and keeps it", async () => {
     const hide = vi.fn();
     useViewerStore.setState({ openWorkspace: vi.fn(), requestCloseWorkspace: hide });
     const id = (await newNamedWorkspace(TEAM, { cwd: "/repo" }))!;
-    setCloseUnsavedPrompt(async () => "cancel");
-    await closeNamedWorkspaceTile(TEAM, id);
-    expect(hide).not.toHaveBeenCalled();
-    setCloseUnsavedPrompt(async () => "save");
     await closeNamedWorkspaceTile(TEAM, id);
     expect(hide).toHaveBeenCalledWith(TEAM, id);
-    expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false });
+    expect(namedWorkspaceById(id)).toMatchObject({ open: false });
   });
 
   it("closes an open workspace before deleting it", async () => {
     const hide = vi.fn();
     useViewerStore.setState({ requestCloseWorkspace: hide });
     const id = createNamedWorkspace({ name: "Gone", createdBy: "person" });
-    await saveNamedWorkspace(id);
     await deleteNamedWorkspaceTile(TEAM, id);
     expect(hide).toHaveBeenCalledWith(TEAM, id);
     expect(namedWorkspaceById(id)).toBeUndefined();
@@ -87,8 +80,7 @@ describe("reopening a saved workspace", () => {
   async function savedClosed(): Promise<string> {
     useViewerStore.setState({ openWorkspace: vi.fn() });
     const id = createNamedWorkspace({ name: "Release prep", cwd: "/repo", createdBy: "person" });
-    await saveNamedWorkspace(id);
-    await closeNamedWorkspace(id, { interactive: false });
+    closeNamedWorkspace(id);
     focusTerminal.mockClear();
     return id;
   }
@@ -129,8 +121,7 @@ describe("opening a saved workspace in an area", () => {
     });
     useViewerStore.setState({ openWorkspace: vi.fn() });
     const id = createNamedWorkspace({ name: "Release prep", cwd: "/repo", createdBy: "person" });
-    await saveNamedWorkspace(id);
-    await closeNamedWorkspace(id, { interactive: false });
+    closeNamedWorkspace(id);
     useViewerStore.setState({ openWorkspace: open as never });
     focusTerminal.mockClear();
     return { id, open };
@@ -172,16 +163,13 @@ describe("resumeArgs", () => {
 });
 
 describe("names", () => {
-  it("refuses an empty or taken name and saves under a free one", async () => {
-    const a = createNamedWorkspace({ name: "Alpha", createdBy: "person" });
+  it("refuses an empty or taken name and renames to a free one", async () => {
+    createNamedWorkspace({ name: "Alpha", createdBy: "person" });
     const b = createNamedWorkspace({ name: "Beta", createdBy: "person" });
     expect(workspaceNameProblem(" ", b)).toMatch(/Type a name/);
-    expect(await nameNamedWorkspace(b, "alpha", { save: true })).toBe(
-      "A workspace called alpha already exists",
-    );
-    expect(await nameNamedWorkspace(b, "Gamma", { save: true })).toBeNull();
-    expect(namedWorkspaceById(b)).toMatchObject({ name: "Gamma", saved: true });
-    expect(namedWorkspaceById(a)?.saved).toBe(false);
+    expect(await nameNamedWorkspace(b, "alpha")).toBe("A workspace called alpha already exists");
+    expect(await nameNamedWorkspace(b, "Gamma")).toBeNull();
+    expect(namedWorkspaceById(b)).toMatchObject({ name: "Gamma" });
   });
 });
 
@@ -195,14 +183,14 @@ describe("activeNamedWorkspace", () => {
   });
 });
 
-describe("discardStopsText", () => {
-  it("names the agents and counts the terminals Discard stops", () => {
+describe("deleteStopsText", () => {
+  it("names the agents and counts the terminals Delete stops", () => {
     expect(
-      discardStopsText([
+      deleteStopsText([
         { agentKey: "claude", cwd: "/r", name: "Pip" },
         { agentKey: TERMINAL_AGENT, cwd: "/r", name: "Terminal 1" },
       ]),
-    ).toBe("Discard stops Pip and 1 terminal.");
-    expect(discardStopsText([])).toMatch(/stops nothing/);
+    ).toBe("Delete stops Pip and 1 terminal.");
+    expect(deleteStopsText([])).toMatch(/keep running/);
   });
 });

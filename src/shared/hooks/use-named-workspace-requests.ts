@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
 import { handleFileRequest } from "@/features/viewer/lib/file-ops";
+import { runningInNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { handleTileGroupRequest } from "@/features/viewer/lib/tile-group-requests";
 import { handleWorkspaceRequest } from "@/features/viewer/lib/workspace-requests";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
@@ -11,12 +12,12 @@ import { logger } from "@/shared/lib/logger";
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
+  deleteNamedWorkspace,
   FOREMAN_WORKSPACE_STAYS,
   namedWorkspaceById,
   namedWorkspaceByName,
   namedWorkspaceRows,
   openNamedWorkspace,
-  saveNamedWorkspace,
   setNamedWorkspaceAgents,
   type NamedWorkspaceAgent,
   type NamedWorkspaceRow,
@@ -24,13 +25,15 @@ import {
 import { resolveNamedWorkspaceRequest } from "@/tauri/commands";
 import { NAMED_WORKSPACE_REQUEST_EVENT, type NamedWorkspaceRequestPayload } from "@/tauri/events";
 
-/** A store row as the MCP tools see it: the creator flattened to the session that made it. */
-type NamedWorkspaceWireRow = NamedWorkspaceRow & { createdBySession?: string };
+/** A store row as the MCP tools see it: the creator flattened to the session that made it, and
+ *  `running` the live tabs it holds, which the delete rule reads. */
+type NamedWorkspaceWireRow = NamedWorkspaceRow & { createdBySession?: string; running: number };
 
 function toWire(row: NamedWorkspaceRow): NamedWorkspaceWireRow {
+  const running = runningInNamedWorkspace(row.id);
   return typeof row.createdBy === "string"
-    ? row
-    : { ...row, createdBySession: row.createdBy.agentSession };
+    ? { ...row, running }
+    : { ...row, running, createdBySession: row.createdBy.agentSession };
 }
 
 function rowOf(id: unknown): NamedWorkspaceRow {
@@ -44,11 +47,11 @@ function text(value: unknown): string | undefined {
 }
 
 /**
- * Run one MCP named-workspace request against the store and return its reply. The close
- * rule (who may discard unprompted) was decided in Rust; `action` says what to do:
- * `discard` throws it away, `close` closes a saved one, `ask` shows the person Save /
- * Discard / Cancel and answers `asked` at once, without waiting for the choice. The Foreman
- * workspace's close is refused with the reason.
+ * Run one MCP named-workspace request against the store and return its reply. `close` closes a
+ * workspace and keeps it; `delete` removes one, which Rust has already checked (only its creator,
+ * and with the person's confirmation when anything runs in it). `list` adds `running`, the
+ * live tabs it holds, for that check. The Foreman workspace's close and delete are refused with
+ * the reason.
  */
 export async function handleNamedWorkspaceRequest(
   op: string,
@@ -96,26 +99,17 @@ export async function handleNamedWorkspaceRequest(
       );
       return { id: row.id, agents: rowOf(row.id).agents.length };
     }
-    case "save": {
-      const row = rowOf(args.id);
-      await saveNamedWorkspace(row.id);
-      return { id: row.id, status: "saved" };
-    }
     case "close": {
       const row = rowOf(args.id);
-      // Refused whatever the action, so the tool hears why rather than "asked" or "cancelled".
+      // closeNamedWorkspace refuses the Foreman workspace, so the tool hears why.
+      closeNamedWorkspace(row.id);
+      return { id: row.id, status: "closed" };
+    }
+    case "delete": {
+      const row = rowOf(args.id);
       if (isForemanWorkspaceId(row.id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
-      if (args.action === "ask") {
-        closeNamedWorkspace(row.id, { interactive: true }).catch((e: unknown) =>
-          logger.warn("mcp", `workspace_close of ${row.id} failed: ${String(e)}`),
-        );
-        return { id: row.id, status: "asked" };
-      }
-      const outcome = await closeNamedWorkspace(row.id, {
-        discard: args.action === "discard",
-        interactive: false,
-      });
-      return { id: row.id, status: outcome };
+      await deleteNamedWorkspace(row.id);
+      return { id: row.id, status: "deleted" };
     }
     default:
       if (op.startsWith("tile.")) return handleTileGroupRequest(op, args);

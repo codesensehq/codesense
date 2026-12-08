@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: MIT
-//! Agents drive named workspaces (`ws:<slug>`): `workspace_list`, `workspace_save`,
-//! `workspace_close` and `open_workspace {target:"workspace"}`.
+//! Agents drive named workspaces (`ws:<slug>`): `workspace_list`, `workspace_close`,
+//! `workspace_delete` and `open_workspace {target:"workspace"}`.
 //!
-//! The frontend's named-workspace store owns the records (saved ones persist through its
+//! The frontend's named-workspace store owns the records (every workspace persists through its
 //! own Tauri commands), so these tools never touch `named-workspaces.json` behind it. Each
 //! call asks the store through a correlated request: Rust emits
 //! [`NAMED_WORKSPACE_REQUEST_EVENT`] with a request id and waits; the viewer answers through
 //! [`resolve_named_workspace_request`]. Same insert/take oneshot shape as
 //! [`crate::mcp::state::CanvasRenderRegistry`].
 //!
-//! The close rule is decided here, not in the viewer: an agent discards with no
-//! prompt only a workspace it created; any other close of an unsaved workspace asks the
-//! person.
+//! The delete rule is decided here, not in the viewer: an agent deletes only a workspace it
+//! created, and refuses until the user has confirmed when anything runs in it. A close never
+//! asks: it keeps the workspace.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,15 +19,14 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio::sync::oneshot;
 
 /// The viewer hears one named-workspace request: `{requestId, op, args}`.
 pub const NAMED_WORKSPACE_REQUEST_EVENT: &str = "named-workspaces:request";
 
-/// How long a tool waits for the viewer's answer. The viewer answers at once (an
-/// interactive close answers `asked` before the person picks), so this only bounds a
-/// missing window.
+/// How long a tool waits for the viewer's answer. The viewer answers at once, so this only
+/// bounds a missing window.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The viewer's answer to one request: its JSON reply or why it could not.
@@ -113,19 +112,20 @@ pub struct WorkspaceListParams {}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceSaveParams {
+pub struct WorkspaceCloseParams {
     /// The workspace's name, as workspace_list shows it (or its `ws:<slug>` id).
     pub name: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceCloseParams {
+pub struct WorkspaceDeleteParams {
     /// The workspace's name, as workspace_list shows it (or its `ws:<slug>` id).
     pub name: String,
-    /// Throw the workspace away with no prompt. Only for a workspace you created.
+    /// Delete although something is running in it. Only after the user has said yes to this
+    /// delete; without it a workspace with a terminal, agent or other tile running is refused.
     #[serde(default)]
-    pub discard: Option<bool>,
+    pub confirm: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -149,42 +149,43 @@ pub fn move_request(workspace_id: &str, parent_id: Option<&str>) -> serde_json::
     })
 }
 
-/// The parts of a store row the close rule reads.
+/// The parts of a store row the delete rule reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CloseTarget {
+pub struct DeleteTarget {
     pub id: String,
-    #[serde(default)]
-    pub saved: bool,
     /// The session (handle or session id) that created it; absent when a person did.
     #[serde(default)]
     pub created_by_session: Option<String>,
+    /// The tabs running in it now: terminals, agents and other tiles.
+    #[serde(default)]
+    pub running: u32,
 }
 
-/// What a `workspace_close` call does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CloseAction {
-    /// Close and throw it away with no prompt, stopping the agents launched into it.
-    Discard,
-    /// Close a saved workspace; it stays listed.
-    Close,
-    /// Show the person Save / Discard / Cancel.
-    Ask,
+/// What a `workspace_delete` call does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteDecision {
+    /// Delete it, stopping the agents launched into it.
+    Delete,
+    /// Refuse: the caller did not create it.
+    NotCreator,
+    /// Refuse until the user has said yes: something runs in it.
+    AskFirst,
 }
 
-/// `discard` with no prompt only for the workspace's creator. `callers` are the
-/// caller's own names (its handle and session id).
-pub fn close_action(target: &CloseTarget, callers: &[&str], discard: bool) -> CloseAction {
+/// An agent deletes only a workspace it created; with anything running in it, only once the
+/// user has confirmed (`confirm`). `callers` are the caller's own names (its handle and session
+/// id).
+pub fn delete_decision(target: &DeleteTarget, callers: &[&str], confirm: bool) -> DeleteDecision {
     let created_by_caller = target
         .created_by_session
         .as_deref()
         .map(str::trim)
         .is_some_and(|creator| !creator.is_empty() && callers.contains(&creator));
-    match (discard, created_by_caller, target.saved) {
-        (true, true, _) => CloseAction::Discard,
-        (_, _, true) => CloseAction::Close,
-        _ => CloseAction::Ask,
+    match (created_by_caller, target.running > 0 && !confirm) {
+        (false, _) => DeleteDecision::NotCreator,
+        (true, true) => DeleteDecision::AskFirst,
+        (true, false) => DeleteDecision::Delete,
     }
 }
 
@@ -206,39 +207,82 @@ pub fn find_row<'a>(rows: &'a [serde_json::Value], name: &str) -> Option<&'a ser
 mod tests {
     use super::*;
 
-    fn target(saved: bool, creator: Option<&str>) -> CloseTarget {
-        CloseTarget {
+    fn target(creator: Option<&str>, running: u32) -> DeleteTarget {
+        DeleteTarget {
             id: "ws:scratch".into(),
-            saved,
             created_by_session: creator.map(Into::into),
+            running,
         }
     }
 
     #[test]
-    fn the_creator_discards_with_no_prompt() {
-        let t = target(false, Some("lead#dev"));
-        assert_eq!(close_action(&t, &["lead#dev", "s-1"], true), CloseAction::Discard);
-        // A creator recorded by session id matches too.
-        let t = target(true, Some("s-1"));
-        assert_eq!(close_action(&t, &["lead#dev", "s-1"], true), CloseAction::Discard);
-    }
-
-    #[test]
-    fn anyone_else_discarding_an_unsaved_workspace_asks_the_person() {
+    fn the_creator_deletes_an_idle_workspace() {
+        let t = target(Some("lead#dev"), 0);
         assert_eq!(
-            close_action(&target(false, Some("other")), &["me"], true),
-            CloseAction::Ask
+            delete_decision(&t, &["lead#dev", "s-1"], false),
+            DeleteDecision::Delete
         );
-        // A person-made workspace has no creator session: an agent never discards it.
-        assert_eq!(close_action(&target(false, None), &["me"], true), CloseAction::Ask);
-        assert_eq!(close_action(&target(false, Some(" ")), &[" "], true), CloseAction::Ask);
+        // A creator recorded by session id matches too.
+        let t = target(Some("s-1"), 0);
+        assert_eq!(
+            delete_decision(&t, &["lead#dev", "s-1"], false),
+            DeleteDecision::Delete
+        );
     }
 
     #[test]
-    fn a_plain_close_of_a_saved_workspace_just_closes_and_unsaved_asks() {
-        assert_eq!(close_action(&target(true, None), &["me"], false), CloseAction::Close);
-        assert_eq!(close_action(&target(true, Some("other")), &["me"], true), CloseAction::Close);
-        assert_eq!(close_action(&target(false, Some("me")), &["me"], false), CloseAction::Ask);
+    fn nobody_but_the_creator_deletes_a_workspace() {
+        assert_eq!(
+            delete_decision(&target(Some("other"), 0), &["me"], false),
+            DeleteDecision::NotCreator
+        );
+        // Confirming does not lend an agent a workspace it did not create.
+        assert_eq!(
+            delete_decision(&target(Some("other"), 2), &["me"], true),
+            DeleteDecision::NotCreator
+        );
+        // A person-made workspace has no creator session: an agent never deletes it.
+        assert_eq!(
+            delete_decision(&target(None, 0), &["me"], false),
+            DeleteDecision::NotCreator
+        );
+        assert_eq!(
+            delete_decision(&target(Some(" "), 0), &[" "], false),
+            DeleteDecision::NotCreator
+        );
+        // A caller with no names (no session) is nobody's creator.
+        assert_eq!(
+            delete_decision(&target(Some("me"), 0), &[], false),
+            DeleteDecision::NotCreator
+        );
+    }
+
+    #[test]
+    fn something_running_makes_the_creator_ask_first_and_confirm_goes_through() {
+        let t = target(Some("me"), 1);
+        assert_eq!(
+            delete_decision(&t, &["me"], false),
+            DeleteDecision::AskFirst
+        );
+        assert_eq!(delete_decision(&t, &["me"], true), DeleteDecision::Delete);
+        // Nothing running: confirm changes nothing.
+        assert_eq!(
+            delete_decision(&target(Some("me"), 0), &["me"], true),
+            DeleteDecision::Delete
+        );
+    }
+
+    #[test]
+    fn a_delete_target_reads_the_stores_wire_row() {
+        let row = serde_json::json!({
+            "id": "ws:scratch", "name": "Scratch", "open": true, "running": 3,
+            "createdBySession": "me", "agents": [],
+        });
+        let t: DeleteTarget = serde_json::from_value(row).unwrap();
+        assert_eq!(t, target(Some("me"), 3));
+        // A row from a person has neither field.
+        let t: DeleteTarget = serde_json::from_value(serde_json::json!({"id": "ws:a"})).unwrap();
+        assert_eq!((t.created_by_session, t.running), (None, 0));
     }
 
     #[test]
@@ -253,27 +297,35 @@ mod tests {
     }
 
     #[test]
-    fn close_params_take_an_optional_discard() {
-        let p: WorkspaceCloseParams =
-            serde_json::from_value(serde_json::json!({"name": "Scratch", "discard": true}))
-                .unwrap();
-        assert_eq!((p.name.as_str(), p.discard), ("Scratch", Some(true)));
+    fn close_params_take_a_name_only() {
         let p: WorkspaceCloseParams =
             serde_json::from_value(serde_json::json!({"name": "Scratch"})).unwrap();
-        assert_eq!(p.discard, None);
+        assert_eq!(p.name, "Scratch");
+    }
+
+    #[test]
+    fn delete_params_take_an_optional_confirm() {
+        let p: WorkspaceDeleteParams =
+            serde_json::from_value(serde_json::json!({"name": "Scratch", "confirm": true}))
+                .unwrap();
+        assert_eq!((p.name.as_str(), p.confirm), ("Scratch", Some(true)));
+        let p: WorkspaceDeleteParams =
+            serde_json::from_value(serde_json::json!({"name": "Scratch"})).unwrap();
+        assert_eq!(p.confirm, None);
     }
 
     #[test]
     fn move_params_take_camel_and_snake_case_and_a_null_parent() {
-        let p: WorkspaceMoveParams = serde_json::from_value(
-            serde_json::json!({"workspaceId": "ws:a", "parentId": "ws:b"}),
-        )
-        .unwrap();
-        assert_eq!((p.workspace_id.as_str(), p.parent_id.as_deref()), ("ws:a", Some("ws:b")));
-        let p: WorkspaceMoveParams = serde_json::from_value(
-            serde_json::json!({"workspace_id": "ws:a", "parent_id": null}),
-        )
-        .unwrap();
+        let p: WorkspaceMoveParams =
+            serde_json::from_value(serde_json::json!({"workspaceId": "ws:a", "parentId": "ws:b"}))
+                .unwrap();
+        assert_eq!(
+            (p.workspace_id.as_str(), p.parent_id.as_deref()),
+            ("ws:a", Some("ws:b"))
+        );
+        let p: WorkspaceMoveParams =
+            serde_json::from_value(serde_json::json!({"workspace_id": "ws:a", "parent_id": null}))
+                .unwrap();
         assert_eq!(p.parent_id, None);
         let p: WorkspaceMoveParams =
             serde_json::from_value(serde_json::json!({"workspaceId": "ws:a"})).unwrap();
@@ -287,8 +339,14 @@ mod tests {
             move_request(" ws:a ", Some("ws:b")),
             serde_json::json!({"workspaceId": "ws:a", "parentId": "ws:b"})
         );
-        assert_eq!(move_request("ws:a", None)["parentId"], serde_json::Value::Null);
-        assert_eq!(move_request("ws:a", Some("  "))["parentId"], serde_json::Value::Null);
+        assert_eq!(
+            move_request("ws:a", None)["parentId"],
+            serde_json::Value::Null
+        );
+        assert_eq!(
+            move_request("ws:a", Some("  "))["parentId"],
+            serde_json::Value::Null
+        );
     }
 
     #[test]

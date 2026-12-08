@@ -5,14 +5,15 @@
  *
  * - New workspace opens an "Untitled ‹n›" workspace at the team's folder and focuses it; so does
  *   opening a file with no workspace open, the file its first tab.
- * - A workspace's agents follow its tabs: a tab opened in it is launched there (Discard stops
- *   it); one that closes leaves the record. A saved workspace autosaves each change.
- * - Close keeps every agent running (the tabs stay as a closed-but-running shadow). Discard
- *   ends only the tabs launched there.
- * - Reopening a saved workspace after a restart relaunches its agents: Claude resumes its
+ * - A workspace's agents follow its tabs: a tab opened in it is launched there (Delete stops
+ *   it); one that closes leaves the record. Every workspace is saved when it is made and
+ *   autosaves each change.
+ * - Close keeps the workspace and every agent running (the tabs stay as a closed-but-running
+ *   shadow). Delete is the only removal; it ends only the tabs launched there.
+ * - Reopening a workspace after a restart relaunches its agents: Claude resumes its
  *   conversation, another CLI starts fresh in the same folder.
  * - The file, dashboard and room tabs joined to its tile are saved with it and come back when
- *   it reopens; Discard drops them (`named-workspace-tabs.ts`).
+ *   it reopens; Delete drops them (`named-workspace-tabs.ts`).
  *
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
@@ -59,7 +60,6 @@ import {
   namedWorkspaceNameTaken,
   openNamedWorkspace,
   renameNamedWorkspace,
-  saveNamedWorkspace,
   setDiscardedAgentsStopper,
   setDiscardedTabsDropper,
   setNamedWorkspaceAgents,
@@ -141,7 +141,7 @@ export async function openSavedInArea(teamKey: string, id: string, area: string)
 }
 
 /**
- * Opens a new unsaved workspace. A person's takes focus; an agent's appears in the strip and
+ * Opens a new workspace, saved at once. A person's takes focus; an agent's appears in the strip and
  * never takes focus. Returns its id, or null with tiles off.
  */
 export async function newNamedWorkspace(
@@ -193,6 +193,18 @@ function sessionRuns(sessionId: string | undefined): boolean {
   if (tabbed) return true;
   const roster = useAgentListProjectionStore.getState().sessions ?? [];
   return roster.some((r) => r.sessionId === sessionId && r.alive);
+}
+
+/** How many tabs run in named workspace `id`: its running tabs in any team, and agents it
+ *  records that run with no tab here. What an agent's delete of it asks first about. */
+export function runningInNamedWorkspace(id: string): number {
+  const index = selectRunningTerminalTabIndex(viewer());
+  const tabs = Object.values(index).flatMap((byWs) => byWs[id] ?? []);
+  const tabbed = new Set(tabs.map((t) => t.sessionId));
+  const untabbed = (namedWorkspaceById(id)?.agents ?? []).filter(
+    (a) => a.sessionId && !tabbed.has(a.sessionId) && sessionRuns(a.sessionId),
+  );
+  return tabs.length + untabbed.length;
 }
 
 /**
@@ -345,25 +357,18 @@ function claimSession(id: string, agent: NamedWorkspaceAgent, sessionId: string)
 }
 
 /**
- * Closes named workspace `id` from the strip or a menu. A saved one closes; an unsaved one
- * asks Save / Discard / Cancel (or discards at once with `discard`). Its agents keep running
- * unless it is discarded, which ends only the ones launched there.
+ * Closes named workspace `id` from the strip or a menu, with no question: it stays listed and
+ * its agents keep running.
  */
-export async function closeNamedWorkspaceTile(
-  teamKey: string,
-  id: string,
-  opts: { discard?: boolean } = {},
-): Promise<void> {
+export async function closeNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
   if (isForemanWorkspaceId(id)) return;
   if (!(await tilesEnabled())) return;
   if (!namedWorkspaceById(id)) {
     viewer().requestCloseWorkspace(teamKey, id);
     return;
   }
-  const outcome = await closeNamedWorkspace(id, { interactive: true, ...opts });
-  if (outcome === "cancelled") return;
-  // Close keeps the tabs running in the viewer's shadow; Discard has ended the ones launched
-  // there, and the rest (adopted agents) keep running.
+  closeNamedWorkspace(id);
+  // Close keeps the tabs running in the viewer's shadow.
   viewer().requestCloseWorkspace(teamKey, id);
 }
 
@@ -375,26 +380,21 @@ export function workspaceNameProblem(name: string, id: string): string | null {
   return null;
 }
 
-/** Renames workspace `id`, and with `save` saves it too; returns the problem, or null. */
-export async function nameNamedWorkspace(
-  id: string,
-  name: string,
-  opts: { save?: boolean } = {},
-): Promise<string | null> {
+/** Renames workspace `id`; returns the problem, or null. */
+export async function nameNamedWorkspace(id: string, name: string): Promise<string | null> {
   if (!(await tilesEnabled())) return null;
   const problem = workspaceNameProblem(name, id);
   if (problem) return problem;
   try {
     await renameNamedWorkspace(id, name);
-    if (opts.save) await saveNamedWorkspace(id);
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
 }
 
-/** Opens an unsaved copy of workspace `id` beside it ("‹name› copy") and focuses it. Its
- *  agents are listed in the copy and start when it is saved and reopened; its joined tabs come
+/** Opens a copy of workspace `id` beside it ("‹name› copy") and focuses it. Its
+ *  agents are listed in the copy and start when it is reopened; its joined tabs come
  *  along, save one another tile already shows, which stays put. */
 export async function duplicateNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
   // A copy of the Foreman workspace would run a second Foreman.
@@ -406,7 +406,8 @@ export async function duplicateNamedWorkspaceTile(teamKey: string, id: string): 
   restoreJoinedTabs(teamKey, copy, row?.tabs);
 }
 
-/** Deletes named workspace `id`: an open one closes first, and its agents keep running. */
+/** Deletes named workspace `id`, the only way one goes: an open one closes first, and the agents
+ *  launched into it stop (ones it adopted keep running). */
 export async function deleteNamedWorkspaceTile(teamKey: string, id: string): Promise<void> {
   if (isForemanWorkspaceId(id)) return;
   if (!(await tilesEnabled())) return;
@@ -416,13 +417,29 @@ export async function deleteNamedWorkspaceTile(teamKey: string, id: string): Pro
   removeFromTree(teamKey, id);
 }
 
-/** Ends the tabs a Discard stops. */
+/** What a Delete stops, as words: "stops Pip and 1 terminal", or that it stops nothing. */
+export function deleteStopsText(agents: readonly NamedWorkspaceAgent[]): string {
+  const named = agents
+    .filter((a) => a.agentKey !== TERMINAL_AGENT)
+    .map((a) => a.name ?? a.agentKey);
+  const terminals = agents.length - named.length;
+  const parts = [
+    ...named,
+    ...(terminals > 0 ? [`${terminals} terminal${terminals === 1 ? "" : "s"}`] : []),
+  ];
+  if (parts.length === 0) return "Agents opened here keep running.";
+  const list =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return `Delete stops ${list}.`;
+}
+
+/** Ends the tabs a Delete stops. */
 function stopDiscarded(agents: NamedWorkspaceAgent[]): void {
   for (const agent of agents) {
     if (!agent.sessionId) continue;
     void viewer()
       .removeTerminalTabBySession(agent.sessionId, { kill: true })
-      .catch((e: unknown) => logger.warn("viewer", `discard: ${String(e)}`));
+      .catch((e: unknown) => logger.warn("viewer", `delete: ${String(e)}`));
   }
 }
 
@@ -649,7 +666,7 @@ export function resetNamedWorkspacesBootForTests(): void {
   landed = false;
 }
 
-/** Installs the file backend and the Discard stopper, reads the saved workspaces and starts
+/** Installs the file backend and the Delete stopper, reads the saved workspaces and starts
  *  following tabs. Once per window; nothing with tiles off. */
 export function bootNamedWorkspaces(): Promise<void> {
   booted ??= (async () => {

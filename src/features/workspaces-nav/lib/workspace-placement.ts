@@ -8,7 +8,6 @@ import {
   closeNamedWorkspace,
   createNamedWorkspace,
   namedWorkspaceRows,
-  saveNamedWorkspace,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -86,11 +85,10 @@ export function removeFromTree(teamKey: string, id: string): void {
   if (next !== parents) useViewerStore.getState().setWorkspaceParents(repo, next);
 }
 
-/** A saved, closed named workspace, as a migrated group becomes. */
+/** A closed named workspace, as a migrated group becomes. */
 export async function createClosedParent(name: string): Promise<string> {
   const id = createNamedWorkspace({ name, createdBy: "person" });
-  await saveNamedWorkspace(id);
-  await closeNamedWorkspace(id, { interactive: false });
+  closeNamedWorkspace(id);
   return id;
 }
 

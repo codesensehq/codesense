@@ -17,8 +17,6 @@ import {
   openNamedWorkspace,
   renameNamedWorkspace,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
-  setCloseUnsavedPrompt,
   setNamedWorkspaceAgents,
   setDiscardedAgentsStopper,
   setDiscardedTabsDropper,
@@ -46,6 +44,9 @@ function resetRowsKeepingBackend(): void {
   setNamedWorkspacesPersistence(backend);
 }
 
+/** Lets the store's background writes land. */
+const settle = () => new Promise<void>((r) => setTimeout(r));
+
 let captured: NamedWorkspacesPersistence;
 beforeEach(() => {
   const records = new Map<string, SavedNamedWorkspace>();
@@ -60,15 +61,21 @@ beforeEach(() => {
 const AGENT = { agentKey: "claude", cwd: "/repo", cliSessionId: "abc" };
 
 describe("createNamedWorkspace", () => {
-  it("makes an open, unsaved, dirty workspace with a default name and a slug id", () => {
+  it("makes an open workspace with a default name and a slug id", () => {
     const id = createNamedWorkspace({ createdBy: "person" });
     expect(id).toBe("ws:untitled-1");
-    expect(namedWorkspaceById(id)).toMatchObject({
-      name: "Untitled 1",
-      saved: false,
-      open: true,
-    });
+    expect(namedWorkspaceById(id)).toMatchObject({ name: "Untitled 1", open: true });
+    expect(namedWorkspaceById(id)).not.toHaveProperty("saved");
     expect(createNamedWorkspace({ createdBy: "person" })).toBe("ws:untitled-2");
+  });
+
+  it("persists the workspace at once, so a restart shows it", async () => {
+    const id = createNamedWorkspace({ name: "Fresh", createdBy: "person" });
+    await settle();
+    expect((await captured.list()).map((r) => r.id)).toEqual([id]);
+    resetRowsKeepingBackend();
+    await loadNamedWorkspaces();
+    expect(namedWorkspaceById(id)).toMatchObject({ name: "Fresh", open: false });
   });
 
   it("adds -2 to an id whose slug is taken", () => {
@@ -85,85 +92,77 @@ describe("createNamedWorkspace", () => {
   });
 });
 
-describe("save and close", () => {
-  it("saves a workspace and reloads it closed from the backend", async () => {
+describe("close", () => {
+  it("closes a workspace with no question and keeps it, with its agents", async () => {
     const id = createNamedWorkspace({ name: "Alpha", createdBy: "person" });
     setNamedWorkspaceAgents(id, [AGENT]);
-    await saveNamedWorkspace(id);
-    expect(namedWorkspaceById(id)).toMatchObject({ saved: true });
-    expect(await closeNamedWorkspace(id, { interactive: true })).toBe("closed");
-    expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false });
+    closeNamedWorkspace(id);
+    expect(namedWorkspaceById(id)).toMatchObject({ open: false });
+    await settle();
+    resetRowsKeepingBackend();
+    await loadNamedWorkspaces();
     expect(openNamedWorkspace(id)).toEqual([AGENT]);
   });
 
-  it("discards an unsaved workspace with no prompt, stopping only agents launched into it", async () => {
-    let asked = false;
-    const stopped: string[] = [];
-    setDiscardedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.agentKey)));
-    setCloseUnsavedPrompt(async () => {
-      asked = true;
-      return "save";
-    });
-    const id = createNamedWorkspace({ createdBy: { agentSession: "s1" } });
-    setNamedWorkspaceAgents(id, [
-      { agentKey: "pip", cwd: "/repo", launchedHere: true },
-      { agentKey: "adopted", cwd: "/repo" },
-    ]);
-    expect(await closeNamedWorkspace(id, { discard: true, interactive: true })).toBe("discarded");
-    expect(asked).toBe(false);
-    expect(stopped).toEqual(["pip"]);
-    expect(namedWorkspaceById(id)).toBeUndefined();
-  });
-
-  it("asks Save / Discard / Cancel when closing an unsaved one interactively", async () => {
-    const id = createNamedWorkspace({ name: "Beta", createdBy: "person" });
-    setCloseUnsavedPrompt(async () => "cancel");
-    expect(await closeNamedWorkspace(id, { interactive: true })).toBe("cancelled");
-    expect(namedWorkspaceById(id)?.open).toBe(true);
-    setCloseUnsavedPrompt(async () => "save");
-    expect(await closeNamedWorkspace(id, { interactive: true })).toBe("saved");
-    expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false });
-  });
-
-  it("keeps an unsaved one when a non-interactive close has no discard", async () => {
-    const id = createNamedWorkspace({ createdBy: "person" });
-    expect(await closeNamedWorkspace(id, { interactive: false })).toBe("cancelled");
-    expect(namedWorkspaceById(id)?.open).toBe(true);
-  });
-
-  it("autosaves a saved workspace and closes it without stopping anything", async () => {
+  it("closes a workspace created by an agent just the same, stopping nothing", async () => {
     const stopped: unknown[] = [];
     setDiscardedAgentsStopper((agents) => stopped.push(...agents));
-    const id = createNamedWorkspace({ createdBy: "person" });
-    await saveNamedWorkspace(id);
+    const id = createNamedWorkspace({ createdBy: { agentSession: "s1" } });
     setNamedWorkspaceAgents(id, [{ ...AGENT, launchedHere: true }]);
-    expect(await closeNamedWorkspace(id, { discard: true, interactive: false })).toBe("closed");
+    closeNamedWorkspace(id);
     expect(stopped).toEqual([]);
+    expect(namedWorkspaceById(id)).toMatchObject({ open: false });
+    await settle();
     resetRowsKeepingBackend();
     await loadNamedWorkspaces();
     expect(namedWorkspaceById(id)?.agents).toEqual([{ ...AGENT, launchedHere: true }]);
   });
+
+  it("autosaves each change to the agents", async () => {
+    const id = createNamedWorkspace({ name: "Auto", createdBy: "person" });
+    setNamedWorkspaceAgents(id, [AGENT]);
+    await settle();
+    expect((await captured.list())[0]?.agents).toEqual([AGENT]);
+  });
+
+  it("loads a record with no saved field as a workspace", async () => {
+    setNamedWorkspacesPersistence({
+      list: async () => [
+        {
+          id: "ws:old",
+          name: "Old",
+          createdAtMs: 1,
+          savedAtMs: 2,
+          lastOpenedAtMs: 3,
+          createdBy: "person",
+          agents: [],
+        },
+      ],
+      put: async () => {},
+      delete: async () => {},
+    });
+    await loadNamedWorkspaces();
+    expect(namedWorkspaceRows().map((r) => r.id)).toEqual(["ws:old"]);
+  });
 });
 
 describe("order", () => {
-  it("lists open rows first, then saved ones, most recently opened first", async () => {
+  it("lists open rows first, then closed ones, most recently opened first", async () => {
     const a = createNamedWorkspace({ name: "A", createdBy: "person" });
     const b = createNamedWorkspace({ name: "B", createdBy: "person" });
     const c = createNamedWorkspace({ name: "C", createdBy: "person" });
-    for (const id of [a, b, c]) await saveNamedWorkspace(id);
-    await closeNamedWorkspace(a, { interactive: false });
-    await closeNamedWorkspace(b, { interactive: false });
+    closeNamedWorkspace(a);
+    closeNamedWorkspace(b);
     openNamedWorkspace(a);
-    await closeNamedWorkspace(a, { interactive: false });
+    closeNamedWorkspace(a);
     expect(namedWorkspaceRows().map((r) => r.id)).toEqual([c, a, b]);
   });
 });
 
 describe("rename, duplicate, delete", () => {
-  it("renames, duplicates as an unsaved copy and deletes the saved record", async () => {
+  it("renames, duplicates as a saved copy and deletes the record", async () => {
     const id = createNamedWorkspace({ name: "Gamma", createdBy: "person" });
     setNamedWorkspaceAgents(id, [AGENT]);
-    await saveNamedWorkspace(id);
     createNamedWorkspace({ name: "Taken", createdBy: "person" });
     expect(namedWorkspaceNameTaken("taken", id)).toBe(true);
     await expect(renameNamedWorkspace(id, "Taken")).rejects.toThrow("already exists");
@@ -172,13 +171,39 @@ describe("rename, duplicate, delete", () => {
     const copy = duplicateNamedWorkspace(id);
     expect(namedWorkspaceById(copy)).toMatchObject({
       name: "Delta copy",
-      saved: false,
       agents: [AGENT],
     });
+    await settle();
+    expect((await captured.list()).find((r) => r.id === copy)?.agents).toEqual([AGENT]);
     await deleteNamedWorkspace(id);
     await loadNamedWorkspaces();
     expect(namedWorkspaceById(id)).toBeUndefined();
     expect(namedWorkspaceById(copy)).toBeDefined();
+  });
+
+  it("delete stops only the agents launched into it and drops its tabs", async () => {
+    const stopped: string[] = [];
+    const dropped: string[] = [];
+    setDiscardedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.agentKey)));
+    setDiscardedTabsDropper((id) => dropped.push(id));
+    const id = createNamedWorkspace({ createdBy: "person" });
+    setNamedWorkspaceAgents(id, [
+      { agentKey: "pip", cwd: "/repo", launchedHere: true },
+      { agentKey: "adopted", cwd: "/repo" },
+    ]);
+    await deleteNamedWorkspace(id);
+    expect(stopped).toEqual(["pip"]);
+    expect(dropped).toEqual([id]);
+    expect(namedWorkspaceById(id)).toBeUndefined();
+    expect(await captured.list()).toEqual([]);
+  });
+
+  it("a close never deletes: only delete removes a workspace", async () => {
+    const id = createNamedWorkspace({ createdBy: { agentSession: "s1" } });
+    closeNamedWorkspace(id);
+    await settle();
+    expect(namedWorkspaceById(id)).toBeDefined();
+    expect((await captured.list()).map((r) => r.id)).toEqual([id]);
   });
 });
 
@@ -199,7 +224,7 @@ describe("loadNamedWorkspaces", () => {
       delete: async () => {},
     });
     await loadNamedWorkspaces();
-    expect(namedWorkspaceById("ws:kept")).toMatchObject({ saved: true, open: false });
+    expect(namedWorkspaceById("ws:kept")).toMatchObject({ open: false });
   });
 });
 
@@ -217,12 +242,12 @@ describe("useNamedWorkspaces", () => {
 describe("joined tabs", () => {
   const TABS = { keys: ["doc:acme:core/README.md", "party:ws:lobby"], active: "party:ws:lobby" };
 
-  it("save captures the joined tabs and reopen hands them back after a restart", async () => {
+  it("autosave captures the joined tabs and reopen hands them back after a restart", async () => {
     const id = createNamedWorkspace({ name: "Tabs", createdBy: "person" });
     setNamedWorkspaceTabs(id, TABS);
-    expect((await captured.list()).length).toBe(0);
-    await saveNamedWorkspace(id);
-    expect((await captured.list())[0]?.tabs).toEqual(TABS);
+    await vi.waitFor(async () => expect((await captured.list())[0]?.tabs).toEqual(TABS), {
+      timeout: TABS_SAVE_DELAY_MS * 4,
+    });
 
     resetRowsKeepingBackend();
     await loadNamedWorkspaces();
@@ -230,11 +255,11 @@ describe("joined tabs", () => {
     expect(namedWorkspaceById(id)?.tabs).toEqual(TABS);
   });
 
-  it("a saved workspace autosaves once its tabs settle, and no keys clears them", async () => {
+  it("a workspace autosaves once its tabs settle, and no keys clears them", async () => {
     vi.useFakeTimers();
     try {
       const id = createNamedWorkspace({ name: "Auto", createdBy: "person" });
-      await saveNamedWorkspace(id);
+      await vi.advanceTimersByTimeAsync(0);
       const put = vi.spyOn(captured, "put");
       setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"] });
       setNamedWorkspaceTabs(id, TABS);
@@ -254,9 +279,9 @@ describe("joined tabs", () => {
     vi.useFakeTimers();
     try {
       const id = createNamedWorkspace({ name: "Settle", createdBy: "person" });
-      await saveNamedWorkspace(id);
       setNamedWorkspaceTabs(id, TABS);
-      expect(await closeNamedWorkspace(id, { interactive: false })).toBe("closed");
+      closeNamedWorkspace(id);
+      await vi.advanceTimersByTimeAsync(0);
       expect((await captured.list())[0]?.tabs).toEqual(TABS);
 
       openNamedWorkspace(id);
@@ -276,22 +301,13 @@ describe("joined tabs", () => {
     expect(namedWorkspaceById(copy)?.tabs).toEqual(TABS);
   });
 
-  it("discard drops the joined tabs", async () => {
-    const dropped: string[] = [];
-    setDiscardedTabsDropper((id) => dropped.push(id));
-    const id = createNamedWorkspace({ name: "Gone", createdBy: "person" });
-    setNamedWorkspaceTabs(id, TABS);
-    expect(await closeNamedWorkspace(id, { discard: true, interactive: false })).toBe("discarded");
-    expect(dropped).toEqual([id]);
-  });
-
-  it("closing a saved workspace keeps its tabs", async () => {
+  it("closing a workspace keeps its tabs", async () => {
     const dropped: string[] = [];
     setDiscardedTabsDropper((id) => dropped.push(id));
     const id = createNamedWorkspace({ name: "Kept", createdBy: "person" });
     setNamedWorkspaceTabs(id, TABS);
-    await saveNamedWorkspace(id);
-    expect(await closeNamedWorkspace(id, { interactive: false })).toBe("closed");
+    closeNamedWorkspace(id);
+    await settle();
     expect(dropped).toEqual([]);
     expect((await captured.list())[0]?.tabs).toEqual(TABS);
   });
@@ -304,7 +320,6 @@ describe("the Foreman workspace", () => {
     await ensureForemanWorkspace(FOREMAN);
     expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({
       name: "Foreman",
-      saved: true,
       open: false,
       agents: [FOREMAN],
     });
@@ -360,10 +375,8 @@ describe("the Foreman workspace", () => {
     await expect(deleteNamedWorkspace(FOREMAN_WORKSPACE_ID)).rejects.toThrow(
       FOREMAN_WORKSPACE_STAYS,
     );
-    await expect(
-      closeNamedWorkspace(FOREMAN_WORKSPACE_ID, { discard: true, interactive: false }),
-    ).rejects.toThrow(FOREMAN_WORKSPACE_STAYS);
-    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
+    expect(() => closeNamedWorkspace(FOREMAN_WORKSPACE_ID)).toThrow(FOREMAN_WORKSPACE_STAYS);
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: true });
     expect((await captured.list()).map((r) => r.id)).toEqual([FOREMAN_WORKSPACE_ID]);
   });
 
@@ -383,13 +396,12 @@ describe("last use", () => {
       delete: async () => {},
     });
     const id = createNamedWorkspace({ name: "A", createdBy: "person" });
-    await saveNamedWorkspace(id);
     const before = namedWorkspaceById(id)!.lastUsedAtMs;
     expect(touchNamedWorkspace(id)).toBe(true);
     const landed = namedWorkspaceById(id)!.lastUsedAtMs;
     expect(landed).toBeGreaterThan(before);
     expect(puts.at(-1)).toMatchObject({ lastUsedAtMs: landed, lastOpenedAtMs: landed });
-    await closeNamedWorkspace(id, { interactive: false });
+    closeNamedWorkspace(id);
     expect(namedWorkspaceById(id)!.lastUsedAtMs).toBeGreaterThan(landed);
   });
 

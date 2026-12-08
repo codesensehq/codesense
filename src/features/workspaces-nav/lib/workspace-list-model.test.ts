@@ -15,7 +15,6 @@ import {
 
 const row = (over: Partial<NamedWorkspaceRow> & { id: string }): NamedWorkspaceRow => ({
   name: over.id,
-  saved: true,
   open: false,
   createdBy: "person",
   lastOpenedAtMs: 0,
@@ -36,7 +35,7 @@ describe("buildWorkspaceList", () => {
         row({ id: "a", lastOpenedAtMs: 1 }),
         row({ id: "b", lastOpenedAtMs: 3 }),
         row({ id: "c", open: true }),
-        row({ id: "d", open: true, saved: false }),
+        row({ id: "d", open: true }),
       ],
       {
         openWorkspaces: [
@@ -46,12 +45,12 @@ describe("buildWorkspaceList", () => {
       },
     );
     expect(model.open.map((r) => r.id)).toEqual(["story-1", "c", "d"]);
-    expect(model.open[0]).toMatchObject({ named: false, saved: true });
+    expect(model.open[0]).toMatchObject({ named: false });
     expect(model.saved.map((r) => r.id)).toEqual(["b", "a"]);
   });
 
-  it("leaves unsaved closed rows out", () => {
-    expect(build([row({ id: "x", saved: false })]).saved).toEqual([]);
+  it("lists a closed workspace with no saved flag", () => {
+    expect(build([row({ id: "x" })]).saved.map((r) => r.id)).toEqual(["x"]);
   });
 
   describe("nested workspaces", () => {
@@ -145,17 +144,17 @@ describe("buildWorkspaceList", () => {
     expect(build([], {}).noMatch).toBe(false);
   });
 
-  it("credits an agent on a row it made until someone saves and opens it", () => {
+  it("credits an agent on a row it made until someone opens it", () => {
     const by = { agentSession: "s1" };
     const model = build([
       row({ id: "a", createdBy: by }),
       row({ id: "b", createdBy: by, open: true }),
-      row({ id: "d", createdBy: by, open: true, saved: false }),
+      row({ id: "d", createdBy: by, open: true }),
       row({ id: "c" }),
     ]);
     expect(model.saved.find((r) => r.id === "a")?.madeBy).toBe("s1");
     expect(model.open.find((r) => r.id === "b")?.madeBy).toBeUndefined();
-    expect(model.open.find((r) => r.id === "d")?.madeBy).toBe("s1");
+    expect(model.open.find((r) => r.id === "d")?.madeBy).toBeUndefined();
     expect(model.saved.find((r) => r.id === "c")?.madeBy).toBeUndefined();
   });
 });

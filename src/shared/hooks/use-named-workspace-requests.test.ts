@@ -11,8 +11,6 @@ import {
   namedWorkspaceById,
   openNamedWorkspace,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
-  setCloseUnsavedPrompt,
   setDiscardedAgentsStopper,
   setNamedWorkspaceAgents,
   type NamedWorkspaceAgent,
@@ -51,7 +49,7 @@ describe("handleNamedWorkspaceRequest", () => {
     });
   });
 
-  it("addAgent records a launched agent so a discard stops it", async () => {
+  it("addAgent records a launched agent so a delete stops it", async () => {
     const id = createNamedWorkspace({ name: "Scratch", createdBy: { agentSession: "me" } });
     await handleNamedWorkspaceRequest("addAgent", {
       id,
@@ -71,8 +69,8 @@ describe("handleNamedWorkspaceRequest", () => {
     ]);
     const stopped: NamedWorkspaceAgent[][] = [];
     setDiscardedAgentsStopper((agents) => stopped.push(agents));
-    const closed = await handleNamedWorkspaceRequest("close", { id, action: "discard" });
-    expect(closed).toEqual({ id, status: "discarded" });
+    const closed = await handleNamedWorkspaceRequest("delete", { id });
+    expect(closed).toEqual({ id, status: "deleted" });
     expect(namedWorkspaceById(id)).toBeUndefined();
     expect(stopped[0]?.map((a) => a.sessionId)).toEqual(["s-1"]);
   });
@@ -101,66 +99,51 @@ describe("handleNamedWorkspaceRequest", () => {
     ]);
   });
 
-  it("list flattens the creator for the close rule", async () => {
+  it("list flattens the creator and counts what runs, for the delete rule", async () => {
     createNamedWorkspace({ name: "A", createdBy: { agentSession: "s-9" } });
     createNamedWorkspace({ name: "B", createdBy: "person" });
     const rows = (await handleNamedWorkspaceRequest("list", {})) as {
       name: string;
       createdBySession?: string;
+      running: number;
     }[];
-    expect(rows.map((r) => [r.name, r.createdBySession])).toEqual([
-      ["B", undefined],
-      ["A", "s-9"],
+    expect(rows.map((r) => [r.name, r.createdBySession, r.running])).toEqual([
+      ["B", undefined, 0],
+      ["A", "s-9", 0],
     ]);
+    expect(rows[0]).not.toHaveProperty("saved");
   });
 
-  it("save keeps it, and a plain close of a saved one just closes it", async () => {
+  it("a close keeps the workspace and asks nothing", async () => {
     const id = createNamedWorkspace({ name: "Keep", createdBy: "person" });
-    expect(await handleNamedWorkspaceRequest("save", { id })).toEqual({ id, status: "saved" });
-    expect(await handleNamedWorkspaceRequest("close", { id, action: "close" })).toEqual({
-      id,
-      status: "closed",
-    });
-    expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false });
+    expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({ id, status: "closed" });
+    expect(namedWorkspaceById(id)).toMatchObject({ open: false });
   });
 
-  it("ask answers at once and leaves the choice to the person", async () => {
-    const id = createNamedWorkspace({ name: "Theirs", createdBy: "person" });
-    let choose: (c: "save" | "discard" | "cancel") => void = () => {};
-    setCloseUnsavedPrompt(() => new Promise((resolve) => (choose = resolve)));
-    expect(await handleNamedWorkspaceRequest("close", { id, action: "ask" })).toEqual({
-      id,
-      status: "asked",
-    });
-    expect(namedWorkspaceById(id)?.open).toBe(true);
-    choose("save");
-    await vi.waitFor(() =>
-      expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false }),
-    );
+  it("there is no save op any more", async () => {
+    const id = createNamedWorkspace({ name: "Keep", createdBy: "person" });
+    await expect(handleNamedWorkspaceRequest("save", { id })).rejects.toThrow("Unknown");
   });
 
-  it("a close of the Foreman workspace is refused with the reason, whatever the action", async () => {
+  it("a close or delete of the Foreman workspace is refused with the reason", async () => {
     await ensureForemanWorkspace({ agentKey: "docs/team/foreman", cwd: "/docs" });
     openNamedWorkspace(FOREMAN_WORKSPACE_ID);
-    const prompt = vi.fn();
-    setCloseUnsavedPrompt(prompt);
-    for (const action of ["ask", "close", "discard"]) {
-      await expect(
-        handleNamedWorkspaceRequest("close", { id: FOREMAN_WORKSPACE_ID, action }),
-      ).rejects.toThrow(FOREMAN_WORKSPACE_STAYS);
+    for (const op of ["close", "delete"]) {
+      await expect(handleNamedWorkspaceRequest(op, { id: FOREMAN_WORKSPACE_ID })).rejects.toThrow(
+        FOREMAN_WORKSPACE_STAYS,
+      );
     }
-    expect(prompt).not.toHaveBeenCalled();
-    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ saved: true, open: true });
+    expect(namedWorkspaceById(FOREMAN_WORKSPACE_ID)).toMatchObject({ open: true });
     const reply = vi.fn().mockResolvedValue(undefined);
     await answerNamedWorkspaceRequest(
-      { requestId: "r9", op: "close", args: { id: FOREMAN_WORKSPACE_ID, action: "ask" } },
+      { requestId: "r9", op: "close", args: { id: FOREMAN_WORKSPACE_ID } },
       reply,
     );
     expect(reply).toHaveBeenCalledWith("r9", null, FOREMAN_WORKSPACE_STAYS);
   });
 
   it("an unknown workspace or op is an error the tool reports", async () => {
-    await expect(handleNamedWorkspaceRequest("save", { id: "ws:nope" })).rejects.toThrow(
+    await expect(handleNamedWorkspaceRequest("close", { id: "ws:nope" })).rejects.toThrow(
       "No workspace ws:nope",
     );
     await expect(handleNamedWorkspaceRequest("explode", {})).rejects.toThrow("Unknown");
@@ -171,10 +154,9 @@ describe("answerNamedWorkspaceRequest", () => {
   it("sends the reply, or the error, back under the request id", async () => {
     const reply = vi.fn().mockResolvedValue(undefined);
     const id = createNamedWorkspace({ name: "Saved", createdBy: "person" });
-    await saveNamedWorkspace(id);
     await answerNamedWorkspaceRequest({ requestId: "r1", op: "list" }, reply);
     expect(reply).toHaveBeenCalledWith("r1", [expect.objectContaining({ id })], null);
-    await answerNamedWorkspaceRequest({ requestId: "r2", op: "save", args: { id: "x" } }, reply);
+    await answerNamedWorkspaceRequest({ requestId: "r2", op: "close", args: { id: "x" } }, reply);
     expect(reply).toHaveBeenLastCalledWith("r2", null, "No workspace x");
   });
 });

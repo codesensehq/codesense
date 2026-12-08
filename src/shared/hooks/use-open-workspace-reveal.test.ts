@@ -7,7 +7,6 @@ import {
   createNamedWorkspace,
   openNamedWorkspace,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
   setNamedWorkspaceTabs,
 } from "@/shared/stores/named-workspaces";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -243,8 +242,7 @@ it("a saved named workspace an MCP open reopens gets back its joined tabs", asyn
   useTileCellTabs.setState({ byTeam: {} });
   const id = createNamedWorkspace({ name: "Research", createdBy: "person" });
   setNamedWorkspaceTabs(id, { keys: ["party:ws:lobby"], active: "party:ws:lobby" });
-  await saveNamedWorkspace(id);
-  await closeNamedWorkspace(id, { interactive: false });
+  closeNamedWorkspace(id);
   openNamedWorkspace(id);
   useViewerStore.setState({ openWorkspace: vi.fn() });
   await revealOpenedWorkspace({

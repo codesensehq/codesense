@@ -5,7 +5,6 @@ import {
   createNamedWorkspace,
   namedWorkspaceRows,
   resetNamedWorkspacesForTests,
-  saveNamedWorkspace,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -21,7 +20,6 @@ const OTHER_TEAM = "acme/ctx:web";
 
 async function named(name: string): Promise<string> {
   const id = createNamedWorkspace({ name, createdBy: "person" });
-  await saveNamedWorkspace(id);
   return id;
 }
 
@@ -85,7 +83,7 @@ describe("migrateWorkspaceGroups", () => {
     useViewerStore.setState({ customGroupsByTeam: { [TEAM]: groups(m1, m2) } });
     await migrateWorkspaceGroups(TEAM);
     const parent = namedWorkspaceRows().find((r) => r.name === "Checkout")!;
-    expect(parent).toMatchObject({ saved: true, open: false });
+    expect(parent).toMatchObject({ open: false });
     expect(parentMapOf(TEAM)).toEqual({ [m1]: parent.id, [m2]: parent.id });
     expect(useViewerStore.getState().workspaceParentsMigrated).toEqual({ "acme/ctx": true });
     // The groups' own data stays for rollback.

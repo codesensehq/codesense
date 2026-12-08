@@ -18,7 +18,7 @@
  * changing on one item draws that chip again and no other. The strip is the window's `strip` F6
  * stop.
  */
-import { BookOpen, ChevronDown, Layers, PenLine, Plus, Terminal, X } from "lucide-react";
+import { BookOpen, ChevronDown, Layers, Plus, Terminal, X } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -61,7 +61,6 @@ import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { workspaceKey } from "@/shared/lib/workspace-key";
-import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
@@ -120,8 +119,8 @@ export interface OpenWorkStripProps {
 }
 
 /** Closes `ws`'s tiles and keeps its agents: a story's workspace closes and keeps its
- *  arrangement, a named one that was never saved asks Save / Discard / Cancel first, any other
- *  hides with its terminals running. Tiles on only. */
+ *  arrangement, a named one closes and stays listed, any other hides with its terminals running.
+ *  Tiles on only. */
 export async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
   if (!(await tilesEnabled())) return;
   if (ws.kind === "story" && ws.storyId) await closeAndKeepInApp(teamKey, ws.id, ws.storyId);
@@ -129,41 +128,9 @@ export async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
   else hideWorkspace(teamKey, ws.id);
 }
 
-/** Whether `ws` is a named workspace that was never saved: its chip marks it. */
-export function useUnsaved(ws: Workspace): boolean {
-  const rows = useNamedWorkspaces();
-  return ws.kind === "named" && rows.find((r) => r.id === ws.id)?.saved === false;
-}
-
 /** An accessible name as a chip builds it: its words joined with ", ", the false ones left out. */
 export function joinName(...words: Array<string | false | null | undefined>): string {
   return words.filter(Boolean).join(", ");
-}
-
-/** A workspace's name as its chip draws it: a never-saved one gets a pen (unless `pen` is off, for
- *  a text-only pill) and italics. */
-export function UnsavedName({
-  label,
-  unsaved,
-  pen = true,
-}: {
-  label: string;
-  unsaved: boolean;
-  pen?: boolean;
-}) {
-  return (
-    <>
-      {unsaved && pen && (
-        <PenLine
-          aria-hidden
-          size={10}
-          className="shrink-0 text-warning-ink"
-          data-strip-unsaved=""
-        />
-      )}
-      <span className={unsaved ? "truncate italic" : "truncate"}>{label}</span>
-    </>
-  );
 }
 
 /** ⌘N's key text for slot `n` (1-based), or "" with no slot. */
@@ -323,7 +290,6 @@ const StripChip = memo(function StripChip({
   segment = false,
 }: StripChipProps) {
   const label = usePillLabel(workspace);
-  const unsaved = useUnsaved(workspace);
   const key = useSlotKey(slot);
   // The stage the team's tree lists, so a story merging while its chip shows marks it done and
   // other stories' changes don't redraw it. A story the tree doesn't list is read from its file,
@@ -338,7 +304,6 @@ const StripChip = memo(function StripChip({
   const inRight = useSlotAreas((s) => s.bindings[RIGHT_AREA] === workspaceKey(teamKey, workspace));
   const name = joinName(
     label,
-    unsaved && "unsaved",
     inRight && "shown in the right slot",
     key,
     needs && "needs you",
@@ -387,7 +352,7 @@ const StripChip = memo(function StripChip({
           onKeyDown={onKeyDown}
         >
           <span data-fit-text="" className="min-w-0 truncate">
-            <UnsavedName label={label} unsaved={unsaved} pen={false} />
+            {label}
           </span>
           {needs && <StatusMark mark="question" size="sm" />}
         </button>
@@ -428,7 +393,7 @@ const StripChip = memo(function StripChip({
             {key}
           </span>
         )}
-        <UnsavedName label={label} unsaved={unsaved} />
+        <span className="truncate">{label}</span>
         {inRight && (
           <span
             aria-hidden
