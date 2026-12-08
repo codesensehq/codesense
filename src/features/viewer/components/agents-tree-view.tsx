@@ -5,7 +5,6 @@ import { appPopoverBounds } from "@/shared/lib/popover-bounds";
 import { queryShown } from "@/shared/lib/warm-scopes";
 import { activityLine } from "../lib/agent-list-search";
 export { searchTextOf, activityLine, type SearchIdentity } from "../lib/agent-list-search";
-import { customRailKey } from "../lib/workspace-groups";
 import { RowMenu } from "./agent-row-menu";
 import { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
 export { Identity, teamNameOf, type IdentityContext } from "./agent-row-identity-context";
@@ -67,7 +66,6 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
-import { railInfo } from "../lib/group-workspaces-by-epic";
 import { SessionRoleChips } from "./session-role-chips";
 
 import {
@@ -128,7 +126,6 @@ import {
 } from "@/features/viewer/lib/agent-row-presentation";
 import type {
   PanePlan,
-  PaneRailFilter,
   PaneTeam,
   PaneWorkspaceFilter,
   PlannedTeam,
@@ -352,8 +349,6 @@ export interface AgentsTreeViewProps extends RowActions {
   arrange: AgentListArrange;
   arrangeAnchor?: { key: string; within: number; offset: number } | null;
   onArrangeAnchorConsumed?: () => void;
-  railScope?: PaneRailFilter | null;
-  onRailScopeChange?: (scope: PaneRailFilter | null) => void;
   onArrangeChange: (arrange: AgentListArrange) => void;
   statusOf: (row: AgentSessionRow) => AgentStatus;
   /** The agents that need a person, by `agentRowKey` (one handle can run in two teams). */
@@ -441,8 +436,6 @@ export function AgentsTreeView({
   arrange,
   arrangeAnchor,
   onArrangeAnchorConsumed,
-  railScope,
-  onRailScopeChange,
   onArrangeChange,
   statusOf,
   needs,
@@ -1178,8 +1171,7 @@ export function AgentsTreeView({
     plan.visible === 0 &&
     query.trim() === "" &&
     status === "all" &&
-    workspace === null &&
-    !railScope;
+    workspace === null;
   // Every team the Teams checklist lists is unchecked. An empty open team still checked shows
   // the pane's usual empty state instead.
   const checklistTeams = [...new Set([...openTeamKeys, ...teams.map((t) => t.teamKey)])].filter(
@@ -1198,73 +1190,13 @@ export function AgentsTreeView({
     : [];
   // Only the Show filter narrows the list: an empty list says which bucket is empty.
   const showFilterOnly =
-    status !== "all" &&
-    query.trim() === "" &&
-    workspace === null &&
-    agentFilterName === null &&
-    !railScope;
+    status !== "all" && query.trim() === "" && workspace === null && agentFilterName === null;
   // The chip's agent runs only in hidden teams: its note and its Clear agent filter win over
   // "Every team is hidden", which offers neither.
   const chipInHiddenTeams = chipEmpty && plan.chipHiddenTeams.length > 0;
 
   return (
     <>
-      {onRailScopeChange && (
-        <label className="ag-group-scope">
-          <span>Group</span>
-          <select
-            aria-label="Workspace group scope"
-            value={railScope ? JSON.stringify([railScope.teamKey, railScope.railKey]) : ""}
-            onChange={(e) => {
-              if (!e.target.value) onRailScopeChange(null);
-              else {
-                const [teamKey, railKey] = JSON.parse(e.target.value) as [string, string];
-                onRailScopeChange({ teamKey, railKey });
-              }
-            }}
-          >
-            <option value="">All workspace groups</option>
-            {railScope &&
-              (!checklistTeams.includes(railScope.teamKey) ||
-                ![
-                  ...Object.values(railKeys?.[railScope.teamKey] ?? {}),
-                  ...(customGroups?.[railScope.teamKey] ?? []).map((g) => customRailKey(g.id)),
-                ].includes(railScope.railKey)) && (
-                <option value={JSON.stringify([railScope.teamKey, railScope.railKey])}>
-                  {!teamless && `${identityNow.teamLabelOf(railScope.teamKey)} · `}
-                  {
-                    railInfo(
-                      railScope.teamKey,
-                      railScope.railKey,
-                      customGroups?.[railScope.teamKey],
-                    ).title
-                  }{" "}
-                  (no workspaces)
-                </option>
-              )}
-            {checklistTeams.flatMap((teamKey) =>
-              [
-                ...new Set([
-                  ...Object.values(railKeys?.[teamKey] ?? {}),
-                  ...(customGroups?.[teamKey] ?? []).map((g) => customRailKey(g.id)),
-                ]),
-              ].map((key) => {
-                const info = railInfo(teamKey, key, customGroups?.[teamKey]);
-                return (
-                  <option
-                    key={JSON.stringify([teamKey, key])}
-                    value={JSON.stringify([teamKey, key])}
-                  >
-                    {!teamless && `${identityNow.teamLabelOf(teamKey)} · `}
-                    {info.title}
-                    {info.kind === "custom" ? " (custom group)" : ""}
-                  </option>
-                );
-              }),
-            )}
-          </select>
-        </label>
-      )}
       <FilterField
         query={query}
         onQueryChange={onQueryChange}
@@ -1302,7 +1234,7 @@ export function AgentsTreeView({
         status === "all" &&
         agentFilterName === null ? (
           <WorkspaceWaitNote wait={workspaceWait} onClear={() => onWorkspaceChange(null)} />
-        ) : ((!anyAgents && !railScope) || chipEmpty || noAgentsShown) &&
+        ) : (!anyAgents || chipEmpty || noAgentsShown) &&
           (!everyTeamHidden || chipInHiddenTeams) ? (
           <>
             {paneRows.map((row, index) =>

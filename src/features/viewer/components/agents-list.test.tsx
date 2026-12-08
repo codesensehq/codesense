@@ -8712,7 +8712,7 @@ describe("Manager view receiving fleet", () => {
     expect(screen.getByRole("button", { name: "Manager" })).toHaveAttribute("aria-pressed", "true");
     expect(rowOf("leaf")).toBeNull();
   });
-  it("uses tray epic/ungrouped metadata and scopes one tree without changing assignments; empty scope stays truthful", async () => {
+  it("uses tray epic/ungrouped metadata and offers no workspace group scope; every agent stays listed", async () => {
     fleet();
     trayModesMock = { "team-1": "grouped" };
     renderList();
@@ -8726,21 +8726,13 @@ describe("Manager view receiving fleet", () => {
       "ungrouped",
     );
     fireEvent.click(screen.getByRole("button", { name: "Manager" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-      target: { value: JSON.stringify(["team-1", ""]) },
-    });
-    expect(rowOf("lead")).not.toBeNull();
-    expect(rowOf("mid")).not.toBeNull();
-    expect(rowOf("leaf")).not.toBeNull();
-    expect(rowOf("solo")).toBeNull();
-    expect(rowOf("lead")).toHaveTextContent("Manager context");
-    expect(screen.getByTestId("agents-count")).toHaveTextContent("2/6");
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+    expect(screen.queryByText(/All workspace groups|custom group/)).toBeNull();
+    for (const handle of ["lead", "mid", "leaf", "solo"]) expect(rowOf(handle)).not.toBeNull();
+    expect(screen.getByTestId("agents-count")).toHaveTextContent(/^6$/);
     expect(document.querySelectorAll('[data-agent-handle="lead"]')).toHaveLength(1);
     expect(agentIdentity["team-1"].chosen.manager).toBe("lead");
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-      target: { value: JSON.stringify(["team-1", "empty-epic"]) },
-    });
-    expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
+    expect(screen.queryByTestId("agents-no-match")).toBeNull();
     expect(activeWorkspaceMock["team-1"]).toBe("ws-a");
   });
   it("keeps the visible session anchor when switching a scrolled virtual tree and selecting a worker", async () => {
@@ -8832,7 +8824,7 @@ describe("Manager view receiving fleet", () => {
       client.mockRestore();
     }
   });
-  it("shares custom group names and membership with both fleet views, including empty scopes", async () => {
+  it("shares custom group names and membership with both fleet views, with no group scope", async () => {
     fleet();
     trayModesMock = { "team-1": "grouped" };
     customGroupsMock = {
@@ -8884,19 +8876,11 @@ describe("Manager view receiving fleet", () => {
     const identities = JSON.stringify(agentIdentity);
     for (const mode of ["Workspace", "Manager"]) {
       fireEvent.click(screen.getByRole("button", { name: mode }));
-      const scope = screen.getByRole("combobox", { name: "Workspace group scope" });
-      fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", " group:release"]) } });
-      expect(scope).toHaveDisplayValue("team-1 · Ship checks (custom group)");
-      expect(scope).not.toHaveTextContent("Ship checks (no workspaces)");
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+      expect(screen.queryByText(/All workspace groups|\(custom group\)/)).toBeNull();
       expect(rowOf("leaf")).not.toBeNull();
-      fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", " group:quiet"]) } });
-      expect(scope).toHaveDisplayValue("team-1 · Quiet checks (custom group)");
-      expect(scope).not.toHaveTextContent("Quiet checks (no workspaces)");
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-      fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", " group:empty"]) } });
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Clear.*filters/ })).toBeInTheDocument();
-      fireEvent.change(scope, { target: { value: "" } });
+      expect(rowOf("solo")).not.toBeNull();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
     }
     expect(JSON.stringify(agentIdentity)).toBe(identities);
     expect(customGroupsMock["team-1"][0].workspaceIds).toEqual(["ws-c"]);
@@ -8916,20 +8900,19 @@ describe("Manager view receiving fleet", () => {
       screen.queryByRole("heading", { name: "Custom group Ship checks" }),
     ).not.toBeInTheDocument();
   });
-  it("keeps an explicit empty scope after its last workspace moves to another epic", async () => {
+  it("keeps every agent listed, with no group scope, after workspaces move to another epic", async () => {
     fleet();
     paneArrange = "manager";
     const view = renderList();
     await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
-    const scope = screen.getByRole("combobox", { name: "Workspace group scope" });
-    fireEvent.change(scope, { target: { value: JSON.stringify(["team-1", "pre-beta-fixes"]) } });
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
     railKeysMock = {
       "team-1": { "ws-a": "other-epic", "ws-b": "other-epic", "ws-c": "", empty: "empty-epic" },
     };
     view.rerender(<DockSlotHost teamKey="team-1" visible />);
-    expect(scope).toHaveDisplayValue("team-1 · Pre Beta Fixes (no workspaces)");
-    expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-    fireEvent.change(scope, { target: { value: "" } });
+    expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+    expect(screen.queryByText(/no workspaces/)).toBeNull();
+    expect(screen.queryByTestId("agents-no-match")).toBeNull();
     expect(rowOf("leaf")).not.toBeNull();
   });
   it("keeps full-graph Manager root order, classification and accents as Working children change", async () => {
@@ -8988,7 +8971,7 @@ describe("Manager view receiving fleet", () => {
     ]);
   });
   it.each(["teams", "manager"] as const)(
-    "a chip miss inside a group says Nothing matches in %s view",
+    "the agent chip narrows with no group scope to pick in %s view",
     async (arrange) => {
       fleet();
       paneArrange = arrange;
@@ -8998,19 +8981,14 @@ describe("Manager view receiving fleet", () => {
       agentsListFilter = { agentKey: "acme/backend/triage", name: "Triage" };
       renderList();
       await waitFor(() => expect(rowOf("lead")).not.toBeNull());
-      fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-        target: { value: JSON.stringify(["team-1", "empty-epic"]) },
-      });
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
       expect(screen.queryByText("No Triage sessions running")).toBeNull();
-      const note = screen.getByTestId("agents-no-match");
-      fireEvent.click(
-        within(note).getByRole("button", { name: "Clear search, filters and teams" }),
-      );
-      expect(rowOf("lead")).not.toBeNull();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
+      expect(rowOf("solo")).toBeNull();
     },
   );
   it.each(["teams", "manager"] as const)(
-    "a status miss inside a group stays scoped in %s view",
+    "the Show filter narrows with no group scope to pick in %s view",
     async (arrange) => {
       fleet();
       paneArrange = arrange;
@@ -9018,15 +8996,13 @@ describe("Manager view receiving fleet", () => {
       hooked("sid-lead");
       renderList();
       await waitFor(() => expect(rowOf("lead")).not.toBeNull());
-      fireEvent.change(screen.getByRole("combobox", { name: "Workspace group scope" }), {
-        target: { value: JSON.stringify(["team-1", "empty-epic"]) },
-      });
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
       expect(screen.queryByTestId("agents-show-empty")).toBeNull();
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
     },
   );
   it.each([false, true])(
-    "open teams keep their workspace-group choices without agents (last agent exits=%s)",
+    "an open team's workspace groups add no scope choice (last agent exits=%s)",
     async (exits) => {
       fleet();
       paneArrange = "manager";
@@ -9041,13 +9017,8 @@ describe("Manager view receiving fleet", () => {
       }
       const view = renderList();
       await waitFor(() => expect(rowOf("lead")).not.toBeNull());
-      const scope = screen.getByRole("combobox", { name: "Workspace group scope" });
-      expect(
-        within(scope).getByRole("option", { name: "empty · Release Checks" }),
-      ).toBeInTheDocument();
-      fireEvent.change(scope, {
-        target: { value: JSON.stringify(["acme:empty", "release-checks"]) },
-      });
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+      expect(screen.queryByText(/Release Checks|All workspace groups/)).toBeNull();
       if (exits) {
         terminalTabIndex["acme:empty"] = {};
         act(() =>
@@ -9058,14 +9029,9 @@ describe("Manager view receiving fleet", () => {
         );
         view.rerender(<DockSlotHost teamKey="team-1" visible />);
       }
-      expect(scope).toHaveDisplayValue("empty · Release Checks");
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
-      expect(scope).not.toHaveTextContent("no workspaces");
-      terminalTabIndex = {};
-      act(() => publishProjectionOwners({ sessions: [], error: null }));
-      view.rerender(<DockSlotHost teamKey="team-1" visible />);
-      expect(scope).toHaveDisplayValue("empty · Release Checks");
-      expect(screen.getByTestId("agents-no-match")).toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+      expect(rowOf("lead")).not.toBeNull();
+      expect(screen.queryByTestId("agents-no-match")).toBeNull();
       expect(activeWorkspaceMock["team-1"]).toBe("ws-a");
     },
   );
@@ -9449,17 +9415,15 @@ describe("with tiles on, the list names no team", () => {
       expect(screen.queryByRole("group", { name: "Agents view" }) !== null).toBe(!on);
     });
 
-    it("the Group scope select's options carry a team label only with tiles off", async () => {
+    it("offers no Group scope select, with tiles on or off", async () => {
       twoTeams();
       openedTeamsMock = ["team-1", "acme:ops"];
       railKeysMock = { "team-1": { "ws-a": "pre-beta-fixes" } };
       trayModesMock = { "team-1": "grouped" };
       renderList();
       await screen.findByRole("button", { name: agentRow(/elsewhere/) });
-      const select = screen.getByRole("combobox", { name: "Workspace group scope" });
-      const options = within(select).getAllByRole("option");
-      expect(options.length).toBeGreaterThan(1);
-      expect(options.some((o) => (o.textContent ?? "").includes(" · "))).toBe(!on);
+      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
+      expect(screen.queryByText(/All workspace groups/)).toBeNull();
     });
 
     it("the toast action for an agent a search hides reads as the clear button does", async () => {

@@ -259,11 +259,11 @@ test("QA drag: card drag line, drop, refused, Option+arrow under stream", async 
   });
 });
 
-test("QA header: group, search, filter dropdown under stream", async ({ mountPane }, info) => {
+test("QA header: search, filter dropdown under stream", async ({ mountPane }, info) => {
   const { pane } = await mount(mountPane);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
-  notes.groupOptions = await frame.locator("#al-scope option").allTextContents();
+  await expect.soft(frame.locator("#al-scope"), "no workspace group scope").toHaveCount(0);
   // Search.
   await frame.locator("#al-search").fill("Merge waiter");
   await page.waitForTimeout(400);

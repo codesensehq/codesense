@@ -107,7 +107,9 @@ for (const width of [236, 268, 400])
     await expect(frame.getByRole("button", { name: "Show all agents", exact: true })).toBeVisible();
   });
 
-test("team funnel restores its prior scope and rail scope stays local", async ({ mountPane }) => {
+test("team funnel restores its prior scope; the list has no workspace group scope", async ({
+  mountPane,
+}) => {
   const pane = await mountPane(AGENT_LIST_PANE, chromeFixtures()),
     frame = pane.frame;
   await frame.getByRole("button", { name: "Filter to dev", exact: true }).focus();
@@ -119,10 +121,8 @@ test("team funnel restores its prior scope and rail scope stays local", async ({
   await expect
     .poll(async () => (await pane.verbs()).filter((v) => v.verb === "setUiState").length)
     .toBe(2);
-  const before = 2;
-  await frame.locator("#al-scope").selectOption({ label: "dev · Current (custom group)" });
-  await expect(frame.locator("#count")).toHaveText("4/8");
-  expect((await pane.verbs()).filter((v) => v.verb === "setUiState")).toHaveLength(before);
+  await expect(frame.locator("#al-scope")).toHaveCount(0);
+  await expect(frame.getByText(/All workspace groups|custom group/)).toHaveCount(0);
 });
 
 test("pins, host markers, faces and and the held-role label appear", async ({ mountPane }) => {

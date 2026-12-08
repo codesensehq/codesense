@@ -1072,37 +1072,6 @@
         }
       }
 
-      .al-scope {
-        position: relative;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        margin: 0 8px 6px;
-        font-size: 11px;
-        color: var(--al-muted);
-        flex: none;
-      }
-      .al-scope select {
-        appearance: none;
-        flex: 1;
-        min-width: 0;
-        padding: 3px 22px 3px 3px;
-        border-radius: 3px;
-        border: 0;
-        color: var(--al-fg);
-        background: var(--al-bg);
-        font-size: 11px;
-      }
-      #al-scope-chevron {
-        position: absolute;
-        right: 4px;
-        pointer-events: none;
-        color: var(--al-fg);
-      }
-      .al-scope select:focus-visible {
-        outline: 1px solid var(--al-fg);
-        outline-offset: 2px;
-      }
       /* The find field's wrapper (native "shrink-0 px-1.5 pb-2") and the field (.ag-find). */
       .al-findwrap {
         flex: none;
@@ -1661,12 +1630,6 @@
           title="Launch agent"
         ></button>
       </header>
-      <label class="al-scope" id="al-scope-wrap"
-        ><span>Group</span
-        ><select id="al-scope" aria-label="Workspace group scope">
-          <option value="">All workspace groups</option></select
-        ><span id="al-scope-chevron" aria-hidden="true"></span
-      ></label>
       <div class="al-findwrap" id="al-find-wrap">
         <div class="al-find" id="al-find">
           <span id="al-search-icon"></span><span class="al-chips" id="al-chips"></span>
@@ -1846,6 +1809,8 @@
         STOPPED = new Set(["done", "completed", "crashed"]),
         CRASHED = new Set(["crashed"]);
       let references = [],
+        allReferences = [],
+        activeTeamKey = null,
         metadata = {},
         sessions = new Map(),
         inbox = new Map(),
@@ -2688,8 +2653,7 @@
           filter.query.trim() ||
           filter.status !== "all" ||
           ui.workspaceFilter ||
-          ui.agentFilter ||
-          railScope
+          ui.agentFilter
         )
           return CARD_MOVE_REFUSED.filtered;
         if (!workspaceOrder(row.team).includes(row.workspace)) return CARD_MOVE_REFUSED.noPill;
@@ -3554,8 +3518,6 @@
         shownPins = [],
         expandedPins = false,
         freezesFolds = false,
-        railScope = null,
-        railScopeTitle = "Group",
         menuOpen = false,
         counts = {},
         visibleCount = 0,
@@ -3574,7 +3536,10 @@
           references.some((r) => r.teamKey === t),
         );
       const checklistTeams = () => {
-        const teams = [...new Set([...(metadata.pane?.openTeams || []), ...listedTeams()])];
+        const open = (metadata.pane?.openTeams || []).filter(
+          (t) => !activeTeamKey || t === activeTeamKey,
+        );
+        const teams = [...new Set([...open, ...listedTeams()])];
         const order = metadata.pane?.teamOrder || metadata.teamOrder || teams;
         return teams.sort((a, b) => order.indexOf(a) - order.indexOf(b));
       };
@@ -3630,7 +3595,6 @@
           });
       }
       function clearAll() {
-        railScope = null;
         writeDock({
           hiddenTeams: [],
           teamFocus: null,
@@ -3665,10 +3629,7 @@
           ws = ui.workspaceFilter;
         return (
           (!ui.agentFilter || s?.agentKey === ui.agentFilter.agentKey) &&
-          (!ws || (ref.teamKey === ws.teamKey && (ref.workspaceRef ?? "") === ws.workspaceId)) &&
-          (!railScope ||
-            (ref.teamKey === railScope.teamKey &&
-              metadata.pane?.railKeys?.[ref.teamKey]?.[ref.workspaceRef] === railScope.railKey))
+          (!ws || (ref.teamKey === ws.teamKey && (ref.workspaceRef ?? "") === ws.workspaceId))
         );
       }
       function planView() {
@@ -3689,7 +3650,7 @@
         visibleCount = matchesNow.length;
         const ids = new Set(matchesNow.map((r) => r.id));
         viewRefs = references.filter((r) => ids.has(r.id));
-        freezesFolds = !!filter.query.trim() || !!ui.workspaceFilter || !!railScope;
+        freezesFolds = !!filter.query.trim() || !!ui.workspaceFilter;
         const pinIds = new Set(metadata.pane?.pinnedRefs || []);
         shownPins = references.filter(
           (ref) =>
@@ -3723,7 +3684,6 @@
             f.status !== "all" ||
             ui.workspaceFilter ||
             ui.agentFilter ||
-            railScope ||
             references.some((r) => hiddenTeams().includes(r.teamKey));
         $("count").textContent = showRuns
           ? runs === null
@@ -3734,10 +3694,6 @@
             : String(references.length);
         $("al-title").textContent = showRuns ? "Run history" : "Agents";
         for (const id of ["al-find-wrap", "list"]) $(id).hidden = showRuns;
-        // Group shows only when this team has workspace groups (or a scope is still chosen).
-        $("al-scope-wrap").hidden =
-          showRuns ||
-          (!railScope && !checklistTeams().some((t) => metadata.pane?.rails?.[t]?.length));
         $("al-runs").hidden = !showRuns;
         $("al-history").setAttribute("aria-pressed", String(showRuns));
         $("al-history").setAttribute("aria-label", showRuns ? "Back to agents" : "Run history");
@@ -3787,24 +3743,6 @@
         $("al-chips").replaceChildren(...chips);
         $("al-chips").hidden = !chips.length;
         $("al-search").placeholder = chips.length ? "" : "Find agents…";
-        const options = [h("option", { value: "", text: "All workspace groups" })];
-        for (const team of checklistTeams())
-          for (const rail of metadata.pane?.rails?.[team] || [])
-            options.push(
-              h("option", {
-                value: JSON.stringify({ teamKey: team, railKey: rail.railKey }),
-                text: `${teamName(team)} · ${rail.title}${rail.kind === "custom" ? " (custom group)" : ""}`,
-              }),
-            );
-        if (railScope && !options.some((o) => o.value === JSON.stringify(railScope)))
-          options.push(
-            h("option", {
-              value: JSON.stringify(railScope),
-              text: `${railScopeTitle} (no workspaces)`,
-            }),
-          );
-        $("al-scope").replaceChildren(...options);
-        $("al-scope").value = railScope ? JSON.stringify(railScope) : "";
         if (menuOpen) paintMenu();
       }
       function paintTally(f) {
@@ -3967,7 +3905,6 @@
       function closeMenus() {
         closeChipMenu();
         closeMenu();
-        if (document.activeElement?.matches("#al-scope")) document.activeElement.blur();
       }
       function menuHidden() {
         if (document.hidden) closeMenus();
@@ -4229,7 +4166,6 @@
           !f.query.trim() &&
           f.status === "all" &&
           !ui.workspaceFilter &&
-          !railScope &&
           hidden.length &&
           !everyHidden
         ) {
@@ -4240,11 +4176,10 @@
           ui.agentFilter &&
           !references.some(
             (r) => sessions.get(r.sessionRef)?.agentKey === ui.agentFilter.agentKey,
-          ) &&
-          !railScope
+          )
         )
           title = `No ${ui.agentFilter.name} sessions running`;
-        else if (!references.length && !railScope && !everyHidden) {
+        else if (!references.length && !everyHidden) {
           title = "No agents running";
           sentence = "Launch one from Agents.";
           actions = [action("Launch an agent", () => $("al-launch").click())];
@@ -4258,8 +4193,7 @@
           f.status !== "all" &&
           !f.query.trim() &&
           !ui.workspaceFilter &&
-          !ui.agentFilter &&
-          !railScope
+          !ui.agentFilter
         ) {
           title = {
             needs: "No agents need you",
@@ -4536,7 +4470,6 @@
           announceMove(error.message || String(error));
         }
       });
-      $("al-scope-chevron").append(icon("chevron-down"));
       $("al-search-icon").append(icon("search"));
       $("al-clear").append(icon("x"));
       $("al-filter").append(icon("list-filter"));
@@ -4570,11 +4503,6 @@
       document.addEventListener("pointerdown", (e) => {
         if (menuOpen && !$("al-menu")?.contains(e.target) && !$("al-filter").contains(e.target))
           closeMenu();
-      });
-      $("al-scope").addEventListener("change", (e) => {
-        railScope = e.target.value ? JSON.parse(e.target.value) : null;
-        if (railScope) railScopeTitle = e.target.selectedOptions[0].textContent;
-        paint();
       });
       $("al-history").addEventListener("click", () => {
         showRuns = !showRuns;
@@ -4689,6 +4617,35 @@
       function schedule() {
         if (!scheduled && visible) scheduled = requestAnimationFrame(paint);
       }
+      // The hub sends every open team's sessions; the list shows the active context's (the open
+      // context repo). With no active team it shows them all.
+      const teamKeyOf = (t) => (t?.org && t?.team ? t.org + ":" + t.team : null);
+      let contextRead = 0,
+        slotTeamKey;
+      function scopeToActiveTeam() {
+        references = activeTeamKey
+          ? allReferences.filter((r) => r.teamKey === activeTeamKey)
+          : allReferences;
+      }
+      function readActiveTeam() {
+        const read = ++contextRead;
+        return Promise.resolve(cs.context?.()).then(
+          (context) => {
+            if (read !== contextRead) return;
+            activeTeamKey = teamKeyOf(context?.activeTeam);
+            scopeToActiveTeam();
+            schedule();
+          },
+          () => {},
+        );
+      }
+      // The dock follows the active team: a switch sends a new team in its slot context.
+      cs.onSlotContext?.((context) => {
+        const key = teamKeyOf(context?.team);
+        if (key === slotTeamKey) return;
+        slotTeamKey = key;
+        void readActiveTeam();
+      });
       let agentView = null,
         agentViewRead = null;
       function syncAgentView() {
@@ -4715,7 +4672,8 @@
         if (topic === "agentList") {
           box.querySelector(".al-loading")?.remove();
           metadata = rows.find((r) => r.rowType === "state") || {};
-          references = rows.filter((r) => r.sessionRef);
+          allReferences = rows.filter((r) => r.sessionRef);
+          scopeToActiveTeam();
         } else if (topic === "sessions") {
           for (const row of rows) {
             if (
@@ -4945,7 +4903,7 @@
         }
         if (
           document.activeElement?.closest(
-            "#al-find, #al-tally, #al-scope-wrap, #al-history, #al-launch",
+            "#al-find, #al-tally, #al-history, #al-launch",
           )
         )
           return;
@@ -5045,11 +5003,13 @@
       }
       function start() {
         return Promise.all(
-          ["sessions", "inbox", "ui:dock"].map((topic) =>
-            cs.subscribe?.(topic, {
-              onChange: (snapshot, delta) => receive(topic, snapshot, delta),
-            }),
-          ),
+          ["sessions", "inbox", "ui:dock"]
+            .map((topic) =>
+              cs.subscribe?.(topic, {
+                onChange: (snapshot, delta) => receive(topic, snapshot, delta),
+              }),
+            )
+            .concat(readActiveTeam()),
         )
           .then(() => syncAgentView())
           .then(() => {
