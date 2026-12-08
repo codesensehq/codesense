@@ -389,8 +389,8 @@ export function DiffTileBody({
         {files && files.length > 0 && (
           <span className="tabular-nums text-muted-foreground">
             {files.length} {files.length === 1 ? "file" : "files"}{" "}
-            <span className="text-green-500">+{added}</span>{" "}
-            <span className="text-red-500">−{removed}</span>
+            <span className="text-[color:var(--cs-status-added)]">+{added}</span>{" "}
+            <span className="text-[color:var(--cs-status-deleted)]">−{removed}</span>
           </span>
         )}
         <button

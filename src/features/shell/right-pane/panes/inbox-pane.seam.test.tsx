@@ -142,6 +142,8 @@ const KIT_CHAT = readFileSync(
 const PANE_WITH_GIFS = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script>${PANE}`;
 // The pane's reactions are the kit's, so every pane boots behind the bundle; this one has no GIF picker.
 const PANE_WITHOUT_GIFS = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script><script>delete window.codesense.kit.chat.gifPicker;</script>${PANE}`;
+// The recipe the docs ship, behind the same kit bundle as the pane.
+const INBOX_RECIPE = `<script>window.codesense.kit = window.codesense.kit || {};</script><script>${KIT_CHAT}</script><script>delete window.codesense.kit.chat.gifPicker;</script>${recipePane("inbox")}`;
 /** The pane's declared commands, as discovery reads its `codesense:commands` meta. */
 const PANE_COMMANDS = JSON.parse(
   /name="codesense:commands"\s+content='([^']*)'/.exec(PANE)![1],
@@ -4382,7 +4384,7 @@ it("applies the shipped Inbox recipe: fixed team, needs-you summaries, replies a
     }
     return stubTauri(cmd, args);
   });
-  const p = await openInbox(false, recipePane("inbox"));
+  const p = await openInbox(false, INBOX_RECIPE);
   await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
   expect(el(p, "conversations").textContent).toContain("Choose the backend plan");
   expect(el(p, "conversations").textContent).not.toMatch(
@@ -4424,7 +4426,7 @@ it("pages the Inbox recipe through 500 newer sent messages to recover a reply ou
       row(index + 103, "human", "Other", { kind: "update", unread: false }),
     ),
   ];
-  const p = await openInbox(false, recipePane("inbox"));
+  const p = await openInbox(false, INBOX_RECIPE);
   await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
   await openThread(p);
   const reads = () =>
@@ -4457,7 +4459,7 @@ it("keeps the Inbox recipe thread populated when more than one page of updates a
     row(1, "Mia", "human", { kind: "needs-you", text: "Decision in the list" }),
     row(2, "human", "Mia", { kind: "update", text: "First reply", unread: false }),
   ];
-  const p = await openInbox(false, recipePane("inbox"));
+  const p = await openInbox(false, INBOX_RECIPE);
   await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(1));
   await openThread(p);
   await waitFor(() => expect(el(p, "log").textContent).toContain("First reply"));
@@ -4487,7 +4489,7 @@ it("serves the private canonical Inbox fork and falls back to built-in after its
   const builtinPath = join(temp, "builtin", "panes", "inbox.html");
   mkdirSync(join(temp, "private", "panes"), { recursive: true });
   mkdirSync(join(temp, "builtin", "panes"), { recursive: true });
-  writeFileSync(privatePath, recipePane("inbox"));
+  writeFileSync(privatePath, INBOX_RECIPE);
   writeFileSync(builtinPath, PANE_WITHOUT_GIFS);
   messages.forEach((message) => {
     message.kind = "needs-you";

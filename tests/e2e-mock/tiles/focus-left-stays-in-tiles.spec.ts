@@ -97,7 +97,7 @@ const focusedFrame = (page: Page) =>
       "outside",
   );
 
-test("⌥⌘← from a clicked tab focuses the tile to the left, not outside the tiles", async ({
+test("⌥⌘← from a clicked tab focuses the tile to the left, not outside the tiles @p0", async ({
   page,
 }) => {
   const order = await open(page);
@@ -109,7 +109,7 @@ test("⌥⌘← from a clicked tab focuses the tile to the left, not outside the
   await expect.poll(() => focusedFrame(page)).toBe(order[1]);
 });
 
-test("⌥⌘← and ⌥⌘→ at the edge keep focus in the tile", async ({ page }) => {
+test("⌥⌘← and ⌥⌘→ at the edge keep focus in the tile @p0", async ({ page }) => {
   const order = await open(page);
   await selectedTab(page, order[0]).click();
   await page.keyboard.press("Meta+Alt+ArrowLeft");

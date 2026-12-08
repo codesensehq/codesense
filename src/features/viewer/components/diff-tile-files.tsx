@@ -10,9 +10,9 @@ type Letter = "M" | "A" | "D" | "R";
 
 const LETTER_TONE: Record<Letter, string> = {
   M: "text-warning",
-  A: "text-green-500",
+  A: "text-[color:var(--cs-status-added)]",
   D: "text-destructive",
-  R: "text-blue-400",
+  R: "text-[color:var(--cs-status-renamed)]",
 };
 const LETTER_NAME: Record<Letter, string> = {
   M: "Modified",
@@ -56,7 +56,7 @@ function ChangeBar({ added, removed }: { added: number; removed: number }) {
       {[0, 1, 2, 3, 4].map((i) => (
         <span
           key={i}
-          className={`h-2 w-1.5 rounded-[1px] ${i < green ? "bg-green-500" : "bg-red-500"}`}
+          className={`h-2 w-1.5 rounded-[1px] ${i < green ? "bg-[var(--cs-status-added)]" : "bg-[var(--cs-status-deleted)]"}`}
         />
       ))}
     </span>
@@ -106,7 +106,7 @@ export function DiffFileList({
                     <span className="min-w-0 flex-1 truncate">{basename(f.path)}</span>
                     {(f.added !== undefined || f.removed !== undefined) && (
                       <span className="flex-none tabular-nums text-muted-foreground">
-                        <span className="text-green-500">+{f.added ?? 0}</span>{" "}
+                        <span className="text-[color:var(--cs-status-added)]">+{f.added ?? 0}</span>{" "}
                         <span className="text-destructive">−{f.removed ?? 0}</span>
                       </span>
                     )}

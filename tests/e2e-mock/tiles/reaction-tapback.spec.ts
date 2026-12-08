@@ -121,7 +121,7 @@ async function expectNotClipped(page: Page, tb: Locator, corner: "top-left" | "t
 }
 
 test.describe("tapbacks on the agent chat's thread", () => {
-  test("sit on the bubble's top-left corner on your message, top-right on another's", async ({
+  test("sit on the bubble's top-left corner on your message, top-right on another's @p1", async ({
     page,
   }) => {
     const { row, bubble } = await bootOverlay(page);
@@ -139,7 +139,7 @@ test.describe("tapbacks on the agent chat's thread", () => {
     expect(a.x + a.width).toBeLessThanOrEqual(b.x + 0.5);
   });
 
-  test("are labelled by emoji and names, and count only more than one reactor", async ({
+  test("are labelled by emoji and names, and count only more than one reactor @p1", async ({
     page,
   }) => {
     const { row } = await bootOverlay(page);
@@ -151,7 +151,7 @@ test.describe("tapbacks on the agent chat's thread", () => {
     await expect(row(MINE).locator(".ibx-tapback").getByTestId("tapback-count")).toHaveCount(0);
   });
 
-  test("take focus, show a focus ring, and open the names with Enter or Space", async ({
+  test("take focus, show a focus ring, and open the names with Enter or Space @p1", async ({
     page,
   }) => {
     const { row } = await bootOverlay(page);
@@ -194,7 +194,7 @@ test.describe("tapbacks on the agent chat's thread", () => {
     await expect(names.getByRole("button", { name: "Remove your reaction" })).toBeVisible();
   });
 
-  test("on your own message, a click lists names and offers no way to add one", async ({
+  test("on your own message, a click lists names and offers no way to add one @p1", async ({
     page,
   }) => {
     const { row } = await bootOverlay(page);
@@ -206,7 +206,7 @@ test.describe("tapbacks on the agent chat's thread", () => {
     await expect(row(MINE).getByRole("button", { name: /^React to/ })).toHaveCount(0);
   });
 
-  test("keep the add button and the All emoji picker reachable on another's message", async ({
+  test("keep the add button and the All emoji picker reachable on another's message @p1", async ({
     page,
   }) => {
     const { row } = await bootOverlay(page);
@@ -277,7 +277,7 @@ async function contrastOf(el: Locator, ground: Locator = el) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`bubble text reads at 4.5:1 on yours and on everyone else's (${scheme})`, async ({
+  test(`bubble text reads at 4.5:1 on yours and on everyone else's (${scheme}) @p1`, async ({
     page,
   }) => {
     const { row, bubble } = await bootOverlay(page, scheme);
@@ -382,7 +382,9 @@ async function bootWorkspaceChat(page: Page, scheme: "light" | "dark" = "dark") 
 }
 
 test.describe("tapbacks on the workspace chat", () => {
-  test("sit on the bubble's top-right corner on another's, top-left on yours", async ({ page }) => {
+  test("sit on the bubble's top-right corner on another's, top-left on yours @p1", async ({
+    page,
+  }) => {
     const { row, bubble } = await bootWorkspaceChat(page);
     const theirs = row(1).locator(".ibx-tapback");
     await expect(theirs).toHaveCount(2);
@@ -395,7 +397,7 @@ test.describe("tapbacks on the workspace chat", () => {
     expect((await box(bubble(2))).x).toBeGreaterThan((await box(bubble(1))).x);
   });
 
-  test("are labelled, counted, focusable and open the names with Enter", async ({ page }) => {
+  test("are labelled, counted, focusable and open the names with Enter @p1", async ({ page }) => {
     const { row } = await bootWorkspaceChat(page);
     const tb = row(1).locator(".ibx-tapback").first();
     await expect(tb).toHaveAttribute("aria-label", /^🎉 by you and reviewer$/);
@@ -406,7 +408,7 @@ test.describe("tapbacks on the workspace chat", () => {
   });
 
   for (const scheme of ["light", "dark"] as const) {
-    test(`bubble text reads at 4.5:1 on yours and on everyone else's (${scheme})`, async ({
+    test(`bubble text reads at 4.5:1 on yours and on everyone else's (${scheme}) @p1`, async ({
       page,
     }) => {
       const { row, bubble } = await bootWorkspaceChat(page, scheme);

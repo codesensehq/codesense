@@ -2433,7 +2433,7 @@
         const pane = $("inbox");
         const human = "human";
         // Reactions (the strip, the chips and the toggle) are the kit's, shared with agent and party chat.
-        const rxKit = cs.kit.chat.reactions;
+        const rxKit = cs.kit?.chat?.reactions;
         let reactionRecents = [],
           skinTone = 0,
           agentDefinitions = [];

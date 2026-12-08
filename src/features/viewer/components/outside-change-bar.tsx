@@ -25,7 +25,7 @@ export function OutsideChangeBar({
     <div
       role="alert"
       data-testid="outside-change-bar"
-      className="flex items-center gap-2 border-b border-[var(--border)] bg-amber-500/10 px-2.5 py-1 text-xs"
+      className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--cs-warning-bg)] px-2.5 py-1 text-xs"
     >
       <span className="min-w-0 flex-1 truncate">
         {name === OUTSIDE_WRITER
