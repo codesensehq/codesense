@@ -100,7 +100,6 @@ import { requestSendList } from "@/features/shell/file-area/file-area-send";
 import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
-  revealCollapsedTerminal,
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
 import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
@@ -1601,16 +1600,11 @@ const shortcutActions: readonly ShortcutAction[] = [
         const { teamKey, workspace } = getActiveWorkspaceContext();
         if (teamKey === NO_TEAM_SENTINEL) return;
         const store = useViewerStore.getState();
-        // The bar (and its 1..9 legend) stays on screen with the CLI closed: a jump
-        // to a chip that exists reopens the panel in place, like clicking that chip
-        // — even the already-focused one, which the store reports as no move.
-        const reopened =
-          store.trayOrderByTeam[teamKey]?.[i] !== undefined && revealCollapsedTerminal();
         let jumped = false;
         recordContextChange("nav", () => {
           jumped = store.jumpToTrayIndex(teamKey, i);
         });
-        if (jumped || reopened) focusActiveWorkspaceTerminal(teamKey);
+        if (jumped) focusActiveWorkspaceTerminal(teamKey);
         // A blocked jump (already on that chip / out of range) flashes the active
         // tile; in the empty/minimized-roster state there is no tile to cue, so
         // the helper resolves nothing and the flash is a safe no-op.

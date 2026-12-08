@@ -137,10 +137,10 @@ describe("reopenSoftClosedWorkspace (PT-10 AC-4/AC-17)", () => {
   });
 });
 
-describe("reopenSoftClosedWorkspace — SW-FX-35 tray pair coherence (AC-3)", () => {
+describe("reopenSoftClosedWorkspace — leaves the bottom pane alone", () => {
   beforeEach(reset);
 
-  it("restores into a visible tray even when layoutMode drifted to 'viewer' while minimized", () => {
+  it("restores with the pane hidden: it stays hidden", () => {
     seedTerminalTabs(repo, "30-10", ["s1"]);
     useViewerStore.setState({
       layoutMode: "shared",
@@ -154,11 +154,11 @@ describe("reopenSoftClosedWorkspace — SW-FX-35 tray pair coherence (AC-3)", ()
     useViewerStore.getState().reopenSoftClosedWorkspace(repo, "30-10");
 
     const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).not.toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
+    expect(s.layoutMode).toBe("viewer");
   });
 
-  it("AC-4: restore respects lastTerminalMode === 'console'", () => {
+  it("restore leaves a hidden pane hidden, whatever its last mode was", () => {
     seedTerminalTabs(repo, "30-10", ["s1"]);
     useViewerStore.setState({
       layoutMode: "viewer",
@@ -166,7 +166,8 @@ describe("reopenSoftClosedWorkspace — SW-FX-35 tray pair coherence (AC-3)", ()
     });
     useViewerStore.getState().closeWorkspace(repo, "30-10");
     useViewerStore.getState().reopenSoftClosedWorkspace(repo, "30-10");
-    expect(useViewerStore.getState().layoutMode).toBe("console");
+    expect(useViewerStore.getState().layoutMode).toBe("viewer");
+    expect(useViewerStore.getState().lastTerminalMode).toBe("console");
   });
 });
 

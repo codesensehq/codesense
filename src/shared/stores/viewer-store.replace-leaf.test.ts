@@ -178,27 +178,27 @@ describe("replaceFocusedLeafWorkspace — fallbacks (no replaceable leaf)", () =
   });
 });
 
-describe("replaceFocusedLeafWorkspace — SW-FX-35 tray pair coherence (AC-3b)", () => {
-  it("restores into a visible tray from a cold viewer layoutMode", () => {
+describe("replaceFocusedLeafWorkspace — leaves the bottom pane alone", () => {
+  it("from a hidden pane, the pane stays hidden", () => {
     useViewerStore.setState({ layoutMode: "viewer", lastTerminalMode: "shared" });
     useViewerStore.getState().replaceFocusedLeafWorkspace(TEAM, M);
     const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).not.toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
+    expect(s.layoutMode).toBe("viewer");
   });
 
-  it("the tray-chip / keyboard route (activateTrayWorkspace) also satisfies the pair", () => {
+  it("the tray-chip / keyboard route (activateTrayWorkspace) leaves a hidden pane hidden", () => {
     // M is soft-closed (seeded in beforeEach) → activateTrayWorkspace, the entry
     // for chip click / Cmd+1..9 / flip-to-last, routes a minimized workspace to
-    // replaceFocusedLeafWorkspace. From a cold viewer state it must show the tray.
+    // replaceFocusedLeafWorkspace. From a hidden pane it must leave the pane hidden.
     useViewerStore.setState({
       layoutMode: "viewer",
       lastTerminalMode: "console",
     });
     useViewerStore.getState().activateTrayWorkspace(TEAM, M);
     const s = useViewerStore.getState();
-    expect(s.terminalVisible).toBe(true);
-    expect(s.layoutMode).toBe("console"); // AC-4: respects lastTerminalMode
+    expect(s.terminalVisible).toBe(false);
+    expect(s.layoutMode).toBe("viewer");
   });
 
   it("does not clobber the split that replaceFocusedLeafWorkspace builds (foregroundLayout intact)", () => {

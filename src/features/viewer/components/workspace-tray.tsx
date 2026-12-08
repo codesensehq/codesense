@@ -40,7 +40,6 @@ import { useTrayReorder } from "../hooks/use-tray-reorder";
 import { closeWorkspace, endWorkspace, hideWorkspace, useCloseVerb } from "../lib/terminal-close";
 import {
   activateAndFocusTrayWorkspace,
-  revealCollapsedTerminal,
   selectAndResumeEpicRail,
   subscribeForegroundWorkspaceActivation,
 } from "../lib/focus-cascade";
@@ -1081,9 +1080,8 @@ export function WorkspaceTray({
       chipArea.removeEventListener("touchstart", stopFollowing);
     };
   }, [chipArea, teamKey, activeWorkspaceId, measureKey, explicitActivation]);
-  // Picking a workspace on the bar while the CLI is closed brings the panel back.
+  // Picking a workspace leaves the panes as they are.
   const selectWorkspace = (id: string) => {
-    revealCollapsedTerminal();
     // One call activates AND focuses the workspace's terminal.
     activateAndFocusTrayWorkspace(teamKey, id);
     if (!seenCoachmark) markCoachmarkSeen(); // the gesture's been used
@@ -1207,10 +1205,6 @@ export function WorkspaceTray({
       railEntry.members.map((m) => m.workspace),
       mru,
     );
-    // With the CLI closed, an epic that resumed a workspace brings the panel back
-    // (its focus lands a frame later, once the terminal is visible). One with
-    // nothing to resume only moves the selection.
-    if (activated) revealCollapsedTerminal();
     if (activated && !seenCoachmark) markCoachmarkSeen();
   };
 

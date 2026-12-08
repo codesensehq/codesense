@@ -471,8 +471,8 @@ describe("WorkspaceTray — a workspace pill wears no epic hue", () => {
   });
 });
 
-describe("WorkspaceTray — picking an epic while the CLI is closed", () => {
-  it("an epic that resumes a workspace reopens the panel to it", () => {
+describe("WorkspaceTray — picking an epic while the CLI is closed leaves it closed", () => {
+  it("an epic that resumes a workspace leaves the panel closed", () => {
     useViewerStore.setState({
       layoutMode: "viewer",
       terminalVisible: false,
@@ -482,8 +482,8 @@ describe("WorkspaceTray — picking an epic while the CLI is closed", () => {
     fireEvent.click(document.querySelector('[data-epic-rail-pill="beta"]')!);
     const s = useViewerStore.getState();
     expect(s.activeWorkspace[TEAM]).toBe(B1);
-    expect(s.layoutMode).toBe("shared");
-    expect(s.terminalVisible).toBe(true);
+    expect(s.layoutMode).toBe("viewer");
+    expect(s.terminalVisible).toBe(false);
   });
 });
 
@@ -987,6 +987,8 @@ describe("a pill click in the tray", () => {
     vi.useFakeTimers();
     try {
       useViewerStore.getState().setAgentsPaneTeamHidden(TEAM, true);
+      // The reveal asks only of a pane that is already open.
+      useViewerStore.setState({ layoutMode: "shared", terminalVisible: true });
       renderTray();
       const button = document.querySelector(`[data-tray-chip="${B}"] button`) as HTMLElement;
       fireEvent.click(button);
