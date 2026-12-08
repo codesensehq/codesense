@@ -4,15 +4,17 @@
  * dropped, or it was ended elsewhere): the tab stays in its tile, so the body says so with the
  * ended bar's Restart and Close, not a blank body under a tab named by its session id.
  *
- * Restart starts a new shell in the same tab: the tile's cell, the team's active workspace. The
- * ended session's folder is not known here, so the new shell starts in that workspace's own.
+ * Restart starts a new shell in the same tile and slot, named as the ended one was and in its
+ * folder and workspace when a layout listed it earlier in this run; otherwise in the team's
+ * starting workspace's own folder (after an app restart nothing remembers the ended shell).
  */
 import { useEffect, useState } from "react";
 
+import { rememberedShellOf } from "@/features/viewer/lib/tab-names-by-session";
 import { openNewShellInTile } from "@/features/viewer/lib/tile-new-shell";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { closeTab } from "@/shared/tiling/tile-tabs";
+import { closeTab, moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { TerminalEndedBar } from "./terminal-ended-bar";
 
@@ -69,9 +71,21 @@ export function EndedShellBody({ teamKey, tabId }: { teamKey: string; tabId: str
     setBusy(true);
     setFailed(false);
     try {
-      // The new shell joins the same tile, next to the ended one, which then goes.
-      if (await openNewShellInTile(teamKey, { cell })) dropTab(teamKey, cell, tabId);
-      else setFailed(true);
+      // The new shell takes the ended tab's name, folder and workspace when they are known, and
+      // its slot in the tile, in front.
+      const cells = () => cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+      const before = tabsOf(cells(), cell).keys;
+      const was = rememberedShellOf(tabId);
+      const opened = await openNewShellInTile(teamKey, { cell }, was);
+      const fresh = tabsOf(cells(), cell).keys.find((key) => !before.includes(key));
+      if (!opened || !fresh) {
+        setFailed(true);
+      } else {
+        const slot = before.indexOf(tabId);
+        dropTab(teamKey, cell, tabId);
+        if (slot >= 0)
+          useTileCellTabs.getState().update(teamKey, (c) => moveTab(c, cell, fresh, slot));
+      }
     } finally {
       setBusy(false);
     }

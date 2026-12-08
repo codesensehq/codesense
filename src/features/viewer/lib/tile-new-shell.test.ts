@@ -310,6 +310,26 @@ describe("a new shell into a tile", () => {
     expect(opened()).toHaveLength(2);
   });
 
+  it("restarts a shell with its name and folder, in the workspace it ran in", async () => {
+    seed();
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2")] },
+      activeWorkspace: { [TEAM]: "w1" },
+    });
+    await expect(
+      openNewShellInTile(
+        TEAM,
+        { cell: BOARD },
+        { name: "Trevor's terminal", cwd: "/w2/sub", workspaceId: "w2" },
+      ),
+    ).resolves.toBe(true);
+    expect(terminalHost().opened[0]).toMatchObject({
+      workspace: `${TEAM}|w2`,
+      name: "Trevor's terminal",
+      spawn: { targetCwd: "/w2/sub" },
+    });
+  });
+
   it("says why on the status line when the team has no open workspace", async () => {
     seed();
     useViewerStore.setState({ workspaces: { [TEAM]: [] }, activeWorkspace: {} });

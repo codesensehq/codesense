@@ -55,12 +55,25 @@ const STARTED_WITHIN_MS = 10_000;
  * on screen, no active workspace to start the shell in, or a start or move that was refused (the
  * status line says why a move was).
  */
-export function openNewShellInTile(teamKey: string, target: TileTarget): Promise<boolean> {
-  return openStartedInTile(teamKey, target, "a shell", async (workspaceId) => {
-    const tab = createTerminalTab();
-    await useViewerStore.getState().addTerminalTab(teamKey, tab, workspaceId);
-    return tab.sessionId;
-  });
+export function openNewShellInTile(
+  teamKey: string,
+  target: TileTarget,
+  /** A shell that is restarting: its name, its folder and the workspace it ran in. */
+  again?: { name?: string; cwd?: string; workspaceId?: string },
+): Promise<boolean> {
+  return openStartedInTile(
+    teamKey,
+    target,
+    "a shell",
+    async (workspaceId) => {
+      const tab = { ...createTerminalTab(), ...(again?.name ? { name: again.name } : {}) };
+      await useViewerStore
+        .getState()
+        .addTerminalTab(teamKey, tab, workspaceId, again?.cwd ? { cwd: again.cwd } : undefined);
+      return tab.sessionId;
+    },
+    again?.workspaceId,
+  );
 }
 
 /**
@@ -85,9 +98,10 @@ export function openNewAgentInTile(
 /** The workspace of `teamKey` a new terminal starts in: the active one, else (when none is active
  *  or the active one is no longer open, as a group outside any workspace has) the first open one.
  *  Null when the team has no open workspace. */
-function startingWorkspaceOf(teamKey: string): string | null {
+function startingWorkspaceOf(teamKey: string, preferred?: string): string | null {
   const s = useViewerStore.getState();
   const open = s.workspaces[teamKey] ?? [];
+  if (preferred && open.some((w) => w.id === preferred)) return preferred;
   const active = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
   return open.find((w) => w.id === active)?.id ?? open[0]?.id ?? null;
 }
@@ -101,13 +115,14 @@ async function openStartedInTile(
   target: TileTarget,
   what: string,
   start: (workspaceId: string) => Promise<string>,
+  preferredWorkspace?: string,
 ): Promise<boolean> {
   if (!tileKeysOn() || !selectScopeTileRoot(useViewerStore.getState(), teamKey)) return false;
   const failed = () => {
     postStatusLine({ kind: "info", text: `Couldn't open ${what} in this tile` });
     return false;
   };
-  const workspaceId = startingWorkspaceOf(teamKey);
+  const workspaceId = startingWorkspaceOf(teamKey, preferredWorkspace);
   if (!workspaceId) {
     // A press always says what it did: with no open workspace there is nowhere to start one.
     postStatusLine({

@@ -106,6 +106,16 @@ test("a terminal opened with a name shows it on its tab, not its session id @p0"
   const tab = page.locator(`[data-tile-tab="${session}"] [role="tab"]:visible`);
   await expect(tab).toContainText("Trevor's terminal");
   await expect(tab).not.toContainText("shell-");
+  // Outside the tile tab bar (a status line, the Workspaces list, the pinned edge) only the tab
+  // face names it.
+  const named = await page.evaluate(
+    async ([module, team, key]) => {
+      const { tileNameOf } = await import(/* @vite-ignore */ module);
+      return tileNameOf(team, key) as string;
+    },
+    ["/src/features/viewer/lib/tile-key-actions.ts", TEAM_KEY, session] as const,
+  );
+  expect(named).toBe("Trevor's terminal");
 });
 
 test("a shell tab whose session is gone shows Ended with Restart and Close @p0", async ({

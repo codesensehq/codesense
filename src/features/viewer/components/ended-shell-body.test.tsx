@@ -10,6 +10,7 @@ const shell = vi.hoisted(() => ({ open: vi.fn() }));
 vi.mock("@/features/viewer/lib/tile-new-shell", () => ({ openNewShellInTile: shell.open }));
 
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { GONE_AFTER_MS, EndedShellBody, useShellGone } from "./ended-shell-body";
@@ -17,17 +18,31 @@ import { GONE_AFTER_MS, EndedShellBody, useShellGone } from "./ended-shell-body"
 const TEAM = "acme:default";
 const KEY = "shell-mcp-1";
 const CELL = "doc:acme:default/board.html";
+const OTHER = "doc:acme:default/other.md";
 
 beforeEach(() => {
   vi.useFakeTimers();
-  shell.open.mockReset().mockResolvedValue(true);
+  // A shell that opens joins the tile after its last tab, as a new one does.
+  shell.open.mockReset().mockImplementation(async (team: string, target: { cell: string }) => {
+    useTileCellTabs.getState().update(team, (c) => {
+      const held = c.get(target.cell)!;
+      return new Map(c).set(target.cell, {
+        keys: [...held.keys, "shell-new"],
+        active: "shell-new",
+      });
+    });
+    return true;
+  });
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [{ id: "w1", kind: "generic", cwd: "/w1" }] } as never,
+  });
   useViewerStore.setState({
     terminalLayout: { ...useViewerStore.getState().terminalLayout, hydrated: true },
   });
   useTileCellTabs.setState({ byTeam: {} });
   useTileCellTabs
     .getState()
-    .update(TEAM, () => new Map([[CELL, { keys: [CELL, KEY], active: KEY }]]));
+    .update(TEAM, () => new Map([[CELL, { keys: [CELL, KEY, OTHER], active: KEY }]]));
 });
 afterEach(() => vi.useRealTimers());
 
@@ -60,16 +75,36 @@ describe("EndedShellBody", () => {
     render(<EndedShellBody teamKey={TEAM} tabId={KEY} />);
     expect(screen.getByText("Ended")).toBeTruthy();
     fireEvent.click(screen.getByTestId("terminal-ended-close"));
-    expect(useTileCellTabs.getState().byTeam[TEAM]?.get(CELL)?.keys).toEqual([CELL]);
+    expect(useTileCellTabs.getState().byTeam[TEAM]?.get(CELL)?.keys).toEqual([CELL, OTHER]);
   });
 
-  it("Restart starts a new shell in the same tile, then drops the ended tab", async () => {
+  it("Restart starts a new shell with the ended one's name, folder and workspace, in its slot", async () => {
+    const layout = useViewerStore.getState().terminalLayout;
+    useViewerStore.setState({
+      terminalLayout: {
+        ...layout,
+        byKey: {
+          [workspaceKey(TEAM, { id: "w1" })]: {
+            tabs: [{ id: KEY, sessionId: KEY, name: "Trevor's terminal", cwd: "/w1/sub" }],
+          },
+        },
+      },
+    } as never);
     render(<EndedShellBody teamKey={TEAM} tabId={KEY} />);
     await act(async () => {
       fireEvent.click(screen.getByTestId("terminal-ended-restart"));
     });
-    expect(shell.open).toHaveBeenCalledWith(TEAM, { cell: CELL });
-    expect(useTileCellTabs.getState().byTeam[TEAM]?.get(CELL)?.keys).toEqual([CELL]);
+    expect(shell.open).toHaveBeenCalledWith(
+      TEAM,
+      { cell: CELL },
+      { name: "Trevor's terminal", cwd: "/w1/sub", workspaceId: "w1" },
+    );
+    // The new shell sits where the ended one was, and the ended one is gone.
+    expect(useTileCellTabs.getState().byTeam[TEAM]?.get(CELL)?.keys).toEqual([
+      CELL,
+      "shell-new",
+      OTHER,
+    ]);
   });
 
   it("keeps the tab and says the restart failed when no shell opened", async () => {
@@ -79,6 +114,6 @@ describe("EndedShellBody", () => {
       fireEvent.click(screen.getByTestId("terminal-ended-restart"));
     });
     expect(screen.getByText("Restart failed")).toBeTruthy();
-    expect(useTileCellTabs.getState().byTeam[TEAM]?.get(CELL)?.keys).toEqual([CELL, KEY]);
+    expect(useTileCellTabs.getState().byTeam[TEAM]?.get(CELL)?.keys).toEqual([CELL, KEY, OTHER]);
   });
 });
