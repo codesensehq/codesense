@@ -32,7 +32,7 @@ import {
 } from "@/shared/lib/xterm-webgl-diag";
 import { terminalManager, type DisplayHandle } from "@/shared/terminal/terminal-manager";
 import { holdForTerminalServer } from "@/features/shell/lib/terminal-server";
-import { isFreshOpen } from "@/shared/lib/terminal-open";
+import { hasPainted, isFreshOpen, notePainted } from "@/shared/lib/terminal-open";
 import { TerminalSlot } from "@/shared/terminal/terminal-slot";
 import { useChatCovers } from "@/features/viewer/stores/agent-inbox-rail-store";
 import {
@@ -317,8 +317,14 @@ function ShellTerminalPanelBody({
     },
     [markFailed, markPaneReady, onRetry],
   );
-  const restoring = useMemo(() => !isFreshOpen(sessionId), [sessionId]);
-  const evictedRestore = useEvictedRestore(sessionId, visible, onEnsured);
+  // Only a session that never painted in this run is being restored: a painted one is live, so a
+  // remount of its pane or a rebuild of its display is not.
+  const restoring = useMemo(() => !isFreshOpen(sessionId) && !hasPainted(sessionId), [sessionId]);
+  useEffect(() => {
+    if (startup.phase === "painted") notePainted(sessionId);
+  }, [sessionId, startup.phase]);
+  // The chat covering the tab hides its terminal: a rebuild under it is not shown.
+  const evictedRestore = useEvictedRestore(sessionId, visible && !covered, onEnsured);
 
   // The first frame counts as painted only once the slot measured the display
   // at its real size, so a new terminal never shows a wrong-width first frame.
@@ -579,7 +585,7 @@ function ShellTerminalPanelBody({
         onStateChange={onFindStateChange}
         displayGeneration={evictedRestore.generation}
       />
-      {evictedRestore.label && (
+      {evictedRestore.label && !hasPainted(sessionId) && (
         <PaneStartupOverlay
           phase="starting"
           failure={null}

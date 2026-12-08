@@ -154,6 +154,8 @@
 }
 .ibx-split-term {
   position: relative;
+  /* Its own stacking context: nothing inside the terminal (an overlay's z-index) paints over the chat. */
+  isolation: isolate;
   flex: 1;
   min-width: 0;
   min-height: 0;
