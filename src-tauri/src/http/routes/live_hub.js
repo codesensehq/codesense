@@ -4,6 +4,10 @@
   if (!c) return;
   c.files = {};
   ['list','read','move','delete','create'].forEach(function(operation){c.files[operation]=function(args){return c.invoke('files.'+operation,args||{});};});
+  c.mcp = {
+    tools: function(server){return c.invoke('mcp.tools',{server:server});},
+    call: function(server,tool,args){return c.invoke('mcp.call',{server:server,tool:tool,args:args||{}});}
+  };
   c.records = {};
   ['collections','list','read','search','history','readAt','create','write','setFields','delete','restore'].forEach(function(operation){c.records[operation]=function(args){return c.invoke('records.'+operation,args||{});};});
   var topics = new Map(), visible = false, visibilityKnown = false, badgeLive = false;

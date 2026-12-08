@@ -14,6 +14,7 @@ import {
 import { verbDispatch, verbAnswer, verbSettle, type VerbCaller } from "../lib/verb-dispatch";
 import { updateDashboardPolicy } from "../lib/verb-policy";
 import { VerbConfirmationContext } from "./verb-confirmation-context";
+import { isGrantDenial, mcpCallError } from "../lib/mcp-call";
 
 /** The native dispatcher owns admission; admitted handlers remain in the host bridge. */
 export function useActionGate(
@@ -24,18 +25,20 @@ export function useActionGate(
   const frameId = useMemo(() => crypto.randomUUID(), [filePath]);
   const requestConfirmation = useContext(VerbConfirmationContext);
   const runGatedAction = useCallback(
-    async (
+    async function gated(
       command: unknown,
       args: unknown,
       identity?: FrameCallIdentity,
       options?: { confirmInHost?: boolean; isCurrent?: () => boolean },
-    ): Promise<unknown> => {
+    ): Promise<unknown> {
       const grant = ctx?.frame ? await resolveFrameCall(ctx.frame, identity) : undefined;
       const docPath = ctx?.docPath ?? filePath ?? "";
       const callContext: BridgeContext = {
         ...ctx,
         docPath,
         ...(grant ? { frameGrant: grant } : {}),
+        // `mcp.call` runs a `codesense` tool as its twin page verb, through this same gate.
+        runVerb: (innerVerb: string, innerArgs: unknown) => gated(innerVerb, innerArgs, identity),
       };
       const verb = String(command);
       const resolvedArgs = grant ? await resolveBridgeCommandArgs(verb, args, callContext) : args;
@@ -67,6 +70,11 @@ export function useActionGate(
             scope: kind,
           };
       const admission = await verbDispatch(caller, verb, resolvedArgs);
+      if (admission.status === "deny" && verb.startsWith("mcp.") && isGrantDenial(admission.reason))
+        return mcpCallError(
+          "not-granted",
+          "This page does not hold the capability for that server.",
+        );
       if (admission.status === "deny")
         throw new Error(
           admission.reason === "not-allowed" ? "denied: not-allowed" : admission.reason,

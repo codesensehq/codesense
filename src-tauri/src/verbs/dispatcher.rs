@@ -297,7 +297,7 @@ fn check_capability(
     let holds = |cap: &str| grant_holds(grant, &caller.slot, scope, team_safe, cap);
     if !(spec.name == "records.collections"
         && (holds("records:read:own") || holds("records:read:team")))
-        && !holds(spec.required_capability(caller, args))
+        && !holds(&spec.required_capability(caller, args))
     {
         return Err("denied: grant");
     }

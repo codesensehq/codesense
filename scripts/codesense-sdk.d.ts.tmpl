@@ -360,6 +360,15 @@ declare namespace CodesenseSdk {
         ? Operation
         : never]: VerbMethods[V];
     };
+    /** MCP tools under the `mcp:call:<server>` grant; `"codesense"` is the app's own MCP. */
+    readonly mcp: {
+      tools(server: string): ReturnType<VerbMethods["mcp.tools"]>;
+      call(
+        server: string,
+        tool: string,
+        args?: Record<string, unknown>,
+      ): ReturnType<VerbMethods["mcp.call"]>;
+    };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
         ? Operation

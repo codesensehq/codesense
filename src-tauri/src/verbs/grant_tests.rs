@@ -7,7 +7,7 @@ use serde_json::json;
 fn all_registered_verbs_name_a_grantable_capability() {
     for verb in builtin_registry().all() {
         assert!(
-            capabilities::known(&verb.grant),
+            capabilities::known(&verb.grant) || verb.grant == capabilities::MCP_CALL_GRANT,
             "{} names unknown capability {:?}",
             verb.name,
             verb.grant
@@ -787,4 +787,65 @@ fn a_page_can_declare_a_well_formed_mcp_call_capability() {
     assert!(crate::panes::DashboardDeclaration::from_html(bad)
         .validate()
         .is_err());
+}
+
+/// `mcp.tools` and `mcp.call` ask for the grant of the server they name, and a missing or
+/// malformed server asks for one no frame holds.
+#[test]
+fn the_mcp_verbs_need_the_grant_of_the_server_they_name() {
+    let registry = builtin_registry();
+    let store = FrameStore::default();
+    let mut record = store.mint(
+        9321,
+        FrameGrant {
+            frame_id: String::new(),
+            principal: "human".into(),
+            dashboard: "board".into(),
+            slot: "right-pane".into(),
+            team: None,
+            scope: "open".into(),
+        },
+        "/ctx".into(),
+        "/ctx/board.html".into(),
+        "/ctx".into(),
+        FramePolicy::default(),
+        None,
+    );
+    let caller = Caller::from(&record);
+    for verb in ["mcp.tools", "mcp.call"] {
+        let spec = registry.get(verb).unwrap();
+        assert_eq!(
+            spec.required_capability(&caller, &json!({"server":"gmail","tool":"x"})),
+            "mcp:call:gmail"
+        );
+        for args in [json!({}), json!({"server":7}), json!({"server":"Gm ail"})] {
+            let needed = spec.required_capability(&caller, &args);
+            assert!(!capabilities::known(&needed), "{verb} {args}: {needed}");
+        }
+        // Holding another server's grant, or the in-process one, is not enough.
+        record.effective_grant = vec!["mcp:call:codesense".into(), "mcp:call:other".into()];
+        assert_eq!(
+            Dispatcher::default().dispatch_frame(
+                &record,
+                verb,
+                json!({"server":"gmail","tool":"x"}),
+                &Policy::default(),
+                0
+            ),
+            Decision::Deny {
+                reason: "denied: grant".into()
+            }
+        );
+        record.effective_grant = vec!["mcp:call:gmail".into()];
+        assert!(matches!(
+            Dispatcher::default().dispatch_frame(
+                &record,
+                verb,
+                json!({"server":"gmail","tool":"x"}),
+                &Policy::default(),
+                0
+            ),
+            Decision::Admit { .. }
+        ));
+    }
 }

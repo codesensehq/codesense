@@ -42,7 +42,8 @@ impl Registry {
                 "processes",
                 "agent",
                 "commands",
-                "files"
+                "files",
+                "mcp"
             ]
             .contains(&module),
             "unknown resource module"
@@ -56,7 +57,8 @@ impl Registry {
     fn register_existing(&mut self, module: &str, mut spec: VerbSpec) {
         spec.module = module.into();
         assert!(
-            super::capabilities::known(&spec.grant),
+            super::capabilities::known(&spec.grant)
+                || spec.grant == super::capabilities::MCP_CALL_GRANT,
             "unknown capability {:?}",
             spec.grant
         );
@@ -227,6 +229,7 @@ fn capability_for_verb(name: &str) -> &'static str {
         "getWorkspaceStatus" | "setup" | "worktrees" => "repo:read",
         "getDependencyStatus" | "machines" | "setupState" => "machines:read",
         "setModelRate" => "accounts:manage",
+        "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -237,7 +240,22 @@ fn capability_for_verb(name: &str) -> &'static str {
 pub const HOST_ONLY: &str = "host-only";
 
 impl VerbSpec {
-    pub fn required_capability(&self, caller: &super::Caller, args: &Value) -> &str {
+    pub fn required_capability(
+        &self,
+        caller: &super::Caller,
+        args: &Value,
+    ) -> std::borrow::Cow<'_, str> {
+        use std::borrow::Cow;
+        // The `mcp.*` verbs need the grant for the server they name; a missing or malformed
+        // `server` names the family itself, which no frame holds.
+        if matches!(self.name.as_str(), "mcp.tools" | "mcp.call") {
+            return match args["server"].as_str() {
+                Some(server) if super::capabilities::valid_server_id(server) => {
+                    Cow::Owned(format!("{}{server}", super::capabilities::MCP_CALL_PREFIX))
+                }
+                _ => Cow::Borrowed(super::capabilities::MCP_CALL_GRANT),
+            };
+        }
         // A group's tree names every tile a person has arranged: those topics are the host's.
         if matches!(
             &*self.name,
@@ -246,12 +264,12 @@ impl VerbSpec {
             &args["topic"],
             Value::String(topic) if crate::live_hub::projection::host_only(topic)
         ) {
-            return HOST_ONLY;
+            return Cow::Borrowed(HOST_ONLY);
         }
         if matches!(self.name.as_str(), "subscribe" | "unsubscribe" | "page")
             && args["topic"] == "files"
         {
-            return "files:read";
+            return Cow::Borrowed("files:read");
         }
         if self.name.starts_with("records.")
             || (matches!(self.name.as_str(), "subscribe" | "unsubscribe" | "page")
@@ -266,10 +284,13 @@ impl VerbSpec {
                 })
                 .map(|s| s.collection.scope)
                 .unwrap_or(crate::records::Scope::Private);
-            return crate::records::binding::capability(scope, self.class == Class::Metadata);
+            return Cow::Borrowed(crate::records::binding::capability(
+                scope,
+                self.class == Class::Metadata,
+            ));
         }
         if matches!(&*self.name, "subscribe" | "unsubscribe" | "page") && args["topic"] == "pins" {
-            return "inbox:read:team";
+            return Cow::Borrowed("inbox:read:team");
         }
         // Where the human's messages to sessions stand, and the needs-you set that carries
         // their cards' text, read like the inbox they come from.
@@ -278,13 +299,13 @@ impl VerbSpec {
                 || args["topic"] == "messageDelivery"
                 || args["topic"] == "needsYou")
         {
-            if caller.scope == "team" {
+            Cow::Borrowed(if caller.scope == "team" {
                 "inbox:read:team"
             } else {
                 "inbox:read:all-teams"
-            }
+            })
         } else {
-            &self.grant
+            Cow::Borrowed(&self.grant)
         }
     }
 }
@@ -383,6 +404,17 @@ fn register_resources(registry: &mut Registry) {
             true,
         ),
     );
+    // The server is an argument, so admission asks for `mcp:call:<server>`; see
+    // `VerbSpec::required_capability`. Their twins are the MCP meta tools that find and call a tool.
+    for (name, twin) in [
+        ("mcp.tools", "codesense_search_tools"),
+        ("mcp.call", "codesense_call_tool"),
+    ] {
+        registry.register(
+            "mcp",
+            spec(name, Class::Read, false, Some(twin), None, false, false),
+        );
+    }
     for name in ["showMenu", "showPopover", "focusOut", "focusTerminal"] {
         registry.register_existing(
             "records",

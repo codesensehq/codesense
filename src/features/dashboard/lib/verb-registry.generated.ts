@@ -431,6 +431,26 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": null
   },
   {
+    "name": "mcp.call",
+    "class": "read",
+    "grant": "mcp:call:<server>",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "codesense_call_tool",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "mcp.tools",
+    "class": "read",
+    "grant": "mcp:call:<server>",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "codesense_search_tools",
+    "presentationOnlyReason": null
+  },
+  {
     "name": "modelRates",
     "class": "read",
     "grant": "sessions:read",

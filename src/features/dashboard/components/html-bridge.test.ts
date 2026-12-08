@@ -330,6 +330,8 @@ describe("HTML_BRIDGE_ALLOWLIST", () => {
       "machines",
       "markRead",
       "markUnread",
+      "mcp.call",
+      "mcp.tools",
       "modelRates",
       "moveWorkspace",
       "openAgentInbox",
