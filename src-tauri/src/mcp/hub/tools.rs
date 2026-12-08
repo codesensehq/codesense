@@ -34,6 +34,22 @@ pub struct McpApproveParams {
     pub id: String,
 }
 
+/// `mcp_import` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpImportParams {
+    /// `claude` (the default): the Claude config's servers. `agents`: the servers the active
+    /// team's agents name, resolved in the Claude config.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// `true` (the default) only lists what would be imported; `false` writes `ids`.
+    #[serde(default)]
+    pub dry_run: Option<bool>,
+    /// The ids to import, from a dry run's rows. Needed when `dry_run` is `false`.
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+}
+
 /// The active team's hub, over the `config/mcp-servers.yml` of its context repo.
 pub(crate) async fn active_hub(
     ctx: crate::commands::route_to_context::ActiveContext,
@@ -69,6 +85,9 @@ fn row(info: &ServerInfo) -> Value {
     if let Some(command) = &info.command {
         row["command"] = json!(command);
         row["env"] = json!(info.env);
+    }
+    if let Some(source) = &info.imported_from {
+        row["imported_from"] = json!(source);
     }
     row
 }
@@ -175,4 +194,129 @@ pub(crate) async fn call(
     hub.call(caller, server, tool, args)
         .await
         .map_err(|e| error(&e))
+}
+
+/// What `mcp_import` reads from: the Claude config and, for `agents`, the server names the
+/// team's agents list. Gathered by the caller, so this body is the same in tests.
+pub(crate) struct ImportSource {
+    pub(crate) claude: serde_json::Value,
+    pub(crate) agent_servers: Vec<String>,
+    /// Where a bare command is looked up.
+    pub(crate) dirs: Vec<std::path::PathBuf>,
+}
+
+/// The `mcp_import` body. A dry run returns `{source, servers:[row], unresolved?}`; an apply
+/// writes the chosen `ids` to the list file and returns `{written, skipped, notes}`. Never an
+/// env or header value.
+pub(crate) fn import(hub: &Hub, params: &McpImportParams, from: &ImportSource) -> Value {
+    use super::import;
+    let source = params.source.as_deref().unwrap_or("claude");
+    let (found, unresolved) = match source {
+        "claude" => (import::from_claude(&from.claude, &from.dirs), Vec::new()),
+        "agents" => import::from_agents(&from.claude, &from.agent_servers, &from.dirs),
+        _ => {
+            return json!({"status": "error", "message": "source must be claude or agents"});
+        }
+    };
+    let existing = match hub.ids() {
+        Ok(ids) => ids,
+        Err(message) => return json!({"status": "error", "message": message}),
+    };
+    if params.dry_run.unwrap_or(true) {
+        let rows: Vec<Value> = found
+            .iter()
+            .map(|f| import::row(f, existing.contains(&f.id)))
+            .collect();
+        let mut result = json!({"source": source, "servers": rows});
+        if !unresolved.is_empty() {
+            result["unresolved"] = json!(unresolved);
+        }
+        return json!({"status": "ok", "result": result});
+    }
+    let Some(ids) = params.ids.as_ref().filter(|ids| !ids.is_empty()) else {
+        return json!({"status": "error", "message": "name the ids to import; run a dry run first to see them"});
+    };
+    let mut entries = Vec::new();
+    let (mut written, mut skipped, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for id in ids {
+        let reason = match found.iter().find(|f| &f.id == id) {
+            None => Some("not found in the source".to_string()),
+            Some(_) if existing.contains(id) || written.contains(id) => {
+                Some("already in the hub".to_string())
+            }
+            Some(f) => match &f.blocked {
+                Some(reason) => Some(reason.clone()),
+                None => {
+                    let (entry, note) = import::entry(f, source);
+                    entries.push(entry);
+                    notes.extend(note);
+                    written.push(id.clone());
+                    None
+                }
+            },
+        };
+        if let Some(reason) = reason {
+            skipped.push(json!({"id": id, "reason": reason}));
+        }
+    }
+    if !entries.is_empty() {
+        let text = match std::fs::read_to_string(hub.file()) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(_) => {
+                return json!({"status": "error", "message": "mcp-servers.yml could not be read"})
+            }
+        };
+        let saved = import::append(&text, &entries).and_then(|out| {
+            if let Some(dir) = hub.file().parent() {
+                std::fs::create_dir_all(dir).map_err(|_| "the config folder could not be made")?;
+            }
+            let partial = hub.file().with_extension("yml.partial");
+            std::fs::write(&partial, out)
+                .and_then(|()| std::fs::rename(&partial, hub.file()))
+                .map_err(|_| "mcp-servers.yml could not be written".to_string())
+        });
+        if let Err(message) = saved {
+            return json!({"status": "error", "message": message});
+        }
+    }
+    json!({"status": "ok", "result": {
+        "written": written,
+        "skipped": skipped,
+        "notes": notes,
+        "file": "config/mcp-servers.yml",
+    }})
+}
+
+/// `mcp_import` for the active team: reads the Claude config (and, for `agents`, the team's
+/// agents) off the async threads, then runs [`import`].
+pub(crate) async fn import_active(
+    hub: std::sync::Arc<Hub>,
+    ctx: crate::commands::route_to_context::ActiveContext,
+    params: McpImportParams,
+) -> Value {
+    let done = crate::commands::await_blocking("mcp import", move || {
+        let claude = match super::import::claude_config_path() {
+            Some(path) => super::import::read_claude_config(&path)?,
+            None => Value::Null,
+        };
+        let mut agent_servers = Vec::new();
+        if params.source.as_deref() == Some("agents") {
+            let agents = crate::agents::service::list(&ctx.codesense_home, &ctx.principal(), false)
+                .map_err(|_| "the team's agents could not be read".to_string())?;
+            for found in agents {
+                if found.org == ctx.org_slug && ctx.team_name.as_deref() == Some(&found.team) {
+                    agent_servers.extend(found.agent.mcp.servers);
+                }
+            }
+        }
+        let from = ImportSource {
+            claude,
+            agent_servers,
+            dirs: super::import::search_dirs(),
+        };
+        Ok(import(&hub, &params, &from))
+    })
+    .await;
+    done.unwrap_or_else(|message| json!({"status": "error", "message": message}))
 }

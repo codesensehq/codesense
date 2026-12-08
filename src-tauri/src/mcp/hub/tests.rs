@@ -302,14 +302,15 @@ fn the_stored_value_is_json_with_a_kind() {
 }
 
 #[test]
-fn the_codesense_tool_list_gains_only_the_four_hub_tools() {
+fn the_codesense_tool_list_gains_only_the_five_hub_tools() {
     let names: Vec<String> = crate::mcp::handler::CodesenseHandler::served_tool_router()
         .list_all()
         .into_iter()
         .map(|t| t.name.to_string())
         .collect();
     let hub: Vec<&String> = names.iter().filter(|n| n.starts_with("mcp_")).collect();
-    assert_eq!(hub.len(), 4, "{hub:?}");
+    assert_eq!(hub.len(), 5, "{hub:?}");
+    assert!(names.contains(&"mcp_import".to_string()));
     assert!(names.contains(&"mcp_login".to_string()));
     assert!(names.contains(&"mcp_approve".to_string()));
     assert!(names.contains(&"mcp_list".to_string()));
@@ -1090,4 +1091,379 @@ async fn a_command_that_is_not_there_is_an_error_not_a_hang() {
         status.starts_with("Error: the command was not found"),
         "{status}"
     );
+}
+
+// ---- Import ----
+
+/// Fake secret values: none may show in any output or in the written file.
+const FAKE_SECRETS: [&str; 5] = [
+    "FAKE-SECRET-HEADER",
+    "FAKE-SECRET-QUERY",
+    "FAKE-SECRET-ENV",
+    "FAKE-SECRET-ARG",
+    "FAKE-SECRET-USERINFO",
+];
+
+fn claude_fixture() -> serde_json::Value {
+    // A URL that carries a fake password in its userinfo, put together here.
+    let userinfo_url = format!(
+        "https://user:{}@search.example/mcp?api_key=FAKE-SECRET-QUERY&region=eu#frag",
+        FAKE_SECRETS[4]
+    );
+    serde_json::json!({
+        "numStartups": 3,
+        "mcpServers": {
+            "Linear": {"type": "http", "url": "https://mcp.linear.example/mcp"},
+            "github": {
+                "type": "http",
+                "url": "https://api.github.example/mcp",
+                "headers": {"Authorization": "Bearer FAKE-SECRET-HEADER"}
+            },
+            "search_api": {
+                "type": "http",
+                "url": userinfo_url
+            },
+            "files": {
+                "type": "stdio",
+                "command": "fixture-mcp",
+                "args": ["--root", "/srv/data"],
+                "env": {"GITHUB_TOKEN": "FAKE-SECRET-ENV", "LOG_LEVEL": "debug"}
+            },
+            "leaky": {"command": "fixture-mcp", "args": ["--api-key", "FAKE-SECRET-ARG"]},
+            "gone": {"command": "not-on-any-path-mcp"},
+            "codesense": {"command": "fixture-mcp"}
+        },
+        "projects": {
+            "/work/b": {"mcpServers": {"notes": {"type": "sse", "url": "https://notes.example/sse"}}},
+            "/work/a": {"mcpServers": {"github": {"type": "http", "url": "https://other.example/mcp"}}}
+        }
+    })
+}
+
+/// A folder holding an executable `fixture-mcp`, as a PATH directory.
+fn bin_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture-mcp");
+    std::fs::write(&path, "#!/bin/sh\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    dir
+}
+
+fn import_from(bin: &tempfile::TempDir, agents: &[&str]) -> tools::ImportSource {
+    tools::ImportSource {
+        claude: claude_fixture(),
+        agent_servers: agents.iter().map(|a| a.to_string()).collect(),
+        dirs: vec![
+            std::path::PathBuf::from("/nonexistent-dir"),
+            bin.path().to_path_buf(),
+        ],
+    }
+}
+
+fn import_params(
+    source: Option<&str>,
+    dry_run: Option<bool>,
+    ids: &[&str],
+) -> tools::McpImportParams {
+    tools::McpImportParams {
+        source: source.map(String::from),
+        dry_run,
+        ids: (!ids.is_empty()).then(|| ids.iter().map(|i| i.to_string()).collect()),
+    }
+}
+
+fn assert_no_secret(text: &str) {
+    for secret in FAKE_SECRETS {
+        assert!(!text.contains(secret), "{secret} leaked into: {text}");
+    }
+}
+
+fn empty_hub() -> (tempfile::TempDir, Hub) {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::new(
+        dir.path().join("config").join("mcp-servers.yml"),
+        HubCredentials::new(Arc::new(FakeStore::default())),
+    );
+    (dir, hub)
+}
+
+fn row_of<'a>(result: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    result["result"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .unwrap_or_else(|| panic!("no row {id} in {result}"))
+}
+
+#[test]
+fn a_dry_run_lists_every_claude_server_by_name_only() {
+    let (_dir, hub) = empty_hub();
+    let bin = bin_dir();
+    let out = tools::import(
+        &hub,
+        &import_params(None, None, &[]),
+        &import_from(&bin, &[]),
+    );
+    assert_eq!(out["status"], "ok", "{out}");
+    assert_no_secret(&out.to_string());
+    let ids: Vec<&str> = out["result"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    // Top-level first, then projects, each in key order; the first `github` wins; never
+    // `codesense`.
+    assert_eq!(
+        ids,
+        [
+            "linear",
+            "files",
+            "github",
+            "gone",
+            "leaky",
+            "search-api",
+            "notes"
+        ]
+    );
+
+    let linear = row_of(&out, "linear");
+    assert_eq!(linear["transport"], "http");
+    assert_eq!(linear["auth_guess"], "oauth");
+    assert_eq!(linear["url_or_command"], "https://mcp.linear.example/mcp");
+    assert_eq!(linear["already_in_hub"], false);
+    assert_eq!(linear["scope"], "user");
+
+    let github = row_of(&out, "github");
+    assert_eq!(github["auth_guess"], "bearer-env");
+    assert_eq!(github["header_names"], serde_json::json!(["Authorization"]));
+    assert_eq!(github["url_or_command"], "https://api.github.example/mcp");
+
+    let search = row_of(&out, "search-api");
+    assert_eq!(search["auth_guess"], "bearer-env");
+    assert_eq!(search["url_or_command"], "https://search.example/mcp");
+
+    let files = row_of(&out, "files");
+    assert_eq!(files["transport"], "stdio");
+    assert_eq!(files["auth_guess"], "server-owned");
+    let resolved = bin.path().join("fixture-mcp").display().to_string();
+    assert_eq!(
+        files["url_or_command"],
+        format!("{resolved} --root /srv/data")
+    );
+    assert_eq!(
+        files["env_names"],
+        serde_json::json!(["GITHUB_TOKEN", "LOG_LEVEL"])
+    );
+    assert!(files.get("blocked").is_none());
+
+    let leaky = row_of(&out, "leaky");
+    assert!(leaky["blocked"]
+        .as_str()
+        .unwrap()
+        .contains("looks like a secret"));
+    assert_eq!(
+        leaky["url_or_command"],
+        format!("{resolved} --api-key [redacted]")
+    );
+
+    let gone = row_of(&out, "gone");
+    assert!(gone["blocked"].as_str().unwrap().contains("not found"));
+
+    let notes = row_of(&out, "notes");
+    assert_eq!(notes["scope"], "project");
+    assert_eq!(notes["transport"], "http");
+}
+
+#[tokio::test]
+async fn an_import_writes_entries_by_reference_and_never_a_secret() {
+    let (_dir, hub) = empty_hub();
+    let bin = bin_dir();
+    let from = import_from(&bin, &[]);
+    let out = tools::import(
+        &hub,
+        &import_params(
+            Some("claude"),
+            Some(false),
+            &[
+                "linear",
+                "github",
+                "search-api",
+                "files",
+                "leaky",
+                "gone",
+                "nope",
+            ],
+        ),
+        &from,
+    );
+    assert_eq!(out["status"], "ok", "{out}");
+    assert_no_secret(&out.to_string());
+    assert_eq!(
+        out["result"]["written"],
+        serde_json::json!(["linear", "github", "search-api", "files"])
+    );
+    let skipped: Vec<&str> = out["result"]["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(skipped, ["leaky", "gone", "nope"]);
+    let notes = out["result"]["notes"].to_string();
+    assert!(
+        notes.contains("github") && notes.contains("mcp_login"),
+        "{notes}"
+    );
+    assert!(notes.contains("mcp_approve"), "{notes}");
+
+    let text = std::fs::read_to_string(hub.file()).unwrap();
+    assert_no_secret(&text);
+    let entries = list::parse(&text).unwrap();
+    let by_id = |id: &str| entries.iter().find(|e| e.id == id).unwrap();
+    assert_eq!(by_id("linear").auth, AuthKind::Oauth);
+    assert_eq!(by_id("github").auth, AuthKind::Bearer);
+    assert_eq!(by_id("search-api").auth, AuthKind::Bearer);
+    assert!(
+        matches!(&by_id("search-api").source, Source::Http { url } if url == "https://search.example/mcp?region=eu")
+    );
+    let files = by_id("files").command().unwrap();
+    assert_eq!(
+        files.command,
+        bin.path().join("fixture-mcp").display().to_string()
+    );
+    assert_eq!(files.args, ["--root", "/srv/data"]);
+    assert!(files.env.contains(&(
+        "GITHUB_TOKEN".to_string(),
+        list::EnvValue::Ref("GITHUB_TOKEN".into())
+    )));
+    assert!(files.env.contains(&(
+        "LOG_LEVEL".to_string(),
+        list::EnvValue::Ref("LOG_LEVEL".into())
+    )));
+    assert!(entries
+        .iter()
+        .all(|e| e.imported_from.as_deref() == Some("claude")));
+
+    // mcp_list shows the imported servers, connected or not, and where they came from.
+    let listed = tools::list(&hub).await;
+    assert_no_secret(&listed.to_string());
+    let rows = listed["result"]["servers"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|r| r["imported_from"] == "claude"));
+    let files_row = rows.iter().find(|r| r["id"] == "files").unwrap();
+    assert_eq!(files_row["status"], "Needs approval");
+    let linear_row = rows.iter().find(|r| r["id"] == "linear").unwrap();
+    assert_eq!(linear_row["status"], "Needs login");
+
+    // A second run sees them in the hub and does not write them twice.
+    let again = tools::import(&hub, &import_params(None, None, &[]), &from);
+    assert_eq!(row_of(&again, "linear")["already_in_hub"], true);
+    assert_eq!(row_of(&again, "notes")["already_in_hub"], false);
+    let twice = tools::import(&hub, &import_params(None, Some(false), &["linear"]), &from);
+    assert_eq!(twice["result"]["written"], serde_json::json!([]));
+    assert_eq!(
+        list::parse(&std::fs::read_to_string(hub.file()).unwrap())
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn an_apply_needs_ids_and_a_known_source() {
+    let (_dir, hub) = empty_hub();
+    let bin = bin_dir();
+    let from = import_from(&bin, &[]);
+    let out = tools::import(&hub, &import_params(None, Some(false), &[]), &from);
+    assert_eq!(out["status"], "error");
+    let out = tools::import(&hub, &import_params(Some("elsewhere"), None, &[]), &from);
+    assert_eq!(out["status"], "error");
+    assert!(!hub.file().exists());
+}
+
+#[test]
+fn the_agents_source_resolves_the_names_agents_list() {
+    let (_dir, hub) = empty_hub();
+    let bin = bin_dir();
+    let from = import_from(&bin, &["files", "github", "files", "not-defined"]);
+    let out = tools::import(&hub, &import_params(Some("agents"), None, &[]), &from);
+    assert_no_secret(&out.to_string());
+    let ids: Vec<&str> = out["result"]["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["files", "github"]);
+    assert_eq!(
+        out["result"]["unresolved"],
+        serde_json::json!(["not-defined"])
+    );
+    let applied = tools::import(
+        &hub,
+        &import_params(Some("agents"), Some(false), &["files"]),
+        &from,
+    );
+    assert_eq!(applied["result"]["written"], serde_json::json!(["files"]));
+    let entries = list::parse(&std::fs::read_to_string(hub.file()).unwrap()).unwrap();
+    assert_eq!(entries[0].imported_from.as_deref(), Some("agents"));
+}
+
+#[test]
+fn appending_keeps_the_files_own_text_and_comments() {
+    let entry = import::entry(
+        &import::from_claude(
+            &serde_json::json!({"mcpServers": {"new": {"url": "https://new.example/mcp"}}}),
+            &[],
+        )[0],
+        "claude",
+    )
+    .0;
+    let text = "# The team's servers.\nservers:\n  # Linear, for issues.\n  - id: linear\n    url: https://mcp.linear.example/mcp\n    auth: oauth\n";
+    let out = import::append(text, std::slice::from_ref(&entry)).unwrap();
+    assert!(out.starts_with(text), "{out}");
+    let entries = list::parse(&out).unwrap();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].id, "new");
+    assert_eq!(entries[1].auth, AuthKind::Oauth);
+    // An empty file, and one whose servers key is not last, still come out valid.
+    assert_eq!(
+        list::parse(&import::append("", std::slice::from_ref(&entry)).unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+    let other = "servers:\n  - id: a\n    url: https://a.example/mcp\nnotes: kept\n";
+    let out = import::append(other, std::slice::from_ref(&entry)).unwrap();
+    assert_eq!(list::parse(&out).unwrap().len(), 2);
+    assert!(out.contains("notes"));
+}
+
+#[test]
+fn import_helpers_normalize_ids_and_resolve_commands() {
+    assert_eq!(
+        import::hub_id("My_Server.v2").as_deref(),
+        Some("my-server-v2")
+    );
+    assert_eq!(import::hub_id("codesense"), None);
+    assert_eq!(import::hub_id("__"), None);
+    let bin = bin_dir();
+    let dirs = vec![bin.path().to_path_buf()];
+    let resolved = bin.path().join("fixture-mcp").display().to_string();
+    assert_eq!(
+        import::resolve_command("fixture-mcp", &dirs),
+        Some(resolved)
+    );
+    assert_eq!(import::resolve_command("missing-mcp", &dirs), None);
+    assert_eq!(
+        import::resolve_command("/abs/tool", &dirs).as_deref(),
+        Some("/abs/tool")
+    );
+    assert_eq!(import::resolve_command("./relative", &dirs), None);
 }

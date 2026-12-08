@@ -248,6 +248,7 @@ export const META = {
   mcp_status: { arc: "I", write: false },
   mcp_login: { arc: "I", write: true },
   mcp_approve: { arc: "I", write: true },
+  mcp_import: { arc: "I", write: true },
   tile_open: { arc: "I", write: true },
   tile_list: { arc: "I", write: false },
   tile_close: { arc: "I", write: true },
