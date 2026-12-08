@@ -3,8 +3,6 @@
 //! A frame gets `{status:"error", error, message}` with a kebab-case `error` code, plus
 //! `server` for `needs-login`. No variant carries a credential, and the text of each fixed
 //! variant names none; `Upstream` passes on the server's own message.
-#![allow(dead_code)] // The verbs that return these land with the hub dispatch.
-
 use serde_json::{json, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +62,20 @@ impl McpCallError {
     }
 }
 
+impl From<crate::mcp::hub::CallError> for McpCallError {
+    fn from(error: crate::mcp::hub::CallError) -> Self {
+        use crate::mcp::hub::CallError;
+        match error {
+            CallError::NotGranted => Self::NotGranted,
+            CallError::UnknownServer => Self::UnknownServer,
+            CallError::NeedsLogin { server } => Self::NeedsLogin { server },
+            CallError::ToolRefused { .. } => Self::ToolRefused,
+            CallError::Upstream(message) => Self::Upstream { message },
+            CallError::Timeout => Self::Timeout,
+        }
+    }
+}
+
 impl std::fmt::Display for McpCallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message())
@@ -119,5 +131,40 @@ mod tests {
         assert_eq!(upstream["message"], "quota exceeded");
         assert!(upstream.get("server").is_none());
         assert!(McpCallError::Timeout.to_value().get("server").is_none());
+    }
+
+    #[test]
+    fn each_hub_call_error_maps_to_the_frame_error_with_the_same_code() {
+        use crate::mcp::hub::CallError;
+        let cases = [
+            CallError::NotGranted,
+            CallError::UnknownServer,
+            CallError::NeedsLogin {
+                server: "gmail".into(),
+            },
+            CallError::ToolRefused {
+                reason: "not read-only".into(),
+            },
+            CallError::Upstream("quota exceeded".into()),
+            CallError::Timeout,
+        ];
+        for error in cases {
+            let code = error.code();
+            assert_eq!(McpCallError::from(error).code(), code);
+        }
+        assert_eq!(
+            McpCallError::from(CallError::NeedsLogin {
+                server: "gmail".into()
+            }),
+            McpCallError::NeedsLogin {
+                server: "gmail".into()
+            }
+        );
+        assert_eq!(
+            McpCallError::from(CallError::Upstream("quota exceeded".into())),
+            McpCallError::Upstream {
+                message: "quota exceeded".into()
+            }
+        );
     }
 }

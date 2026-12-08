@@ -9,13 +9,15 @@
 //!   live there), through the same admission as a direct call of that verb; the bridge's
 //!   `mcp-call.ts` carries the same rule, and a test keeps the two in step. Rust lists those
 //!   tools with their descriptions ([`in_process_tools`]).
-//! - Any other id is a hub server. Its call goes through ONE private function, [`dispatch_hub`].
+//! - Any other id is a hub server. Its call goes through ONE function, [`dispatch_hub`], which
+//!   calls the hub as a tile ([`Caller::Tile`] with the frame's grants), so a page reaches only
+//!   the read-only tools of a server it is granted.
 //!
 //! Errors are [`McpCallError`]s.
 
 use super::mcp_call_error::McpCallError;
 use super::{builtin_registry, Class};
-use crate::mcp::hub::{Hub, Status};
+use crate::mcp::hub::{Caller, Hub};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -77,38 +79,62 @@ pub fn in_process_tools() -> Value {
     json!({"tools": names.into_iter().filter_map(|name| served.get(name)).collect::<Vec<_>>()})
 }
 
-/// The one door to a hub server.
+/// The one door to a hub server: [`Hub::tools`] and [`Hub::call`] as the tile `caller`, so the
+/// hub decides access (the `mcp:call:<server>` grant, read-only tools only), the login and its
+/// refresh. Nothing here opens `Hub::connection` or calls a tool itself.
 ///
-/// TODO(hub::call): swap this body for
-/// `hub::call(Caller::Tile { dashboard, grants }, server, tool, args)` when the hub's call
-/// slice lands. The access checks (token, login, `read_only`, allow/deny, the readOnlyHint
-/// default) belong there, so nothing here opens `Hub::connection` or calls a tool itself.
-/// Until then a known, logged-in server answers `upstream`: no call is made.
+/// `mcp.tools` answers `{tools:[{name, description, inputSchema, readOnly}]}`, only the tools
+/// the caller may call; `mcp.call` answers the server's `CallToolResult` as JSON, the shape
+/// `codesense_call_tool` returns to an agent.
 pub(crate) async fn dispatch_hub(
     hub: &Hub,
-    _dashboard: &str,
+    caller: &Caller,
     server: &str,
-    _op: HubOp<'_>,
+    op: HubOp<'_>,
 ) -> Result<Value, McpCallError> {
-    match hub.status(server).await {
-        None => Err(McpCallError::UnknownServer),
-        Some(info) if info.status == Status::NeedsLogin => Err(McpCallError::NeedsLogin {
-            server: server.to_owned(),
-        }),
-        Some(_) => Err(McpCallError::Upstream {
-            message: "calls to this server are not available yet".into(),
-        }),
+    match op {
+        HubOp::Tools => {
+            let tools = hub.tools(caller, server).await?;
+            let rows: Vec<Value> = tools
+                .iter()
+                .filter(|tool| hub.admit(caller, server, Some(tool)).is_ok())
+                .map(|tool| {
+                    json!({
+                        "name": tool.name,
+                        "description": tool.description.as_deref().unwrap_or(""),
+                        "inputSchema": Value::Object((*tool.input_schema).clone()),
+                        "readOnly": true,
+                    })
+                })
+                .collect();
+            Ok(json!({ "tools": rows }))
+        }
+        HubOp::Call { tool, args } => {
+            let args = match args {
+                Value::Object(map) => map.clone(),
+                Value::Null => serde_json::Map::new(),
+                _ => {
+                    return Err(McpCallError::Upstream {
+                        message: "the arguments must be a JSON object".into(),
+                    })
+                }
+            };
+            let result = hub.call(caller, server, tool, args).await?;
+            serde_json::to_value(&result).map_err(|_| McpCallError::Upstream {
+                message: "the server's result could not be read".into(),
+            })
+        }
     }
 }
 
 /// A hub server's `mcp.call` or `mcp.tools`, bounded by [`TIMEOUT`].
 pub(crate) async fn hub_op(
     hub: &Hub,
-    dashboard: &str,
+    caller: &Caller,
     server: &str,
     op: HubOp<'_>,
 ) -> Result<Value, McpCallError> {
-    tokio::time::timeout(TIMEOUT, dispatch_hub(hub, dashboard, server, op))
+    tokio::time::timeout(TIMEOUT, dispatch_hub(hub, caller, server, op))
         .await
         .unwrap_or(Err(McpCallError::Timeout))
 }
@@ -152,11 +178,15 @@ mod tests {
             dir.path().join("mcp-servers.yml"),
             crate::mcp::hub::HubCredentials::keychain(),
         );
+        let caller = Caller::Tile {
+            dashboard: "board".into(),
+            grants: vec!["mcp:call:nope".into()],
+        };
         let args = json!({});
         assert_eq!(
             hub_op(
                 &hub,
-                "board",
+                &caller,
                 "nope",
                 HubOp::Call {
                     tool: "x",
@@ -167,8 +197,52 @@ mod tests {
             Err(McpCallError::UnknownServer)
         );
         assert_eq!(
-            hub_op(&hub, "board", "nope", HubOp::Tools).await,
+            hub_op(&hub, &caller, "nope", HubOp::Tools).await,
             Err(McpCallError::UnknownServer)
         );
+    }
+
+    #[tokio::test]
+    async fn a_tile_without_the_grant_is_refused_before_anything_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Hub::new(
+            dir.path().join("mcp-servers.yml"),
+            crate::mcp::hub::HubCredentials::keychain(),
+        );
+        let caller = Caller::Tile {
+            dashboard: "board".into(),
+            grants: vec!["mcp:call:other".into()],
+        };
+        assert_eq!(
+            hub_op(&hub, &caller, "nope", HubOp::Tools).await,
+            Err(McpCallError::NotGranted)
+        );
+    }
+
+    #[tokio::test]
+    async fn call_arguments_that_are_not_an_object_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Hub::new(
+            dir.path().join("mcp-servers.yml"),
+            crate::mcp::hub::HubCredentials::keychain(),
+        );
+        let caller = Caller::Tile {
+            dashboard: "board".into(),
+            grants: vec!["mcp:call:nope".into()],
+        };
+        let args = json!([1, 2]);
+        assert!(matches!(
+            hub_op(
+                &hub,
+                &caller,
+                "nope",
+                HubOp::Call {
+                    tool: "x",
+                    args: &args
+                }
+            )
+            .await,
+            Err(McpCallError::Upstream { .. })
+        ));
     }
 }
