@@ -58,6 +58,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "attach_context_repository",
     "detach_context_repository",
     "test_machine_connection",
+    // Opens the person's browser to sign in to a team MCP server.
+    "mcp_login",
     "enroll_private_machine_account",
     "install_terminal_server",
     "prepare_machine_terminal_server_replacement",

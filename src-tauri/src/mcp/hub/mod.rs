@@ -11,6 +11,12 @@
 //! - [`Hub::connection`]`(id) -> Result<Peer, ConnectError>` — the server's rmcp peer, opened on
 //!   first use and kept; a closed one is opened again.
 //! - [`Hub::credentials`]`() -> &HubCredentials` — the per-server Keychain item (login writes it).
+//! - [`Hub::login`]`(id)` — the OAuth login: opens the system browser, stores the token.
+//!
+//! An OAuth token within 60 s of its end is refreshed before a connection uses it, once at a time
+//! per server; a server that still answers 401 gets one refresh and one more try. Only a refused
+//! refresh token (`invalid_grant`) turns a server to `Needs login`; a network failure or a 5xx is
+//! retried, then reported as an error.
 //!
 //! The list is re-read when the file changes, on the next call (no file watcher in this slice).
 //! A bad entry reports its own `Error: <reason>`; the others still work. Only HTTP
@@ -19,6 +25,8 @@
 mod connection;
 mod credentials;
 mod list;
+mod login;
+mod refresh;
 pub(crate) mod tools;
 #[cfg(test)]
 mod tests;
@@ -26,6 +34,7 @@ mod tests;
 pub(crate) use connection::ConnectError;
 pub(crate) use credentials::{CredentialKind, HubCredentials, StoredCredential};
 pub(crate) use list::AuthKind;
+pub(crate) use login::LoginError;
 use list::{Entry, Source};
 
 use crate::commands::credential_store::Secret;
@@ -77,6 +86,8 @@ pub(crate) struct Hub {
     credentials: HubCredentials,
     loaded: Mutex<Option<Loaded>>,
     slots: Mutex<HashMap<String, Slot>>,
+    /// One refresh at a time per server, so a burst of calls refreshes once.
+    refreshes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Hub {
@@ -86,6 +97,7 @@ impl Hub {
             credentials,
             loaded: Mutex::new(None),
             slots: Mutex::new(HashMap::new()),
+            refreshes: Mutex::new(HashMap::new()),
         }
     }
 
@@ -146,19 +158,74 @@ impl Hub {
         }
     }
 
-    /// The token to send, `Ok(None)` for a server that takes none.
-    async fn token(&self, entry: &Entry) -> Result<Option<Secret>, ConnectError> {
-        if entry.auth == AuthKind::None {
-            return Ok(None);
-        }
-        match self.credentials.read(&entry.id).await {
-            Ok(Some(credential)) => Ok(Some(Secret::new(credential.access_token))),
+    async fn stored(&self, id: &str) -> Result<StoredCredential, ConnectError> {
+        match self.credentials.read(id).await {
+            Ok(Some(credential)) => Ok(credential),
             Ok(None) => Err(ConnectError::NeedsLogin),
             Err(credentials::CredentialsError::Unreadable) => {
                 Err(ConnectError::Error("the stored login is unreadable".into()))
             }
             Err(credentials::CredentialsError::Store) => {
                 Err(ConnectError::Error("the secret store is unavailable".into()))
+            }
+        }
+    }
+
+    /// The token to send, `Ok(None)` for a server that takes none. An OAuth token that is
+    /// near its end, or that the server just `rejected`, is refreshed first.
+    async fn token(
+        &self,
+        entry: &Entry,
+        rejected: Option<&Secret>,
+    ) -> Result<Option<Secret>, ConnectError> {
+        if entry.auth == AuthKind::None {
+            return Ok(None);
+        }
+        let mut credential = self.stored(&entry.id).await?;
+        if entry.auth == AuthKind::Oauth && credential.kind == CredentialKind::Oauth {
+            credential = self.fresh(entry, credential, rejected).await?;
+        }
+        Ok(Some(Secret::new(credential.access_token)))
+    }
+
+    /// `credential`, refreshed when it needs it. The refresh runs under the server's lock and
+    /// the item is read again inside it, so a call that waited finds the new token and does not
+    /// refresh a second time.
+    async fn fresh(
+        &self,
+        entry: &Entry,
+        credential: StoredCredential,
+        rejected: Option<&Secret>,
+    ) -> Result<StoredCredential, ConnectError> {
+        let needs = |c: &StoredCredential| {
+            refresh::near_expiry(c) || rejected.is_some_and(|r| r.expose() == c.access_token)
+        };
+        if !needs(&credential) {
+            return Ok(credential);
+        }
+        let lock = {
+            let mut locks = self.refreshes.lock().unwrap_or_else(|e| e.into_inner());
+            locks.entry(entry.id.clone()).or_default().clone()
+        };
+        let _held = lock.lock().await;
+        let current = self.stored(&entry.id).await?;
+        if !needs(&current) {
+            return Ok(current);
+        }
+        let Source::Http { url } = &entry.source else {
+            return Ok(current);
+        };
+        match refresh::refresh(&current, url).await {
+            Ok(renewed) => {
+                self.credentials
+                    .write(&entry.id, &renewed)
+                    .await
+                    .map_err(|_| ConnectError::Error("the secret store is unavailable".into()))?;
+                Ok(renewed)
+            }
+            Err(refresh::RefreshError::LoginRequired) => Err(ConnectError::NeedsLogin),
+            Err(refresh::RefreshError::Failed) => {
+                Err(ConnectError::Error("could not refresh the login".into()))
             }
         }
     }
@@ -174,7 +241,19 @@ impl Hub {
         if let Source::Invalid(reason) = &entry.source {
             return Err(ConnectError::Error(reason.clone()));
         }
-        let token = self.token(entry).await?;
+        let token = self.token(entry, None).await?;
+        let first = self.open_with(entry, token.clone()).await;
+        if let (Err(ConnectError::NeedsLogin), Some(sent)) = (&first, &token) {
+            // The server refused an OAuth token: refresh once, try once more.
+            if entry.auth == AuthKind::Oauth {
+                let renewed = self.token(entry, Some(sent)).await?;
+                return self.open_with(entry, renewed).await;
+            }
+        }
+        first
+    }
+
+    async fn open_with(&self, entry: &Entry, token: Option<Secret>) -> Result<usize, ConnectError> {
         let slot = self.slot(&entry.id);
         let mut held = slot.lock().await;
         let stale = held.as_ref().is_some_and(|(made_from, conn)| {
@@ -210,5 +289,37 @@ impl Hub {
         held.as_ref()
             .map(|(_, conn)| conn.peer())
             .ok_or_else(|| ConnectError::Error("could not connect".into()))
+    }
+
+    /// The OAuth login of server `id`: opens the system browser, waits for the redirect, and
+    /// stores the token in the server's Keychain item. Returns the server's status afterwards.
+    pub(crate) async fn login(&self, id: &str) -> Result<ServerInfo, LoginError> {
+        self.login_with(id, |url| open::that_detached(url).is_ok())
+            .await
+    }
+
+    async fn login_with(
+        &self,
+        id: &str,
+        open: impl FnOnce(String) -> bool,
+    ) -> Result<ServerInfo, LoginError> {
+        let entry = self
+            .entries()
+            .map_err(|_| LoginError("the server list is unusable"))?
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or(LoginError("unknown server id"))?;
+        let Source::Http { url } = &entry.source else {
+            return Err(LoginError("the entry has no usable url"));
+        };
+        if entry.auth != AuthKind::Oauth {
+            return Err(LoginError("the server is not set up for OAuth login"));
+        }
+        let credential = login::login(url, entry.client_id.as_deref(), open).await?;
+        self.credentials
+            .write(id, &credential)
+            .await
+            .map_err(|_| LoginError("the secret store is unavailable"))?;
+        Ok(self.info(&entry).await)
     }
 }

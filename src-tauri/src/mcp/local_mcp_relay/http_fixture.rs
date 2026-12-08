@@ -2,7 +2,7 @@
 //! Controlled authenticated HTTP peer, shared by desktop and real-SSH relay proofs.
 use serde_json::{json, Value};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -21,7 +21,27 @@ impl Drop for ActivePeer {
     }
 }
 
+/// What the fixture's OAuth endpoints do. The authorize step is the test's to play: it reads the
+/// redirect and `state` off the authorize URL and calls the redirect itself.
+#[derive(Default)]
+pub(crate) struct OAuthFixture {
+    pub(crate) registrations: AtomicUsize,
+    pub(crate) code_exchanges: AtomicUsize,
+    /// Refresh-token requests the token endpoint has taken.
+    pub(crate) refreshes: AtomicUsize,
+    /// One of `REFRESH_OK`, `REFRESH_INVALID_GRANT`, `REFRESH_SERVER_ERROR`.
+    pub(crate) refresh_mode: AtomicUsize,
+    /// Advertise `client_id_metadata_document_supported`.
+    pub(crate) client_metadata: AtomicBool,
+}
+pub(crate) const REFRESH_OK: usize = 0;
+pub(crate) const REFRESH_INVALID_GRANT: usize = 1;
+pub(crate) const REFRESH_SERVER_ERROR: usize = 2;
+pub(crate) const AUTH_CODE: &str = "fixture-code";
+pub(crate) const DYNAMIC_CLIENT_ID: &str = "fixture-dynamic-client";
+
 pub(crate) struct Fixture {
+    pub(crate) oauth: Arc<OAuthFixture>,
     pub(crate) url: String,
     pub(crate) initializes: Arc<AtomicUsize>,
     pub(crate) initialized: Arc<AtomicUsize>,
@@ -63,6 +83,8 @@ impl Fixture {
         let streams = (gets.clone(), resumes.clone());
         let (b, s, u) = (blocked.clone(), safe_calls.clone(), unblock.clone());
         let (i, e, l) = (initializes.clone(), expired.clone(), lost.clone());
+        let oauth = Arc::new(OAuthFixture::default());
+        let oauth_task = oauth.clone();
         let task = tokio::spawn(async move {
             let mut peers = tokio::task::JoinSet::new();
             loop {
@@ -75,13 +97,15 @@ impl Fixture {
                         let waiting=waiting.clone();
                     let (b,s,u)=(b.clone(),s.clone(),u.clone());
                         let streams=(streams.0.clone(),streams.1.clone());
-                        peers.spawn(async move{let _=handle(socket,i,e,l,b,s,u,ready,active,waiting,streams).await;});
+                        let oauth=oauth_task.clone();
+                        peers.spawn(async move{let _=handle(socket,i,e,l,b,s,u,ready,active,waiting,streams,oauth).await;});
                     }
                     _=peers.join_next(),if !peers.is_empty()=>{}
                 }
             }
         });
         Self {
+            oauth,
             url,
             initializes,
             initialized,
@@ -128,11 +152,14 @@ async fn handle(
     active_sse: Arc<AtomicUsize>,
     active_headers: Arc<AtomicUsize>,
     (gets, resumes): (Arc<AtomicUsize>, Arc<AtomicUsize>),
+    oauth: Arc<OAuthFixture>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(socket);
     let mut first = String::new();
     reader.read_line(&mut first).await?;
     let method = first.split_whitespace().next().unwrap_or("").to_string();
+    let path = first.split_whitespace().nth(1).unwrap_or("").to_string();
+    let mut host = String::new();
     let mut length = 0usize;
     let mut auth = false;
     let mut session = false;
@@ -150,6 +177,7 @@ async fn handle(
         }
         if let Some((key, value)) = line.split_once(':') {
             match key.to_ascii_lowercase().as_str() {
+                "host" => host = value.trim().to_string(),
                 "content-length" => length = value.trim().parse().unwrap_or(usize::MAX),
                 "x-fixture-auth" => auth |= value.trim() == SENTINEL,
                 "authorization" => auth |= value.trim() == format!("Bearer {SENTINEL}"),
@@ -158,6 +186,12 @@ async fn handle(
                 _ => {}
             }
         }
+    }
+    if path.starts_with("/.well-known/")
+        || path == "/register"
+        || path == "/token"
+    {
+        return oauth_route(&mut reader, &method, &path, &host, length, &oauth).await;
     }
     if !auth {
         return reply(
@@ -280,4 +314,70 @@ async fn handle(
         false,
     )
     .await
+}
+
+/// Minimal OAuth endpoints: authorization-server metadata, dynamic registration, and a token
+/// endpoint for the authorization-code and refresh grants. Every successful token answer carries
+/// the access token the MCP side of the fixture accepts.
+async fn oauth_route(
+    reader: &mut BufReader<tokio::net::TcpStream>,
+    method: &str,
+    path: &str,
+    host: &str,
+    length: usize,
+    oauth: &OAuthFixture,
+) -> std::io::Result<()> {
+    if path.starts_with("/.well-known/oauth-authorization-server") {
+        let base = format!("http://{host}");
+        let metadata = json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+            "registration_endpoint": format!("{base}/register"),
+            "response_types_supported": ["code"],
+            "code_challenge_methods_supported": ["S256"],
+            "client_id_metadata_document_supported": oauth.client_metadata.load(Ordering::SeqCst),
+        });
+        return reply(reader.get_mut(), 200, metadata, false).await;
+    }
+    if method != "POST" || !(path == "/register" || path == "/token") || length > 64 * 1024 {
+        return reply(reader.get_mut(), 404, json!({}), false).await;
+    }
+    let mut bytes = vec![0; length];
+    reader.read_exact(&mut bytes).await?;
+    if path == "/register" {
+        oauth.registrations.fetch_add(1, Ordering::SeqCst);
+        let body: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let answer = json!({"client_id": DYNAMIC_CLIENT_ID, "redirect_uris": body["redirect_uris"]});
+        return reply(reader.get_mut(), 201, answer, false).await;
+    }
+    let form: std::collections::HashMap<String, String> =
+        url::form_urlencoded::parse(&bytes).into_owned().collect();
+    let granted = |refresh: &str| {
+        json!({"access_token": SENTINEL, "token_type": "Bearer", "expires_in": 3600, "refresh_token": refresh})
+    };
+    match form.get("grant_type").map(String::as_str) {
+        Some("authorization_code") => {
+            oauth.code_exchanges.fetch_add(1, Ordering::SeqCst);
+            let proven = form.get("code_verifier").is_some_and(|v| !v.is_empty());
+            if proven && form.get("code").map(String::as_str) == Some(AUTH_CODE) {
+                reply(reader.get_mut(), 200, granted("fixture-refresh-1"), false).await
+            } else {
+                reply(reader.get_mut(), 400, json!({"error": "invalid_grant"}), false).await
+            }
+        }
+        Some("refresh_token") => {
+            oauth.refreshes.fetch_add(1, Ordering::SeqCst);
+            // Long enough that concurrent callers overlap on it.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            match oauth.refresh_mode.load(Ordering::SeqCst) {
+                REFRESH_INVALID_GRANT => {
+                    reply(reader.get_mut(), 400, json!({"error": "invalid_grant"}), false).await
+                }
+                REFRESH_SERVER_ERROR => reply(reader.get_mut(), 503, json!({}), false).await,
+                _ => reply(reader.get_mut(), 200, granted("fixture-refresh-2"), false).await,
+            }
+        }
+        _ => reply(reader.get_mut(), 400, json!({"error": "unsupported_grant_type"}), false).await,
+    }
 }
