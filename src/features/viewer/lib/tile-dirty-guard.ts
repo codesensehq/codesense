@@ -68,11 +68,6 @@ export function setTileFileDirty(key: string, isDirty: boolean, copy: FileCopy =
   notify();
 }
 
-/** Drops the file `key`'s mark in every copy: a close that discarded its edits, once the tab left. */
-export function clearTileFileDirty(key: string): void {
-  for (const copy of FILE_COPIES) setTileFileDirty(key, false, copy);
-}
-
 /** Whether the file tile `key` itself has unsaved edits in `copy`. */
 export function isTileFileDirty(key: string, copy: FileCopy = "tiles"): boolean {
   return dirty[copy].has(key);

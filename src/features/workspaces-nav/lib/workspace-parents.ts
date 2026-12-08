@@ -13,7 +13,7 @@
 export type ParentMap = Readonly<Record<string, string>>;
 
 /** Indentation stops growing after this many levels. */
-export const MAX_INDENT_LEVELS = 4;
+const MAX_INDENT_LEVELS = 4;
 
 export const NO_PARENTS: ParentMap = Object.freeze({});
 

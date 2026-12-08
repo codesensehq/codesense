@@ -120,10 +120,11 @@ function boot(rows: Row[], scope: Scope, { gifs = false } = {}) {
   document.head.innerHTML = page.head.innerHTML;
   document.body.innerHTML = page.body.innerHTML;
   (window as unknown as { codesense: typeof cs }).codesense = cs;
-  if (gifs) {
-    (cs as { kit?: object }).kit = {};
-    new Function(CHAT_JS)();
-  }
+  // The pane's reactions are the kit's, so every boot has the bundle; only the GIF boot keeps its picker.
+  (cs as { kit?: object }).kit = {};
+  new Function(CHAT_JS)();
+  if (!gifs)
+    delete (cs as unknown as { kit: { chat: { gifPicker?: unknown } } }).kit.chat.gifPicker;
   new Function(SCRIPT)();
   // The list read each refresh makes: the rollup across teams, or the team's to-human page.
   const reads = () =>

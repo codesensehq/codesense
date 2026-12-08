@@ -61,7 +61,7 @@ export function useGlobalPaneState(pane: GlobalPane): GlobalPaneState {
 }
 
 /** Whether `pane` can fill the window now: the right needs a workspace in it. */
-export function canFullscreenGlobalPane(pane: GlobalPane): boolean {
+function canFullscreenGlobalPane(pane: GlobalPane): boolean {
   return pane === "bottom" || useSlotAreas.getState().bindings[RIGHT_AREA] != null;
 }
 

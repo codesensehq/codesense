@@ -76,7 +76,7 @@ async function openPicker(page: Page) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`the reaction picker has an opaque surface above the messages (${scheme})`, async ({
+  test(`the reaction picker has an opaque surface above the messages (${scheme}) @p1`, async ({
     page,
   }) => {
     await page.emulateMedia({ colorScheme: scheme });
@@ -106,7 +106,7 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
-test("the picker draws no emoji as a missing-glyph box", async ({ page }) => {
+test("the picker draws no emoji as a missing-glyph box @p1", async ({ page }) => {
   await boot(page);
   await openPicker(page);
   const boxed = await page.evaluate(async () => {
@@ -128,7 +128,7 @@ test("the picker draws no emoji as a missing-glyph box", async ({ page }) => {
   expect(boxed).toEqual([]);
 });
 
-test("a message I sent has no reaction +, and one from the agent has", async ({ page }) => {
+test("a message I sent has no reaction +, and one from the agent has @p1", async ({ page }) => {
   await boot(page);
   const overlay = page.getByTestId("chat-overlay");
   const mine = overlay.locator('[data-mid="acme/widgets#1"]');

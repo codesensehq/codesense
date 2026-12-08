@@ -17,16 +17,16 @@ const ROW_H = 46;
 /** The diff tile's history rows: fixed 40 px so the rails of neighbouring rows line up. */
 const HISTORY_ROW_H = 40;
 const LANE_COLORS = [
-  "#58a6ff",
-  "#bc8cff",
-  "#f0883e",
-  "#39c5cf",
-  "#f778ba",
-  "#56d4bc",
-  "#8b9eff",
-  "#a5d6ff",
+  "var(--cs-status-renamed)",
+  "var(--cs-git-conflict)",
+  "var(--cs-status-needs)",
+  "var(--cs-status-busy)",
+  "var(--cs-git-deleted)",
+  "var(--cs-git-added)",
+  "var(--cs-code-keyword)",
+  "var(--cs-code-string)",
 ];
-const WORKING_COLOR = "var(--cs-warning, #ffb900)";
+const WORKING_COLOR = "var(--cs-status-modified)";
 const laneColor = (lane: number) => LANE_COLORS[lane % LANE_COLORS.length];
 const LANE_W = 14;
 const NODE_R = 4;

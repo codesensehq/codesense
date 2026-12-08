@@ -52,7 +52,7 @@ const SIDES: Readonly<Record<string, TileDropSide>> = {
 };
 
 /** The side an agent named, as the kit says it; why none, when it names none. */
-export function sideOf(value: unknown): TileDropSide | undefined {
+function sideOf(value: unknown): TileDropSide | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const side = typeof value === "string" ? SIDES[value.trim().toLowerCase()] : undefined;
   if (!side)
@@ -91,7 +91,7 @@ export function workspaceNameOf(scopeId: TileScopeId): string | null {
 }
 
 /** The open group of `scopeId` that `ref` (a tileId, else an exact name) names. */
-export function openGroupOf(scopeId: TileScopeId, ref: unknown, what = "group"): TileGroupRow {
+function openGroupOf(scopeId: TileScopeId, ref: unknown, what = "group"): TileGroupRow {
   const name = text(ref);
   if (!name) throw new Error(`give the ${what} by tileId or name`);
   const groups = tileGroupsOf(scopeId);

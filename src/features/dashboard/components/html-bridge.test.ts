@@ -2806,12 +2806,12 @@ describe("agents read model verbs", () => {
     await expect(runBridgeCommand("gifSearch", { query: "cat", limit: 4 }, DOC)).resolves.toBe(
       found,
     );
-    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, 4, null);
+    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, 4, null, null);
     await runBridgeCommand("gifSearch", { ids: ["g1"] }, DOC);
-    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, null, ["g1"], null, null);
+    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, null, ["g1"], null, null, null);
     // The picker names the provider it asked consent for; the host refuses another.
     await runBridgeCommand("gifSearch", { query: "cat", provider: "klipy" }, DOC);
-    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, null, "klipy");
+    expect(mockGifSearchPage).toHaveBeenLastCalledWith(TEAM, "cat", null, null, "klipy", null);
     for (const bad of [
       {},
       { query: "cat", ids: ["g1"] },

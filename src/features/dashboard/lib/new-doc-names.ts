@@ -30,7 +30,7 @@ export function firstFreeName(
 }
 
 /** What a name can't contain, shown as the field's error. */
-export const NAME_CHARS_ERROR = "Names can't contain / or :";
+const NAME_CHARS_ERROR = "Names can't contain / or :";
 
 /** The error for taking a name that is there already. */
 export const nameTakenError = (name: string) => `A file named “${name}” already exists here`;

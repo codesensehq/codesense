@@ -19,7 +19,7 @@ const DEFAULTS: DiffTilePrefs = { inline: true, wrap: false, refresh: 0 };
 const prefs = new Map<string, DiffTilePrefs>();
 const listeners = new Set<() => void>();
 
-export function diffTilePrefsOf(tileKey: string): DiffTilePrefs {
+function diffTilePrefsOf(tileKey: string): DiffTilePrefs {
   return prefs.get(tileKey) ?? DEFAULTS;
 }
 

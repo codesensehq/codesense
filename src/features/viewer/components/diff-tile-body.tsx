@@ -46,9 +46,9 @@ export function diffNavigatorOf(tileKey: string): DiffNavigator | null {
 }
 
 /** From this width the history, the files and the diff sit in three columns. */
-export const WIDE_FROM_PX = 1100;
+const WIDE_FROM_PX = 1100;
 /** Under this width the history, the files and the diff take turns. */
-export const NARROW_BELOW_PX = 560;
+const NARROW_BELOW_PX = 560;
 
 type Band = "wide" | "medium" | "narrow";
 type Step = "history" | "files" | "diff";
@@ -389,8 +389,8 @@ export function DiffTileBody({
         {files && files.length > 0 && (
           <span className="tabular-nums text-muted-foreground">
             {files.length} {files.length === 1 ? "file" : "files"}{" "}
-            <span className="text-green-500">+{added}</span>{" "}
-            <span className="text-red-500">−{removed}</span>
+            <span className="text-[color:var(--cs-status-added)]">+{added}</span>{" "}
+            <span className="text-[color:var(--cs-status-deleted)]">−{removed}</span>
           </span>
         )}
         <button

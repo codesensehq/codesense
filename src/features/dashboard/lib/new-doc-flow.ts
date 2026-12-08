@@ -94,7 +94,7 @@ export function openNewDoc(teamKey: string, path: string, open: (path: string) =
 /** Moves the keyboard into the open doc at `path`: its editor's caret, or its canvas. Tries for
  *  about a second, as the editor loads on demand, and takes the keyboard back for a moment if the
  *  doc's own opening moves it, unless the person has clicked or typed since. */
-export function focusDocEditor(path: string, frames = 60): void {
+function focusDocEditor(path: string, frames = 60): void {
   let moved = false;
   const stop = () => {
     moved = true;

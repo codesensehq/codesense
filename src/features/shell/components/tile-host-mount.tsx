@@ -373,7 +373,7 @@ export function ImageDocBody({ tileKey }: { tileKey: string }) {
 }
 
 /** A PDF, Word or Excel file: read only, in its own viewer inside the file frame. */
-export function FileAppDocBody({ tileKey }: { tileKey: string }) {
+function FileAppDocBody({ tileKey }: { tileKey: string }) {
   const file = useTileDocFile(tileKey);
   const type = file ? getViewerFileType(file.filePath) : null;
   if (!file || (type !== "pdf" && type !== "doc" && type !== "sheet")) return null;

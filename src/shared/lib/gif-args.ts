@@ -34,7 +34,7 @@ export interface GifSearchArgs {
 }
 
 /** An optional page cursor: a positive whole number (GIPHY's offset, KLIPY's page); absent or null is undefined. */
-export function optionalCursor(value: unknown, verb: string): number | undefined {
+function optionalCursor(value: unknown, verb: string): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
     throw new Error(`${verb}: cursor, if present, must be a positive whole number`);

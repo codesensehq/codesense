@@ -46,7 +46,7 @@ export interface GroupNode {
 }
 
 /** Whether a workspace's groups are known: read, being read, or unreadable. */
-export type TreeLayout = "ready" | "loading" | "error";
+type TreeLayout = "ready" | "loading" | "error";
 
 export interface WorkspaceTree {
   groups: GroupNode[];
@@ -67,7 +67,7 @@ export interface TreeRow {
 const tileOf = (key: string): TileNode => ({ key, name: tabFaceOfKey(key).name });
 
 /** The one group a closed workspace's saved tabs make. */
-export function groupsOfSavedTabs(
+function groupsOfSavedTabs(
   tabs: { keys: readonly string[]; active?: string } | undefined,
   name = "Tiles",
 ): GroupNode[] {

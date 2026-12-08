@@ -15,7 +15,7 @@ export interface SheetTab {
   shownCols: number;
 }
 
-export interface SheetSelection {
+interface SheetSelection {
   address: string;
   /** The formula's source (no "="), shown as text, never evaluated. */
   formula: string | null;

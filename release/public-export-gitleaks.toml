@@ -44,6 +44,9 @@ paths = [
   '''(^|/)src-tauri/src/shared/secret_scan\.rs$''',
   # shortcut identifiers (`defaultKeystroke` values), not credentials
   '''(^|/)src/shared/lib/shortcuts/registry\.ts$''',
+  # shortcut keystrokes (`key` values), not credentials
+  '''(^|/)src/shared/lib/shortcuts/registry\.file-area-keys\.test\.ts$''',
+  '''(^|/)src/shared/tiling/file-app\.ts$''',
 ]
 
 [[allowlists]]

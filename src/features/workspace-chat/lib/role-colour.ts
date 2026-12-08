@@ -36,7 +36,7 @@ function hashHandle(handle: string): number {
  * the label (mixed toward the chat's text colour) reads in both themes; researcher and reviewer
  * are far apart (lime vs teal).
  */
-export const ROLE_COLOURS: Readonly<Record<string, string>> = {
+const ROLE_COLOURS: Readonly<Record<string, string>> = {
   researcher: "#a8d64a", // lime
   reviewer: "#56d4bc", // teal
   tester: "#e86aa6", // pink

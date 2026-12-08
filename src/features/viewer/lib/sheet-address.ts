@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /** Cell addresses ("C5", "Sheet2!C5"): the grid's last column is XFD and its last row 1,048,576. */
-export const MAX_SHEET_ROWS = 1_048_576;
-export const MAX_SHEET_COLS = 16_384;
+const MAX_SHEET_ROWS = 1_048_576;
+const MAX_SHEET_COLS = 16_384;
 
 /** The letters of a zero-based column: 0 → A, 26 → AA. */
 export function columnLabel(index: number): string {

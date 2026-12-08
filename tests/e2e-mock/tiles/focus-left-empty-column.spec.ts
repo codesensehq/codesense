@@ -63,7 +63,9 @@ async function open(page: Page) {
   return other;
 }
 
-test("⌥⌘← from a tile into an empty column lands on its New terminal button", async ({ page }) => {
+test("⌥⌘← from a tile into an empty column lands on its New terminal button @p0", async ({
+  page,
+}) => {
   const other = await open(page);
   await page
     .locator(`[data-tile-body="${other}"][data-tile-shown="true"]`)

@@ -2,7 +2,7 @@
 # Exceptions must match the current tree; never add history-only allow entries.
 # If an earlier commit fails after removal, start a fresh branch from current main
 # and reapply only the clean changes. Do not quote the matched value in reports.
-email | pnpm-lock.yaml | fp:ca588eaf6895e369bb6c x2 | Reviewed fixture or public documentation example
+email | pnpm-lock.yaml | fp:ca588eaf6895e369bb6c x3 | Reviewed fixture or public documentation example
 email | public/hljs/nord.css | fp:f21d706817635e6d29f1 | Reviewed fixture or public documentation example
 email | public/hljs/nord.css | fp:bf0a0611e3b17ddcb206 | Reviewed fixture or public documentation example
 email | release/third-party/LilitaOne.OFL.txt | fp:e7f9d924dfd2440d76f9 | Reviewed fixture or public documentation example
