@@ -385,7 +385,8 @@ test.describe("the one-line pins strip", () => {
           const box = chip.getBoundingClientRect();
           return value.right > box.right + 1 || box.right > strip.getBoundingClientRect().right + 1;
         }),
-        rows: new Set(chips.map((chip) => chip.offsetTop)).size,
+        // Each chip sits in its own cell, so offsetTop would be 0 for all: compare on the page.
+        rows: new Set(chips.map((chip) => Math.round(chip.getBoundingClientRect().top))).size,
       };
     });
     expect(fit).toEqual({ stripOverflows: false, chatOverflows: false, clipped: false, rows: 2 });
