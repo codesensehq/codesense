@@ -4,14 +4,19 @@ use super::list::Source;
 use crate::commands::credential_store::Secret;
 use crate::mcp::local_mcp_relay::{http::BoundedHttp, Failures};
 use rmcp::{
+    model::{CallToolRequestParams, CallToolResult, JsonObject, Tool},
     service::RunningService,
+    service::{Peer, ServiceError},
     transport::{
         common::client_side_sse::NeverRetry,
         streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
     },
     RoleClient, ServiceExt,
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -29,6 +34,45 @@ pub(crate) struct Connection {
     failures: Failures,
     /// The token this connection was opened with, to tell when a new login replaces it.
     pub(super) token: Option<Secret>,
+    /// The tools the server listed last, kept for search so a search never connects.
+    tools: Mutex<Vec<Tool>>,
+}
+
+/// What a tool call to the server can end in, short of a result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Failed {
+    /// The server answered 401: the token needs a refresh or a new login.
+    Rejected,
+    Timeout,
+    Upstream(String),
+}
+
+/// A connection's peer, cloned out of its slot so a long call does not hold the slot.
+#[derive(Clone)]
+pub(crate) struct Upstream {
+    peer: Peer<RoleClient>,
+    failures: Failures,
+}
+
+impl Upstream {
+    pub(crate) async fn call(
+        &self,
+        tool: &str,
+        args: JsonObject,
+        limit: Duration,
+    ) -> Result<CallToolResult, Failed> {
+        let params = CallToolRequestParams::new(tool.to_string()).with_arguments(args);
+        match tokio::time::timeout(limit, self.peer.call_tool(params)).await {
+            Ok(Ok(result)) => Ok(result),
+            Err(_) => Err(Failed::Timeout),
+            _ if rejected(&self.failures) => Err(Failed::Rejected),
+            // The server's own error is passed on, like its result would be; a transport
+            // error could carry a URL or a header, so it is not.
+            Ok(Err(ServiceError::McpError(e))) => Err(Failed::Upstream(e.message.to_string())),
+            Ok(Err(ServiceError::Timeout { .. })) => Err(Failed::Timeout),
+            Ok(Err(_)) => Err(Failed::Upstream("the server did not answer".into())),
+        }
+    }
 }
 
 impl Connection {
@@ -66,6 +110,7 @@ impl Connection {
                 service,
                 failures,
                 token,
+                tools: Mutex::default(),
             }),
             _ if rejected(&failures) => Err(ConnectError::NeedsLogin),
             Ok(Err(_)) => Err(ConnectError::Error("could not connect".into())),
@@ -73,10 +118,14 @@ impl Connection {
         }
     }
 
-    /// How many tools the server lists.
+    /// How many tools the server lists; the list is kept for [`Self::cached_tools`].
     pub(crate) async fn tool_count(&self) -> Result<usize, ConnectError> {
         match tokio::time::timeout(DEADLINE, self.service.peer().list_all_tools()).await {
-            Ok(Ok(tools)) => Ok(tools.len()),
+            Ok(Ok(tools)) => {
+                let count = tools.len();
+                *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools;
+                Ok(count)
+            }
             _ if rejected(&self.failures) => Err(ConnectError::NeedsLogin),
             Ok(Err(_)) | Err(_) => Err(ConnectError::Error("could not list tools".into())),
         }
@@ -84,6 +133,18 @@ impl Connection {
 
     pub(crate) fn peer(&self) -> rmcp::service::Peer<RoleClient> {
         self.service.peer().clone()
+    }
+
+    pub(crate) fn upstream(&self) -> Upstream {
+        Upstream {
+            peer: self.peer(),
+            failures: self.failures.clone(),
+        }
+    }
+
+    /// The tools the server listed when this connection last counted them.
+    pub(crate) fn cached_tools(&self) -> Vec<Tool> {
+        self.tools.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub(crate) fn is_closed(&self) -> bool {

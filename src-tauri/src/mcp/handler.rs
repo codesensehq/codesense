@@ -232,6 +232,13 @@ impl CodesenseHandler {
         known_bridge_tools(&self.caller_bridge_tools, session, recorded_bridge_tools).await
     }
 
+    /// This connection's agent, as the MCP servers hub sees it.
+    fn hub_caller(&self) -> super::hub::Caller {
+        super::hub::Caller::Agent {
+            session: self.connection_session().unwrap_or_default(),
+        }
+    }
+
     /// The verified tab this connection speaks for; an unbound MCP caller has none.
     fn connection_session(&self) -> Option<String> {
         if let Some(authority) = &self.remote_authority {
@@ -11358,7 +11365,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Find a CodeSense MCP tool by keyword among every tool the server offers. tools/list advertises all of them, but a client that loads tool schemas lazily (Claude Code does) shows only names, so search by what you want to do: substring over each tool's name + family + description, then call `codesense_get_tool_schema` for its inputs. Args: {query} (substring; case-insensitive; multiple terms are AND-matched). Optional: {limit} (default 20, max 100). Returns `{tools: [{name, description}]}` sorted by match score — name hits beat description hits; name and family matches precede prose matches, with stable catalog and name ties."
+        description = "Find a CodeSense MCP tool by keyword among every tool the server offers. tools/list advertises all of them, but a client that loads tool schemas lazily (Claude Code does) shows only names, so search by what you want to do: substring over each tool's name + family + description, then call `codesense_get_tool_schema` for its inputs. Args: {query} (substring; case-insensitive; multiple terms are AND-matched). Optional: {limit} (default 20, max 100). Returns `{tools: [{name, description}]}` sorted by match score — name hits beat description hits; name and family matches precede prose matches, with stable catalog and name ties. Tools of the team's connected MCP servers (mcp_list) are searched too, named `<server-id>.<tool>` with a `server` field; they are not in tools/list, so reach them through `codesense_get_tool_schema` and `codesense_call_tool`."
     )]
     async fn codesense_search_tools(
         &self,
@@ -11383,19 +11390,37 @@ impl CodesenseHandler {
                 hits.push((score, order, tool.name.to_string(), description.to_string()));
             }
         }
+        // The team's connected MCP servers' tools, as `<server-id>.<tool>`, from their last
+        // list: a search never connects a server.
+        let hub = match derive_active_context(&self.app_handle).await {
+            Ok(ctx) => super::hub::tools::active_hub(ctx).await.ok(),
+            Err(_) => None,
+        };
+        let mut servers = HashMap::new();
+        if let Some(hub) = hub {
+            for hit in super::hub::tools::search(&hub, |name, description| {
+                super::reference::rank(name, description, &terms).map(|(score, _)| score)
+            }) {
+                servers.insert(hit.name.clone(), hit.server);
+                hits.push((hit.score, usize::MAX, hit.name, hit.description));
+            }
+        }
         hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
         hits.truncate(limit);
         let rows: Vec<serde_json::Value> = hits
             .into_iter()
-            .map(
-                |(_s, _order, name, desc)| serde_json::json!({ "name": name, "description": desc }),
-            )
+            .map(|(_s, _order, name, desc)| match servers.get(&name) {
+                Some(server) => {
+                    serde_json::json!({ "name": name, "description": desc, "server": server })
+                }
+                None => serde_json::json!({ "name": name, "description": desc }),
+            })
             .collect();
         ok_json(serde_json::json!({ "tools": rows }))
     }
 
     #[tool(
-        description = "Return the full description + input JSON schema for one CodeSense MCP tool, so an agent knows how to call a tool after `codesense_search_tools` surfaced its name. Args: {name}. Returns `{name, description, inputSchema}` or `{status:\"unknown\", name}` if no tool by that name is registered. Prefer calling the tool directly by name after this; use `codesense_call_tool` only on a host that cannot dispatch outside tools/list."
+        description = "Return the full description + input JSON schema for one CodeSense MCP tool, so an agent knows how to call a tool after `codesense_search_tools` surfaced its name. Args: {name}. Returns `{name, description, inputSchema}` or `{status:\"unknown\", name}` if no tool by that name is registered. A `<server-id>.<tool>` name reads that MCP server's tool, connecting it if needed, and adds `server`; a server that cannot be reached returns `{status:\"error\", code, message}`. Prefer calling the tool directly by name after this; use `codesense_call_tool` only on a host that cannot dispatch outside tools/list."
     )]
     async fn codesense_get_tool_schema(
         &self,
@@ -11404,6 +11429,14 @@ impl CodesenseHandler {
         let name = params.name.trim();
         if name.is_empty() {
             return Err(ErrorData::invalid_params("name must not be empty", None));
+        }
+        if let Some((server, tool)) = super::hub::tools::split_name(name) {
+            let ctx = derive_active_context(&self.app_handle).await?;
+            let hub = super::hub::tools::active_hub(ctx)
+                .await
+                .map_err(|e| ErrorData::invalid_params(e, None))?;
+            let caller = self.hub_caller();
+            return ok_json(super::hub::tools::schema(&hub, &caller, name, server, tool).await);
         }
         match self.tool_router.get(name) {
             None => ok_json(serde_json::json!({ "status": "unknown", "name": name })),
@@ -11416,7 +11449,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Invoke a CodeSense MCP tool by name with an arguments object — escape hatch for hosts that cannot dispatch outside tools/list. Hosts that already route by name should just call the tool directly after `codesense_get_tool_schema`. Args: {name}, {arguments} (defaults to {}). Returns the inner tool's result verbatim. Cannot invoke itself (returns an error). The usual MCP permission layer applies."
+        description = "Invoke a CodeSense MCP tool by name with an arguments object — escape hatch for hosts that cannot dispatch outside tools/list. Hosts that already route by name should just call the tool directly after `codesense_get_tool_schema`. Args: {name}, {arguments} (defaults to {}). Returns the inner tool's result verbatim. Cannot invoke itself (returns an error). A `<server-id>.<tool>` name calls that tool on the team's MCP server (mcp_list) and returns its result, or `{status:\"error\", code, message}` with `code` one of `not-granted`, `unknown-server`, `needs-login` (see mcp_login), `tool-refused`, `upstream` or `timeout` (30 s). The usual MCP permission layer applies."
     )]
     async fn codesense_call_tool(
         &self,
@@ -11425,6 +11458,19 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         let (name, arguments) = super::caller_tools::named_tool_request(params)?;
         let name = name.as_str();
+        // `<server-id>.<tool>`: a tool of one of the team's MCP servers, through the hub.
+        // Hub tools are not in tools/list, so bridge_tools does not name them.
+        if let Some((server, tool)) = super::hub::tools::split_name(name) {
+            let ctx = derive_active_context(&self.app_handle).await?;
+            let hub = super::hub::tools::active_hub(ctx)
+                .await
+                .map_err(|e| ErrorData::invalid_params(e, None))?;
+            let caller = self.hub_caller();
+            return match super::hub::tools::call(&hub, &caller, server, tool, arguments).await {
+                Ok(result) => Ok(result),
+                Err(error) => ok_json(error),
+            };
+        }
         if !self.tool_router.has_route(name) {
             return Err(ErrorData::invalid_params(
                 format!("tool '{name}' is not registered"),

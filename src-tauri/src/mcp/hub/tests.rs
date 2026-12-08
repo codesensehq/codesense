@@ -436,3 +436,233 @@ async fn oauth_tokens_never_show_in_tool_output_or_a_debug_print() {
     let failed = format!("{:?}", login::LoginError("the login was declined"));
     assert!(!failed.contains(SENTINEL));
 }
+
+// ---- Search, schema and call ----
+
+fn agent() -> Caller {
+    Caller::Agent {
+        session: "test-session".into(),
+    }
+}
+
+fn tile(grants: &[&str]) -> Caller {
+    Caller::Tile {
+        dashboard: "test-dashboard".into(),
+        grants: grants.iter().map(|g| g.to_string()).collect(),
+    }
+}
+
+async fn connected_hub(fixture: &Fixture) -> (tempfile::TempDir, Hub) {
+    let store = Arc::new(FakeStore::default());
+    store_token(&store, SENTINEL).await;
+    hub_for(&fixture.url, "bearer", store)
+}
+
+fn text_of(result: &rmcp::model::CallToolResult) -> String {
+    serde_json::to_value(&result.content).unwrap().to_string()
+}
+
+#[test]
+fn a_hub_name_splits_on_the_first_dot_only() {
+    assert_eq!(tools::split_name("up.safe"), Some(("up", "safe")));
+    assert_eq!(tools::split_name("up.a.b"), Some(("up", "a.b")));
+    assert_eq!(tools::split_name("mcp_list"), None);
+    assert_eq!(tools::split_name(".safe"), None);
+    assert_eq!(tools::split_name("up."), None);
+}
+
+#[test]
+fn error_codes_are_stable() {
+    let codes: Vec<&str> = [
+        CallError::NotGranted,
+        CallError::UnknownServer,
+        CallError::NeedsLogin {
+            server: "up".into(),
+        },
+        CallError::ToolRefused { reason: "r".into() },
+        CallError::Upstream("u".into()),
+        CallError::Timeout,
+    ]
+    .iter()
+    .map(CallError::code)
+    .collect();
+    assert_eq!(
+        codes,
+        [
+            "not-granted",
+            "unknown-server",
+            "needs-login",
+            "tool-refused",
+            "upstream",
+            "timeout"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn search_finds_a_connected_tool_by_name_and_description_without_connecting() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let by = |term: &str| {
+        let term = term.to_string();
+        tools::search(&hub, move |name, description| {
+            (name.contains(&term) || description.contains(&term)).then_some(1)
+        })
+    };
+    // Nothing is connected yet, and a search does not connect.
+    assert!(by("safe").is_empty());
+    assert_eq!(fixture.initializes.load(SeqCst), 0);
+    hub.status("up").await.unwrap();
+    let hits = by("safe");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].name, "up.safe");
+    assert_eq!(hits[0].server, "up");
+    assert_eq!(hits[0].description, "authenticated fixture");
+    let hits = by("authenticated fixture");
+    assert_eq!(
+        hits.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+        ["up.safe"]
+    );
+    assert_eq!(fixture.initializes.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn schema_returns_a_hub_tools_input_schema() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let got = tools::schema(&hub, &agent(), "up.safe", "up", "safe").await;
+    assert_eq!(got["name"], "up.safe");
+    assert_eq!(got["server"], "up");
+    assert_eq!(got["description"], "authenticated fixture");
+    assert_eq!(got["inputSchema"], serde_json::json!({"type": "object"}));
+    let missing = tools::schema(&hub, &agent(), "up.nope", "up", "nope").await;
+    assert_eq!(missing["status"], "unknown");
+}
+
+#[tokio::test]
+async fn an_agent_call_returns_the_servers_result() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let result = hub
+        .call(&agent(), "up", "safe", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&result).contains("authenticated:true"));
+    assert_eq!(fixture.safe_calls.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_call_without_a_credential_needs_login() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = hub_for(&fixture.url, "bearer", Arc::new(FakeStore::default()));
+    let err = hub
+        .call(&agent(), "up", "safe", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        CallError::NeedsLogin {
+            server: "up".into()
+        }
+    );
+    assert_eq!(err.code(), "needs-login");
+    assert_eq!(fixture.safe_calls.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_call_to_an_unknown_server_says_so() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let err = hub
+        .call(&agent(), "missing", "safe", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "unknown-server");
+    let err = hub.tools(&agent(), "missing").await.unwrap_err();
+    assert_eq!(err.code(), "unknown-server");
+}
+
+#[tokio::test]
+async fn a_tile_without_the_grant_is_not_granted_and_never_connects() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    for caller in [tile(&[]), tile(&["mcp:call:other"])] {
+        let err = hub
+            .call(&caller, "up", "safe", serde_json::Map::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err, CallError::NotGranted);
+        assert_eq!(
+            hub.tools(&caller, "up").await.unwrap_err(),
+            CallError::NotGranted
+        );
+    }
+    assert_eq!(fixture.initializes.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_tile_with_the_grant_is_refused_a_tool_that_is_not_read_only() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let grant = call::grant_for("up");
+    let caller = tile(&[grant.as_str()]);
+    let err = hub
+        .call(&caller, "up", "expire", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "tool-refused");
+    assert_eq!(fixture.expired_mutations.load(SeqCst), 0);
+    // A tool the server does not list is refused to a tile too.
+    let err = hub
+        .call(&caller, "up", "block", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "tool-refused");
+    assert_eq!(fixture.blocked.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_tile_with_the_grant_calls_a_read_only_tool() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let caller = tile(&["mcp:call:up"]);
+    let result = hub
+        .call(&caller, "up", "safe", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&result).contains("authenticated:true"));
+    let listed = hub.tools(&caller, "up").await.unwrap();
+    assert_eq!(listed.len(), 4);
+}
+
+#[tokio::test]
+async fn a_call_that_outlasts_the_timeout_times_out() {
+    let fixture = Fixture::start().await;
+    let (dir, hub) = connected_hub(&fixture).await;
+    let hub = hub.with_call_timeout(std::time::Duration::from_millis(200));
+    let started = std::time::Instant::now();
+    // The fixture's `block` tool holds its answer until it is released.
+    let err = hub
+        .call(&agent(), "up", "block", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err, CallError::Timeout);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    fixture.unblock.notify_waiters();
+    drop(dir);
+}
+
+#[tokio::test]
+async fn hub_tools_never_join_tools_list() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    hub.status("up").await.unwrap();
+    assert!(!hub.connected_tools().is_empty());
+    let names: Vec<String> = crate::mcp::handler::CodesenseHandler::served_tool_router()
+        .list_all()
+        .into_iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    assert!(names.iter().all(|n| !n.contains('.')), "{names:?}");
+    assert!(!names.iter().any(|n| n == "safe" || n == "up.safe"));
+}

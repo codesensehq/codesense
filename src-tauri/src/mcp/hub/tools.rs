@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT
-//! The `mcp_list`, `mcp_status` and `mcp_login` tool bodies. Their descriptions are fixed text in handler.rs:
-//! tool descriptions stay stable for a session so the prompt cache holds.
-use super::{Hub, ServerInfo};
+//! The `mcp_list`, `mcp_status` and `mcp_login` tool bodies, and the hub side of
+//! `codesense_search_tools`, `codesense_get_tool_schema` and `codesense_call_tool`, which reach a
+//! hub server's tool as `<server-id>.<tool>`. Descriptions are fixed text in handler.rs: tool
+//! descriptions stay stable for a session so the prompt cache holds. Hub tools never appear in
+//! tools/list.
+use super::{CallError, Caller, Hub, ServerInfo};
+use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -76,4 +80,78 @@ pub(crate) async fn login(hub: &Hub, id: &str) -> Value {
         Ok(info) => json!({"status": "ok", "result": row(&info)}),
         Err(reason) => json!({"status": "error", "message": format!("login failed: {}", reason.0)}),
     }
+}
+
+/// `<server-id>.<tool>` split on the first `.`; `None` for a name without one (a `codesense`
+/// tool: none has a `.` in its name).
+pub(crate) fn split_name(name: &str) -> Option<(&str, &str)> {
+    name.split_once('.')
+        .filter(|(server, tool)| !server.is_empty() && !tool.is_empty())
+}
+
+/// One search hit among the connected servers' tools.
+pub(crate) struct Hit {
+    pub(crate) score: i32,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) server: String,
+}
+
+/// The connected servers' tools that `rank` matches, named `<server-id>.<tool>`. Reads the
+/// last listed tools only, so a search never connects a server.
+pub(crate) fn search(hub: &Hub, rank: impl Fn(&str, &str) -> Option<i32>) -> Vec<Hit> {
+    hub.connected_tools()
+        .into_iter()
+        .filter_map(|(server, tool)| {
+            let name = format!("{server}.{}", tool.name);
+            let description = tool.description.as_deref().unwrap_or("").to_string();
+            let score = rank(&name, &description)?;
+            Some(Hit {
+                score,
+                name,
+                description,
+                server,
+            })
+        })
+        .collect()
+}
+
+fn error(e: &CallError) -> Value {
+    json!({"status": "error", "code": e.code(), "message": e.to_string()})
+}
+
+/// `codesense_get_tool_schema` for `<server>.<tool>`.
+pub(crate) async fn schema(
+    hub: &Hub,
+    caller: &Caller,
+    name: &str,
+    server: &str,
+    tool: &str,
+) -> Value {
+    match hub.tools(caller, server).await {
+        Ok(tools) => match tools.into_iter().find(|t| t.name == tool) {
+            Some(t) => json!({
+                "name": name,
+                "server": server,
+                "description": t.description,
+                "inputSchema": t.input_schema,
+            }),
+            None => json!({"status": "unknown", "name": name}),
+        },
+        Err(e) => error(&e),
+    }
+}
+
+/// `codesense_call_tool` for `<server>.<tool>`: the server's result verbatim, or
+/// `{status:"error", code, message}` with a [`CallError::code`].
+pub(crate) async fn call(
+    hub: &Hub,
+    caller: &Caller,
+    server: &str,
+    tool: &str,
+    args: serde_json::Map<String, Value>,
+) -> Result<CallToolResult, Value> {
+    hub.call(caller, server, tool, args)
+        .await
+        .map_err(|e| error(&e))
 }
