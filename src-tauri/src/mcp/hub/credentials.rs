@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! One Keychain item per server: service `codesense-mcp`, account = the server id. The value is
-//! JSON, `{kind, access_token, refresh_token?, expires_at?}`; the OAuth login (a later slice)
-//! writes this same item. Tokens are `Secret`s and are never logged, printed or returned.
+//! JSON, `{kind, access_token, refresh_token?, expires_at?}`; the OAuth login writes this same item. Tokens are `Secret`s and are never logged, printed or returned.
 use crate::commands::credential_store::{CredentialError, CredentialStore, KeychainStore, Secret};
 use std::sync::Arc;
 
@@ -23,6 +22,11 @@ pub(crate) struct StoredCredential {
     /// Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) expires_at: Option<u64>,
+    /// OAuth only: the client the login used, and the endpoint a refresh posts to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) token_endpoint: Option<String>,
 }
 
 impl std::fmt::Debug for StoredCredential {

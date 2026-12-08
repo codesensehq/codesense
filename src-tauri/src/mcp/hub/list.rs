@@ -39,6 +39,8 @@ pub(crate) struct Entry {
     pub(crate) name: String,
     pub(crate) auth: AuthKind,
     pub(crate) source: Source,
+    /// A client id the team registered with the server (OAuth); tried before any other.
+    pub(crate) client_id: Option<String>,
 }
 
 impl Entry {
@@ -63,6 +65,7 @@ struct Raw {
     name: Option<String>,
     auth: Option<String>,
     command: Option<String>,
+    client_id: Option<String>,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -72,7 +75,7 @@ fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-fn check_url(raw: &str) -> Result<(), String> {
+pub(super) fn check_url(raw: &str) -> Result<(), String> {
     let url = url::Url::parse(raw).map_err(|_| "url is not a valid URL".to_string())?;
     let local = matches!(
         url.host_str(),
@@ -93,6 +96,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         id,
         auth: AuthKind::None,
         source: Source::Invalid(reason.to_string()),
+        client_id: None,
     };
     let raw: Raw = match serde_yaml::from_value(value) {
         Ok(raw) => raw,
@@ -132,6 +136,7 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
         name,
         auth,
         source,
+        client_id: raw.client_id.filter(|id| !id.trim().is_empty()),
     }
 }
 

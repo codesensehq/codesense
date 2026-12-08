@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The `mcp_list` and `mcp_status` tool bodies. Their descriptions are fixed text in handler.rs:
+//! The `mcp_list`, `mcp_status` and `mcp_login` tool bodies. Their descriptions are fixed text in handler.rs:
 //! tool descriptions stay stable for a session so the prompt cache holds.
 use super::{Hub, ServerInfo};
 use rmcp::schemars::JsonSchema;
@@ -11,6 +11,14 @@ use serde_json::{json, Value};
 #[serde(deny_unknown_fields)]
 pub struct McpStatusParams {
     /// A server id from mcp_list.
+    pub id: String,
+}
+
+/// `mcp_login` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpLoginParams {
+    /// A server id from mcp_list whose `auth` is `oauth`.
     pub id: String,
 }
 
@@ -60,5 +68,12 @@ pub(crate) async fn status(hub: &Hub, id: &str) -> Value {
     match hub.status(id).await {
         Some(info) => json!({"status": "ok", "result": row(&info)}),
         None => json!({"status": "error", "message": "unknown server id; see mcp_list"}),
+    }
+}
+
+pub(crate) async fn login(hub: &Hub, id: &str) -> Value {
+    match hub.login(id).await {
+        Ok(info) => json!({"status": "ok", "result": row(&info)}),
+        Err(reason) => json!({"status": "error", "message": format!("login failed: {}", reason.0)}),
     }
 }
