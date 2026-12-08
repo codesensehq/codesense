@@ -947,6 +947,8 @@ describe("ContextEditorInset in a tile's frame", () => {
     );
     const utils = render(view(null));
     const textarea = await screen.findByTestId("editor-textarea");
+    // The file's own read lands first: an edit made before it would be overwritten by it.
+    await waitFor(() => expect(textarea).toHaveValue("key: v1\n"));
     const agentWrites = (content: string) => {
       readFileMock.mockResolvedValue(content);
       refreshKey += 1;
@@ -995,7 +997,8 @@ describe("ContextEditorInset in a tile's frame", () => {
     await act(async () => {
       vi.advanceTimersByTime(100);
     });
-    expect(writeContentFileMock).toHaveBeenCalledTimes(1);
+    // The save reaches the write after an async step that may need more than a microtask.
+    await vi.waitFor(() => expect(writeContentFileMock).toHaveBeenCalledTimes(1));
     expect(writeContentFileMock.mock.calls[0]?.[1]).toBe("key: v3\n");
     expect(fileSaveStateOf(PATH).kind).toBe("saving");
     await act(async () => {
@@ -1011,7 +1014,7 @@ describe("ContextEditorInset in a tile's frame", () => {
     await act(async () => {
       fireEvent.click(screen.getByTestId("editor-cmd-s"));
     });
-    expect(writeContentFileMock).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(writeContentFileMock).toHaveBeenCalledTimes(1));
     expect(writeContentFileMock.mock.calls[0]?.[1]).toBe("key: now\n");
   });
 
