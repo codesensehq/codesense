@@ -12,6 +12,7 @@ import {
   sameParents,
   sanitizeDrillByRepo,
   sanitizeMigratedTeams,
+  sanitizeParentsMigrated,
   sanitizeParentsByRepo,
 } from "@/features/workspaces-nav/lib/workspace-parents";
 import { loadLegacyGroups } from "@/features/workspaces-nav/lib/legacy-groups";
@@ -13986,7 +13987,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           layoutsMigrated: layoutsDone,
           // Keyed by context repo, not team: no team sweep applies. Absent → {}.
           workspaceParentsByRepo: sanitizeParentsByRepo(savedParentsByRepo),
-          workspaceParentsMigrated: sanitizeMigratedTeams(savedParentsMigrated),
+          workspaceParentsMigrated: sanitizeParentsMigrated(savedParentsMigrated),
           workspaceDrillByRepo: sanitizeDrillByRepo(savedDrillByRepo),
           workspaceOrderByTeam: pruneTeamKeyed(
             sanitizeWorkspaceOrders(

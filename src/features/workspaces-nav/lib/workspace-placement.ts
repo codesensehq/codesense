@@ -122,9 +122,25 @@ export function migrateWorkspaceGroups(teamKey: string): Promise<void> {
   return run;
 }
 
+/**
+ * Runs the migration for every team whose old groups were read, one run per repo, whether or not
+ * a Workspaces list was ever shown for it. The old groups are kept for this launch only (the next
+ * save drops them), so this runs as soon as both they and the saved workspaces are read.
+ */
+export async function migrateAllWorkspaceGroups(): Promise<void> {
+  const teamOfRepo = new Map<string, string>();
+  for (const team of legacyGroupTeams())
+    if (!teamOfRepo.has(repoKeyOf(team))) teamOfRepo.set(repoKeyOf(team), team);
+  const runs = await Promise.allSettled([...teamOfRepo.values()].map(migrateWorkspaceGroups));
+  const failed = runs.find((run): run is PromiseRejectedResult => run.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 async function migrateRead(teamKey: string): Promise<void> {
   const repo = repoKeyOf(teamKey);
   const done = useViewerStore.getState().workspaceParentsMigrated;
+  // An older version flagged the whole repo: every team of it is done.
+  if (done[repo]) return;
   const pending: Record<string, readonly MigratingGroup[]> = {};
   for (const team of new Set([teamKey, ...legacyGroupTeams()])) {
     if (repoKeyOf(team) !== repo || done[team]) continue;

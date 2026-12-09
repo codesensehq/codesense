@@ -14,6 +14,7 @@ import {
   sameParents,
   sanitizeDrillByRepo,
   sanitizeMigratedTeams,
+  sanitizeParentsMigrated,
   sanitizeParentsByRepo,
   setParent,
   subtreeOf,
@@ -134,6 +135,10 @@ describe("saved placements", () => {
     expect(
       sanitizeMigratedTeams({ "acme/ctx:one": true, "acme/ctx": true, "a:b": false, c: "yes" }),
     ).toEqual({ "acme/ctx:one": true });
+    // The groups' flags keep an older version's whole-repo flag: it marks every team done.
+    expect(
+      sanitizeParentsMigrated({ "acme/ctx:one": true, "acme/ctx": true, "a:b": false, "": true }),
+    ).toEqual({ "acme/ctx:one": true, "acme/ctx": true });
   });
 
   it("compares placements by entries", () => {

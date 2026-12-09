@@ -10,6 +10,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { loadLegacyGroups, resetLegacyGroupsForTests } from "./legacy-groups";
 import {
+  migrateAllWorkspaceGroups,
   migrateWorkspaceGroups,
   moveWorkspace,
   parentMapOf,
@@ -123,19 +124,54 @@ describe("migrateWorkspaceGroups", () => {
     expect(parentMapOf(TEAM)).toEqual({});
   });
 
-  it("runs a team flagged by an older version for its whole repo", async () => {
+  it("treats a flag an older version set for the whole repo as done for its every team", async () => {
+    // The person deleted the parent the older version made: it is not made again.
     const m1 = await named("One");
     useViewerStore.setState({ workspaceParentsMigrated: { "acme/ctx": true } });
-    loadLegacyGroups({ [TEAM]: groups(m1) }, true);
+    loadLegacyGroups({ [TEAM]: groups(m1), [OTHER_TEAM]: groups(m1) }, true);
     await migrateWorkspaceGroups(TEAM);
-    expect(namedWorkspaceRows().some((r) => r.name === "Checkout")).toBe(true);
-    expect(migrated()[TEAM]).toBe(true);
+    await migrateAllWorkspaceGroups();
+    expect(namedWorkspaceRows().map((r) => r.name)).toEqual(["One"]);
+    expect(parentMapOf(TEAM)).toEqual({});
+    expect(migrated()).toEqual({ "acme/ctx": true });
   });
 
   it("serializes concurrent runs of a repo, so a group is made once", async () => {
     const m1 = await named("One");
     loadLegacyGroups({ [TEAM]: groups(m1) });
     await Promise.all([migrateWorkspaceGroups(TEAM), migrateWorkspaceGroups(OTHER_TEAM)]);
+    expect(namedWorkspaceRows().filter((r) => r.name === "Checkout")).toHaveLength(1);
+  });
+});
+
+describe("migrateAllWorkspaceGroups", () => {
+  const migrated = () => useViewerStore.getState().workspaceParentsMigrated;
+  const IN_OTHER_REPO = "beta/ops:infra";
+
+  it("moves every read team's groups with no Workspaces list shown, in every repo", async () => {
+    const [m1, m2, m3] = [await named("One"), await named("Two"), await named("Three")];
+    loadLegacyGroups(
+      {
+        [TEAM]: [{ id: "g1", name: "Checkout", workspaceIds: [m1] }],
+        [OTHER_TEAM]: [{ id: "g2", name: "Research", workspaceIds: [m2] }],
+        [IN_OTHER_REPO]: [{ id: "g3", name: "Ops", workspaceIds: [m3] }],
+      },
+      true,
+    );
+    await migrateAllWorkspaceGroups();
+    const idOf = (name: string) => namedWorkspaceRows().find((r) => r.name === name)?.id;
+    expect(parentMapOf(TEAM)).toEqual({ [m1]: idOf("Checkout"), [m2]: idOf("Research") });
+    expect(parentMapOf(IN_OTHER_REPO)).toEqual({ [m3]: idOf("Ops") });
+    expect(migrated()).toEqual({ [TEAM]: true, [OTHER_TEAM]: true, [IN_OTHER_REPO]: true });
+  });
+
+  it("does nothing before the old groups were read, and runs once after", async () => {
+    const m1 = await named("One");
+    await migrateAllWorkspaceGroups();
+    expect(migrated()).toEqual({});
+    loadLegacyGroups({ [TEAM]: [{ id: "g1", name: "Checkout", workspaceIds: [m1] }] }, true);
+    await migrateAllWorkspaceGroups();
+    await migrateAllWorkspaceGroups();
     expect(namedWorkspaceRows().filter((r) => r.name === "Checkout")).toHaveLength(1);
   });
 });

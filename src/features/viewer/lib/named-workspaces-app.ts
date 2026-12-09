@@ -18,6 +18,7 @@
  * Everything here waits for the tiles flag: with it off nothing reads or writes the file.
  */
 import { placeInArea } from "@/features/shell/lib/right-area";
+import { subscribeLegacyGroups } from "@/features/workspaces-nav/lib/legacy-groups";
 import {
   areaOfWorkspace,
   sendWorkspaceToArea,
@@ -84,7 +85,10 @@ import { subscribeSavedLayouts } from "./saved-layouts";
 import { rememberAgentLaunch } from "./agent-launch-retry";
 import { openInMain } from "./main-open-redirect";
 import { setUntitledOpener } from "./tile-key-actions";
-import { removeFromTree } from "@/features/workspaces-nav/lib/workspace-placement";
+import {
+  migrateAllWorkspaceGroups,
+  removeFromTree,
+} from "@/features/workspaces-nav/lib/workspace-placement";
 
 /** The `agentKey` a plain terminal tab records. */
 export const TERMINAL_AGENT = "terminal";
@@ -668,6 +672,13 @@ export function resetNamedWorkspacesBootForTests(): void {
   landed = false;
 }
 
+/** Nests every team's old workspace groups; a failure is logged, and the next load runs again. */
+function migrateOldGroups(): void {
+  migrateAllWorkspaceGroups().catch((error) =>
+    logger.warn("viewer", `nesting old workspace groups: ${String(error)}`),
+  );
+}
+
 /** Installs the file backend and the Delete stopper, reads the saved workspaces and starts
  *  following tabs. Once per window; nothing with tiles off. */
 export function bootNamedWorkspaces(): Promise<void> {
@@ -684,6 +695,11 @@ export function bootNamedWorkspaces(): Promise<void> {
       // saved layout is back, and again when the saved state hands layouts over.
       subscribeSavedLayouts(() => void migrateLayouts());
       void whenLayoutRestored().then(migrateLayouts);
+      // The old workspace groups become parent workspaces, for every team, whether or not its
+      // Workspaces list is ever shown: they are read for this launch only, and the next save
+      // drops them.
+      subscribeLegacyGroups(migrateOldGroups);
+      void whenLayoutRestored().then(migrateOldGroups);
       // Only over a load that worked: a write now could replace a record it failed to read.
       foremanEnsured = whenDocsConnected().then(async (docsRoot) => {
         const agent: NamedWorkspaceAgent = {
