@@ -13,6 +13,8 @@ import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import { terminalTabNameOf } from "@/features/viewer/lib/tab-names-by-session";
+
 import { GONE_AFTER_MS, EndedShellBody, useShellGone } from "./ended-shell-body";
 
 const TEAM = "acme:default";
@@ -105,6 +107,27 @@ describe("EndedShellBody", () => {
       "shell-new",
       OTHER,
     ]);
+  });
+
+  it("Restart still knows the shell after its layout dropped the tab", async () => {
+    const layout = useViewerStore.getState().terminalLayout;
+    const listing = (tabs: unknown[]) =>
+      useViewerStore.setState({
+        terminalLayout: { ...layout, byKey: { [workspaceKey(TEAM, { id: "w1" })]: { tabs } } },
+      } as never);
+    listing([{ id: KEY, sessionId: KEY, name: "Build", cwd: "/w1/sub" }]);
+    // Its tab face reads the name while the layout lists it.
+    expect(terminalTabNameOf(KEY)).toBe("Build");
+    listing([]);
+    render(<EndedShellBody teamKey={TEAM} tabId={KEY} />);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("terminal-ended-restart"));
+    });
+    expect(shell.open).toHaveBeenCalledWith(
+      TEAM,
+      { cell: CELL },
+      { name: "Build", cwd: "/w1/sub", workspaceId: "w1" },
+    );
   });
 
   it("keeps the tab and says the restart failed when no shell opened", async () => {
