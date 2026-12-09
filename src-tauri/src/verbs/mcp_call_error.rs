@@ -13,8 +13,8 @@ pub enum McpCallError {
     UnknownServer,
     /// The server has no credential yet; the person signs in through `mcp_login`.
     NeedsLogin { server: String },
-    /// The tool is not read-only (and not allow-listed), or the server's access settings deny it.
-    ToolRefused,
+    /// The tool is not one this page may call; `reason` says what to change.
+    ToolRefused { reason: String },
     /// The server answered with an error.
     Upstream { message: String },
     /// The server did not answer within the call's bound.
@@ -28,7 +28,7 @@ impl McpCallError {
             Self::NotGranted => "not-granted",
             Self::UnknownServer => "unknown-server",
             Self::NeedsLogin { .. } => "needs-login",
-            Self::ToolRefused => "tool-refused",
+            Self::ToolRefused { .. } => "tool-refused",
             Self::Upstream { .. } => "upstream",
             Self::Timeout => "timeout",
         }
@@ -36,14 +36,19 @@ impl McpCallError {
 
     pub fn message(&self) -> String {
         match self {
-            Self::NotGranted => "This page does not hold the capability for that server.".into(),
-            Self::UnknownServer => "No MCP server has that id.".into(),
+            Self::NotGranted => "This page does not hold mcp:call for that server: declare it in \
+                                 the page's codesense:capabilities meta. Messages and published \
+                                 dashboards never hold it."
+                .into(),
+            Self::UnknownServer => "No MCP server has that id in this team: add it to the \
+                                    team's config/mcp-servers.yml, or check the id with mcp_list."
+                .into(),
             Self::NeedsLogin { server } => {
-                format!("The {server} server needs the person to sign in first.")
+                format!("The {server} server needs a sign-in first: sign in with mcp_login, then reload this page.")
             }
-            Self::ToolRefused => "That tool is not allowed for pages: it is not read-only.".into(),
+            Self::ToolRefused { reason } => reason.clone(),
             Self::Upstream { message } => message.clone(),
-            Self::Timeout => "The server did not answer in time.".into(),
+            Self::Timeout => "The server did not answer in time; try again shortly.".into(),
         }
     }
 
@@ -69,11 +74,14 @@ impl From<crate::mcp::hub::CallError> for McpCallError {
             CallError::NotGranted => Self::NotGranted,
             CallError::UnknownServer => Self::UnknownServer,
             CallError::NeedsLogin { server } => Self::NeedsLogin { server },
-            // Pages have no code of their own for it: the person approves in the app.
-            approval @ CallError::NeedsApproval { .. } => Self::Upstream {
-                message: approval.to_string(),
+            // Pages have no code of their own for it: the person approves on this Mac.
+            CallError::NeedsApproval { server } => Self::Upstream {
+                message: format!(
+                    "{server} runs a command nobody has approved on this Mac yet; approve it \
+                     with mcp_approve, then reload this page."
+                ),
             },
-            CallError::ToolRefused { .. } => Self::ToolRefused,
+            CallError::ToolRefused { reason } => Self::ToolRefused { reason },
             CallError::Upstream(message) => Self::Upstream { message },
             CallError::Timeout => Self::Timeout,
         }
@@ -102,7 +110,12 @@ mod tests {
                 },
                 "needs-login",
             ),
-            (McpCallError::ToolRefused, "tool-refused"),
+            (
+                McpCallError::ToolRefused {
+                    reason: "add it to read_tools".into(),
+                },
+                "tool-refused",
+            ),
             (
                 McpCallError::Upstream {
                     message: "boom".into(),

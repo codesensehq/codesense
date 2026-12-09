@@ -73,7 +73,7 @@ export function useActionGate(
       if (admission.status === "deny" && verb.startsWith("mcp.") && isGrantDenial(admission.reason))
         return mcpCallError(
           "not-granted",
-          "This page does not hold the capability for that server.",
+          "This page does not hold mcp:call for that server: declare it in the page's codesense:capabilities meta. Messages and published dashboards never hold it.",
         );
       if (admission.status === "deny")
         throw new Error(

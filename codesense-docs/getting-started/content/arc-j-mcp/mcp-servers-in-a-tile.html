@@ -50,7 +50,8 @@
         <p>
           List it in your team's <code>config/mcp-servers.yml</code>. A remote server has a
           <code>url</code>; a local one has a <code>command</code>. A tile may call only the tools
-          the server marks read-only, or the ones you name in <code>read_tools</code>.
+          the server marks read-only, or the ones you name in <code>read_tools</code>. A tile in
+          team content may call only the ones in <code>read_tools</code>.
         </p>
         <pre><code>servers:
   # A local server that runs on your Mac and owns its own Google login.
@@ -92,17 +93,29 @@
         </p>
       </section>
 
-      <section data-search="Open the tile; the mcp:call capability; Private content" id="open-the-tile">
+      <section data-search="Open the tile; the mcp:call capability; Private or team content" id="open-the-tile">
         <h2>3. Open the tile</h2>
         <p>
-          Copy <code>inbox-glance.html</code> into your <strong>Private</strong> content and open
-          it. The page declares the server it calls:
+          Copy <code>inbox-glance.html</code> into your <strong>Private</strong> content or your
+          team's content and open it. The page declares the server it calls:
         </p>
         <pre><code>&lt;meta name="codesense:capabilities" content="mcp:call:google-workspace" /&gt;</code></pre>
+        <ul>
+          <li>
+            <strong>In your Private content</strong>, it reaches the servers of the team you have
+            open, and calls the tools the server marks read-only or lists in
+            <code>read_tools</code>.
+          </li>
+          <li>
+            <strong>In team content</strong>, a teammate wrote the page, so it reaches only that
+            team's servers and calls only the tools listed in <code>read_tools</code>. A command
+            server still runs only after you approve it on your Mac, and a login stays yours. For
+            any other tool, add it to <code>read_tools</code> or move the page to your Private
+            content.
+          </li>
+        </ul>
         <p>
-          A page in team content can't declare <code>mcp:call</code>, because a teammate's page
-          would then reach your servers. For a tile in team content, you grant the server in that
-          dashboard's own permissions.
+          A page in a message, or on a published dashboard, can never call a server.
         </p>
         <p>
           workspace-mcp asks for your Google address, so set <code>USER_EMAIL</code> at the top of

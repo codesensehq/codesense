@@ -580,6 +580,16 @@ fn tile(grants: &[&str]) -> Caller {
     Caller::Tile {
         dashboard: "test-dashboard".into(),
         grants: grants.iter().map(|g| g.to_string()).collect(),
+        team_page: false,
+    }
+}
+
+/// A page in team content: only the entry's `read_tools`.
+fn team_tile(grants: &[&str]) -> Caller {
+    Caller::Tile {
+        dashboard: "test-dashboard".into(),
+        grants: grants.iter().map(|g| g.to_string()).collect(),
+        team_page: true,
     }
 }
 
@@ -768,6 +778,42 @@ async fn a_tile_with_the_grant_calls_a_read_only_tool() {
     assert!(text_of(&result).contains("authenticated:true"));
     let listed = hub.tools(&caller, "up").await.unwrap();
     assert_eq!(listed.len(), 4);
+}
+
+/// A team page may not call a tool for its readOnlyHint alone: only `read_tools` count.
+#[tokio::test]
+async fn a_team_page_is_refused_a_read_only_tool_that_read_tools_does_not_list() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let caller = team_tile(&["mcp:call:up"]);
+    let err = hub
+        .call(&caller, "up", "safe", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "tool-refused");
+    let CallError::ToolRefused { reason } = err else {
+        unreachable!()
+    };
+    assert_eq!(
+        reason,
+        "Pages in shared content can call only the tools listed in read_tools for up; add \
+         safe there or move the page to your Private content."
+    );
+    assert_eq!(fixture.safe_calls.load(SeqCst), 0);
+    // Its tool list is empty, so the page sees what it may call.
+    let listed = hub.tools(&caller, "up").await.unwrap();
+    assert!(listed
+        .iter()
+        .all(|t| hub.admit(&caller, "up", Some(t)).is_err()));
+    // The same tool from a private tile is unchanged.
+    hub.call(
+        &tile(&["mcp:call:up"]),
+        "up",
+        "safe",
+        serde_json::Map::new(),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -1011,6 +1057,44 @@ async fn read_tools_lets_a_tile_call_a_tool_the_server_does_not_mark_read_only()
         .await
         .unwrap_err();
     assert_eq!(err.code(), "tool-refused");
+    let listed = fx.hub.tools(&caller, "files").await.unwrap();
+    let admitted: Vec<&str> = listed
+        .iter()
+        .filter(|t| fx.hub.admit(&caller, "files", Some(t)).is_ok())
+        .map(|t| &*t.name)
+        .collect();
+    assert_eq!(admitted, ["lookup"]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_team_page_calls_only_read_tools_and_only_once_the_command_is_approved() {
+    let fx = StdioHub::new(stdio::IDLE);
+    let caller = team_tile(&["mcp:call:files"]);
+    let err = fx
+        .hub
+        .call(&caller, "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "needs-approval");
+    assert_eq!(fx.pid(), None, "nothing starts before the approval");
+    fx.pre_approve();
+    let result = fx
+        .hub
+        .call(&caller, "files", "lookup", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert!(text_of(&result).contains("called lookup"));
+    let err = fx
+        .hub
+        .call(&caller, "files", "write", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("add write there or move the page to your Private content"),
+        "{err}"
+    );
     let listed = fx.hub.tools(&caller, "files").await.unwrap();
     let admitted: Vec<&str> = listed
         .iter()

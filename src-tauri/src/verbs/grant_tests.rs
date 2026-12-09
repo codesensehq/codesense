@@ -725,20 +725,32 @@ fn a_message_never_holds_mcp_call() {
     }
 }
 
-/// Team content never gets it from a preset or a declaration; the person's per-dashboard
-/// override is the only way.
+/// Team content holds the servers it declares (the hub then limits it to their `read_tools`),
+/// except in the dock, which follows the active team; the person's per-dashboard override
+/// names the servers anywhere.
 #[test]
-fn team_content_holds_mcp_call_only_through_a_per_dashboard_override() {
+fn team_content_holds_the_mcp_call_servers_it_declares() {
     for preset in [Preset::Open, Preset::TeamSafe] {
         let policy = mcp_policy(
             preset,
             json!({"board": {"grant": ["mcp:call:gmail", "sessions:read"]}}),
         );
-        for slot in ["right-pane", "centre", "dock"] {
-            assert!(
-                mcp_grant(&policy, "other", slot, "team", &["mcp:call:gmail"]).is_empty(),
+        for slot in ["right-pane", "centre"] {
+            assert_eq!(
+                mcp_grant(&policy, "other", slot, "team", &["mcp:call:gmail"]),
+                vec!["mcp:call:gmail"],
                 "{preset:?} {slot}: declared"
             );
+            assert!(
+                mcp_grant(&policy, "other", slot, "team", &[]).is_empty(),
+                "{preset:?} {slot}: undeclared"
+            );
+        }
+        assert!(
+            mcp_grant(&policy, "other", "dock", "team", &["mcp:call:gmail"]).is_empty(),
+            "{preset:?} dock: declared"
+        );
+        for slot in ["right-pane", "centre", "dock"] {
             assert_eq!(
                 mcp_grant(&policy, "board", slot, "team", &[]),
                 vec!["mcp:call:gmail"],
@@ -764,12 +776,13 @@ fn the_dock_does_not_take_mcp_call_from_a_declaration() {
 }
 
 #[test]
-fn the_scope_and_slot_ceilings_exclude_the_family_for_team_and_message() {
+fn the_scope_and_slot_ceilings_exclude_the_family_for_message_and_dock() {
     assert!(capabilities::scope_allows("private", "mcp:call:gmail"));
-    assert!(!capabilities::scope_allows("team", "mcp:call:gmail"));
+    assert!(capabilities::scope_allows("team", "mcp:call:gmail"));
     assert!(!capabilities::scope_allows("message", "mcp:call:codesense"));
     assert!(capabilities::slot_allows("right-pane", "mcp:call:gmail"));
     assert!(!capabilities::slot_allows("message", "mcp:call:gmail"));
+    assert!(!capabilities::slot_allows("dock", "mcp:call:gmail"));
 }
 
 /// A page declares the family in its `codesense:capabilities` meta, and a malformed one is

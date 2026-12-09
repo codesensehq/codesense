@@ -15,10 +15,12 @@ pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) enum Caller {
     /// An agent, through the `codesense` MCP.
     Agent { session: String },
-    /// A dashboard tile, with the grants its page declares.
+    /// A dashboard tile, with the grants its page declares. A page in team content
+    /// (`team_page`) may call only the tools the entry lists in `read_tools`.
     Tile {
         dashboard: String,
         grants: Vec<String>,
+        team_page: bool,
     },
 }
 
@@ -103,8 +105,9 @@ fn read_only(tool: &Tool) -> bool {
 impl Hub {
     /// Whether `caller` may use `server`, and `tool` when it is known. The one place access is
     /// decided; per-agent rules come here later. An agent may call any tool for now; a tile
-    /// needs `mcp:call:<server>` and only calls tools the server marks read-only, or that the
-    /// entry's `read_tools` names (many servers set no readOnlyHint).
+    /// needs `mcp:call:<server>`. A private tile only calls tools the server marks read-only,
+    /// or that the entry's `read_tools` names (many servers set no readOnlyHint). A team page
+    /// only calls tools `read_tools` names: the team chose them, not the server.
     pub(crate) fn admit(
         &self,
         caller: &Caller,
@@ -113,21 +116,35 @@ impl Hub {
     ) -> Result<(), CallError> {
         match caller {
             Caller::Agent { .. } => Ok(()),
-            Caller::Tile { grants, .. } => {
+            Caller::Tile {
+                grants, team_page, ..
+            } => {
                 let grant = grant_for(server);
                 if !grants.iter().any(|g| *g == grant) {
                     return Err(CallError::NotGranted);
                 }
-                match tool {
-                    Some(tool) if !read_only(tool) && !self.listed_read(server, &tool.name) => {
-                        Err(CallError::ToolRefused {
-                            reason: "a tile may only call a tool the server marks read-only \
-                                     or the entry lists in read_tools"
-                                .into(),
-                        })
-                    }
-                    _ => Ok(()),
+                let Some(tool) = tool else { return Ok(()) };
+                let listed = self.listed_read(server, &tool.name);
+                if *team_page && !listed {
+                    return Err(CallError::ToolRefused {
+                        reason: format!(
+                            "Pages in shared content can call only the tools listed in \
+                             read_tools for {server}; add {} there or move the page to your \
+                             Private content.",
+                            tool.name
+                        ),
+                    });
                 }
+                if !listed && !read_only(tool) {
+                    return Err(CallError::ToolRefused {
+                        reason: format!(
+                            "{} is not marked read-only by {server}; add it to read_tools \
+                             for {server} in config/mcp-servers.yml if it only reads.",
+                            tool.name
+                        ),
+                    });
+                }
+                Ok(())
             }
         }
     }
@@ -177,7 +194,10 @@ impl Hub {
             // An agent may still try a tool the server does not list; the server decides.
             None if matches!(caller, Caller::Tile { .. }) => {
                 return Err(CallError::ToolRefused {
-                    reason: "the server does not list this tool".into(),
+                    reason: format!(
+                        "{server} has no tool named {tool}; mcp.tools lists the ones this \
+                         page may call."
+                    ),
                 })
             }
             None => {}

@@ -4,8 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="cs:type" content="dashboard" />
-    <!-- The one MCP server this tile calls. Keep it in step with SERVER below. Team content
-         cannot declare an mcp:call capability, so keep this file in your Private content. -->
+    <!-- The one MCP server this tile calls. Keep it in step with SERVER below. In your Private
+         content it calls tools the server marks read-only or lists in read_tools; in team content
+         only the tools its team's config/mcp-servers.yml lists in read_tools for the server. -->
     <meta name="codesense:capabilities" content="mcp:call:google-workspace" />
     <!-- Example dashboard · Inbox glance. The unread count and the newest inbox messages
          (sender, subject, time) from a team MCP server, through codesense.mcp.tools and
@@ -260,10 +261,10 @@
             say(`${SERVER} is not set up. `, "Add it to ", code("config/mcp-servers.yml"), ".");
             break;
           case "not-granted":
-            say("This tile may not call the server. ", "Keep it in your Private content with ", code(`mcp:call:${SERVER}`), " in its capabilities.");
+            say("This tile may not call the server. ", "Keep it in your Private or team content, not a message, with ", code(`mcp:call:${SERVER}`), " in its capabilities.");
             break;
           case "tool-refused":
-            say(`${SERVER} refused the tool. `, "List the tile's tools in the entry's ", code("read_tools"), ".");
+            say(`${SERVER} refused the tool. `, detail || "List the tile's tools in the entry's read_tools.");
             break;
           case "needs-email":
             say("Set USER_EMAIL ", "at the top of this tile to your Google address.");
