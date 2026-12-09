@@ -167,7 +167,7 @@ impl Hub {
             .ready(&entry)
             .await
             .map_err(|e| connect_error(server, e))?;
-        Ok(tools)
+        Ok(tools.to_vec())
     }
 
     /// Calls `tool` on server `server` with `args`. A token near its end is refreshed first; a
@@ -216,6 +216,10 @@ impl Hub {
             }
             other => other,
         };
+        if matches!(result, Err(Failed::Rejected)) {
+            // Still refused: the next call opens again rather than reuse this connection.
+            self.forget(&entry.id).await;
+        }
         result.map_err(|failed| match failed {
             Failed::Rejected => connect_error(
                 server,
