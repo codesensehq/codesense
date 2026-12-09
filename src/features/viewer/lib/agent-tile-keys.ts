@@ -2,7 +2,7 @@
 /**
  * ⌘I with tiles on: an agent moved into a tile is in no workspace, so today's flip finds no
  * active tab for it. The focused tile answers instead: its shown agent tab flips between its
- * chat and its CLI, and no other tile changes. ⌘⇧H and ⌘⇧U act on its home workspace's story.
+ * chat and its CLI, and no other tile changes. ⌘⇧U opens its home workspace's story.
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
