@@ -3,6 +3,7 @@
  * The one way a workspace opens from a click: the Workspaces list's rows and the header
  * breadcrumb's crumbs both come here, so a crumb does what the row does.
  */
+import { areaOfWorkspace } from "@/features/shell/slots/slot-areas";
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
 import {
   openSavedNamedWorkspace,
@@ -12,8 +13,9 @@ import { withErrorToast } from "@/shared/lib/with-error-toast";
 
 import type { WorkspaceListRow } from "./workspace-list-model";
 
-/** Shows a workspace in the window's primary area, opening a saved one first; an open one
- *  another area shows moves there. */
+/** Shows a workspace, opening a saved one first. One another area shows stays there with its
+ *  own tiles and that area takes focus; any other shows in the window's primary area. Moving it
+ *  to main would fold its tiles into one. */
 export function openWorkspaceRow(
   teamKey: string,
   row: Pick<WorkspaceListRow, "id" | "named" | "open">,
@@ -22,6 +24,6 @@ export function openWorkspaceRow(
     withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
     return;
   }
-  showInPrimaryArea(teamKey, row.id);
+  if (!areaOfWorkspace(teamKey, row.id)) showInPrimaryArea(teamKey, row.id);
   activateAndFocusTrayWorkspace(teamKey, row.id);
 }

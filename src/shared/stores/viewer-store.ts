@@ -969,15 +969,6 @@ const hidingSessions = new Map<string, { key: string; done: Promise<void> }>();
  *  shown, so its arrival shows it, unless a toggle has chosen since. */
 let settledHiddenBeforeSlot = false;
 
-/** A workspace open's one say over the bottom pane: it shows the pane only while the first run's
- *  hidden default stands, that nobody has chosen yet (a first workspace has to be seen). Once a
- *  toggle has chosen, hidden or shown, an open leaves the pane as it is. */
-function revealPaneIfNeverChosen(get: () => ViewerState, teamKey: string): void {
-  if (!settledHiddenBeforeSlot || teamKey !== getActiveTeamKey()) return;
-  settledHiddenBeforeSlot = false;
-  get().expandTerminalOnOpen(teamKey);
-}
-
 /** Log a refused layout verb. The host's next announcement stays the truth. */
 function logLayoutVerb(verb: string): (e: unknown) => void {
   return (e) => logger.warn("terminal", `${verb} failed: ${getErrorMessage(e)}`);
@@ -7606,7 +7597,7 @@ function finishForegroundOpen(
   opts?: { spawn?: boolean; focus?: boolean },
 ): void {
   applyOpenFocus(get, teamKey, workspaceId, opts?.focus); // SW-FX-69: additive by default
-  revealPaneIfNeverChosen(get, teamKey);
+  // An open never shows or hides the bottom pane: only the person (or a headed launch) does.
   if (opts?.spawn !== false) ensureFirstTerminalTab(get, teamKey, workspaceId);
 }
 
@@ -8858,7 +8849,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // the close + reopen paths. F's terminals keep running.
     get().closeWorkspaceWatch(teamKey, F);
     get().openActiveSurfaceWatch(teamKey, incomingWorkspaceId);
-    revealPaneIfNeverChosen(get, teamKey);
     // Record recency (replace sets activeWorkspace directly, bypassing
     // switchWorkspace's MRU push): push the displaced F first, then the incoming
     // on top — so `Cmd+Alt+;` flips back to the workspace just swapped away.
@@ -11657,7 +11647,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           onCreating: () => {
             if (isCurrent?.() === false) return;
             applyOpenFocus(get, teamKey, workspaceId, focus); // SW-FX-69: additive by default
-            revealPaneIfNeverChosen(get, teamKey);
           },
           // SW-AM-7: forward the spawn opt so the fresh-CREATE path (spawn lives in
           // `ensureWorktree`, not just the `finishForegroundOpen` tail) also honors it.
@@ -12417,8 +12406,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // lands a record (see `resolveOpeningWorkspaceId`).
     if (opts?.onCreating && !existing) {
       get().beginWorkspaceOpen(teamKey, workspaceId);
-      // The opening overlay sits in the pane, so a first open shows it (see the helper).
-      revealPaneIfNeverChosen(get, teamKey);
     }
 
     const promise = (async (): Promise<string> => {
@@ -13298,7 +13285,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Focus + (re)attach the surface watcher via the shared open path. The
     // remounted ShellTerminalPanels reattach to the survived PTYs (PT-1).
     get().switchWorkspace(teamKey, workspaceId);
-    revealPaneIfNeverChosen(get, teamKey);
     // SW-EW-17: a drag-restore onto a tile edge places the restored workspace at
     // the chosen position; a plain click-restore (no target) leaves it appended
     // by the render-time reconcile (the unchanged PT-13 path).
