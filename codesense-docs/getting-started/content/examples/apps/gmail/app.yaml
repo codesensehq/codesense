@@ -1,0 +1,72 @@
+# Example app · Gmail: your inbox, important mail first, in a tile any agent can read and drive.
+# Install it by copying this folder to apps/gmail/ in your Private content. Delete the folder to
+# turn it off. See README.md. Every name and address in fixtures/ is invented.
+app: gmail
+version: 1
+title: Gmail
+scope: private
+
+# Your own hub entry for workspace-mcp. Change it if your entry has another id. workspace-mcp marks
+# no tool read-only, so the entry must list these four tools in its own read_tools too.
+server: google-workspace
+read_tools:
+  - search_gmail_messages
+  - get_gmail_messages_content_batch
+  - get_gmail_thread_content
+  - list_gmail_labels
+
+collections:
+  # The list rows the tile shows, one per thread. Live: nothing is synced; the tile reads Gmail
+  # when it opens and every minute, and what it shows is also written as greppable files.
+  gmail-threads:
+    mode: live
+    cache: files
+    id: slug
+    fields:
+      subject: text
+      from: text
+      date: text
+      unread: boolean
+      labels: list
+      snippet: text
+      important: boolean
+      why: text
+  # Every message the tile has fetched, with its text body.
+  gmail-messages:
+    mode: live
+    cache: files
+    id: slug
+    fields:
+      threadId: text
+      from: text
+      to: list
+      cc: list
+      date: text
+      subject: text
+      labels: list
+      attachments: list # "name|mime|size"
+      body: text
+
+how_to: |
+  Gmail, read only. The inbox tile shows the person's mail, important first.
+  See what the person sees: tile_read on the inbox tile returns the rows on screen, the
+  selected thread and message, and the filter (query, label, tab).
+  Search mail the tile has fetched: grep the cache files. Each message is one markdown file under
+  ~/.codesense/users/<user>/cache.noindex/gmail/gmail-messages/ (headers as frontmatter, the text
+  body below); threads are under .../gmail/gmail-threads/. app_describe gives the full path.
+  Show the person something: tile_act gmail.open {messageId} opens that message's thread, and
+  tile_act gmail.filter {query, label} runs a Gmail search (query like "from:ada has:attachment",
+  label inbox, unread or sent). Then tile_read to confirm what the tile shows.
+  Never edit the cache files: they mirror Gmail, and this app has no verbs yet, so nothing an agent
+  does here changes mail.
+
+tiles:
+  - file: tiles/inbox.html
+    actions:
+      gmail.open:
+        description: "Open the thread holding this message and highlight the message."
+        args: { messageId: text }
+      gmail.filter:
+        description: "Search with a Gmail query and a label filter (inbox, unread or sent)."
+        args: { query: text, label: text }
+    anchors: [thread, message]
