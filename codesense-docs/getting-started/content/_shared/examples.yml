@@ -196,7 +196,7 @@
     {
       "id": "mcp-servers",
       "title": "MCP servers",
-      "tools": ["mcp_list", "mcp_status"],
+      "tools": ["mcp_list", "mcp_status", "mcp_login", "mcp_approve", "mcp_import"],
       "docs": "arc-e-agents/mcp-only-agents.html",
       "searchTerms": ["mcp", "server", "servers", "login", "status"],
       "calls": [{"tool": "mcp_list", "arguments": {}}]
