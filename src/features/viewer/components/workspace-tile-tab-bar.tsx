@@ -84,7 +84,7 @@ import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import {
-  canCloseWorkspaceTile,
+  workspaceTileClosable,
   closeWorkspaceTile,
   minimizeTileGroup,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -180,7 +180,7 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
 /** An empty workspace tile's close ×: the tile closes as a tile of tabs does when its last tab
  *  leaves (one undo step, ⇧⌘T reopens it). Not drawn while it is the only tile. */
 function EmptyTileClose({ teamKey, leaf }: { teamKey: string; leaf: string }) {
-  const closable = useViewerStore(() => canCloseWorkspaceTile(teamKey, leaf));
+  const closable = useViewerStore((s) => workspaceTileClosable(s, teamKey, leaf));
   if (!closable || isForemanWorkspaceId(leaf)) return null;
   return (
     <button
@@ -392,7 +392,7 @@ export function WorkspaceTileTabBar({
   };
   // The tile's ⋯ is the shown tab's rows, then Minimize group: the – parks the same tile.
   // Not on the only tile: the active workspace stays drawn, its – disabled.
-  const canMinimize = useViewerStore(() => canCloseWorkspaceTile(teamKey, workspaceId));
+  const canMinimize = useViewerStore((s) => workspaceTileClosable(s, teamKey, workspaceId));
   const shownMenu = menuOf(activeKey);
   const tileMenu = canMinimize ? (
     <>
