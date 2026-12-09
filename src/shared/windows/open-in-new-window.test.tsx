@@ -22,7 +22,7 @@ import { toast } from "sonner";
 import { GroupMenuButton } from "@/features/viewer/components/group-menu-button";
 import { seedStrip, storyWs, TEAM } from "@/features/viewer/components/test-utils/open-work-strip";
 import { switchToGroup } from "@/features/viewer/lib/group-menu";
-import { customRailKey } from "@/features/viewer/lib/workspace-groups";
+import { customRailKey } from "@/features/viewer/lib/named-groups";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { windowOpen } from "@/tauri/commands";

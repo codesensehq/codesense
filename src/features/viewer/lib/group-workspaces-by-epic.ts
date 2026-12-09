@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
-import { customRailKey, customGroupId, type WorkspaceGroup } from "./workspace-groups";
+import { customRailKey, customGroupId, type WorkspaceGroup } from "./named-groups";
 import type { SoftClosedWorkspace, Workspace } from "@/shared/stores/viewer-store";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";

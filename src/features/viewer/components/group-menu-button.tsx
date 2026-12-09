@@ -82,7 +82,7 @@ import {
 } from "../lib/named-workspaces-app";
 import { newWorkspaceLabel } from "../lib/terminal-column";
 import { useOpensInBottom } from "../lib/cli-workspace/store/terminal-selectors";
-import type { WorkspaceGroup } from "../lib/workspace-groups";
+import type { WorkspaceGroup } from "../lib/named-groups";
 import { usePillLabel } from "./workspace-pill";
 import { useScopeActive } from "@/shared/lib/warm-scopes/use-scope-tier";
 

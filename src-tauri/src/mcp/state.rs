@@ -130,18 +130,7 @@ impl McpViewerState {
         *inner = state;
     }
 
-    pub fn replace_workspace_groups(&self, team: &str, groups: serde_json::Value, revision: u64) {
-        let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if !inner["customGroupsByTeam"].is_object() {
-            inner["customGroupsByTeam"] = serde_json::json!({});
-        }
-        inner["customGroupsByTeam"][team] = groups;
-        if !inner["workspaceGroupVersionsByTeam"].is_object() {
-            inner["workspaceGroupVersionsByTeam"] = serde_json::json!({});
-        }
-        inner["workspaceGroupVersionsByTeam"][team] = serde_json::json!(revision);
-    }
-    fn update_snapshot(&self, sequence: u64, mut snapshot: serde_json::Value) {
+    fn update_snapshot(&self, sequence: u64, snapshot: serde_json::Value) {
         let mut published = self
             .published_snapshot_sequence
             .lock()
@@ -150,7 +139,6 @@ impl McpViewerState {
             return;
         }
         let mut inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        super::workspace_groups::reconcile_snapshot(&inner, &mut snapshot);
         *inner = snapshot;
         *published = sequence;
     }

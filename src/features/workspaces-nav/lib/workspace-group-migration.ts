@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * Turns the old flat workspace groups into parent workspaces, once per context repo: each group
- * becomes a named workspace with the group's name, and the group's members get it as their
- * parent. The groups' own data stays where it is, so the change can be rolled back; the list
- * just stops drawing group sections. The ⌃⌘N layouts (`namedGroupsByTeam`) are not groups in
- * this sense and are never touched.
+ * Turns the old flat workspace groups into parent workspaces, once per team: each group becomes
+ * a named workspace with the group's name, and the group's members get it as their parent. The
+ * groups are read from the saved state once (`legacy-groups`) and are no longer saved. The ⌃⌘N
+ * layouts (`namedGroupsByTeam`) are not groups in this sense and are never touched.
  */
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 

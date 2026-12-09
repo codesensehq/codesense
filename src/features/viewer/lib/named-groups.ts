@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+/** The named groups (the ⌃⌘N layouts, `namedGroupsByTeam`): their shape, rail keys and checks. */
 import type { Workspace } from "@/shared/stores/viewer-store";
 
 export interface WorkspaceGroup {
@@ -64,14 +65,6 @@ export type GroupEdit =
   | { action: "add" | "remove"; groupId: string; workspaceId: string; pruneEmpty?: boolean }
   | { action: "delete"; groupId: string }
   | { action: "restore"; group: WorkspaceGroup; index: number; pruneGroupId?: string };
-export interface GroupSnapshot {
-  teamKey: string;
-  groups: WorkspaceGroup[];
-  revision: number;
-}
-export type GroupResult =
-  | ({ status: "ok"; group?: WorkspaceGroup } & GroupSnapshot)
-  | { status: "validation"; message: string };
 
 export function validateGroupEdit(
   groups: WorkspaceGroup[],

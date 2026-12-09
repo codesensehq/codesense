@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { WorkspaceGroupMenu } from "../../../src/features/viewer/components/workspace-group-menu";
 import { TerminalTabBar } from "../../../src/features/viewer/components/terminal-tab-bar";
 import { NotesList } from "../../../src/features/notes/components/notes-list";
 import { InlineRename } from "../../../src/shared/components/inline-rename";
@@ -58,20 +57,6 @@ export function NativeEditors({ mode, record }: { mode: string; record: (name: s
         <GeneralSection query="viewer font size" />
       ) : mode === "field-draft" ? (
         <DraftField record={record} />
-      ) : mode === "group" || mode === "new-group" ? (
-        open && (
-          <WorkspaceGroupMenu
-            teamKey="fixture:dev"
-            groupId={mode === "group" ? "fixture-group" : undefined}
-            workspace={
-              mode === "new-group"
-                ? { id: "fixture-workspace", kind: "story", cwd: "/fixture", status: "ready" }
-                : undefined
-            }
-            position={{ x: 300, y: 20 }}
-            onClose={() => setOpen(false)}
-          />
-        )
       ) : mode === "terminal" ? (
         <TerminalTabBar
           tabs={[{ id: "native-tab", sessionId: "native-session", name: "Original" }]}

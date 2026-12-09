@@ -9,7 +9,6 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 // cleanup + init {}, but NEVER persisted — follow-focus reconstructs it).
 
 vi.mock("@/tauri/commands", () => ({
-  workspaceGroupEdit: vi.fn(),
   saveAppState: vi.fn().mockResolvedValue(undefined),
   loadAppState: vi.fn().mockResolvedValue("{}"),
   saveScratchNote: vi.fn().mockResolvedValue(undefined),
@@ -25,6 +24,10 @@ vi.mock("@/shared/lib/logger", () => ({
 
 import { useViewerStore } from "./viewer-store";
 import * as commands from "@/tauri/commands";
+import {
+  legacyGroupsOf,
+  resetLegacyGroupsForTests,
+} from "@/features/workspaces-nav/lib/legacy-groups";
 
 const loadAppStateMock = commands.loadAppState as ReturnType<typeof vi.fn>;
 const saveAppStateMock = commands.saveAppState as ReturnType<typeof vi.fn>;
@@ -138,78 +141,36 @@ beforeEach(() => {
   useViewerStore.setState({ stateLoaded: true });
 });
 
-describe("custom group store actions", () => {
-  it("validates before transport and rebuilds the one index and selection after each edit", async () => {
-    const a = { id: "story:a", kind: "story" as const, cwd: "/a", status: "ready" as const };
-    const b = { ...a, id: "story:b" };
-    useViewerStore.setState({
-      workspaceGroupVersionsByTeam: {},
-      customGroupsByTeam: {},
-      workspaces: { [TEAM]: [a, b] },
-      softClosedWorkspaces: {},
-      railKeyByWorkspaceId: {},
-      trayMode: { [TEAM]: "grouped" },
-      selectedEpicDirName: { [TEAM]: "" },
-      activeWorkspace: { [TEAM]: a.id },
-      foregroundLayoutByRail: {},
-    });
-    expect((await useViewerStore.getState().createWorkspaceGroup(TEAM, " ")).status).toBe(
-      "validation",
-    );
-    expect(commands.workspaceGroupEdit).not.toHaveBeenCalled();
-    const group = { id: "one", name: "Release checks", workspaceIds: [a.id] };
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      groups: [group],
-      group,
-      revision: 1,
-    });
-    expect(
-      (await useViewerStore.getState().createWorkspaceGroup(TEAM, " Release checks ", [a.id]))
-        .status,
-    ).toBe("ok");
-    expect(useViewerStore.getState().railKeyByWorkspaceId[TEAM][a.id]).toBe(" group:one");
-    expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe(" group:one");
-    expect(
-      (await useViewerStore.getState().createWorkspaceGroup(TEAM, "release CHECKS")).status,
-    ).toBe("validation");
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      groups: [{ ...group, name: "Ship checks" }],
-      revision: 2,
-    });
-    await useViewerStore.getState().renameWorkspaceGroup(TEAM, "one", "Ship checks");
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM][0].name).toBe("Ship checks");
-    useViewerStore.setState({
-      foregroundLayoutByRail: { [TEAM]: { " group:one": { kind: "columns" } as never } },
-    });
-    vi.mocked(commands.workspaceGroupEdit).mockResolvedValueOnce({
-      status: "ok",
-      teamKey: TEAM,
-      groups: [],
-      revision: 3,
-    });
-    await useViewerStore.getState().deleteWorkspaceGroup(TEAM, "one");
-    expect(useViewerStore.getState().foregroundLayoutByRail[TEAM][" group:one"]).toBeUndefined();
-    expect(useViewerStore.getState().workspaces[TEAM]).toHaveLength(2);
-    expect(useViewerStore.getState().railKeyByWorkspaceId[TEAM][a.id]).toBe("");
-  });
-  it("persists the names, creation order and closed membership in the profile viewer slice", async () => {
+describe("the old workspace groups", () => {
+  it("load from an old save without error, reach the migration once and are not saved again", async () => {
+    resetLegacyGroupsForTests();
     const groups = [
       { id: "g", name: "Checks", workspaceIds: ["closed-story"] },
       { id: "empty", name: "Empty", workspaceIds: [] },
     ];
-    useViewerStore.setState({
-      customGroupsByTeam: { [TEAM]: groups },
-      workspaceGroupVersionsByTeam: { [TEAM]: 4 },
-      stateLoaded: true,
-    });
+    loadAppStateMock.mockResolvedValue(
+      JSON.stringify({
+        viewer: {
+          schemaVersion: 9,
+          customGroupsByTeam: { [TEAM]: groups },
+          workspaceGroupVersionsByTeam: { [TEAM]: 4 },
+        },
+      }),
+    );
+    await useViewerStore.getState().loadPersistedState();
+    const state = useViewerStore.getState() as unknown as Record<string, unknown>;
+    expect(state.customGroupsByTeam).toBeUndefined();
+    expect(state.workspaceGroupVersionsByTeam).toBeUndefined();
+    expect(legacyGroupsOf(TEAM)).toEqual(groups);
+    // A team the save had no groups for reads as having none.
+    expect(legacyGroupsOf("acme:other")).toEqual([]);
+
+    useViewerStore.getState().setTrayMode(TEAM, "flat");
     await useViewerStore.getState().flushPersist();
     const saved = JSON.parse(saveAppStateMock.mock.calls.at(-1)![0]);
-    expect(saved.viewer.customGroupsByTeam[TEAM]).toEqual(groups);
-    expect(saved.viewer.workspaceGroupVersionsByTeam[TEAM]).toBe(4);
+    expect(saved.viewer.customGroupsByTeam).toBeUndefined();
+    expect(saved.viewer.workspaceGroupVersionsByTeam).toBeUndefined();
+    resetLegacyGroupsForTests();
   });
 });
 
@@ -252,18 +213,12 @@ describe("a named group's view stays out of the saved tray", () => {
     expect(store().selectedEpicDirName[TEAM]).toBe("epic-foo");
   });
 
-  it("saves named groups under their own key and leaves today's groups as they were", async () => {
-    const today = [{ id: "g", name: "Checks", workspaceIds: [] }];
+  it("saves named groups under their own key", async () => {
     const named = [{ id: "n", name: "Morning", workspaceIds: [] }];
-    useViewerStore.setState({
-      terminalLayout: TILES_ON,
-      customGroupsByTeam: { [TEAM]: today },
-      namedGroupsByTeam: {},
-    });
+    useViewerStore.setState({ terminalLayout: TILES_ON, namedGroupsByTeam: {} });
     useViewerStore.getState().setNamedGroups(TEAM, named);
     const viewer = await saved();
     expect(viewer.namedGroupsByTeam[TEAM]).toEqual(named);
-    expect(viewer.customGroupsByTeam[TEAM]).toEqual(today);
-    expect(commands.workspaceGroupEdit).not.toHaveBeenCalled();
+    expect(viewer.customGroupsByTeam).toBeUndefined();
   });
 });

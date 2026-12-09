@@ -83,7 +83,7 @@ import { useTeamSurfaceStore, useTreeStoryStatus } from "../lib/team-surface-sto
 import { hideWorkspace } from "../lib/terminal-close";
 import { overflowLabel } from "../lib/tile-chrome-fit";
 import { foldToFit } from "../lib/top-row-fold";
-import type { WorkspaceGroup } from "../lib/workspace-groups";
+import type { WorkspaceGroup } from "../lib/named-groups";
 import { storyNeeds, type NeedsYouRow } from "../lib/workspace-header-model";
 import { publishStripOrder, syncStripSlots } from "../stores/strip-slots-store";
 import { GroupMenuButton, useGroupKeyText } from "./group-menu-button";

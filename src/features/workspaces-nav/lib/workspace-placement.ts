@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The store side of nesting: reads and writes a repo's placements, and runs the one-time move of
- * the old workspace groups into parent workspaces. The seams other work calls: `moveWorkspace`
- * for a drag, a drill or an agent's move verb, `useParentMap` for a breadcrumb.
+ * each team's old workspace groups into parent workspaces. The seams other work calls:
+ * `moveWorkspace` for a drag, a drill or an agent's move verb, `useParentMap` for a breadcrumb.
  */
 import {
   closeNamedWorkspace,
@@ -11,7 +11,13 @@ import {
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { applyGroupMigration, planGroupMigration, repoKeyOf } from "./workspace-group-migration";
+import { legacyGroupsOf, legacyGroupTeams } from "./legacy-groups";
+import {
+  applyGroupMigration,
+  planGroupMigration,
+  repoKeyOf,
+  type MigratingGroup,
+} from "./workspace-group-migration";
 import {
   NO_PARENTS,
   removeWorkspace,
@@ -92,30 +98,49 @@ export async function createClosedParent(name: string): Promise<string> {
   return id;
 }
 
-const migrating = new Set<string>();
+/** Each repo's migration run, so runs one after another and each reads what the last left. */
+const migrating = new Map<string, Promise<void>>();
 
 /**
- * Turns `teamKey`'s repo's workspace groups into parent workspaces, once: each group becomes a
- * named workspace of the same name, and its members get it as their parent. The groups' data is
- * left as it is. Safe to call again; it does nothing once the repo is flagged.
+ * Turns the old workspace groups of `teamKey`'s repo into parent workspaces: each group becomes a
+ * named workspace of the same name, and its members get it as their parent. Runs per team, for
+ * the teams of the repo whose groups were read (`legacy-groups`) and that are not flagged yet,
+ * and flags each only after that: a team whose groups load later runs when they load. Safe to
+ * call again; a flagged team is never run twice.
  */
-export async function migrateWorkspaceGroups(teamKey: string): Promise<void> {
+export function migrateWorkspaceGroups(teamKey: string): Promise<void> {
   const repo = repoKeyOf(teamKey);
-  const store = useViewerStore.getState();
-  if (store.workspaceParentsMigrated[repo] || migrating.has(repo)) return;
-  migrating.add(repo);
-  try {
-    const steps = planGroupMigration({
-      repoKey: repo,
-      groupsByTeam: store.customGroupsByTeam,
-      parents: parentMapOf(teamKey),
-      named: namedWorkspaceRows(),
-    });
-    await applyGroupMigration(steps, parentMapOf(teamKey), createClosedParent, (parents) =>
-      useViewerStore.getState().setWorkspaceParents(repo, parents),
-    );
-    useViewerStore.getState().markWorkspaceParentsMigrated(repo);
-  } finally {
-    migrating.delete(repo);
+  const run = (migrating.get(repo) ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() => migrateRead(teamKey));
+  migrating.set(repo, run);
+  void run
+    .finally(() => {
+      if (migrating.get(repo) === run) migrating.delete(repo);
+    })
+    .catch(() => undefined);
+  return run;
+}
+
+async function migrateRead(teamKey: string): Promise<void> {
+  const repo = repoKeyOf(teamKey);
+  const done = useViewerStore.getState().workspaceParentsMigrated;
+  const pending: Record<string, readonly MigratingGroup[]> = {};
+  for (const team of new Set([teamKey, ...legacyGroupTeams()])) {
+    if (repoKeyOf(team) !== repo || done[team]) continue;
+    const groups = legacyGroupsOf(team);
+    if (groups) pending[team] = groups;
   }
+  const teams = Object.keys(pending);
+  if (teams.length === 0) return;
+  const steps = planGroupMigration({
+    repoKey: repo,
+    groupsByTeam: pending,
+    parents: parentMapOf(teamKey),
+    named: namedWorkspaceRows(),
+  });
+  await applyGroupMigration(steps, parentMapOf(teamKey), createClosedParent, (parents) =>
+    useViewerStore.getState().setWorkspaceParents(repo, parents),
+  );
+  useViewerStore.getState().markWorkspaceParentsMigrated(teams);
 }

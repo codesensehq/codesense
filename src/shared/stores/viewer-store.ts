@@ -6,22 +6,18 @@ import { isMainWindow } from "@/shared/lib/current-window";
 import { migrateThemeSettings } from "@/themes/settings";
 import { hasLiveFrames, retireAfterFlush } from "@/features/dashboard/lib/frame-lifecycle";
 import {
-  customRailKey,
   customGroupId,
   sanitizeWorkspaceGroups,
-  validateGroupEdit,
   type WorkspaceGroup,
-  type GroupEdit,
-  type GroupResult,
-  type GroupSnapshot,
-} from "@/features/viewer/lib/workspace-groups";
+} from "@/features/viewer/lib/named-groups";
 import {
   NO_PARENTS,
   sameParents,
   sanitizeDrillByRepo,
-  sanitizeMigratedRepos,
+  sanitizeMigratedTeams,
   sanitizeParentsByRepo,
 } from "@/features/workspaces-nav/lib/workspace-parents";
+import { loadLegacyGroups } from "@/features/workspaces-nav/lib/legacy-groups";
 import { agentListPushFields } from "@/features/viewer/lib/agent-list-inputs";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import {
@@ -86,7 +82,6 @@ import {
   type NoteActor,
   pushViewerState,
   windowFocusOwner,
-  workspaceGroupEdit,
   checkPathExists,
   dashboardRegisterSession,
   LOCAL_MACHINE_ID,
@@ -2467,14 +2462,13 @@ export interface GroupViewLeft {
 
 const NO_GROUPS: WorkspaceGroup[] = [];
 
-/** The named groups `teamKey` shows: with tiles on, the window's own (`namedGroupsByTeam`),
- *  starting from today's until the first edit; with tiles off, today's (`customGroupsByTeam`). */
+/** The named groups `teamKey` shows: with tiles on, the window's own (`namedGroupsByTeam`);
+ *  with tiles off, none. */
 export function shownGroupsOf(
-  s: Pick<ViewerState, "terminalLayout" | "namedGroupsByTeam" | "customGroupsByTeam">,
+  s: Pick<ViewerState, "terminalLayout" | "namedGroupsByTeam">,
   teamKey: string,
 ): WorkspaceGroup[] {
-  const today = s.customGroupsByTeam[teamKey] ?? NO_GROUPS;
-  return s.terminalLayout.tiles === true ? (s.namedGroupsByTeam[teamKey] ?? today) : today;
+  return s.terminalLayout.tiles === true ? (s.namedGroupsByTeam[teamKey] ?? NO_GROUPS) : NO_GROUPS;
 }
 
 /** The tray modes to save: a team showing a named group saves the mode the switch left, so a
@@ -3278,11 +3272,8 @@ export interface ViewerState {
    * order. A workspace closed for good leaves it. PERSISTED (additive slice, absent → {}; on load
    * de-duplicated and kept to the workspaces that came back, open or minimized).
    */
-  workspaceGroupVersionsByTeam: Record<string, number>;
-  customGroupsByTeam: Record<string, WorkspaceGroup[]>;
-  /** With tiles on, the named groups the group menu edits, kept apart from today's groups
-   *  (`customGroupsByTeam`, `save_workspace_groups`), which tiles on never writes. A team with
-   *  none yet starts from today's (`shownGroupsOf`). PERSISTED under its own key. */
+  /** With tiles on, the named groups the group menu edits (`shownGroupsOf`). PERSISTED under
+   *  its own key. */
   namedGroupsByTeam: Record<string, WorkspaceGroup[]>;
   /** Sets `teamKey`'s named groups (tiles on) and the rail index over them. */
   setNamedGroups: (teamKey: string, groups: WorkspaceGroup[]) => void;
@@ -3293,7 +3284,7 @@ export interface ViewerState {
    * placement in the list only. PERSISTED (additive slice, absent → {}).
    */
   workspaceParentsByRepo: Record<string, Record<string, string>>;
-  /** The repos whose groups were already turned into parent workspaces. PERSISTED. */
+  /** The teams whose old groups were already turned into parent workspaces. PERSISTED. */
   workspaceParentsMigrated: Record<string, true>;
   /**
    * The workspace the Workspaces list is drilled into, by context repo (like the placements it
@@ -3304,23 +3295,8 @@ export interface ViewerState {
   setWorkspaceDrill: (repoKey: string, workspaceId: string | null) => void;
   /** Replaces `repoKey`'s placements; the pure edits live in `workspaces-nav/lib`. */
   setWorkspaceParents: (repoKey: string, parents: Readonly<Record<string, string>>) => void;
-  /** Records that `repoKey`'s groups were migrated. */
-  markWorkspaceParentsMigrated: (repoKey: string) => void;
-  applyWorkspaceGroups: (snapshot: GroupSnapshot) => void;
-  editWorkspaceGroup: (teamKey: string, edit: GroupEdit) => Promise<GroupResult>;
-  createWorkspaceGroup: (
-    teamKey: string,
-    name: string,
-    workspaceIds?: string[],
-  ) => Promise<GroupResult>;
-  renameWorkspaceGroup: (teamKey: string, groupId: string, name: string) => Promise<GroupResult>;
-  setWorkspaceGroupMembers: (
-    teamKey: string,
-    groupId: string,
-    workspaceIds: string[],
-    pruneEmpty?: boolean,
-  ) => Promise<GroupResult>;
-  deleteWorkspaceGroup: (teamKey: string, groupId: string) => Promise<GroupResult>;
+  /** Records that `teamKeys`' old groups were migrated. */
+  markWorkspaceParentsMigrated: (teamKeys: readonly string[]) => void;
   workspaceOrderByTeam: Record<string, string[]>;
   /**
    * The tray's computed order per team (`trayWorkspaceOrder` over the team's pipeline tree),
@@ -4967,10 +4943,8 @@ const TEAM_KEYED_SLICES: ReadonlyArray<keyof ViewerState> = [
   // The shared workspace order and the computed tray order it applies over (both persisted,
   // so a restart keeps the order before the tree syncs).
   "workspaceOrderByTeam",
-  "customGroupsByTeam",
   "namedGroupsByTeam",
   "groupViewLeftByTeam",
-  "workspaceGroupVersionsByTeam",
   "trayBaseOrderByTeam",
   // SW-EW-38: tray lens + selected epic-rail key (the latter runtime-only — here
   // only for closeTeam cleanup).
@@ -6763,9 +6737,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     foregroundLayout,
     foregroundLayoutByRail,
     workspaceOrderByTeam,
-    customGroupsByTeam,
     namedGroupsByTeam,
-    workspaceGroupVersionsByTeam,
     workspaceParentsByRepo,
     workspaceParentsMigrated,
     workspaceDrillByRepo,
@@ -6937,10 +6909,8 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // The person's shared workspace order (pills and pane cards), per team, and the last
     // computed tray order it applies over (so a restart keeps it before the tree syncs).
     // Kept to the workspaces saved beside them: one dropped by any path leaves both.
-    customGroupsByTeam: sanitizeWorkspaceGroups(customGroupsByTeam),
-    // With tiles on, the named groups, under their own key: today's groups above never change.
+    // With tiles on, the named groups, under their own key.
     namedGroupsByTeam: sanitizeWorkspaceGroups(namedGroupsByTeam),
-    workspaceGroupVersionsByTeam,
     workspaceParentsByRepo,
     workspaceParentsMigrated,
     workspaceDrillByRepo,
@@ -8077,8 +8047,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   mruWorkspaceStack: {},
   trayOrderByTeam: {},
   trayFullOrderByTeam: {},
-  workspaceGroupVersionsByTeam: {},
-  customGroupsByTeam: {},
   workspaceParentsByRepo: {},
   workspaceParentsMigrated: {},
   workspaceDrillByRepo: {},
@@ -8114,84 +8082,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     set({ workspaceDrillByRepo: workspaceId ? { ...rest, [repoKey]: workspaceId } : rest });
     get().persistState();
   },
-  markWorkspaceParentsMigrated: (repoKey) => {
-    if (get().workspaceParentsMigrated[repoKey]) return;
-    set((s) => ({ workspaceParentsMigrated: { ...s.workspaceParentsMigrated, [repoKey]: true } }));
+  markWorkspaceParentsMigrated: (teamKeys) => {
+    const done = get().workspaceParentsMigrated;
+    const fresh = teamKeys.filter((teamKey) => !done[teamKey]);
+    if (fresh.length === 0) return;
+    set((s) => ({
+      workspaceParentsMigrated: {
+        ...s.workspaceParentsMigrated,
+        ...Object.fromEntries(fresh.map((teamKey) => [teamKey, true as const])),
+      },
+    }));
     get().persistState();
   },
-  applyWorkspaceGroups: ({ teamKey, groups, revision }) => {
-    if (revision <= (get().workspaceGroupVersionsByTeam[teamKey] ?? -1)) return;
-    set((s) => {
-      // With tiles on, the rails are the named groups', so today's groups change no rail.
-      const named = s.terminalLayout.tiles === true;
-      const previous = named ? [] : (s.customGroupsByTeam[teamKey] ?? []);
-      const shown = named
-        ? shownGroupsOf({ ...s, customGroupsByTeam: { [teamKey]: groups } }, teamKey)
-        : groups;
-      const tree = useTeamSurfaceStore.getState().trees[teamKey] ?? null;
-      const { railKeyIndex: index, baseOrder } = buildWorkspaceGrouping(
-        s.workspaces[teamKey] ?? [],
-        s.softClosedWorkspaces[teamKey] ?? {},
-        tree,
-        shown,
-      );
-      const layouts = { ...s.foregroundLayoutByRail[teamKey] };
-      for (const group of previous)
-        if (!groups.some((g) => g.id === group.id)) delete layouts[customRailKey(group.id)];
-      const focused = s.activeWorkspace[teamKey];
-      const selected = s.selectedEpicDirName[teamKey];
-      const follows = focused && index[focused] !== s.railKeyByWorkspaceId[teamKey]?.[focused];
-      const deletedSelected =
-        selected &&
-        customGroupId(selected) !== null &&
-        !shown.some((g) => customRailKey(g.id) === selected);
-      return {
-        customGroupsByTeam: updateTeamKeyed(s.customGroupsByTeam, teamKey, groups),
-        workspaceGroupVersionsByTeam: updateTeamKeyed(
-          s.workspaceGroupVersionsByTeam,
-          teamKey,
-          revision,
-        ),
-        railKeyByWorkspaceId: updateTeamKeyed(s.railKeyByWorkspaceId, teamKey, index),
-        trayBaseOrderByTeam: updateTeamKeyed(s.trayBaseOrderByTeam, teamKey, baseOrder),
-        foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, layouts),
-        ...(s.trayMode[teamKey] === "grouped" && (follows || deletedSelected)
-          ? {
-              selectedEpicDirName: updateTeamKeyed(
-                s.selectedEpicDirName,
-                teamKey,
-                index[focused ?? ""] ?? "",
-              ),
-            }
-          : {}),
-      };
-    });
-    get().persistState();
-  },
-  editWorkspaceGroup: async (teamKey, edit) => {
-    const s = get();
-    const all = [
-      ...(s.workspaces[teamKey] ?? []),
-      ...Object.values(s.softClosedWorkspaces[teamKey] ?? {}).map((v) => v.workspace),
-    ];
-    const problem = validateGroupEdit(s.customGroupsByTeam[teamKey] ?? [], edit, all);
-    if (problem) return { status: "validation", message: problem };
-    try {
-      const result = await workspaceGroupEdit(teamKey, edit);
-      if (result.status === "ok") get().applyWorkspaceGroups(result);
-      return result;
-    } catch (error) {
-      return { status: "validation", message: String(error) };
-    }
-  },
-  createWorkspaceGroup: (teamKey, name, workspaceIds = []) =>
-    get().editWorkspaceGroup(teamKey, { action: "create", name, workspaceIds }),
-  renameWorkspaceGroup: (teamKey, groupId, name) =>
-    get().editWorkspaceGroup(teamKey, { action: "rename", groupId, name }),
-  setWorkspaceGroupMembers: (teamKey, groupId, workspaceIds, pruneEmpty = false) =>
-    get().editWorkspaceGroup(teamKey, { action: "set_members", groupId, workspaceIds, pruneEmpty }),
-  deleteWorkspaceGroup: (teamKey, groupId) =>
-    get().editWorkspaceGroup(teamKey, { action: "delete", groupId }),
   workspaceOrderByTeam: {},
   trayBaseOrderByTeam: {},
   trayMode: {},
@@ -13782,9 +13684,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           foregroundLayoutByRail: savedForegroundLayoutByRail,
           trayMode: savedTrayMode,
           workspaceOrderByTeam: savedWorkspaceOrderByTeam,
-          customGroupsByTeam: savedCustomGroupsByTeam,
+          customGroupsByTeam: savedLegacyGroups,
           namedGroupsByTeam: savedNamedGroupsByTeam,
-          workspaceGroupVersionsByTeam: savedGroupVersions,
           workspaceParentsByRepo: savedParentsByRepo,
           workspaceParentsMigrated: savedParentsMigrated,
           workspaceDrillByRepo: savedDrillByRepo,
@@ -14158,14 +14059,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           ),
           // Additive slices, absent → {}: each team's ids de-duplicated and kept to the
           // workspaces that came back (open or minimized; a remote one is restored as a record).
-          customGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedCustomGroupsByTeam)),
           namedGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedNamedGroupsByTeam)),
-          workspaceGroupVersionsByTeam: pruneTeamKeyed(
-            (savedGroupVersions ?? {}) as Record<string, number>,
-          ),
           // Keyed by context repo, not team: no team sweep applies. Absent → {}.
           workspaceParentsByRepo: sanitizeParentsByRepo(savedParentsByRepo),
-          workspaceParentsMigrated: sanitizeMigratedRepos(savedParentsMigrated),
+          workspaceParentsMigrated: sanitizeMigratedTeams(savedParentsMigrated),
           workspaceDrillByRepo: sanitizeDrillByRepo(savedDrillByRepo),
           workspaceOrderByTeam: pruneTeamKeyed(
             sanitizeWorkspaceOrders(
@@ -14390,6 +14287,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             }
           }, 2000);
         }
+        // The old workspace groups are no longer kept: the migration reads them once from here.
+        loadLegacyGroups(sanitizeWorkspaceGroups(savedLegacyGroups), true);
         const latestPrefs = usePrefsStore.getState();
         if (latestPrefs.principal !== prefsOwner) return;
         if (latestPrefs.globalReady) applyGlobalViewerPrefs(latestPrefs.global.viewer?.settings);
@@ -14410,6 +14309,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       } else {
         set({ stateLoaded: true, persistedStateRestored: true });
         layoutsRestored();
+        loadLegacyGroups({}, true);
       }
     } catch (e) {
       logger.error("viewer", `loadPersistedState: failed — ${e}`);

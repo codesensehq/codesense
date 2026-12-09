@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { registerNativeMenu } from "@/features/shell/native-menu-openers";
-import { WorkspaceGroupMenu } from "./workspace-group-menu";
-import { customGroupId } from "../lib/workspace-groups";
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -51,6 +49,7 @@ import {
 } from "@/shared/lib/workspace-bar-size";
 import { getEpicSpineColor } from "@/shared/lib/pipeline-graph/epic-colors";
 import {
+  PositionedContextMenu,
   PositionedMenuItem,
   type ContextMenuPosition,
 } from "@/shared/components/positioned-context-menu";
@@ -884,20 +883,13 @@ export function WorkspaceTray({
     pos: ContextMenuPosition;
     owner?: object;
   } | null>(null);
-  const [railMenu, setRailMenu] = useState<{
-    id: string;
-    pos: ContextMenuPosition;
-    owner?: object;
-  } | null>(null);
   const externalMenu = useRef<{ owner: object; close: () => void } | null>(null);
   const closeMenu = () => {
     const external = externalMenu.current;
     externalMenu.current = null;
     external?.close();
     setChipMenu(null);
-    setRailMenu(null);
   };
-  const customGroups = useViewerStore((s) => s.customGroupsByTeam[teamKey]);
   const worktreeRows = useWorktreeRosterStore((s) => s.rows);
   const [removeTarget, setRemoveTarget] = useState<RemoveWorktreeTarget | null>(null);
   // The shared tray survives team switches; transient actions belong only to the team that
@@ -907,7 +899,6 @@ export function WorkspaceTray({
     setTransientTeam(teamKey);
     setStatusPopover(null);
     setChipMenu(null);
-    setRailMenu(null);
     setRemoveTarget(null);
   }
 
@@ -922,13 +913,13 @@ export function WorkspaceTray({
   // saved base catches up with the tree.
   const { entries, drawnBase } = useMemo(() => {
     const byId = (e: TrayWorkspaceEntry) => e.workspace.id;
-    const computed = trayWorkspaceOrder(workspaces, softClosedForTeam ?? {}, tree, customGroups);
+    const computed = trayWorkspaceOrder(workspaces, softClosedForTeam ?? {}, tree);
     return {
       // A newly opened workspace takes its place beside its own epic's pills.
       entries: buildTeamOrder(computed, byId, savedBase, storedOrder, railKeyOf),
       drawnBase: tree ? computed.map(byId) : undefined,
     };
-  }, [workspaces, softClosedForTeam, tree, savedBase, storedOrder, customGroups]);
+  }, [workspaces, softClosedForTeam, tree, savedBase, storedOrder]);
 
   // SW-EW-38 (R1): the epic rail and the per-epic slice are pure derivations of
   // the ONE ordered `entries` array — no second grouping/order pass, so rail
@@ -942,8 +933,8 @@ export function WorkspaceTray({
   // per-render rail reduction — important because the status marks tick on every
   // agent status change.
   const rail = useMemo(
-    () => (grouped ? epicRailEntries(entries, teamKey, customGroups) : EMPTY_RAIL),
-    [grouped, entries, teamKey, customGroups],
+    () => (grouped ? epicRailEntries(entries, teamKey) : EMPTY_RAIL),
+    [grouped, entries, teamKey],
   );
   // Resolve the selected rail key with the AC-8 fallback: if the stored key has
   // no live members (epic hard-closed, or stale), fall back to the first pill.
@@ -1499,14 +1490,6 @@ export function WorkspaceTray({
                 ? getEpicSpineColor(r.railKey, isLightTheme)
                 : undefined
             }
-            onContextMenu={
-              customGroupId(r.railKey) !== null
-                ? (x, y) => {
-                    setChipMenu(null);
-                    setRailMenu({ id: customGroupId(r.railKey)!, pos: { x, y } });
-                  }
-                : undefined
-            }
             onSelect={onSelectEpic}
           />
         ))}
@@ -1630,61 +1613,37 @@ export function WorkspaceTray({
   useEffect(() =>
     registerNativeMenu(teamKey, "workspace", (request) => {
       const pos = { x: request.anchorRect.x, y: request.anchorRect.y };
-      if (request.row.kind === "group") {
-        if (!customGroups?.some((group) => group.id === request.row.groupId)) return null;
-        closeMenu();
-        setRailMenu({ id: request.row.groupId as string, pos, owner: request.owner });
-      } else {
-        const workspace = workspaceById(String(request.row.workspaceId));
-        if (!workspace) return null;
-        if (
-          workspace.kind === "root" &&
-          !selectHiddenTerminalTabs(useViewerStore.getState(), teamKey, workspace.id).length
-        )
-          return null;
-        closeMenu();
-        setChipMenu({
-          id: workspace.id,
-          minimized: !!softClosedForTeam?.[workspace.id],
-          pos,
-          owner: request.owner,
-        });
-      }
+      if (request.row.kind === "group") return null;
+      const workspace = workspaceById(String(request.row.workspaceId));
+      if (!workspace) return null;
+      if (
+        workspace.kind === "root" &&
+        !selectHiddenTerminalTabs(useViewerStore.getState(), teamKey, workspace.id).length
+      )
+        return null;
+      closeMenu();
+      setChipMenu({
+        id: workspace.id,
+        minimized: !!softClosedForTeam?.[workspace.id],
+        pos,
+        owner: request.owner,
+      });
       externalMenu.current = { owner: request.owner, close: request.onClose };
       return () => {
         if (externalMenu.current?.owner !== request.owner) return;
         externalMenu.current = null;
         setChipMenu((current) => (current?.owner === request.owner ? null : current));
-        setRailMenu((current) => (current?.owner === request.owner ? null : current));
       };
     }),
   );
   useEffect(() => () => externalMenu.current?.close(), []);
   const contextMenu = chipMenu?.pos ? (
-    <WorkspaceGroupMenu
+    <PositionedContextMenu
       key={`${teamKey}:${chipMenu.id}`}
       owner={chipMenu.owner}
       position={chipMenu.pos}
       onClose={closeMenu}
-      teamKey={teamKey}
-      workspace={chipWorkspace}
-      footer={
-        chipRemoveTarget && (
-          <>
-            <div role="separator" className="my-1 border-t border-border" />
-            <PositionedMenuItem
-              type="button"
-              data-testid="workspace-remove-worktree"
-              onClick={() => {
-                setRemoveTarget(chipRemoveTarget);
-                closeMenu();
-              }}
-            >
-              Remove worktree…
-            </PositionedMenuItem>
-          </>
-        )
-      }
+      label="Workspace actions"
     >
       {chipWorkspace?.kind === "context" && (
         <PositionedMenuItem
@@ -1757,16 +1716,22 @@ export function WorkspaceTray({
           End
         </PositionedMenuItem>
       )}
-    </WorkspaceGroupMenu>
-  ) : railMenu ? (
-    <WorkspaceGroupMenu
-      key={`${teamKey}:${railMenu.id}`}
-      owner={railMenu.owner}
-      position={railMenu.pos}
-      onClose={closeMenu}
-      teamKey={teamKey}
-      groupId={railMenu.id}
-    />
+      {chipRemoveTarget && (
+        <>
+          <div role="separator" className="my-1 border-t border-border" />
+          <PositionedMenuItem
+            type="button"
+            data-testid="workspace-remove-worktree"
+            onClick={() => {
+              setRemoveTarget(chipRemoveTarget);
+              closeMenu();
+            }}
+          >
+            Remove worktree…
+          </PositionedMenuItem>
+        </>
+      )}
+    </PositionedContextMenu>
   ) : null;
   // The open dialog follows its worktree's roster row, so a listing that lands after the click
   // (a branch switched since) updates the branch it names. A row that vanishes keeps the last one.

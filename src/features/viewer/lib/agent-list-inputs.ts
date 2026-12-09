@@ -150,7 +150,7 @@ export function watchAgentListInputs(): () => void {
       state.workspaceOrderByTeam !== previous.workspaceOrderByTeam ||
       state.trayBaseOrderByTeam !== previous.trayBaseOrderByTeam ||
       state.railKeyByWorkspaceId !== previous.railKeyByWorkspaceId ||
-      state.customGroupsByTeam !== previous.customGroupsByTeam ||
+      state.namedGroupsByTeam !== previous.namedGroupsByTeam ||
       terminalTabMirrorRows(state) !== pushedTabs
     )
       flushMirror();

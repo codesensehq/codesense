@@ -8,8 +8,6 @@ const seam = vi.hoisted(() => ({
   closeAndKeep: vi.fn(async () => ({ closed: true, ended: [] })),
   focused: null as string | null,
   focusTileCell: vi.fn(),
-  edit: vi.fn(),
-  groupEdit: vi.fn(),
   teamKey: null as string | null,
 }));
 
@@ -17,11 +15,6 @@ vi.mock("@/shared/lib/team-key", async (actual) => {
   const real = await actual<typeof import("@/shared/lib/team-key")>();
   return { ...real, getActiveTeamKey: () => seam.teamKey ?? real.getActiveTeamKey() };
 });
-
-vi.mock("@/tauri/commands", async (actual) => ({
-  ...(await actual<typeof import("@/tauri/commands")>()),
-  workspaceGroupEdit: seam.groupEdit,
-}));
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => seam.tiles }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
@@ -74,7 +67,7 @@ import {
   tilesText,
 } from "./group-menu";
 import { activateAndFocusTrayWorkspace } from "./focus-cascade";
-import { customRailKey, type WorkspaceGroup } from "./workspace-groups";
+import { customRailKey, type WorkspaceGroup } from "./named-groups";
 
 const TEAM = "acme:delivery";
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -94,7 +87,6 @@ const layout = (root: MosaicNode) => ({
 });
 
 /** Today's groups, the ones tiles off shows; a flag-on edit never touches them. */
-const TODAY: WorkspaceGroup[] = [{ id: "today", name: "Release checks", workspaceIds: [] }];
 const TILES_ON = { ...useViewerStore.getState().terminalLayout, tiles: true };
 
 /** The named groups, as the strip and the keys read them. */
@@ -117,9 +109,7 @@ function seed(groups: WorkspaceGroup[], workspaces: Workspace[] = []) {
         [customRailKey("build")]: layout(row(INBOX, USAGE, "doc:acme:delivery/notes.md")),
       },
     },
-    customGroupsByTeam: { [TEAM]: TODAY },
     namedGroupsByTeam: { [TEAM]: groups },
-    editWorkspaceGroup: seam.edit as never,
     persistState: () => {},
   });
 }
@@ -404,20 +394,6 @@ describe("focus and the active workspace", () => {
     await switchToGroup(TEAM, "stories");
     leaveGroupFor(TEAM, "ws-b");
     expect(shownGroupId(TEAM)).toBe("stories");
-  });
-});
-
-describe("with tiles on, today's groups are never written", () => {
-  it("Save as, Rename, Delete and its Undo leave today's groups and their edit alone", async () => {
-    expect(await saveAsGroup(TEAM, "Review")).toBeNull();
-    const made = named().at(-1)!;
-    expect(await renameGroup(TEAM, made.id, "Review 2")).toBeNull();
-    expect(await deleteGroup(TEAM, made.id)).toBeNull();
-    await seam.posted.find((p) => p.kind === "undo")!.action!.run();
-    expect(named().map((g) => g.name)).toEqual(["Morning triage", "Build afternoon", "Review 2"]);
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toBe(TODAY);
-    expect(seam.edit).not.toHaveBeenCalled();
-    expect(seam.groupEdit).not.toHaveBeenCalled();
   });
 });
 

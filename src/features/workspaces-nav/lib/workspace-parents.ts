@@ -256,11 +256,13 @@ export function sanitizeParentsByRepo(raw: unknown): Record<string, Record<strin
   return out;
 }
 
-/** The saved flags for the repos whose groups were migrated. */
-export function sanitizeMigratedRepos(raw: unknown): Record<string, true> {
+/** The saved flags for the teams whose groups were migrated. A flag an older version set for a
+ *  whole repo (a key with no team part) is dropped, so each of its teams runs once on its own. */
+export function sanitizeMigratedTeams(raw: unknown): Record<string, true> {
   const out: Record<string, true> = {};
   if (isObject(raw))
-    for (const [repo, done] of Object.entries(raw)) if (done === true) out[repo] = true;
+    for (const [team, done] of Object.entries(raw))
+      if (done === true && team.includes(":")) out[team] = true;
   return out;
 }
 

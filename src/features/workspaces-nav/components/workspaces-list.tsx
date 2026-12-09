@@ -120,6 +120,7 @@ import {
   parentMapOf,
   useParentMap,
 } from "../lib/workspace-placement";
+import { subscribeLegacyGroups } from "../lib/legacy-groups";
 import { repoKeyOf } from "../lib/workspace-group-migration";
 import {
   ancestors,
@@ -414,9 +415,13 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     )?.focus();
   }, [drill]);
 
-  // The groups the old list drew as sections become parent workspaces, once per repo.
+  // The groups the old list drew as sections become parent workspaces, once per team: now, and
+  // again when a team's groups are read later.
   useEffect(() => {
-    withErrorToast(migrateWorkspaceGroups(teamKey), "Couldn't move your workspace groups: ");
+    const migrate = () =>
+      withErrorToast(migrateWorkspaceGroups(teamKey), "Couldn't nest your old groups: ");
+    migrate();
+    return subscribeLegacyGroups(migrate);
   }, [teamKey]);
 
   // A workspace the list shows: after a move, or when it becomes the active one, its parents

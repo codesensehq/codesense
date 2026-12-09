@@ -153,7 +153,6 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "workspace_close",
     "workspace_delete",
     "workspace_move",
-    "workspace_group_edit",
     "workspace_group_list",
     "workspace_group_create",
     "workspace_group_rename",

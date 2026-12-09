@@ -1922,7 +1922,6 @@ pub fn run() {
             commands::dashboard_commands::commands_run,
             // MCP state
             mcp::state::push_viewer_state,
-            commands::system::workspace_group_edit,
             // SW-SC-14 canvas render bridge reply
             mcp::state::resolve_canvas_render,
             mcp::terminal_tile::resolve_terminal_tile_placement,

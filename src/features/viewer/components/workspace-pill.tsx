@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useCallback, useId, useRef } from "react";
 import {
   MachineMark,
@@ -165,12 +164,6 @@ export function WorkspacePill({
   // tile chrome + HUD), falling back to the prettified epic-dir leaf until it
   // resolves — never the raw `integration:/…/epic.md` path id (SW-EW-35).
   const label = usePillLabel(ws);
-  const groupName = useViewerStore(
-    (s) =>
-      (
-        s.customGroupsByTeam[markScope && "teamKey" in markScope ? markScope.teamKey : ""] ?? []
-      ).find((g) => g.workspaceIds.includes(ws.id))?.name,
-  );
 
   // A workspace on a remote machine wears that machine's color — a faint wash
   // and ring — and a small server mark; its name is in the tooltip and the
@@ -199,13 +192,12 @@ export function WorkspacePill({
       ? "max-w-[5rem] truncate"
       : "truncate";
   // A capped label names itself in full on hover.
-  const baseLabelTitle =
+  const labelTitle =
     ws.kind === "context"
       ? `${label} · context worktree · branch ${ws.contextWorktreeBranch ?? "unknown"} · ${liveTerminalCount} agents`
       : compact || oneLine
         ? label
         : undefined;
-  const labelTitle = groupName ? `${baseLabelTitle ?? label}\nGroup: ${groupName}` : baseLabelTitle;
   const status = useScopeMark(markScope ?? NO_SCOPE);
   const hasDot = dimmed || (status.mark !== undefined && ws.status === "ready");
   // Agents waiting on you outrank whatever the tabs are doing: the one-row pill always draws the
@@ -465,7 +457,7 @@ export function WorkspacePill({
     <button
       type="button"
       id={pillId}
-      aria-label={`Workspace ${label}${groupName ? `, Group ${groupName}` : ""}${remote ? `, ${remote.words}` : ""}${marked ? "," : ""}`}
+      aria-label={`Workspace ${label}${remote ? `, ${remote.words}` : ""}${marked ? "," : ""}`}
       // Named by its own label, then the agent dot's words without their
       // ticking age ("Workspace SW-12, Needs approval").
       aria-labelledby={`${pillId} ${wordsId}`}

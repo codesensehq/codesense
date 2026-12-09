@@ -56,7 +56,6 @@ beforeEach(() => {
   useViewerStore.setState({
     workspaceParentsByRepo: {},
     workspaceParentsMigrated: {},
-    customGroupsByTeam: {},
     workspaces: {},
   });
 });
@@ -236,14 +235,6 @@ describe("the workspace_group_* aliases", () => {
       { id: mid, name: "Mid", workspaceIds: [leaf] },
     ]);
     expect(listed.deprecated).toContain("workspace_list");
-  });
-
-  it("never writes the old customGroupsByTeam", async () => {
-    const before = { [TEAM]: [{ id: "g", name: "Old", workspaceIds: ["x"] }] };
-    useViewerStore.setState({ customGroupsByTeam: before });
-    const a = await openWorkspace("A");
-    await group("create", { name: "New", workspaceIds: [a] });
-    expect(useViewerStore.getState().customGroupsByTeam).toEqual(before);
   });
 });
 
