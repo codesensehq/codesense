@@ -107,10 +107,10 @@ afterEach(() => {
 describe("+ New tab in a shown workspace's own tree (a slot area's)", () => {
   const SCOPE = `${TEAM}|w1`;
 
-  it("lists only what opens into that tree: Inbox and Notes", async () => {
+  it("lists only what opens into that tree: the built-ins", async () => {
     render(<Tile scopeId={SCOPE} />);
     await userEvent.click(plus());
-    expect(rowNames()).toEqual(["Inbox", "Notes"]);
+    expect(rowNames()).toEqual(["Inbox", "Notes", "Agents", "Settings", "Machines"]);
     expect(menu()).toHaveTextContent("Joins this tile as a tab");
   });
 
@@ -207,7 +207,16 @@ describe("+ New tab on a tile's bar", () => {
   it("lists exactly the kinds a tile takes, in order, with the footer and no Diff row", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    expect(rowNames()).toEqual(["Agent…", "Terminal", "File…", "Inbox", "Notes"]);
+    expect(rowNames()).toEqual([
+      "Agent…",
+      "Terminal",
+      "File…",
+      "Inbox",
+      "Notes",
+      "Agents",
+      "Settings",
+      "Machines",
+    ]);
     expect(within(menu()).queryByText(/diff/i)).toBeNull();
     expect(row("File…")).toHaveTextContent("Markdown or HTML");
     expect(menu()).toHaveTextContent("Joins this tile as a tab");

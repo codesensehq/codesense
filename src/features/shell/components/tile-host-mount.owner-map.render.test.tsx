@@ -225,7 +225,8 @@ describe("a host given a workspace's own tree", () => {
     });
     expect(focusOfTeam(useTileFocus.getState().byTeam, KEY).focused).toBe(DOC);
 
-    const closes = screen.getAllByRole("button", { name: /^Close / });
+    // Each tab's own ✕, not its group header's Close tile group (SV-TW-331).
+    const closes = screen.getAllByRole("button", { name: /^Close (?!tile group)/ });
     act(() => void fireEvent.click(closes[1]!));
     await settle();
     await vi.waitFor(() =>

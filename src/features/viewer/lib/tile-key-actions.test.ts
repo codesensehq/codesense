@@ -138,6 +138,7 @@ import {
   swapTiles,
   takeTileTabBack,
   tileLayoutOf,
+  toggleFocusedGroupExpand,
   toggleTileExpand,
   placeKeysInTiles,
   tryOpenKeyInTiles,
@@ -726,12 +727,12 @@ describe("a tile's view", () => {
     expect(undo.record).toHaveBeenCalledTimes(2);
   });
 
-  it("is undone and redone as a layout step, with the Undo offer", async () => {
+  it("is undone and redone as a layout step, with no line offered", async () => {
     seed(TREE, PLAN);
     expect(toggleTileExpand(TEAM, undefined, "width")).toBe(true);
     expect(nextLayoutUndo(KEY)?.after.view).toEqual({ cell: PLAN, mode: "width" });
     await settle();
-    expect(status.post.mock.calls.at(-1)?.[0]).toMatchObject({ kind: "undo" });
+    expect(status.post).not.toHaveBeenCalled();
     expect(undoTileLayout(TEAM)).toBe(true);
     expect(view()).toBeUndefined();
     expect(redoTileLayout(TEAM)).toBe(true);
@@ -739,14 +740,18 @@ describe("a tile's view", () => {
     expect(client.saveLayout).not.toHaveBeenCalled();
   });
 
-  it("never expands a focused workspace from the keys, whatever the mode; a tile beside it does", () => {
+  it("⇧⌘M with focus in a workspace's group expands that group, as its header's box does, and again restores", () => {
     seed(TREE, PLAN);
     focusIn("w1");
-    for (const mode of ["fill", "width", "height"] as const)
-      expect(toggleTileExpand(TEAM, undefined, mode)).toBe(false);
+    // Unnamed, the store's own call still refuses a workspace leaf: the key names the group.
+    expect(toggleTileExpand(TEAM, undefined, "fill")).toBe(false);
+    expect(toggleFocusedGroupExpand()).toBe(true);
+    expect(view()).toEqual({ cell: "w1", mode: "fill" });
+    expect(toggleFocusedGroupExpand()).toBe(true);
     expect(view()).toBeUndefined();
-    expect(undo.record).not.toHaveBeenCalled();
-    expect(toggleTileExpand(TEAM, PLAN)).toBe(true);
+    // A tile beside it expands the same way.
+    focusIn(PLAN);
+    expect(toggleFocusedGroupExpand()).toBe(true);
     expect(view()).toEqual({ cell: PLAN, mode: "fill" });
   });
 
@@ -789,18 +794,11 @@ describe("a tile's view", () => {
       useViewerStore.setState({ workspaceTileLayout: {}, boundWorkspaceKeys: [] } as never);
     });
 
-    it("expands the group holding keyboard focus, and again restores it", () => {
+    it("expands the group holding keyboard focus in the area's own tree, and again restores it", () => {
       focusIn(SPEC);
-      expect(toggleTileExpand()).toBe(true);
+      expect(toggleFocusedGroupExpand()).toBe(true);
       expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: SPEC, mode: "fill" } });
-      expect(toggleTileExpand()).toBe(true);
-      expect(useTileExpand.getState().byTeam).toEqual({});
-    });
-
-    it("expands the workspace's own leaf, its terminals' group, in its own tree, and restores it", () => {
-      expect(toggleTileExpand(W2, "w2")).toBe(true);
-      expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: "w2", mode: "fill" } });
-      expect(toggleTileExpand(W2, "w2")).toBe(true);
+      expect(toggleFocusedGroupExpand()).toBe(true);
       expect(useTileExpand.getState().byTeam).toEqual({});
     });
 
@@ -808,7 +806,7 @@ describe("a tile's view", () => {
       // One tile in the window holds focus: the team's tile lets go as this one takes it.
       useTileFocus.getState().blurTiles(TEAM);
       useTileFocus.getState().focusTile(W2, SPEC);
-      expect(toggleTileExpand()).toBe(true);
+      expect(toggleFocusedGroupExpand()).toBe(true);
       expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: SPEC, mode: "fill" } });
     });
   });
@@ -938,32 +936,15 @@ describe("layout undo and redo", () => {
     expect(tree()).toEqual(TREE);
   });
 
-  it("offers Undo in the status line for 10 s after a layout change", async () => {
+  it("posts no Layout changed line after a layout change: ⌥⌘Z and the ⋯ menu undo it (SV-TW-331)", async () => {
     seed();
     expect(swapFocusedTileToward("right")).toBe(true);
-    expect(status.post).not.toHaveBeenCalled();
-    await settle();
-    expect(status.post).toHaveBeenCalledOnce();
-    const [line] = status.post.mock.calls[0];
-    expect(line).toMatchObject({ kind: "undo", text: "Layout changed" });
-    expect(line.action).toMatchObject({ label: "Undo", keyHint: expect.stringMatching(/Z$/) });
-    line.action.run();
-    expect(tree()).toEqual(TREE);
-  });
-
-  it("offers no Undo when the change posted its own line, nor after an undo", async () => {
-    const real = await vi.importActual<typeof import("@/shared/stores/status-line-store")>(
-      "@/shared/stores/status-line-store",
-    );
-    seed();
-    expect(swapFocusedTileToward("right")).toBe(true);
-    real.postStatusLine({ kind: "undo", text: "Moved", action: { label: "Undo", run: () => {} } });
     await settle();
     expect(status.post).not.toHaveBeenCalled();
     expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(TREE);
     await settle();
     expect(status.post).not.toHaveBeenCalled();
-    real.resetStatusLineForTests();
   });
 
   describe("through the real status line", () => {
@@ -982,23 +963,23 @@ describe("layout undo and redo", () => {
       status.post.mockReset();
     });
 
-    it("goes blank when the Undo offer expires, never back to an earlier Nothing to undo", async () => {
+    it("shows nothing after a layout change, and a Nothing to undo reply still goes blank", async () => {
       seed();
       expect(undoTileLayout(TEAM)).toBe(false);
       expect(shown()).toBe("Nothing to undo");
+      await vi.advanceTimersByTimeAsync(real.STATUS_LINE_MS);
+      expect(shown()).toBeNull();
       expect(swapFocusedTileToward("right")).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
-      expect(shown()).toBe("Layout changed");
-      await vi.advanceTimersByTimeAsync(real.STATUS_LINE_UNDO_MS);
       expect(shown()).toBeNull();
       expect(real.getStatusLineState().waiting).toEqual([]);
     });
 
-    it("answers a later attempt in place of the offer, and goes blank after it", async () => {
+    it("answers a later attempt, and goes blank after it", async () => {
       seed();
       expect(swapFocusedTileToward("right")).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
-      expect(shown()).toBe("Layout changed");
+      expect(shown()).toBeNull();
       s().setForegroundNodeSizes(TEAM, [], [50, 25, 25]);
       expect(undoTileLayout(TEAM)).toBe(false);
       expect(shown()).toBe("Nothing to undo: the layout changed since");
@@ -2453,9 +2434,9 @@ describe("the keys act on the focused slot area's tree", () => {
     ["focusedTabTileOf", () => expect(focusedTabTileOf()).toBe(SPEC), () => {}],
     ["actingTabTileOf", () => expect(actingTabTileOf()).toBe(SPEC), () => {}],
     [
-      "toggleTileExpand (⇧⌘M)",
+      "toggleFocusedGroupExpand (⇧⌘M)",
       () => {
-        expect(toggleTileExpand()).toBe(true);
+        expect(toggleFocusedGroupExpand()).toBe(true);
         expect(useTileExpand.getState().byTeam[W2]).toMatchObject({ cell: SPEC });
       },
       () => {

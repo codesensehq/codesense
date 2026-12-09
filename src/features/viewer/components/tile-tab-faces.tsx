@@ -251,8 +251,9 @@ function UnreadBadge({ badge }: { badge: DocBadge }) {
   );
 }
 
-/** A file tab whose tile shows a private file over the team's: its "Private override" chip,
- *  after any team chip, and the words in its full name. */
+/** A file tab whose tile shows a private file over the team's: its lock chip, "Private", after
+ *  any team chip, and the words in its full name. The chip is short, and the tab clips its
+ *  content, so the lock, the name and ✕ never overlap in a narrow tab (SV-TW-331). */
 export function withPrivateOverride(face: TileTab): TileTab {
   return {
     ...face,
@@ -263,10 +264,11 @@ export function withPrivateOverride(face: TileTab): TileTab {
         <span
           aria-hidden
           data-private-override=""
+          title="Private override"
           className="ml-1 inline-flex items-center gap-0.5 rounded bg-foreground/5 px-1 text-[0.65rem] text-muted-foreground ring-1 ring-inset ring-border"
         >
           <Lock size={9} />
-          Private override
+          Private
         </span>
       </>
     ),

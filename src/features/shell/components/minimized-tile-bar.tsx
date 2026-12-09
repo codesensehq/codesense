@@ -16,6 +16,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { workspaceLabelOf } from "@/features/viewer/hooks/use-workspace-label";
 import { useWaitingAgentKeys } from "@/features/viewer/lib/agent-waiting";
 import { overflowLabel } from "@/features/viewer/lib/tile-chrome-fit";
 import {
@@ -32,7 +34,9 @@ import {
 } from "@/features/workspaces-nav/components/left-nav-toggle";
 import { StatusMark } from "@/shared/components/status-mark";
 import { closedVersionOf, subscribeClosed } from "@/shared/stores/layout-store-client";
-import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { teamOfScope, type TileScopeId } from "@/features/viewer/lib/tile-scope";
 
 /** A chip of the bar: a segment of the nav switch's track, text only. */
 const SEGMENT_CLASS = cn(
@@ -42,6 +46,22 @@ const SEGMENT_CLASS = cn(
 
 /** The chips drawn before the rest fold into +N. */
 const CHIPS_SHOWN = 6;
+
+/** A minimized group's readable name, never a raw key (SV-TW-331): its set name, else for a
+ *  workspace's group the workspace's label, else its front tab's face name. */
+export function useMinimizedGroupName(scopeId: TileScopeId, group: MinimizedGroup): string {
+  const workspace = useViewerStore((s) =>
+    group.name
+      ? undefined
+      : s.workspaces[teamOfScope(scopeId)]?.find((w) => w.id === group.tileKey),
+  );
+  if (group.name) return group.name;
+  if (workspace) {
+    return workspaceLabelOf(workspace, { namedName: namedWorkspaceById(workspace.id)?.name });
+  }
+  const front = group.tabs[0] ?? group.tileKey;
+  return tabFaceOfKey(front).name;
+}
 
 /** The minimized groups of `scopeId` that still wait: one whose tabs are all open in a tile
  *  again (an undo brought it back) is not a chip. Re-read on each closed-list change. */
@@ -98,18 +118,23 @@ export function MinimizedTileBar({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               {folded.map((group) => (
-                <DropdownMenuItem
-                  key={group.tileKey}
-                  onSelect={() => restoreMinimizedGroup(scopeId, group)}
-                >
-                  {group.name}
-                </DropdownMenuItem>
+                <FoldedGroupItem key={group.tileKey} scopeId={scopeId} group={group} />
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </div>
     </nav>
+  );
+}
+
+/** A folded group's row in +N's menu. */
+function FoldedGroupItem({ scopeId, group }: { scopeId: TileScopeId; group: MinimizedGroup }) {
+  const name = useMinimizedGroupName(scopeId, group);
+  return (
+    <DropdownMenuItem onSelect={() => restoreMinimizedGroup(scopeId, group)}>
+      {name}
+    </DropdownMenuItem>
   );
 }
 
@@ -121,7 +146,7 @@ const MinimizedChip = memo(function MinimizedChip({
   group: MinimizedGroup;
 }) {
   const needs = useWaitingAgentKeys(group.tabs).length > 0;
-  const name = group.name ?? group.tileKey;
+  const name = useMinimizedGroupName(scopeId, group);
   const label = `${name}, minimized${needs ? ", needs you" : ""}. Click to restore it`;
   return (
     <span

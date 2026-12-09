@@ -87,9 +87,11 @@ test("under 420 px the bar keeps the save state, ⋯ and the group's –, □ an
   await expect(cluster.getByTestId("file-save-state")).toBeVisible();
   await expect(cluster.getByRole("radio")).toHaveCount(0);
   await expect(cluster.getByRole("button", { name: "More for note.md" })).toBeVisible();
-  await expect(cluster.getByRole("button", { name: "Close tile group" })).toBeVisible();
-  await expect(cluster.getByRole("button", { name: "Minimize tile group" })).toBeVisible();
-  await expect(cluster.getByRole("button", { name: "Maximize tile group" })).toBeVisible();
+  // –, the box and × are the group header's, above the bar (SV-TW-331).
+  const header = frame.locator("[data-tile-group-header]");
+  await expect(header.getByRole("button", { name: "Close tile group" })).toBeVisible();
+  await expect(header.getByRole("button", { name: "Minimize tile group" })).toBeVisible();
+  await expect(header.getByRole("button", { name: "Maximize tile group" })).toBeVisible();
 });
 
 test("⇧⌘V switches Rendered and Source, and the Markdown bar shows only in Source @p1", async ({

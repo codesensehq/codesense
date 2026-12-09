@@ -16,8 +16,8 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * Every tile group's tab bar ends – Minimize tile group, □ Maximize tile group (⧉ Restore tile group
- * while it fills) and × Close tile group. □ expands the group over its workspace's tiles, the
+ * Every tile group's header ends – Minimize tile group, the box Maximize tile group (Restore tile
+ * group while it fills, the same box icon) and × Close tile group (SV-TW-331). The box expands the group over its workspace's tiles, the
  * others hidden but mounted, and ⧉, Esc or the chip restores the layout; alone, □ is disabled.
  * The bar's × closes the whole group, not its active tab, and ⌘Z brings it back. ⇧⌘M expands the
  * focused group inside a workspace's own tile tree too.
@@ -42,7 +42,8 @@ async function openTiles(page: Page, tree: SavedNode) {
   await expect(shownFrame(page, A)).toBeVisible({ timeout: 30_000 });
 }
 
-const chip = (page: Page) => page.locator("[data-tile-expand-chip]");
+/** The expanded group's box, pressed: no chip says what is hidden (SV-TW-331). */
+const chip = (page: Page) => page.locator('[data-tile-group-expand][aria-pressed="true"]');
 const maximize = (page: Page, cell: string) =>
   shownFrame(page, cell).getByRole("button", { name: "Maximize tile group" });
 const restore = (page: Page, cell: string) =>
@@ -96,7 +97,7 @@ test("each group's bar ends –, □ and × in that order, with their titles @p0
   }
 });
 
-test("□ fills the area with the others hidden but mounted; ⧉, Esc and the chip restore it @p0", async ({
+test("□ fills the area with the others hidden but mounted; the box again, Esc and undo restore it @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);

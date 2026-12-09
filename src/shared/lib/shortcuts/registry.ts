@@ -82,6 +82,7 @@ import {
   stepFocusedTab,
   swapFocusedTileToward,
   tileKeysOn,
+  toggleFocusedGroupExpand,
   toggleTileExpand,
   undoTileLayout,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -1102,11 +1103,13 @@ const shortcutActions: readonly ShortcutAction[] = [
     run: () => {
       // Focus in the file area expands the area over main's row, or restores it.
       if (isFocusInFileArea() && toggleFileAreaExpanded()) return;
-      // With tiles on, the focused tile expands in place (nothing is saved).
-      if (toggleTileExpand()) return;
-      // One key in and out: the workspace view → Expanded → Expanded · all tabs,
-      // then back out, turning round at each end (the tile's ⛶ button and
-      // double-click stay a plain expand / restore).
+      // With tiles on, the tile group holding the focus expands over its area, or restores:
+      // the group header's box, from the key (nothing is saved). It never runs the old cycle.
+      if (tileKeysOn()) {
+        toggleFocusedGroupExpand();
+        return;
+      }
+      // Tiles off, today's cycle: the workspace view → Expanded → Expanded · all tabs, and back.
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
       if (!stepExpand(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");

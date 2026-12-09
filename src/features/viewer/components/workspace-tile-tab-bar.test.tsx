@@ -110,12 +110,6 @@ const tabs = () =>
 const activeTab = () => selectActiveTerminalTab(s(), TEAM, W);
 
 describe("WorkspaceTileTabBar", () => {
-  it("draws the – Minimize tile group button, which minimizes this workspace's tile", () => {
-    renderBar();
-    fireEvent.click(screen.getByRole("button", { name: "Minimize tile group" }));
-    expect(minimize.run).toHaveBeenCalledWith(TEAM, W);
-  });
-
   it("draws one tab per terminal of the workspace, in strip order", () => {
     renderBar();
     expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Beta", "Gamma"]);
@@ -259,7 +253,7 @@ describe("WorkspaceTileTabBar", () => {
   });
 });
 
-describe("WorkspaceTileTabBar's group controls", () => {
+describe("WorkspaceTileTabBar's chrome", () => {
   /** The bar in a tile `width` px wide, in a tree whose view expands its groups. */
   function renderIn(width: number, view: Partial<TileTabsView> = {}) {
     const full: TileTabsView = {
@@ -283,37 +277,20 @@ describe("WorkspaceTileTabBar's group controls", () => {
     );
     return full;
   }
-  const NAMES = ["Minimize tile group", "Maximize tile group", /^Close /];
 
-  it.each([250, 300, 419])(
-    "at %i px shows –, □ and × and drops the Chat | CLI switch first",
+  it.each([250, 1200])(
+    "at %i px draws no –, □ or ×: those are the group header's (SV-TW-331)",
     (width) => {
       renderIn(width);
-      for (const name of NAMES) expect(screen.getByRole("button", { name })).toBeTruthy();
-      expect(screen.queryByTestId("switch-sid-b")).toBeNull();
+      expect(screen.queryByRole("button", { name: /tile group$/ })).toBeNull();
     },
   );
 
-  it.each([420, 1200])("at %i px shows the Chat | CLI switch beside –, □ and ×", (width) => {
-    renderIn(width);
-    for (const name of NAMES) expect(screen.getByRole("button", { name })).toBeTruthy();
-    expect(screen.getByTestId("switch-sid-b")).toBeInTheDocument();
-  });
-
-  it("□ expands this workspace's group, and reads ⧉ Restore tile group while it fills", () => {
-    const view = renderIn(1200);
-    fireEvent.click(screen.getByRole("button", { name: "Maximize tile group" }));
-    expect(view.onMaximize).toHaveBeenCalledWith(W);
+  it("drops the Chat | CLI switch under 420 px and shows it from 420 px", () => {
+    renderIn(419);
+    expect(screen.queryByTestId("switch-sid-b")).toBeNull();
     cleanup();
-    renderIn(1200, { maximizedOf: (cell) => cell === W });
-    expect(screen.getByRole("button", { name: "Restore tile group" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
-  });
-
-  it("draws □ disabled where the group can't expand, never dropped", () => {
-    renderIn(250, { canMaximize: () => false });
-    expect(screen.getByRole("button", { name: "Maximize tile group" })).toBeDisabled();
+    renderIn(420);
+    expect(screen.getByTestId("switch-sid-b")).toBeInTheDocument();
   });
 });

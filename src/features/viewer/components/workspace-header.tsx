@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 /**
- * A story workspace's header, drawn at the top of the workspace's own tile (`tile-host-mount.tsx`)
- * while tiles are on, so it spans that tile alone: one line of the workspace's name, its status (a
- * seam that shows nothing yet), the Party button, ⋯ (Open Party, Copy link) and × (closes and
- * saves the layout). The header shows nothing story-specific, and has no minimize or maximize.
+ * A workspace's header, drawn at the top of the workspace's own tile (`tile-host-mount.tsx`)
+ * while tiles are on, so it spans that tile alone: the group's first chrome level (SV-TW-331).
+ * A story's is one line of the workspace's name, its status (a seam that shows nothing yet), ⋯
+ * (Open Party, Copy link), – and the one expand / restore (`controls`), and × (closes and saves
+ * the layout). Any other workspace's is the plain group header with its label and the same
+ * controls. Party is the workspace's, not the group's: its button is the title bar's
+ * (`ActiveWorkspacePartyButton`), and ⌥⌘G opens it.
  *
  * It is the `workspace-header` F6 stop, between the nav and the tiles: with several workspace
  * tiles, the focused one's header, else the active workspace's. As it narrows the name truncates
- * first; Party, ⋯ and × never drop.
+ * first; ⋯, –, the box and × never drop.
  *
  * A nested workspace also starts with the breadcrumb (`workspace-breadcrumb.tsx`), which folds its
  * middle crumbs before it takes more than 40% of the row.
@@ -27,7 +30,6 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { DimmedMenuItem } from "@/shared/components/dimmed-menu-item";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
@@ -35,89 +37,126 @@ import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { useStoryFacts } from "../hooks/use-story-facts";
+import { useWorkspaceLabel } from "../hooks/use-workspace-label";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { agentsClosingEnds, isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
 import { partyReason, partyTarget } from "../lib/party-member";
 import { openPartyChat } from "../lib/open-party-tab";
-import { WorkspacePartyButton } from "./workspace-party-button";
+import { closeWorkspace } from "../lib/terminal-close";
+import { GroupControlButtons, TileGroupHeader, type GroupControls } from "./tile-group-header";
+import { UndoLayoutItem } from "./tile-move-menu";
 import { useBreadcrumb, WorkspaceBreadcrumb, type Breadcrumb } from "./workspace-breadcrumb";
 
 /** The header's row. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
 /** The header of the workspace `workspaceId`, for its tile's frame: a story's, or, for one that is
- *  nested or has child workspaces, the breadcrumb alone. Any other workspace has none: the top
- *  row's active pill names it, and its room's Party chat opens with ⌥⌘G, as a Party tab in the
- *  tiles. Only one header is the `workspace-header` F6 stop: the focused workspace tile's
- *  (`focusedWorkspace`, null while no workspace tile holds focus) when it has a header, else the
- *  active workspace's. */
+ *  nested or has child workspaces, the breadcrumb with the group's controls, else the plain group
+ *  header with the workspace's label. Only one header is the `workspace-header` F6 stop: the
+ *  focused workspace tile's (`focusedWorkspace`, null while no workspace tile holds focus), else
+ *  the active workspace's. `controls` are the group's – and expand / restore. */
 export function StoryWorkspaceHeader({
   teamKey,
   workspaceId,
   focusedWorkspace = null,
+  controls = {},
 }: {
   teamKey: string | null;
   workspaceId: string;
   focusedWorkspace?: string | null;
+  controls?: GroupControls;
 }) {
   const landmark = useIsHeaderStop(teamKey, workspaceId, focusedWorkspace);
   const workspace = useViewerStore((s) =>
     teamKey ? s.workspaces[teamKey]?.find((w) => w.id === workspaceId) : undefined,
   );
   const breadcrumb = useBreadcrumb(teamKey, workspaceId);
-  if (teamKey && workspace?.kind === "story" && workspace.storyId) {
+  // The Foreman's workspace is no group to minimize, expand or close: it draws no header.
+  if (!teamKey || !workspace || workspace.kind === "root") return null;
+  if (workspace.kind === "story" && workspace.storyId) {
     return (
       <WorkspaceHeader
         teamKey={teamKey}
         workspace={workspace}
         storyId={workspace.storyId}
         landmark={landmark}
+        controls={controls}
       />
     );
   }
-  if (teamKey && breadcrumb) {
+  if (breadcrumb) {
     return (
       <BreadcrumbHeader
         teamKey={teamKey}
         workspaceId={workspaceId}
         breadcrumb={breadcrumb}
         landmark={landmark}
+        controls={controls}
       />
     );
   }
-  return null;
+  return (
+    <PlainWorkspaceHeader
+      teamKey={teamKey}
+      workspace={workspace}
+      landmark={landmark}
+      controls={controls}
+    />
+  );
 }
 
-/** Whether the header of `workspaceId` is the F6 stop: the focused workspace tile's when that has a
- *  header, else the active workspace's. */
+/** Any other workspace's header: the group header with the workspace's label, –, the box and ×,
+ *  which closes the workspace (its tile goes with it; nothing is deleted). */
+function PlainWorkspaceHeader({
+  teamKey,
+  workspace,
+  landmark,
+  controls,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+  landmark: boolean;
+  controls: GroupControls;
+}) {
+  const landmarkRef = useLandmark("workspace-header", landmark);
+  const label = useWorkspaceLabel(workspace);
+  return (
+    <TileGroupHeader
+      name={label}
+      headerRef={landmarkRef}
+      testId="workspace-header"
+      onClose={() => void closeWorkspace(teamKey, workspace.id)}
+      closeLabel="Close"
+      {...controls}
+    />
+  );
+}
+
+/** Whether the header of `workspaceId` is the F6 stop: the focused workspace tile's, else the
+ *  active workspace's. */
 function useIsHeaderStop(
   teamKey: string | null,
   workspaceId: string,
   focusedWorkspace: string | null,
 ): boolean {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
-  const focused = useViewerStore((s) =>
-    teamKey && focusedWorkspace
-      ? s.workspaces[teamKey]?.find((w) => w.id === focusedWorkspace)
-      : undefined,
-  );
-  const focusedCrumb = useBreadcrumb(teamKey, focusedWorkspace ?? undefined);
-  const focusedHeaded = (focused?.kind === "story" && !!focused.storyId) || !!focusedCrumb;
-  return focusedHeaded ? focusedWorkspace === workspaceId : activeId === workspaceId;
+  return focusedWorkspace ? focusedWorkspace === workspaceId : activeId === workspaceId;
 }
 
-/** A nested workspace's header: the breadcrumb alone. */
+/** A nested workspace's header: the breadcrumb, then the group's controls. */
 function BreadcrumbHeader({
   teamKey,
   workspaceId,
   breadcrumb,
   landmark,
+  controls,
 }: {
   teamKey: string;
   workspaceId: string;
   breadcrumb: Breadcrumb;
   landmark: boolean;
+  controls: GroupControls;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   return (
@@ -134,6 +173,8 @@ function BreadcrumbHeader({
         breadcrumb={breadcrumb}
         cap={1}
       />
+      <span className="ml-auto" />
+      <GroupControlButtons {...controls} />
     </div>
   );
 }
@@ -151,11 +192,13 @@ export function WorkspaceHeader({
   workspace,
   storyId,
   landmark = true,
+  controls = {},
 }: {
   teamKey: string;
   workspace: Workspace;
   storyId: string;
   landmark?: boolean;
+  controls?: GroupControls;
 }) {
   const landmarkRef = useLandmark("workspace-header", landmark);
   const breadcrumb = useBreadcrumb(teamKey, workspace.id);
@@ -163,8 +206,6 @@ export function WorkspaceHeader({
   const facts = useStoryFacts(workspace.storyFilePath, workspace.storyStatus);
   const name = facts.title ?? workspace.storyTitle ?? storyId;
   const merged = isMergedStage(facts.stage);
-  // The Party tab's room is the workspace's own, never the lead's binding.
-  const room = chatIdForWorkspace(workspace);
   return (
     <div
       ref={landmarkRef}
@@ -190,14 +231,14 @@ export function WorkspaceHeader({
       </span>
       <WorkspaceStatus teamKey={teamKey} workspace={workspace} />
       <span className="ml-auto" />
-      {room && <WorkspacePartyButton teamKey={teamKey} storyId={storyId} room={room} />}
       <HeaderMenu teamKey={teamKey} workspace={workspace} />
+      <GroupControlButtons {...controls} />
       <HeaderClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} merged={merged} />
     </div>
   );
 }
 
-/** ⋯: Open Party and Copy link. */
+/** ⋯: Open Party, Copy link and Undo layout change. */
 function HeaderMenu({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const [open, setOpen] = useState(false);
   return (
@@ -226,6 +267,7 @@ function HeaderMenu({ teamKey, workspace }: { teamKey: string; workspace: Worksp
         >
           Copy link
         </DropdownMenuItem>
+        <UndoLayoutItem teamKey={teamKey} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * The workspace header's Party button: the workspace's room (`chatIdForWorkspace`: `story:<id>`
+ * The title bar's Party button (`ActiveWorkspacePartyButton`): the active workspace's room (`chatIdForWorkspace`: `story:<id>`
  * for a story workspace), with the person's unread there as a violet square on the icon's corner.
  * It always shows with the room. Once an agent joins (a live member of the story holding a room,
  * the story lead first, or in any other workspace a live session whose room is the workspace's) it
@@ -20,7 +20,9 @@ import { memo } from "react";
 import { countLabel } from "@/features/inbox/lib/count-label";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
+import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import type { Workspace } from "@/shared/stores/viewer-store";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import "@/features/inbox/inbox.css";
 
@@ -79,3 +81,21 @@ export const WorkspacePartyButton = memo(function WorkspacePartyButton({
     </button>
   );
 });
+
+/** Party is the workspace's, not a tile group's (SV-TW-331): the title bar draws one button for
+ *  the active workspace's room, a story workspace's, beside the status line. Any other workspace
+ *  has none; ⌥⌘G opens its room. */
+export function ActiveWorkspacePartyButton({
+  teamKey,
+  workspace,
+}: {
+  teamKey: string;
+  workspace: Workspace | null | undefined;
+}) {
+  if (!workspace || workspace.kind !== "story" || !workspace.storyId) return null;
+  // The Party tab's room is the workspace's own, never the lead's binding.
+  const room = chatIdForWorkspace(workspace);
+  return room ? (
+    <WorkspacePartyButton teamKey={teamKey} storyId={workspace.storyId} room={room} />
+  ) : null;
+}

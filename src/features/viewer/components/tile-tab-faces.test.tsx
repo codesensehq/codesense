@@ -14,7 +14,6 @@ import {
   DiffNavControls,
   DiffTabMenu,
   DiffWorktreePicker,
-  HtmlSourceIdentity,
   diffTabFace,
   fileTabFace,
   htmlTabFace,
@@ -82,16 +81,6 @@ describe("HTML tab", () => {
     expect(tab).toHaveAttribute("title", "Board · alpha panes · alpha · 3 unread");
     expect(tab.querySelector("[data-tile-tab-chip]")).toHaveTextContent("alpha");
     expect(tab.querySelector("[data-tile-tab-badge]")).toHaveTextContent("3");
-  });
-
-  it("names its source in the bar, in full when cut off", () => {
-    const source = "alpha/panes/reports/quarterly";
-    bar({
-      tabs: [htmlTabFace({ key: "doc:acme:alpha/board.html", name: "Board", source })],
-      identity: <HtmlSourceIdentity source={source} />,
-    });
-    const identity = screen.getByTestId("tile-tab-bar").querySelector("[data-tile-identity]")!;
-    expect(within(identity as HTMLElement).getByLabelText(source)).toHaveAttribute("title", source);
   });
 
   it("draws no badge with nothing unread and no chip for the team on screen", () => {
@@ -176,14 +165,16 @@ function diffBar(
   const nav = { onPrev: vi.fn(), onNext: vi.fn() };
   bar({
     tabs,
-    identity: (
-      <DiffWorktreePicker
-        rows={[ctxRow, picked.machine ? picked : machineRow]}
-        picked={picked}
-        onPick={onPick}
-      />
+    controls: (
+      <>
+        <DiffWorktreePicker
+          rows={[ctxRow, picked.machine ? picked : machineRow]}
+          picked={picked}
+          onPick={onPick}
+        />
+        <DiffNavControls {...nav} />
+      </>
     ),
-    controls: <DiffNavControls {...nav} />,
     menuOf: () => <DiffTabMenu row={picked} />,
   });
   return { onPick, nav };

@@ -112,7 +112,6 @@ export function FileAreaRegion({
     return {
       cells,
       describe: base.describe,
-      identityOf: base.identityOf,
       onRevealTab: base.onRevealTab,
       canRename: base.canRename,
       onRename: base.onRename,

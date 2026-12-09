@@ -83,11 +83,7 @@ import { MinimizeGroupItem } from "./tile-move-menu";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
-import {
-  workspaceTileClosable,
-  closeWorkspaceTile,
-  minimizeTileGroup,
-} from "@/features/viewer/lib/tile-key-actions";
+import { workspaceTileClosable, closeWorkspaceTile } from "@/features/viewer/lib/tile-key-actions";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { dragTerminalIntoTile, useWorkspaceTileTabs } from "./workspace-terminal-panels";
 import { WorkspaceTabMenu } from "./workspace-tile-tab-menu";
@@ -406,12 +402,7 @@ export function WorkspaceTileTabBar({
       <TileTabBar
         leading={leading}
         tileMenu={tileMenu}
-        // Every group in a workspace ends –, □ and ×, whatever its width.
-        onMinimize={() => void minimizeTileGroup(teamKey, workspaceId)}
-        canMinimize={canMinimize}
-        onMaximize={view?.onMaximize && (() => view.onMaximize?.(workspaceId))}
-        maximized={view?.maximizedOf?.(workspaceId)}
-        canMaximize={view?.canMaximize?.(workspaceId)}
+        // –, the box and × are the group's header's (`WorkspaceLeafHeader`), never the bar's.
         tabs={tileTabs}
         activeKey={activeKey}
         onSelect={(key) => {

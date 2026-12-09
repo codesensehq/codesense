@@ -42,7 +42,15 @@ describe("newTabMenuOf", () => {
   it("adds Party for a tile in a workspace's tree, dimmed with a reason while no agent joined", () => {
     useInboxSessionsStore.setState({ sessions: [] });
     render(<>{newTabMenuOf(TEAM, "c1", () => {}, workspaceKey(TEAM, WS))}</>);
-    expect(rows()).toEqual(["Terminal", "Party", "Inbox", "Notes"]);
+    expect(rows()).toEqual([
+      "Terminal",
+      "Party",
+      "Inbox",
+      "Notes",
+      "Agents",
+      "Settings",
+      "Machines",
+    ]);
     const row = screen.getByRole("button", { name: /^Party/ });
     expect(row).toHaveAttribute("aria-disabled", "true");
     expect(row).toHaveAttribute("title", expect.stringContaining("No agent has joined"));

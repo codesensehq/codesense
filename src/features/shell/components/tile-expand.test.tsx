@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 /**
  * Expand, full width and full height: the store toggles one cell per team, one way at a time,
- * the chip says how and what is hidden and restores, a tile host given the zoom keeps every body
- * mounted (full width hides only the tiles in its row), and with the tiles flag off ⇧⌘M is left
- * to today's zoom.
+ * a tile host given the zoom keeps every body mounted (full width hides only the tiles in its
+ * row), Esc restores only from a group's chrome, and with the tiles flag off ⇧⌘M is not claimed.
+ * No chip says what is hidden (SV-TW-331): the group header's box alone shows the state.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { isExpandEscapeTarget } from "@/features/viewer/lib/tile-expand-escape";
 import { toggleTileExpand } from "@/features/viewer/lib/tile-key-actions";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { findLeafPath } from "@/shared/tiling/mosaic-tree";
 import { useTileExpand } from "@/shared/stores/tile-expand";
 import { TileHost } from "@/shared/tiling/tile-host";
@@ -24,8 +24,6 @@ import {
   stubTileMeasure,
   type TestBox,
 } from "@/shared/tiling/tile-host.test-util";
-
-import { isExpandEscapeTarget, TileExpandChip } from "./tile-expand-chip";
 
 vi.mock(
   "@/components/ui/resizable",
@@ -98,42 +96,10 @@ describe("expand", () => {
     expect([shown("a"), shown("b"), shown("c")]).toEqual(["true", "false", "true"]);
   });
 
-  it("the chip says full width or full height, with its key, and announces it", () => {
-    useTileExpand.getState().toggle(TEAM, "a", "width");
-    const { rerender } = render(
-      <TileExpandChip teamKey={TEAM} name="Build" hidden={1} mode="width" />,
-    );
-    expect(
-      screen.getByRole("button", {
-        name: `Full width · 1 hidden · ${formatKeystrokeDisplay("Ctrl+CmdOrCtrl+Shift+ArrowRight")}`,
-      }),
-    ).toBeTruthy();
-    expect(screen.getByRole("status")).toHaveTextContent("Build full width, 1 tile hidden");
-    rerender(<TileExpandChip teamKey={TEAM} name="Build" hidden={1} mode="height" />);
-    expect(
-      screen.getByRole("button", {
-        name: `Full height · 1 hidden · ${formatKeystrokeDisplay("Ctrl+CmdOrCtrl+Shift+ArrowDown")}`,
-      }),
-    ).toBeTruthy();
-    expect(screen.getByRole("status")).toHaveTextContent("Build full height, 1 tile hidden");
-  });
-
-  it("the chip reads the hidden count, announces politely and restores on click", () => {
-    useTileExpand.getState().toggle(TEAM, "a");
-    render(<TileExpandChip teamKey={TEAM} name="Build" hidden={2} />);
-    const chip = screen.getByRole("button", {
-      name: `Expanded · 2 hidden · ${formatKeystrokeDisplay("CmdOrCtrl+Shift+M")}`,
-    });
-    expect(screen.getByRole("status")).toHaveTextContent("Expanded Build, 2 tiles hidden");
-    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
-    fireEvent.click(chip);
-    expect(useTileExpand.getState().byTeam).toEqual({});
-  });
-
-  it("Esc is the expand's only on the chip or a tab bar, not in a body", () => {
+  it("Esc is the expand's only on a group header or a tab bar, not in a body", () => {
     document.body.innerHTML =
-      '<button data-tile-expand-chip></button><div role="tablist"><i id="t"></i></div><div id="body"></div>';
-    expect(isExpandEscapeTarget(document.querySelector("[data-tile-expand-chip]"))).toBe(true);
+      '<div data-tile-group-header><button id="h"></button></div><div role="tablist"><i id="t"></i></div><div id="body"></div>';
+    expect(isExpandEscapeTarget(document.getElementById("h"))).toBe(true);
     expect(isExpandEscapeTarget(document.getElementById("t"))).toBe(true);
     expect(isExpandEscapeTarget(document.getElementById("body"))).toBe(false);
   });

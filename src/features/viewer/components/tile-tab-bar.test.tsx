@@ -424,81 +424,29 @@ describe("TileTabBar in a narrow tile", () => {
     ["terminal", [shell]],
     ["mixed", [agent, shell, tab(1)]],
   ];
-  it.each(KINDS.flatMap(([kind, tabs]) => [250, 300, 419, 420, 1200].map((w) => [kind, w, tabs])))(
-    "a %s group at %i px always shows –, □ and ×, never in ⋯",
+  it.each(KINDS.flatMap(([kind, tabs]) => [250, 420, 1200].map((w) => [kind, w, tabs])))(
+    "a %s group at %i px draws no –, □ or × of its own (its header's, SV-TW-331), and ⋯ holds the tile's menu",
     async (_kind, width, tabs) => {
       const all = tabs as TileTab[];
       narrow(width as number, {
         tabs: all,
         activeKey: all[0]!.key,
-        onMinimize: vi.fn(),
-        onMaximize: vi.fn(),
-        onCloseGroup: vi.fn(),
         tileMenu: <div role="menuitem">Own</div>,
       });
-      for (const name of ["Minimize tile group", "Maximize tile group", "Close tile group"]) {
-        expect(screen.getByRole("button", { name })).toBeTruthy();
-      }
+      expect(screen.queryByRole("button", { name: /tile group$/ })).toBeNull();
       fireEvent.pointerDown(screen.getByRole("button", { name: /^More for/ }), {
         button: 0,
         ctrlKey: false,
       });
       expect(await screen.findByRole("menuitem", { name: "Own" })).toBeTruthy();
-      expect(screen.queryByRole("menuitem", { name: /Minimize group|tile group$/ })).toBeNull();
     },
   );
 
-  it("draws – disabled when the group can't minimize, and never drops it", () => {
-    const onMinimize = vi.fn();
-    narrow(250, { onMinimize, canMinimize: false, onMaximize: vi.fn() });
-    const button = screen.getByRole("button", { name: "Minimize tile group" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    fireEvent.click(button);
-    expect(onMinimize).not.toHaveBeenCalled();
-  });
-
-  it("ends the bar with –, □ and ×: × closes the group, not the active tab", () => {
-    const onMinimize = vi.fn();
-    const onMaximize = vi.fn();
-    const onCloseGroup = vi.fn();
-    const onClose = vi.fn();
-    narrow(420, { onMinimize, onMaximize, onCloseGroup, onClose });
-    const buttons = ["Minimize tile group", "Maximize tile group", "Close tile group"].map((name) =>
-      screen.getByRole("button", { name }),
-    );
-    const order = buttons.map((b) => b.compareDocumentPosition(buttons[0]!));
-    expect(order.slice(1).every((o) => o & Node.DOCUMENT_POSITION_PRECEDING)).toBe(true);
-    expect(buttons[1]!.getAttribute("title")).toBe("Maximize tile group");
-    fireEvent.click(buttons[1]!);
-    fireEvent.click(buttons[2]!);
-    expect(onMaximize).toHaveBeenCalledTimes(1);
-    expect(onCloseGroup).toHaveBeenCalledTimes(1);
-    expect(onClose).not.toHaveBeenCalled();
-  });
-
-  it("without onCloseGroup, × still closes the active tab; without onMaximize there is no □", () => {
+  it("× closes the active tab", () => {
     const onClose = vi.fn();
     narrow(420, { onClose });
-    expect(screen.queryByRole("button", { name: /tile group$/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Close docs/ }));
     expect(onClose).toHaveBeenCalledTimes(1);
-  });
-
-  it("reads ⧉ Restore tile group while maximized", () => {
-    narrow(420, { onMaximize: vi.fn(), maximized: true });
-    const restore = screen.getByRole("button", { name: "Restore tile group" });
-    expect(restore.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByRole("button", { name: "Maximize tile group" })).toBeNull();
-  });
-
-  it('alone in its scope, □ is disabled with the title "Nothing else to hide"', () => {
-    const onMaximize = vi.fn();
-    narrow(420, { onMaximize, canMaximize: false });
-    const button = screen.getByRole("button", { name: "Maximize tile group" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    expect(button.getAttribute("title")).toBe("Nothing else to hide");
-    fireEvent.click(button);
-    expect(onMaximize).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -18,7 +18,6 @@ import {
   DiffNavControls,
   DiffTabMenu,
   DiffWorktreePicker,
-  HtmlSourceIdentity,
   useDiffWorktrees,
 } from "@/features/viewer/components/tile-tab-faces";
 import { TileNewTabMenu } from "@/features/viewer/components/tile-new-tab-menu";
@@ -127,13 +126,6 @@ export function controlsOfTab(key: string, replace: (to: string) => void): React
     default:
       return undefined;
   }
-}
-
-/** The active tab's identity in the bar: an HTML file's source. */
-export function identityOfTab(key: string): ReactNode {
-  const ref = tileRefOfKey(key);
-  if (ref?.kind !== "file" || !/\.html?$/i.test(ref.path)) return undefined;
-  return <HtmlSourceIdentity source={`${ref.team} · ${ref.org}`} />;
 }
 
 /** A tab's ⋯ and right-click items: a diff's, for its worktree; an agent's, in `teamKey`'s

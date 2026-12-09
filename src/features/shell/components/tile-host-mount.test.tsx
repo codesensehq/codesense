@@ -850,12 +850,14 @@ describe("the tile host mount", () => {
     expect(isTileFileEditing(key)).toBe(false);
   });
 
-  it("draws an HTML doc's source in its bar, its team's chip off its team, and its badge", async () => {
+  it("draws an HTML doc's source in its body, not its bar, its team's chip off its team, and its badge", async () => {
     flag.on = true;
     store.roots["acme:ops"] = TREE;
     const { container, rerender } = await mount();
     const doc = () => container.querySelector('[data-tile-body="doc:acme:core/board.html"]');
-    expect(doc()?.querySelector("[data-tile-identity]")?.textContent).toContain("core · acme");
+    // The source is the tile's own chrome (SV-TW-331): a line in the body, never in the bar.
+    expect(doc()?.querySelector("[data-tile-identity]")).toBeNull();
+    expect(doc()?.querySelector("[data-tile-source-line]")?.textContent).toContain("core · acme");
     expect(doc()?.querySelector("[data-tile-tab-badge]")).toBeNull();
     act(() => viewers.badges[BOARD]({ count: 3, severity: "info" }));
     expect(doc()?.querySelector("[data-tile-tab-badge]")?.textContent).toBe("3");

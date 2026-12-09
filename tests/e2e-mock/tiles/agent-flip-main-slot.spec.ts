@@ -108,9 +108,11 @@ test("an agent that is a workspace's active tab in main flips Chat and CLI with 
       window.__stores!.useViewerStore.getState().activateTrayWorkspace(teamKey, id),
     [TEAM_KEY, HAND_WS] as const,
   );
+  // – is the group header's, in the frame that draws the zsh tab's bar (SV-TW-331).
   await page
-    .getByTestId("tile-tab-bar")
+    .locator("[data-tile-frame]")
     .filter({ has: page.getByRole("tab", { name: "zsh" }) })
+    .last()
     .getByRole("button", { name: "Minimize tile group" })
     .click();
   await page.getByRole("tab", { name: /^remote codese/ }).click();

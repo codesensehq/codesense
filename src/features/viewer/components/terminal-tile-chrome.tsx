@@ -220,8 +220,9 @@ export interface TerminalTileChromeProps {
   /** SW-EW-4 AC-1: this tile is zoomed (full-region). Flips the toggle to
    *  "restore" and reveals the "+N hidden" hint. */
   isZoomed?: boolean;
-  /** SW-EW-4 AC-1: toggle zoom for this tile. Absent → no toggle rendered
-   *  (the toggle only exists at N≥2, where the chrome itself shows). */
+  /** SW-EW-4 AC-1: toggle zoom for this tile. Absent → no toggle rendered. The tiles host
+   *  never passes it (SV-TW-331): a group's one expand is its header's, so a pane's chrome draws
+   *  none. */
   onToggleZoom?: () => void;
   /** SW-EW-4 AC-1 (locked rule 6): sibling tiles hidden behind the zoom — the
    *  "+N hidden" hint. Only meaningful while `isZoomed`. */

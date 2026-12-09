@@ -38,6 +38,7 @@ import {
   minimizeTileGroup,
   swapTiles,
   toggleTileExpand,
+  undoTileLayout,
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import { scopeHoldingCell } from "@/features/viewer/lib/tile-scope";
@@ -401,6 +402,17 @@ function CloseTileItem({ teamKey, cell }: MoveMenuProps) {
   );
 }
 
+/** Undo layout change, with its key (⌥⌘Z): the scope's last layout step, by whoever made it. No
+ *  status line offers it any more (SV-TW-331), so the group's ⋯ names it. */
+export function UndoLayoutItem({ teamKey }: { teamKey: string }) {
+  const key = useEffectiveShortcut("viewer.undo-tile-layout");
+  return (
+    <KeyedItem keystroke={key} onSelect={() => void undoTileLayout(teamKey)}>
+      Undo layout change
+    </KeyedItem>
+  );
+}
+
 /** Minimize group, with its key (⌥⇧⌘M): the tile parks in the bottom bar, its tabs kept. */
 export function MinimizeGroupItem({ teamKey, cell }: MoveMenuProps) {
   const key = useEffectiveShortcut("viewer.minimize-tile-group");
@@ -423,7 +435,7 @@ function RenameGroupItem({ teamKey, cell }: MoveMenuProps) {
 }
 
 /** A tile's ⋯ move rows: Rename group…, first, then Move to ▸ for the whole tile, Swap with ▸ and its note, Even out
- *  sizes, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
+ *  sizes, Undo layout change, Minimize group, Close tile, then the Pinned edge row, last, while a pin slot is registered and the
  *  tile has one tab. */
 export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
   const teamKey = useScopeHolding(team, cell);
@@ -434,6 +446,7 @@ export function TileMoveItems({ teamKey: team, cell }: MoveMenuProps) {
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
       <SwapWithSub teamKey={teamKey} cell={cell} />
       <EvenOutItem teamKey={teamKey} />
+      <UndoLayoutItem teamKey={teamKey} />
       <MinimizeGroupItem teamKey={teamKey} cell={cell} />
       <CloseTileItem teamKey={teamKey} cell={cell} />
       {pins && (

@@ -66,13 +66,7 @@ import {
 
 import { sayIfCloseFails } from "../lib/close-failure-toast";
 
-import {
-  controlsOfTab,
-  identityOfTab,
-  newTabMenuOf,
-  tabMenuOf,
-  tileMenuOf,
-} from "./cell-tab-parts";
+import { controlsOfTab, newTabMenuOf, tabMenuOf, tileMenuOf } from "./cell-tab-parts";
 import { startTileDrag } from "./tile-drop-handler";
 
 const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
@@ -215,7 +209,6 @@ export function useCellTabs(
         : {}),
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
-      identityOf: identityOfTab,
       // The tile host mounts only with the flag on; + New tab still asks it. In a shown
       // workspace's own tree it offers only the rows that open into that tree.
       ...(scopeId

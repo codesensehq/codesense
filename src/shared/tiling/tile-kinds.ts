@@ -141,6 +141,14 @@ export function isFileAreaPageKey(key: string): boolean {
   return name !== null && FILE_AREA_PAGES.has(name);
 }
 
+/** The built-in pages a workspace's tiles can hold (SV-TW-331): each opens from a tile group's
+ *  + menu as a tab of that group or as a new group. */
+export const BUILT_IN_PAGES: ReadonlyArray<{ name: string; label: string }> = [
+  { name: "agents", label: "Agents" },
+  { name: "settings", label: "Settings" },
+  { name: "machines", label: "Machines" },
+];
+
 /** The pages that belong to the whole app or this Mac, so they stay in the file area: the reason
  *  line says so where a send or drag would move one into a workspace. */
 const GLOBAL_ONLY_PAGES: Readonly<Record<string, string>> = {

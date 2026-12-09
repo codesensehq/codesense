@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * A tile body's frame: its cell's tab bar above the body. The tile host mounts it once around
+ * A tile body's frame: its cell's group header and tab bar above the body (the group's three
+ * chrome levels, SV-TW-331: the header names the group and holds –, expand and ×; the bar holds
+ * the tabs and the selected tab's own buttons; the body is the tile's). The tile host mounts it once around
  * each body (`wrapBody`), so a tab added, closed or shown redraws the bars and never the bodies:
  * a body is the frame's `children`, the same element across those redraws.
  *
@@ -33,6 +35,7 @@ import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
 import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
+import { TileGroupHeader } from "./tile-group-header";
 import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
 export interface TileTabsView {
@@ -42,16 +45,16 @@ export interface TileTabsView {
   describe(key: string): TileTab;
   onSelect(cell: string, key: string): void;
   onClose(cell: string, key: string): void;
-  /** – on `cell`'s bar: minimizes its tile to the bottom bar. Unset, no button. */
+  /** – on `cell`'s header: minimizes its tile to the bottom bar. Unset, no button. */
   onMinimize?(cell: string): void;
-  /** □ / ⧉ on `cell`'s bar: expands its tile over the area, or restores it. Unset, no button. */
+  /** The box on `cell`'s header: expands its tile over the area, or restores it. Unset, no button. */
   onMaximize?(cell: string): void;
-  /** Whether `cell`'s tile is the expanded one, so its □ reads ⧉ and restores. */
+  /** Whether `cell`'s tile is the expanded one, so its box reads Restore. */
   maximizedOf?(cell: string): boolean;
-  /** Whether expanding `cell` hides anything; false (it is alone), □ is disabled. */
+  /** Whether expanding `cell` hides anything; false (it is alone), the box is disabled. */
   canMaximize?(cell: string): boolean;
-  /** × on `cell`'s bar: closes the whole tile, as its menu's Close tile does. Unset, × closes the
-   *  shown tab. */
+  /** × on `cell`'s header: closes the whole tile, as its menu's Close tile does. Unset, the header
+   *  has no ×. */
   onCloseGroup?(cell: string): void;
   /** + New tab on `cell`'s bar: asks for its menu, which opens through `onNewTabRequest`. */
   onNewTab?(cell: string): void;
@@ -66,9 +69,8 @@ export interface TileTabsView {
   /** A one-line bar at the top of `key`'s tab, under the tab bar and above the body's own panels
    *  (find): where else the file is open, for the file area's tabs. */
   bannerOf?(key: string): ReactNode;
-  /** The active tab's controls and identity, by its key and the cell it is in. */
+  /** The active tab's controls, by its key and the cell it is in. */
   controlsOf?(key: string, cell: string): ReactNode;
-  identityOf?(key: string): ReactNode;
   /** A tab's menu items, by its key and its cell: a right-click on any tab shows its own, and ⋯
    *  shows the active tab's unless the cell has a tile menu. */
   menuOf?(key: string, cell: string): ReactNode;
@@ -225,6 +227,26 @@ function CellFrame({
     [shown, cell, onNewTabRequest],
   );
   const frameRef = useRef<HTMLDivElement>(null);
+  // The group's name edits in its header, opened from the bar's ⋯ Rename group… once that menu
+  // has closed.
+  const [groupEditing, setGroupEditing] = useState(false);
+  const renamesGroup = shown && !!view.onRenameGroup;
+  // The group's header: its readable name (its own, else its shown tab's), –, the one expand and
+  // ×. A bar of the frame's own (a workspace leaf's) draws its own; a column bar has none.
+  const header =
+    shown && !bar && !columnBar ? (
+      <TileGroupHeader
+        name={view.groupNameOf?.(cell) ?? view.describe(tabs.active).name}
+        onRename={renamesGroup ? (name) => view.onRenameGroup?.(cell, name) ?? null : undefined}
+        editing={groupEditing}
+        onEditingChange={setGroupEditing}
+        onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
+        onMaximize={view.onMaximize && (() => view.onMaximize?.(cell))}
+        maximized={view.maximizedOf?.(cell)}
+        canMaximize={view.canMaximize?.(cell)}
+        onClose={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
+      />
+    ) : null;
   const tabBar = (
     <TileTabBar
       tabs={tabs.keys.map((key) => openedMark(waitingMark(problemMark(view.describe(key)))))}
@@ -234,18 +256,12 @@ function CellFrame({
         view.onSelect(cell, key);
       }}
       onClose={(key) => view.onClose(cell, key)}
-      onMinimize={view.onMinimize && (() => view.onMinimize?.(cell))}
-      onMaximize={view.onMaximize && (() => view.onMaximize?.(cell))}
-      maximized={view.maximizedOf?.(cell)}
-      canMaximize={view.canMaximize?.(cell)}
-      onCloseGroup={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
       onNewTab={onNewTab && (() => onNewTab(cell))}
       newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
       newTabOpen={newTabOpen}
       onNewTabOpenChange={setNewTabOpen}
       leading={leading}
       controls={view.controlsOf?.(tabs.active, cell)}
-      identity={view.identityOf?.(tabs.active)}
       menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
       tileMenu={view.tileMenuOf?.(cell)}
       // A column bar is the cell's one bar: each tab's id is its own key's, as its panel names.
@@ -256,11 +272,10 @@ function CellFrame({
       onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
       canRename={view.canRename}
       onRevealTab={view.onRevealTab}
-      {...(shown && view.onRenameGroup
+      {...(renamesGroup
         ? {
-            groupName: () => view.groupNameOf?.(cell) ?? "",
-            onRenameGroup: (name: string) => view.onRenameGroup?.(cell, name) ?? null,
             groupRequestId: groupRequestIdOf(cell),
+            onRenameGroupRequest: () => setGroupEditing(true),
           }
         : {})}
       column={
@@ -284,6 +299,7 @@ function CellFrame({
       onPointerDownCapture={() => clearAgentOpen(tileKey)}
     >
       {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
+      {header}
       {shownAs
         ? null
         : bar

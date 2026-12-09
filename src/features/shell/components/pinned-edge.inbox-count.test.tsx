@@ -49,6 +49,8 @@ const titleCount = () => screen.queryByRole("button", { name: /^Inbox, \d+ wait 
 beforeEach(() => {
   resetWorld();
   useOrgStore.setState({ activeTeamName: "delivery" });
+  // The rail draws only while the right pane is open (SV-TW-331).
+  useViewerStore.setState({ rightPaneOpen: true });
   openKeyInTiles.mockClear();
   tiles(null);
 });

@@ -9,11 +9,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
-import {
-  requestTabRename,
-  useTabRenameRequestStore,
-} from "@/features/viewer/lib/terminal-tab-keys";
+import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
 
 const tiles = vi.hoisted(() => ({ on: true }));
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({ tileKeysOn: () => tiles.on }));
@@ -145,72 +141,5 @@ describe("rename in place on a tile tab", () => {
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(document.activeElement).toBe(field());
     expect(screen.queryByRole("menu")).toBeNull();
-  });
-});
-
-describe("rename of the tile's group in place", () => {
-  const groupBar = (onRenameGroup: (name: string) => string | null = () => null) => {
-    render(
-      <TooltipProvider>
-        <TileTabBar
-          tabs={[SHELL, DOC]}
-          activeKey={SHELL.key}
-          onSelect={vi.fn()}
-          onClose={vi.fn()}
-          onRename={vi.fn()}
-          groupName={() => "Calm Fox"}
-          onRenameGroup={onRenameGroup}
-          groupRequestId={groupRequestIdOf("c1")}
-        />
-      </TooltipProvider>,
-    );
-  };
-  const groupField = () => screen.getByRole("textbox", { name: "Group name" }) as HTMLInputElement;
-  const bar = () => document.querySelector("[data-tile-tabbar], [role=tablist]")!.parentElement!;
-
-  it("a double-click on the empty part of the bar edits the group name; Return keeps it", async () => {
-    const onRenameGroup = vi.fn(() => null);
-    groupBar(onRenameGroup);
-    fireEvent.doubleClick(bar());
-    expect(groupField().value).toBe("Calm Fox");
-    fireEvent.change(groupField(), { target: { value: "Plans" } });
-    fireEvent.keyDown(groupField(), { key: "Enter" });
-    await act(async () => new Promise((r) => setTimeout(r, 0)));
-    expect(onRenameGroup).toHaveBeenCalledExactlyOnceWith("Plans");
-    expect(screen.queryByRole("textbox", { name: "Group name" })).toBeNull();
-  });
-
-  it("an empty name asks for the default back; Esc changes nothing", async () => {
-    const onRenameGroup = vi.fn(() => null);
-    groupBar(onRenameGroup);
-    fireEvent.doubleClick(bar());
-    fireEvent.change(groupField(), { target: { value: "" } });
-    fireEvent.keyDown(groupField(), { key: "Enter" });
-    await act(async () => new Promise((r) => setTimeout(r, 0)));
-    expect(onRenameGroup).toHaveBeenCalledExactlyOnceWith("");
-    fireEvent.doubleClick(bar());
-    fireEvent.change(groupField(), { target: { value: "Other" } });
-    fireEvent.keyDown(groupField(), { key: "Escape" });
-    expect(onRenameGroup).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("textbox", { name: "Group name" })).toBeNull();
-  });
-
-  it("a refused name stays open and says why", async () => {
-    groupBar(() => "another group is already named Plans");
-    fireEvent.doubleClick(bar());
-    fireEvent.change(groupField(), { target: { value: "Plans" } });
-    fireEvent.keyDown(groupField(), { key: "Enter" });
-    expect(await screen.findByText("another group is already named Plans")).toBeTruthy();
-    expect(groupField()).toBeTruthy();
-  });
-
-  it("a double-click on a tab's own name still renames the tab, and Rename group… asks the bar", async () => {
-    groupBar();
-    fireEvent.doubleClick(nameOf(SHELL));
-    expect(field().value).toBe("Terminal 2");
-    expect(screen.queryByRole("textbox", { name: "Group name" })).toBeNull();
-    fireEvent.keyDown(field(), { key: "Escape" });
-    act(() => requestTabRename(groupRequestIdOf("c1")));
-    expect(await screen.findByRole("textbox", { name: "Group name" })).toBeTruthy();
   });
 });

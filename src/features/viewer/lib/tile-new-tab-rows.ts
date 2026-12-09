@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * The rows of a tile's + New tab menu, with the tiles flag on: exactly Agent…, Terminal, File…
- * (Markdown or HTML), Diff, Inbox and Notes, in that order, each with the key
- * that already does the same where there is one. Diff shows the workspace's folder, and has no row
+ * (Markdown or HTML), Diff, then the built-ins Inbox, Notes, Agents, Settings and Machines
+ * (`builtInTileRows`), in that order, each with the key
+ * that already does the same where there is one. A built-in joins the tile as a tab, or with ⌥
+ * held opens as a new group beside it (`pickNew`, SV-TW-331). Diff shows the workspace's folder, and has no row
  * while the workspace has no folder the tiles can name. Whatever is picked joins this tile as a tab (`NEW_TAB_FOOTER`): the tile is focused first,
  * so the one landing path (`openKeyInTiles`) puts it in front there, focused.
  *
@@ -24,16 +26,18 @@ import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
-import { tileKeyOf } from "@/shared/tiling/tile-kinds";
+import { BUILT_IN_PAGES, pageTileKey, tileKeyOf } from "@/shared/tiling/tile-kinds";
 
 import { diffKeyOfWorkspace } from "./workspace-diff-key";
 import { openPartyChat } from "./open-party-tab";
 import { partyReason, partyTarget } from "./party-member";
-import { openKeyInTiles } from "./tile-key-actions";
+import { openKeyAsNewTile, openKeyInTiles } from "./tile-key-actions";
 import { openNewAgentInTile, openNewShellInTile } from "./tile-new-shell";
 
 /** The line under the rows: where a pick goes. */
 export const NEW_TAB_FOOTER = "Joins this tile as a tab";
+/** The footer's second line: how a built-in opens as a new group instead. */
+export const NEW_GROUP_FOOTER = "Option-click opens a built-in as a new group";
 
 /** A key as drawn (`⌘T`) and as announced (`aria-keyshortcuts`). */
 interface NewTabKey {
@@ -50,6 +54,31 @@ export interface NewTabRow {
   disabled?: string;
   /** What a pick does: opens something in the tile, or shows the agents to launch there. */
   pick: "agents" | (() => void);
+  /** With ⌥ held: opens it as a new group beside the tile instead. Unset, ⌥ picks as a click. */
+  pickNew?: () => void;
+}
+
+/** The built-in pages' rows, for any + menu that opens into the tree of `scopeId` at tile `cell`
+ *  (SV-TW-331): Inbox, Notes, Agents, Settings and Machines, each a tab of the tile on a pick,
+ *  or a new group beside it with ⌥ (when no room, a tab). One list, so a workspace-level + can
+ *  offer the same. */
+export function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTabRow[] {
+  const row = (label: string, key: string): NewTabRow => ({
+    label,
+    pick: () => {
+      focusTile(scopeId, cell);
+      openKeyInTiles(scopeId, key);
+    },
+    pickNew: () => {
+      focusTile(scopeId, cell);
+      if (!openKeyAsNewTile(scopeId, key)) openKeyInTiles(scopeId, key);
+    },
+  });
+  return [
+    row("Inbox", tileKeyOf({ kind: "inbox", org: orgSlug })),
+    row("Notes", tileKeyOf({ kind: "notes" })),
+    ...BUILT_IN_PAGES.map((page) => row(page.label, pageTileKey(`virtual://${page.name}`) ?? "")),
+  ];
 }
 
 function keyOf(keystroke: string): NewTabKey | undefined {
@@ -96,10 +125,7 @@ export function useTileNewTabRows(
     (st) => st.workspaces[teamKey]?.find((w) => w.id === st.activeWorkspace?.[teamKey]) ?? null,
   );
   const diffKey = diffKeyOfWorkspace(own?.workspace ?? focused);
-  const intoTree: NewTabRow[] = [
-    { label: "Inbox", pick: open(tileKeyOf({ kind: "inbox", org: orgSlug })) },
-    { label: "Notes", pick: open(tileKeyOf({ kind: "notes" })) },
-  ];
+  const intoTree = builtInTileRows(openScope, cell, orgSlug);
   const party: NewTabRow[] =
     own && partyKind
       ? [
