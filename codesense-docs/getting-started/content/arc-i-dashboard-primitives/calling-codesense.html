@@ -19,9 +19,10 @@
         <span class="cs-docs-eyebrow">Arc I · Bridge</span>
         <h1>One call. A promise. A clear error.</h1>
         <p class="lede">
-          Every action a dashboard performs — read the inbox, open a workspace, send a message,
-          start a routine — goes through one function:
-          <code>window.codesense.invoke(verb, args)</code>. It returns a <code>Promise</code>.
+          <code>window.codesense.invoke(verb, args)</code> is how a dashboard asks CodeSense for
+          something: one function that returns a <code>Promise</code>. The bridge stays for two
+          things: live subscriptions and host-UI calls. See
+          <a href="#what-for">what the bridge is for</a>.
           It resolves with the result shape documented in the explorer, or rejects with an error whose message you can match on. Most named methods
           you'll meet (<code>codesense.openFile</code>, <code>codesense.inbox</code>,
           <code>codesense.worktrees</code>) are thin wrappers over <code>invoke</code>.
@@ -81,6 +82,36 @@
             doc · bridge · host · bridge · doc — one correlated round-trip
           </figcaption>
         </figure>
+      </section>
+
+      <!-- =============== What the bridge is for =============== -->
+      <section data-search="What the bridge is for live subscriptions host UI MCP twin owner" id="what-for">
+        <h2>What the bridge is for</h2>
+        <p>
+          <code>window.codesense</code> stays for two things:
+        </p>
+        <ul>
+          <li>
+            <strong>Live subscriptions:</strong> <code>subscribe</code>,
+            <code>unsubscribe</code>, <code>page</code>, the <code>watch*</code> verbs and
+            <code>kit.live</code>.
+          </li>
+          <li>
+            <strong>Host-UI calls:</strong> <code>showMenu</code>, <code>showPopover</code>,
+            <code>focusOut</code>, <code>openLauncher</code>, <code>gotoAgent</code>,
+            <code>openDiff</code> and <code>commands.register</code>.
+          </li>
+        </ul>
+        <p>
+          Agents do the same actions through the MCP twin of each verb. The
+          <a href="../generated/dashboard-verbs.generated.md">generated verb table</a> lists the
+          twin of every verb. The action verbs already in the registry, such as
+          <code>openWorkspace</code> and <code>runPrompt</code>, keep working for existing pages.
+          New work that is not a subscription or a host-UI call belongs on the MCP twin.
+        </p>
+        <p>
+          Owner: <code>@codesensehq/maintainers</code>.
+        </p>
       </section>
 
       <!-- =============== The core call =============== -->

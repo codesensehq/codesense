@@ -8,6 +8,7 @@ import {
 import { agentCliLabel } from "@/shared/lib/agent-clis";
 import { seedAgentListFixture } from "@/features/viewer/lib/agent-list-test-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import { pickOption } from "./pick-option";
 import { restorePlatform, setPlatform } from "@/test/platform";
 import { resetPlatformCaps, setPlatformCaps } from "@/shared/lib/__test-utils__/platform-caps";
@@ -273,6 +274,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cleanup();
   stopDefinitions?.();
   stopDefinitions = undefined;
@@ -465,6 +467,7 @@ describe("launch sheet", () => {
   });
 
   it("launches with everything it was given: target, name, agent, manager, role, face, task", async () => {
+    const success = vi.spyOn(toast, "success");
     const { sheet, onClose } = renderSheet({
       teamKey: TEAM,
       agentKey: TRIAGE,
@@ -486,6 +489,8 @@ describe("launch sheet", () => {
     fireEvent.keyDown(sheet.getByTestId("launch-task"), { key: "Enter", metaKey: true });
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
+    // The new tile shows the launch: no "is starting" toast.
+    expect(success).not.toHaveBeenCalled();
     expect(launchCalls()).toEqual([
       {
         args: {
@@ -565,6 +570,7 @@ describe("launch sheet", () => {
 
   it("surfaces a refusal from the backend in the sheet and stays open", async () => {
     refusal = "Docs was not opened: too many agent sessions are running.";
+    const success = vi.spyOn(toast, "success");
     const { sheet, onClose } = renderSheet({ teamKey: TEAM });
     await waitFor(() => expect(sheet.getByTestId("launch-agent").textContent).toContain("Claude"));
     fireEvent.change(sheet.getByTestId("launch-name"), { target: { value: "Docs" } });
@@ -574,6 +580,8 @@ describe("launch sheet", () => {
     );
     expect(launchCalls()).toHaveLength(1);
     expect(onClose).not.toHaveBeenCalled();
+    // The refusal stays in the sheet; no success toast either.
+    expect(success).not.toHaveBeenCalled();
   });
 });
 
