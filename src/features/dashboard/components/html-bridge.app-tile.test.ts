@@ -11,9 +11,10 @@ beforeEach(() => vi.clearAllMocks());
 
 it("app.read sends the tool and its args to the host with the frame identity", async () => {
   commands.appRead.mockResolvedValue({ content: [], isError: false });
-  await expect(
-    bridge["app.read"]({ tool: "search", args: { q: "x" } }, ctx),
-  ).resolves.toEqual({ content: [], isError: false });
+  await expect(bridge["app.read"]({ tool: "search", args: { q: "x" } }, ctx)).resolves.toEqual({
+    content: [],
+    isError: false,
+  });
   expect(commands.appRead).toHaveBeenCalledWith("search", { q: "x" }, "frame-1");
 });
 
