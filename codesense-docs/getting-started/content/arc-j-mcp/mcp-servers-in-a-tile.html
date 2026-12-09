@@ -264,6 +264,64 @@ cs.subscribe('records', {collection: 'mcp-gmail-inbox', onChange: render})
         </p>
       </section>
 
+      <section
+        data-search="App tiles and agents: app_describe, tile_read, tile_act, view actions, onAction, how_to"
+        id="app-tiles-and-agents"
+      >
+        <h2>App tiles and agents</h2>
+        <p>
+          Anything an app tile shows, an agent can read, and an agent can ask an open tile to
+          change its view. An app says how in its <code>app.yaml</code>:
+        </p>
+        <pre><code>how_to: "What the app is for and how an agent uses it."
+tiles:
+  - file: tiles/inbox.html
+    actions:
+      mail.filter:
+        description: "Show only threads matching a query."
+        args: { query: text, unread: boolean }
+    anchors: [thread]</code></pre>
+        <p>
+          <code>how_to</code> is required. Each tile lists its <code>actions</code>, even when
+          there are none (<code>{}</code>). An action is named
+          <code>&lt;app&gt;.&lt;name&gt;</code>, says what it does, and types its arguments like
+          fields. <code>app_validate</code> refuses a package that leaves any of this out.
+          <code>anchors</code> are optional hints: CodeSense finds what an agent points at from
+          the tile's view and the page itself.
+        </p>
+        <ul>
+          <li>
+            <code>app_describe</code> with the app's folder name answers everything in one call:
+            the collections with their fields and modes, the folder a file-cached collection's
+            rows are written to, each tile's actions and anchors, the data verbs with their
+            confirm rule, and <code>how_to</code>.
+          </li>
+          <li>
+            <code>tile_read</code> lists the open app tiles and shows what one shows: its rows,
+            query, selection and view <code>state</code>.
+          </li>
+          <li>
+            <code>tile_act</code> with a tile's id, an action and its arguments asks the open tile
+            to take the action. The engine checks the action and the arguments against
+            <code>app.yaml</code> before the tile sees anything. A view action changes only what
+            you see, never anything upstream, and you can drive only a tile you may read. Pass
+            <code>why</code>, one short line on why: CodeSense shows each action with its why to
+            the person following along, so an app needs no code of its own for that.
+          </li>
+        </ul>
+        <p>The tile handles each action it declares and republishes its view afterwards:</p>
+        <pre><code>codesense.app.onAction('mail.filter', async ({query, unread}) =&gt; {
+  render(await search(query, unread));
+  codesense.app.view({collection: 'mail-threads', rows, state: {filter: {query, unread}}});
+});</code></pre>
+        <p>
+          The handler resolves when done, or throws to refuse with its message. It gets 5 seconds;
+          an action the tile has no handler for is refused. For <code>state</code>, use
+          <code>view</code>, <code>filter</code>, <code>query</code>, <code>selection</code> and
+          <code>scrollAnchor</code> where they fit, so agents read every app's view the same way.
+        </p>
+      </section>
+
       <p style="margin-top: 24px">
         <a href="./index.html">← Arc J index</a> · Previous:
         <a href="./adding-the-mcp-to-your-agent.html">Adding the MCP to your agent</a>

@@ -19,17 +19,28 @@ pub(crate) const DEFAULT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// The shortest `interval` a manifest may ask for.
 const MIN_INTERVAL: Duration = Duration::from_secs(60);
 
-/// One problem with a package: where it is (a dotted path into the manifest) and why.
+/// One problem with a package: where it is (a dotted path into the manifest) and why. A
+/// `warning` is reported but does not stop the package from loading.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Finding {
     pub(crate) path: String,
     pub(crate) reason: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) warning: bool,
 }
 
 fn finding(path: impl Into<String>, reason: impl Into<String>) -> Finding {
     Finding {
         path: path.into(),
         reason: reason.into(),
+        warning: false,
+    }
+}
+
+fn warning(path: impl Into<String>, reason: impl Into<String>) -> Finding {
+    Finding {
+        warning: true,
+        ..finding(path, reason)
     }
 }
 
@@ -48,6 +59,71 @@ pub(crate) struct Manifest {
     pub(crate) connector: Option<String>,
     #[serde(default)]
     pub(crate) interval: Option<String>,
+    /// A note for agents: what the app is for and how to use it. Required.
+    #[serde(default)]
+    pub(crate) how_to: Option<String>,
+    #[serde(default)]
+    pub(crate) tiles: Vec<TileEntry>,
+    /// Data verbs as declared. The verb gate gives them behaviour; `app_describe` lists them.
+    #[serde(default)]
+    pub(crate) verbs: BTreeMap<String, VerbDecl>,
+}
+
+/// A tile: `{file, actions, anchors}`, or a bare file name from packages written before view
+/// actions (loaded with a warning, as a tile with no actions and no anchors).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum TileEntry {
+    File(String),
+    Tile(TileDecl),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct TileDecl {
+    pub(crate) file: String,
+    /// View actions an agent may ask the open tile to take, by namespaced name. Required, even
+    /// when empty.
+    #[serde(default)]
+    pub(crate) actions: Option<BTreeMap<String, ActionDecl>>,
+    /// Anchor types the tile hints at. Optional: the platform derives anchors from the view
+    /// snapshot, the frame and the page itself, so an app with none still works.
+    #[serde(default)]
+    pub(crate) anchors: Option<Vec<String>>,
+}
+
+impl TileEntry {
+    /// The tile as a declaration; a bare file name has no actions and no anchors.
+    pub(crate) fn decl(&self) -> TileDecl {
+        match self {
+            Self::File(file) => TileDecl {
+                file: file.clone(),
+                actions: Some(BTreeMap::new()),
+                anchors: Some(vec![]),
+            },
+            Self::Tile(decl) => decl.clone(),
+        }
+    }
+}
+
+/// A view action: its typed arguments and what it does, for agents.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct ActionDecl {
+    #[serde(default)]
+    pub(crate) args: BTreeMap<String, FieldDecl>,
+    #[serde(default)]
+    pub(crate) description: Option<String>,
+}
+
+/// A data verb as declared. Only what `app_describe` reports is read here.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct VerbDecl {
+    #[serde(default)]
+    pub(crate) args: BTreeMap<String, FieldDecl>,
+    /// `always` or `never`; absent means `never`.
+    #[serde(default)]
+    pub(crate) confirm: Option<String>,
+    #[serde(default)]
+    pub(crate) description: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -91,7 +167,7 @@ pub(crate) enum FieldDecl {
 }
 
 impl FieldDecl {
-    fn kind(&self) -> &str {
+    pub(crate) fn kind(&self) -> &str {
         match self {
             Self::Type(kind) | Self::Full { kind, .. } => kind,
         }
@@ -99,7 +175,7 @@ impl FieldDecl {
 }
 
 /// The type a manifest field may have, as the records store names it.
-fn field_type(kind: &str) -> Option<&'static str> {
+pub(crate) fn field_type(kind: &str) -> Option<&'static str> {
     match kind.trim() {
         "boolean" => Some("boolean"),
         "list" => Some("list"),
@@ -107,12 +183,20 @@ fn field_type(kind: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `file` is a non-empty path that stays inside the package.
+fn relative_inside(file: &str) -> bool {
+    !str::is_empty(file)
+        && Iterator::all(&mut Path::new(file).components(), |c| {
+            matches!(c, Component::Normal(_))
+        })
+}
+
 /// `5m`, `30s`, `1h`: a number and a unit.
 pub(crate) fn parse_interval(text: &str) -> Option<Duration> {
     let text = text.trim();
-    let split = text.find(|c: char| !c.is_ascii_digit())?;
+    let split = str::find(text, |c: char| !c.is_ascii_digit())?;
     let (number, unit) = text.split_at(split);
-    let number: u64 = number.parse().ok()?;
+    let number: u64 = Result::ok(str::parse::<u64>(number))?;
     let seconds = match unit {
         "s" => number,
         "m" => number.checked_mul(60)?,
@@ -166,13 +250,17 @@ impl Manifest {
             )),
             Some(_) => out.push(finding("scope", "use private or team")),
         }
-        if self.server.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        if self
+            .server
+            .as_deref()
+            .is_none_or(|s| str::is_empty(s.trim()))
+        {
             out.push(finding(
                 "server",
                 "name the id of an MCP server in config/mcp-servers.yml",
             ));
         }
-        if self.read_tools.is_empty() {
+        if Vec::is_empty(&self.read_tools) {
             out.push(finding(
                 "read_tools",
                 "list the server's read tools the app's sync may call",
@@ -186,16 +274,81 @@ impl Manifest {
             }
         }
         if let Some(connector) = &self.connector {
-            let path = Path::new(connector);
-            if connector.is_empty()
-                || path
-                    .components()
-                    .any(|c| !matches!(c, Component::Normal(_)))
-            {
+            if !relative_inside(connector) {
                 out.push(finding(
                     "connector",
                     "name a file inside the package, like connector.yaml",
                 ));
+            }
+        }
+        if self
+            .how_to
+            .as_deref()
+            .is_none_or(|h| str::is_empty(h.trim()))
+        {
+            out.push(finding(
+                "how_to",
+                "write a note for agents: what the app is for and how to use it",
+            ));
+        }
+        for (i, tile) in self.tiles.iter().enumerate() {
+            let at = format!("tiles.{i}");
+            let decl = match tile {
+                TileEntry::File(_) => {
+                    out.push(warning(
+                        &at,
+                        "write the tile as {file, actions, anchors}; a bare file name has no \
+                         view actions",
+                    ));
+                    continue;
+                }
+                TileEntry::Tile(decl) => decl,
+            };
+            if !relative_inside(&decl.file) {
+                out.push(finding(
+                    format!("{at}.file"),
+                    "name a file inside the package",
+                ));
+            }
+            match &decl.actions {
+                None => out.push(finding(
+                    format!("{at}.actions"),
+                    "declare the tile's view actions; write actions: {} for none",
+                )),
+                Some(actions) => {
+                    for (name, action) in actions {
+                        let at = format!("{at}.actions.{name}");
+                        if !name
+                            .strip_prefix(&format!("{}.", self.app))
+                            .is_some_and(|rest| {
+                                !str::is_empty(rest) && validate_field_name(rest).is_ok()
+                            })
+                        {
+                            out.push(finding(
+                                &at,
+                                format!("view actions are named {}.<name>", self.app),
+                            ));
+                        }
+                        if action
+                            .description
+                            .as_deref()
+                            .is_none_or(|d| str::is_empty(d.trim()))
+                        {
+                            out.push(finding(
+                                format!("{at}.description"),
+                                "say what the action does, for agents",
+                            ));
+                        }
+                        for (arg, def) in &action.args {
+                            if field_type(FieldDecl::kind(def)).is_none() {
+                                out.push(finding(
+                                    format!("{at}.args.{arg}"),
+                                    "use text, number, boolean, yes-no, choice, date or list",
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
         let sync = self.sync_collection();
@@ -244,7 +397,7 @@ impl Manifest {
                 if let Err(reason) = validate_field_name(field) {
                     out.push(finding(&at, reason));
                 }
-                if field_type(def.kind()).is_none() {
+                if field_type(FieldDecl::kind(def)).is_none() {
                     out.push(finding(
                         &at,
                         "use text, number, boolean, yes-no, choice, date or list",
@@ -278,7 +431,7 @@ impl Manifest {
                             field.clone(),
                             FieldDef {
                                 name: field.clone(),
-                                r#type: field_type(def.kind()).map(str::to_string),
+                                r#type: field_type(FieldDecl::kind(def)).map(str::to_string),
                                 allowed_values,
                                 required,
                                 official: false,

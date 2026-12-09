@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+/**
+ * View actions for open app tiles (`tile_act`). The engine checks an agent's action against the
+ * app's manifest, then asks the main window to deliver it. Each open app tile registers here by
+ * its engine frame id; delivery posts the action into that tile's frame and waits for its
+ * `codesense.app.onAction` handler. The answer goes back to the engine with `resolveAppAction`.
+ * A reloaded or closed tile is gone from the registry, so a pending action is never replayed.
+ */
+import { useEffect } from "react";
+import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
+import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { resolveAppAction } from "@/tauri/commands";
+import { logger } from "@/shared/lib/logger";
+
+export type DeliverAppAction = (action: string, args: Record<string, unknown>) => Promise<void>;
+export type AppActionRequest = {
+  requestId: string;
+  frameId: string;
+  action: string;
+  args?: Record<string, unknown>;
+};
+
+const targets = new Map<string, DeliverAppAction>();
+
+/** Registers the open tile `frameId`; returns its unregister. */
+export function registerAppActionTarget(frameId: string, deliver: DeliverAppAction): () => void {
+  targets.set(frameId, deliver);
+  return () => {
+    if (targets.get(frameId) === deliver) targets.delete(frameId);
+  };
+}
+
+/** The frame ids of the open tiles that can take actions now. */
+export function appActionTargets(): string[] {
+  return [...targets.keys()];
+}
+
+/** Delivers one request and answers the engine. Never throws. */
+export async function runAppActionRequest(
+  request: AppActionRequest,
+  resolve = resolveAppAction,
+): Promise<void> {
+  let ok = false;
+  let error: string | null = null;
+  try {
+    const deliver = targets.get(request.frameId);
+    if (!deliver) throw new Error("the tile is not open; it closed or reloaded");
+    await deliver(request.action, request.args ?? {});
+    ok = true;
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  try {
+    await resolve(request.requestId, ok, error);
+  } catch (e) {
+    logger.error("mcp", `app action reply failed: ${String(e)}`);
+  }
+}
+
+export function useAppActionBridge() {
+  useEffect(() => {
+    if (!isMainWindow()) return;
+    const unlisten = currentWebviewWindow().listen<AppActionRequest>(
+      "app:action-request",
+      (event) => {
+        void runAppActionRequest(event.payload);
+      },
+    );
+    return () => {
+      unlisten.then(safeUnlisten).catch(() => {});
+    };
+  }, []);
+}

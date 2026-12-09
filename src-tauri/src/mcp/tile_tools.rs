@@ -1158,3 +1158,20 @@ mod file_tool_tests {
         assert!(export_request(&export(missing.to_str().unwrap(), "pdf", out)).is_err());
     }
 }
+
+/// `tile_act` inputs: one open app tile, one of its declared view actions, and its arguments.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileActParams {
+    /// An open app tile, by the `tile` id `tile_read` lists.
+    pub tile: String,
+    /// A view action the app declares for that tile, like `gmail.filter`.
+    pub action: String,
+    /// The action's arguments, as app_describe declares them.
+    #[serde(default)]
+    #[schemars(with = "Option<super::AnyJson>")]
+    pub args: Option<serde_json::Value>,
+    /// One short line on why you take this action, shown to the person following along.
+    #[serde(default)]
+    pub why: Option<String>,
+}

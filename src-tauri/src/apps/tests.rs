@@ -13,6 +13,7 @@ title: Fixture
 scope: private
 server: fixture-server
 read_tools: [list_items, get_items]
+how_to: Lists fixture items; open one to read it.
 interval: 5m
 connector: connector.yaml
 collections:
@@ -138,7 +139,7 @@ fn two_apps_declaring_one_name_are_both_left_out_and_named() {
     install(
         &b.private_root,
         "fixture-x",
-        "app: fixture-x\nserver: s\nread_tools: [t]\ncollections:\n  fixture-x-items:\n    mode: owned\n",
+        "app: fixture-x\nserver: s\nread_tools: [t]\nhow_to: x\ncollections:\n  fixture-x-items:\n    mode: owned\n",
     );
     assert!(!names(&b).contains(&"fixture-x-items".to_string()));
     let error = b.resolve("fixture-x-items").err().unwrap();

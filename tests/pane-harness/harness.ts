@@ -112,6 +112,11 @@ export type MountedPane = {
   flush: (deadlineMs?: number) => Promise<void>;
   setTheme: (theme: PaneTheme) => Promise<void>;
   sendIntent: (intent: Record<string, unknown>) => Promise<void>;
+  /** A view action (`tile_act`) delivered to the open tile: `{ok: true}`, or the refusal. */
+  act: (
+    action: string,
+    args?: Record<string, unknown>,
+  ) => Promise<{ ok: true } | { ok: false; error: string | null }>;
   /** Replace or add a row of a topic and push the delta to the pane. */
   upsert: (topic: string, row: Row) => Promise<void>;
   /** Create or update a record of a `recordCollections` collection, pushing its records delta. */
@@ -306,6 +311,8 @@ export const test = base.extend<
         flush: (deadlineMs = 500) => control("flushAll", deadlineMs),
         setTheme: (theme) => control("setTheme", theme),
         sendIntent: (intent) => control("sendIntent", intent),
+        act: (action, args = {}) =>
+          control("act", action, args) as Promise<{ ok: true } | { ok: false; error: string | null }>,
         upsert: (topic, row) =>
           page.evaluate(
             ([t, r]) => {

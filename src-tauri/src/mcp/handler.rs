@@ -569,7 +569,16 @@ impl CodesenseHandler {
                 )
                 .map(|binding| binding.for_caller(scope))
                 .and_then(|binding| {
-                    super::records_tools::run(&binding, operation, &params, &actor, index)
+                    if operation == "appDescribe" {
+                        crate::apps::describe::describe_app(
+                            &binding,
+                            params.id.as_deref().unwrap_or_default(),
+                            &home,
+                            user_id,
+                        )
+                    } else {
+                        super::records_tools::run(&binding, operation, &params, &actor, index)
+                    }
                 }),
             )
         })
@@ -3823,6 +3832,99 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "Ask an open app tile to take one of its view actions: open a row, set a filter, switch a view. `tile` is the id tile_read lists; `action` is one the app declares for that tile (app_describe lists them with their arguments); `args` must fit the declared types. Returns `{status:\"ok\", result:{ok:true, tile, action}}` once the tile's handler finished; then tile_read shows the new view. Refused with a reason when the action is not declared for the tile, the args do not fit, the tile has no handler for it, or the handler takes more than 5 s. Pass `why`, one short line on why you take the action: the person following along sees it with the action. A view action changes only what the person sees, never anything upstream. You may drive a tile only when your scope may read its page's file. Gated by the Interactive tier."
+    )]
+    async fn tile_act(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileActParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_act").map_err(gate_err)?;
+        if self.remote_authority.is_some() {
+            return Err(ErrorData::invalid_params(
+                "tile_act drives the tiles open on this Mac; call it from an agent on this Mac",
+                None,
+            ));
+        }
+        let refuse = |message: String| {
+            envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation { message })
+        };
+        let frame = self
+            .app_handle
+            .try_state::<Arc<crate::dashboard_stream::frame::FrameStore>>()
+            .and_then(|frames| frames.by_id(&params.tile));
+        let Some(frame) = frame else {
+            return refuse(
+                "no open app tile has that id; it closed or reloaded. tile_read {app} lists the \
+                 open ones"
+                    .into(),
+            );
+        };
+        let tile = match crate::apps::view::app_tile(&frame) {
+            Ok(tile) => tile,
+            Err(message) => return refuse(message),
+        };
+        let scope = self.caller_scope().await;
+        let (_, user_id) = commands::route_to_context::resolve_ambient(&self.app_handle)
+            .await
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        let user = user_id.to_string();
+        if !crate::apps::view::may_read(&scope, &user)(&frame.grant.principal, &tile.document) {
+            return refuse("denied: this tile's app data is not readable by this caller".into());
+        }
+        let args = match crate::apps::actions::check(
+            &tile.manifest,
+            &tile.tile,
+            &params.action,
+            &params.args.unwrap_or(serde_json::Value::Null),
+        ) {
+            Ok(args) => args,
+            Err(message) => return refuse(message),
+        };
+        let Some(requests) = self
+            .app_handle
+            .try_state::<Arc<crate::apps::actions::ActionRequests>>()
+            .map(|s| s.inner().clone())
+        else {
+            return Err(ErrorData::internal_error("the action relay is not running", None));
+        };
+        let why = crate::apps::actions::why_line(params.why.as_deref());
+        let event = |phase: &str, outcome: Option<&Result<(), String>>| {
+            crate::apps::actions::action_event(
+                &frame.frame_id,
+                &tile.app,
+                &tile.tile,
+                &params.action,
+                &args,
+                why.as_deref(),
+                phase,
+                outcome,
+                crate::records::notes::now_millis(),
+            )
+        };
+        crate::apps::actions::emit_action_event(&self.app_handle, event("started", None));
+        let outcome = crate::apps::actions::deliver(
+            &self.app_handle,
+            &requests,
+            &frame.frame_id,
+            &params.action,
+            args.clone(),
+        )
+        .await;
+        crate::apps::actions::emit_action_event(
+            &self.app_handle,
+            event("finished", Some(&outcome)),
+        );
+        match outcome {
+            Ok(()) => envelope_json(&super::tool_envelope::ToolEnvelope::Ok(serde_json::json!({
+                "ok": true,
+                "tile": frame.frame_id,
+                "action": params.action,
+            }))),
+            Err(message) => refuse(message),
+        }
+    }
+
+    #[tool(
         description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated."
     )]
     async fn mcp_list(&self) -> Result<CallToolResult, ErrorData> {
@@ -3981,6 +4083,16 @@ impl CodesenseHandler {
         Parameters(params): Parameters<super::records_tools::AppParams>,
     ) -> Result<CallToolResult, ErrorData> {
         self.records_reply("appList", params.records()).await
+    }
+
+    #[tool(
+        description = "App packages: everything an agent needs to use the app in folder `app`, in one call. Returns `{status:\"ok\", result:{app, scope, path, server, readTools, howTo, syncCollection, collections:[{name, mode, title, order, fields:{<field>:<type>}, cachePath}], tiles:[{file, actions:[{name, description, args:{<arg>:{type, allowedValues?, required?}}}], anchors:[...]}], verbs:[{name, description, args, confirm}], builtinVerbs:[...]}}`. `mode` is live, cached or owned; `cachePath` is the absolute folder a file-cached collection's rows are written to, or null. Ask an open tile to take one of its actions with tile_act; see what it shows with tile_read. Read-only. Org and team default to the session context."
+    )]
+    async fn app_describe(
+        &self,
+        Parameters(params): Parameters<super::records_tools::AppParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.records_reply("appDescribe", params.records()).await
     }
 
     #[tool(
@@ -19315,6 +19427,7 @@ pub(crate) mod tests {
         // Validated canvas writer (Excalidraw skeleton → scene → file).
         "apply_canvas",
         // Custom right panes: `<space>/panes/<id>.html`.
+        "app_describe",
         "app_list",
         "app_validate",
         "records_collections",
@@ -19348,6 +19461,7 @@ pub(crate) mod tests {
         "mcp_import",
         "tile_open",
         "tile_list",
+        "tile_act",
         "tile_read",
         "tile_rename",
         "tile_minimize",

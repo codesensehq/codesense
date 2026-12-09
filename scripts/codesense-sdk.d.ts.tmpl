@@ -377,8 +377,24 @@ declare namespace CodesenseSdk {
         rows: Record<string, unknown>[];
         query?: unknown;
         selected?: string | null;
+        /**
+         * The view's state, so `tile_read` shows it. For app tiles use these keys where they
+         * fit: `view` (which view is showing), `filter`, `query`, `selection` (the selected
+         * row ids) and `scrollAnchor` (the row id at the top). Republish after a view action.
+         */
         state?: Record<string, unknown>;
       }): ReturnType<VerbMethods["app.view"]>;
+      /**
+       * Handles a view action an agent asks for with `tile_act`. The engine has already checked
+       * that the manifest declares `name` for this tile and that `args` fit its types. Resolve
+       * when done (the agent gets `{ok: true}`); throw or reject to refuse with the message. A
+       * handler gets 5 s. It may call `app.read`, never anything that writes. After it runs,
+       * call `app.view` again so `tile_read` shows the result. Returns the unregister.
+       */
+      onAction(
+        name: string,
+        handler: (args: Record<string, unknown>, context: { action: string }) => unknown,
+      ): () => void;
     };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`

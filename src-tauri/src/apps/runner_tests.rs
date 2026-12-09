@@ -28,6 +28,7 @@ const APP: &str = "\
 app: fixture
 server: fixture-server
 read_tools: [list_items]
+how_to: Lists fixture items.
 interval: 5m
 collections:
   fixture-items:
@@ -361,7 +362,11 @@ fn app_list_and_app_validate_report_each_package() {
     let tmp = tempdir().unwrap();
     let b = binding(&tmp);
     install(&b, "fixture", APP);
-    install(&b, "broken", "app: broken\nserver: s\nread_tools: []\n");
+    install(
+        &b,
+        "broken",
+        "app: broken\nserver: s\nread_tools: []\nhow_to: x\n",
+    );
     settings(&b, "fixture", json!(true));
 
     let listed = list(&b);

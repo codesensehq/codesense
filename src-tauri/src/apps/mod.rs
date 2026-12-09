@@ -8,6 +8,10 @@
 //! enabled app's connector headless ([`runner`], started by [`spawn`]). A package that fails
 //! validation declares nothing and never runs; `app_validate` says why. A package's tiles read
 //! live through [`view`], which keeps what they show for agents and writes [`file_cache`].
+pub(crate) mod actions;
+pub(crate) mod describe;
+#[cfg(test)]
+mod describe_tests;
 pub(crate) mod file_cache;
 pub(crate) mod manifest;
 pub(crate) mod runner;
@@ -40,6 +44,8 @@ pub(crate) struct Package {
     pub(crate) dir: PathBuf,
     /// The manifest when it parsed and passed every rule; the findings otherwise.
     pub(crate) manifest: Result<Manifest, Vec<Finding>>,
+    /// Problems that do not stop a valid package from loading.
+    pub(crate) warnings: Vec<Finding>,
 }
 
 impl Package {
@@ -56,22 +62,30 @@ pub(crate) fn read_package(dir: &Path, scope: Scope) -> Package {
         .and_then(|n| n.to_str())
         .unwrap_or_default()
         .to_string();
+    let mut warnings = vec![];
     let manifest = std::fs::read_to_string(dir.join("app.yaml"))
         .map_err(|e| {
             vec![Finding {
                 path: "app.yaml".into(),
-                reason: format!("could not be read: {}", e.kind()),
+                reason: format!("could not be read: {}", std::io::Error::kind(&e)),
+                warning: false,
             }]
         })
         .and_then(|text| Manifest::parse(&text))
-        .and_then(|manifest| match manifest.validate(&folder, scope) {
-            findings if findings.is_empty() => Ok(manifest),
-            findings => Err(findings),
+        .and_then(|manifest| {
+            let findings = manifest.validate(&folder, scope);
+            if Iterator::all(&mut findings.iter(), |f| f.warning) {
+                warnings = findings;
+                Ok(manifest)
+            } else {
+                Err(findings)
+            }
         });
     Package {
         folder,
         dir: dir.to_path_buf(),
         manifest,
+        warnings,
     }
 }
 
@@ -88,7 +102,7 @@ pub(crate) fn discover(
     }
     let mut dirs = std::fs::read_dir(&apps)
         .map_err(|e| e.to_string())?
-        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter_map(|e| Result::ok(e).map(|e| std::fs::DirEntry::path(&e)))
         .filter(|p| caller.allows(p))
         .filter(|p| {
             std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
@@ -116,7 +130,7 @@ pub(crate) fn app_collections(
     packages
         .iter()
         .filter_map(|p| match &p.manifest {
-            Ok(manifest) => Some((p.declarer(), manifest.collections(scope))),
+            Ok(manifest) => Some((p.declarer(), Manifest::collections(manifest, scope))),
             Err(findings) => {
                 log::warn!(
                     target: "apps",
@@ -174,8 +188,8 @@ pub(crate) fn list(binding: &Binding) -> Value {
             });
             match &package.manifest {
                 Ok(manifest) => {
-                    let sync = binding.resolve(&manifest.sync_collection()).ok();
-                    let read = |id: &str| sync.as_ref().and_then(|s| s.read(id).ok());
+                    let sync = Result::ok(binding.resolve(&manifest.sync_collection()));
+                    let read = |id: &str| sync.as_ref().and_then(|s| Result::ok(s.read(id)));
                     let settings = read("settings");
                     let status = read("status");
                     row["valid"] = json!(true);
@@ -202,17 +216,19 @@ pub(crate) fn list(binding: &Binding) -> Value {
 
 /// `app_validate`: the findings for the package in folder `app`, Private first.
 pub(crate) fn validate(binding: &Binding, app: &str) -> Result<Value, String> {
-    let (scope, package) = packages(binding)
-        .into_iter()
-        .find(|(_, p)| p.folder == app)
-        .ok_or_else(|| format!("no app package apps/{app}/ in your Private or team content"))?;
+    let (scope, package) =
+        Iterator::find(&mut packages(binding).into_iter(), |(_, p)| p.folder == app)
+            .ok_or_else(|| format!("no app package apps/{app}/ in your Private or team content"))?;
     let path = package.declarer();
-    let findings = package.manifest.err().unwrap_or_default();
+    let findings = match package.manifest {
+        Ok(_) => package.warnings,
+        Err(findings) => findings,
+    };
     Ok(json!({
         "app": app,
         "scope": scope_name(scope),
         "path": path,
-        "valid": findings.is_empty(),
+        "valid": Iterator::all(&mut findings.iter(), |f| f.warning),
         "findings": findings,
     }))
 }
@@ -273,7 +289,7 @@ pub(crate) fn spawn<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             };
             let (home, principal, org, team) = (
                 ctx.codesense_home.clone(),
-                ctx.principal(),
+                crate::commands::route_to_context::ActiveContext::principal(&ctx),
                 ctx.org_slug.clone(),
                 ctx.team_name.clone(),
             );
@@ -283,7 +299,7 @@ pub(crate) fn spawn<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             })
             .await;
             match found {
-                Ok(targets) if !targets.is_empty() => {
+                Ok(targets) if !Vec::is_empty(&targets) => {
                     runner.tick(targets, Arc::new(AppEnv { hub }));
                 }
                 Ok(_) => {}

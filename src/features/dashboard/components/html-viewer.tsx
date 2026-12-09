@@ -35,6 +35,7 @@ import {
   registerRenderedDocument,
   type RenderedDocumentFormat,
 } from "@/shared/hooks/use-rendered-document-bridge";
+import { registerAppActionTarget } from "@/shared/hooks/use-app-action-bridge";
 import { registerSnapshotTrigger } from "@/shared/lib/snapshot-request";
 import { releaseFrame, type FrameRecord, type RenderedDocumentCapture } from "@/tauri/commands";
 import {
@@ -119,6 +120,8 @@ import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
 /** A frame whose page never acks its theme still reveals after this. */
 const THEME_ACK_FALLBACK_MS = 500;
 const SNAPSHOT_TIMEOUT_MS = 10_000;
+/** A view action's handler gets 5 s in the tile; the parent waits a little longer for its answer. */
+const APP_ACTION_TIMEOUT_MS = 5_500;
 
 // Child-frame focus does not bubble into the host document.
 const focusOwner: {
@@ -605,6 +608,11 @@ export function HtmlViewer({
     >(),
   );
   const snapshotIdRef = useRef(0);
+  // View actions (`tile_act`): the parent→tile round trip, by the parent's own id.
+  const appActionWaitersRef = useRef(
+    new Map<number, { resolve: () => void; reject: (e: Error) => void; timer: number }>(),
+  );
+  const appActionIdRef = useRef(0);
   const rejectCaptures = useCallback(() => {
     snapshotWaitersRef.current.forEach((w) => {
       clearTimeout(w.timer);
@@ -833,6 +841,37 @@ export function HtmlViewer({
     baseViewerUrl && candidateAtBoot
       ? `${baseViewerUrl}${baseViewerUrl.includes("?") ? "&" : "?"}codesenseCandidate=1`
       : baseViewerUrl;
+
+  const deliverAppAction = useCallback(
+    (action: string, args: Record<string, unknown>): Promise<void> => {
+      const cw = iframeRef.current?.contentWindow;
+      if (!cw || typeof port !== "number") return Promise.reject(new Error("the tile is not ready"));
+      const id = ++appActionIdRef.current;
+      return new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          if (appActionWaitersRef.current.delete(id)) reject(new Error("timeout"));
+        }, APP_ACTION_TIMEOUT_MS);
+        appActionWaitersRef.current.set(id, { resolve, reject, timer });
+        cw.postMessage({ type: "codesense:app-action", id, action, args }, frameOrigin ?? "*");
+      });
+    },
+    [port, frameOrigin],
+  );
+
+  useEffect(() => {
+    const frameId = frameRecord?.frameId;
+    if (!live || !frameId || !viewerUrl) return;
+    const unregister = registerAppActionTarget(frameId, deliverAppAction);
+    const waiters = appActionWaitersRef.current;
+    return () => {
+      unregister();
+      waiters.forEach((w) => {
+        clearTimeout(w.timer);
+        w.reject(new Error("the tile closed before it answered"));
+      });
+      waiters.clear();
+    };
+  }, [live, frameRecord?.frameId, viewerUrl, deliverAppAction]);
 
   useEffect(() => {
     if (!presented || !live || !filePath || !viewerUrl || fileDeleted) return;
@@ -2161,6 +2200,23 @@ export function HtmlViewer({
       // SW-SD-1: the doc's answer to a chrome-button `snapshot-request`. Correlate
       // to the pending waiter (numeric id, `event.source`-guarded above) and
       // settle it; the `.then` chain in `handleSnapshotClick` archives + toasts.
+      // A tile's answer to a view action the parent delivered (`tile_act`).
+      if (type === "codesense:app-action-result") {
+        const id = data.id;
+        if (typeof id !== "number") return;
+        if (!live || typeof port !== "number" || event.origin !== frameOrigin) return;
+        const waiter = appActionWaitersRef.current.get(id);
+        if (!waiter) return;
+        clearTimeout(waiter.timer);
+        appActionWaitersRef.current.delete(id);
+        if (data.ok === true) waiter.resolve();
+        else
+          waiter.reject(
+            new Error(typeof data.error === "string" ? data.error : "the tile refused the action"),
+          );
+        return;
+      }
+
       if (type === "codesense:snapshot-result") {
         const id = data.id;
         if (typeof id !== "number") return;

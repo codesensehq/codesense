@@ -112,13 +112,17 @@ impl Binding {
     fn conflict(&self, name: &str) -> Option<String> {
         let roots = std::iter::once((&self.private_root, Scope::Private))
             .chain(self.team_root.iter().map(|root| (root, Scope::Team)));
-        roots
+        let mut conflicts = roots
             .filter_map(|(root, scope)| {
-                super::schema::load_collections_with_conflicts(root, scope, &self.caller).ok()
+                Result::ok(super::schema::load_collections_with_conflicts(
+                    root,
+                    scope,
+                    &self.caller,
+                ))
             })
-            .flat_map(|(_, conflicts)| conflicts)
-            .find(|c| c.name == name)
-            .map(|c| c.message())
+            .flat_map(|(_, conflicts)| conflicts);
+        Iterator::find(&mut conflicts, |c| c.name == name)
+            .map(|c| super::schema::Conflict::message(&c))
     }
     pub fn view_key(&self, store: &Store) -> String {
         let scope = if store.collection.scope == Scope::Private {
