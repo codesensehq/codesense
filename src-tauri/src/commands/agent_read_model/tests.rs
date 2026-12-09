@@ -264,6 +264,7 @@ fn row(handle: &str, name: &str, agent: Option<&str>) -> SessionListRow {
         workspace: None,
         role: None,
         avatar: None,
+        persona: None,
         agent: agent.map(String::from),
         machine_id: None,
         workspace_handle: None,

@@ -167,6 +167,7 @@ pub(crate) fn row(
         workspace: workspace.map(String::from),
         role: Some("dev".into()),
         avatar: None,
+        persona: None,
         agent: Some("builtin/claude".into()),
         machine: Some(machine.into()),
         machine_id: machine_id.map(String::from),

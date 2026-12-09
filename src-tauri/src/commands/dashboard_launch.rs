@@ -1254,6 +1254,15 @@ pub struct LaunchMeta {
     /// Who restored the session after a restart; its `launched_by` stays the original.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restored_by: Option<String>,
+    /// The role whose persona the session wears (a role id with a `RolePersona`), when the
+    /// launch chose one. Display only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    /// Whether a person set the display name (typed in the launch sheet, or a tab rename):
+    /// a role claim then keeps it. A launcher-generated or suggested name is replaced by
+    /// the claimed role's label. Not on the wire.
+    #[serde(skip)]
+    pub name_set_by_person: bool,
 }
 
 /// One launcher up a [`DashboardLaunchState::launch_chain`]: its handle and its session.
@@ -1781,6 +1790,10 @@ struct PersistSnapshot {
     session_id: Option<String>,
     worktree_dir: Option<PathBuf>,
     work_item: Option<crate::work_item::WorkItemId>,
+    display_name: Option<String>,
+    avatar: Option<String>,
+    persona: Option<String>,
+    name_set_by_person: bool,
 }
 
 impl PersistSnapshot {
@@ -1794,6 +1807,10 @@ impl PersistSnapshot {
             session_id: entry.session_id.clone(),
             worktree_dir: entry.worktree_dir.clone(),
             work_item: entry.work_item.clone(),
+            display_name: entry.meta.display_name.clone(),
+            avatar: entry.meta.avatar.clone(),
+            persona: entry.meta.persona.clone(),
+            name_set_by_person: entry.meta.name_set_by_person,
         }
     }
 }
@@ -2192,6 +2209,10 @@ impl DashboardLaunchState {
                 session_id: snap.session_id.clone(),
                 worktree_dir: snap.worktree_dir.clone(),
                 work_item: snap.work_item.clone(),
+                display_name: snap.display_name.clone(),
+                avatar: snap.avatar.clone(),
+                persona: snap.persona.clone(),
+                name_set_by_person: snap.name_set_by_person,
             };
             if let Err(error) = store.upsert(&handle, record) {
                 log::warn!(
@@ -3743,14 +3764,24 @@ impl DashboardLaunchState {
                     return Err(format!("'{handle}' is still bound to another session"));
                 }
             }
+            // The retired holder's identity: the successor keeps its face,
+            // persona, role label and who named it, so the swap shows nothing new.
+            let mut inherited = None;
             if let Some(stale) = inner.by_handle.remove(handle) {
                 if let Some(gone) = stale.session_id {
                     inner.by_session.remove(&gone);
                 }
+                inherited = Some(stale.meta);
             }
-            let Some(entry) = inner.by_handle.remove(&current) else {
+            let Some(mut entry) = inner.by_handle.remove(&current) else {
                 return Err("the new session's launch entry is missing".into());
             };
+            if let Some(old) = inherited {
+                entry.meta.avatar = old.avatar.or(entry.meta.avatar);
+                entry.meta.persona = old.persona.or(entry.meta.persona);
+                entry.meta.role = old.role.or(entry.meta.role);
+                entry.meta.name_set_by_person = old.name_set_by_person;
+            }
             inner.by_handle.insert(handle.to_string(), entry);
             inner
                 .by_session
@@ -3765,6 +3796,44 @@ impl DashboardLaunchState {
         }
         self.queue_persist(handle);
         Ok(())
+    }
+
+    /// A person named `session_id`'s tab `name` (the tab bar, `rename_terminal_tab`): the
+    /// name is recorded and kept through a later role claim. No-op for a
+    /// session the registry does not know; the tab itself is renamed by its layout host.
+    pub(crate) fn mark_name_set_by_person(&self, session_id: &str, name: &str) {
+        let handle = {
+            let mut inner = self.lock();
+            let Some(handle) = inner.by_session.get(session_id).cloned() else {
+                return;
+            };
+            let Some(entry) = inner.by_handle.get_mut(&handle) else {
+                return;
+            };
+            entry.meta.display_name = Some(name.to_string());
+            entry.meta.name_set_by_person = true;
+            handle
+        };
+        self.queue_persist(&handle);
+    }
+
+    /// `session_id` claimed a role whose readable label is `label`: its
+    /// displayed name becomes the label unless a person named it, in which case nothing
+    /// changes. Returns the handle whose name changed, so the caller renames its tab.
+    pub(crate) fn claim_role_identity(&self, session_id: &str, label: &str) -> Option<String> {
+        let label = launch_label(Some(label))?;
+        let handle = {
+            let mut inner = self.lock();
+            let handle = inner.by_session.get(session_id).cloned()?;
+            let entry = inner.by_handle.get_mut(&handle)?;
+            if entry.meta.name_set_by_person || entry.meta.display_name.as_deref() == Some(&label) {
+                return None;
+            }
+            entry.meta.display_name = Some(label);
+            handle
+        };
+        self.queue_persist(&handle);
+        Some(handle)
     }
 
     /// Stamp `name` as the display label on `handle`'s entry. No-op when the
@@ -7336,6 +7405,8 @@ fn remote_launch_meta(record: &super::pty_layout::RemoteShellRecord) -> LaunchMe
         continues: None,
         reviews: None,
         restored_by: identity.restored_by.clone(),
+        persona: None,
+        name_set_by_person: false,
     }
 }
 
@@ -13494,6 +13565,10 @@ pub(crate) mod tests {
                     session_id: None,
                     worktree_dir: None,
                     work_item: None,
+                    display_name: None,
+                    avatar: None,
+                    persona: None,
+                    name_set_by_person: false,
                 },
             );
             persistence::write_registry(&path, &seed).unwrap();
@@ -13688,6 +13763,10 @@ pub(crate) mod tests {
                     session_id: None,
                     worktree_dir: None,
                     work_item: None,
+                    display_name: None,
+                    avatar: None,
+                    persona: None,
+                    name_set_by_person: false,
                 },
             );
             persistence::write_registry(&other_path, &other).unwrap();

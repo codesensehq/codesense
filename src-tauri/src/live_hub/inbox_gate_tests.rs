@@ -30,6 +30,7 @@ pub(super) fn row(handle: &str, name: &str, state: SessionState) -> SessionListR
         workspace: None,
         role: None,
         avatar: None,
+        persona: None,
         agent: None,
         machine_id: None,
         workspace_handle: None,

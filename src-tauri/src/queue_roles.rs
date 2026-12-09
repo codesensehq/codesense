@@ -69,7 +69,7 @@ impl RoleConfig {
     pub fn new(id: &str) -> Self {
         RoleConfig {
             id: id.to_string(),
-            name: prettify(id),
+            name: role_label(id, None, None),
             icon: None,
             default_handler: None,
             scope: None,
@@ -78,6 +78,14 @@ impl RoleConfig {
             takers: None,
             persona: None,
         }
+    }
+
+    /// The readable label a session claiming this role shows: its persona's name, else its
+    /// saved name (a saved Agent's), else one derived from its id ([`role_label`]). A name
+    /// that is only the old default derivation ([`prettify`]) counts as no saved name.
+    pub fn label(&self) -> String {
+        let saved = Some(self.name.as_str()).filter(|name| *name != prettify(&self.id));
+        role_label(&self.id, self.persona.as_ref(), saved)
     }
 
     /// `global`, `story:<id>` or `workspace:<id>`.
@@ -122,6 +130,67 @@ pub fn prettify(id: &str) -> String {
         Some(team) => format!("{words} ({team})"),
         None => words,
     }
+}
+
+/// The readable label of role `role_id` as a tab shows it: the persona's name when the role
+/// has one, else `agent_name` (the saved Agent's name when the role id is a saved Agent), else
+/// a label derived from the id. A scoped role `<role>:<scope>` reads `<scope> <Last role word>`
+/// (`sv-story-lead:AB-151` is `AB-151 Lead`); an unscoped role reads its hyphen-separated
+/// words capitalised, one- and two-letter words in upper case and a run of digits kept on its
+/// word (`coordinator` is `Coordinator`, `lane-w-lead` is `Lane W Lead`, `sv-103-lead` is
+/// `SV-103 Lead`). A team-prefixed id (`team/role`) names its team in parentheses, as
+/// [`prettify`] does.
+pub fn role_label(
+    role_id: &str,
+    persona: Option<&RolePersona>,
+    agent_name: Option<&str>,
+) -> String {
+    if let Some(name) = persona.map(|p| p.name.trim()).filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    if let Some(name) = agent_name.map(str::trim).filter(|n| !n.is_empty()) {
+        return name.to_string();
+    }
+    let (team, role) = match role_id.trim().split_once('/') {
+        Some((team, role)) => (Some(team), role),
+        None => (None, role_id.trim()),
+    };
+    let words = match role.split_once(':') {
+        Some((role, scope)) if !scope.trim().is_empty() => {
+            let last = role.rsplit('-').find(|w| !w.is_empty()).unwrap_or(role);
+            format!("{} {}", scope.trim(), label_word(last))
+        }
+        _ => {
+            let mut words: Vec<String> = Vec::new();
+            for word in role.split('-').filter(|w| !w.is_empty()) {
+                let digits = word.chars().all(|c| c.is_ascii_digit());
+                match words.last_mut() {
+                    Some(previous) if digits => {
+                        previous.push('-');
+                        previous.push_str(word);
+                    }
+                    _ => words.push(label_word(word)),
+                }
+            }
+            words.join(" ")
+        }
+    };
+    match team {
+        Some(team) => format!("{words} ({team})"),
+        None => words,
+    }
+}
+
+/// One word of a derived role label: capitalised, or upper case when it has at most two letters.
+fn label_word(word: &str) -> String {
+    if word.chars().count() <= 2 {
+        return word.to_uppercase();
+    }
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 pub fn valid_scope(scope: &str) -> Result<(), String> {
@@ -538,6 +607,50 @@ mod tests {
         assert_eq!(prettify("research-helper"), "Research Helper");
         assert_eq!(prettify("coordinator"), "Coordinator");
         assert_eq!(prettify("alpha/qa_lead"), "Qa Lead (alpha)");
+    }
+
+    /// The label a claimed role shows, persona first, then the saved
+    /// Agent's name, then one derived from the id.
+    #[test]
+    fn role_label_prefers_the_persona_then_the_agent_name_then_derives_one() {
+        let persona = RolePersona {
+            name: "Ada".into(),
+            avatar: None,
+        };
+        assert_eq!(
+            role_label("coordinator", Some(&persona), Some("Sprint Lead")),
+            "Ada"
+        );
+        assert_eq!(
+            role_label("coordinator", None, Some("Sprint Lead")),
+            "Sprint Lead"
+        );
+        assert_eq!(role_label("coordinator", None, Some("  ")), "Coordinator");
+        assert_eq!(role_label("coordinator", None, None), "Coordinator");
+        assert_eq!(role_label("lane-w-lead", None, None), "Lane W Lead");
+        assert_eq!(role_label("sv-103-lead", None, None), "SV-103 Lead");
+        assert_eq!(
+            role_label("sv-story-lead:AB-151", None, None),
+            "AB-151 Lead"
+        );
+        assert_eq!(role_label("alpha/qa-lead", None, None), "QA Lead (alpha)");
+    }
+
+    #[test]
+    fn a_records_label_ignores_the_old_default_name_but_keeps_a_saved_one() {
+        let mut role = RoleConfig::new("sv-story-lead:AB-151");
+        assert_eq!(role.name, "AB-151 Lead");
+        assert_eq!(role.label(), "AB-151 Lead");
+        // A record written by an older build carries the old derivation as its name.
+        role.name = prettify("sv-story-lead:AB-151");
+        assert_eq!(role.label(), "AB-151 Lead");
+        role.name = "Story Lead".into();
+        assert_eq!(role.label(), "Story Lead");
+        role.persona = Some(RolePersona {
+            name: "Ada".into(),
+            avatar: Some("#ff8800".into()),
+        });
+        assert_eq!(role.label(), "Ada");
     }
 
     #[test]

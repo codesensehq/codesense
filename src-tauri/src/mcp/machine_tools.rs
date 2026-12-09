@@ -893,6 +893,7 @@ mod tests {
             workspace: None,
             role: None,
             avatar: None,
+            persona: None,
             agent: None,
             machine_id: None,
             workspace_handle: None,

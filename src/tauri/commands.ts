@@ -7384,6 +7384,10 @@ export interface AgentLaunchOpenArgs {
   launchedBy?: string;
   role?: string;
   avatar?: string;
+  /** The role whose persona it wears (a role id with a persona); null for none. */
+  persona?: string | null;
+  /** The person typed the name: a later role claim keeps it instead of the role's label. */
+  nameSetByPerson?: boolean;
   /** The machine a story launch runs on (`"local"`: This Mac). A story's workspace stays
    *  where it was created: this picks where a new one is created, and must match an
    *  existing one. Story launches only. */

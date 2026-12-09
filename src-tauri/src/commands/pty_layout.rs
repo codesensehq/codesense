@@ -1196,8 +1196,25 @@ fn place_tab_in(
     host.place_tab(session, workspace, placement, index, descriptor)
 }
 
+/// A person renames a tab (the tab bar, `rename_terminal_tab`): the name is kept through a
+/// later role claim. The app's own renames use [`rename_tab_as_app`].
 #[tauri::command]
 pub async fn terminal_rename_tab(
+    app: tauri::AppHandle,
+    session: RuntimeSessionReference,
+    name: String,
+) -> Result<(), String> {
+    if let Some(launch) = app.try_state::<super::dashboard_launch::DashboardLaunchState>() {
+        launch.mark_name_set_by_person(session.session(), &name);
+    }
+    rename_tab_as_app(app.clone(), session.clone(), name).await?;
+    super::dashboard_launch::tag_bound_launch(&app, session.session()).await;
+    Ok(())
+}
+
+/// Rename a tab on the app's own behalf (a role claim, a handoff): the layout host shows
+/// the new name at once; who named the tab is not recorded.
+pub(crate) async fn rename_tab_as_app(
     app: tauri::AppHandle,
     session: RuntimeSessionReference,
     name: String,

@@ -369,6 +369,7 @@ fn row(handle: &str, state: SessionState, failed: bool) -> SessionListRow {
         workspace: None,
         role: None,
         avatar: None,
+        persona: None,
         agent: None,
         machine_id: None,
         workspace_handle: None,
