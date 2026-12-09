@@ -36,7 +36,8 @@ function resolveRef(teamKey: string, ref: string): string | undefined {
   )?.id;
 }
 
-function teamOf(args: Record<string, unknown>): string {
+/** The team a workspace request acts in: its `teamKey`, else the active team. */
+export function teamOf(args: Record<string, unknown>): string {
   return text(args.teamKey) ?? getActiveTeamKey();
 }
 
