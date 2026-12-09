@@ -8,6 +8,7 @@ import {
   LiveHub,
   MAX_UNHELD_VIEWS,
   liveHub,
+  mergePage,
   orderedRows,
   SESSION_RECORD_EVENTS,
   paneViewKey,
@@ -3264,4 +3265,19 @@ it("a gap on an unheld view drops it from the cache and releases its host hold",
   } finally {
     local.dispose();
   }
+});
+
+it("a page adds only the rows the view lacks, in order, and keeps the view's own copy", () => {
+  const row = (id: string, order: number, v = "view") => ({ id, order, v });
+  const current = [row("a", 1), row("c", 3)];
+  const merged = mergePage("records", current, [row("c", 3, "page"), row("b", 2, "page")]);
+  expect(merged).toEqual([row("a", 1), row("b", 2, "page"), row("c", 3)]);
+  // Nothing new and already in order: the same rows.
+  expect(mergePage("records", current, [row("a", 1, "page")])).toBe(current);
+  // Out of order with nothing new: sorted, as before.
+  expect(mergePage("records", [row("c", 3), row("a", 1)], []).map((r) => r.id)).toEqual(["a", "c"]);
+  // A page repeating an id keeps its last copy.
+  expect(mergePage("records", [], [row("b", 2, "1"), row("b", 2, "2")])).toEqual([
+    row("b", 2, "2"),
+  ]);
 });
