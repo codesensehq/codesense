@@ -141,6 +141,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-avatar-packs.ts", event: "AVATARS_CHANGED_EVENT", scope: "every-window", why: "re-reads avatars" },
   { file: "shared/hooks/use-avatar-packs.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "re-reads avatars" },
   { file: "shared/hooks/use-canvas-render-bridge.ts", event: "canvas:render-request", scope: "main-only", why: "render replies come from main (AC 3); Rust sends the request to main" },
+  { file: "shared/hooks/use-app-action-bridge.ts", event: "app:action-request", scope: "main-only", why: "tile_act delivers through main, which holds the open tiles' frame registry; Rust sends the request to main" },
   { file: "shared/hooks/use-managed-session-bridge.ts", event: "mcp:ask-user", scope: "main-only", why: "MCP questions are answered in main" },
   { file: "shared/hooks/use-managed-session-bridge.ts", event: "mcp:ask-user-closed", scope: "main-only", why: "MCP questions are answered in main" },
   { file: "shared/hooks/use-managed-session-bridge.ts", event: "mcp:agent-done", scope: "main-only", why: "managed-session outcomes are recorded once, in main" },

@@ -7,7 +7,8 @@
  * A reloaded or closed tile is gone from the registry, so a pending action is never replayed.
  */
 import { useEffect } from "react";
-import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
+import { isMainWindow } from "@/shared/lib/current-window";
+import { listenScoped } from "@/shared/windows/listen-scoped";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { resolveAppAction } from "@/tauri/commands";
 import { logger } from "@/shared/lib/logger";
@@ -60,12 +61,9 @@ export async function runAppActionRequest(
 export function useAppActionBridge() {
   useEffect(() => {
     if (!isMainWindow()) return;
-    const unlisten = currentWebviewWindow().listen<AppActionRequest>(
-      "app:action-request",
-      (event) => {
-        void runAppActionRequest(event.payload);
-      },
-    );
+    const unlisten = listenScoped<AppActionRequest>("app:action-request", "main-only", (event) => {
+      void runAppActionRequest(event.payload);
+    });
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
     };
