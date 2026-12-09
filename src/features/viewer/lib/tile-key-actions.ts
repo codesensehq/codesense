@@ -40,6 +40,7 @@ import {
   selectScopeTileRoot,
   selectWorkspaceTabs,
   useViewerStore,
+  type ViewerState,
   type Workspace,
 } from "@/shared/stores/viewer-store";
 import type { LayoutCause } from "@/shared/tiling/gestures";
@@ -586,7 +587,26 @@ export function refocusTileCell(scopeId: TileScopeId, cell: string): void {
 /** Whether {@link closeWorkspaceTile} would close `leaf`'s tile of `scopeId` now, changing
  *  nothing. */
 export function canCloseWorkspaceTile(scopeId: TileScopeId, leaf: string): boolean {
-  return workspaceTileClose(scopeId, leaf) !== null;
+  return workspaceTileClosable(useViewerStore.getState(), scopeId, leaf);
+}
+
+/** Whether, in viewer state `s`, `leaf`'s workspace tile of `scopeId` can close: the tiles draw
+ *  it in a split and, when it is the active workspace, another workspace tile is on screen to
+ *  become the active one. It reads only `s` (no DOM, no other store), so a render can select it
+ *  without redoing the tile keys' scope on every store update. */
+export function workspaceTileClosable(s: ViewerState, scopeId: TileScopeId, leaf: string): boolean {
+  if (!tileKeysOn() || !scopeId) return false;
+  const scope = resolveScope(s, scopeId);
+  if (!scope) return false;
+  const tree = selectScopeTileRoot(s, scopeId);
+  if (tree?.kind !== "split") return false;
+  const workspaces = s.workspaces[scope.teamKey] ?? [];
+  const isWorkspace = (id: string) => workspaces.some((w) => w.id === id);
+  const leaves = leafWorkspaceIds(tree);
+  if (!isWorkspace(leaf) || !leaves.includes(leaf)) return false;
+  return (
+    s.activeWorkspace[scope.teamKey] !== leaf || leaves.some((id) => id !== leaf && isWorkspace(id))
+  );
 }
 
 /** Whether `leaf`'s workspace tile of `scopeId` can close, its team, and the workspace to make
@@ -596,6 +616,7 @@ function workspaceTileClose(
   scopeId: TileScopeId,
   leaf: string,
 ): { teamKey: string; wasActive: boolean; next: string | undefined } | null {
+  if (!workspaceTileClosable(useViewerStore.getState(), scopeId, leaf)) return null;
   const scope = scopeOf(scopeId, { workspacesOnly: true });
   if (!scope?.workspaces.has(leaf) || scope.layout.tree?.kind !== "split") return null;
   const closed = closeTile(scope.layout, leaf);

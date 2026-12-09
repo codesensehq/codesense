@@ -40,6 +40,7 @@ import {
   reopenLastClosed,
   resetTileKeysForTests,
   undoTileLayout,
+  workspaceTileClosable,
 } from "../lib/tile-key-actions";
 import { useTileClosing } from "../lib/tile-closing";
 import {
@@ -877,5 +878,37 @@ describe("the last tab's close through the store", () => {
     expect(leaves()).toEqual(["w1", "w2"]);
     expect(tabsOf("w1")).toHaveLength(1);
     expect(tabsOf("w1")).not.toEqual(["a"]);
+  });
+});
+
+describe("whether a workspace tile can close, read from the store's state alone", () => {
+  it("is true for each workspace tile of a split, as closing it is", () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), {});
+    expect(workspaceTileClosable(s(), TEAM, "w1")).toBe(true);
+    expect(workspaceTileClosable(s(), TEAM, "w2")).toBe(true);
+    expect(closeWorkspaceTile(TEAM, "w1")).toBe(true);
+    // One tile left: it can't close, and closing it changes nothing.
+    expect(workspaceTileClosable(s(), TEAM, "w2")).toBe(false);
+    expect(closeWorkspaceTile(TEAM, "w2")).toBe(false);
+  });
+
+  it("is false for a workspace the tiles don't draw, or an unknown scope", () => {
+    seed(["w1", "w2", "w3"], row(leaf("w1"), leaf("w2")), {});
+    expect(workspaceTileClosable(s(), TEAM, "w3")).toBe(false);
+    expect(workspaceTileClosable(s(), TEAM, "nope")).toBe(false);
+    expect(workspaceTileClosable(s(), "", "w1")).toBe(false);
+  });
+
+  it("is false for the active workspace when no other workspace tile could take its place", () => {
+    seed(["w1"], row(leaf("w1"), leaf("tile:notes")), {});
+    expect(workspaceTileClosable(s(), TEAM, "w1")).toBe(false);
+    expect(closeWorkspaceTile(TEAM, "w1")).toBe(false);
+  });
+
+  it("never reads the DOM", () => {
+    seed(["w1", "w2"], row(leaf("w1"), leaf("w2")), {});
+    const query = vi.spyOn(document, "activeElement", "get");
+    expect(workspaceTileClosable(s(), TEAM, "w1")).toBe(true);
+    expect(query).not.toHaveBeenCalled();
   });
 });

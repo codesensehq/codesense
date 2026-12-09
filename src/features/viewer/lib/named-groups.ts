@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MIT
 /** The old groups' shape, rail keys and checks: what the saved state still holds of the flat
  *  workspace groups and the tile layouts, until each is migrated into named workspaces. */
-import type { Workspace } from "@/shared/stores/viewer-store";
 
 export interface WorkspaceGroup {
   id: string;
   name: string;
   workspaceIds: string[];
 }
-export const CUSTOM_RAIL_PREFIX = " group:";
-export const customRailKey = (id: string) => `${CUSTOM_RAIL_PREFIX}${id}`;
-export const customGroupId = (key: string) =>
-  key.startsWith(CUSTOM_RAIL_PREFIX) ? key.slice(CUSTOM_RAIL_PREFIX.length) : null;
+/** The rail key layouts were saved under for an old custom group. */
+export const customRailKey = (id: string) => ` group:${id}`;
 
 export function validateGroupName(
   groups: readonly WorkspaceGroup[],
@@ -57,47 +54,4 @@ export function sanitizeWorkspaceGroups(value: unknown): Record<string, Workspac
       return [team, groups];
     }),
   );
-}
-
-export type GroupEdit =
-  | { action: "create"; name: string; workspaceIds?: string[]; pruneEmpty?: boolean }
-  | { action: "rename"; groupId: string; name: string }
-  | { action: "set_members"; groupId: string; workspaceIds: string[]; pruneEmpty?: boolean }
-  | { action: "add" | "remove"; groupId: string; workspaceId: string; pruneEmpty?: boolean }
-  | { action: "delete"; groupId: string }
-  | { action: "restore"; group: WorkspaceGroup; index: number; pruneGroupId?: string };
-
-export function validateGroupEdit(
-  groups: WorkspaceGroup[],
-  edit: GroupEdit,
-  workspaces: readonly Workspace[],
-): string | null {
-  if ("groupId" in edit && !groups.some((g) => g.id === edit.groupId)) return "Unknown group.";
-  if ("name" in edit) {
-    const problem = validateGroupName(
-      groups,
-      edit.name,
-      "groupId" in edit ? edit.groupId : undefined,
-    );
-    if (problem) return problem;
-  }
-  if (edit.action === "restore") {
-    const problem = validateGroupName(groups, edit.group.name);
-    if (problem) return problem;
-  }
-  const previous =
-    "groupId" in edit ? (groups.find((g) => g.id === edit.groupId)?.workspaceIds ?? []) : [];
-  const added =
-    edit.action === "add"
-      ? [edit.workspaceId]
-      : "workspaceIds" in edit
-        ? (edit.workspaceIds ?? [])
-        : [];
-  for (const id of added) {
-    if (previous.includes(id)) continue;
-    const ws = workspaces.find((w) => w.id === id);
-    if (!ws) return "Unknown workspace.";
-    if (ws.kind === "root") return "Repositories stay in their own group.";
-  }
-  return null;
 }
