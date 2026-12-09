@@ -1,0 +1,493 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="dashboard" />
+    <!-- The one MCP server this tile reads, and your Private records it keeps in step. -->
+    <meta
+      name="codesense:capabilities"
+      content="mcp:call:google-workspace records:read:own records:write:own"
+    />
+    <!-- Example dashboard · Gmail sync. While it is open, it checks the newest inbox message ids
+         every few seconds and writes each message's metadata (sender, subject, date, unread,
+         labels, thread id) into your Private records collection mcp-gmail-inbox, changing only
+         the rows that changed. Any page that subscribes to that collection updates within
+         seconds of new mail. It never asks for a message body or a snippet, and never sees a
+         token: the hub holds the login. See arc-j-mcp/mcp-servers-in-a-tile.html. -->
+    <title>Gmail sync</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--cs-bg); color: var(--cs-fg); }
+      body { font: 13px/1.5 var(--cs-font-sans); -webkit-font-smoothing: antialiased; }
+      .page { padding: 14px 16px; }
+      header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      h1 { font-size: 14px; margin: 0; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cs-muted-fg); flex: none; }
+      .dot[data-state="ok"] { background: var(--cs-success, var(--cs-accent)); }
+      .dot[data-state="error"] { background: var(--cs-danger); }
+      .dot[data-state="needs-login"],
+      .dot[data-state="needs-approval"],
+      .dot[data-state="needs-setup"] { background: var(--cs-warning, var(--cs-accent)); }
+      .spacer { flex: 1; }
+      .summary { color: var(--cs-muted-fg); margin-top: 6px; }
+      button {
+        font: 12px var(--cs-font-sans);
+        color: var(--cs-fg);
+        background: var(--cs-surface);
+        border: 1px solid var(--cs-border);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .state { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--cs-border); border-radius: var(--cs-radius-lg, 10px); color: var(--cs-muted-fg); }
+      .state:empty { display: none; }
+      .state strong { color: var(--cs-fg); font-weight: 500; }
+      .state code { font: 12px var(--cs-font-mono); color: var(--cs-fg); }
+      .state.error strong { color: var(--cs-danger); }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <span class="dot" id="dot" aria-hidden="true"></span>
+        <h1>Gmail sync</h1>
+        <span class="spacer"></span>
+        <button type="button" id="sync">Sync now</button>
+      </header>
+      <div class="summary" id="summary" aria-live="polite">Starting…</div>
+      <div class="state" id="state" role="status"></div>
+    </div>
+    <script>
+      // Explicit page readiness keeps this example live when copied into a slot.
+      window.codesense?.ready?.();
+
+      // ---- Settings ----
+      // The server id from config/mcp-servers.yml, and the capability meta above.
+      const SERVER = "google-workspace";
+      // Your Google address, for a server whose tools ask for one (workspace-mcp does).
+      const USER_EMAIL = "";
+      // The Private records collection: content/schema/mcp-gmail-inbox.yaml in your Private
+      // content. Pages that show the inbox subscribe to it.
+      const COLLECTION = "mcp-gmail-inbox";
+      // The record holding the sync's own state, beside one record per message.
+      const STATUS_ID = "sync-status";
+      // The newest inbox messages kept as records; older ones leave the collection.
+      const WINDOW = 25;
+      // Unread messages are counted up to this many.
+      const UNREAD_CAP = 100;
+      // How often to check for new mail while this tile is open, and the longest wait after
+      // repeated errors.
+      const EVERY_MS = 15_000;
+      const MAX_BACKOFF_MS = 5 * 60_000;
+      // A healthy check rewrites lastSyncAt at most this often, so a quiet inbox makes no writes.
+      const HEARTBEAT_MS = 60_000;
+
+      const cs = window.codesense;
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = String(text);
+        return node;
+      };
+
+      /** A state the sync stops on. `kind` picks the words; `status` is what the status record says. */
+      class SyncState extends Error {
+        constructor(kind, message) {
+          super(message || kind);
+          this.kind = kind;
+        }
+      }
+      const STATUS_OF = {
+        "needs-login": "needs-login",
+        "needs-approval": "needs-approval",
+        "needs-email": "needs-setup",
+        "not-set-up": "needs-setup",
+        "not-granted": "needs-setup",
+        "tool-refused": "needs-setup",
+        unsupported: "needs-setup",
+      };
+
+      // ---- MCP ----
+      async function call(tool, args) {
+        const result = await cs.mcp.call(SERVER, tool, args);
+        if (result && result.status === "error") throw fromError(result);
+        if (result && result.isError) throw new SyncState("error", firstLine(textOf(result)));
+        return textOf(result);
+      }
+      function fromError(error) {
+        const message = String(error.message || "");
+        switch (error.error) {
+          case "needs-login":
+            return new SyncState("needs-login", message);
+          case "unknown-server":
+            return new SyncState("not-set-up", message);
+          case "not-granted":
+            return new SyncState("not-granted", message);
+          case "tool-refused":
+            return new SyncState("tool-refused", message);
+          case "timeout":
+            return new SyncState("error", "The server did not answer in time.");
+          default:
+            return /approv/i.test(message)
+              ? new SyncState("needs-approval", message)
+              : new SyncState("error", message || "The server failed.");
+        }
+      }
+      const textOf = (result) => {
+        const structured = result && result.structuredContent && result.structuredContent.result;
+        if (typeof structured === "string") return structured;
+        return ((result && result.content) || [])
+          .filter((block) => block && block.type === "text")
+          .map((block) => block.text)
+          .join("\n");
+      };
+      const firstLine = (text) =>
+        (String(text).split("\n").find((l) => l.trim()) || "The tool failed.").slice(0, 200);
+
+      const hasInput = (tool, name) =>
+        Boolean(tool.inputSchema && tool.inputSchema.properties && name in tool.inputSchema.properties);
+      const requires = (tool, name) => Boolean(tool.inputSchema && (tool.inputSchema.required || []).includes(name));
+      function withUser(tool) {
+        if (!hasInput(tool, "user_google_email")) return {};
+        if (USER_EMAIL) return { user_google_email: USER_EMAIL };
+        if (requires(tool, "user_google_email")) throw new SyncState("needs-email");
+        return {};
+      }
+
+      // ---- Parsing workspace-mcp's text answers ----
+      const ID = /Message ID:\s*([A-Za-z0-9_-]+)/;
+      const THREAD = /Thread ID:\s*([A-Za-z0-9_-]+)/;
+      /** A search answer's message ids, newest first, with each one's thread id when it lists
+       *  one per message (in its own block or in a threads section in the same order). */
+      function searchIds(text) {
+        const ids = [];
+        const threads = [];
+        for (const line of String(text).split("\n")) {
+          const id = ID.exec(line);
+          if (id) ids.push(id[1]);
+          const thread = THREAD.exec(line);
+          if (thread) threads.push(thread[1]);
+        }
+        const threadOf = threads.length === ids.length ? (i) => threads[i] : () => undefined;
+        return ids.map((id, i) => ({ id, threadId: threadOf(i) }));
+      }
+      /** A metadata batch answer's headers by message id. Stops at a body marker, so a body
+       *  line is never read as a header. */
+      function parseHeaders(text) {
+        const out = new Map();
+        let current = null;
+        let inBody = false;
+        for (const raw of String(text).split("\n")) {
+          const line = raw.trim();
+          const id = ID.exec(line);
+          if (id && /^Message ID:/.test(line)) {
+            current = { id: id[1] };
+            out.set(current.id, current);
+            inBody = false;
+            continue;
+          }
+          if (!current) continue;
+          if (/^--- (BODY|RAW MIME|ATTACHMENTS) ---$/.test(line)) inBody = true;
+          if (line === "---") current = null;
+          if (inBody || !current) continue;
+          const header = /^(Subject|From|Date|Thread ID|Labels?):\s*(.*)$/.exec(line);
+          if (!header) continue;
+          const key = header[1].toLowerCase();
+          if (key === "thread id") current.threadId = header[2].trim();
+          else if (key.startsWith("label"))
+            current.labels = header[2].split(/[,\s]+/).filter(Boolean);
+          else current[key] = header[2];
+        }
+        return out;
+      }
+      const isoDate = (date) => {
+        const at = Date.parse(date || "");
+        return Number.isNaN(at) ? null : new Date(at).toISOString();
+      };
+      /** The labels with UNREAD set to `unread`; INBOX is always there, as the window is the inbox. */
+      function labelsFor(labels, unread) {
+        const set = new Set(Array.isArray(labels) && labels.length ? labels : ["INBOX"]);
+        set.add("INBOX");
+        if (unread) set.add("UNREAD");
+        else set.delete("UNREAD");
+        return [...set].sort();
+      }
+      const sameList = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+
+      // ---- Records ----
+      // What the collection holds now, from the subscription: id -> fields.
+      let rows = new Map();
+      let subscribed = false;
+      function receive(snapshot) {
+        rows = new Map(((snapshot && snapshot.snapshot) || []).map((row) => [row.id, row.fields || {}]));
+        renderSummary();
+      }
+      const isAlreadyThere = (error) => /already exists/i.test(String((error && error.message) || error));
+      async function put(id, fields) {
+        if (rows.has(id)) return cs.records.setFields({ collection: COLLECTION, id, fields });
+        try {
+          return await cs.records.create({ collection: COLLECTION, id, fields, body: "" });
+        } catch (error) {
+          if (!isAlreadyThere(error)) throw error;
+          return cs.records.setFields({ collection: COLLECTION, id, fields });
+        }
+      }
+
+      // The status record as last written, so an unchanged state makes no write.
+      let lastStatus = null;
+      async function writeStatus(state, message, unreadCount, unreadCapped) {
+        const now = Date.now();
+        const status = rows.get(STATUS_ID) || {};
+        const prior = lastStatus || {
+          state: status.state,
+          message: status.message,
+          unreadCount: status.unreadCount,
+          unreadCapped: status.unreadCapped,
+          at: Date.parse(status.lastSyncAt || "") || 0,
+        };
+        const next = {
+          state,
+          message: String(message || "").slice(0, 200),
+          unreadCount: unreadCount ?? prior.unreadCount ?? 0,
+          unreadCapped: unreadCapped ?? prior.unreadCapped ?? false,
+        };
+        const changed = ["state", "message", "unreadCount", "unreadCapped"].some((k) => prior[k] !== next[k]);
+        const ok = state === "ok";
+        if (!changed && !(ok && now - prior.at >= HEARTBEAT_MS)) return;
+        const fields = { kind: "status", ...next };
+        if (ok) fields.lastSyncAt = new Date(now).toISOString();
+        await put(STATUS_ID, fields);
+        lastStatus = { ...next, at: ok ? now : prior.at };
+      }
+
+      // ---- One check ----
+      let tools = null;
+      async function check() {
+        if (!tools) {
+          const listed = await cs.mcp.tools(SERVER);
+          if (listed && listed.status === "error") throw fromError(listed);
+          tools = (listed && listed.tools) || [];
+        }
+        const search = tools.find((t) => t.name === "search_gmail_messages");
+        if (!search) throw new SyncState("unsupported", "The server lists no search_gmail_messages tool.");
+        const batch = tools.find((t) => t.name === "get_gmail_messages_content_batch");
+        const user = withUser(search);
+        // Ids only: never include_headers, which also returns a snippet of each body.
+        const [inboxText, unreadText] = await Promise.all([
+          call("search_gmail_messages", { ...user, query: "in:inbox", page_size: WINDOW }),
+          call("search_gmail_messages", { ...user, query: "is:unread in:inbox", page_size: UNREAD_CAP }),
+        ]);
+        const inbox = searchIds(inboxText).slice(0, WINDOW);
+        const unread = new Set(searchIds(unreadText).map((m) => m.id));
+        const unreadCapped = /page_token|next page/i.test(unreadText) || unread.size >= UNREAD_CAP;
+
+        // Metadata, for new messages only.
+        const fresh = inbox.filter((m) => !rows.has(m.id));
+        let headers = new Map();
+        if (fresh.length && batch) {
+          const text = await call("get_gmail_messages_content_batch", {
+            ...withUser(batch),
+            message_ids: fresh.map((m) => m.id),
+            format: "metadata",
+          });
+          headers = parseHeaders(text);
+        }
+        let writes = 0;
+        for (const m of inbox) {
+          const isUnread = unread.has(m.id);
+          const known = rows.get(m.id);
+          if (!known) {
+            const h = headers.get(m.id) || {};
+            await put(m.id, {
+              threadId: m.threadId || h.threadId || null,
+              from: h.from || null,
+              subject: h.subject || null,
+              date: isoDate(h.date),
+              unread: isUnread,
+              labels: labelsFor(h.labels, isUnread),
+            });
+            writes++;
+            continue;
+          }
+          const labels = labelsFor(known.labels, isUnread);
+          const patch = {};
+          if (known.unread !== isUnread) patch.unread = isUnread;
+          if (!sameList(known.labels, labels)) patch.labels = labels;
+          if (!known.threadId && m.threadId) patch.threadId = m.threadId;
+          if (Object.keys(patch).length) {
+            await cs.records.setFields({ collection: COLLECTION, id: m.id, fields: patch });
+            writes++;
+          }
+        }
+        // Messages that left the newest window (archived, deleted, or pushed out) leave too.
+        const keep = new Set(inbox.map((m) => m.id));
+        for (const id of rows.keys()) {
+          if (id === STATUS_ID || keep.has(id)) continue;
+          await cs.records.delete({ collection: COLLECTION, id });
+          writes++;
+        }
+        await writeStatus("ok", "", unread.size, unreadCapped);
+        return writes;
+      }
+
+      // ---- The loop ----
+      let timer = 0;
+      let running = false;
+      let again = false;
+      let failures = 0;
+      let lastCheck = 0;
+      let lastState = "starting";
+      let stopped = false;
+
+      function schedule(ms) {
+        clearTimeout(timer);
+        if (!stopped) timer = setTimeout(run, ms);
+      }
+      async function run() {
+        if (stopped) return;
+        if (running) {
+          again = true;
+          return;
+        }
+        running = true;
+        $("sync").disabled = true;
+        try {
+          await check();
+          failures = 0;
+          lastCheck = Date.now();
+          setState("ok");
+        } catch (error) {
+          const kind = error instanceof SyncState ? error.kind : "error";
+          // A failed tool list is asked for again next time.
+          if (kind !== "needs-email") tools = null;
+          failures++;
+          setState(kind, error && error.message);
+          try {
+            await writeStatus(STATUS_OF[kind] || "error", messageFor(kind, error && error.message));
+          } catch {
+            // The status record could not be written either; the tile still says why.
+          }
+        } finally {
+          running = false;
+          $("sync").disabled = false;
+          const wait = failures ? Math.min(EVERY_MS * 2 ** failures, MAX_BACKOFF_MS) : EVERY_MS;
+          if (again) {
+            again = false;
+            schedule(0);
+          } else schedule(wait);
+        }
+      }
+
+      /** Short, safe words for the status record: what to do, never mail content. */
+      function messageFor(kind, detail) {
+        switch (kind) {
+          case "needs-login":
+            return `Log in to ${SERVER}: ask an agent to run mcp_login ${SERVER}.`;
+          case "needs-approval":
+            return `Approve ${SERVER}: ask an agent to run mcp_approve ${SERVER}.`;
+          case "needs-email":
+            return "Set USER_EMAIL at the top of the Gmail sync tile.";
+          case "not-set-up":
+            return `Add ${SERVER} to config/mcp-servers.yml.`;
+          case "not-granted":
+            return `The Gmail sync tile needs mcp:call:${SERVER} in its capabilities.`;
+          case "tool-refused":
+            return `List search_gmail_messages and get_gmail_messages_content_batch in ${SERVER}'s read_tools.`;
+          default:
+            return detail || "The sync failed.";
+        }
+      }
+
+      // ---- Rendering ----
+      function renderSummary() {
+        const messages = [...rows.keys()].filter((id) => id !== STATUS_ID);
+        const unreadCount = messages.filter((id) => rows.get(id).unread === true).length;
+        const parts = [`${messages.length} ${messages.length === 1 ? "message" : "messages"}`, `${unreadCount} unread`];
+        if (lastCheck) parts.push(`checked ${ago(lastCheck)}`);
+        $("summary").textContent = subscribed ? parts.join(" · ") : "Starting…";
+      }
+      const ago = (at) => {
+        const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+        return s < 5 ? "just now" : s < 60 ? `${s}s ago` : `${Math.round(s / 60)}m ago`;
+      };
+      function setState(kind, detail) {
+        lastState = kind;
+        $("dot").dataset.state = STATUS_OF[kind] || kind;
+        const box = $("state");
+        box.className = kind === "error" ? "state error" : "state";
+        box.dataset.state = kind;
+        box.replaceChildren();
+        const say = (lead, ...rest) => {
+          const p = el("p");
+          p.style.margin = "0";
+          p.append(el("strong", "", lead), ...rest);
+          box.append(p);
+        };
+        const code = (text) => el("code", "", text);
+        switch (kind) {
+          case "ok":
+            break;
+          case "needs-login":
+            say(`Log in to ${SERVER}: `, "ask an agent to run ", code(`mcp_login ${SERVER}`), ".");
+            break;
+          case "needs-approval":
+            say(`Approve ${SERVER}: `, "ask an agent to run ", code(`mcp_approve ${SERVER}`), ".");
+            break;
+          case "not-set-up":
+            say(`${SERVER} is not set up. `, "Add it to ", code("config/mcp-servers.yml"), ".");
+            break;
+          case "not-granted":
+            say("This tile may not call the server. ", "It needs ", code(`mcp:call:${SERVER}`), " in its capabilities.");
+            break;
+          case "tool-refused":
+            say(`${SERVER} refused the tool. `, detail || "List the tile's tools in the entry's read_tools.");
+            break;
+          case "needs-email":
+            say("Set USER_EMAIL ", "at the top of this tile to your Google address.");
+            break;
+          case "no-collection":
+            say("No records collection. ", "Add ", code(`schema/${COLLECTION}.yaml`), " to your Private content. ", detail || "");
+            break;
+          case "unsupported":
+            say("This tile has no sync for ", code(SERVER), detail ? `. ${detail}` : ".");
+            break;
+          default:
+            say("The sync failed. ", detail || "", " It tries again on its own.");
+        }
+        renderSummary();
+      }
+
+      $("sync").addEventListener("click", () => {
+        failures = 0;
+        run();
+      });
+      const tick = setInterval(renderSummary, 5_000);
+
+      cs.onTeardown?.(() => {
+        stopped = true;
+        clearTimeout(timer);
+        clearInterval(tick);
+        cs.unsubscribe("records", receive, { collection: COLLECTION });
+      });
+
+      async function start() {
+        if (!cs || !cs.mcp || !cs.records) {
+          setState("error", "Open this in CodeSense; an older app has no codesense.mcp or records.");
+          return;
+        }
+        try {
+          receive(await cs.subscribe("records", { collection: COLLECTION, onChange: receive }));
+          subscribed = true;
+        } catch (error) {
+          setState("no-collection", String((error && error.message) || error));
+          return;
+        }
+        run();
+      }
+      start();
+    </script>
+  </body>
+</html>
