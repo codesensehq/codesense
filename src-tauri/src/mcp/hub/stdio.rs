@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The child process of a command (stdio) server: started with the entry's command, arguments,
 //! `env` and `cwd`, in a process group of its own, with stdin and stdout for MCP and stderr kept
-//! in a bounded ring (the last [`STDERR_LINES`] lines, a line that looks like a secret replaced).
+//! in a bounded ring (the last [`STDERR_LINES`] lines, a line that names a secret replaced and a
+//! token-shaped run masked).
 //!
 //! A watcher task per child ends it when its [`Child`] handle is dropped or after [`IDLE`]
 //! without use, and reports a crash (the child ended on its own) through the callback it was
@@ -32,13 +33,46 @@ pub(crate) fn backoff(crashes: u32) -> Duration {
     Duration::from_secs(doubled).min(MAX_BACKOFF)
 }
 
-/// `line`, or a fixed marker when it looks like it carries a secret.
+/// `line`, or a fixed marker when it names a secret; a line that only holds something shaped like
+/// a token keeps its other words, with each such run replaced ([`mask_tokens`]).
 pub(crate) fn redact(line: &str) -> String {
     if secret_like(line) {
         "[redacted]".to_string()
     } else {
-        line.to_string()
+        mask_tokens(line)
     }
+}
+
+/// Runs shaped like a credential: a `Bearer` value, a Google access token (`ya29.`), a GitHub
+/// token (`ghp_`, `gho_` ..), an `sk-` key, a JWT, a long hex run, or a long base64 run (`run`,
+/// replaced only when it mixes letters and digits, so a long plain word stays).
+static TOKEN_SHAPE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"(?i:bearer)\s+\S+",
+        r"|ya29\.[A-Za-z0-9_\-]+",
+        r"|\bgh[opsu]_[A-Za-z0-9]{16,}",
+        r"|\bsk-[A-Za-z0-9_\-]{16,}",
+        r"|eyJ[A-Za-z0-9_\-]*\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*",
+        r"|\b[0-9A-Fa-f]{32,}\b",
+        r"|(?P<run>[A-Za-z0-9+_\-]{32,}={0,2})",
+    ))
+    .unwrap()
+});
+
+/// `line` with each token-shaped run replaced by `[redacted]`, the rest of it kept.
+pub(crate) fn mask_tokens(line: &str) -> String {
+    TOKEN_SHAPE
+        .replace_all(line, |caps: &regex::Captures<'_>| {
+            let text = &caps[0];
+            let mixed = text.bytes().any(|b| b.is_ascii_digit())
+                && text.bytes().any(|b| b.is_ascii_alphabetic());
+            if caps.name("run").is_some() && !mixed {
+                text.to_string()
+            } else {
+                "[redacted]".to_string()
+            }
+        })
+        .into_owned()
 }
 
 /// The last [`STDERR_LINES`] lines a child wrote to stderr, redacted.
