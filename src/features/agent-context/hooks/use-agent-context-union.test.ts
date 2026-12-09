@@ -156,4 +156,115 @@ describe("useAgentContextUnion", () => {
       vi.useRealTimers();
     }
   });
+
+  describe("under a burst of file changes", () => {
+    const BLOSSOM: PivotAgent = { ...BARB, key: "alderco/default/blossom", name: "Blossom" };
+    const BUTTERCUP: PivotAgent = { ...BARB, key: "alderco/default/buttercup", name: "Buttercup" };
+    const FOUR = [BARB, BUBBLES, BLOSSOM, BUTTERCUP];
+
+    /** Previews that settle only when the test says, counting how many run at once. */
+    function heldPreviews() {
+      const pending: Array<() => void> = [];
+      const running = new Map<string, number>();
+      const peak = { perAgent: 0, total: 0 };
+      const calls = new Map<string, number>();
+      agentContextPreview.mockImplementation((key) => {
+        calls.set(key, (calls.get(key) ?? 0) + 1);
+        running.set(key, (running.get(key) ?? 0) + 1);
+        peak.perAgent = Math.max(peak.perAgent, running.get(key)!);
+        peak.total = Math.max(
+          peak.total,
+          [...running.values()].reduce((a, b) => a + b, 0),
+        );
+        const agent = FOUR.find((a) => a.key === key)!;
+        return new Promise<AgentContextView>((resolve) => {
+          pending.push(() => {
+            running.set(key, running.get(key)! - 1);
+            resolve(view(agent, ["CLAUDE.md", "docs/a.md"]));
+          });
+        });
+      });
+      const settleAll = async () => {
+        for (let round = 0; round < 20 && pending.length > 0; round++) {
+          await act(async () => {
+            for (const done of pending.splice(0)) done();
+            await vi.advanceTimersByTimeAsync(0);
+          });
+        }
+      };
+      return { calls, peak, settleAll };
+    }
+
+    async function changeAndSettle(file_path: string) {
+      act(() => emit("context-file-change", { file_path }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+    }
+
+    it("keeps one preview in flight and one queued per agent, a few agents at a time", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const held = heldPreviews();
+        const { result } = renderHook(() => useAgentContextUnion(FOUR, true));
+        await held.settleAll();
+        await waitFor(() => expect(result.current.membership).not.toBeNull());
+        await waitFor(() => expect(listeners["context-file-change"]?.length).toBeGreaterThan(0));
+        held.calls.clear();
+        for (let i = 0; i < 6; i++) await changeAndSettle("/c/CLAUDE.md");
+        await held.settleAll();
+        expect(held.peak.perAgent).toBe(1);
+        expect(held.peak.total).toBeLessThanOrEqual(2);
+        for (const agent of FOUR) expect(held.calls.get(agent.key)).toBeLessThanOrEqual(2);
+        expect(result.current.membership).not.toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("ignores a change outside every agent's context", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const held = heldPreviews();
+        const { result } = renderHook(() => useAgentContextUnion(FOUR, true));
+        await held.settleAll();
+        await waitFor(() => expect(result.current.membership).not.toBeNull());
+        await waitFor(() => expect(listeners["context-file-change"]?.length).toBeGreaterThan(0));
+        held.calls.clear();
+        await changeAndSettle("/elsewhere/CLAUDE.md");
+        await changeAndSettle("/c/hydrated.md");
+        await held.settleAll();
+        expect(held.calls.size).toBe(0);
+        await changeAndSettle("/c/docs/a.md");
+        await held.settleAll();
+        expect(held.calls.size).toBe(FOUR.length);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("reads an agent again when a new file lands in one of its context folders", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        agentContextPreview.mockImplementation(async (key) => {
+          const agent = FOUR.find((a) => a.key === key)!;
+          const v = view(agent, ["CLAUDE.md"]);
+          if (key !== BARB.key) return v;
+          return {
+            ...v,
+            entries: [{ path: "docs", source: "context" as const, files: 0, bytes: 0 }],
+          };
+        });
+        const { result } = renderHook(() => useAgentContextUnion(FOUR, true));
+        await waitFor(() => expect(result.current.membership).not.toBeNull());
+        await waitFor(() => expect(listeners["context-file-change"]?.length).toBeGreaterThan(0));
+        agentContextPreview.mockClear();
+        await changeAndSettle("/c/docs/new.md");
+        await waitFor(() => expect(agentContextPreview).toHaveBeenCalledTimes(1));
+        expect(agentContextPreview.mock.calls[0]![0]).toBe(BARB.key);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

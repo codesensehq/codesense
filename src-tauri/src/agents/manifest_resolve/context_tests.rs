@@ -17,6 +17,25 @@ use super::super::{resolve_manifest, ManifestTarget};
 use super::*;
 use codesense_pty_core::agent_cli::AgentCli;
 
+thread_local! {
+    /// `git check-ignore` processes started on this thread.
+    pub(super) static CHECK_IGNORE_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Resolver git processes alive now, counted apart from the slots, and the most seen at once.
+static GIT_LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static GIT_PEAK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(super) fn note_git_started() {
+    use std::sync::atomic::Ordering;
+    let live = GIT_LIVE.fetch_add(1, Ordering::SeqCst) + 1;
+    GIT_PEAK.fetch_max(live, Ordering::SeqCst);
+}
+
+pub(super) fn note_git_ended() {
+    GIT_LIVE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 const ORG: &str = "acme/api";
 const TEAM: &str = "backend";
 const PARENT: &str = "platform";
@@ -1141,6 +1160,75 @@ fn sw_fx_125_a_named_ignored_file_is_not_carried() {
     );
     let carried: BTreeSet<String> = got.files.iter().map(|f| f.logical.clone()).collect();
     assert_eq!(carried, set(&["_bmad-output/x/a.md"]));
+}
+
+#[test]
+fn one_check_ignore_per_walk_however_many_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let org = write_org(home);
+    git_in(&org, &["init", "-q"]);
+    write(&org, ".gitignore", "*.log\n");
+    let team = team_content(home, TEAM);
+    for folder in ["a", "b", "b/c", "b/c/d", "e", "f/g"] {
+        write(&team, &format!("_bmad-output/x/{folder}/n.md"), "n");
+        write(&team, &format!("_bmad-output/x/{folder}/run.log"), "log");
+    }
+    let before = CHECK_IGNORE_RUNS.with(|runs| runs.get());
+    let got = carried_under_x(home, &[], x_context());
+    let runs = CHECK_IGNORE_RUNS.with(|runs| runs.get()) - before;
+    assert_eq!(runs, 1, "one check-ignore for the whole walk");
+    let carried: BTreeSet<String> = got.files.iter().map(|f| f.logical.clone()).collect();
+    assert_eq!(carried.len(), 6, "{carried:?}");
+    assert!(carried.iter().all(|p| p.ends_with("/n.md")), "{carried:?}");
+}
+
+#[test]
+fn a_repo_root_is_checked_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    git_in(tmp.path(), &["init", "-q"]);
+    assert!(IgnoreRules::for_root(tmp.path()).is_some());
+    // The second ask is answered from the cache, so no git runs: a root
+    // that is no longer a repository still reads as one.
+    std::fs::remove_dir_all(tmp.path().join(".git")).unwrap();
+    assert!(IgnoreRules::for_root(tmp.path()).is_some());
+    let rules = IgnoreRules::for_root(tmp.path()).unwrap();
+    assert!(
+        rules.ignored(&["a.log".to_string()]).is_empty(),
+        "a failed check-ignore ignores nothing"
+    );
+}
+
+#[test]
+fn resolver_git_processes_never_pass_the_app_wide_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    git_in(tmp.path(), &["init", "-q"]);
+    std::fs::write(tmp.path().join(".gitignore"), "*.log\n").unwrap();
+    let rules = std::sync::Arc::new(IgnoreRules::for_root(tmp.path()).unwrap());
+    let paths: Vec<String> = (0..40).map(|i| format!("d{i}/f.log")).collect();
+    let paths = std::sync::Arc::new(paths);
+    let threads = 24;
+    let start = std::sync::Arc::new(std::sync::Barrier::new(threads));
+    let handles: Vec<_> = (0..threads)
+        .map(|_| {
+            let (rules, paths, start) = (rules.clone(), paths.clone(), start.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                for _ in 0..3 {
+                    assert_eq!(rules.ignored(&paths).len(), paths.len());
+                }
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let peak = GIT_PEAK.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(peak >= 1, "git ran");
+    assert!(
+        peak <= GIT_SLOTS,
+        "{peak} git processes ran at once, over {GIT_SLOTS}"
+    );
 }
 
 /// SV-GHI-3: the org managed under `home`, or (`attached`) moved to a user

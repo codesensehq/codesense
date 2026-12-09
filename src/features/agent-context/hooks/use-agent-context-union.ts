@@ -25,6 +25,53 @@ export interface NavAgentContextUnion extends AgentContextUnion {
 }
 
 const FILE_CHANGE_SETTLE_MS = 300;
+/** At most this many previews run at once; each one walks folders and starts git. */
+const PREVIEW_POOL = 2;
+
+const slash = (path: string) => path.replace(/\\/g, "/").replace(/\/+$/, "");
+
+/** Whether a change to `changed` (an absolute path) can move `view`'s set: it is one of its
+ *  files, under one of its entries, or a `.gitignore` in one of its roots. */
+function touchesContext(view: AgentContextView, changed: string): boolean {
+  const path = slash(changed);
+  const under = (base: string) => path === base || path.startsWith(`${base}/`);
+  const roots = view.roots.map((r) => slash(r.path));
+  if (path.endsWith("/.gitignore") && roots.some(under)) return true;
+  if (roots.some((root) => view.entries.some((e) => under(`${root}/${slash(e.path)}`)))) {
+    return true;
+  }
+  return view.files.some((f) => {
+    const root = f.root === null ? undefined : roots[f.root];
+    return root !== undefined && path === `${root}/${f.logical}`;
+  });
+}
+
+/**
+ * Runs previews a few at a time, with at most one in flight and one queued per agent: asking
+ * again while one runs only marks it to run once more when it lands.
+ */
+function previewQueue(run: (key: string) => Promise<unknown>): (key: string) => void {
+  const running = new Set<string>();
+  const waiting = new Set<string>();
+  const again = new Set<string>();
+  const pump = () => {
+    while (running.size < PREVIEW_POOL && waiting.size > 0) {
+      const key = waiting.values().next().value!;
+      waiting.delete(key);
+      running.add(key);
+      void run(key).finally(() => {
+        running.delete(key);
+        if (again.delete(key)) waiting.add(key);
+        pump();
+      });
+    }
+  };
+  return (key) => {
+    if (running.has(key)) again.add(key);
+    else waiting.add(key);
+    pump();
+  };
+}
 
 /**
  * The nav's "Agent context" union for one team: each non-archived team agent's team-workspace
@@ -49,9 +96,27 @@ export function useAgentContextUnion(
   useEffect(() => {
     viewsRef.current = views;
   }, [views]);
-  const asked = useRef(new Map<string, string>());
+  const asked = useRef(new Map<string, number | null>());
   /** Agents whose set must be read again whatever their revision says (a change event). */
   const stale = useRef(new Set<string>());
+  const [ask] = useState(() =>
+    previewQueue((key) =>
+      agentContextPreview(key).then(
+        (next) => {
+          setViews((prev) => new Map(prev).set(key, next));
+          setFailedKeys((prev) => {
+            if (!prev.has(key)) return prev;
+            const rest = new Set(prev);
+            rest.delete(key);
+            return rest;
+          });
+        },
+        () => {
+          setFailedKeys((prev) => new Set(prev).add(key));
+        },
+      ),
+    ),
+  );
 
   // A set is read again when an agent or a file under its context changes.
   useEffect(() => {
@@ -69,12 +134,24 @@ export function useAgentContextUnion(
       }),
     );
     let settle: ReturnType<typeof setTimeout> | null = null;
+    // The paths changed in this burst; `null` once one came without a path (read every agent).
+    let changed: string[] | null = [];
     keep(
-      listenScoped(CONTEXT_FILE_CHANGE_EVENT, "main-only", () => {
+      listenScoped<{ file_path?: string }>(CONTEXT_FILE_CHANGE_EVENT, "main-only", (event) => {
+        const path = event.payload?.file_path;
+        if (!path) changed = null;
+        else changed?.push(path);
         if (settle) clearTimeout(settle);
         settle = setTimeout(() => {
-          for (const k of viewsRef.current.keys()) stale.current.add(k);
-          setNonce((n) => n + 1);
+          const paths = changed;
+          changed = [];
+          let any = false;
+          for (const [k, v] of viewsRef.current) {
+            if (paths && !paths.some((p) => touchesContext(v, p))) continue;
+            stale.current.add(k);
+            any = true;
+          }
+          if (any) setNonce((n) => n + 1);
         }, FILE_CHANGE_SETTLE_MS);
       }),
     );
@@ -91,28 +168,13 @@ export function useAgentContextUnion(
       if (reuse?.key === agent.key) continue;
       const have = viewsRef.current.get(agent.key);
       const forced = stale.current.delete(agent.key);
-      const id = `${agent.key}@${agent.revision ?? "?"}${forced ? `#${nonce}` : ""}`;
+      const revision = agent.revision ?? null;
       if (!forced && have && have.revision === agent.revision) continue;
-      if (!forced && asked.current.get(agent.key) === id) continue;
-      asked.current.set(agent.key, id);
-      agentContextPreview(agent.key).then(
-        (next) => {
-          if (asked.current.get(agent.key) !== id) return;
-          setViews((prev) => new Map(prev).set(agent.key, next));
-          setFailedKeys((prev) => {
-            if (!prev.has(agent.key)) return prev;
-            const rest = new Set(prev);
-            rest.delete(agent.key);
-            return rest;
-          });
-        },
-        () => {
-          if (asked.current.get(agent.key) !== id) return;
-          setFailedKeys((prev) => new Set(prev).add(agent.key));
-        },
-      );
+      if (!forced && asked.current.get(agent.key) === revision) continue;
+      asked.current.set(agent.key, revision);
+      ask(agent.key);
     }
-  }, [enabled, agents, reuse, nonce]);
+  }, [enabled, agents, reuse, nonce, ask]);
 
   return useMemo<AgentContextUnion>(() => {
     if (!listLanded) return { membership: null, resolving: true, failed: false };
