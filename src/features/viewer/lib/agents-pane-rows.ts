@@ -29,7 +29,7 @@ export type PaneRow =
       kind: "rail-head";
       key: string;
       title: string;
-      railKind: "epic" | "roots" | "ungrouped" | "custom";
+      railKind: "epic" | "roots" | "ungrouped";
     }
   | {
       kind: "pinned";

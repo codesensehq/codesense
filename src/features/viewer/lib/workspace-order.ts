@@ -15,7 +15,6 @@
 
 import type { SoftClosedWorkspace, Workspace } from "@/shared/stores/viewer-store";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
-import { CUSTOM_RAIL_PREFIX } from "./named-groups";
 import { trayWorkspaceOrder } from "./group-workspaces-by-epic";
 
 /** Where a moved workspace lands: just before or just after another workspace of its team. */
@@ -85,24 +84,12 @@ export function buildTeamOrder<T>(
   stored: readonly string[] | undefined,
   groupOf?: (item: T) => string | undefined,
 ): T[] {
-  const ordered = applyWorkspaceOrder(
+  return applyWorkspaceOrder(
     applyWorkspaceOrder(computed, idOf, base, groupOf),
     idOf,
     stored,
     groupOf,
   );
-  if (!groupOf) return ordered;
-  const customKeys = [
-    ...new Set(
-      computed.map(groupOf).filter((key): key is string => !!key?.startsWith(CUSTOM_RAIL_PREFIX)),
-    ),
-  ];
-  if (!customKeys.length) return ordered;
-  const front = [" roots", ...customKeys];
-  return [
-    ...front.flatMap((key) => ordered.filter((item) => groupOf(item) === key)),
-    ...ordered.filter((item) => !front.includes(groupOf(item) ?? "")),
-  ];
 }
 
 /** The ids of a team's order after moving `id` to `place`, or null when the move is not allowed

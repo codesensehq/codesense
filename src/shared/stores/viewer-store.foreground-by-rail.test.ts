@@ -28,11 +28,14 @@ import {
   activeForegroundLayout,
   activeForegroundTiles,
   activeRailKey,
-  buildRailKeyIndex,
   defaultForegroundLayout,
   type Workspace,
 } from "./viewer-store";
-import { trayWorkspaceOrder, railKeyOf } from "@/features/viewer/lib/group-workspaces-by-epic";
+import {
+  buildWorkspaceGrouping,
+  trayWorkspaceOrder,
+  railKeyOf,
+} from "@/features/viewer/lib/group-workspaces-by-epic";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import * as commands from "@/tauri/commands";
 
@@ -269,11 +272,11 @@ describe("setters route through the slot (AC-5)", () => {
 });
 
 describe("railKeyByWorkspaceId — rebuilt by syncWorkspaceFrontmatter (identity with the tray)", () => {
-  it("matches buildRailKeyIndex over the same tray grouping (trayWorkspaceOrder + railKeyOf)", () => {
+  it("matches buildWorkspaceGrouping's rail index over the same tray grouping (trayWorkspaceOrder + railKeyOf)", () => {
     useViewerStore.setState({ workspaces: { [TEAM]: ALL } });
     useViewerStore.getState().syncWorkspaceFrontmatter(TEAM, tree);
 
-    const expected = buildRailKeyIndex(ALL, {}, tree);
+    const expected = buildWorkspaceGrouping(ALL, {}, tree).railKeyIndex;
     expect(useViewerStore.getState().railKeyByWorkspaceId[TEAM]).toEqual(expected);
     // …and the index equals what the tray itself would compute, per workspace.
     const fromTray: Record<string, string> = {};

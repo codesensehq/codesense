@@ -1802,12 +1802,7 @@ function PaneRowView({
       );
     case "rail-head":
       return (
-        <PaneHeading
-          level={level}
-          className="ag-rail-head"
-          data-group-kind={row.railKind}
-          aria-label={row.railKind === "custom" ? `Custom group ${row.title}` : undefined}
-        >
+        <PaneHeading level={level} className="ag-rail-head" data-group-kind={row.railKind}>
           {row.title}
         </PaneHeading>
       );

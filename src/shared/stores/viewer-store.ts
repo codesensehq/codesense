@@ -5,7 +5,7 @@ import { warmScopes } from "@/shared/lib/warm-scopes";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { migrateThemeSettings } from "@/themes/settings";
 import { hasLiveFrames, retireAfterFlush } from "@/features/dashboard/lib/frame-lifecycle";
-import { sanitizeWorkspaceGroups, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
+import { sanitizeWorkspaceGroups } from "@/features/viewer/lib/named-groups";
 import { loadSavedLayouts, savedLayoutsToKeep } from "@/features/viewer/lib/saved-layouts";
 import {
   NO_PARENTS,
@@ -2628,19 +2628,6 @@ function presetWithTiles(
       tiled ? drawnWorkspaceIds(s, teamKey, root, workspaceIds) : workspaceIds,
     ),
   );
-}
-
-/** SW-EW-40: rebuild the per-team rail-key index from the SAME grouping the tray
- *  uses (`trayWorkspaceOrder`+`railKeyOf`), covering the open ∪ soft-closed union
- *  of foreground-tile kinds exactly like the tray. Pure — the store caches the
- *  result in `railKeyByWorkspaceId` on every tree change. */
-export function buildRailKeyIndex(
-  workspaces: readonly Workspace[],
-  softClosed: Readonly<Record<string, SoftClosedWorkspace>>,
-  tree: DerivedPipelineTree | null,
-  groups: readonly WorkspaceGroup[] = [],
-): Record<string, string> {
-  return buildWorkspaceGrouping(workspaces, softClosed, tree, groups).railKeyIndex;
 }
 
 /** Shallow key/value equality for two string→string records (index no-op guard

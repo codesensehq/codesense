@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect } from "vitest";
-import {
-  sanitizeWorkspaceGroups,
-  validateGroupName,
-  customRailKey,
-  validateGroupEdit,
-} from "./named-groups";
-import { trayWorkspaceOrder, railKeyOf, epicRailEntries } from "./group-workspaces-by-epic";
+import { sanitizeWorkspaceGroups, validateGroupName, validateGroupEdit } from "./named-groups";
 import type { Workspace } from "@/shared/stores/viewer-store";
 const ws = (id: string, kind: Workspace["kind"] = "story"): Workspace => ({
   id,
@@ -61,26 +55,5 @@ describe("custom workspace groups", () => {
     expect(
       validateGroupEdit(groups, { action: "add", groupId: "g", workspaceId: "missing" }, open),
     ).toBe("Unknown workspace.");
-  });
-  it("orders roots, custom groups, and ungrouped; keeps epic color identity separate", () => {
-    const entries = trayWorkspaceOrder(
-      [ws("c"), ws("a"), ws("root:r", "root"), ws("b")],
-      {},
-      null,
-      groups,
-    );
-    expect(entries.map((e) => e.workspace.id)).toEqual(["root:r", "a", "b", "c"]);
-    expect(entries.map(railKeyOf)).toEqual([
-      " roots",
-      customRailKey("one"),
-      customRailKey("one"),
-      "",
-    ]);
-    expect(entries[1].epicDirName).toBe("");
-    expect(epicRailEntries(entries, "t", groups).map((r) => r.title)).toEqual([
-      "~",
-      "Release checks",
-      "Ungrouped",
-    ]);
   });
 });
