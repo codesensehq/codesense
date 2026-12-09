@@ -9,6 +9,7 @@ import {
   openSavedNamedWorkspace,
   showInPrimaryArea,
 } from "@/features/viewer/lib/named-workspaces-app";
+import { openStoryWorkspaceInApp } from "@/features/viewer/lib/story-workspace-app";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 
 import type { WorkspaceListRow } from "./workspace-list-model";
@@ -18,10 +19,15 @@ import type { WorkspaceListRow } from "./workspace-list-model";
  *  to main would fold its tiles into one. */
 export function openWorkspaceRow(
   teamKey: string,
-  row: Pick<WorkspaceListRow, "id" | "named" | "open">,
+  row: Pick<WorkspaceListRow, "id" | "named" | "open"> & Partial<Pick<WorkspaceListRow, "storyId">>,
 ): void {
   if (row.named && !row.open) {
     withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
+    return;
+  }
+  // A story's workspace closed from the list opens again from its story, with its arrangement.
+  if (!row.named && !row.open && row.storyId) {
+    withErrorToast(openStoryWorkspaceInApp(row.storyId), "Couldn't open the workspace: ");
     return;
   }
   if (!areaOfWorkspace(teamKey, row.id)) showInPrimaryArea(teamKey, row.id);

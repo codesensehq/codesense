@@ -1,16 +1,53 @@
 // SPDX-License-Identifier: MIT
-import { closeNamedWorkspaceTile } from "@/features/viewer/lib/named-workspaces-app";
 import { closeAndKeepInApp } from "@/features/viewer/lib/story-workspace-app";
-import { hideWorkspace } from "@/features/viewer/lib/terminal-close";
+import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import type { Workspace } from "@/shared/stores/viewer-store";
+import { closeNamedWorkspace, namedWorkspaceById } from "@/shared/stores/named-workspaces";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
-/** Closes `ws`'s tiles and keeps its agents: a story's workspace closes and keeps its
- *  arrangement, a named one closes and stays listed, any other hides with its terminals running.
- *  Tiles on only. */
-export async function closeWorkspaceRow(teamKey: string, ws: Workspace): Promise<void> {
-  if (!(await tilesEnabled())) return;
-  if (ws.kind === "story" && ws.storyId) await closeAndKeepInApp(teamKey, ws.id, ws.storyId);
-  else if (ws.kind === "named") await closeNamedWorkspaceTile(teamKey, ws.id);
-  else hideWorkspace(teamKey, ws.id);
+import { rememberClosedStory } from "./closed-stories";
+
+/**
+ * Closes `ws` from the Workspaces list, as a deliberate stop: its agents and terminals end and it
+ * moves to the closed section. A story's workspace saves its arrangement for the next open and
+ * ends the story's agents, busy ones included (the list asked first); a named one stays listed,
+ * closed; any other closes. Its worktree, files and nesting are kept. The Foreman workspace never
+ * closes. Tiles on only.
+ */
+export async function closeWorkspaceRow(
+  teamKey: string,
+  ws: Workspace,
+  /** The name its row shows, kept for its closed row. */
+  name?: string,
+): Promise<void> {
+  if (isForemanWorkspaceId(ws.id) || !(await tilesEnabled())) return;
+  if (ws.kind === "story" && ws.storyId) {
+    const result = await closeAndKeepInApp(teamKey, ws.id, ws.storyId, {
+      merged: true,
+      endBusy: true,
+    });
+    if (!result.closed) throw new Error(closeRefusal(result));
+    rememberClosedStory(teamKey, {
+      id: ws.id,
+      name: name ?? ws.storyId,
+      storyId: ws.storyId,
+      storyFilePath: ws.storyFilePath,
+      closedAtMs: Date.now(),
+    });
+    return;
+  }
+  if (namedWorkspaceById(ws.id)) closeNamedWorkspace(ws.id);
+  useViewerStore
+    .getState()
+    .closeWorkspace(teamKey, ws.id, { killTerminals: true, endRemote: true });
+}
+
+/** Why a story's close stopped short, in words. */
+function closeRefusal(
+  result: Exclude<Awaited<ReturnType<typeof closeAndKeepInApp>>, { closed: true }>,
+) {
+  if (result.reason === "sessionsUnknown") return "the agent list hasn't loaded yet; try again";
+  if (result.reason === "notEnded")
+    return `${result.failed.map((f) => f.name).join(", ")} would not stop`;
+  return `${result.busy.map((b) => b.name).join(", ")} is still working`;
 }

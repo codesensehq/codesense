@@ -90,11 +90,13 @@ test("the tree is one Tab stop, its rows are named and walk with the arrows, Ent
   expect(await focusedRow(page)).toBeNull();
 
   // Enter on a row shows its workspace.
-  const target = tree
+  const targetId = await tree
     .locator('[data-workspace-row][data-state="open"]')
     .filter({ hasNot: page.locator('[aria-current="page"]') })
-    .first();
-  const targetId = await target.getAttribute("data-workspace-row");
+    .first()
+    .getAttribute("data-workspace-row");
+  // Held by its id: the filter above stops matching it once it is the current page.
+  const target = tree.locator(`[data-workspace-row="${targetId}"]`);
   await target.locator("[data-tree-nav]").focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => active(page)).toBe(targetId);

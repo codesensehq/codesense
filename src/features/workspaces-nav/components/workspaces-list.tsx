@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   SquareStack,
+  X,
 } from "lucide-react";
 import {
   memo,
@@ -60,7 +61,6 @@ import { activityLine } from "@/features/viewer/lib/agent-list-search";
 import { agentRowLabel, formatElapsed } from "@/features/viewer/lib/agent-row-presentation";
 import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import {
-  closeNamedWorkspaceTile,
   deleteNamedWorkspaceTile,
   deleteStopsText,
   duplicateNamedWorkspaceTile,
@@ -119,6 +119,8 @@ import {
 } from "../lib/workspace-list-model";
 import { reorderStripSlot } from "@/features/viewer/stores/strip-slots-store";
 import { closeWorkspaceRow } from "../lib/close-workspace-row";
+import { forgetReopenedStories, useClosedStories, type ClosedStory } from "../lib/closed-stories";
+import { planWorkspaceClose, type WorkspaceClosePlan } from "../lib/workspace-close-plan";
 import { openWorkspaceRow } from "../lib/open-workspace-row";
 import { placeAgents } from "../lib/workspace-marks";
 import {
@@ -167,6 +169,7 @@ function Highlight({ text, find }: { text: string; find: string }) {
 }
 
 const NO_AGENTS: readonly AgentSessionRow[] = [];
+const NO_CLOSED: readonly ClosedStory[] = [];
 /** The activity icon's box on a workspace or agent row. */
 const ROW_ICON_PX = 8;
 const NO_TREE: WorkspaceTree = { groups: [], layout: "loading" };
@@ -302,6 +305,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const [frozen, setFrozen] = useState<UsedAt | null>(null);
   const holds = useRef({ pointer: false, focus: false });
   const openWorkspaces = useMemo(() => workspaces.map(openWorkspaceInput), [workspaces]);
+  const closedStories = useClosedStories((s) => s.byTeam[teamKey]) ?? NO_CLOSED;
+  // A closed story's row goes back to Open when its workspace opens again.
+  useEffect(() => {
+    forgetReopenedStories(teamKey, new Set(workspaces.map((w) => w.id)));
+  }, [teamKey, workspaces]);
   const nodes = useAgentListNodes(teamKey);
   const agents = useMemo(() => agentsByWorkspace(placeAgents(nodes)), [nodes]);
   const waitingSet = useWaitingSessions(teamPlace(teamKey));
@@ -340,8 +348,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           kind: w.storyId ? "story" : undefined,
           storyId: w.storyId,
         })),
+      ...closedStories
+        .filter((c) => !openIds.has(c.id) && !namedIds.has(c.id))
+        .map((c) => ({ id: c.id, name: c.name, open: false, kind: "story", storyId: c.storyId })),
     ];
-  }, [named, openWorkspaces]);
+  }, [named, openWorkspaces, closedStories]);
   const loaded = useWorkspaceTrees(teamKey, treeRows);
   // Each agent sits in the tile of its session, in its workspace's groups.
   const trees = useMemo(
@@ -389,6 +400,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       buildWorkspaceList({
         named: scope ? named.filter((n) => scope.has(n.id)) : named,
         openWorkspaces: scope ? openWorkspaces.filter((w) => scope.has(w.id)) : openWorkspaces,
+        closedStories: scope ? closedStories.filter((c) => scope.has(c.id)) : closedStories,
         parents,
         query,
         sort,
@@ -397,16 +409,36 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         usedAt,
         frozen,
       }),
-    [named, openWorkspaces, scope, parents, query, sort, agentNames, tileNames, usedAt, frozen],
+    [
+      named,
+      openWorkspaces,
+      closedStories,
+      scope,
+      parents,
+      query,
+      sort,
+      agentNames,
+      tileNames,
+      usedAt,
+      frozen,
+    ],
   );
   // "Move into" lists every workspace, drilled in or not.
   const moveTree = useMemo(
     () =>
       scope
-        ? buildWorkspaceList({ named, openWorkspaces, parents, query: "", sort, usedAt, frozen })
-            .moveTree
+        ? buildWorkspaceList({
+            named,
+            openWorkspaces,
+            closedStories,
+            parents,
+            query: "",
+            sort,
+            usedAt,
+            frozen,
+          }).moveTree
         : model.moveTree,
-    [scope, model, named, openWorkspaces, parents, sort, usedAt, frozen],
+    [scope, model, named, openWorkspaces, closedStories, parents, sort, usedAt, frozen],
   );
   const trail = useMemo(() => {
     if (!drill) return [];
@@ -422,6 +454,37 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const treeEl = useRef<HTMLDivElement>(null);
   useRovingTree(treeEl);
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
+  const [closing, setClosing] = useState<{
+    row: WorkspaceListRow;
+    plan: WorkspaceClosePlan;
+  } | null>(null);
+  // Close is a deliberate stop: the workspace's agents end, and a parent's open subtree closes with
+  // it. It asks first when an agent is working or a subtree closes; otherwise it just closes.
+  const nameOf = new Map(treeRows.map((r) => [r.id, r.name]));
+  const runClose = (plan: WorkspaceClosePlan) =>
+    withErrorToast(
+      (async () => {
+        for (const { id } of plan.order) {
+          const ws = useViewerStore.getState().workspaces[teamKey]?.find((w) => w.id === id);
+          if (ws) await closeWorkspaceRow(teamKey, ws, nameOf.get(id));
+        }
+      })(),
+      "Couldn't close the workspace: ",
+    );
+  const requestClose = (row: WorkspaceListRow) => {
+    if (isForemanWorkspaceId(row.id)) return;
+    const open = new Set(treeRows.filter((r) => r.open).map((r) => r.id));
+    const plan = planWorkspaceClose(row.id, parents, open, (id) =>
+      (agents.get(id) ?? NO_AGENTS).map((a) => ({
+        handle: a.handle,
+        name: agentRowLabel(a),
+        status: a.effectiveStatus ?? "unknown",
+      })),
+    );
+    if (plan.order.length === 0) return;
+    if (plan.confirm) setClosing({ row, plan });
+    else runClose(plan);
+  };
   const deletingKids = deleting ? childrenOf(parents, deleting.id).length : 0;
 
   // A drill puts focus on the workspace drilled into, and clearing it on the one it left, so Esc
@@ -475,8 +538,13 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
 
   // The workspaces the list holds: a roll-up counts only these.
   const existing = useMemo(
-    () => new Set([...named.map((n) => n.id), ...openWorkspaces.map((w) => w.id)]),
-    [named, openWorkspaces],
+    () =>
+      new Set([
+        ...named.map((n) => n.id),
+        ...openWorkspaces.map((w) => w.id),
+        ...closedStories.map((c) => c.id),
+      ]),
+    [named, openWorkspaces, closedStories],
   );
 
   // Which rows are open, kept while a drill hides them, so clearing it puts them back.
@@ -515,6 +583,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     agents: agents.get(row.id) ?? NO_AGENTS,
     waiting,
     onDelete: setDeleting,
+    onClose: requestClose,
     tree: trees.get(row.id) ?? NO_TREE,
     find,
     reveal: reveal?.workspaceId === row.id ? reveal : null,
@@ -606,6 +675,8 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         </label>
       </div>
       {drill && <DrillTrail trail={trail} onDrill={setDrill} />}
+      {/* The head and its + sit outside the tree: a tree holds only its rows. */}
+      {!model.noMatch && <div className="shrink-0 px-1.5">{openSection}</div>}
       <div
         ref={treeEl}
         role="tree"
@@ -641,13 +712,9 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         ) : (
           <>
             {searching || drill ? (
-              <>
-                {openSection}
-                {model.roots.map((node) => renderNode(node))}
-              </>
+              model.roots.map((node) => renderNode(node))
             ) : (
               <>
-                {openSection}
                 {model.openRoots.map((node) => renderNode(node))}
                 {model.savedRoots.length > 0 && (
                   <SectionHead label="Closed" count={model.savedRoots.length} />
@@ -694,7 +761,81 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         }}
         testId="workspace-delete-confirm"
       />
+      <ConfirmActionDialog
+        open={closing !== null}
+        onOpenChange={(open) => {
+          if (!open) setClosing(null);
+        }}
+        title={`Close “${closing?.row.name ?? ""}”?`}
+        description={closing ? closeDescription(closing.plan) : ""}
+        confirmLabel={closing ? closeConfirmLabel(closing.plan) : "Close"}
+        loadingLabel="Closing…"
+        loading={false}
+        onConfirm={() => {
+          const plan = closing?.plan;
+          setClosing(null);
+          if (plan) runClose(plan);
+        }}
+        testId="workspace-close-confirm"
+      >
+        {closing && <ClosingAgentsList plan={closing.plan} names={treeRows} />}
+      </ConfirmActionDialog>
     </div>
+  );
+}
+
+/** The close confirm's words: what closes with the workspace and what stops. */
+function closeDescription(plan: WorkspaceClosePlan): string {
+  const under = plan.order.length - 1;
+  const subtree =
+    under > 0
+      ? `Its ${under} open workspace${under === 1 ? "" : "s"} under it close${under === 1 ? "s" : ""} too. `
+      : "";
+  const stops =
+    plan.agentCount === 0
+      ? "Its terminals end."
+      : plan.busyCount > 0
+        ? `${plan.busyCount} of ${plan.agentCount} agent${plan.agentCount === 1 ? " is" : "s are"} working now; closing stops ${plan.agentCount === 1 ? "it" : "them all"}.`
+        : `Closing stops ${plan.agentCount === 1 ? "its agent" : `its ${plan.agentCount} agents`}.`;
+  return `${subtree}${stops} The layout, worktree and files are kept, and it reopens from Closed.`;
+}
+
+function closeConfirmLabel(plan: WorkspaceClosePlan): string {
+  return plan.agentCount === 0
+    ? "Close"
+    : `Close and stop ${plan.agentCount} agent${plan.agentCount === 1 ? "" : "s"}`;
+}
+
+/** The agents a close stops, grouped by workspace, the working ones marked. */
+function ClosingAgentsList({
+  plan,
+  names,
+}: {
+  plan: WorkspaceClosePlan;
+  names: readonly { id: string; name: string }[];
+}) {
+  const withAgents = plan.order.filter((ws) => ws.agents.length > 0);
+  if (withAgents.length === 0) return null;
+  const nameOf = (id: string) => names.find((r) => r.id === id)?.name ?? id;
+  return (
+    <ul
+      data-testid="workspace-close-agents"
+      className="max-h-48 space-y-1.5 overflow-y-auto text-sm"
+    >
+      {withAgents.map((ws) => (
+        <li key={ws.id} data-closing-workspace={ws.id}>
+          <div className="text-xs font-medium text-muted-foreground">{nameOf(ws.id)}</div>
+          <ul className="pl-2">
+            {ws.agents.map((a) => (
+              <li key={a.handle} data-closing-agent={a.handle} data-busy={a.busy || undefined}>
+                {a.name}
+                {a.busy && <span className="ml-1.5 text-xs text-muted-foreground">working</span>}
+              </li>
+            ))}
+          </ul>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -822,6 +963,8 @@ interface WorkspaceRowProps {
   children?: ReactNode;
   /** Its ⌘1…9 number, when it is open and holds one. */
   slot?: number;
+  /** Closes it, asking first when that stops working agents or a subtree. */
+  onClose: (row: WorkspaceListRow) => void;
   /** How many of its own agents are in the needs-you set. */
   needsOwn: number;
   /** How many of its descendants' agents are, shown while it is collapsed. */
@@ -869,6 +1012,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
   slot,
   needsOwn,
   needsBelow,
+  onClose,
   moveTree,
   showing,
   onMoved,
@@ -953,7 +1097,14 @@ const WorkspaceRow = memo(function WorkspaceRow({
     .filter(Boolean)
     .join(", ");
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === " " && !empty) {
+    const closeKey =
+      event.key === "Delete" ||
+      (event.key.toLowerCase() === "w" && hasMod(event) && event.shiftKey && !event.altKey);
+    if (closeKey && row.open && !isForemanWorkspaceId(row.id)) {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose(row);
+    } else if (event.key === " " && !empty) {
       event.preventDefault();
       setExpanded(!expanded);
       if (event.altKey) setAll(!expanded);
@@ -1180,9 +1331,26 @@ const WorkspaceRow = memo(function WorkspaceRow({
             moveTree={moveTree}
             onRename={() => setRenaming(true)}
             onDelete={onDelete}
+            onClose={onClose}
             onMoved={onMoved}
             onOpened={() => setExpanded(true)}
           />
+          {row.open && !isForemanWorkspaceId(row.id) && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Close ${row.name}`}
+              title={`Close ${row.name}: stops its agents`}
+              data-row-close=""
+              className="invisible rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground group-hover/ws:visible group-focus-within/ws:visible"
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose(row);
+              }}
+            >
+              <X size={12} aria-hidden />
+            </button>
+          )}
           {slot !== undefined && (
             <span
               data-jump-slot={slot}
@@ -1459,6 +1627,7 @@ function RowMenu({
   moveTree,
   onRename,
   onDelete,
+  onClose,
   onMoved,
   onOpened,
 }: {
@@ -1469,13 +1638,14 @@ function RowMenu({
   moveTree: readonly WorkspaceNode[];
   onRename: () => void;
   onDelete: (row: WorkspaceListRow) => void;
+  onClose: (row: WorkspaceListRow) => void;
   onMoved: (id: string) => void;
   /** Opens the row, to show a child just made in it. */
   onOpened: () => void;
 }) {
   const workspace = useTeamWorkspaces(teamKey).find((ws) => ws.id === row.id);
   const openLabel = openWorkspaceLabel(useViewerStore(isMainSlot));
-  if (!row.named && !workspace) return null;
+  if (!row.named && !workspace && !row.storyId) return null;
   // The Foreman workspace is never duplicated (a copy would run a second Foreman), closed or
   // deleted.
   const stays = isForemanWorkspaceId(row.id);
@@ -1495,15 +1665,9 @@ function RowMenu({
           <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>{openLabel}</DropdownMenuItem>
         )}
         {row.open && !stays && (
-          <DropdownMenuItem
-            onSelect={() =>
-              row.named
-                ? void closeNamedWorkspaceTile(teamKey, row.id)
-                : workspace && void closeWorkspaceRow(teamKey, workspace)
-            }
-          >
-            Close
-            <span className="ml-auto text-xs text-muted-foreground">agents keep running</span>
+          <DropdownMenuItem onSelect={() => onClose(row)}>
+            Close workspace…
+            <span className="ml-auto text-xs text-muted-foreground">stops its agents</span>
           </DropdownMenuItem>
         )}
         <MoveIntoMenu
