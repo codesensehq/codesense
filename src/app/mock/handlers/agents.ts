@@ -461,6 +461,8 @@ export interface MockAgents {
   authoringOpened: () => number;
   /** Start a session as a launch would, announced like a real bind. */
   addSession: (row: AgentSessionRow) => void;
+  /** Change a running session's row (its projected status, say), announced as a state change. */
+  setSession: (sessionId: string, patch: Partial<AgentSessionRow>) => void;
   /** Put a question to the person from a session, as the real `mcp:ask-user` does. */
   ask: (req: AskUserRequest) => void;
 }
@@ -1464,6 +1466,12 @@ export function createMockAgents(
     authoringOpened: () => authoringOpens,
     addSession: (row) => {
       sessions.push(row);
+      events.emit(SESSION_STATE_CHANGED_EVENT, null);
+    },
+    setSession: (sessionId, patch) => {
+      const row = sessions.find((r) => r.sessionId === sessionId);
+      if (!row) throw new Error(`no session ${sessionId}`);
+      Object.assign(row, patch);
       events.emit(SESSION_STATE_CHANGED_EVENT, null);
     },
     ask: (req) => events.emit("mcp:ask-user", req),
