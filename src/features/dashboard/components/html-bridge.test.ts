@@ -2358,10 +2358,8 @@ describe("agents read model verbs", () => {
     }
   });
 
-  it("a records page keeps the subscription's view for unsubscribe to release", async () => {
-    mockRecordsPrepareView
-      .mockResolvedValueOnce("records:sub")
-      .mockResolvedValueOnce("records:page");
+  it("a records page reads the subscription's view without preparing it again", async () => {
+    mockRecordsPrepareView.mockResolvedValueOnce("records:sub");
     const live = {
       subscribe: vi.fn(async () => ({ topic: "records", rev: 1, snapshot: [] })),
       page: vi.fn(async () => ({ topic: "records", rows: [] })),
@@ -2372,13 +2370,29 @@ describe("agents read model verbs", () => {
     try {
       await runBridgeCommand("subscribe", care, ctx);
       await runBridgeCommand("page", { ...care, cursor: "c" }, ctx);
-      expect(live.page).toHaveBeenCalledWith("records", "c", { viewKey: "records:page" });
+      await runBridgeCommand("page", { ...care, cursor: "d" }, ctx);
+      expect(live.page).toHaveBeenNthCalledWith(1, "records", "c", { viewKey: "records:sub" });
+      expect(live.page).toHaveBeenNthCalledWith(2, "records", "d", { viewKey: "records:sub" });
+      // Prepared once, by the subscription.
+      expect(mockRecordsPrepareView).toHaveBeenCalledTimes(1);
       await expect(runBridgeCommand("unsubscribe", care, ctx)).resolves.toBeNull();
       expect(live.unsubscribe).toHaveBeenCalledWith("records", { viewKey: "records:sub" });
       // Nothing is left behind: a second unsubscribe has no view to release.
       await expect(runBridgeCommand("unsubscribe", care, ctx)).resolves.toBeNull();
       expect(live.unsubscribe).toHaveBeenCalledTimes(1);
-      expect(mockRecordsPrepareView).toHaveBeenCalledTimes(2);
+    } finally {
+      mockRecordsPrepareView.mockReset();
+    }
+  });
+
+  it("a records page with no subscription prepares its view", async () => {
+    mockRecordsPrepareView.mockResolvedValueOnce("records:page");
+    const live = { page: vi.fn(async () => ({ topic: "records", rows: [] })) };
+    const ctx = { ...DOC, frame: { frameId: "f1" } as never, liveFrame: async () => live as never };
+    try {
+      await runBridgeCommand("page", { topic: "records", collection: "care", cursor: "c" }, ctx);
+      expect(live.page).toHaveBeenCalledWith("records", "c", { viewKey: "records:page" });
+      expect(mockRecordsPrepareView).toHaveBeenCalledTimes(1);
     } finally {
       mockRecordsPrepareView.mockReset();
     }
