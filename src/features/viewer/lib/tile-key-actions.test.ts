@@ -739,14 +739,23 @@ describe("a tile's view", () => {
     expect(client.saveLayout).not.toHaveBeenCalled();
   });
 
-  it("never expands a workspace, whatever the mode, and a tile beside it still does", () => {
+  it("never expands a focused workspace from the keys, whatever the mode; a tile beside it does", () => {
     seed(TREE, PLAN);
+    focusIn("w1");
     for (const mode of ["fill", "width", "height"] as const)
-      expect(toggleTileExpand(TEAM, "w1", mode)).toBe(false);
+      expect(toggleTileExpand(TEAM, undefined, mode)).toBe(false);
     expect(view()).toBeUndefined();
     expect(undo.record).not.toHaveBeenCalled();
     expect(toggleTileExpand(TEAM, PLAN)).toBe(true);
     expect(view()).toEqual({ cell: PLAN, mode: "fill" });
+  });
+
+  it("expands a workspace's leaf named by its group's □, its terminals' group, and restores it", () => {
+    seed(TREE, PLAN);
+    expect(toggleTileExpand(TEAM, "w1")).toBe(true);
+    expect(view()).toEqual({ cell: "w1", mode: "fill" });
+    expect(toggleTileExpand(TEAM, "w1")).toBe(true);
+    expect(view()).toBeUndefined();
   });
 
   it("restored from the chip or Esc is a step too", () => {
@@ -785,6 +794,13 @@ describe("a tile's view", () => {
       expect(toggleTileExpand()).toBe(true);
       expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: SPEC, mode: "fill" } });
       expect(toggleTileExpand()).toBe(true);
+      expect(useTileExpand.getState().byTeam).toEqual({});
+    });
+
+    it("expands the workspace's own leaf, its terminals' group, in its own tree, and restores it", () => {
+      expect(toggleTileExpand(W2, "w2")).toBe(true);
+      expect(useTileExpand.getState().byTeam).toEqual({ [W2]: { cell: "w2", mode: "fill" } });
+      expect(toggleTileExpand(W2, "w2")).toBe(true);
       expect(useTileExpand.getState().byTeam).toEqual({});
     });
 

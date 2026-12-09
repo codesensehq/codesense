@@ -60,6 +60,10 @@ import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-
 import { useSessionTimersStore } from "@/features/viewer/stores/session-timers-store";
 import { timerTargetKey } from "@/features/viewer/lib/session-timers";
 
+import { tabBarFit } from "@/shared/tiling/size-class";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
+
+import { TileTabsContext, type TileTabsView } from "./tile-tab-frame";
 import { WorkspaceTileTabBar } from "./workspace-tile-tab-bar";
 
 installTerminalLayoutHarness();
@@ -252,5 +256,64 @@ describe("WorkspaceTileTabBar", () => {
     fireEvent.click(glyph!);
     await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
     expect(activeTab()).toBe("sid-b");
+  });
+});
+
+describe("WorkspaceTileTabBar's group controls", () => {
+  /** The bar in a tile `width` px wide, in a tree whose view expands its groups. */
+  function renderIn(width: number, view: Partial<TileTabsView> = {}) {
+    const full: TileTabsView = {
+      cells: new Map([[W, { keys: [W], active: W }]]),
+      describe: (key) => ({ key, kind: "file", name: key }),
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+      onMaximize: vi.fn(),
+      maximizedOf: () => false,
+      canMaximize: () => true,
+      ...view,
+    };
+    render(
+      <TooltipProvider>
+        <TileTabsContext.Provider value={full}>
+          <TabBarFitContext.Provider value={tabBarFit(width)}>
+            <WorkspaceTileTabBar teamKey={TEAM} workspaceId={W} />
+          </TabBarFitContext.Provider>
+        </TileTabsContext.Provider>
+      </TooltipProvider>,
+    );
+    return full;
+  }
+  const NAMES = ["Minimize tile group", "Maximize tile group", /^Close /];
+
+  it.each([250, 300, 419])(
+    "at %i px shows –, □ and × and drops the Chat | CLI switch first",
+    (width) => {
+      renderIn(width);
+      for (const name of NAMES) expect(screen.getByRole("button", { name })).toBeTruthy();
+      expect(screen.queryByTestId("switch-sid-b")).toBeNull();
+    },
+  );
+
+  it.each([420, 1200])("at %i px shows the Chat | CLI switch beside –, □ and ×", (width) => {
+    renderIn(width);
+    for (const name of NAMES) expect(screen.getByRole("button", { name })).toBeTruthy();
+    expect(screen.getByTestId("switch-sid-b")).toBeInTheDocument();
+  });
+
+  it("□ expands this workspace's group, and reads ⧉ Restore tile group while it fills", () => {
+    const view = renderIn(1200);
+    fireEvent.click(screen.getByRole("button", { name: "Maximize tile group" }));
+    expect(view.onMaximize).toHaveBeenCalledWith(W);
+    cleanup();
+    renderIn(1200, { maximizedOf: (cell) => cell === W });
+    expect(screen.getByRole("button", { name: "Restore tile group" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("draws □ disabled where the group can't expand, never dropped", () => {
+    renderIn(250, { canMaximize: () => false });
+    expect(screen.getByRole("button", { name: "Maximize tile group" })).toBeDisabled();
   });
 });

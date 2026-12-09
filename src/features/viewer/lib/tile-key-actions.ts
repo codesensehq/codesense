@@ -101,6 +101,7 @@ import { setTileFileChange } from "./tile-file-change";
 import { forgetPageHistory, movePageHistory } from "./tile-page-history";
 import {
   focusedScopeId,
+  isWorkspaceScopeId,
   resolveScope,
   scopeHoldingCell,
   targetOfScope,
@@ -525,7 +526,9 @@ export function redoTileLayout(scopeId: TileScopeId = getActiveTeamKey()): boole
 
 /**
  * ⇧⌘M with tiles on: expands `cell` (default: the focused one) of `scopeId`, a tile,
- * to fill the area, or restores when it is already expanded. A workspace never expands. ⌃⇧⌘←/→
+ * to fill the area, or restores when it is already expanded. A focused workspace leaf of a team's
+ * tree takes no key (today's zoom runs); named (`cell`, its group's □) it is its terminals' group,
+ * which expands as any group, as it does in the workspace's own tree. ⌃⇧⌘←/→
  * (`width`) make it span its row and ⌃⇧⌘↑/↓ (`height`) its column the same way (`tile-view-zoom.ts`). Nothing is
  * saved. False with the flag off or nothing to act on, so today's zoom runs; with nothing to hide
  * (one leaf for Expand) it does not claim ⇧⌘M either, and full width or height does nothing.
@@ -538,7 +541,7 @@ export function toggleTileExpand(
   const scope = scopeOf(scopeId, { anyTree: true });
   const target = cell ?? scope?.focused;
   if (!scope || !target || !leafWorkspaceIds(scope.layout.tree).includes(target)) return false;
-  if (scope.workspaces.has(target)) return false;
+  if (!cell && scope.workspaces.has(target) && !isWorkspaceScopeId(scope.id)) return false;
   const expand = useTileExpand.getState();
   const now = expand.byTeam[scope.id];
   const on = now?.cell === target && now.mode === mode;
