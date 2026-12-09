@@ -5,6 +5,17 @@
 import { readFileSync } from "node:fs";
 import type { FakeMcpServer } from "../frame-security/fixtures/fake-tauri";
 import { expect, test, type MountedPane, type PaneFixtures } from "./harness";
+import {
+  batchTool,
+  expectNoTokenIn,
+  found,
+  mcpCalls,
+  mountMcpPane,
+  needsApproval,
+  needsLogin,
+  searchTool,
+  text,
+} from "./mcp-fixtures";
 
 const PANE = "codesense-docs/getting-started/content/examples/dashboards/gmail-sync.html";
 const SCHEMA =
@@ -14,45 +25,7 @@ const COLLECTION = "mcp-gmail-inbox";
 const INBOX = { query: "in:inbox" };
 const UNREAD = { query: "is:unread in:inbox" };
 
-type Props = Record<string, unknown>;
-const tool = (name: string, properties: Props, required: string[] = []) => ({
-  name,
-  description: name,
-  inputSchema: { type: "object", properties, required },
-  readOnly: true,
-});
-const searchTool = tool(
-  "search_gmail_messages",
-  {
-    query: {},
-    user_google_email: {},
-    page_size: {},
-    page_token: {},
-    include_headers: { type: "boolean" },
-  },
-  ["query"],
-);
-const batchTool = tool("get_gmail_messages_content_batch", {
-  message_ids: {},
-  user_google_email: {},
-  format: {},
-});
-const text = (value: string) => ({ content: [{ type: "text", text: value }], isError: false });
-
-/** A search answer in workspace-mcp's shape: ids, links and thread ids only. */
-function found(query: string, ids: string[]) {
-  if (!ids.length) return text(`No messages found for query: '${query}'`);
-  const lines = [`Found ${ids.length} messages matching '${query}':`, ""];
-  ids.forEach((id, i) =>
-    lines.push(
-      `  ${i + 1}. Message ID: ${id}`,
-      `     Web Link: https://mail.example/${id}`,
-      `     Thread ID: t-${id}`,
-      "",
-    ),
-  );
-  return text(lines.join("\n"));
-}
+const search = searchTool();
 
 const MAIL: Record<string, [string, string, string]> = {
   m1: ["Ada Lovelace <ada@example.com>", "Engine notes", "Tue, 08 Dec 2026 10:00:00 +0000"],
@@ -80,7 +53,7 @@ type Pass = { inbox: string[]; unread: string[] };
 /** A server whose answers move through `passes`, one pass per check (the last repeats). */
 function server(passes: Pass[]): FakeMcpServer {
   return {
-    tools: { tools: [searchTool, batchTool] },
+    tools: { tools: [search, batchTool] },
     calls: {
       search_gmail_messages: [
         { when: INBOX, results: passes.map((p) => found(INBOX.query, p.inbox)) },
@@ -103,14 +76,10 @@ function server(passes: Pass[]): FakeMcpServer {
 const mount = (
   mountPane: (path: string, fixtures?: PaneFixtures) => Promise<MountedPane>,
   mcp: NonNullable<PaneFixtures["mcp"]>,
-) => mountPane(PANE, { mcp, records: [], theme: { scheme: "light" } });
+) => mountMcpPane(mountPane, PANE, mcp, { records: [] });
 
 type Call = [string, any];
 const allCalls = (pane: MountedPane) => pane.page.evaluate(() => (window as any).calls as Call[]);
-const mcpCalls = async (pane: MountedPane) =>
-  (await allCalls(pane))
-    .filter((c) => c[0] === "mcp_call")
-    .map((c) => ({ tool: c[1].tool, args: c[1].args }));
 /** The tile's record writes, in order: `[operation, id, fields]`. */
 const writes = async (pane: MountedPane) =>
   (await allCalls(pane))
@@ -198,7 +167,7 @@ test("a row stored without headers gets them on a later check", async ({ mountPa
   // The first batch answer leaves m2 out; the next one has it.
   const pane = await mount(mountPane, {
     [SERVER]: {
-      tools: { tools: [searchTool, batchTool] },
+      tools: { tools: [search, batchTool] },
       calls: {
         search_gmail_messages: [
           { when: INBOX, results: [found(INBOX.query, ["m1", "m2"])] },
@@ -266,14 +235,7 @@ test("empty: an empty inbox syncs to no rows and an ok status", async ({ mountPa
 
 test("needs-login: no credential says so and records it in the status", async ({ mountPane }) => {
   const pane = await mount(mountPane, {
-    [SERVER]: {
-      tools: {
-        status: "error",
-        error: "needs-login",
-        message: "The google-workspace server needs the person to sign in first.",
-        server: SERVER,
-      },
-    },
+    [SERVER]: needsLogin(SERVER),
   });
   const state = pane.frame.locator("#state");
   await expect(state).toHaveAttribute("data-state", "needs-login");
@@ -287,13 +249,7 @@ test("needs-approval: an unapproved command server records needs-approval", asyn
   mountPane,
 }) => {
   const pane = await mount(mountPane, {
-    [SERVER]: {
-      tools: {
-        status: "error",
-        error: "upstream",
-        message: `${SERVER} starts a command the person has not approved; see mcp_approve`,
-      },
-    },
+    [SERVER]: needsApproval(SERVER),
   });
   await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "needs-approval");
   await expect.poll(async () => (await status(pane)).state).toBe("needs-approval");
@@ -308,7 +264,7 @@ test("error: a timeout records error, and Sync now recovers to ok", async ({ mou
   };
   const pane = await mount(mountPane, {
     [SERVER]: {
-      tools: { tools: [searchTool, batchTool] },
+      tools: { tools: [search, batchTool] },
       calls: {
         search_gmail_messages: [
           { when: INBOX, results: [timeout, found(INBOX.query, ["m1"])] },
@@ -329,8 +285,7 @@ test("error: a timeout records error, and Sync now recovers to ok", async ({ mou
 });
 
 test("the tile and its schema hold no token, and the schema stays Private", async () => {
-  const source = readFileSync(PANE, "utf8");
-  expect(source).not.toMatch(/authorization|bearer|access_token|api[_-]?key|password/i);
+  const source = expectNoTokenIn(PANE);
   expect(source).toMatch(/content="[^"]*records:write:own[^"]*"/);
   expect(source).not.toMatch(/records:(read|write):team/);
   const schema = readFileSync(SCHEMA, "utf8");

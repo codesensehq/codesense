@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The Inbox live example tile, against a fake mcp-gmail-inbox records feed: the first snapshot,
 // live deltas that add, mark read and remove rows, the sync-status states, and the setup states.
-import { readFileSync } from "node:fs";
 import { expect, test, type MountedPane, type PaneFixtures } from "./harness";
+import { expectNoTokenIn } from "./mcp-fixtures";
 
 const PANE = "codesense-docs/getting-started/content/examples/dashboards/inbox-live.html";
 const COLLECTION = "mcp-gmail-inbox";
@@ -243,9 +243,8 @@ test("a sync that is open but failing says so, not that its tile is closed", asy
 test("the tile subscribes only, writes text only, and declares records:read:own", async ({
   mountPane,
 }) => {
-  const source = readFileSync(PANE, "utf8");
+  const source = expectNoTokenIn(PANE);
   expect(source).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  expect(source).not.toMatch(/authorization|bearer|access_token|api[_-]?key|password/i);
   expect(source).toContain('<meta name="codesense:capabilities" content="records:read:own" />');
   const pane = await mount(mountPane, INBOX);
   await expect(pane.frame.locator("#list li")).toHaveCount(3);

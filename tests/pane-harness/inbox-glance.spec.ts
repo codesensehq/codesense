@@ -2,55 +2,25 @@
 // The Inbox glance example tile, against fixture MCP servers: data, empty, needs-login,
 // needs-approval, error with Retry, the headers-only fallback, and that it never handles a token
 // or a message body.
-import { readFileSync } from "node:fs";
 import type { FakeMcpServer } from "../frame-security/fixtures/fake-tauri";
 import { expect, test, type MountedPane, type PaneFixtures } from "./harness";
+import {
+  batchTool,
+  expectNoTokenIn,
+  found,
+  mcpCalls,
+  mcpServer,
+  mountMcpPane,
+  needsApproval,
+  needsLogin,
+  searchTool,
+  text,
+} from "./mcp-fixtures";
 
 const PANE = "codesense-docs/getting-started/content/examples/dashboards/inbox-glance.html";
 const SERVER = "google-workspace";
 const UNREAD = { query: "is:unread in:inbox" };
 const INBOX = { query: "in:inbox" };
-
-type Props = Record<string, unknown>;
-const tool = (name: string, properties: Props, required: string[] = []) => ({
-  name,
-  description: name,
-  inputSchema: { type: "object", properties, required },
-  readOnly: true,
-});
-const searchTool = (
-  extra: Props = { include_headers: { type: "boolean" } },
-  required = ["query"],
-) =>
-  tool(
-    "search_gmail_messages",
-    { query: {}, user_google_email: {}, page_size: {}, page_token: {}, ...extra },
-    required,
-  );
-const batchTool = tool("get_gmail_messages_content_batch", {
-  message_ids: {},
-  user_google_email: {},
-  format: {},
-});
-const text = (value: string) => ({ content: [{ type: "text", text: value }], isError: false });
-
-/** A search answer in workspace-mcp's shape; `headers` adds Subject, From, Date and a Snippet. */
-function found(query: string, messages: Array<[string, string, string, string]>, headers = true) {
-  if (!messages.length) return text(`No messages found for query: '${query}'`);
-  const lines = [`Found ${messages.length} messages matching '${query}':`, ""];
-  messages.forEach(([id, from, subject, date], i) => {
-    lines.push(`  ${i + 1}. Message ID: ${id}`);
-    if (headers)
-      lines.push(
-        `     Subject: ${subject}`,
-        `     From: ${from}`,
-        `     Date: ${date}`,
-        "     Snippet: BODY-PREVIEW-NEVER-SHOWN",
-      );
-    lines.push(`     Web Link: https://mail.example/${id}`, `     Thread ID: t-${id}`, "");
-  });
-  return text(lines.join("\n"));
-}
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toUTCString();
 const NEWEST: Array<[string, string, string, string]> = [
@@ -64,21 +34,13 @@ const unread = (n: number) =>
     false,
   );
 
-function server(calls: FakeMcpServer["calls"], tools = [searchTool(), batchTool]): FakeMcpServer {
-  return { tools: { tools }, calls };
-}
+const server = (calls: FakeMcpServer["calls"], tools = [searchTool(), batchTool]) =>
+  mcpServer(calls, tools);
 
 const mount = (
   mountPane: (path: string, fixtures?: PaneFixtures) => Promise<MountedPane>,
   mcp: NonNullable<PaneFixtures["mcp"]>,
-) => mountPane(PANE, { mcp, theme: { scheme: "light" } });
-
-const mcpCalls = (pane: MountedPane) =>
-  pane.page.evaluate(() =>
-    (window as any).calls
-      .filter((c: [string, unknown]) => c[0] === "mcp_call")
-      .map((c: [string, any]) => ({ tool: c[1].tool, args: c[1].args })),
-  );
+) => mountMcpPane(mountPane, PANE, mcp);
 
 test("data: the unread count and the newest messages, then Refresh fetches again", async ({
   mountPane,
@@ -134,14 +96,7 @@ test("empty: an empty inbox says so", async ({ mountPane }) => {
 
 test("needs-login: no credential asks for mcp_login", async ({ mountPane }) => {
   const pane = await mount(mountPane, {
-    [SERVER]: {
-      tools: {
-        status: "error",
-        error: "needs-login",
-        message: "The google-workspace server needs the person to sign in first.",
-        server: SERVER,
-      },
-    },
+    [SERVER]: needsLogin(SERVER),
   });
   const state = pane.frame.locator("#state");
   await expect(state).toHaveAttribute("data-state", "needs-login");
@@ -152,13 +107,7 @@ test("needs-login: no credential asks for mcp_login", async ({ mountPane }) => {
 
 test("needs-approval: an unapproved command server asks for mcp_approve", async ({ mountPane }) => {
   const pane = await mount(mountPane, {
-    [SERVER]: {
-      tools: {
-        status: "error",
-        error: "upstream",
-        message: `${SERVER} starts a command the person has not approved; see mcp_approve`,
-      },
-    },
+    [SERVER]: needsApproval(SERVER),
   });
   const state = pane.frame.locator("#state");
   await expect(state).toHaveAttribute("data-state", "needs-approval");
@@ -263,8 +212,7 @@ test("without include_headers it reads headers only, never a body", async ({ mou
 });
 
 test("the tile holds no token and asks for none", async ({ mountPane }) => {
-  const source = readFileSync(PANE, "utf8");
-  expect(source).not.toMatch(/authorization|bearer|access_token|api[_-]?key|password/i);
+  expectNoTokenIn(PANE);
   const pane = await mount(mountPane, {
     [SERVER]: server({
       search_gmail_messages: [
