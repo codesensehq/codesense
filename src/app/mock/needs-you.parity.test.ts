@@ -50,6 +50,7 @@ import {
 } from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
 import { waitingBySession, waitingLine } from "@/features/viewer/lib/agent-waiting";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /** Each count read the app has had answered. */
 const counted = vi.hoisted(() => ({ reads: 0 }));
