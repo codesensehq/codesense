@@ -177,7 +177,7 @@ it.each(["private", "team"] as const)(
     expect(frame.effectiveGrant).toEqual(SLOT_GRANT_CEILINGS["right-pane"]);
     expect(
       (await api.records.collections()).map((collection: { name: string }) => collection.name),
-    ).toEqual(["notes", "care"]);
+    ).toEqual(["notes", "care", "mcp-gmail-inbox"]);
   },
 );
 

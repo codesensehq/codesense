@@ -89,6 +89,11 @@ the [`routine`](skills/routine/SKILL.md) skill.
   any MCP server returns, metadata columns only. The start for a server with no example of its
   own: set `SERVER` and its `mcp:call:` capability, and `TOOL` and `ARGS` if it should not pick a
   `list_*` tool. See "A tile over an MCP server" in [Have an agent build a dashboard](../handbook/guides/agent-builds-dashboard.md).
+- [`gmail-sync.html`](dashboards/gmail-sync.html): while it is open, keeps your newest inbox
+  messages' metadata in the Private records collection `mcp-gmail-inbox`
+  ([schema](dashboards/schema/mcp-gmail-inbox.yaml)), writing only the rows that change, so a
+  page that subscribes to it updates within seconds. See
+  [A live inbox](../arc-j-mcp/mcp-servers-in-a-tile.html#live-inbox).
 
 Reference dashboards that rebuild built-in panes with only the public bridge and the
 dashboard kit (`window.codesense.kit` and the `cs-` classes every live page gets):

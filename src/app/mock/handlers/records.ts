@@ -24,6 +24,15 @@ const collections: Collection[] = [
     options: { humanOnly: ["delete"] },
   },
   { name: "care", scope: "team", id: "slug", fields: {}, order: [], options: { humanOnly: [] } },
+  // The Gmail sync example's collection (examples/dashboards/schema/mcp-gmail-inbox.yaml).
+  {
+    name: "mcp-gmail-inbox",
+    scope: "private",
+    id: "slug",
+    fields: { unread: { type: "yes-no" }, unreadCount: { type: "number" } },
+    order: ["date desc"],
+    options: { humanOnly: [] },
+  },
 ];
 
 const attribution = new Set(["updatedAt", "updatedBy"]);

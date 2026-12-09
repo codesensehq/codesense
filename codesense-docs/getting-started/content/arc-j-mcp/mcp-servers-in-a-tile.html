@@ -152,6 +152,76 @@
         </p>
       </section>
 
+      <section
+        data-search="Live inbox: Gmail sync tile, records collection mcp-gmail-inbox, subscribe, sync-status"
+        id="live-inbox"
+      >
+        <h2>A live inbox: sync into records</h2>
+        <p>
+          Inbox glance loads only when you ask. For an inbox that updates within seconds of new
+          mail, split the work in two. The <a href="../examples/dashboards/gmail-sync.html">Gmail sync</a>
+          tile reads the server and writes into your Private records. Any page that subscribes to
+          those records redraws on each change, without polling.
+        </p>
+        <ol>
+          <li>
+            Copy
+            <a href="../examples/dashboards/schema/mcp-gmail-inbox.yaml"><code>schema/mcp-gmail-inbox.yaml</code></a>
+            to <code>schema/mcp-gmail-inbox.yaml</code> in your <strong>Private</strong> content.
+            Never put it in team content: a team collection is committed to the team's repository,
+            where every teammate can read your senders and subjects.
+          </li>
+          <li>
+            Copy <code>gmail-sync.html</code> into your Private content, set
+            <code>USER_EMAIL</code>, and open it beside the page that shows the inbox, in the same
+            workspace. Keep it open: <strong>updates are live only while the Gmail sync tile is
+            open.</strong> When it is closed, pages show the last synced state.
+          </li>
+          <li>
+            The page that shows the inbox subscribes to the collection:
+          </li>
+        </ol>
+        <pre><code>&lt;meta name="codesense:capabilities" content="records:read:own" /&gt;
+cs.subscribe('records', {collection: 'mcp-gmail-inbox', onChange: render})
+  .then(render);</code></pre>
+        <p>
+          Each message is one record, its id the Gmail message id, with the fields
+          <code>threadId</code>, <code>from</code>, <code>subject</code>, <code>date</code> (an ISO
+          8601 instant), <code>unread</code> and <code>labels</code>, and an empty body. One more
+          record, <code>sync-status</code>, holds <code>state</code> (<code>ok</code>,
+          <code>needs-login</code>, <code>needs-approval</code>, <code>needs-setup</code> or
+          <code>error</code>), a short <code>message</code> saying what to do,
+          <code>lastSyncAt</code> and <code>unreadCount</code>.
+        </p>
+        <p>
+          While open, the sync checks every 15 seconds. Each check is two searches for message ids
+          only, never with <code>include_headers</code>, which also returns a snippet of each body.
+          It then fetches headers only for ids it hasn't seen, with <code>format: "metadata"</code>.
+          It writes only rows that changed: a new message, a message read or unread, or one that
+          left the newest 25. A quiet inbox makes no writes. After an error it waits longer each
+          time, up to five minutes, and <em>Sync now</em> tries again at once. Private records keep
+          their history in your local Private repository, which is never pushed.
+        </p>
+        <p>
+          <strong>From shared team content.</strong> An inbox page in team content can read your
+          Private <code>mcp-gmail-inbox</code> collection when:
+        </p>
+        <ul>
+          <li>your dashboard policy is <em>Open</em>, the default;</li>
+          <li>the team is in the same org as your Private space; and</li>
+          <li>
+            the collection is declared only in Private. A name declared in both places is ambiguous.
+          </li>
+        </ul>
+        <p>
+          It reads your own records, so each teammate who opens it sees their own inbox. The
+          <em>Team-safe</em> policy keeps Private records out of team pages, so there the page
+          cannot read the collection, even with a per-dashboard grant. The Gmail sync tile can
+          also run from team content, where it calls only the tools in the server's
+          <code>read_tools</code>, so list both tools there.
+        </p>
+      </section>
+
       <p style="margin-top: 24px">
         <a href="./index.html">← Arc J index</a> · Previous:
         <a href="./adding-the-mcp-to-your-agent.html">Adding the MCP to your agent</a>
