@@ -5,6 +5,9 @@ import { Maximize2, X } from "lucide-react";
 import { isForemanAgent, openForeman } from "@/features/foreman/open-foreman";
 import { FOREMAN_TEAM, useForemanThread } from "@/features/foreman/use-foreman-thread";
 import { RemoteServerUpdateAction } from "@/features/viewer/components/remote-server-update";
+import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
+import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { openPinnedTile } from "@/features/viewer/lib/tile-key-actions";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
@@ -34,7 +37,7 @@ import { threadOf } from "../lib/chat-core";
 import { useAgentConversation } from "../hooks/use-agent-conversation";
 import { useAgentPins } from "../hooks/use-agent-pins";
 import { usePersonPins } from "../hooks/use-person-pins";
-import { capLabel, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
+import { capLabel, pinSaidOf, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
 import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { useDeliveryMarks } from "../hooks/use-delivery-marks";
@@ -311,15 +314,27 @@ export function ChatOverlay({
       : (messages.find((x) => x.id === id && (!team || sameTeam(x.team, team))) ?? null);
   // What a pin's message says: the thread's own row, else what the pins read says it is (a
   // concurrent seat's mail, which this seat's thread leaves out).
-  const saidOf = (p: AgentPin) => pinnedMessage(p.messageId) ?? p.message;
+  const saidOf = (p: AgentPin) => pinnedMessage(p.messageId) ?? pinSaidOf(p);
   // A pin is named as its message: an HTML one by its summary, title or heading, never markup.
+  // A tile pin is named as its tab.
   const pinTitle = (p: AgentPin) => {
+    if (p.tile) return tabFaceOfKey(p.tile.key).name;
     const m = saidOf(p);
     return pinTitleOf(m, labelOf(dir, m.from));
   };
-  // A pin sent without a preview (the person's) shows its message: quoted text or a page name.
+  // A pin sent without a preview shows its message: quoted text or a page name. A tile pin
+  // shows its tab's icon and who pinned it.
   const ownCard = (p: AgentPin): OwnPinCard | null => {
     if (p.preview) return null;
+    if (p.tile) {
+      const face = tabFaceOfKey(p.tile.key);
+      const Icon = KIND_ICONS[face.kind];
+      return {
+        kind: "tile",
+        meta: `Pinned by ${whoPinned(p.pinnedBy, (from) => labelOf(dir, from))}`,
+        icon: face.icon ?? <Icon size={12} />,
+      };
+    }
     const m = saidOf(p);
     const who = labelOf(dir, m.from);
     const at = formatClock(m.createdAtMs);
@@ -344,7 +359,11 @@ export function ChatOverlay({
     sender: senderOf,
     labelOf: (from) => labelOf(dir, from),
     titleOf: (p) => p.preview?.shortName || pinTitle(p),
-    ownOf: (p) => ownCard(p)?.kind ?? null,
+    // The chooser draws a tile pin as a name card.
+    ownOf: (p) => {
+      const kind = ownCard(p)?.kind ?? null;
+      return kind === "tile" ? "name" : kind;
+    },
     onShowPins: () => {
       const first = pins[0];
       if (first) pinRefs.current.get(first.messageId)?.focus();
@@ -559,7 +578,10 @@ export function ChatOverlay({
                 replacing={personPins?.replacing === p.messageId}
                 tall={tall}
                 open={p.messageId === openPin}
-                onOpen={() => openAgentPin(p.messageId)}
+                // A tile pin opens its tile; a message pin opens in the sheet.
+                onOpen={() =>
+                  p.tile ? openPinnedTile(teamKey, p.tile.key) : openAgentPin(p.messageId)
+                }
                 onUnpin={
                   personPins ? () => personPins.unpinPin(p, pinnedMessage(p.messageId)) : undefined
                 }

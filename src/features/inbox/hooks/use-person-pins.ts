@@ -21,6 +21,7 @@ import {
   capNote,
   chooserHeading,
   liveText,
+  pinSaidOf,
   pinTitleOf,
   pinnedAtLine,
   pinnedMeanwhileText,
@@ -143,26 +144,28 @@ type Open = PinChooserState<AgentPin> & {
 
 /** A pin's message that is not in the thread (a concurrent seat's mail), as the row the Undo
  *  note keeps: the pin's own record of it. */
-const standIn = (pin: AgentPin, team: InboxTeam): ConversationMessage =>
-  ({
+const standIn = (pin: AgentPin, team: InboxTeam): ConversationMessage => {
+  const said = pinSaidOf(pin);
+  return {
     id: pin.messageId,
     team,
-    from: pin.message.from,
-    fromName: pin.message.from,
+    from: said.from,
+    fromName: said.from,
     to: null,
     toName: null,
     toRole: null,
-    text: pin.message.text,
-    contentType: pin.message.contentType ?? null,
-    createdAtMs: pin.message.createdAtMs,
+    text: said.text,
+    contentType: said.contentType ?? null,
+    createdAtMs: said.createdAtMs,
     archivedAtMs: null,
     inReplyTo: null,
     via: null,
     replyTo: null,
-    summary: pin.message.summary ?? null,
+    summary: said.summary ?? null,
     unread: false,
     delivery: null,
-  }) as ConversationMessage;
+  } as ConversationMessage;
+};
 
 /**
  * The person pins a chat's messages into its agent thread (saved agent + story) in `team`'s

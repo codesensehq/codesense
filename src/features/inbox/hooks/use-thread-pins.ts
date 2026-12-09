@@ -2,7 +2,7 @@
 import type { AgentPin } from "@/tauri/commands";
 import type { ConversationMessage } from "../api";
 import type { InboxView } from "../components/inbox-view-context";
-import { pinTitleOf } from "../lib/person-pins";
+import { pinSaidOf, pinTitleOf } from "../lib/person-pins";
 import { HUMAN, isRoleKey, labelOf } from "../model";
 import { useAgentPins } from "./use-agent-pins";
 import { useInboxSessions } from "./use-inbox-sessions";
@@ -30,7 +30,7 @@ export function useThreadPins(
     : null;
   const storyId = session?.story ?? null;
   const { pins, apply } = useAgentPins(team, agentId, storyId);
-  const saidOf = (p: AgentPin) => messages.find((x) => x.id === p.messageId) ?? p.message;
+  const saidOf = (p: AgentPin) => messages.find((x) => x.id === p.messageId) ?? pinSaidOf(p);
   return usePersonPins({
     team,
     agentId,
@@ -46,7 +46,7 @@ export function useThreadPins(
       const m = saidOf(p);
       return pinTitleOf(m, labelOf(view.dir, m.from));
     },
-    ownOf: (p) => (saidOf(p).contentType === "html" ? "name" : "quote"),
+    ownOf: (p) => (p.tile || saidOf(p).contentType === "html" ? "name" : "quote"),
     onShowPins: () => view.goTo(key),
   });
 }

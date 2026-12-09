@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { forwardRef } from "react";
+import { forwardRef, type ReactNode } from "react";
 import { LayoutDashboard, PinOff, Quote } from "lucide-react";
 
 import type { AgentPin, AgentPinChart, AgentPinStatus } from "@/tauri/commands";
@@ -53,11 +53,13 @@ function Chart({ chart }: { chart: AgentPinChart }) {
 /**
  * What a pin sent without a preview (the person's) shows of its message: a quote card for
  * text (its first sentence as the title, then who said it, when and who pinned it, then the
- * rest quoted), or a name card for HTML ("Dashboard from <sender> · <time>").
+ * rest quoted), a name card for HTML ("Dashboard from <sender> · <time>"), or a tile card for
+ * a tile pin: its tab's icon and name.
  */
 export type OwnPinCard =
   | { kind: "quote"; meta: string; rest: string }
-  | { kind: "name"; meta: string };
+  | { kind: "name"; meta: string }
+  | { kind: "tile"; meta: string; icon: ReactNode };
 
 /**
  * One pin, drawn as the preview its agent sent: a status dot, its short name (else `title`),
@@ -119,7 +121,16 @@ export const PinPreview = forwardRef<
     </>
   );
   if (!pin.preview && own) {
+    // A tile pin wears its tab's icon.
     const Glyph = own.kind === "quote" ? Quote : LayoutDashboard;
+    const glyph =
+      own.kind === "tile" ? (
+        <span className="ibx-pk-g" aria-hidden>
+          {own.icon}
+        </span>
+      ) : (
+        <Glyph className="ibx-pk-g" aria-hidden size={12} />
+      );
     return withUnpin(
       <button
         ref={ref}
@@ -132,7 +143,7 @@ export const PinPreview = forwardRef<
         onClick={onOpen}
         {...isNew}
       >
-        <Glyph className="ibx-pk-g" aria-hidden size={12} />
+        {glyph}
         <span className="ibx-pk-t" title={title}>
           {title}
         </span>

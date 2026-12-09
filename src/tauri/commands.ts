@@ -1231,8 +1231,19 @@ export interface AgentPin {
   preview?: AgentPinPreview;
   /** When the preview was last sent, so a pin that stops updating can say since when. */
   previewAtMs?: number;
-  /** What its message says, so every seat of the thread names the pin, its own mail or not. */
-  message: AgentPinMessage;
+  /** What its message says, so every seat of the thread names the pin, its own mail or not.
+   *  Absent on a tile pin. */
+  message?: AgentPinMessage;
+  /** The tile a tile pin opens; its `messageId` is negative. Absent on a message pin. */
+  tile?: AgentPinTile;
+}
+
+/** A pinned tile: its tile key (the ref `tile_open` takes) and the name and kind the engine
+ *  read from it. Mirror of Rust `PinnedTile`. */
+export interface AgentPinTile {
+  key: string;
+  name: string;
+  kind: string;
 }
 
 /** A pinned message as its pin names it: its sender (a handle) and time, how it renders, its
