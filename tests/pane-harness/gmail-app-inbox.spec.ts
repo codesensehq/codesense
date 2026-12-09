@@ -281,14 +281,14 @@ test("agents drive the tile with gmail.open and gmail.filter", async ({ mountPan
   const { frame } = pane;
   await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
 
-  expect(await (pane as any).act("gmail.open", { messageId: "m20" })).toEqual({ ok: true });
+  expect(await pane.act("gmail.open", { messageId: "m20" })).toEqual({ ok: true });
   const highlighted = frame.locator("#thread .msg.hl");
   await expect(highlighted).toHaveAttribute("data-id", "m20");
   expect((await lastView(pane, "gmail-messages")).selected).toBe("m20");
 
-  expect(
-    await (pane as any).act("gmail.filter", { query: "has:attachment", label: "inbox" }),
-  ).toEqual({ ok: true });
+  expect(await pane.act("gmail.filter", { query: "has:attachment", label: "inbox" })).toEqual({
+    ok: true,
+  });
   const search = (await reads(pane)).filter((r) => r.tool === "search_gmail_messages").pop()!;
   expect(search.args.query).toBe("in:inbox has:attachment");
   await expect(frame.locator("#q")).toHaveValue("has:attachment");
@@ -296,7 +296,7 @@ test("agents drive the tile with gmail.open and gmail.filter", async ({ mountPan
   expect(view.state.filter).toEqual({ query: "has:attachment", label: "inbox", tab: "important" });
   expect(view.rows.map((r: { id: string }) => r.id)).toEqual(await listIds(pane));
 
-  const refused = await (pane as any).act("gmail.archive", {});
+  const refused = await pane.act("gmail.archive", {});
   expect(refused.ok).toBe(false);
   expect(String(refused.error)).toMatch(/does not handle/);
 });
