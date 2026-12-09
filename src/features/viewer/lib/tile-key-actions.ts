@@ -1865,6 +1865,17 @@ export function restoreMinimizedGroup(
 }
 
 /**
+ * A tile pin's click: `key` shown and focused. A minimized group holding it comes back first;
+ * else an open tile shows it where it is, and one not open opens as a tab of the focused tile
+ * (the agent's own, when its chat was clicked). False with tiles off.
+ */
+export function openPinnedTile(scopeId: TileScopeId, key: string): boolean {
+  const parked = minimizedGroupsOf(scopeId).find((group) => group.tabs.includes(key));
+  if (parked) restoreMinimizedGroup(scopeId, parked);
+  return openKeyInTiles(scopeId, key);
+}
+
+/**
  * The × of a minimized group's chip: closes its tabs as Close tile does, after the same ask for
  * them all (a cancel keeps the group parked). It comes back unrecorded for that, then closes.
  */

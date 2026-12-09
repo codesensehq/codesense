@@ -3,6 +3,7 @@
 // its pin previews, the note at the cap and what the live region says. The words live in
 // chat-core, so the overlay, the Inbox and the kit's chat say the same thing.
 
+import type { AgentPin, AgentPinMessage } from "@/tauri/commands";
 import {
   PIN_CAP,
   PIN_REPLACE_FAILED,
@@ -37,6 +38,19 @@ const squash = (text: string) => text.replace(/\s+/g, " ").trim();
  */
 export function pinTitleOf(m: Said, sender: string): string {
   return coreTitle(m, sender);
+}
+
+/** What a pin says, as its message would: a message pin's own record, a tile pin's tile name,
+ *  from whoever pinned it, when. */
+export function pinSaidOf(p: AgentPin): AgentPinMessage {
+  return (
+    p.message ?? {
+      from: p.pinnedBy,
+      createdAtMs: p.pinnedAtMs,
+      text: p.tile?.name ?? "",
+      contentType: "plain",
+    }
+  );
 }
 
 /** A plain message's pin preview: its title, then the rest of the message, quoted. */

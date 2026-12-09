@@ -54,31 +54,16 @@ test.describe("tile chrome popovers", () => {
     await expect(page.getByRole("heading", { name: "Fix login timeout", level: 1 })).toBeVisible();
   });
 
-  test("an agent tab's caption has no story button; its chat pins the story first", async ({
+  test("an agent tab's caption has no story button, and its chat pins no story card", async ({
     page,
   }) => {
     await expect(page.getByTestId(`terminal-grid-caption-story-${TAB}`)).toHaveCount(0);
-    const pin = page.getByTestId("chat-overlay-story-pin");
-    await expect(pin).toBeVisible();
-    await expect(pin).toHaveAccessibleName(/^Story BUG-142, Fix login timeout/);
-    const first = page.locator(".ibx-ov-pins > *").first();
-    await expect(first).toHaveAttribute("data-testid", "chat-overlay-story-pin");
-  });
-
-  test("the story opens in the chat's place; Esc closes it, focus back on the pin", async ({
-    page,
-  }) => {
-    const pin = page.getByTestId("chat-overlay-story-pin");
-    await pin.click();
-    const sheet = page.getByTestId("chat-overlay-story-sheet");
-    await expect(sheet.getByRole("heading", { name: "Fix login timeout", level: 1 })).toBeVisible();
-    await expect(pin).toHaveAttribute("aria-expanded", "true");
-    expect(overlaps(await rect(sheet), await rect(pin))).toBe(false);
-    await sheet.focus();
-    await page.keyboard.press("Escape");
-    await expect(sheet).toBeHidden();
-    await expect(pin).toBeFocused();
-    await expect(pin).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("chat-overlay")).toBeVisible();
+    await expect(page.getByTestId("chat-overlay-story-pin")).toHaveCount(0);
+    // The row holds only what the agent pinned.
+    const chips = page.locator(".ibx-ov-pins .ibx-pk");
+    for (const chip of await chips.all())
+      await expect(chip).toHaveAttribute("data-testid", /^chat-overlay-pin-/);
   });
 
   test("hovering a caption's name shows no hover card", async ({ page }) => {

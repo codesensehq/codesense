@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-09T03:37:21.387Z",
+  "generatedAt": "2026-12-09T21:03:52.699Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 103,
+  "totalCount": 102,
   "groups": [
     {
       "slug": "global",
@@ -225,13 +225,6 @@
       "label": "Workspace",
       "scope": "Fires when a story workspace is focused in the active team.",
       "shortcuts": [
-        {
-          "id": "viewer.toggle-story-hud",
-          "label": "Toggle Story in Chat",
-          "mac": "⌘⇧H",
-          "winLinux": "Ctrl+Shift+H",
-          "menu": "Story pin in an agent tab's chat (on a shell tab: Open story in viewer in its caption)"
-        },
         {
           "id": "viewer.toggle-story-hud-size",
           "label": "Open Story in Viewer",

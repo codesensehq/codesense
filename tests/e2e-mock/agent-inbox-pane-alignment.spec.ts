@@ -255,19 +255,19 @@ test.describe("the agent's chat at any pane size", () => {
   }
 });
 
-/** The design's measure of a short pane: the thread keeps this much room (and this many lines
- *  of message text, at the text's own line height) with the lead's 2 pins showing. The lead
- *  works in a story workspace, so its story leads the row: where the row is too narrow for three
- *  chips (250 wide) or lists a row per pin (300 wide), the story costs the thread one row. */
-/** The row's chips: the agent's pins and the story's. */
-const CHIPS = '[data-testid^="chat-overlay-pin-"], [data-testid="chat-overlay-story-pin"]';
+/** The design's measure of a short pane: the thread keeps at least this much room (and this many
+ *  lines of message text, at the text's own line height) with the lead's 2 pins showing. The
+ *  lead works in a story workspace, but its chat pins only what the agent pinned: no story chip
+ *  leads the row. */
+/** The row's chips: the agent's pins. */
+const CHIPS = '[data-testid^="chat-overlay-pin-"]';
 const ROOM = [
   // The composer's emoji button costs the two sizes below a pixel or two (99.6 and 393.4 px).
   { w: 250, h: 250, px: 99, lines: 5 },
   // The pins' line of chips sits above the thread, never in a column beside it, so the chat keeps
   // the pane's whole width; the line costs the thread one chip row of height.
   { w: 900, h: 250, px: 145, lines: 8 },
-  // The taller sizes keep the room they had, less the story's row where pins are rows.
+  // The taller sizes keep at least the room they had beside a story chip's row.
   { w: 300, h: 700, px: 393, lines: 0 },
   { w: 640, h: 480, px: 257, lines: 0 },
 ] as const;
@@ -292,7 +292,7 @@ test.describe("the thread keeps its room", () => {
       await expect(chat).toHaveAttribute("data-width", /.+/);
       const pins = chat.locator('[data-testid^="chat-overlay-pin-"]');
       await expect(pins).toHaveCount(2);
-      await expect(chat.getByTestId("chat-overlay-story-pin")).toHaveCount(1);
+      await expect(chat.getByTestId("chat-overlay-story-pin")).toHaveCount(0);
       const room = await chat.evaluate((root, chips) => {
         const wrap = root.querySelector<HTMLElement>(".ibx-scrollwrap")!;
         const text = root.querySelector<HTMLElement>(".ibx-m .bub")!;
@@ -308,25 +308,23 @@ test.describe("the thread keeps its room", () => {
           px: wrap.getBoundingClientRect().height,
           lines:
             wrap.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight),
-          // The story's chip counts: it is the row's first.
           rows: new Set([...root.querySelectorAll<HTMLElement>(chips)].map((c) => c.offsetTop))
             .size,
         };
       }, CHIPS);
       expect(room.px, JSON.stringify(room.strip)).toBeGreaterThanOrEqual(size.px);
       expect(room.lines).toBeGreaterThanOrEqual(size.lines);
-      // On the one-line strip, the story and the first pin share a row and the second wraps.
-      if (size.w === 250) expect(room.rows, JSON.stringify(room.strip)).toBe(2);
+      // On the one-line strip, the two pins take at most two rows.
+      if (size.w === 250) expect(room.rows, JSON.stringify(room.strip)).toBeLessThanOrEqual(2);
       await expect(chat.locator(".ibx-comp textarea")).toBeInViewport();
     });
   }
 
   // A sheet opened in a short pane takes the thread's place: it gets at least the room the
-  // thread had, and the composer stays. An agent's pin opens one as the story's does.
+  // thread had, and the composer stays.
   for (const size of ROOM.filter((r) => r.h === 250)) {
     for (const [what, opener] of [
       ["an agent pin's", '[data-testid^="chat-overlay-pin-"]'],
-      ["the story's", '[data-testid="chat-overlay-story-pin"]'],
     ] as const) {
       test(`${size.w} × ${size.h}: ${what} sheet takes the thread's place, at least ${size.px} px`, async ({
         page,

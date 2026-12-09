@@ -7,6 +7,7 @@ import {
   capLabel,
   firstWords,
   liveText,
+  pinSaidOf,
   pinTitleOf,
   quoteOf,
   whoPinned,
@@ -114,5 +115,22 @@ describe("the chooser's words", () => {
     expect(pins.UNDO_GONE).toBe(core.PIN_UNDO_GONE);
     expect(core.pinReplacedText("you", "Tests")).toBe("Replaced your pin “Tests”.");
     expect(core.pinReplacedText("Story lead", "Tests")).toBe("Replaced Story lead's pin “Tests”.");
+  });
+});
+
+describe("pinSaidOf", () => {
+  const base = { messageId: 7, position: 0, pinnedBy: "lead", pinnedAtMs: 5 };
+  it("is a message pin's own record", () => {
+    const message = { from: "dev", createdAtMs: 1, text: "build is green" };
+    expect(pinSaidOf({ ...base, message })).toBe(message);
+  });
+  it("names a tile pin by its tile, from whoever pinned it, when", () => {
+    const tile = { key: "doc:acme:core/q3.xlsx", name: "q3.xlsx", kind: "doc" };
+    expect(pinSaidOf({ ...base, messageId: -7, tile })).toEqual({
+      from: "lead",
+      createdAtMs: 5,
+      text: "q3.xlsx",
+      contentType: "plain",
+    });
   });
 });

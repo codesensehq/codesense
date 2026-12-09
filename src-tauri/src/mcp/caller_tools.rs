@@ -82,15 +82,47 @@ pub(crate) async fn react(
     )
 }
 
+/// What a pin call names, as far as it can be read from its params alone: a message or tile
+/// key, or a file whose tile ref the handler still has to look up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PinAsked {
+    Target(agent_inbox::pins::PinTarget),
+    File(String),
+}
+
+/// Read what `params` pins: exactly one of `message_id` and `tile`, and a tile names one of
+/// `key` and `path`.
+pub(crate) fn pin_target(params: &crate::mcp::handler::PinParams) -> Result<PinAsked, String> {
+    use agent_inbox::pins::PinTarget;
+    match (params.message_id, &params.tile) {
+        (Some(id), None) => Ok(PinAsked::Target(PinTarget::Message(id))),
+        (None, Some(tile)) => match (&tile.key, &tile.path) {
+            (Some(key), None) => Ok(PinAsked::Target(PinTarget::Tile(key.clone()))),
+            (None, Some(path)) => Ok(PinAsked::File(path.clone())),
+            _ => Err("tile takes one of key or path".into()),
+        },
+        _ => Err("pin takes one of message_id or tile".into()),
+    }
+}
+
+/// A pin call refused before it reached the thread.
+pub(crate) fn pin_invalid(message: String) -> Result<CallToolResult, ErrorData> {
+    let result = agent_inbox::pins::PinResult::Invalid { message };
+    ok_json(
+        serde_json::to_value(result).map_err(|e| ErrorData::internal_error(e.to_string(), None))?,
+    )
+}
+
 pub(crate) async fn pin(
     host: &dyn InboxHost,
     caller: Caller<'_>,
+    target: agent_inbox::pins::PinTarget,
     params: crate::mcp::handler::PinParams,
 ) -> Result<CallToolResult, ErrorData> {
     let result = agent_inbox::pins::pin_request(
         host,
         caller,
-        params.message_id,
+        target,
         params.position,
         params.preview,
         if params.restore == Some(true) {

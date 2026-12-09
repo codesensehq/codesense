@@ -98,6 +98,11 @@ vi.mock("../lib/agent-full-view", async (orig) => ({
   ...(await orig<typeof import("../lib/agent-full-view")>()),
   openAgentFullView: openFullView,
 }));
+const openTile = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openPinnedTile: openTile,
+}));
 
 // Stub the real markdown viewer so the chat doesn't pull in its render pipeline.
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({ MarkdownViewer: () => null }));
@@ -3051,5 +3056,63 @@ describe("ChatOverlay: an agent's pins start empty", () => {
     );
     expect(screen.queryByRole("group", { name: /^Pinned/ })).toBeNull();
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+});
+
+// An agent pins a tile (a file to review) as well as a message, and keeps a status pin up to
+// date by sending it again with a new preview.
+describe("ChatOverlay: tile pins and status updates", () => {
+  const usePins = (pins: AgentPin[]) =>
+    vi
+      .mocked(invoke)
+      .mockImplementation(async (cmd: string) =>
+        cmd === "agent_pins"
+          ? { status: "pins", ...TEAM, agentId: "builtin/claude", storyId: "BUG-142", pins }
+          : undefined,
+      );
+  const changed = () =>
+    act(() =>
+      listeners
+        .get(AGENT_PINS_CHANGED_EVENT)
+        ?.forEach((h) =>
+          h({ payload: { ...TEAM, agentId: "builtin/claude", storyId: "BUG-142" } }),
+        ),
+    );
+  const key = "doc:acme:core/reports/q3.xlsx";
+  const SHEET: AgentPin = {
+    messageId: -42,
+    position: 0,
+    pinnedBy: LEAD,
+    pinnedAtMs: NOW,
+    tile: { key, name: "q3.xlsx", kind: "doc" },
+  };
+
+  it("a tile pin shows its tab's name and opens its tile, not the sheet", async () => {
+    openTile.mockClear();
+    usePins([SHEET]);
+    await renderOverlay(640, 480);
+    const pin = await screen.findByTestId("chat-overlay-pin--42");
+    expect(pin).toHaveAttribute("data-own", "tile");
+    expect(pin).toHaveTextContent("q3.xlsx");
+    expect(pin).toHaveTextContent("Pinned by");
+    fireEvent.click(pin);
+    expect(openTile).toHaveBeenCalledWith(TEAM_KEY, key);
+    expect(screen.getByTestId("chat-overlay").querySelector(".ibx-ov-sheet")).toBeNull();
+    // Closed or minimized meanwhile, the pin stays; a second click opens it again.
+    fireEvent.click(pin);
+    expect(openTile).toHaveBeenCalledTimes(2);
+  });
+
+  it("a status pin's new preview redraws the same pin in place, not as a new one", async () => {
+    usePins([PINS[0]!]);
+    await renderOverlay(640, 480);
+    const pin = await screen.findByTestId("chat-overlay-pin-3");
+    expect(pin).toHaveTextContent("5 of 5");
+    usePins([{ ...PINS[0]!, preview: { ...PINS[0]!.preview, value: "6 of 6" } }]);
+    changed();
+    await waitFor(() => expect(pin).toHaveTextContent("6 of 6"));
+    // The same element, never unmounted, and not marked as just pinned.
+    expect(screen.getByTestId("chat-overlay-pin-3")).toBe(pin);
+    expect(pin).not.toHaveAttribute("data-new");
   });
 });
