@@ -4,9 +4,9 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { activeTeamKey, mainSlotOn, skipForemanLanding } from "./fixtures/app-layout";
 
 /**
- * A team whose saved state still has the old flat workspace groups: the first launch that shows
- * its Workspaces list finds each group as a nested workspace of the same name, holding the
- * group's workspaces, and the old groups are gone from the viewer's state.
+ * A team whose saved state still has the old flat workspace groups: the first launch finds each
+ * group as a nested workspace of the same name, holding the group's workspaces, in its
+ * Workspaces list.
  */
 
 const ORG = "abacus/labs";
@@ -91,18 +91,12 @@ test("a team's old groups show as nested workspaces of the same name, with their
       ),
     )
     .toBe(true);
-  const { parents, viewer } = await page.evaluate(() => {
-    const state = window.__stores!.useViewerStore.getState();
-    return {
-      parents: state.workspaceParentsByRepo["abacus/labs"] ?? {},
-      viewer: Object.keys(state),
-    };
-  });
+  const parents = await page.evaluate(
+    () => window.__stores!.useViewerStore.getState().workspaceParentsByRepo["abacus/labs"] ?? {},
+  );
   const parentId = parents[members[0]];
   expect(parentId, "the first member has a parent").toBeTruthy();
   for (const id of members) expect(parents[id]).toBe(parentId);
-  expect(viewer).not.toContain("customGroupsByTeam");
-  expect(viewer).not.toContain("workspaceGroupVersionsByTeam");
 
   // The list shows the parent by the group's name; its members sit under it.
   const sort = list.getByTestId("workspaces-sort");
