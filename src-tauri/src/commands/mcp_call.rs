@@ -6,6 +6,7 @@
 //! command failure.
 //!
 //! `codesense` calls never come here: the bridge runs the twinned page verb itself.
+use crate::dashboard_stream::frame::FrameTeam;
 use crate::verbs::mcp_call::{self, HubOp};
 use crate::verbs::mcp_call_error::McpCallError;
 use serde_json::{json, Value};
@@ -29,26 +30,55 @@ fn granted_frame<R: tauri::Runtime>(
     Ok(frame)
 }
 
-/// The hub of the team the frame is bound to.
+const NO_SERVERS_FILE: &str = "this context repo has no MCP servers file";
+
+/// The team whose hub serves a frame: its own team, else (a Private page has none) the
+/// active context repo's team, which must be in the page's org when the page knows it.
+fn hub_team(
+    frame_team: Option<&FrameTeam>,
+    frame_org: Option<&str>,
+    active: Option<FrameTeam>,
+) -> Result<FrameTeam, String> {
+    if let Some(team) = frame_team {
+        return Ok(team.clone());
+    }
+    let active = active.ok_or_else(|| NO_SERVERS_FILE.to_owned())?;
+    match frame_org {
+        Some(org) if org != active.org => {
+            Err("this page's org is not the active context repo's org".into())
+        }
+        _ => Ok(active),
+    }
+}
+
+/// The hub of the team the frame is bound to, or of the active team for a Private page.
 async fn frame_hub<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     frame: &crate::dashboard_stream::frame::FrameRecord,
 ) -> Result<std::sync::Arc<crate::mcp::hub::Hub>, McpCallError> {
     let upstream = |message: String| McpCallError::Upstream { message };
-    let team = frame
-        .grant
-        .team
-        .as_ref()
-        .ok_or_else(|| upstream("this page has no team to hold MCP servers".into()))?;
+    let active = match frame.grant.team {
+        Some(_) => None,
+        None => super::route_to_context::derive_active_context(app)
+            .await
+            .ok()
+            .and_then(|ctx| {
+                Some(FrameTeam {
+                    org: ctx.org_slug,
+                    team: ctx.team_name?,
+                })
+            }),
+    };
+    let team = hub_team(
+        frame.grant.team.as_ref(),
+        frame.records_binding.as_ref().map(|b| b.org.as_str()),
+        active,
+    )
+    .map_err(upstream)?;
     let (home, user_id) = super::route_to_context::resolve_ambient(app)
         .await
         .map_err(upstream)?;
-    let ctx = super::route_to_context::ActiveContext::for_team(
-        home,
-        user_id,
-        team.org.clone(),
-        team.team.clone(),
-    );
+    let ctx = super::route_to_context::ActiveContext::for_team(home, user_id, team.org, team.team);
     crate::mcp::hub::tools::active_hub(ctx)
         .await
         .map_err(upstream)
@@ -135,4 +165,48 @@ pub async fn mcp_in_process_tools<R: tauri::Runtime>(
             Err(refusal) => refusal,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn team(org: &str, team: &str) -> FrameTeam {
+        FrameTeam {
+            org: org.into(),
+            team: team.into(),
+        }
+    }
+
+    #[test]
+    fn a_private_page_reaches_the_active_repos_hub() {
+        let active = Some(team("acme", "shared"));
+        assert_eq!(
+            hub_team(None, None, active.clone()),
+            Ok(team("acme", "shared"))
+        );
+        assert_eq!(
+            hub_team(None, Some("acme"), active),
+            Ok(team("acme", "shared"))
+        );
+    }
+
+    #[test]
+    fn a_team_page_keeps_its_own_team() {
+        let own = team("acme", "web");
+        assert_eq!(
+            hub_team(Some(&own), Some("acme"), Some(team("other", "shared"))),
+            Ok(own)
+        );
+    }
+
+    #[test]
+    fn a_private_page_never_reaches_another_orgs_hub() {
+        assert!(hub_team(None, Some("acme"), Some(team("other", "shared"))).is_err());
+    }
+
+    #[test]
+    fn no_active_team_says_there_is_no_servers_file() {
+        assert_eq!(hub_team(None, None, None), Err(NO_SERVERS_FILE.to_owned()));
+    }
 }
