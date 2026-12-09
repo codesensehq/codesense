@@ -186,7 +186,11 @@ const COUNT_SURFACES: { name: string; read: (place: Place) => Promise<number> }[
     read: (place) =>
       shown(
         place,
-        () => createElement(PinnedEdge),
+        () => {
+          // The rail draws only while the right pane is open (SV-TW-331).
+          useViewerStore.setState({ rightPaneOpen: true });
+          return createElement(PinnedEdge);
+        },
         () => document.querySelector('[data-pin="inbox:acme"] [data-pin-badge]')?.textContent,
       ),
   },
