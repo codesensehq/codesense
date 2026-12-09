@@ -28,8 +28,14 @@ in later versions.
    `get_gmail_thread_content` and `list_gmail_labels`.
 3. Copy this folder to `apps/gmail/` in your **Private** content (or ask an agent to), then open
    `apps/gmail/tiles/inbox.html` as a tile.
-4. Optional: set `USER_EMAIL` at the top of the tile. Without it, the tile takes the address most
-   of your inbox mail is sent to.
+4. Optional: set `USER_EMAIL` at the top of the tile. Set it when the tile says the server asks
+   for your address (a multi-user `workspace-mcp` setup). Without it, the tile takes the address
+   most of your inbox mail is sent to.
+
+It uses the same `google-workspace` server and tools as the Gmail sync dashboard, so a server
+that already works there needs no new setup beyond the two read tools that dashboard does not
+use. Unread, starred and important come from Gmail searches (`is:unread`, `is:starred`,
+`is:important`), as the sync dashboard learns unread.
 
 **Turn it off** by deleting the folder. The files it cached for agents stay in
 `~/.codesense/users/<user>/cache.noindex/gmail/` until you delete them; they are copies.

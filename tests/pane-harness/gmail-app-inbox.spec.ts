@@ -236,6 +236,19 @@ for (const [kind, words] of [
   });
 }
 
+test("state line: a server that needs the address asks for USER_EMAIL", async ({ mountPane }) => {
+  const reads = Object.fromEntries(
+    READ_TOOLS.map((tool) => [
+      tool,
+      [{ results: [{ status: "error", error: "upstream", message: "missing user_google_email" }] }],
+    ]),
+  );
+  const pane = await mount(mountPane, reads);
+  const state = pane.frame.locator("#state");
+  await expect(state).toHaveAttribute("data-state", "needs-email");
+  await expect(state).toContainText("USER_EMAIL");
+});
+
 test("state line: an empty inbox says so", async ({ mountPane }) => {
   const pane = await mount(mountPane, EMPTY);
   await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "empty");

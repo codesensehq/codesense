@@ -114,6 +114,10 @@
       const SEARCH_DEBOUNCE_MS = 400;
       const REFRESH_MS = 60_000;
       const LABEL_QUERY = { inbox: "in:inbox", unread: "is:unread", sent: "in:sent" };
+      // Unread, starred and important come from these searches, as the Gmail sync dashboard
+      // learns unread: workspace-mcp may not list a message's labels.
+      const FLAGS = { UNREAD: "in:inbox is:unread", STARRED: "in:inbox is:starred", IMPORTANT: "in:inbox is:important" };
+      const FLAG_CAP = 100;
       // A view the engine keeps for tile_read holds at most 500 rows and 2 MB.
       const VIEW_ROWS = 500;
       const VIEW_BYTES = 1_800_000;
@@ -152,7 +156,11 @@
         } catch (error) {
           throw new ReadError(/not.granted|denied|capabilit/i.test(String(error?.message || error)) ? "not-granted" : "upstream");
         }
-        if (answer?.status === "error") throw new ReadError(String(answer.error || "upstream"));
+        if (answer?.status === "error") {
+          // A server that needs the address says so in its message; nothing else is shown.
+          if (!USER_EMAIL && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
+          throw new ReadError(String(answer.error || "upstream"));
+        }
         if (answer?.isError) throw new ReadError("upstream");
         return (answer?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
       }
@@ -398,6 +406,7 @@
           ok: "",
           empty: view.query ? "No mail matches this search." : "Nothing here.",
           "no-bridge": "Open this tile in CodeSense.",
+          "needs-email": "The Gmail server asks for your address: set USER_EMAIL at the top of tiles/inbox.html.",
           "not-granted": "This tile reads Gmail only from apps/gmail/ in your Private content. See the app's README.",
           "unknown-server": `No hub entry named ${SERVER}. Add your workspace-mcp server, or change server in app.yaml.`,
           "needs-login": `Log in to Gmail: ask an agent to run mcp_login ${SERVER}, then press Refresh.`,
@@ -453,6 +462,35 @@
           const text = await read("get_gmail_messages_content_batch", { message_ids: chunk, format: "full" });
           for (const [id, m] of parseMessages(text, new Set(chunk))) messages.set(id, m);
         }
+        applyFlags();
+      }
+      /** Which messages are unread, starred and important now, by flag; null for a flag whose
+       *  search failed. A capped answer only adds flags, it never clears one. */
+      async function readFlags() {
+        const out = {};
+        await Promise.all(
+          Object.entries(FLAGS).map(async ([flag, query]) => {
+            try {
+              const { ids, token } = parseSearch(await read("search_gmail_messages", { query, page_size: FLAG_CAP }));
+              out[flag] = { ids: new Set(ids.map((x) => x.id)), capped: Boolean(token) || ids.length >= FLAG_CAP };
+            } catch {
+              out[flag] = null;
+            }
+          }),
+        );
+        return out;
+      }
+      let flags = {};
+      function applyFlags() {
+        for (const m of messages.values()) {
+          const labels = new Set(m.labels);
+          for (const [flag, seen] of Object.entries(flags)) {
+            if (!seen) continue;
+            if (seen.ids.has(m.id)) labels.add(flag);
+            else if (!seen.capped) labels.delete(flag);
+          }
+          m.labels = [...labels].sort();
+        }
       }
       async function search({ more = false } = {}) {
         const mine = ++generation;
@@ -460,10 +498,13 @@
         try {
           const args = { query: searchQuery(), page_size: PAGE_SIZE };
           if (more && nextToken) args.page_token = nextToken;
-          const { ids, token } = parseSearch(await read("search_gmail_messages", args));
+          const [answer, flagged] = await Promise.all([read("search_gmail_messages", args), more || view.query.trim() ? null : readFlags()]);
+          const { ids, token } = parseSearch(answer);
           if (mine !== generation) return;
           await fetchMessages(ids.map((x) => x.id));
           if (mine !== generation) return;
+          if (flagged) flags = flagged;
+          applyFlags();
           for (const x of ids) if (x.threadId && messages.has(x.id) && !messages.get(x.id).threadId) messages.get(x.id).threadId = x.threadId;
           found = more ? [...new Set([...found, ...ids.map((x) => x.id)])] : ids.map((x) => x.id);
           nextToken = token;
@@ -490,6 +531,7 @@
           const wanted = new Set([...text.matchAll(/^Message ID:\s*([A-Za-z0-9_-]+)\s*$/gm)].map((m) => m[1]));
           const parsed = parseMessages(text, wanted);
           for (const [id, m] of parsed) messages.set(id, { ...m, threadId: m.threadId || threadId });
+          applyFlags();
           threadMessages.set(threadId, [...parsed.keys()]);
           if (!view.message) view.message = [...parsed.keys()].pop() || null;
           renderThread();
