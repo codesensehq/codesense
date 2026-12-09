@@ -13,6 +13,7 @@ import {
   parseWorkspaceQuery,
   sortSaved,
   whenText,
+  type WorkspaceNode,
 } from "./workspace-list-model";
 
 const row = (over: Partial<NamedWorkspaceRow> & { id: string }): NamedWorkspaceRow => ({
@@ -29,6 +30,8 @@ const build = (
   named: NamedWorkspaceRow[],
   more: Partial<Parameters<typeof buildWorkspaceList>[0]> = {},
 ) => buildWorkspaceList({ named, openWorkspaces: [], query: "", sort: "recent", ...more });
+/** The rows of the closed top-level nodes. */
+const rowsOf = (nodes: readonly WorkspaceNode[]) => nodes.map((n) => n.row);
 
 describe("buildWorkspaceList", () => {
   it("puts open rows first in the strip's order, then saved rows by last use", () => {
@@ -48,11 +51,11 @@ describe("buildWorkspaceList", () => {
     );
     expect(model.open.map((r) => r.id)).toEqual(["story-1", "c", "d"]);
     expect(model.open[0]).toMatchObject({ named: false });
-    expect(model.saved.map((r) => r.id)).toEqual(["b", "a"]);
+    expect(model.savedRoots.map((n) => n.row.id)).toEqual(["b", "a"]);
   });
 
   it("lists a closed workspace with no saved flag", () => {
-    expect(build([row({ id: "x" })]).saved.map((r) => r.id)).toEqual(["x"]);
+    expect(build([row({ id: "x" })]).savedRoots.map((n) => n.row.id)).toEqual(["x"]);
   });
 
   describe("nested workspaces", () => {
@@ -72,7 +75,7 @@ describe("buildWorkspaceList", () => {
         ["a", [["b", ["c"]]]],
         "d",
       ]);
-      expect(build(rows, { parents }).saved.map((r) => r.id)).toEqual(["d", "a"]);
+      expect(build(rows, { parents }).savedRoots.map((n) => n.row.id)).toEqual(["d", "a"]);
     });
 
     it("sorts children by last use, or by name for Name", () => {
@@ -119,7 +122,7 @@ describe("buildWorkspaceList", () => {
       );
       expect(model.open.map((r) => r.id)).toEqual(["a"]);
       expect(shape(model.openRoots)).toEqual([["a", [["b", ["c"]]]]]);
-      expect(model.saved).toEqual([]);
+      expect(model.savedRoots).toEqual([]);
     });
 
     it("lists a row whose parent isn't in the list, or runs in a loop, at the top level", () => {
@@ -138,8 +141,8 @@ describe("buildWorkspaceList", () => {
   it("searches names, story ids and story titles, and says when nothing matches", () => {
     const named = [row({ id: "a", name: "Billing" }), row({ id: "b", storyId: "PAY-7" })];
     const openWorkspaces = [{ id: "s", name: "Story", storyTitle: "Refund flow" }];
-    expect(build(named, { query: "bill" }).saved.map((r) => r.id)).toEqual(["a"]);
-    expect(build(named, { query: "pay-7" }).saved.map((r) => r.id)).toEqual(["b"]);
+    expect(build(named, { query: "bill" }).savedRoots.map((n) => n.row.id)).toEqual(["a"]);
+    expect(build(named, { query: "pay-7" }).savedRoots.map((n) => n.row.id)).toEqual(["b"]);
     expect(build(named, { query: "refund", openWorkspaces }).open.map((r) => r.id)).toEqual(["s"]);
     const none = build(named, { query: "zzz", openWorkspaces });
     expect(none.noMatch).toBe(true);
@@ -154,10 +157,10 @@ describe("buildWorkspaceList", () => {
       row({ id: "d", createdBy: by, open: true }),
       row({ id: "c" }),
     ]);
-    expect(model.saved.find((r) => r.id === "a")?.madeBy).toBe("s1");
+    expect(rowsOf(model.savedRoots).find((r) => r.id === "a")?.madeBy).toBe("s1");
     expect(model.open.find((r) => r.id === "b")?.madeBy).toBeUndefined();
     expect(model.open.find((r) => r.id === "d")?.madeBy).toBeUndefined();
-    expect(model.saved.find((r) => r.id === "c")?.madeBy).toBeUndefined();
+    expect(rowsOf(model.savedRoots).find((r) => r.id === "c")?.madeBy).toBeUndefined();
   });
 });
 
@@ -173,7 +176,7 @@ describe("duplicate names", () => {
         openWorkspaces: [{ id: "d", name: "content", cwd: "/code/design-scratch/content" }],
       },
     );
-    const all = [...model.open, ...model.saved];
+    const all = [...model.open, ...rowsOf(model.savedRoots)];
     const suffix = (id: string) => all.find((r) => r.id === id)?.suffix;
     expect(suffix("a")).toBe("site-ctx");
     expect(suffix("b")).toBe("docs-main");
@@ -186,7 +189,10 @@ describe("duplicate names", () => {
       row({ id: "a", name: "content", cwd: "/code/x/content" }),
       row({ id: "b", name: "content", cwd: "/code/y/content" }),
     ];
-    expect(build(named, { query: "content" }).saved.map((r) => r.suffix)).toEqual(["x", "y"]);
+    expect(rowsOf(build(named, { query: "content" }).savedRoots).map((r) => r.suffix)).toEqual([
+      "x",
+      "y",
+    ]);
     expect(build(named, { query: "agent:none" }).noMatch).toBe(true);
   });
 
@@ -225,7 +231,7 @@ describe("search tokens", () => {
     ]);
     const ids = (query: string) => {
       const m = build(named, { query, openWorkspaces, agentNames });
-      return [...m.open, ...m.saved].map((r) => r.id);
+      return [...m.open, ...rowsOf(m.savedRoots)].map((r) => r.id);
     };
     expect(ids("agent:ada")).toEqual(["b"]);
     expect(ids("agent:grace pay")).toEqual(["s"]);
@@ -289,7 +295,7 @@ describe("Recent order", () => {
     ]);
     const open = build(rows(), { sort: "open" });
     expect(open.open.map((r) => r.id)).toEqual(["open-old"]);
-    expect(open.saved.map((r) => r.id)).toEqual(["new", "old"]);
+    expect(open.savedRoots.map((n) => n.row.id)).toEqual(["new", "old"]);
   });
 
   it("finds a workspace by one of its tiles", () => {
