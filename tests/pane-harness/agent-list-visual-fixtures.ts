@@ -304,6 +304,8 @@ export function previewWorld(opts: { selected?: string; count?: number } = {}) {
   return {
     title: "Agents",
     slotId: "dock" as const,
+    // The list shows the active team's agents: core's rows are in the world but not shown.
+    activeTeam: { org: "codesense", team: "riverside" },
     width: 236,
     height: 1500,
     sessions,

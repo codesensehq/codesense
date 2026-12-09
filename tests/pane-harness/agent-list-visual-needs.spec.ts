@@ -9,7 +9,8 @@ test("needs-you counts equal needs-you rows", async ({ mountPane }) => {
   const w = previewWorld();
   w.topics["ui:dock"][0].folds = {};
   w.topics.agentList.find((r: any) => r.rowType === "state").pane.pinnedRefs = [];
-  const pane = await mountPane(LIVE, { ...w, height: 2400 });
+  // No active team, so both teams show with their heads.
+  const pane = await mountPane(LIVE, { ...w, activeTeam: null, height: 2400 });
   const { frame } = pane;
   await expect(frame.locator(".al-row").first()).toBeVisible();
   const expanded = await frame.evaluate(() => {

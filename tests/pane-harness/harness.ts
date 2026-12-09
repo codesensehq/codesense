@@ -46,6 +46,9 @@ export type PaneFixtures = Pick<
   | "mcp"
 > & {
   slotId?: "right-pane" | "dock" | "file-nav";
+  /** The app's active team before the pane mounts, as `setTeam` sets it. Default: fixture/dev.
+   *  The built-in agent list shows only this team's agents; `null` (no active team) shows all. */
+  activeTeam?: { org: string; team: string } | null;
   title?: string;
   intent?: Record<string, unknown>;
   theme?: PaneTheme;
