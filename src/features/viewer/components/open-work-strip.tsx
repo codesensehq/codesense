@@ -6,9 +6,8 @@
  * - The stories and scratches come first, in their slots: ⌘N opens slot N, a closed item leaves
  *   its slot empty ("⌘‹n› empty") until the next item opened takes it, and a reopened window
  *   numbers from 1 (`strip-slots-store`). Past nine they fold into "+N", a menu.
- * - Then the team's groups, each by its whole name and its ⌃⌘ key, and last "⌘\ CLI", which
- *   shows or hides the CLI. The group menu sits at the right end. A satellite window's strip
- *   holds its one workspace and nothing else.
+ * - Last "⌘\ CLI", which shows or hides the CLI. A satellite window's strip holds its one
+ *   workspace and nothing else.
  * - A chip's marks are words in its name ("431, ⌘1, needs you"): needs you is the needs-you set
  *   narrowed to the item, as the item's header and nav row read it; busy is its crew working;
  *   done is its story's stage. Nothing stores done or closed.
@@ -18,7 +17,7 @@
  * changing on one item draws that chip again and no other. The strip is the window's `strip` F6
  * stop.
  */
-import { BookOpen, ChevronDown, Layers, Plus, Terminal, X } from "lucide-react";
+import { BookOpen, ChevronDown, Plus, Terminal, X } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -61,7 +60,7 @@ import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { workspaceKey } from "@/shared/lib/workspace-key";
-import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
@@ -77,16 +76,13 @@ import { isMergedStage } from "../lib/close-and-keep";
 import { activateAndFocusTrayWorkspace } from "../lib/focus-cascade";
 import { closeNamedWorkspaceTile, newNamedWorkspace } from "../lib/named-workspaces-app";
 import { newWorkspaceLabel } from "../lib/terminal-column";
-import { GROUP_KEY_COUNT, leaveGroupFor, shownGroupIdIn, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { useTeamSurfaceStore, useTreeStoryStatus } from "../lib/team-surface-store";
 import { hideWorkspace } from "../lib/terminal-close";
 import { overflowLabel } from "../lib/tile-chrome-fit";
 import { foldToFit } from "../lib/top-row-fold";
-import type { WorkspaceGroup } from "../lib/named-groups";
 import { storyNeeds, type NeedsYouRow } from "../lib/workspace-header-model";
 import { publishStripOrder, syncStripSlots } from "../stores/strip-slots-store";
-import { GroupMenuButton, useGroupKeyText } from "./group-menu-button";
 import { usePillLabel } from "./workspace-pill";
 
 /** How many slots carry a ⌘ number, one per `viewer.jump-workspace-N`; the rest fold into "+N". */
@@ -163,7 +159,6 @@ export function OpenWorkStrip({
   const bottomSlot = useBottomSlot();
   const workspaces = useTeamWorkspaces(teamKey);
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
-  const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
 
   // The numbered items: every open workspace, in open order, each in its slot.
   const openIds = useMemo(() => workspaces.map((ws) => ws.id), [workspaces]);
@@ -209,15 +204,11 @@ export function OpenWorkStrip({
           slots={shown}
           byId={byId}
           activeId={activeId}
-          groups={groups}
           pastNumbered={folded}
           marks={marks}
           after={bottomSlot ? <NewWorkspaceButton teamKey={teamKey} /> : null}
         />
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          <GroupMenuButton teamKey={teamKey} />
-          {trailing}
-        </span>
+        <span className="ml-auto flex shrink-0 items-center gap-1">{trailing}</span>
       </nav>
     );
   }
@@ -244,22 +235,12 @@ export function OpenWorkStrip({
           />
         );
       })}
-      {!satellite &&
-        groups.map((group, i) => (
-          <GroupChip
-            key={group.id}
-            teamKey={teamKey}
-            group={group}
-            n={i < GROUP_KEY_COUNT ? i + 1 : null}
-          />
-        ))}
       {!satellite && folded.length > 0 && (
         <MoreMenu teamKey={teamKey} rows={folded.map((ws) => ({ key: ws.id, ws }))} />
       )}
       {(!satellite || trailing) && (
         <span className="ml-auto flex items-center gap-1">
           {!satellite && bottomSlot && <NewWorkspaceButton teamKey={teamKey} />}
-          {!satellite && <GroupMenuButton teamKey={teamKey} />}
           {trailing}
         </span>
       )}
@@ -320,7 +301,6 @@ const StripChip = memo(function StripChip({
     void closeChip(teamKey, workspace);
   };
   const select = () => {
-    leaveGroupFor(teamKey, workspace.id);
     activateAndFocusTrayWorkspace(teamKey, workspace.id);
   };
   if (segment) {
@@ -456,67 +436,6 @@ const EmptySlot = memo(function EmptySlot({
   );
 });
 
-/** A group's chip, by its whole name and its ⌃⌘ key: it shows the group's tiles. */
-const GroupChip = memo(function GroupChip({
-  teamKey,
-  group,
-  n,
-  segment = false,
-}: {
-  teamKey: string;
-  group: WorkspaceGroup;
-  /** Its ⌃⌘ number, or null past the ninth group. */
-  n: number | null;
-  /** A tab of the title bar's segmented group: text only, its key in its name. */
-  segment?: boolean;
-}) {
-  const key = useGroupKeyText(n);
-  const shown = useViewerStore((s) => shownGroupIdIn(s, teamKey) === group.id);
-  const name = [group.name, key].filter(Boolean).join(", ");
-  if (segment) {
-    return (
-      <button
-        type="button"
-        role="tab"
-        data-strip-item="group"
-        data-strip-label={group.name}
-        data-strip-group={group.id}
-        aria-label={name}
-        aria-selected={shown}
-        title={name}
-        className={cn(SEGMENT_CLASS, "shrink-0", shown ? SWITCH_SEGMENT_ON : SWITCH_SEGMENT_OFF)}
-        onClick={() => void switchToGroup(teamKey, group.id)}
-      >
-        <span data-fit-text="">{group.name}</span>
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      data-strip-item="group"
-      data-strip-label={group.name}
-      data-strip-group={group.id}
-      aria-label={name}
-      aria-current={shown ? "page" : undefined}
-      className={`${CHIP_CLASS} max-w-none ${shown ? "cs-workspace-card-selected" : ""}`}
-      onClick={() => void switchToGroup(teamKey, group.id)}
-    >
-      <Layers size={12} aria-hidden className="shrink-0" />
-      {key && (
-        <span
-          aria-hidden
-          data-group-key=""
-          className={`${shown ? "" : "text-muted-foreground"} tabular-nums`}
-        >
-          {key}
-        </span>
-      )}
-      <span className="whitespace-nowrap">{group.name}</span>
-    </button>
-  );
-});
-
 /** The icon a folded row carries: a story's, or a shell's for any other workspace. */
 function RowIcon({ ws }: { ws: Workspace }) {
   if (ws.kind === "story" || ws.kind === "epic") {
@@ -536,8 +455,7 @@ function MoreRow({ teamKey, ws }: { teamKey: string; ws: Workspace }) {
 }
 
 /** "+N": the numbered items past nine, as a menu that mounts when it opens. In the title bar
- *  (`segment`) it is "+N ⌄", the track's last segment, outlined at rest, and lists the folded
- *  groups too, each a row that shows it. */
+ *  (`segment`) it is "+N ⌄", the track's last segment, outlined at rest. */
 function MoreMenu({
   ref,
   teamKey,
@@ -575,32 +493,21 @@ function MoreMenu({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={segment ? "start" : "end"}>
-        {rows.map((row) =>
-          "ws" in row ? (
-            <MoreRow key={row.key} teamKey={teamKey} ws={row.ws} />
-          ) : (
-            <DropdownMenuItem
-              key={row.key}
-              onSelect={() => void switchToGroup(teamKey, row.group.id)}
-            >
-              <Layers size={12} aria-hidden />
-              {row.group.name}
-            </DropdownMenuItem>
-          ),
-        )}
+        {rows.map((row) => (
+          <MoreRow key={row.key} teamKey={teamKey} ws={row.ws} />
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** One item of the title bar's group: a workspace's tab, a closed slot, or a group's tab. */
+/** One item of the title bar's group: a workspace's tab, or a closed slot. */
 type TopRowItem =
   | { key: string; kind: "chip"; ws: Workspace; n: number }
-  | { key: string; kind: "empty"; n: number }
-  | { key: string; kind: "group"; group: WorkspaceGroup; n: number | null };
+  | { key: string; kind: "empty"; n: number };
 
-/** A row of "+N"'s menu: a folded workspace, or a folded group. */
-type FoldedRow = { key: string; ws: Workspace } | { key: string; group: WorkspaceGroup };
+/** A row of "+N"'s menu: a folded workspace. */
+type FoldedRow = { key: string; ws: Workspace };
 
 /** What "+N" takes before it is measured: its pill with two digits and its chevron. */
 const FOLD_GUESS_PX = 44;
@@ -618,7 +525,6 @@ function TopRowPills({
   slots,
   byId,
   activeId,
-  groups,
   pastNumbered,
   marks,
   after,
@@ -627,29 +533,17 @@ function TopRowPills({
   slots: readonly (string | null)[];
   byId: ReadonlyMap<string, Workspace>;
   activeId: string | undefined;
-  groups: readonly WorkspaceGroup[];
   pastNumbered: readonly Workspace[];
   marks: (ws: Workspace) => { needs: boolean; busy: boolean };
   after: ReactNode;
 }) {
-  const shownGroup = useViewerStore((s) => shownGroupIdIn(s, teamKey));
-  const items: TopRowItem[] = [
-    ...slots.map((id, i): TopRowItem => {
-      const ws = id === null ? undefined : byId.get(id);
-      return ws
-        ? { key: ws.id, kind: "chip", ws, n: i + 1 }
-        : { key: `empty-${i + 1}`, kind: "empty", n: i + 1 };
-    }),
-    ...groups.map(
-      (group, i): TopRowItem => ({
-        key: `group:${group.id}`,
-        kind: "group",
-        group,
-        n: i < GROUP_KEY_COUNT ? i + 1 : null,
-      }),
-    ),
-  ];
-  const activeKey = shownGroup ? `group:${shownGroup}` : activeId;
+  const items = slots.map((id, i): TopRowItem => {
+    const ws = id === null ? undefined : byId.get(id);
+    return ws
+      ? { key: ws.id, kind: "chip", ws, n: i + 1 }
+      : { key: `empty-${i + 1}`, kind: "empty", n: i + 1 };
+  });
+  const activeKey = activeId;
 
   const laneRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -709,9 +603,7 @@ function TopRowPills({
   const foldedRows: FoldedRow[] = [
     ...items.flatMap((item): FoldedRow[] => {
       if (!folded.has(item.key) || item.kind === "empty") return [];
-      return item.kind === "chip"
-        ? [{ key: item.key, ws: item.ws }]
-        : [{ key: item.key, group: item.group }];
+      return [{ key: item.key, ws: item.ws }];
     }),
     ...pastNumbered.map((ws) => ({ key: ws.id, ws })),
   ];
@@ -739,10 +631,8 @@ function TopRowPills({
                 segment
                 {...marks(item.ws)}
               />
-            ) : item.kind === "empty" ? (
-              <EmptySlot key={item.key} n={item.n} segment />
             ) : (
-              <GroupChip key={item.key} teamKey={teamKey} group={item.group} n={item.n} segment />
+              <EmptySlot key={item.key} n={item.n} segment />
             ),
           )}
         </div>

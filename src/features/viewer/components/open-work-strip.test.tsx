@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
+import { fireEvent, render, screen, waitFor } from "@/test-utils";
 
 // The strip's world: every strip test file mocks these the same way, from `strip`'s state.
 vi.mock("@/shared/lib/tiles-enabled", async () => {
@@ -68,28 +68,9 @@ vi.mock("./workspace-pill", async (original) => {
   };
 });
 
-/** How often each group chip drew (one key read per render), and the group switches asked. */
-const groupDraws = vi.hoisted(() => ({ count: 0 }));
-const switchToGroup = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("./group-menu-button", async (original) => {
-  const real = await original<typeof import("./group-menu-button")>();
-  return {
-    ...real,
-    useGroupKeyText: (n: number | null) => {
-      groupDraws.count++;
-      return real.useGroupKeyText(n);
-    },
-  };
-});
-vi.mock("../lib/group-menu", async (original) => ({
-  ...(await original<typeof import("../lib/group-menu")>()),
-  switchToGroup,
-}));
-
 import type { PillCrew } from "../hooks/use-workspace-crews";
 import { OpenWorkStrip } from "./open-work-strip";
 import {
-  FIXTURE_GROUPS,
   FIXTURE_STORIES,
   TEAM,
   chipNames,
@@ -107,16 +88,16 @@ import { workspaceKey } from "@/shared/lib/workspace-key";
 
 beforeEach(resetStrip);
 
-/** The 14:02 fixture's window: its two stories open, then a scratch, and its groups. */
+/** The 14:02 fixture's window: its two stories open, then a scratch. */
 function seedFixture() {
-  seedStrip([...FIXTURE_STORIES.map(storyWs), shellWs("notes")], { groups: FIXTURE_GROUPS });
+  seedStrip([...FIXTURE_STORIES.map(storyWs), shellWs("notes")]);
 }
 
 describe("the open-work strip on the 14:02 fixture", () => {
-  it("shows the numbered items in open order, then the groups by name", () => {
+  it("shows the numbered items in open order, and no group", () => {
     seedFixture();
     render(<OpenWorkStrip teamKey={TEAM} />);
-    expect(stripSequence()).toEqual(["chip:431", "chip:418", "chip:notes", "group:Morning triage"]);
+    expect(stripSequence()).toEqual(["chip:431", "chip:418", "chip:notes"]);
     expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
   });
 
@@ -128,20 +109,6 @@ describe("the open-work strip on the 14:02 fixture", () => {
       (el) => el.textContent,
     );
     expect(hints).toEqual(["⌘1", "⌘2", "⌘3"]);
-  });
-
-  it("shows every group chip with its whole name, from the group store", () => {
-    seedStrip([storyWs("431")], {
-      groups: [
-        ...FIXTURE_GROUPS,
-        { id: "g9", name: "A group with a rather long display name", workspaceIds: [] },
-      ],
-    });
-    render(<OpenWorkStrip teamKey={TEAM} />);
-    expect(screen.getByRole("button", { name: "Morning triage, ⌃⌘1" })).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /^A group with a rather long display name, ⌃⌘\d$/ }),
-    ).toHaveTextContent("A group with a rather long display name");
   });
 
   it("a satellite strip holds its one workspace, selected, with no CLI chip", () => {
@@ -231,22 +198,7 @@ describe("the strip's marks", () => {
   });
 });
 
-describe("the strip's group chips and key hints", () => {
-  it("a group chip draws no more when another item opens, and shows its own group", () => {
-    seedFixture();
-    render(<OpenWorkStrip teamKey={TEAM} />);
-    const before = groupDraws.count;
-    act(() =>
-      useViewerStore.setState((s) => ({
-        workspaces: { [TEAM]: [...s.workspaces[TEAM], shellWs("other")] },
-      })),
-    );
-    expect(chipNames()).toContain("other, ⌘4");
-    expect(groupDraws.count).toBe(before);
-    fireEvent.click(screen.getByRole("button", { name: /^Morning triage/ }));
-    expect(switchToGroup).toHaveBeenCalledWith(TEAM, FIXTURE_GROUPS[0].id);
-  });
-
+describe("the strip's key hints", () => {
   it("puts each chip's key hint before its name", () => {
     seedFixture();
     render(<OpenWorkStrip teamKey={TEAM} />);

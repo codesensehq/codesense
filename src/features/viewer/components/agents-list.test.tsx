@@ -389,7 +389,6 @@ let workspaceOrderState: Record<string, string[]> = {};
 // The tray's epic groups, by team and workspace id.
 let trayModesMock: Record<string, "flat" | "grouped"> = {};
 let railKeysMock: Record<string, Record<string, string>> = {};
-let namedGroupsMock: Record<string, import("../lib/named-groups").WorkspaceGroup[]> = {};
 const reorderWorkspace = vi.fn(
   (teamKey: string, id: string, place: { before: string } | { after: string }) => {
     const next = orderLib.moveInOrder(
@@ -443,7 +442,6 @@ const storeState = () => ({
   workspaceOrderByTeam: workspaceOrderState,
   trayBaseOrderByTeam: {},
   railKeyByWorkspaceId: railKeysMock,
-  namedGroupsByTeam: namedGroupsMock,
   trayMode: trayModesMock,
   reorderWorkspace,
   activeWorkspace: activeWorkspaceMock,
@@ -897,7 +895,6 @@ beforeEach(() => {
   progressBySessionMock = {};
   workspaceOrderState = {};
   railKeysMock = {};
-  namedGroupsMock = {};
   trayModesMock = {};
   scrollAreaPx = 4000;
   useAgentStateStore.setState({
@@ -8823,82 +8820,6 @@ describe("Manager view receiving fleet", () => {
       height.mockRestore();
       client.mockRestore();
     }
-  });
-  it("shares named group names and membership with both fleet views, with no group scope", async () => {
-    fleet();
-    trayModesMock = { "team-1": "grouped" };
-    namedGroupsMock = {
-      "team-1": [
-        { id: "release", name: "Release checks", workspaceIds: ["ws-b"] },
-        { id: "empty", name: "Empty checks", workspaceIds: [] },
-        { id: "quiet", name: "Quiet checks", workspaceIds: ["empty"] },
-      ],
-    };
-    railKeysMock = {
-      "team-1": {
-        "ws-a": "pre-beta-fixes",
-        "ws-b": " group:release",
-        "ws-c": "",
-        empty: " group:quiet",
-      },
-    };
-    const view = renderList();
-    await waitFor(() => expect(rowOf("leaf")).not.toBeNull());
-    expect(screen.getByRole("heading", { name: "Custom group Release checks" })).toHaveAttribute(
-      "data-group-kind",
-      "custom",
-    );
-    expect(screen.getByRole("heading", { name: "Pre Beta Fixes" })).toHaveAttribute(
-      "data-group-kind",
-      "epic",
-    );
-    expect(screen.getByRole("heading", { name: "Ungrouped" })).toBeInTheDocument();
-    namedGroupsMock = {
-      "team-1": [
-        { ...namedGroupsMock["team-1"][0], name: "Ship checks", workspaceIds: ["ws-c"] },
-        namedGroupsMock["team-1"][1],
-        namedGroupsMock["team-1"][2],
-      ],
-    };
-    railKeysMock = {
-      "team-1": {
-        "ws-a": "pre-beta-fixes",
-        "ws-b": "pre-beta-fixes",
-        "ws-c": " group:release",
-        empty: " group:quiet",
-      },
-    };
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
-    expect(
-      screen.queryByRole("heading", { name: "Custom group Release checks" }),
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Custom group Ship checks" })).toBeInTheDocument();
-    const identities = JSON.stringify(agentIdentity);
-    for (const mode of ["Workspace", "Manager"]) {
-      fireEvent.click(screen.getByRole("button", { name: mode }));
-      expect(screen.queryByRole("combobox", { name: "Workspace group scope" })).toBeNull();
-      expect(screen.queryByText(/All workspace groups|\(custom group\)/)).toBeNull();
-      expect(rowOf("leaf")).not.toBeNull();
-      expect(rowOf("solo")).not.toBeNull();
-      expect(screen.queryByTestId("agents-no-match")).toBeNull();
-    }
-    expect(JSON.stringify(agentIdentity)).toBe(identities);
-    expect(namedGroupsMock["team-1"][0].workspaceIds).toEqual(["ws-c"]);
-    namedGroupsMock = {};
-    railKeysMock = {
-      "team-1": {
-        "ws-a": "pre-beta-fixes",
-        "ws-b": "pre-beta-fixes",
-        "ws-c": "",
-        empty: "empty-epic",
-      },
-    };
-    view.rerender(<DockSlotHost teamKey="team-1" visible />);
-    fireEvent.click(screen.getByRole("button", { name: "Workspace" }));
-    expect(rowOf("solo")).not.toBeNull();
-    expect(
-      screen.queryByRole("heading", { name: "Custom group Ship checks" }),
-    ).not.toBeInTheDocument();
   });
   it("keeps every agent listed, with no group scope, after workspaces move to another epic", async () => {
     fleet();

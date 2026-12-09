@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
 import { customRailKey, customGroupId, type WorkspaceGroup } from "./named-groups";
 import type { SoftClosedWorkspace, Workspace } from "@/shared/stores/viewer-store";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
@@ -209,16 +208,14 @@ export interface RailInfo {
 
 /** Shared group identity for tray and pane. Team is reserved for team-owned groups. */
 export function railInfo(
-  teamKey: string,
+  _teamKey: string,
   railKey: string,
   groups?: readonly WorkspaceGroup[],
 ): RailInfo {
   const id = customGroupId(railKey);
   if (id !== null)
     return {
-      title:
-        (groups ?? shownGroupsOf(useViewerStore.getState(), teamKey)).find((g) => g.id === id)
-          ?.name ?? "Custom group",
+      title: (groups ?? []).find((g) => g.id === id)?.name ?? "Custom group",
       kind: "custom",
     };
   if (railKey === ROOTS_RAIL_KEY) return { title: "Repositories", kind: "roots" };

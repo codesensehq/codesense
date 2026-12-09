@@ -62,19 +62,16 @@ vi.mock("@/features/shell/components/tile-host-mount", () => ({
 vi.mock("@/shared/stores/viewer-store", () => {
   const state = {
     setTrayMode: vi.fn(),
-    switchGroup: vi.fn(),
   };
   const useViewerStore = Object.assign((select: (s: typeof state) => unknown) => select(state), {
     getState: () => state,
   });
   return {
     useViewerStore,
-    shownGroupsOf: () => GROUPS,
     selectForegroundTileRoot: () => (store.empty ? null : {}),
   };
 });
 
-const GROUPS: never[] = [];
 const HOME = {
   target: { kind: "foreground" as const, teamKey: "org-a:_none", railKey: null },
   name: "Home",
@@ -146,7 +143,7 @@ describe("satellite root", () => {
 describe("satellite shell", () => {
   it("asks for Home with nothing to show, and names the window holding it", async () => {
     vi.mocked(askHome).mockResolvedValue({ kind: "elsewhere", holder: "pane-y" });
-    expect(await settleShell("pane-x", null, "org-a:_none", [])).toEqual({
+    expect(await settleShell("pane-x", null, "org-a:_none")).toEqual({
       kind: "home-elsewhere",
       holder: "pane-y",
       number: 3,
@@ -154,10 +151,10 @@ describe("satellite shell", () => {
     expect(askHome).toHaveBeenCalledWith("pane-x", "org-a:_none");
   });
 
-  it("asks for Home when its group is gone", async () => {
+  it("asks for Home when its file is no Home", async () => {
     vi.mocked(resolveLayoutRef).mockResolvedValue(null);
     vi.mocked(askHome).mockResolvedValue({ kind: "shown" });
-    expect(await settleShell("pane-x", "org-a:fg-gone", "org-a:_none", [])).toEqual({
+    expect(await settleShell("pane-x", "org-a:fg-gone", "org-a:_none")).toEqual({
       kind: "resolving",
     });
     expect(askHome).toHaveBeenCalled();

@@ -43,12 +43,6 @@ import { TEAM, seedStrip, storyWs } from "./test-utils/open-work-strip";
 const slot = (on: boolean) =>
   act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on }));
 
-async function groupMenuItem(name: RegExp) {
-  fireEvent.keyDown(screen.getByRole("button", { name: /^Group menu/ }), { key: "Enter" });
-  await screen.findByRole("menu");
-  return screen.getByRole("menuitem", { name });
-}
-
 beforeEach(() => {
   made.newNamedWorkspace.mockClear();
   seedStrip([storyWs("1")]);
@@ -101,17 +95,6 @@ describe("New workspace with the bottom slot", () => {
     const state = useViewerStore.getState();
     expect(state.terminalLayout.bottomSlot).toBe(true);
     expect(focusedWorkspaceOf(state, TEAM)?.id).toBe(id);
-  });
-
-  it("the strip's group menu: its row reads the slot as the slot, and opens a workspace", async () => {
-    const { unmount } = render(<OpenWorkStrip teamKey={TEAM} />);
-    expect(await groupMenuItem(/^New workspace$/)).toBeInTheDocument();
-    unmount();
-
-    slot(true);
-    render(<OpenWorkStrip teamKey={TEAM} />);
-    fireEvent.click(await groupMenuItem(/^New workspace in Bottom$/));
-    expect(made.newNamedWorkspace).toHaveBeenCalledWith(TEAM);
   });
 
   it("the Workspaces tab's +: it reads the slot as the slot, and opens a workspace", async () => {

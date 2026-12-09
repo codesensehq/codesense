@@ -88,7 +88,6 @@ import {
   undoTileLayout,
 } from "@/features/viewer/lib/tile-key-actions";
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
-import { GROUP_KEY_COUNT, switchToGroupKey } from "@/features/viewer/lib/group-menu";
 import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import {
   isFocusInFileArea,
@@ -1589,6 +1588,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       label: `Jump to Workspace ${n}`,
       menuPath: ["Go", `Jump to Workspace ${n}`],
       defaultKeystroke: `CmdOrCtrl+${n}`,
+      // ⌘ only on macOS: ⌃⌘N is no shortcut (the old layout keys), so it never jumps.
+      macCmdOnly: true,
       // `team` (not `workspace`): must fire in the empty/minimized-roster state
       // (active = root:_no_repos sentinel, no focused workspace) to reopen a chip.
       scope: "team",
@@ -1612,26 +1613,6 @@ const shortcutActions: readonly ShortcutAction[] = [
         // tile; in the empty/minimized-roster state there is no tile to cue, so
         // the helper resolves nothing and the flash is a safe no-op.
         else flashBlockedNavForWorkspace(workspace?.id, "pulse");
-      },
-    };
-  }),
-  // ⌃⌘1…9: show the Nth of the team's named groups (`group-menu.ts`). Tiles on and macOS only,
-  // where ⌃ held with ⌘ is a chord. Main window only: a satellite shows one item, so a group
-  // has nowhere to show there.
-  ...Array.from({ length: GROUP_KEY_COUNT }, (_, i): ShortcutAction => {
-    const n = i + 1;
-    return {
-      id: `viewer.switch-group-${n}`,
-      label: `Switch to Group ${n}`,
-      menuPath: ["Go", `Switch to Group ${n}`],
-      defaultKeystroke: `Ctrl+CmdOrCtrl+${n}`,
-      scope: "team",
-      available: tileKeysOn,
-      windowScope: "focused",
-      satellite: shellRunsHere,
-      run: () => {
-        const { teamKey } = getActiveWorkspaceContext();
-        if (teamKey !== NO_TEAM_SENTINEL) void switchToGroupKey(teamKey, n);
       },
     };
   }),

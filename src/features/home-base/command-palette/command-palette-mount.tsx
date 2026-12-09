@@ -34,7 +34,7 @@ import { useActiveOrg } from "@/shared/stores/use-active-org";
 import { numericPrincipal, useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
   fileListErrorMessage,
   isNotIndexedError,
@@ -69,8 +69,6 @@ import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
 import { openFileInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
-import { shownGroupIdIn } from "@/features/viewer/lib/group-menu";
-import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import { homeTarget, openInNewWindow, openRows } from "@/shared/windows/open-in-new-window";
@@ -93,8 +91,6 @@ import {
 /** Cap the session-recent rows so a long-lived session doesn't flood the empty
  *  state; the full epic-file index (searchable) covers the rest. */
 const MAX_RECENT = 8;
-
-const NO_GROUPS: WorkspaceGroup[] = [];
 
 export function CommandPaletteMount() {
   const open = useUiStore((s) => s.commandPaletteOpen);
@@ -215,11 +211,9 @@ export function CommandPaletteMount() {
   const offerTeams = !tileKeysOn();
   // Open in New Window: `main` only, with tiles on, in a team view.
   const inTeam = activeTeamKey !== NO_TEAM_SENTINEL;
-  const groups = useViewerStore((s) => (inTeam ? shownGroupsOf(s, activeTeamKey) : NO_GROUPS));
-  const shownGroupId = useViewerStore((s) => (inTeam ? shownGroupIdIn(s, activeTeamKey) : null));
   const openWindowRows = useMemo(
-    () => (canNewWorkspace && inTeam && isMainWindow() ? openRows(groups, shownGroupId) : []),
-    [canNewWorkspace, inTeam, groups, shownGroupId],
+    () => (canNewWorkspace && inTeam && isMainWindow() ? openRows() : []),
+    [canNewWorkspace, inTeam],
   );
 
   const profiles = useLocalProfileStore((s) => s.status);
@@ -454,14 +448,9 @@ export function CommandPaletteMount() {
         void windowFocus(label).catch((err: unknown) =>
           logger.warn("home-base", `command-palette window_focus ${label} failed: ${String(err)}`),
         ),
-      openInNewWindow: (railKey) => {
+      openInNewWindow: () => {
         const teamKey = getActiveTeamKey();
-        if (teamKey === NO_TEAM_SENTINEL) return;
-        const groups = shownGroupsOf(useViewerStore.getState(), teamKey);
-        const group =
-          railKey === null ? undefined : groups.find((g) => customRailKey(g.id) === railKey);
-        const name = group?.name ?? homeTarget(teamKey).name;
-        void openInNewWindow({ teamKey, railKey: group ? railKey : null, name });
+        if (teamKey !== NO_TEAM_SENTINEL) void openInNewWindow(homeTarget(teamKey));
       },
     };
   }, [activeOrg, enterTeam]);

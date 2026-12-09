@@ -466,7 +466,7 @@ describe("nested workspaces", () => {
   });
 
   it("draws no group sections: a saved group is not a header", () => {
-    seedStrip([a, b], { groups: [{ id: "g1", name: "Old group", workspaceIds: [a.id] }] });
+    seedStrip([a, b]);
     useViewerStore.setState({ workspaceParentsMigrated: { acme: true } });
     render(<WorkspacesList teamKey={TEAM} />);
     expect(document.querySelector("[data-workspace-group]")).toBeNull();

@@ -37,6 +37,18 @@
   },
   {
     "target": {
+      "kind": "foreground",
+      "teamKey": "acme:app",
+      "railKey": " group:g1"
+    },
+    "org": "acme",
+    "file": {
+      "owner": "group",
+      "id": "fg-109bb89859ebd5c3b0d38cfcb917c99c"
+    }
+  },
+  {
+    "target": {
       "kind": "tabGrid",
       "workspaceKey": "acme:app|ws-1"
     },

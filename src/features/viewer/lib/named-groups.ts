@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-/** The named groups (the ⌃⌘N layouts, `namedGroupsByTeam`): their shape, rail keys and checks. */
+/** The old groups' shape, rail keys and checks: what the saved state still holds of the flat
+ *  workspace groups and the tile layouts, until each is migrated into named workspaces. */
 import type { Workspace } from "@/shared/stores/viewer-store";
 
 export interface WorkspaceGroup {

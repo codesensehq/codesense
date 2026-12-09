@@ -244,11 +244,10 @@ it("as the bottom slot with no workspace: the strip with no chip, then the empty
     const strip = screen.getByTestId("open-work-strip");
     expect(box.firstElementChild).toBe(strip);
     expect(box.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
-    // The strip holds no chip and no place to focus but its + and group menu; no Arrange.
+    // The strip holds no chip and no place to focus but its +; no Arrange.
     expect(strip.querySelector('[data-strip-item="chip"], [data-strip-item="empty"]')).toBeNull();
-    expect(strip.querySelectorAll("button")).toHaveLength(2);
+    expect(strip.querySelectorAll("button")).toHaveLength(1);
     expect(within(strip).getByRole("button", { name: "New workspace in Bottom" })).toBeEnabled();
-    expect(within(strip).getByRole("button", { name: /^Group menu/ })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /arrange/i })).toBeNull();
     // Below it, the empty state, with Start.
     const emptyState = screen.getByTestId("terminal-empty-state");

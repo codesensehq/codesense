@@ -2,8 +2,8 @@
 /**
  * Turns the old flat workspace groups into parent workspaces, once per team: each group becomes
  * a named workspace with the group's name, and the group's members get it as their parent. The
- * groups are read from the saved state once (`legacy-groups`) and are no longer saved. The ⌃⌘N
- * layouts (`namedGroupsByTeam`) are not groups in this sense and are never touched.
+ * groups are read from the saved state once (`legacy-groups`) and are no longer saved. The saved
+ * tile layouts are not groups in this sense; `layout-migration.ts` makes them workspaces.
  */
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 

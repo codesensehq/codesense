@@ -79,6 +79,8 @@ import { tauriNamedWorkspaces } from "@/tauri/named-workspaces";
 import { useAgentListProjectionStore } from "./agent-list-projection";
 import { activateAndFocus, focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { dropJoinedTabs, followJoinedTabs, restoreJoinedTabs } from "./named-workspace-tabs";
+import { migrateLayouts } from "./layout-migration";
+import { subscribeSavedLayouts } from "./saved-layouts";
 import { rememberAgentLaunch } from "./agent-launch-retry";
 import { openInMain } from "./main-open-redirect";
 import { setUntitledOpener } from "./tile-key-actions";
@@ -678,6 +680,10 @@ export function bootNamedWorkspaces(): Promise<void> {
     setMainOpenRedirect(openInMain);
     try {
       await loadNamedWorkspaces();
+      // The saved tile layouts become named workspaces, over the records just read: once the
+      // saved layout is back, and again when the saved state hands layouts over.
+      subscribeSavedLayouts(() => void migrateLayouts());
+      void whenLayoutRestored().then(migrateLayouts);
       // Only over a load that worked: a write now could replace a record it failed to read.
       foremanEnsured = whenDocsConnected().then(async (docsRoot) => {
         const agent: NamedWorkspaceAgent = {

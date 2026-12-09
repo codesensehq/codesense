@@ -139,8 +139,11 @@ function sources(dir: string, out: string[] = []): string[] {
 const LAYOUT_KEYS = [
   "foregroundLayout",
   "foregroundLayoutByRail",
-  // The tiles' named groups: names, order and members, no layout (a group's tiles are its file).
+  // The old tile layouts' names and members (no layout: a layout's tiles are its file), saved
+  // only until the migration makes each a named workspace (`layout-migration.ts`).
   "namedGroupsByTeam",
+  // Per team, whether its old tile layouts were all made workspaces: a flag, no layout.
+  "layoutsMigrated",
   "rightPaneLayout",
   "rightPaneRatio",
   "rightPaneSplitRatio",

@@ -316,10 +316,9 @@ describe("needs-you parity on the 14:02 sample day", () => {
     });
     const sessions = sampleDayRows();
     useInboxSessionsStore.setState({ sessions });
-    // The fixture's strip: its numbered stories, and its groups by name.
+    // The fixture's strip: its numbered stories.
     const teamKey = "acme:delivery";
     const stories = SAMPLE_DAY.strip.filter((chip) => chip.kind === "workspace");
-    const groups = SAMPLE_DAY.strip.filter((chip) => chip.kind === "group" && chip.name !== "CLI");
     useViewerStore.setState({
       workspaces: {
         [teamKey]: stories.map(
@@ -331,9 +330,6 @@ describe("needs-you parity on the 14:02 sample day", () => {
             storyId: chip.name,
           }),
         ),
-      },
-      namedGroupsByTeam: {
-        [teamKey]: groups.map((chip, i) => ({ id: `g${i}`, name: chip.name, workspaceIds: [] })),
       },
       terminalLayout: { ...useViewerStore.getState().terminalLayout, tiles: true },
     });
@@ -353,13 +349,6 @@ describe("needs-you parity on the 14:02 sample day", () => {
     // Both of the fixture's numbered stories carry the mark, as their headers' chips do.
     expect(expectedMarked).toHaveLength(2);
     await waitFor(() => expect(marked()).toEqual(expectedMarked));
-    // A group chip is named by its group, then its ⌃⌘ key where it has one.
-    for (const chip of groups)
-      expect(
-        screen.getByRole("button", {
-          name: (name) => name === chip.name || name.startsWith(`${chip.name}, `),
-        }),
-      ).toBeTruthy();
   });
 
   it("tells a merge card from a question by the shared case table", () => {

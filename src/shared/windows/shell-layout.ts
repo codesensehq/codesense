@@ -4,10 +4,10 @@
  * (`groups::shown_in::layout_ref`). A satellite's shell resolves its `layoutRef` back to the
  * team foreground it names, and asks for its repo's Home when it shows nothing.
  *
- * Home is the team's flat foreground (no rail); a named group is its custom rail.
+ * Home is the team's flat foreground (no rail), the one Layout a window shows.
  */
 import { layoutFileRef, type LayoutTarget } from "@/shared/stores/layout-store-client";
-import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { windowSetLayout } from "@/tauri/commands";
 
 type ForegroundTarget = Extract<LayoutTarget, { kind: "foreground" }>;
@@ -31,27 +31,17 @@ export interface Shown {
   name: string;
 }
 
-/** The team's Home and named groups, each with the title a window shows for it. */
-function candidates(teamKey: string, groups: readonly WorkspaceGroup[]): Shown[] {
-  return [
-    { target: homeTarget(teamKey), name: "Home" },
-    ...groups.map((g) => ({
-      target: { kind: "foreground" as const, teamKey, railKey: customRailKey(g.id) },
-      name: g.name,
-    })),
-  ];
+/** The team's Home when `layoutRef` names it, else `null` (a file no window shows now). */
+export async function resolveLayoutRef(layoutRef: string, teamKey: string): Promise<Shown | null> {
+  const home: Shown = { target: homeTarget(teamKey), name: "Home" };
+  return (await layoutRefOf(home.target)) === layoutRef ? home : null;
 }
 
-/** The candidate `layoutRef` names, or `null` when none does (a deleted group). */
-export async function resolveLayoutRef(
-  layoutRef: string,
-  teamKey: string,
-  groups: readonly WorkspaceGroup[],
-): Promise<Shown | null> {
-  for (const each of candidates(teamKey, groups)) {
-    if ((await layoutRefOf(each.target)) === layoutRef) return each;
-  }
-  return null;
+/** Leaves what `main` shows of `teamKey` when its file opened in a window of its own: Home goes
+ *  to the grouped view, which shows the rail the strip has selected. Any other rail is no file a
+ *  window shows, so it has nothing to leave. */
+export function leaveShown(teamKey: string, railKey: string | null): void {
+  if (railKey === null) useViewerStore.getState().setTrayMode(teamKey, "grouped");
 }
 
 /** The outcome of a window's ask for its Home: shown, or held by the window `holder`. */
