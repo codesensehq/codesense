@@ -13,7 +13,7 @@ mod store;
 pub use edit::{BodyEdit, Overlap, Patch};
 pub use history::{ActorKind, NoteActor as Actor, NoteRevision as Revision};
 pub use schema::{
-    is_valid_id, load_collections, Collection, HistoryOptions, IdRule, Options, Scope,
+    is_valid_id, load_collections, Collection, HistoryOptions, IdRule, Mode, Options, Scope,
 };
 pub(crate) use store::parse;
 pub use store::{Record, SearchHit, Store, Written};

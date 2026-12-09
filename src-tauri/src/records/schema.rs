@@ -23,6 +23,18 @@ pub enum IdRule {
     Generated,
 }
 
+/// How a collection keeps its data (`design/SV-APPS/app-spec.md` Part 3). `Owned` is every
+/// collection people and agents write, with history in Private scope. `Cached` is an app's copy
+/// of external data: only its app's sync and verbs write it. `Live` keeps nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    Live,
+    Cached,
+    #[default]
+    Owned,
+}
+
 /// The actions a collection can reserve for people in `humanOnly`.
 pub(crate) const HUMAN_ONLY_ACTIONS: [&str; 3] = ["delete", "write", "setFields"];
 
@@ -63,6 +75,25 @@ pub struct Collection {
     pub fields: BTreeMap<String, FieldDef>,
     pub order: Vec<String>,
     pub options: Options,
+    pub mode: Mode,
+}
+
+/// A collection name more than one place declares, and those places. When an app is one of
+/// them, none of them is served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Conflict {
+    pub(crate) name: String,
+    pub(crate) declarers: Vec<String>,
+}
+
+impl Conflict {
+    pub(crate) fn message(&self) -> String {
+        format!(
+            "collection {} is declared by {}, so none of them is served; rename one",
+            self.name,
+            self.declarers.join(" and ")
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -138,6 +169,59 @@ pub(crate) fn load_collections_for(
     scope: Scope,
     caller: &crate::context_repo::caller_scope::CallerScope,
 ) -> Result<Vec<Collection>, String> {
+    load_collections_with_conflicts(root, scope, caller).map(|(collections, _)| collections)
+}
+
+/// The collections under `root`: the built-in ones, `content/schema/*.yaml`, and those valid
+/// app packages declare. A name an app shares with anything else is left out, with a
+/// [`Conflict`] naming every declarer.
+pub(crate) fn load_collections_with_conflicts(
+    root: &Path,
+    scope: Scope,
+    caller: &crate::context_repo::caller_scope::CallerScope,
+) -> Result<(Vec<Collection>, Vec<Conflict>), String> {
+    let mut out = load_declared(root, scope, caller)?;
+    let apps = crate::apps::app_collections(root, scope, caller);
+    let mut declarers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for c in &out {
+        let by = if c.name == "notes" && scope == Scope::Private {
+            "the built-in notes".to_string()
+        } else {
+            format!("content/schema/{}.yaml", c.name)
+        };
+        declarers.entry(c.name.clone()).or_default().push(by);
+    }
+    for (by, c) in &apps {
+        declarers
+            .entry(c.name.clone())
+            .or_default()
+            .push(by.clone());
+    }
+    let conflicts: Vec<Conflict> = declarers
+        .into_iter()
+        .filter(|(_, by)| by.len() > 1)
+        .map(|(name, declarers)| Conflict { name, declarers })
+        .collect();
+    let clashes = |name: &str| conflicts.iter().any(|c| c.name == name);
+    out.retain(|c| !clashes(&c.name));
+    out.extend(
+        apps.into_iter()
+            .map(|(_, c)| c)
+            .filter(|c| !clashes(&c.name)),
+    );
+    for conflict in &conflicts {
+        log::warn!(target: "apps", "{}", conflict.message());
+    }
+    Ok((out, conflicts))
+}
+
+/// The built-in collections and `content/schema/*.yaml`; two schema files with one name are
+/// an error, as before apps.
+fn load_declared(
+    root: &Path,
+    scope: Scope,
+    caller: &crate::context_repo::caller_scope::CallerScope,
+) -> Result<Vec<Collection>, String> {
     let mut out = if scope == Scope::Private {
         vec![Collection::notes()]
     } else {
@@ -204,7 +288,7 @@ pub(crate) fn load_collections_for(
             let kind = field
                 .kind
                 .map(|t| {
-                    if t == "boolean" {
+                    if t == "boolean" || t == "list" {
                         Ok(t)
                     } else {
                         canonical_field_type(&t)
@@ -233,6 +317,7 @@ pub(crate) fn load_collections_for(
             fields,
             order: d.order,
             options: d.options,
+            mode: Mode::Owned,
         });
     }
     Ok(out)
@@ -269,6 +354,7 @@ impl Collection {
                 recency: Some("local".into()),
                 ..Options::default()
             },
+            mode: Mode::Owned,
         }
     }
 
@@ -292,6 +378,9 @@ impl Collection {
                 }),
                 Some("number") => value.is_number(),
                 Some("boolean" | "yes-no") => value.is_boolean(),
+                Some("list") => value
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(Value::is_string)),
                 Some("date") => value.as_str().is_some_and(|s| {
                     s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
                 }),
