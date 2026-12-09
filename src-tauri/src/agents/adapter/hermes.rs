@@ -24,7 +24,7 @@ pub(super) fn desktop() -> DesktopCli {
         },
         starter: Starter {
             name: "Hermes",
-            description: "Hermes Agent in a private CodeSense home, with the model you choose. Starts with the team's AGENTS.md when it has one.",
+            description: "Hermes Agent in a private CodeSense home, with the model you choose. Starts with the repo's AGENTS.md when it has one.",
             unattended_name: "Hermes (unattended)",
             unattended_description: "Hermes Agent that runs without asking for permission (approval prompts skipped), for unattended background work.",
         },

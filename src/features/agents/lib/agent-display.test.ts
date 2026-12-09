@@ -11,6 +11,7 @@ import {
   agentSentence,
   groupAgents,
   inOpenContextRepo,
+  placeLabel,
 } from "./agent-display";
 
 function opencodeDetail(content: Record<string, unknown>, own: Record<string, string>) {
@@ -240,5 +241,17 @@ describe("inOpenContextRepo", () => {
       { name: "B", key: "b", scope: "team", org: "o", team: "y" },
     ] as never;
     expect(groupAgents(rows).teams.map((t) => t.id)).toEqual(["o/x", "o/y"]);
+  });
+});
+
+describe("placeLabel", () => {
+  const row = (scope: "personal" | "team" | "builtin") =>
+    ({ scope, org: "acme/widgets", team: "backend" }) as const;
+
+  it("names a team agent's team, or with tiles on just Shared", () => {
+    expect(placeLabel(row("team"))).toBe("backend · acme/widgets");
+    expect(placeLabel(row("team"), true)).toBe("Shared");
+    expect(placeLabel(row("personal"), true)).toBe("Only me");
+    expect(placeLabel(row("builtin"), true)).toBe("Built-in");
   });
 });

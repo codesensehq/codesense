@@ -139,9 +139,13 @@ export function launchMachineLock(
   storyId: string,
   place: string | null,
   labelOf: (machineId: string) => string,
+  teamless = false,
 ): MachineLock | null {
   if (where === "team-workspace")
-    return { machineId: LOCAL_MACHINE_ID, reason: `A team folder runs on ${localMachineLabel()}.` };
+    return {
+      machineId: LOCAL_MACHINE_ID,
+      reason: `A ${teamless ? "shared" : "team"} folder runs on ${localMachineLabel()}.`,
+    };
   if (place === null) return null;
   return {
     machineId: place,

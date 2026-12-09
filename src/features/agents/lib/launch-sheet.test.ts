@@ -5,6 +5,7 @@ import {
   agentIdOfKey,
   defaultAgentKey,
   launchHandle,
+  launchMachineLock,
   suggestName,
   toLaunchArgs,
   validateLaunch,
@@ -146,6 +147,18 @@ describe("launch sheet existing field contract", () => {
       ),
     ).toBe(
       '{"target":"story","storyId":"BUG-151","machineId":"box","name":"Replay checker","agent":"acme/backend/triage","initialPrompt":"  /resume\\nContinue.  ","launchedBy":"BUG-151#manager","avatar":"builtin-funny:robot"}',
+    );
+  });
+});
+
+describe("launchMachineLock", () => {
+  it("says a team folder runs here, or with tiles on a shared folder", () => {
+    const labelOf = (id: string) => id;
+    expect(launchMachineLock("team-workspace", "", null, labelOf)?.reason).toMatch(
+      /^A team folder runs on /,
+    );
+    expect(launchMachineLock("team-workspace", "", null, labelOf, true)?.reason).toMatch(
+      /^A shared folder runs on /,
     );
   });
 });

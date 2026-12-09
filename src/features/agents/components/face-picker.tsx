@@ -6,6 +6,7 @@ import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import type { AgentFace } from "@/features/viewer/lib/agent-list-view";
 import { cn } from "@/lib/utils";
 import type { AvatarPackView } from "@/tauri/commands";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 
 /** The words a face is found by: its label, its id and its pack's name. */
 function faceText(pack: AvatarPackView, face: AvatarPackView["faces"][number]): string {
@@ -25,7 +26,7 @@ function faceName(face: AvatarPackView["faces"][number]): string {
 export function FacePicker({
   packs,
   autoLabel = "Auto",
-  autoDescription = "Its own face, or the team’s pick",
+  autoDescription,
   value,
   autoFace,
   onChange,
@@ -41,6 +42,9 @@ export function FacePicker({
   /** Faces in cells of at most 40px (a page that is not the launch sheet's side panel). */
   compact?: boolean;
 }): React.JSX.Element {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
+  const autoNote = autoDescription ?? `Its own face, or the ${teamless ? "repo" : "team"}’s pick`;
   const [query, setQuery] = useState("");
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const shown = useMemo(
@@ -116,7 +120,7 @@ export function FacePicker({
             <span className="min-w-0 text-left">
               <span className="block text-[13px] font-medium leading-4">{autoLabel}</span>
               <span className="block truncate text-[11px] leading-[14px] text-muted-foreground">
-                {autoDescription}
+                {autoNote}
               </span>
             </span>
           </button>

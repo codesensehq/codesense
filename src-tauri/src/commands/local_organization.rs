@@ -44,6 +44,7 @@ pub(crate) async fn create_for_profile<R: tauri::Runtime>(
         return Err("Local profile changed; reload this window".into());
     }
     let handle = app.clone();
+    let (team_home, team_principal) = (home.clone(), principal.clone());
     let result = super::await_blocking("create local organization", move || {
         let profiles = handle.state::<super::local_profile::LocalProfileState>();
         // Profile selection and metadata recovery use this same lock. It spans
@@ -67,7 +68,8 @@ pub(crate) async fn create_for_profile<R: tauri::Runtime>(
     ) {
         log::warn!("Context repo created; refresh notification failed: {error}");
     }
-    Ok(result)
+    // A new repo starts with one team, unless it came from the example with its own.
+    Ok(super::default_team::ensure_default_team(app, &team_home, &team_principal, result).await)
 }
 
 fn new_destination(destination: &Path) -> Result<PathBuf, String> {

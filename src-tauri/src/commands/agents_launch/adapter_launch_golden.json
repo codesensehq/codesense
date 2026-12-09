@@ -1689,7 +1689,7 @@
     "blocked": "Hermes needs a model. Set a local endpoint in Edit → Runs on. API-key providers come later.",
     "definition": {
       "created_by": "CodeSense",
-      "description": "Hermes Agent in a private CodeSense home, with the model you choose. Starts with the team's AGENTS.md when it has one.",
+      "description": "Hermes Agent in a private CodeSense home, with the model you choose. Starts with the repo's AGENTS.md when it has one.",
       "id": "hermes",
       "launch": "headless",
       "mcp": {
@@ -1905,7 +1905,7 @@
     "blocked": "Hermes needs a model. Set a local endpoint in Edit → Runs on. API-key providers come later.",
     "definition": {
       "created_by": "CodeSense",
-      "description": "Hermes Agent in a private CodeSense home, with the model you choose. Starts with the team's AGENTS.md when it has one.",
+      "description": "Hermes Agent in a private CodeSense home, with the model you choose. Starts with the repo's AGENTS.md when it has one.",
       "id": "hermes",
       "launch": "foreground",
       "mcp": {

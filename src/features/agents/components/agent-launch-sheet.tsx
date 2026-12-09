@@ -547,7 +547,7 @@ export function AgentLaunchSheet({
     id === LOCAL_MACHINE
       ? localMachineLabel()
       : ((machines ?? []).find((m) => m.machineId === id)?.label ?? id);
-  const lock = launchMachineLock(effective.where, storyId, place, labelOf);
+  const lock = launchMachineLock(effective.where, storyId, place, labelOf, teamless);
   const launchMachine = lock?.machineId ?? machineId;
   // Branch targets run locally; only an existing worktree has a cwd to inspect before launch.
   // Resolve both location facts together so hidden team/story selections cannot leak into preview.
@@ -572,8 +572,8 @@ export function AgentLaunchSheet({
   const unreachableMachine = !remoteMachines.on && !branchMode && launchMachine !== LOCAL_MACHINE;
   const bridgeNotice = (className?: string) => (
     <CapabilityOffNotice cap="mcp-bridge" as="li" className={className}>
-      <b>{agent?.name ?? "This agent"} starts without CodeSense tools</b>: no inbox, messages or
-      team content.
+      <b>{agent?.name ?? "This agent"} starts without CodeSense tools</b>: no inbox, messages or{" "}
+      {teamless ? "repo" : "team"} content.
     </CapabilityOffNotice>
   );
   const { warnings, admission: launchAdmission } = useLaunchPreview(
@@ -826,7 +826,8 @@ export function AgentLaunchSheet({
               </DialogTitle>
               {agent && (
                 <p className="truncate text-[13px] text-muted-foreground">
-                  {agent.description || `${placeLabel(agent)} · ${runtimeLabel(agent.runtime)}`}
+                  {agent.description ||
+                    `${placeLabel(agent, teamless)} · ${runtimeLabel(agent.runtime)}`}
                 </p>
               )}
               <DialogDescription className="mt-1 text-[13px]">
@@ -1016,7 +1017,11 @@ export function AgentLaunchSheet({
                   options={(
                     [
                       { id: "story", label: "Story workspace", Icon: GitBranch },
-                      { id: "team-workspace", label: "Team folder", Icon: FolderOpen },
+                      {
+                        id: "team-workspace",
+                        label: teamless ? "Shared folder" : "Team folder",
+                        Icon: FolderOpen,
+                      },
                       { id: "branch", label: "Branch or worktree", Icon: GitFork },
                     ] as const
                   ).map((opt) => ({

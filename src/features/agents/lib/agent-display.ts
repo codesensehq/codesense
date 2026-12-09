@@ -92,11 +92,15 @@ function teamLabel(row: Pick<AgentRow, "org" | "team">): string {
   return `${row.team} · ${row.org}`;
 }
 
-/** Where an agent lives, in words: Personal, its team, or Built-in. */
-export function placeLabel(row: Pick<AgentRow, "scope" | "org" | "team">): string {
+/** Where an agent lives, in words: Personal, its team, or Built-in. With `teamless` (tiles on)
+ *  a team agent is just Shared: a context repo has one team, and it is never named. */
+export function placeLabel(
+  row: Pick<AgentRow, "scope" | "org" | "team">,
+  teamless = false,
+): string {
   if (row.scope === "personal") return "Only me";
   if (row.scope === "builtin") return "Built-in";
-  return teamLabel(row);
+  return teamless ? "Shared" : teamLabel(row);
 }
 
 /** The runtime's product name. */

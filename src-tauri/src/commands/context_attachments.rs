@@ -23,6 +23,7 @@ pub async fn attach_context_repository(
     clone_path: String,
 ) -> Result<super::org::ConnectOrgResult, String> {
     let (home, principal) = attachment_identity_without_start(&app).await?;
+    let (team_home, team_principal) = (home.clone(), principal.clone());
     let result = super::await_blocking("attach context repository", move || {
         let attachment =
             context_attachments::attach(&home, &principal, &PathBuf::from(clone_path))?;
@@ -35,6 +36,9 @@ pub async fn attach_context_repository(
         })
     })
     .await?;
+    // A repo with no team gets one; a repo with teams keeps them.
+    let result =
+        super::default_team::ensure_default_team(&app, &team_home, &team_principal, result).await;
     // SW-OC-26: the footprint changed — re-index it.
     crate::context_query::reset_footprint(&app);
     app.emit(CONTEXT_ATTACHMENTS_CHANGED_EVENT, ())
