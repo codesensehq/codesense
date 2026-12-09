@@ -40,7 +40,7 @@ export function LeftNavViews({
   if (!shown.has(view)) setShown(new Set([...shown, view]));
   return (
     <>
-      {on && <LeftNavToggle view={view} onChange={onChange} />}
+      {on && <LeftNavToggle teamKey={teamKey} view={view} onChange={onChange} />}
       {on && shown.has("agents") && (
         <div className={PANE} data-nav-pane="agents" hidden={view !== "agents"}>
           <NavAgentsSection teamKey={teamKey} />

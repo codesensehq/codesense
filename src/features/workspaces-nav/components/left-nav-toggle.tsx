@@ -2,7 +2,7 @@
 import { useRef, type KeyboardEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
+import { useTeamAgentCounts } from "@/features/viewer/hooks/use-team-agents";
 import { cn } from "@/lib/utils";
 
 import { LEFT_NAV_VIEWS, type LeftNavView } from "../lib/left-nav-view";
@@ -16,16 +16,21 @@ export const SWITCH_SEGMENT_OFF = "text-muted-foreground hover:text-foreground";
 
 /**
  * The left nav's switch: Context, Agents or Workspaces, one radio group (arrow keys move and
- * choose). Agents carries the Inbox's needs-you count, so it shows from any view.
+ * choose). Agents carries how many of the open context repo's live agents need you, the same
+ * count as the Live agents tab inside it, so it shows from any view. Inbox mail is not counted
+ * here: the Inbox pin and the title bar carry that.
  */
 export function LeftNavToggle({
+  teamKey,
   view,
   onChange,
 }: {
+  /** The open context repo, whose live agents the Agents badge counts. */
+  teamKey: string;
   view: LeftNavView;
   onChange: (view: LeftNavView) => void;
 }) {
-  const waiting = useInboxWaiting(true);
+  const { needsYou } = useTeamAgentCounts(teamKey);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKeyDown = (event: KeyboardEvent) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
@@ -47,7 +52,7 @@ export function LeftNavToggle({
       >
         {LEFT_NAV_VIEWS.map(({ id, label }, i) => {
           const on = id === view;
-          const count = id === "agents" && waiting ? waiting : 0;
+          const count = id === "agents" ? needsYou : 0;
           return (
             <button
               key={id}
