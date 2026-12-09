@@ -8,6 +8,7 @@ import {
   LiveHub,
   MAX_UNHELD_VIEWS,
   liveHub,
+  mergePage,
   orderedRows,
   SESSION_RECORD_EVENTS,
   paneViewKey,
@@ -751,41 +752,41 @@ it("says since when a frame went stale, and stays stale once shown until it read
   const marks = post.mock.calls.filter(([p]) => p.type === "codesense:stale");
   expect(marks).toEqual([[{ type: "codesense:stale", since }]]);
   expect(onStale.mock.calls).toEqual([[since]]);
-  expect(hub.staleSinceOf("since")).toBe(since);
   // Shown: the hub asks it to read again, which is no data yet.
   f.visible(true);
   expect(post.mock.calls.filter(([p]) => p.type === "codesense:resync")).toHaveLength(1);
-  expect(hub.staleSinceOf("since")).toBe(since);
   expect(onStale.mock.calls).toEqual([[since]]);
   // It reads its view again: current.
   await f.subscribe("sessions", 2);
-  expect(hub.staleSinceOf("since")).toBeNull();
   expect(onStale.mock.calls).toEqual([[since], [null]]);
-  expect(hub.staleSinceOf("no-such-frame")).toBeNull();
 });
 
 it("is current once shown when it drops, or rekeys away from, the view it was asked to read", async () => {
   vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 2));
   const since = Date.UTC(2026, 11, 1, 14, 2);
+  // The frame's stale mark now: when it went stale, or null once current.
+  const marks = new Map<string, number | null>();
   const goneStale = async (id: string) => {
-    const f = hub.attach(id, "all", vi.fn(), true);
+    const f = hub.attach(id, "all", vi.fn(), true, false, undefined, {
+      onStale: (at: number | null) => marks.set(id, at),
+    });
     await f.subscribe("sessions");
     f.visible(false);
     hub.receive({ topic: "sessions", viewKey: "all", rev: 1, upserts: [], removes: [] });
     f.visible(true);
-    expect(hub.staleSinceOf(id)).toBe(since);
+    expect(marks.get(id)).toBe(since);
     return f;
   };
   // It unsubscribes before reading again: nothing is left to read.
   await (await goneStale("dropped")).unsubscribe("sessions");
-  expect(hub.staleSinceOf("dropped")).toBeNull();
+  expect(marks.get("dropped")).toBeNull();
   // It rekeys: the old key's view no longer counts, and reading the new key's makes it current.
   const rekeyed = await goneStale("rekeyed");
   rekeyed.rekey("other");
-  expect(hub.staleSinceOf("rekeyed")).toBe(since);
+  expect(marks.get("rekeyed")).toBe(since);
   read.mockResolvedValueOnce({ ...snapshot(), viewKey: "other" });
   await rekeyed.subscribe("sessions", 0);
-  expect(hub.staleSinceOf("rekeyed")).toBeNull();
+  expect(marks.get("rekeyed")).toBeNull();
 });
 
 it("never calls a frame that subscribes to nothing stale", () => {
@@ -796,7 +797,6 @@ it("never calls a frame that subscribes to nothing stale", () => {
   expect(post.mock.calls.filter(([p]) => p.type === "codesense:stale")).toHaveLength(1);
   f.visible(true);
   expect(onStale).not.toHaveBeenCalled();
-  expect(hub.staleSinceOf("static")).toBeNull();
 });
 
 it("replays all affected context scopes after hidden changes in different orgs", async () => {
@@ -3264,4 +3264,19 @@ it("a gap on an unheld view drops it from the cache and releases its host hold",
   } finally {
     local.dispose();
   }
+});
+
+it("a page adds only the rows the view lacks, in order, and keeps the view's own copy", () => {
+  const row = (id: string, order: number, v = "view") => ({ id, order, v });
+  const current = [row("a", 1), row("c", 3)];
+  const merged = mergePage("records", current, [row("c", 3, "page"), row("b", 2, "page")]);
+  expect(merged).toEqual([row("a", 1), row("b", 2, "page"), row("c", 3)]);
+  // Nothing new and already in order: the same rows.
+  expect(mergePage("records", current, [row("a", 1, "page")])).toBe(current);
+  // Out of order with nothing new: sorted, as before.
+  expect(mergePage("records", [row("c", 3), row("a", 1)], []).map((r) => r.id)).toEqual(["a", "c"]);
+  // A page repeating an id keeps its last copy.
+  expect(mergePage("records", [], [row("b", 2, "1"), row("b", 2, "2")])).toEqual([
+    row("b", 2, "2"),
+  ]);
 });

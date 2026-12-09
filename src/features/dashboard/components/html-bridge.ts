@@ -268,6 +268,10 @@ async function subscriptionView(
       views?.delete(collection);
       return viewKey === undefined ? undefined : { viewKey };
     }
+    // A page after the subscription reads the view it already holds: preparing again would
+    // re-read the whole collection and replace every row the view has.
+    const held = verb === "page" ? views?.get(collection) : undefined;
+    if (held !== undefined) return { viewKey: held };
     const viewKey = await recordsPrepareView(ctx!.frame!.frameId, collection);
     // The first key stays until the frame leaves: a later page must not replace the one its
     // subscription holds.

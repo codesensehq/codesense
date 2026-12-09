@@ -266,24 +266,37 @@ const inboxAt = (row: HubRow) =>
 
 /** Keep in step with {@link orderKey}: a field this sorts by must be in that key. */
 export function orderedRows(topic: string, rows: HubRow[]): HubRow[] {
+  return rows.sort(rowOrder(topic));
+}
+
+/** How {@link orderedRows} compares two `topic` rows. */
+function rowOrder(topic: string): (a: HubRow, b: HubRow) => number {
   if (topic === "files")
-    return rows.sort(
-      (a, b) =>
-        Number(b.kind === "dir") - Number(a.kind === "dir") ||
-        String(a.name).localeCompare(String(b.name), undefined, { numeric: true }),
-    );
+    return (a, b) =>
+      Number(b.kind === "dir") - Number(a.kind === "dir") ||
+      String(a.name).localeCompare(String(b.name), undefined, { numeric: true });
   if (topic === "agentList" || topic === "records" || topic === "pins")
-    return rows.sort(
-      (a, b) => Number(a.order ?? 0) - Number(b.order ?? 0) || a.id.localeCompare(b.id),
-    );
-  if (topic !== "inbox") return rows.sort((a, b) => a.id.localeCompare(b.id));
-  return rows.sort(
-    (a, b) =>
-      Number(b.rowType === "counts") - Number(a.rowType === "counts") ||
-      inboxAt(b) - inboxAt(a) ||
-      Number(b.messageId ?? 0) - Number(a.messageId ?? 0) ||
-      a.id.localeCompare(b.id),
-  );
+    return (a, b) => Number(a.order ?? 0) - Number(b.order ?? 0) || a.id.localeCompare(b.id);
+  if (topic !== "inbox") return (a, b) => a.id.localeCompare(b.id);
+  return (a, b) =>
+    Number(b.rowType === "counts") - Number(a.rowType === "counts") ||
+    inboxAt(b) - inboxAt(a) ||
+    Number(b.messageId ?? 0) - Number(a.messageId ?? 0) ||
+    a.id.localeCompare(b.id);
+}
+
+/** `current` with a page's rows whose ids it lacks, in order. A row it already holds stays as
+ *  it is: live deltas keep it newer than the page's copy. Rows already in order with nothing
+ *  new come back as the same array. */
+export function mergePage(topic: string, current: HubRow[], page: HubRow[]): HubRow[] {
+  const held = new Set(current.map((row) => row.id));
+  const added = new Map<string, HubRow>();
+  for (const row of page) if (!held.has(row.id)) added.set(row.id, row);
+  const compare = rowOrder(topic);
+  const inOrder = current.every((row, at) => at === 0 || compare(current[at - 1], row) <= 0);
+  if (!added.size && inOrder) return current;
+  // Two sorted runs (or one when `current` was out of order): the sort merges them.
+  return [...current, ...[...added.values()].sort(compare)].sort(compare);
 }
 
 /** What {@link orderedRows} sorts a `topic` row by besides its id (keep the two in step). An update that keeps
@@ -1058,12 +1071,12 @@ export class LiveHub {
           subscription.value = {
             ...(page.rev > current.rev ? page : current),
             cursor: page.cursor,
-            snapshot: orderedRows(topic, [
-              ...new Map(
-                [...page.snapshot, ...current.snapshot].map((row) => [row.id, row]),
-              ).values(),
-            ]),
+            snapshot: mergePage(topic, current.snapshot, page.snapshot),
           };
+          // Nothing new keeps the rows, and so their index for the next delta.
+          const index = rowIndexes.get(current);
+          if (index && subscription.value.snapshot === current.snapshot)
+            rowIndexes.set(subscription.value, index);
         }
         return page;
       },
@@ -1282,10 +1295,6 @@ export class LiveHub {
   private caughtUp(frame: Frame, key?: string) {
     if (key !== undefined) frame.behind.delete(key);
     if (frame.visible && frame.behind.size === 0) this.setStaleSince(frame, undefined);
-  }
-  /** When frame `id` went stale (epoch ms), or null while it is current or unknown. */
-  staleSinceOf(id: string): number | null {
-    return this.frames.get(id)?.staleSince ?? null;
   }
   receive(delta: HubDelta) {
     if (delta.topic === "sessions") this.joinedSessionsRead = undefined;
