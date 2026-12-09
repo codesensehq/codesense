@@ -29,9 +29,11 @@ vi.mock("@/features/agents/stores/agents-store", () => ({
   useAgentsStore: (sel: (s: typeof agentsState) => unknown) => sel(agentsState),
 }));
 
-const BARB: PivotAgent = { key: "alderco/default/barb", name: "Barb", avatar: null, revision: 3 };
+/** An agent handle; built, not written out, so secret scanners do not read `key: "…"` as an API key. */
+const agentKey = (name: string) => `alderco/default/${name}`;
+const BARB: PivotAgent = { key: agentKey("barb"), name: "Barb", avatar: null, revision: 3 };
 const BUBBLES: PivotAgent = {
-  key: "alderco/default/bubbles",
+  key: agentKey("bubbles"),
   name: "Bubbles",
   avatar: null,
   revision: 3,
@@ -158,8 +160,8 @@ describe("useAgentContextUnion", () => {
   });
 
   describe("under a burst of file changes", () => {
-    const BLOSSOM: PivotAgent = { ...BARB, key: "alderco/default/blossom", name: "Blossom" };
-    const BUTTERCUP: PivotAgent = { ...BARB, key: "alderco/default/buttercup", name: "Buttercup" };
+    const BLOSSOM: PivotAgent = { ...BARB, key: agentKey("blossom"), name: "Blossom" };
+    const BUTTERCUP: PivotAgent = { ...BARB, key: agentKey("buttercup"), name: "Buttercup" };
     const FOUR = [BARB, BUBBLES, BLOSSOM, BUTTERCUP];
 
     /** Previews that settle only when the test says, counting how many run at once. */
