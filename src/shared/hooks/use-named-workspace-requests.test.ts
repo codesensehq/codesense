@@ -15,6 +15,9 @@ import {
   setNamedWorkspaceAgents,
   type NamedWorkspaceAgent,
 } from "@/shared/stores/named-workspaces";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import type { AgentSessionRow } from "@/tauri/commands";
 import {
   answerNamedWorkspaceRequest,
   handleNamedWorkspaceRequest,
@@ -114,10 +117,72 @@ describe("handleNamedWorkspaceRequest", () => {
     expect(rows[0]).not.toHaveProperty("saved");
   });
 
-  it("a close keeps the workspace and asks nothing", async () => {
+  it("a close with nothing working closes at once, keeping the workspace listed", async () => {
     const id = createNamedWorkspace({ name: "Keep", createdBy: "person" });
     expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({ id, status: "closed" });
     expect(namedWorkspaceById(id)).toMatchObject({ open: false });
+  });
+
+  describe("a close stops its agents, as the Workspaces list's Close does", () => {
+    const seat = (status: "thinking" | "idle") => {
+      const id = createNamedWorkspace({ name: "Build", createdBy: "person" });
+      setNamedWorkspaceAgents(id, [
+        { agentKey: "builtin/claude", cwd: "/w", sessionId: "s-1", launchedHere: true },
+      ]);
+      useAgentListProjectionStore.setState({
+        sessions: [
+          {
+            id: "s-1",
+            sessionId: "s-1",
+            handle: "build#dev",
+            displayName: "Dev",
+            kind: "dashboard-launched",
+            alive: true,
+            backgrounded: false,
+            startedWith: null,
+            startedAtMs: null,
+            launcher: null,
+            lastOutputMs: null,
+            effectiveStatus: status,
+          } as AgentSessionRow,
+        ],
+      });
+      const kill = vi
+        .spyOn(useViewerStore.getState(), "removeTerminalTabBySession")
+        .mockResolvedValue(undefined as never);
+      return { id, kill };
+    };
+    afterEach(() => {
+      useAgentListProjectionStore.setState({ sessions: [] });
+      vi.restoreAllMocks();
+    });
+
+    it("asks first while an agent works: nothing closes or stops without confirm", async () => {
+      const { id, kill } = seat("thinking");
+      expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({
+        id,
+        status: "confirmationNeeded",
+        working: ["Dev"],
+      });
+      expect(namedWorkspaceById(id)).toMatchObject({ open: true });
+      expect(kill).not.toHaveBeenCalled();
+    });
+
+    it("with confirm, closes it and stops the working agent", async () => {
+      const { id, kill } = seat("thinking");
+      expect(await handleNamedWorkspaceRequest("close", { id, confirm: true })).toEqual({
+        id,
+        status: "closed",
+      });
+      expect(namedWorkspaceById(id)).toMatchObject({ open: false });
+      expect(kill).toHaveBeenCalledWith("s-1", { kill: true });
+    });
+
+    it("stops an idle agent without asking", async () => {
+      const { id, kill } = seat("idle");
+      expect(await handleNamedWorkspaceRequest("close", { id })).toEqual({ id, status: "closed" });
+      expect(kill).toHaveBeenCalledWith("s-1", { kill: true });
+    });
   });
 
   it("there is no save op any more", async () => {

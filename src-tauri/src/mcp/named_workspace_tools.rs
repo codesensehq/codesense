@@ -115,6 +115,10 @@ pub struct WorkspaceListParams {}
 pub struct WorkspaceCloseParams {
     /// The workspace's name, as workspace_list shows it (or its `ws:<slug>` id).
     pub name: String,
+    /// Close although an agent in it is working now, stopping it. Only after the user has said
+    /// yes to this close; without it a workspace with a working agent is refused.
+    #[serde(default)]
+    pub confirm: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -297,10 +301,15 @@ mod tests {
     }
 
     #[test]
-    fn close_params_take_a_name_only() {
+    fn close_params_take_a_name_and_an_optional_confirm() {
         let p: WorkspaceCloseParams =
             serde_json::from_value(serde_json::json!({"name": "Scratch"})).unwrap();
         assert_eq!(p.name, "Scratch");
+        assert_eq!(p.confirm, None);
+        let p: WorkspaceCloseParams =
+            serde_json::from_value(serde_json::json!({"name": "Scratch", "confirm": true}))
+                .unwrap();
+        assert_eq!(p.confirm, Some(true));
     }
 
     #[test]

@@ -213,6 +213,55 @@ export function runningInNamedWorkspace(id: string): number {
   return tabs.length + untabbed.length;
 }
 
+/** The statuses of an agent at work: stopping it loses work in flight. */
+const WORKING_STATUSES: ReadonlySet<string> = new Set(["running", "thinking", "tool-running"]);
+
+/** The sessions named workspace `id` holds: its tabs in any team, and the agents it records that
+ *  run with no tab here. */
+function namedWorkspaceSessions(id: string): string[] {
+  const index = selectRunningTerminalTabIndex(viewer());
+  const tabbed = Object.values(index).flatMap((byWs) => (byWs[id] ?? []).map((t) => t.sessionId));
+  const seen = new Set(tabbed);
+  const untabbed = (namedWorkspaceById(id)?.agents ?? []).flatMap((a) =>
+    a.sessionId && !seen.has(a.sessionId) && sessionRuns(a.sessionId) ? [a.sessionId] : [],
+  );
+  return [...tabbed, ...untabbed];
+}
+
+/** The agents working now in named workspace `id`, by name: what closing it would interrupt. */
+export function workingInNamedWorkspace(id: string): string[] {
+  const roster = useAgentListProjectionStore.getState().sessions ?? [];
+  const byId = new Map(roster.map((r) => [r.sessionId, r]));
+  return namedWorkspaceSessions(id).flatMap((sessionId) => {
+    const row = byId.get(sessionId);
+    return row?.effectiveStatus && WORKING_STATUSES.has(row.effectiveStatus)
+      ? [row.displayName ?? row.handle]
+      : [];
+  });
+}
+
+/**
+ * Closes named workspace `id` as a deliberate stop, as the Workspaces list's Close does: its
+ * record stays listed, closed, and every terminal and agent in it ends, whether it is open, or
+ * closed with its terminals kept running out of sight. Its layout and nesting are kept. The
+ * Foreman workspace is refused (`closeNamedWorkspace` throws).
+ */
+export function stopNamedWorkspace(id: string): void {
+  const untabbed = (namedWorkspaceById(id)?.agents ?? []).filter(
+    (a) => a.sessionId && sessionRuns(a.sessionId),
+  );
+  closeNamedWorkspace(id);
+  const v = viewer();
+  for (const teamKey of Object.keys(v.workspaces))
+    if (v.workspaces[teamKey]?.some((w) => w.id === id))
+      viewer().closeWorkspace(teamKey, id, { killTerminals: true, endRemote: true });
+  for (const teamKey of Object.keys(v.softClosedWorkspaces))
+    if (viewer().softClosedWorkspaces[teamKey]?.[id])
+      viewer().killTerminalsForSoftClosedWorkspace(teamKey, id, { endRemote: true });
+  // Agents it records that run with no tab here end by their session.
+  stopDeleted(untabbed.filter((a) => a.sessionId && sessionRuns(a.sessionId)));
+}
+
 /**
  * Opens saved workspace `id` and focuses it: the person's open from the Workspaces list puts the
  * keyboard in its terminal (`keyboard`, on by default), as a pill's does, so they type without a
