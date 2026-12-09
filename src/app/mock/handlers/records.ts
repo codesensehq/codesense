@@ -54,8 +54,14 @@ function readDocument(text: string) {
   };
 }
 
-/** The same record operations and projection contract, with session-local mock storage. */
-export function recordsHandlers(events: MockEventBus, fallback: HandlerRegistry): HandlerRegistry {
+/** The same record operations and projection contract, with session-local mock storage.
+ *  `declare` adds or drops collections, as schemas in the content root would. */
+export function recordsHandlers(
+  events: MockEventBus,
+  fallback: HandlerRegistry,
+  declare: (builtin: Collection[]) => Collection[] = (builtin) => builtin,
+): HandlerRegistry {
+  const known = declare(collections);
   const frames = new Map<string, FrameRecord>();
   const stores = new Map<string, Map<string, RecordRow>>();
   const histories = new Map<
@@ -89,7 +95,7 @@ export function recordsHandlers(events: MockEventBus, fallback: HandlerRegistry)
   function resolve(frameId: unknown, name: unknown, write = false) {
     const frame = frames.get(String(frameId));
     if (!frame) throw new Error("denied: frame released");
-    const collection = collections.find((c) => c.name === name);
+    const collection = known.find((c) => c.name === name);
     if (!collection) throw new Error(`unknown collection: ${String(name)}`);
     const cap = `records:${write ? "write" : "read"}:${collection.scope === "private" ? "own" : "team"}`;
     if (!frame.effectiveGrant?.includes(cap)) throw new Error("denied: grant");
@@ -255,7 +261,7 @@ export function recordsHandlers(events: MockEventBus, fallback: HandlerRegistry)
       return prepare(key, store, declared);
     },
     records_prepare_native_view: async ({ orgSlug, collection }) => {
-      const declared = collections.find((c) => c.name === collection && c.scope === "private");
+      const declared = known.find((c) => c.name === collection && c.scope === "private");
       if (!declared) throw new Error(`unknown collection: ${String(collection)}`);
       const key = viewKey(declared, String(orgSlug));
       if (!stores.has(key)) {
@@ -276,7 +282,7 @@ export function recordsHandlers(events: MockEventBus, fallback: HandlerRegistry)
       if (operation === "collections") {
         const frame = frames.get(String(frameId));
         if (!frame) throw new Error("denied: frame released");
-        return collections.filter((c) =>
+        return known.filter((c) =>
           frame.effectiveGrant?.includes(`records:read:${c.scope === "private" ? "own" : "team"}`),
         );
       }

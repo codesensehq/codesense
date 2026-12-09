@@ -22,6 +22,15 @@ export type FakeTauriOptions = {
   runs?: import("../../../src/shared/lib/run-outcome").RunOutcomeRead[];
   runReads?: Record<string, import("../../../src/tauri/commands").RunRead>;
   records?: Array<{ id: string; title: string; body: string; pinned?: boolean }>;
+  /** Further records collections, as declared schemas, each seeded with these records. Drive
+   *  them with `recordFixture.set` and `recordFixture.remove`, which push records deltas. */
+  recordCollections?: Array<{
+    name: string;
+    scope?: "private" | "team";
+    records?: Array<{ id: string; fields: Record<string, unknown> }>;
+  }>;
+  /** Collections no schema declares, even built-in mock ones: reading one is an unknown collection. */
+  undeclaredCollections?: string[];
   /** The caller kind minted frames get. */
   kind?: "private" | "team" | "builtin" | "message";
   /** The frame record's effective grant; omitted, the frame record has none. */
@@ -578,7 +587,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
   });
   for (const topic of Object.keys(topics))
     liveHub.seed({ topic, viewKey: "all", rev: 1, snapshot: [...topics[topic]] });
-  if (options.records) {
+  if (options.records || options.recordCollections || options.undeclaredCollections) {
     const invoke = api.__TAURI_INTERNALS__.invoke;
     const commands = recordsHandlers(
       { emit } as MockEventBus,
@@ -592,6 +601,20 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
           "live_hub_window",
         ].map((name) => [name, (args: Record<string, unknown>) => invoke(name, args)]),
       ),
+      (builtin) => [
+        // A built-in collection keeps its own declaration; seeding only adds records to it.
+        ...builtin.filter((c) => !options.undeclaredCollections?.includes(c.name)),
+        ...(options.recordCollections ?? [])
+          .filter((c) => !builtin.some((b) => b.name === c.name))
+          .map((c) => ({
+            name: c.name,
+            scope: c.scope ?? ("private" as const),
+            id: "slug" as const,
+            fields: {},
+            order: [],
+            options: { humanOnly: [] },
+          })),
+      ],
     );
     let seedFrame: any;
     let failWrites = false;
@@ -614,8 +637,44 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
           slot: "right-pane",
         },
       });
-      for (const note of options.records!) await createNote(note);
+      for (const note of options.records ?? []) await createNote(note);
+      for (const c of options.recordCollections ?? [])
+        for (const record of c.records ?? []) await setRecord(c.name, record.id, record.fields);
     })();
+    const setRecord = async (collection: string, id: string, fields: Record<string, unknown>) => {
+      const args = { collection, id, fields };
+      const exists = await Promise.resolve()
+        .then(() =>
+          commands.records_call({
+            frameId: seedFrame.frameId,
+            operation: "read",
+            args: { collection, id },
+          }),
+        )
+        .then(
+          () => true,
+          () => false,
+        );
+      return commands.records_call({
+        frameId: seedFrame.frameId,
+        operation: exists ? "setFields" : "create",
+        args: exists ? args : { ...args, body: "" },
+      });
+    };
+    api.recordFixture = {
+      set: async (collection: string, id: string, fields: Record<string, unknown>) => {
+        await ready;
+        return setRecord(collection, id, fields);
+      },
+      remove: async (collection: string, id: string) => {
+        await ready;
+        return commands.records_call({
+          frameId: seedFrame.frameId,
+          operation: "delete",
+          args: { collection, id },
+        });
+      },
+    };
     let releasePrompt: (() => void) | undefined;
     api.noteFixture = {
       create: async (note: NonNullable<FakeTauriOptions["records"]>[number]) => {

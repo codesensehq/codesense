@@ -94,6 +94,10 @@ the [`routine`](skills/routine/SKILL.md) skill.
   ([schema](dashboards/schema/mcp-gmail-inbox.yaml)), writing only the rows that change, so a
   page that subscribes to it updates within seconds. See
   [A live inbox](../arc-j-mcp/mcp-servers-in-a-tile.html#live-inbox).
+- [`inbox-live.html`](dashboards/inbox-live.html): your unread count and newest inbox messages,
+  updated the moment they change. It subscribes to the Private records collection
+  `mcp-gmail-inbox` that [`gmail-sync.html`](dashboards/gmail-sync.html) keeps, with no polling, and says when the sync
+  needs a login, approval or setup, or is paused.
 
 Reference dashboards that rebuild built-in panes with only the public bridge and the
 dashboard kit (`window.codesense.kit` and the `cs-` classes every live page gets):
