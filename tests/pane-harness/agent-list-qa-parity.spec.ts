@@ -16,10 +16,19 @@ async function command(pane: MountedPane, id: string) {
 async function mount(mountPane: any, extra: Record<string, unknown> = {}) {
   const world = { ...qaWorld(), ...extra };
   const pane: MountedPane = await mountPane(AGENT_LIST_PANE, world);
-  await expect(pane.frame.locator("#count")).toHaveText("50");
+  // The world spans two teams; the list counts the active team's (riverside's) agents only,
+  // or all 50 when no team is active.
+  const shown = world.topics.agentList.filter((r: any) => r.teamKey === "codesense:riverside");
+  expect(shown.length).toBeLessThan(50);
+  await expect(pane.frame.locator("#count")).toHaveText(
+    world.activeTeam === null ? "50" : String(shown.length),
+  );
   await startStream(pane.page, world);
   return { pane, world };
 }
+
+/** No active team: the list shows both teams, with their heads, folds and teams checklist. */
+const ALL_TEAMS = { activeTeam: null };
 
 test.describe.configure({ timeout: 90_000 });
 async function softPoll(fn: () => Promise<boolean>, message: string, timeout = 3000) {
@@ -45,7 +54,7 @@ async function report(info: any, name: string, data: unknown) {
 }
 
 test("QA pins: section order, +N more pinned, menu pin, hover pin", async ({ mountPane }, info) => {
-  const { pane } = await mount(mountPane, { width: 268 });
+  const { pane } = await mount(mountPane, { ...ALL_TEAMS, width: 268 });
   const { frame, page } = pane;
   const navigations: string[] = [];
   const t0 = Date.now();
@@ -168,7 +177,7 @@ test("QA pins: section order, +N more pinned, menu pin, hover pin", async ({ mou
 test("QA drag: card drag line, drop, refused, Option+arrow under stream", async ({
   mountPane,
 }, info) => {
-  const { pane, world } = await mount(mountPane);
+  const { pane, world } = await mount(mountPane, ALL_TEAMS);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
   // The host moves only cards with a tray pill: give every workspace one.
@@ -532,7 +541,7 @@ for (const width of [236, 268])
   });
 
 test("QA folds and launch under stream", async ({ mountPane }, info) => {
-  const { pane } = await mount(mountPane);
+  const { pane } = await mount(mountPane, ALL_TEAMS);
   const { frame, page } = pane;
   const team = frame.locator(".al-team-head").first();
   const teamExpanded = await team.getAttribute("aria-expanded");
@@ -577,7 +586,6 @@ test("QA folds and launch under stream", async ({ mountPane }, info) => {
   expect.soft(folded, "collapse-all folds rows").toBeLessThan(expanded);
   // Launch.
   await admitTeams(pane);
-  await frame.locator("#al-launch").click();
   await frame
     .locator(".al-team .al-launch, .al-team-head ~ .al-launch")
     .first()
@@ -588,6 +596,9 @@ test("QA folds and launch under stream", async ({ mountPane }, info) => {
     .first()
     .click({ force: true })
     .catch(() => {});
+  // The header's Launch opens the active team's launcher, so it needs one.
+  await pane.setTeam("codesense", "riverside");
+  await frame.locator("#al-launch").click();
   await page.waitForTimeout(500);
   const launches = (await pane.verbs()).filter((v) => v.verb === "openLauncher");
   expect.soft(launches.length, "header, team and workspace Launch").toBeGreaterThanOrEqual(3);
@@ -598,7 +609,7 @@ test("QA folds and launch under stream", async ({ mountPane }, info) => {
 test("QA states: needs-you, blocked, subagents, offline, crashed, ended", async ({
   mountPane,
 }, info) => {
-  const { pane } = await mount(mountPane, { height: 2600 });
+  const { pane } = await mount(mountPane, { ...ALL_TEAMS, height: 2600 });
   const { frame, page } = pane;
   const facts = await frame.locator(".al-row:not([id*=pinned])").evaluateAll((els) =>
     Object.fromEntries(
@@ -741,7 +752,7 @@ test("QA filter menu internals: teams checklist, Show and Arrange radios, trigge
   mountPane,
   browserName,
 }, info) => {
-  const { pane } = await mount(mountPane);
+  const { pane } = await mount(mountPane, ALL_TEAMS);
   const { frame, page } = pane;
   const notes: Record<string, unknown> = {};
   const filter = frame.locator("#al-filter");

@@ -32,6 +32,16 @@ import type { PaneHostFixtures, PaneTheme } from "../harness";
 
 const fixtures: PaneHostFixtures | undefined = (window as any).paneFixtures;
 const api = installFakeTauri(fixtures ?? {});
+if (fixtures?.activeTeam !== undefined) {
+  useOrgStore.setState({
+    activeOrgSlug: fixtures.activeTeam?.org ?? null,
+    activeTeamName: fixtures.activeTeam?.team ?? null,
+  });
+  // The team's terminal, as fixture/dev has one: Esc from the pane returns to it.
+  useViewerStore.setState((s) => ({
+    activeWorkspace: { ...s.activeWorkspace, [getActiveTeamKey()]: "terminal" },
+  }));
+}
 
 /** The app's own theme palette, plus any host CSS variables the fixture overrides;
  *  the real host reads them into the pane's `--cs-*` theme. */
