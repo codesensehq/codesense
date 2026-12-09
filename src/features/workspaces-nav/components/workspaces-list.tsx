@@ -50,6 +50,7 @@ import { blockedLine } from "@/features/viewer/components/agents-tree-view";
 import { closeChip } from "@/features/viewer/components/open-work-strip";
 import { useTabFace } from "@/features/viewer/components/terminal-tab-bar";
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
+import { useScopeMark } from "@/features/viewer/hooks/use-active-workspace-terminal-tabs";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
@@ -76,19 +77,19 @@ import { focusTileCell, openKeyInTiles } from "@/features/viewer/lib/tile-key-ac
 import { workspaceScopeOf } from "@/features/shell/slots/slot-areas";
 import { useTreeStoryStatusById } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
-import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
+import { StatusMark } from "@/shared/components/status-mark";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { questionFor } from "@/shared/lib/managed-session";
 import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
 import {
-  AGENT_ACTIVITY,
-  agentActivity,
-  isQuietActivity,
-  workspaceActivity,
-  type AgentActivityState,
-} from "@/shared/lib/agent-activity";
+  isQuietMark,
+  MARK_WORDS,
+  markOfAgentStatus,
+  markWithAvailability,
+  type StatusMarkKind,
+} from "@/shared/lib/status-mark";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import {
   agentsDeleteStops,
@@ -117,7 +118,7 @@ import {
   whenText,
 } from "../lib/workspace-list-model";
 import { openWorkspaceRow } from "../lib/open-workspace-row";
-import { placeAgents, workspaceActivityOf } from "../lib/workspace-marks";
+import { placeAgents } from "../lib/workspace-marks";
 import {
   migrateWorkspaceGroups,
   moveWorkspace,
@@ -449,15 +450,10 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     return () => clearTimeout(timer);
   }, [showing]);
 
-  // What each workspace's agents say, to its own row and to its parents: the shared activity.
+  // The workspaces the list holds: a roll-up counts only these.
   const existing = useMemo(
     () => new Set([...named.map((n) => n.id), ...openWorkspaces.map((w) => w.id)]),
     [named, openWorkspaces],
-  );
-  const ownActivity = useCallback(
-    (id: string): AgentActivityState | undefined =>
-      workspaceActivityOf(agents.get(id) ?? NO_AGENTS, waiting),
-    [agents, waiting],
   );
 
   // Which rows are open, kept while a drill hides them, so clearing it puts them back.
@@ -505,7 +501,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       key={node.row.id}
       {...rowProps(node.row)}
       depth={depth}
-      roll={rollUp(parents, node.row.id, ownActivity, (id) => existing.has(id))}
+      roll={rollUp(parents, node.row.id, (id) => existing.has(id))}
     >
       {node.children.length > 0 ? node.children.map((child) => renderNode(child, depth + 1)) : null}
     </WorkspaceRow>
@@ -929,14 +925,20 @@ const WorkspaceRow = memo(function WorkspaceRow({
   // With no tile focused in the store, the active workspace's own tile has focus.
   const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? row.id) : null));
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
-  const own = workspaceActivityOf(agents, waiting);
   const inside = roll?.count ?? 0;
+  // What the row's agents say, in the shared mark vocabulary: its own tabs, and while it is
+  // collapsed the tabs of every workspace under it, rolled up by the one scope selector.
+  const scopeIds = useMemo(
+    () => (!expanded && roll?.ids.length ? [row.id, ...roll.ids] : [row.id]),
+    [expanded, row.id, roll?.ids],
+  );
+  const { mark } = useScopeMark({ teamKey, wsIds: scopeIds });
   const name = [
     row.name,
     row.open ? "open" : "closed",
     needs && "needs you",
     inside > 0 && `${inside} workspace${inside === 1 ? "" : "s"} inside`,
-    !isQuietActivity(roll?.state) && `inside: ${AGENT_ACTIVITY[roll!.state!].label.toLowerCase()}`,
+    inside > 0 && !expanded && !isQuietMark(mark) && `inside: ${MARK_WORDS[mark!].toLowerCase()}`,
   ]
     .filter(Boolean)
     .join(", ");
@@ -1139,10 +1141,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
         <span className="ml-auto flex shrink-0 items-center gap-1 text-xs">
           {row.storyId && <StoryBadge teamKey={teamKey} storyId={row.storyId} />}
           {inside > 0 && !expanded ? (
-            <RollUpChip roll={roll!} own={own} />
+            <RollUpChip roll={roll!} mark={mark} />
           ) : (
             !expanded &&
-            !isQuietActivity(own) && <AgentActivityIcon state={own!} size={ROW_ICON_PX} />
+            !isQuietMark(mark) && (
+              <StatusMark mark={mark!} size={ROW_ICON_PX} label={MARK_WORDS[mark!]} />
+            )
           )}
           {row.madeBy && <MadeBy session={row.madeBy} />}
           {!row.open && agents.length > 0 && (
@@ -1204,7 +1208,6 @@ const WorkspaceRow = memo(function WorkspaceRow({
               focusedCell={focusedCell}
               reveal={reveal}
               teamKey={teamKey}
-              waiting={waiting}
               onOpenTile={(tile) => openTile(teamKey, row, group, tile)}
             />
           ))}
@@ -1230,17 +1233,18 @@ const WorkspaceRow = memo(function WorkspaceRow({
   );
 });
 
-/** A collapsed workspace's roll-up: the most urgent activity among its descendants and its own
- *  agents (a quiet one shows no icon), then how many workspaces sit under it. */
-function RollUpChip({ roll, own }: { roll: RollUp; own: AgentActivityState | undefined }) {
-  const state = workspaceActivity([roll.state, own]);
+/** A collapsed workspace's roll-up: the most urgent mark among its own and its descendants'
+ *  agents (a quiet one shows no mark), then how many workspaces sit under it. */
+function RollUpChip({ roll, mark }: { roll: RollUp; mark: StatusMarkKind | undefined }) {
   return (
     <span
       data-rollup={roll.count}
       className="flex items-center gap-1 tabular-nums text-muted-foreground group-hover/ws:hidden group-focus-within/ws:hidden"
       title={`${roll.count} workspace${roll.count === 1 ? "" : "s"} inside`}
     >
-      {!isQuietActivity(state) && <AgentActivityIcon state={state!} size={ROW_ICON_PX} />}
+      {!isQuietMark(mark) && (
+        <StatusMark mark={mark!} size={ROW_ICON_PX} label={MARK_WORDS[mark!]} />
+      )}
       {roll.count}
     </span>
   );
@@ -1296,11 +1300,9 @@ function GroupTreeRow({
   focusedCell,
   reveal,
   teamKey,
-  waiting,
   onOpenTile,
 }: {
   teamKey: string;
-  waiting: ReadonlySet<string>;
   group: GroupNode;
   find: string;
   forceOpen: boolean;
@@ -1350,8 +1352,7 @@ function GroupTreeRow({
       </button>
       {expanded &&
         tiles.map((tile) => {
-          if (tile.agent)
-            return <AgentRow key={tile.key} teamKey={teamKey} row={tile.agent} waiting={waiting} />;
+          if (tile.agent) return <AgentRow key={tile.key} teamKey={teamKey} row={tile.agent} />;
           const focused = !!group.id && group.id === focusedCell && group.active === tile.key;
           return (
             <TileButton
@@ -1571,11 +1572,9 @@ function RowMenu({
 const AgentRow = memo(function AgentRow({
   teamKey,
   row,
-  waiting,
 }: {
   teamKey: string;
   row: AgentSessionRow;
-  waiting: ReadonlySet<string>;
 }) {
   const face = useTabFace(row.sessionId ?? "");
   const statusOf = useAgentStatusOf(NO_AGENTS);
@@ -1597,11 +1596,9 @@ const AgentRow = memo(function AgentRow({
   const { requestStop, dialog } = useAgentStop();
   const rowEl = useRef<HTMLDivElement>(null);
   const label = agentRowLabel(row);
-  const state = agentActivity(status, {
-    waiting: !!row.sessionId && waiting.has(row.sessionId),
-    offline: !!offlineMachine,
-  });
-  const word = AGENT_ACTIVITY[state].label;
+  // The mark the Live agents list draws for this session: its status, Offline while its machine is.
+  const mark = markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
+  const word = MARK_WORDS[mark];
   const ask =
     status === "awaiting-answer"
       ? (question ?? "Waiting for your answer")
@@ -1641,7 +1638,7 @@ const AgentRow = memo(function AgentRow({
         {face && <AgentFaceView face={face.face} size={16} tag={face.tag} />}
         <span className="truncate">{label}</span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground">{word}</span>
-        <AgentActivityIcon state={state} size={ROW_ICON_PX} />
+        <StatusMark mark={mark} size={ROW_ICON_PX} label={word} />
       </button>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>

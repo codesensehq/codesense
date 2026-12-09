@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { registeredCli } from "@/shared/lib/agent-runtimes";
-import type { AgentActivityState } from "@/shared/lib/agent-activity";
+import type { StatusMarkKind } from "@/shared/lib/status-mark";
 import type { AgentAccountChoice, AgentRow, AgentRuntime } from "@/tauri/commands";
 
 import { accountLine, accountReasonCopy, runtimeLabel } from "./agent-display";
@@ -10,22 +10,23 @@ import type { RunningInstance } from "./agent-running";
  *  launch, running, ready. */
 export type AgentRowState = "needs" | "running" | "broken" | "archived" | "ready";
 
-/** The shared activity each state reads as (its icon comes from `AGENT_ACTIVITY`). An archived
- *  agent has none. */
-export const ROW_ACTIVITY: Record<AgentRowState, AgentActivityState | null> = {
-  needs: "needs",
-  running: "running",
-  broken: "errored",
-  ready: "idle",
+/** The status mark each row state draws, in the one mark vocabulary (`shared/lib/status-mark.ts`,
+ *  the Live agents list's). An archived agent wears none. The only row-state table: every other
+ *  surface derives its mark from a session's status with `markOfAgentStatus`. */
+export const ROW_MARK: Record<AgentRowState, StatusMarkKind | null> = {
+  needs: "question",
+  running: "thinking",
+  broken: "error",
+  ready: "ready",
   archived: null,
 };
 
-/** The shared activity each state of a live instance reads as. */
-export const INSTANCE_ACTIVITY: Record<RunningInstance["state"], AgentActivityState> = {
-  needs: "needs",
-  running: "running",
+/** The status mark each state of a live instance draws. */
+export const INSTANCE_MARK: Record<RunningInstance["state"], StatusMarkKind> = {
+  needs: "question",
+  running: "thinking",
   unknown: "unknown",
-  idle: "idle",
+  idle: "ready",
 };
 
 export interface AgentRowStatus {

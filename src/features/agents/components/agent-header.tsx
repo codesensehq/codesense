@@ -16,7 +16,7 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { AppButton as Button } from "@/shared/components/app-button";
-import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
+import { StatusMark } from "@/shared/components/status-mark";
 import { cn } from "@/lib/utils";
 import { AgentRowFace } from "@/features/notes/components/agent-row-face";
 import { openRoutines } from "@/features/routines/routines-virtual-tab";
@@ -42,7 +42,7 @@ import {
   modelWord,
   NEEDS_MODEL_ENDPOINT,
   needsModelEndpoint,
-  ROW_ACTIVITY,
+  ROW_MARK,
   type AgentRowState,
 } from "../lib/agent-row-state";
 import { INK } from "../lib/agent-tones";
@@ -221,7 +221,7 @@ function stateParts(
   needsYou: number,
   fix: AgentRowStatus["fix"],
 ) {
-  const mark = ROW_ACTIVITY[state];
+  const mark = ROW_MARK[state];
   switch (state) {
     case "needs":
       return {
@@ -388,7 +388,7 @@ export function AgentProfileHeader({ row }: { row: AgentRow }) {
           label="Health"
           value={
             <>
-              {health.mark && <AgentActivityIcon state={health.mark} decorative />}
+              {health.mark && <StatusMark mark={health.mark} size={9} />}
               {health.word}
             </>
           }

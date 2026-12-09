@@ -8,7 +8,6 @@
  * Everything here is pure, so the list, the drag and drill work, the header breadcrumb and the
  * move verb for agents all call the same functions.
  */
-import { workspaceActivity, type AgentActivityState } from "@/shared/lib/agent-activity";
 
 /** Child workspace id to parent workspace id. */
 export type ParentMap = Readonly<Record<string, string>>;
@@ -178,30 +177,22 @@ export function pruneParents(parents: ParentMap, known: ReadonlySet<string>): Pa
 export interface RollUp {
   /** Descendant workspaces, not tiles. */
   count: number;
-  /** The most urgent activity among them, by the shared aggregate rule. */
-  state?: AgentActivityState;
+  /** Their ids, deepest last: a collapsed row's mark is the shared scope mark over itself and these. */
+  ids: string[];
 }
 
 /**
- * A collapsed workspace's roll-up: how many workspaces sit under it, at any depth, and the most
- * urgent activity among them ({@link workspaceActivity}). `stateOf` reads one workspace's own
- * activity; `exists` limits the count to workspaces the list holds.
+ * A collapsed workspace's roll-up: how many workspaces sit under it, at any depth, and which. The
+ * most urgent mark among them comes from the shared scope selector (`useScopeMark` over the row
+ * and these ids), not from here. `exists` limits the roll-up to workspaces the list holds.
  */
 export function rollUp(
   parents: ParentMap,
   id: string,
-  stateOf: (id: string) => AgentActivityState | undefined,
   exists: (id: string) => boolean = () => true,
 ): RollUp {
-  let count = 0;
-  const states: (AgentActivityState | undefined)[] = [];
-  for (const below of descendants(parents, id)) {
-    if (!exists(below)) continue;
-    count += 1;
-    states.push(stateOf(below));
-  }
-  const state = workspaceActivity(states);
-  return state ? { count, state } : { count };
+  const ids = descendants(parents, id).filter(exists);
+  return { count: ids.length, ids };
 }
 
 /** Whether two placement maps hold the same entries. */

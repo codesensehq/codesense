@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import type { AgentActivityState } from "@/shared/lib/agent-activity";
-
 import {
   ancestors,
   childrenOf,
@@ -100,26 +98,17 @@ describe("workspace parents", () => {
   });
 
   describe("rollUp", () => {
-    const states: Record<string, AgentActivityState> = { c: "running", d: "needs" };
-    it("counts descendant workspaces and picks the most urgent activity, needs-you first", () => {
-      expect(rollUp(tree, "a", (id) => states[id])).toEqual({ count: 3, state: "needs" });
-      expect(rollUp(tree, "b", (id) => states[id])).toEqual({ count: 1, state: "running" });
+    it("counts descendant workspaces at any depth and names them for the scope mark", () => {
+      expect(rollUp(tree, "a")).toEqual({ count: 3, ids: ["b", "d", "c"] });
+      expect(rollUp(tree, "b")).toEqual({ count: 1, ids: ["c"] });
     });
 
-    it("has no state when nothing under it speaks, and counts none for a leaf", () => {
-      expect(rollUp(tree, "a", () => undefined)).toEqual({ count: 3 });
-      expect(rollUp(tree, "c", () => undefined)).toEqual({ count: 0 });
+    it("counts none for a leaf", () => {
+      expect(rollUp(tree, "c")).toEqual({ count: 0, ids: [] });
     });
 
     it("counts only workspaces the list holds", () => {
-      expect(
-        rollUp(
-          tree,
-          "a",
-          () => undefined,
-          (id) => id !== "c",
-        ),
-      ).toEqual({ count: 2 });
+      expect(rollUp(tree, "a", (id) => id !== "c")).toEqual({ count: 2, ids: ["b", "d"] });
     });
   });
 });

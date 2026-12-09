@@ -30,7 +30,8 @@ import { Switch } from "@/components/ui/switch";
 import { AppButton as Button } from "@/shared/components/app-button";
 import { EmptyState } from "@/shared/components/empty-state";
 import { showLiveAgents, StateWord } from "./agent-state-word";
-import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
+import { StatusMark } from "@/shared/components/status-mark";
+import { MARK_WORDS } from "@/shared/lib/status-mark";
 import { PreviewBadge, PreviewNote, previewNoteRef } from "@/shared/components/preview-badge";
 import { isPreviewRuntime } from "@/shared/lib/agent-runtimes";
 import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
@@ -50,7 +51,7 @@ import {
 import {
   agentRowLineParts,
   agentRowStatus,
-  ROW_ACTIVITY,
+  ROW_MARK,
   type AgentRowLineParts,
 } from "../lib/agent-row-state";
 import type { RunningInstance } from "../lib/agent-running";
@@ -328,7 +329,7 @@ const AgentListRow = memo(function AgentListRow({
   // The CLI's Preview badge follows its word, or ends a can't-launch line after its reason.
   const preview = line.cli && isPreviewRuntime(row.runtime) ? row.runtime : null;
   // A ready or archived row is quiet: its face wears no mark.
-  const mark = state === "ready" ? null : ROW_ACTIVITY[state];
+  const mark = state === "ready" ? null : ROW_MARK[state];
   // Opening another agent leaves a routine page; an unsaved routine edit asks first.
   const open = () => onShow(row.key);
   // Fix goes where the reason is mended: Edit → Runs on for a model endpoint, else Overview.
@@ -375,7 +376,7 @@ const AgentListRow = memo(function AgentListRow({
             </span>
             {mark && (
               <span className="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-background">
-                <AgentActivityIcon state={mark} />
+                <StatusMark mark={mark} size={9} label={MARK_WORDS[mark]} />
               </span>
             )}
           </span>
