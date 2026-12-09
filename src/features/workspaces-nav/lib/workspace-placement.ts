@@ -92,7 +92,7 @@ export function removeFromTree(teamKey: string, id: string): void {
 }
 
 /** A closed named workspace, as a migrated group becomes. */
-export async function createClosedParent(name: string): Promise<string> {
+async function createClosedParent(name: string): Promise<string> {
   const id = createNamedWorkspace({ name, createdBy: "person" });
   closeNamedWorkspace(id);
   return id;

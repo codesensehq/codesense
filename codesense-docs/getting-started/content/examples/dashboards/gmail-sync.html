@@ -112,7 +112,7 @@
 
       // ---- MCP ----
       async function call(tool, args) {
-        const result = await cs.mcp.call(SERVER, tool, args);
+        const result = await cs.mcp?.call(SERVER, tool, args);
         if (result && result.status === "error") throw fromError(result);
         if (result && result.isError) throw new SyncState("error", firstLine(textOf(result)));
         return textOf(result);
@@ -229,12 +229,12 @@
       }
       const isAlreadyThere = (error) => /already exists/i.test(String((error && error.message) || error));
       async function put(id, fields) {
-        if (rows.has(id)) return cs.records.setFields({ collection: COLLECTION, id, fields });
+        if (rows.has(id)) return cs.records?.setFields({ collection: COLLECTION, id, fields });
         try {
-          return await cs.records.create({ collection: COLLECTION, id, fields, body: "" });
+          return await cs.records?.create({ collection: COLLECTION, id, fields, body: "" });
         } catch (error) {
           if (!isAlreadyThere(error)) throw error;
-          return cs.records.setFields({ collection: COLLECTION, id, fields });
+          return cs.records?.setFields({ collection: COLLECTION, id, fields });
         }
       }
 
@@ -269,7 +269,7 @@
       let tools = null;
       async function check() {
         if (!tools) {
-          const listed = await cs.mcp.tools(SERVER);
+          const listed = await cs.mcp?.tools(SERVER);
           if (listed && listed.status === "error") throw fromError(listed);
           tools = (listed && listed.tools) || [];
         }
@@ -327,7 +327,7 @@
             patch.date = isoDate(h.date);
           }
           if (Object.keys(patch).length) {
-            await cs.records.setFields({ collection: COLLECTION, id: m.id, fields: patch });
+            await cs.records?.setFields({ collection: COLLECTION, id: m.id, fields: patch });
             writes++;
           }
         }
@@ -335,7 +335,7 @@
         const keep = new Set(inbox.map((m) => m.id));
         for (const id of rows.keys()) {
           if (id === STATUS_ID || keep.has(id)) continue;
-          await cs.records.delete({ collection: COLLECTION, id });
+          await cs.records?.delete({ collection: COLLECTION, id });
           writes++;
         }
         await writeStatus("ok", "", unread.size, unreadCapped);
@@ -479,7 +479,7 @@
         stopped = true;
         clearTimeout(timer);
         clearInterval(tick);
-        cs.unsubscribe("records", receive, { collection: COLLECTION });
+        cs.unsubscribe?.("records", receive, { collection: COLLECTION });
       });
 
       async function start() {
@@ -488,7 +488,7 @@
           return;
         }
         try {
-          receive(await cs.subscribe("records", { collection: COLLECTION, onChange: receive }));
+          receive(await cs.subscribe?.("records", { collection: COLLECTION, onChange: receive }));
           subscribed = true;
         } catch (error) {
           setState("no-collection", String((error && error.message) || error));

@@ -25,7 +25,7 @@ import { InlineRename } from "@/shared/components/inline-rename";
 
 const ICON_SIZE = 12;
 
-export const GROUP_CONTROL =
+const GROUP_CONTROL =
   "flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground";
 
 /** – and the box: a group's minimize and its one expand / restore, as its header draws them. */

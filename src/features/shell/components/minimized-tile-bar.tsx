@@ -49,7 +49,7 @@ const CHIPS_SHOWN = 6;
 
 /** A minimized group's readable name, never a raw key (SV-TW-331): its set name, else for a
  *  workspace's group the workspace's label, else its front tab's face name. */
-export function useMinimizedGroupName(scopeId: TileScopeId, group: MinimizedGroup): string {
+function useMinimizedGroupName(scopeId: TileScopeId, group: MinimizedGroup): string {
   const workspace = useViewerStore((s) =>
     group.name
       ? undefined

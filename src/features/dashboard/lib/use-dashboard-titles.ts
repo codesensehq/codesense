@@ -36,7 +36,7 @@ export function useDashboardTitles(dirs: readonly string[]): ReadonlyMap<string,
 
 /** The absolute folder of an HTML file's tile key: a team's content file by its org's root, or a
  *  file outside it by its own path. Null for any other key, and until the org's root is known. */
-export function htmlDirOfKey(key: string, orgRoots: ReadonlyMap<string, string>): string | null {
+function htmlDirOfKey(key: string, orgRoots: ReadonlyMap<string, string>): string | null {
   const ref = tileRefOfKey(key);
   if (ref?.kind !== "file" && ref?.kind !== "path") return null;
   if (!/\.html?$/i.test(ref.path)) return null;

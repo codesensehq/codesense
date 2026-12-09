@@ -309,7 +309,7 @@
         if (!cs || !cs.subscribe) return showState("error", "Open this in CodeSense to see live updates.");
         seeded = false;
         showState("loading");
-        cs.unsubscribe("records", render, { collection: COLLECTION })
+        cs.unsubscribe?.("records", render, { collection: COLLECTION })
           .catch(() => {})
           .then(() => cs.subscribe("records", options))
           .then(render)
@@ -323,7 +323,7 @@
       }, 15_000);
       cs?.onTeardown?.(() => {
         clearInterval(tick);
-        cs.unsubscribe("records", render, { collection: COLLECTION });
+        cs.unsubscribe?.("records", render, { collection: COLLECTION });
       });
       start();
     </script>

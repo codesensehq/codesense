@@ -17,9 +17,6 @@ import { NO_PARENTS, parentOf, type ParentMap } from "./workspace-parents";
 /** Recent: open and closed together by last use; Open first: the open ones, then the closed. */
 export type WorkspaceSort = "recent" | "open" | "name";
 
-/** How many rows Recent shows before "Show all". */
-export const RECENT_LIMIT = 10;
-
 export type WorkspaceKind = "story" | "named" | "scratch";
 
 /** One row of the list. */

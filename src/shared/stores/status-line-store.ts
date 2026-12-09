@@ -382,12 +382,6 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** How many lines have been posted so far: a caller compares two reads to tell whether anything
- *  posted between them. */
-export function statusLinePosts(): number {
-  return nextId;
-}
-
 export function getStatusLineState(): StatusLineState {
   return snapshot;
 }

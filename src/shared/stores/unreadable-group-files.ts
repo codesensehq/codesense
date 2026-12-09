@@ -8,9 +8,6 @@
  */
 import { create } from "zustand";
 
-/** The wording the store gives a file it can't read. */
-export const CANT_BE_READ = "can't be read";
-
 interface UnreadableState {
   byOrg: Record<string, ReadonlySet<string>>;
 }
@@ -30,18 +27,4 @@ export function setUnreadableGroupFiles(
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every((id) => b.has(id));
-}
-
-/** Whether file `id` of `org` can't be read, read now. */
-export function isUnreadableGroupFile(org: string, id: string): boolean {
-  return useUnreadableStore.getState().byOrg[org]?.has(id) === true;
-}
-
-/** Whether file `id` of `org` can't be read; false while `file` is null. */
-export function useUnreadableGroupFile(file: { org: string; id: string } | null): boolean {
-  return useUnreadableStore((s) => (file ? s.byOrg[file.org]?.has(file.id) === true : false));
-}
-
-export function resetUnreadableGroupFilesForTests(): void {
-  useUnreadableStore.setState({ byOrg: {} });
 }

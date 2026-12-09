@@ -5,10 +5,6 @@ import { User } from "lucide-react";
 import type { Person } from "@/shared/types/domain";
 import { cn } from "@/lib/utils";
 import { stripUsernameInput } from "@/shared/lib/github-username";
-import { useMemo } from "react";
-import { usePeopleByLogin } from "@/shared/stores/use-people-by-login";
-import { useRosterPeople } from "@/shared/stores/use-roster-people";
-import { buildPeopleById, resolvePersonReference } from "@/shared/lib/person-reference";
 import { presentPerson } from "@/shared/lib/person-presentation";
 import { InfoTip } from "@/components/ui/tooltip";
 
@@ -135,31 +131,4 @@ export function PersonAvatar({
       {trigger}
     </InfoTip>
   );
-}
-
-/**
- * Resolve-and-render for surfaces that carry only a login string (board cards,
- * pipeline nodes, swimlane rollups, the story metadata header): looks the login
- * up in the shared SW-ID-1 index and renders {@link PersonAvatar}. Keeps the
- * `usePeopleByLogin` + `personByLogin` resolution in ONE place so call sites just
- * pass a login. `null`/blank login → the neutral unassigned state.
- */
-export function AssigneeAvatar({
-  login,
-  size,
-  className,
-}: {
-  login: string | null;
-  size?: PersonAvatarSize;
-  className?: string;
-}) {
-  const index = usePeopleByLogin();
-  const activeRoster = useRosterPeople();
-  const people = useMemo(
-    () => (activeRoster.length > 0 ? activeRoster : [...index.values()]),
-    [activeRoster, index],
-  );
-  const byId = useMemo(() => buildPeopleById(people), [people]);
-  const person = resolvePersonReference(login, byId, index);
-  return <PersonAvatar person={person} login={login} size={size} className={className} />;
 }

@@ -11,7 +11,7 @@ import { LEFT_NAV_VIEWS, type LeftNavView } from "../lib/left-nav-view";
  *  wear exactly these, so the two read as one kind of control. */
 export const SWITCH_TRACK = "gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]";
 export const SWITCH_SEGMENT = "h-6 rounded px-1";
-export const SWITCH_SEGMENT_ON = "bg-background font-medium text-foreground shadow-sm";
+const SWITCH_SEGMENT_ON = "bg-background font-medium text-foreground shadow-sm";
 export const SWITCH_SEGMENT_OFF = "text-muted-foreground hover:text-foreground";
 
 /**

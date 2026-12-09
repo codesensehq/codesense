@@ -14,14 +14,14 @@ import { descendants, depth, type ParentMap } from "./workspace-parents";
 const WORKING: ReadonlySet<AgentStatus> = new Set(["running", "thinking", "tool-running"]);
 
 /** An agent the close stops. */
-export interface ClosingAgent {
+interface ClosingAgent {
   handle: string;
   name: string;
   busy: boolean;
 }
 
 /** One workspace the close takes, with its agents. */
-export interface ClosingWorkspace {
+interface ClosingWorkspace {
   id: string;
   agents: ClosingAgent[];
 }

@@ -36,14 +36,6 @@ export const shellWs = (name: string): Workspace => ({
   status: "ready",
 });
 
-/** The 14:02 fixture's numbered stories, in its strip's order. */
-export const FIXTURE_STORIES = SAMPLE_DAY.strip
-  .filter((chip) => chip.kind === "workspace")
-  .map((chip) => chip.name);
-
-/** A story file whose front matter names `stage`. */
-export const storyAt = (stage: string) => `---\nstatus: ${stage}\n---\n# A story\n`;
-
 /** Seeds the team's open workspaces (in open order) and the active one. */
 export function seedStrip(workspaces: Workspace[], opts: { active?: string } = {}): void {
   useViewerStore.setState({
@@ -69,15 +61,3 @@ export function resetStrip(): void {
   clearTeamTree(TEAM);
   useInboxSessionsStore.setState({ sessions: sampleDayRows() });
 }
-
-/** The numbered chips' accessible names, in strip order. */
-export const chipNames = () =>
-  Array.from(document.querySelectorAll("[data-strip-chip]")).map((el) =>
-    el.getAttribute("aria-label"),
-  );
-
-/** Every chip and empty slot in strip order, as `kind:text`. */
-export const stripSequence = () =>
-  Array.from(document.querySelectorAll("[data-strip-item]")).map(
-    (el) => `${el.getAttribute("data-strip-item")}:${el.getAttribute("data-strip-label")}`,
-  );

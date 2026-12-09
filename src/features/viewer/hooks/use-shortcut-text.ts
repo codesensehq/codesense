@@ -4,7 +4,7 @@ import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
 /** An action's key as this platform shows it, following a rebind; "" for none, or for a stale
  *  saved binding that no longer parses. */
-export function useShortcutText(actionId: string): string {
+function useShortcutText(actionId: string): string {
   const binding = useEffectiveShortcut(actionId);
   try {
     return formatKeystrokeDisplay(binding);
