@@ -61,6 +61,8 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "app/update-toast.tsx", event: "update-download-progress", scope: "main-only", why: "the app update runs from main" },
   { file: "features/agent-context/hooks/use-agent-context.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "re-reads an agent's context" },
   { file: "features/agent-context/hooks/use-agent-context.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
+  { file: "features/agent-context/hooks/use-agent-context-union.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "marks an agent's context set stale for a re-read" },
+  { file: "features/agent-context/hooks/use-agent-context-union.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
   { file: "features/agents/lib/agent-names.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-names.ts", event: "CONTEXT_INDEX_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-names.ts", event: "SESSION_STATE_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },

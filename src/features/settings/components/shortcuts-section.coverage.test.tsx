@@ -98,8 +98,9 @@ describe("ShortcutsSection", () => {
     // (its label contains "Switch"). Switch Workspace was retired in SW-EW-33
     // (dup of the workspace palette, now ⌘K post-SW-FX-49). SW-OC-28 retired
     // SW-RM-UI-1's "Switch Machine" with the per-team machine picker.
-    // Named groups add the nine "Switch to Group N".
-    expect(count).toHaveTextContent("11 shortcuts shown");
+    // The nine "Switch to Group N" went with ⌃⌘1…9 when saved tile layouts became named
+    // workspaces.
+    expect(count).toHaveTextContent("2 shortcuts shown");
   });
 
   it("Reset all button fires a sonner confirm toast with a Reset action", async () => {
