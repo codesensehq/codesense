@@ -53,7 +53,14 @@ const mount = (
   mountPane: (path: string, fixtures?: PaneFixtures) => Promise<MountedPane>,
   appReads: AppReads = FIXTURES,
   fixtures: PaneFixtures = {},
-) => mountPane(PANE, { theme: { scheme: "light" }, appReads, ...fixtures } as PaneFixtures);
+) =>
+  mountPane(PANE, {
+    theme: { scheme: "light" },
+    width: 1100,
+    height: 720,
+    appReads,
+    ...fixtures,
+  } as PaneFixtures);
 
 type Call = [string, any];
 const calls = (pane: MountedPane) =>
@@ -163,14 +170,12 @@ test("the published views hold exactly what the tile shows", async ({ mountPane 
   expect(threads.query).toEqual({ query: "", label: "inbox", tab: "important" });
 
   const messages = await lastView(pane, "gmail-messages");
-  const shown = await frame
-    .locator("#thread .msg")
-    .evaluateAll((nodes) =>
-      nodes.map((n) => ({
-        id: (n as HTMLElement).dataset.id,
-        body: n.querySelector(".body")!.textContent,
-      })),
-    );
+  const shown = await frame.locator("#thread .msg").evaluateAll((nodes) =>
+    nodes.map((n) => ({
+      id: (n as HTMLElement).dataset.id,
+      body: n.querySelector(".body")!.textContent,
+    })),
+  );
   for (const msg of shown)
     expect(messages.rows.find((r: any) => r.id === msg.id)?.body).toBe(msg.body);
   expect(messages.selected).toBe(messages.state.selection.message);
@@ -193,26 +198,28 @@ test("the published views hold exactly what the tile shows", async ({ mountPane 
   }
 });
 
-test("search runs one Gmail query after the typing stops, and Refresh shows new mail", async ({
+test("Refresh shows new mail; search runs one Gmail query after typing stops; clearing restores the list", async ({
   mountPane,
 }) => {
   const pane = await mount(mountPane);
   const { frame } = pane;
-  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
-  const before = (await reads(pane)).filter((r) => r.tool === "search_gmail_messages").length;
+  const rows = frame.locator("#list li[role=option]");
+  await expect(rows).toHaveCount(15);
+  await frame.locator("#refresh").click();
+  await expect(frame.locator("#list li[data-id=t16]")).toBeVisible();
+  await expect(rows).toHaveCount(16);
+
+  const searches = async () =>
+    (await reads(pane)).filter((r) => r.tool === "search_gmail_messages");
+  const before = (await searches()).length;
   await frame.locator("#q").pressSequentially("from:grace@example.com", { delay: 20 });
-  await expect
-    .poll(async () => (await reads(pane)).filter((r) => r.tool === "search_gmail_messages").length)
-    .toBe(before + 1);
-  const search = (await reads(pane)).filter((r) => r.tool === "search_gmail_messages").pop()!;
-  expect(search.args.query).toBe("in:inbox from:grace@example.com");
-  await expect(frame.locator("#list li[role=option]")).toHaveCount(1);
+  await expect.poll(async () => (await searches()).length).toBe(before + 1);
+  expect((await searches()).pop()!.args.query).toBe("in:inbox from:grace@example.com");
+  await expect(rows).toHaveCount(1);
   await expect(frame.locator("#list li[data-id=t03]")).toBeVisible();
 
   await frame.locator("#q").fill("");
-  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
-  await frame.locator("#refresh").click();
-  await expect(frame.locator("#list li[data-id=t16]")).toBeVisible();
+  await expect(rows).toHaveCount(16);
 });
 
 for (const [kind, words] of [
@@ -239,6 +246,7 @@ test("the keyboard opens and closes threads at 360 px", async ({ mountPane }) =>
   const pane = await mount(mountPane, FIXTURES, { width: 360, height: 640 });
   const { frame } = pane;
   await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  await frame.locator("h1").click();
   await frame.locator("body").press("j");
   const first = frame.locator("#list li[role=option]").first();
   await expect(first).toBeFocused();
