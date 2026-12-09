@@ -1307,6 +1307,102 @@
       "name": "agent_update"
     },
     {
+      "description": "App packages: everything an agent needs to use the app in folder `app`, in one call. Returns `{status:\"ok\", result:{app, scope, path, server, readTools, howTo, syncCollection, collections:[{name, mode, title, order, fields:{<field>:<type>}, cachePath}], tiles:[{file, actions:[{name, description, args:{<arg>:{type, allowedValues?, required?}}}], anchors:[...]}], verbs:[{name, description, args, confirm}], builtinVerbs:[...]}}`. `mode` is live, cached or owned; `cachePath` is the absolute folder a file-cached collection's rows are written to, or null. Ask an open tile to take one of its actions with tile_act; see what it shows with tile_read. Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "description": "The package's folder name, `apps/<app>/` (app_validate only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "org": {
+            "description": "Org containing the app; defaults to the session's org.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "Team for a team app; defaults to the session's team.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "app_describe"
+    },
+    {
+      "description": "App packages: list the apps in your Private content and the session's team content (`content/apps/<id>/app.yaml`). Returns `{status:\"ok\", result:{apps:[{app, scope, path, valid, enabled, findings?, state?, message?, lastSyncAt?, rowsWritten?}]}}`. `enabled` comes from the app's `<app>-sync/settings` row (`enabled: true`); `state` is its last run's status (`ok`, `needs-login`, `needs-approval`, `needs-setup` or `error`). Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "description": "The package's folder name, `apps/<app>/` (app_validate only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "org": {
+            "description": "Org containing the app; defaults to the session's org.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "Team for a team app; defaults to the session's team.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "app_list"
+    },
+    {
+      "description": "App packages: validate the package in folder `app` (`content/apps/<app>/app.yaml`, Private first, then team). Returns `{status:\"ok\", result:{app, scope, path, valid, findings:[{path, reason}]}}`; each finding names a dotted path in the manifest. A package with any finding declares no collections and never runs. Read-only. Org and team default to the session context.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "description": "The package's folder name, `apps/<app>/` (app_validate only).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "org": {
+            "description": "Org containing the app; defaults to the session's org.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "Team for a team app; defaults to the session's team.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "app_validate"
+    },
+    {
       "description": "Apply canvas — validate + atomically write a shared Excalidraw canvas. Inputs: `path` (a target `.excalidraw` file on the codesense content rails, OR under a registered source-repo attachment / worktree for pre-release docs authoring) and `elements` (lightweight shape skeletons: `{type, x, y, width?, height?, text?, label?, points?, strokeColor?, backgroundColor?}`, where type ∈ rectangle|ellipse|diamond|text|line|arrow). Expands the skeletons into a full valid Excalidraw scene and writes it atomically — watcher-suppressed on the content rails (hot-reloads the open canvas), plain atomic write on a source-repo path (visible to `git status`). Whole-scene apply: the `elements` you pass become the ENTIRE scene. Malformed input is REJECTED before any write — fix and retry. A canvas of a team's content then opens in the app as a preview tab of that team's tiles (with tiles on), without taking keyboard focus. Returns {writtenPath, elementCount}.\nDocs: arc-i-dashboard-primitives/calling-codesense.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1939,7 +2035,7 @@
       "name": "close_workspace"
     },
     {
-      "description": "Invoke a CodeSense MCP tool by name with an arguments object — escape hatch for hosts that cannot dispatch outside tools/list. Hosts that already route by name should just call the tool directly after `codesense_get_tool_schema`. Args: {name}, {arguments} (defaults to {}). Returns the inner tool's result verbatim. Cannot invoke itself (returns an error). The usual MCP permission layer applies.\nDocs: mcp-explorer.html",
+      "description": "Invoke a CodeSense MCP tool by name with an arguments object — escape hatch for hosts that cannot dispatch outside tools/list. Hosts that already route by name should just call the tool directly after `codesense_get_tool_schema`. Args: {name}, {arguments} (defaults to {}). Returns the inner tool's result verbatim. Cannot invoke itself (returns an error). A `<server-id>.<tool>` name calls that tool on the team's MCP server (mcp_list) and returns its result, or `{status:\"error\", code, message}` with `code` one of `not-granted`, `unknown-server`, `needs-login` (see mcp_login), `needs-approval` (see mcp_approve), `tool-refused`, `upstream` or `timeout` (30 s). The usual MCP permission layer applies.\nDocs: mcp-explorer.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -1965,7 +2061,7 @@
       "name": "codesense_call_tool"
     },
     {
-      "description": "Return the full description + input JSON schema for one CodeSense MCP tool, so an agent knows how to call a tool after `codesense_search_tools` surfaced its name. Args: {name}. Returns `{name, description, inputSchema}` or `{status:\"unknown\", name}` if no tool by that name is registered. Prefer calling the tool directly by name after this; use `codesense_call_tool` only on a host that cannot dispatch outside tools/list.\nDocs: mcp-explorer.html",
+      "description": "Return the full description + input JSON schema for one CodeSense MCP tool, so an agent knows how to call a tool after `codesense_search_tools` surfaced its name. Args: {name}. Returns `{name, description, inputSchema}` or `{status:\"unknown\", name}` if no tool by that name is registered. A `<server-id>.<tool>` name reads that MCP server's tool, connecting it if needed, and adds `server`; a server that cannot be reached returns `{status:\"error\", code, message}`. Prefer calling the tool directly by name after this; use `codesense_call_tool` only on a host that cannot dispatch outside tools/list.\nDocs: mcp-explorer.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -1997,7 +2093,7 @@
       "name": "codesense_overview"
     },
     {
-      "description": "Find a CodeSense MCP tool by keyword among every tool the server offers. tools/list advertises all of them, but a client that loads tool schemas lazily (Claude Code does) shows only names, so search by what you want to do: substring over each tool's name + family + description, then call `codesense_get_tool_schema` for its inputs. Args: {query} (substring; case-insensitive; multiple terms are AND-matched). Optional: {limit} (default 20, max 100). Returns `{tools: [{name, description}]}` sorted by match score — name hits beat description hits; name and family matches precede prose matches, with stable catalog and name ties.\nDocs: mcp-explorer.html",
+      "description": "Find a CodeSense MCP tool by keyword among every tool the server offers. tools/list advertises all of them, but a client that loads tool schemas lazily (Claude Code does) shows only names, so search by what you want to do: substring over each tool's name + family + description, then call `codesense_get_tool_schema` for its inputs. Args: {query} (substring; case-insensitive; multiple terms are AND-matched). Optional: {limit} (default 20, max 100). Returns `{tools: [{name, description}]}` sorted by match score — name hits beat description hits; name and family matches precede prose matches, with stable catalog and name ties. Tools of the team's connected MCP servers (mcp_list) are searched too, named `<server-id>.<tool>` with a `server` field; they are not in tools/list, so reach them through `codesense_get_tool_schema` and `codesense_call_tool`.\nDocs: mcp-explorer.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -3167,6 +3263,103 @@
       "name": "feedback_send"
     },
     {
+      "description": "Copy a file to a free \"<name> copy\" beside it, as the file apps' ⋯ → Duplicate does. Pass `path` (the file's absolute path, in a team's content or a source repo's worktree). Never overwrites: a copy that exists makes \"<name> copy 2\", and so on. Gated by the Interactive tier. Returns `{status:\"ok\", result:{from, to}}` (`to` is the copy) or `{status:\"validation\", message}`.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "The file's absolute path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "file_duplicate"
+    },
+    {
+      "description": "Export a Markdown or HTML file to a new file, as the file apps' ⋯ → Export as ▸ does: the CodeSense window renders it. Pass `path` (the file's absolute path), `format` (`pdf`, or `html` for Markdown) and `dest` (the absolute path to write: its folder must exist and the file must not). Needs the CodeSense window open and tiles on. Gated by the Interactive tier. Returns `{status:\"ok\", result:{dest}}`, `{status:\"refused\", reason:\"flagOff\"}` or `{status:\"validation\", message}`.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "dest": {
+            "description": "The absolute path to write; its folder must exist and the file must not.",
+            "type": "string"
+          },
+          "format": {
+            "description": "`pdf` (any Markdown or HTML file) or `html` (Markdown).",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file's absolute path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "format",
+          "dest"
+        ],
+        "type": "object"
+      },
+      "name": "file_export"
+    },
+    {
+      "description": "A file's version history: the commits that changed it, newest first, as the file apps' ⋯ → Version history… lists them. Pass `path` (the file's absolute path, in a team's content or a source repo's worktree) and optional `limit` (30 by default, at most 100). A file outside a repository or never committed has none. Gated by the Interactive tier. Returns `{status:\"ok\", result:{revisions:[{sha, shortSha, author, at (unix ms), subject}]}}` or `{status:\"validation\", message}`.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": null,
+            "description": "How many revisions at most: 30 when omitted, at most 100.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "The file's absolute path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "file_history"
+    },
+    {
+      "description": "Rename a file in place, as the file apps' ⋯ → Rename… does. Pass `path` (the file's absolute path, in a team's content or a source repo's worktree) and `newName` (a bare file name; it stays in its folder, and a name already taken is refused). A team-content file moves as move_content_file does, so saved tile layouts that name it follow; a tab showing the file follows the rename and keeps its place, and its footer reads \"Updated by <you>\". Needs the tiles flag for the tab to follow. Gated by the Interactive tier. Returns `{status:\"ok\", result:{from, to}}` or `{status:\"validation\", message}`.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "newName": {
+            "description": "The new name: a bare file name, in the same folder.",
+            "type": "string"
+          },
+          "path": {
+            "description": "The file's absolute path.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "newName"
+        ],
+        "type": "object"
+      },
+      "name": "file_rename"
+    },
+    {
       "description": "Remove a machine workspace whose folder is gone from the unsaved-team-edits list. Re-counts first and refuses unless it is still missing. Deletes no files, folders or branches on the machine: clears only that path's stale ownership marker and prunes Git's record so the story can be opened there again. Takes machineId and workspaceHandle from get_sync_status's remote target. Returns {status: removed} or {status: refused, state, reason}. A disconnected machine is never dialled; older terminal servers must be updated first.\nDocs: arc-k-sync/moving-between-contexts.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -3399,7 +3592,7 @@
       "name": "get_sync_status"
     },
     {
-      "description": "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab open in that team (the patch's openTabs or the current)\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
+      "description": "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab open in that team (the patch's openTabs or the current)\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes; with the right slot on, shows or hides the right area as ⌘J does)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -3536,6 +3729,135 @@
         "type": "object"
       },
       "name": "group_list"
+    },
+    {
+      "description": "From the new session of a context refresh: say what you will do. Args: {team}, {goal}, {next}, {sessionId} optional.\nDocs: arc-f-inboxes-and-triage/index.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "goal": {
+            "description": "What the role is for, in your words.",
+            "type": "string"
+          },
+          "next": {
+            "description": "What you will do first.",
+            "type": "string"
+          },
+          "sessionId": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "The `(org, team)` the role mailbox lives in. The viewer-visible\nteam identity, mirroring `InboxTeam`.",
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "org",
+              "team"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "team",
+          "goal",
+          "next"
+        ],
+        "type": "object"
+      },
+      "name": "handoff_ready"
+    },
+    {
+      "description": "Stop a context refresh that is wrong: the new session is stopped and you keep your role. Args: {team}, {reason}, {sessionId} optional.\nDocs: arc-f-inboxes-and-triage/index.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "reason": {
+            "description": "Why the new session's goal or next action is wrong.",
+            "type": "string"
+          },
+          "sessionId": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "The `(org, team)` the role mailbox lives in. The viewer-visible\nteam identity, mirroring `InboxTeam`.",
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "org",
+              "team"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "team",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "name": "handoff_reject"
+    },
+    {
+      "description": "Refresh your context without losing your place: a fresh session takes over your role. Write Goal and Next action in the role note first. Args: {team}, {role}, {sessionId} optional. The role note is frozen until the swap ends.\nDocs: arc-f-inboxes-and-triage/index.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "role": {
+            "description": "The role you hold and hand over.",
+            "type": "string"
+          },
+          "sessionId": {
+            "default": null,
+            "description": "Your `$CODESENSE_TAB_SESSION_ID`; omit it to use this connection's tab.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "The `(org, team)` the role mailbox lives in. The viewer-visible\nteam identity, mirroring `InboxTeam`.",
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "org",
+              "team"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "team",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "handoff_start"
     },
     {
       "description": "Check CodeSense MCP server health and connectivity. Also returns invokeStats: per-command call counts, rates, in-flight and timing over the last 1-2 minutes (names and numbers only), for diagnosing idle CPU. Callers from another machine see all MCP tools as one mcp:* aggregate row.\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
@@ -4547,7 +4869,7 @@
       "name": "list_runs"
     },
     {
-      "description": "List every session CodeSense runs, local + remote. Returns `{sessions: [{handle, displayName, state, sessionId, effectiveStatus, crashId?, needsYouKind?, launchedBy, unread, oldestUnreadAt, mailNotice, notifiedAt, inboxWaiter, held?, subagents?, story?, workspace?, machine?, machineId?, workspaceHandle?, role?, avatar?, agent?, progress?, launchTelemetry?, deadlineAtMs?, expiring?}]}`. `effectiveStatus` is the display status; `crashId` names the current crash/failure mark for dismiss_agent_mark; `needsYouKind` says why it needs you (`startup`: stuck on a startup screen). `deadlineAtMs`: epoch-ms deadline of a bounded local launch (`open_workspace`'s `maxRuntime`), pushed back while someone types in its pane; absent if unbounded or remote. `expiring: true` marks the ~30s grace between the sweep's `/exit` and its kill; the row goes once the kill releases it. `progress`: its latest signal_progress `{phase, step?, total?, note?, atMs}` (`step` of `total`, `atMs` epoch ms), kept while the app runs. `launchTelemetry`: the saved-agent launch's record once finalized, `{sessionId, agent, launchMode: \"shell\"|\"argv\", metricsVersion, startedAtMs, ptyFirstByteMs?, settleMs?, injectedAtMs?, agentLiveMs?, outcome: \"succeeded\"|\"settle_timeout\"|\"wait_live_elapsed\"|\"spawn_failed\"|\"canceled\", errorText?, binaryPath?, binaryVersion?}`; `binaryPath`/`binaryVersion` once it resolved the CLI (metricsVersion 3+); shell-only `settleMs`/`injectedAtMs` are null on argv launches; absent on older sessions. `releaseQualified: false` (+`releaseNote`): an unqualified CLI release; status, wake and usage may fail. Else absent. `agent`: the saved Agent it runs (an agent_list id; agent_get shows its running instances); `role`, `avatar`: display labels from its launcher, not a role inbox. `state`: `running` | `idle` (turn finished) | `needs-you` (a real permission prompt, an open ask_user question, or blocked progress; never a completed needs-attention outcome) | `exited` | `offline` (machine disconnected; may still run there) | `unknown` (no observation). `subagents` counts running subagents (absent at 0); `state` stays the agent's own: a finished turn with subagents working is `idle` with `subagents: N` and gets mail like any idle agent. `displayName`: live tab name; `machine`: \"This Mac\" for local tabs; `launchedBy`: launcher handle, null if human-launched. `unread`: its unread inbox count (as read_messages for its session id, excluding role-inbox mail; null when the team isn't synced here); `oldestUnreadAt`: the oldest unread's RFC 3339 time, null at 0. `mailNotice`: whether its inbox notice told the agent of that mail: `told` (all of it; told is not read, the agent decides when), `pending` (newer mail not announced yet), `held` (held back from its waiter for over one notice cycle), null with none unread; `notifiedAt`: when last told (RFC 3339) or null. `held` (only while held) is `{gate, sinceMs}`: `gate` is what holds it (`hold: <reason>` for a wake hold, `hold: undecided` before one is decided, `tools` while the agent lacks its CodeSense tools), `sinceMs` when that began (epoch ms). `inboxWaiter`: true when new mail reaches the agent at once (an idle agent starts a turn, a running one hears at its next step or turn); false when CodeSense can't tell it (no CLI wake path, an unnamed process, a gone waiter), so its mail stays held; \"unknown\" for a tab on a machine not connected now (its waiter may still wait there). An idle Claude with a dead waiter gets a one-line inbox notice only while its input box is empty and nobody types; else wake it with send_to_session saying to call read_messages. A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers say so; startup menus, approvals and unavailable engines keep it unready. Listing marks nothing read (inbox_list {sessionId: handle} peeks). Optional {launched_by} filters to sessions that launcher started.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "List every session CodeSense runs, local + remote. Returns `{sessions: [{handle, displayName, state, sessionId, effectiveStatus, crashId?, needsYouKind?, launchedBy, unread, oldestUnreadAt, mailNotice, notifiedAt, inboxWaiter, held?, subagents?, story?, workspace?, machine?, machineId?, workspaceHandle?, role?, avatar?, persona?, agent?, progress?, launchTelemetry?, deadlineAtMs?, expiring?}]}`. `effectiveStatus` is the display status; `crashId` names the current crash/failure mark for dismiss_agent_mark; `needsYouKind` says why it needs you (`startup`: stuck on a startup screen). `deadlineAtMs`: epoch-ms deadline of a bounded local launch (`open_workspace`'s `maxRuntime`), pushed back while someone types in its pane; absent if unbounded or remote. `expiring: true` marks the ~30s grace between the sweep's `/exit` and its kill; the row goes once the kill releases it. `progress`: its latest signal_progress `{phase, step?, total?, note?, mood?, atMs}` (`step` of `total`, `atMs` epoch ms), kept while the app runs. `launchTelemetry`: the saved-agent launch's record once finalized, `{sessionId, agent, launchMode: \"shell\"|\"argv\", metricsVersion, startedAtMs, ptyFirstByteMs?, settleMs?, injectedAtMs?, agentLiveMs?, outcome: \"succeeded\"|\"settle_timeout\"|\"wait_live_elapsed\"|\"spawn_failed\"|\"canceled\", errorText?, binaryPath?, binaryVersion?}`; `binaryPath`/`binaryVersion` once it resolved the CLI (metricsVersion 3+); shell-only `settleMs`/`injectedAtMs` are null on argv launches; absent on older sessions. `releaseQualified: false` (+`releaseNote`): an unqualified CLI release; status, wake and usage may fail. Else absent. `agent`: the saved Agent it runs (an agent_list id; agent_get shows its running instances); `role`, `avatar`: display labels from its launcher, not a role inbox; `persona`: the role whose persona its launch chose. `displayName` becomes a claimed role's readable label (register_role, role_take) unless a person named the tab; `handle` never changes. `state`: `running` | `idle` (turn finished) | `needs-you` (a real permission prompt, an open ask_user question, or blocked progress; never a completed needs-attention outcome) | `exited` | `offline` (machine disconnected; may still run there) | `unknown` (no observation). `subagents` counts running subagents (absent at 0); `state` stays the agent's own: a finished turn with subagents working is `idle` with `subagents: N` and gets mail like any idle agent. `displayName`: live tab name; `machine`: \"This Mac\" for local tabs; `launchedBy`: launcher handle, null if human-launched. `unread`: its unread inbox count (as read_messages for its session id, excluding role-inbox mail; null when the team isn't synced here); `oldestUnreadAt`: the oldest unread's RFC 3339 time, null at 0. `mailNotice`: whether its inbox notice told the agent of that mail: `told` (all of it; told is not read, the agent decides when), `pending` (newer mail not announced yet), `held` (held back from its waiter for over one notice cycle), null with none unread; `notifiedAt`: when last told (RFC 3339) or null. `held` (only while held) is `{gate, sinceMs}`: `gate` is what holds it (`hold: <reason>` for a wake hold, `hold: undecided` before one is decided, `tools` while the agent lacks its CodeSense tools), `sinceMs` when that began (epoch ms). `inboxWaiter`: true when new mail reaches the agent at once (an idle agent starts a turn, a running one hears at its next step or turn); false when CodeSense can't tell it (no CLI wake path, an unnamed process, a gone waiter), so its mail stays held; \"unknown\" for a tab on a machine not connected now (its waiter may still wait there). An idle Claude with a dead waiter gets a one-line inbox notice only while its input box is empty and nobody types; else wake it with send_to_session saying to call read_messages. A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers say so; startup menus, approvals and unavailable engines keep it unready. Listing marks nothing read (inbox_list {sessionId: handle} peeks). Optional {launched_by} filters to sessions that launcher started.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -4658,6 +4980,106 @@
         "type": "object"
       },
       "name": "mark_unread"
+    },
+    {
+      "description": "Approve a command (stdio) MCP server from `mcp_list` whose status is `Needs approval`, by `id`: records the person's approval of its exact command line (the `command` and `env` names mcp_status shows) on this Mac, then starts it. A changed command needs approval again. Returns `{status:\"ok\", result:{id, name, url, auth, status, command, env}}` or `{status:\"error\", message}`. Gated by the Interactive tier.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "A server id from mcp_list whose status is `Needs approval`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "mcp_approve"
+    },
+    {
+      "description": "Import MCP servers the person already set up into this team's `config/mcp-servers.yml`. `source`: `claude` (default; the Claude config's top-level and per-project `mcpServers`) or `agents` (the servers this team's agents name in `mcp.servers`, resolved in the Claude config). `dry_run` (default true) returns `{status:\"ok\", result:{source, servers:[{id, scope, transport: http|stdio, url_or_command, auth_guess: none|bearer-env|oauth|server-owned, env_names, header_names, already_in_hub, blocked?}], unresolved?}}`; a bare command shows the absolute path it resolves to. `dry_run:false` with `ids` writes those entries (an http server as `auth: oauth`, or `auth: bearer` when its token came from a header, env or url; a stdio server with its env passed by reference, `NAME: \"$NAME\"`) and returns `{written, skipped:[{id, reason}], notes}`. Never reads out or writes an env or header value. A written stdio server still needs mcp_approve before it starts. Gated by the Interactive tier.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": null,
+            "description": "`true` (the default) only lists what would be imported; `false` writes `ids`.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ids": {
+            "default": null,
+            "description": "The ids to import, from a dry run's rows. Needed when `dry_run` is `false`.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "source": {
+            "default": null,
+            "description": "`claude` (the default): the Claude config's servers. `agents`: the servers the active\nteam's agents name, resolved in the Claude config.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "mcp_import"
+    },
+    {
+      "description": "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "mcp_list"
+    },
+    {
+      "description": "Log in to an OAuth MCP server from `mcp_list` (its `auth` is `oauth`), by `id`: opens the person's browser to the server's sign-in page and waits up to five minutes for them to finish, then stores the login in the Keychain. Returns `{status:\"ok\", result:{id, name, url, auth, status}}` with the server's status after the login, or `{status:\"error\", message}`. Never returns a token. Gated by the Interactive tier.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "A server id from mcp_list whose `auth` is `oauth`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "mcp_login"
+    },
+    {
+      "description": "One MCP server's status, by `id` from mcp_list: `{status:\"ok\", result:{id, name, url, auth, status, command?, env?}}`, with `status` one of `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also shows `command` (the exact command line it runs) and `env` (variable names only). Not gated.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "A server id from mcp_list.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "name": "mcp_status"
     },
     {
       "description": "Model rates — every stored price session_usage prices usage with, USD per million tokens. Read-only. No inputs. Returns `[{modelPrefix, effectiveFrom, inputPerMtok, outputPerMtok, cacheReadPerMtok, long, source}]`, by model prefix and then by day. A model's rate on a day is the latest one from on or before that day, under its longest matching prefix. `effectiveFrom` is a local day, `YYYY-MM-DD` (`1970-01-01` for a seeded list price). `cacheReadPerMtok` null: 0.1x input. `long` null: one price at every prompt length; else `{fromTokens, inputPerMtok, outputPerMtok, cacheReadPerMtok}`, the prices of a call whose prompt (input, cache reads and cache writes) is over `fromTokens` tokens, its `cacheReadPerMtok` null: 0.1x the long input price. `source` is `set by the user` (from a page), `set by an agent` (from set_model_rate), or the seeded list price's note. Next: set_model_rate to price a model session_usage lists in `unpricedModels`. A dashboard's codesense.modelRates() returns the same.\nDocs: arc-e-agents/spend-caps.html",
@@ -5279,7 +5701,7 @@
       "name": "open_remote_tab"
     },
     {
-      "description": "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id, or a story workspace's bare story id; your own workspace — who_am_i's `workspace` — always counts as open; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -5312,7 +5734,7 @@
       "name": "open_terminal_tab"
     },
     {
-      "description": "Open a story workspace and return its handle (the story_id — pass back as an abstract address, never a raw PTY id). Creates the managed worktree on first open (no context is copied until an agent launches there or calls hydrate_worktree/hydrate_story). Args: {story_id} (e.g. \"DEMO-1\"; unknown/non-managed id is refused). Optional: {mode} `headed` (default; visible + focused) | `visible-unfocused` | `headless` (background agent, opt-in); {initial_prompt} (the agent's starting prompt — a slash command works). Returns `{handle, mode, headed, reconciled}` (reconciled: `{from,to}` when the story's `branch` frontmatter differs from the opened branch, else null; the story doc is not written). Drive with send_to_session. Gated by the Interactive tier (refuses `not-granted:`/`denied:`/`busy`). A paused team refuses every call `refused: team paused`; a person's launch sheet still works.\n\nLAUNCH AN AGENT: pass {target} `story` (with {story_id}; add {name} to open a new tab in that worktree — handle `<storyId>#<name>`; name is lowered + dash-normalized, max 64) or `team-workspace` (with {name}; a context worktree of the team's context repo, on its own branch, with CWD <team>/content. Pick an existing one by {worktree} id or name from list_worktrees {kind:context, team}, or create one with {worktree, createWorktree:true}. Pass {worktree} whenever the user named one. Omit both to reuse the most recently used, or create one named after {name} when none exists. Several agents share a worktree as tabs; reopening is the same call. Result adds worktree:{id,name,branch,created}; tell the user where it landed). Optional: {team} (defaults to your own team for agent sessions, or the active team when a person calls it; with `story`, a team other than the story's is refused), {org} (defaults to your own org; a person's story is found by id, and an id in several orgs needs org), {agent} (an agent id from agent_list; default `builtin/claude`, or `builtin/claude-unattended` for headless), {initial_prompt}, {launched_by} (your $CODESENSE_TAB_SESSION_ID; omit for human-launched), {queue_role} (queue id; omitted inherits the saved agent default; null joins no queue), {role} (display label; a story launch whose role or saved agent is a reviewer gets a `type: review` task with `typeSource`), {reviews} (story target only: the dev task id the reviewer reviews, linked `relates_to:reviews` exactly; omitted, the story's latest open task, `associated`), {seatWorktree} (story target with {name}: a seat worktree of its own; see the parameter), {avatar} (display only: `pack:id` from avatar_list, a `#rrggbb`, or an emoji), {max_runtime} (how long the launched session may run, like `30m` or `2h`, range 1m–24h; when it is reached the agent is sent `/exit`, then killed 30s later, and the launcher is notified; a person typing in its pane pushes the deadline to 15 minutes after their last keystroke; absent = no limit; This Mac only). Returns `{status:\"opened\"|\"alreadyLive\"|\"busy\"|\"invalid\", handle, name, message, warnings?}`. On `alreadyLive`, {max_runtime} leaves the existing deadline unchanged (a `maxRuntime ignored: session already live` warning).\n\nON A MACHINE: pass {story_id} + {machine_id} (from list_machines; \"local\" = this Mac). First open on a new machine copies the local clone there (no GitHub creds needed). To launch an agent there, add {target} `story` + {name}/{agent}/{initial_prompt}. A story whose workspace lives elsewhere is refused. With {machine_id} the call returns once the workspace is open there (status `opened`), or fails with the reason; it waits up to 10 minutes, then fails as `unconfirmed`. Team-workspace targets run on this Mac only; machine launches are never headless. {max_runtime} + a non-local {machine_id} is refused `invalid` (enforcement is This Mac only; follow-up for remote). Identity comes from the verified MCP connection; an unbound caller is refused. A supplied launched_by must name the caller itself. A child agent cannot open a workspace on a shared parent story; a human can.\nDocs: arc-c-workspaces-and-worktrees/index.html",
+      "description": "Open a story workspace and return its handle (the story_id — pass back as an abstract address, never a raw PTY id). Creates the managed worktree on first open (no context is copied until an agent launches there or calls hydrate_worktree/hydrate_story). Args: {story_id} (e.g. \"DEMO-1\"; unknown/non-managed id is refused). Optional: {mode} `headed` (default; visible + focused) | `visible-unfocused` | `headless` (background agent, opt-in); {initial_prompt} (the agent's starting prompt — a slash command works). Returns `{handle, mode, headed, reconciled}` (reconciled: `{from,to}` when the story's `branch` frontmatter differs from the opened branch, else null; the story doc is not written). Drive with send_to_session. Gated by the Interactive tier (refuses `not-granted:`/`denied:`/`busy`). A paused team refuses every call `refused: team paused`; a person's launch sheet still works.\n\nLAUNCH AN AGENT: pass {target} `story` (with {story_id}; add {name} to open a new tab in that worktree — handle `<storyId>#<name>`; name is lowered + dash-normalized, max 64) or `team-workspace` (with {name}; a context worktree of the team's context repo, on its own branch, with CWD <team>/content. Pick an existing one by {worktree} id or name from list_worktrees {kind:context, team}, or create one with {worktree, createWorktree:true}. Pass {worktree} whenever the user named one. Omit both to reuse the most recently used, or create one named after {name} when none exists. Several agents share a worktree as tabs; reopening is the same call. Result adds worktree:{id,name,branch,created}; tell the user where it landed). Optional: {team} (defaults to your own team for agent sessions, or the active team when a person calls it; with `story`, a team other than the story's is refused), {org} (defaults to your own org; a person's story is found by id, and an id in several orgs needs org), {agent} (an agent id from agent_list; default `builtin/claude`, or `builtin/claude-unattended` for headless), {initial_prompt}, {launched_by} (your $CODESENSE_TAB_SESSION_ID; omit for human-launched), {queue_role} (queue id; omitted inherits the saved agent default; null joins no queue), {role} (display label; a story launch whose role or saved agent is a reviewer gets a `type: review` task with `typeSource`), {reviews} (story target only: the dev task id the reviewer reviews, linked `relates_to:reviews` exactly; omitted, the story's latest open task, `associated`), {seatWorktree} (story target with {name}: a seat worktree of its own; see the parameter), {avatar} (display only: `pack:id` from avatar_list, a `#rrggbb`, or an emoji), {persona} (a role id in the target team whose persona, set with role_save, the session wears: it supplies {name} and {avatar} when they are left out; a role with no persona is refused `invalid`), {max_runtime} (how long the launched session may run, like `30m` or `2h`, range 1m–24h; when it is reached the agent is sent `/exit`, then killed 30s later, and the launcher is notified; a person typing in its pane pushes the deadline to 15 minutes after their last keystroke; absent = no limit; This Mac only). Returns `{status:\"opened\"|\"alreadyLive\"|\"busy\"|\"invalid\", handle, name, message, warnings?}`. On `alreadyLive`, {max_runtime} leaves the existing deadline unchanged (a `maxRuntime ignored: session already live` warning).\n\nON A MACHINE: pass {story_id} + {machine_id} (from list_machines; \"local\" = this Mac). First open on a new machine copies the local clone there (no GitHub creds needed). To launch an agent there, add {target} `story` + {name}/{agent}/{initial_prompt}. A story whose workspace lives elsewhere is refused. With {machine_id} the call returns once the workspace is open there (status `opened`), or fails with the reason; it waits up to 10 minutes, then fails as `unconfirmed`. Team-workspace targets run on this Mac only; machine launches are never headless. {max_runtime} + a non-local {machine_id} is refused `invalid` (enforcement is This Mac only; follow-up for remote). Identity comes from the verified MCP connection; an unbound caller is refused. A supplied launched_by must name the caller itself. A child agent cannot open a workspace on a shared parent story; a human can.\nDocs: arc-c-workspaces-and-worktrees/index.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -5416,6 +5838,22 @@
           "org": {
             "default": null,
             "description": "The org of the story or team. Defaults to your own org for agent sessions. For a person, the story's org is found by id, and an id in more than one org needs `org`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "parentId": {
+            "default": null,
+            "description": "With `target: \"workspace\"`, the workspace to nest it under (an id from `workspace_list`\nor a name), once it is made or reused; same as a `workspace_move` after. A parent the\nmove refuses (itself, a cycle, unknown) leaves the workspace opened at the top level,\nand the result's `parent` says why. Ignored by the other targets.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "persona": {
+            "default": null,
+            "description": "The persona the session wears: the id of a role in the target team that has one\n(`role_save` sets it). It supplies `name` and `avatar` when they are left out. A\nrole with no persona, or an unknown role, is refused `invalid`.",
             "type": [
               "string",
               "null"
@@ -5709,14 +6147,18 @@
       "name": "permission_ask_read"
     },
     {
-      "description": "Pin a message into your own thread's pin list, the strip on your chat overlay and full view that the person and pages see, or take it out. Your thread is the saved Agent and story your session was launched with; you can pin into no other. Args: {message_id} (a message you sent, received, or are the reply target of, usually a live HTML view you posted; from send_message, reply or read_messages), {position} (optional: 0 is first; omitted or past the end, it goes last), {remove} (optional boolean: true unpins it), {restore} (optional boolean: true brings back an unpinned pin as it was, keeping who pinned it, when, its preview and its place; refused at 3 pins), {preview} (optional: what the folded pin shows, {shortName (<=24 chars), value (<=32), unit (<=64), status: \"on-track\"|\"running\"|\"needs-you\"|\"not-updating\", chart: {kind:\"segments\",segments:[status],label} | {kind:\"progress\",percent:0-100,label} | {kind:\"stack\",parts:[{label,value}],label}, lines: up to 3 key lines}; send it again to update a pinned view's preview), {session_id} (optional: omit it to use this connection's verified tab identity). A thread shows at most 3 pins; a fourth is refused until one is unpinned. Pinning a message already pinned leaves it where it is. Each pin's message.text is the first 2,000 characters of the pinned message; contentType and summary are absent when the sender set none. A pin whose message is archived or withdrawn drops out of the list. Returns `{status:\"pins\",org,team,agentId,storyId,pins:[{messageId,position,pinnedBy,pinnedAtMs,message:{from,createdAtMs,text,contentType?,summary?},preview?,previewAtMs?}],outcome:\"pinned\"|\"updated\"|\"unpinned\"|\"restored\"|\"unchanged\"}` or `{status:\"invalid\",message}` (a session not launched from a saved Agent has no thread, a fourth pin, or a preview too large). Example: pin {message_id: 42, preview: {shortName: \"QA\", value: \"5 of 5\", unit: \"ACs traced\", status: \"on-track\"}}.\nDocs: arc-f-inboxes-and-triage/messages.html#tool-pin",
+      "description": "Pin a message or a tile at the top of your own chat, the strip on your chat overlay and full view that the person and pages see, or take it out. Nothing is pinned for you: pin what shows at a glance what you work on (your story, a status, a live dashboard, a file to review) and update or replace it as you go. Your thread is the saved Agent and story your session was launched with; you can pin into no other, and a session not launched from a saved Agent cannot pin. Args: give one of {message_id} (a message you sent, received, or are the reply target of: text, markdown or a live HTML view; from send_message, reply or read_messages) or {tile} (a tile: {key} a tile ref as tile_open takes, e.g. doc:<org>:<team>/<path>, or {path} a file's absolute path, e.g. an .xlsx, .md or .html dashboard; clicking the pin opens it as a tile), {position} (optional: 0 is first; omitted or past the end, it goes last), {remove} (optional boolean: true unpins it), {restore} (optional boolean: true brings back an unpinned pin as it was, keeping who pinned it, when, its preview and its place; refused at 3 pins), {preview} (optional: what the folded pin shows, {shortName (<=24 chars), value (<=32), unit (<=64), status: \"on-track\"|\"running\"|\"needs-you\"|\"not-updating\", chart: {kind:\"segments\",segments:[status],label} | {kind:\"progress\",percent:0-100,label} | {kind:\"stack\",parts:[{label,value}],label}, lines: up to 3 key lines}), {session_id} (optional: omit it to use this connection's verified tab identity). Status: send pin again on the same message or tile with a new {preview} to update it in place (outcome \"updated\"); to replace a pin, {remove:true} it, then pin the new one. A thread shows at most 3 pins across messages and tiles; a fourth is refused until one is unpinned. Pinning what is already pinned leaves it where it is. A message pin's message.text is the first 2,000 characters of the message; contentType and summary are absent when the sender set none; a pin whose message is archived or withdrawn drops out of the list. A tile pin has `tile:{key,name,kind}` in place of `message`, and a negative messageId; unpin or restore it by the same {tile}. Returns `{status:\"pins\",org,team,agentId,storyId,pins:[{messageId,position,pinnedBy,pinnedAtMs,message?:{from,createdAtMs,text,contentType?,summary?},tile?:{key,name,kind},preview?,previewAtMs?}],outcome:\"pinned\"|\"updated\"|\"unpinned\"|\"restored\"|\"unchanged\"}` or `{status:\"invalid\",message}` (no thread, neither or both of message_id and tile, an unknown tile, a fourth pin, or a preview too large). Examples: pin {message_id: 42, preview: {shortName: \"QA\", value: \"5 of 5\", unit: \"ACs traced\", status: \"on-track\"}}; pin {tile: {path: \"/abs/path/report.xlsx\"}}.\nDocs: arc-f-inboxes-and-triage/messages.html#tool-pin",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "message_id": {
-            "description": "The message to pin, from `send_message`, `reply` or `read_messages`.",
+            "default": null,
+            "description": "The message to pin, from `send_message`, `reply` or `read_messages`. Give this or\n`tile`.",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "position": {
             "default": null,
@@ -5915,20 +6357,63 @@
               "string",
               "null"
             ]
+          },
+          "tile": {
+            "anyOf": [
+              {
+                "description": "A tile to pin: one of its tile key or a file's absolute path.",
+                "properties": {
+                  "key": {
+                    "default": null,
+                    "description": "A tile ref, as `tile_open` takes: `doc:<org>:<team>/<path>`, `dashboard:...`, ...",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "path": {
+                    "default": null,
+                    "description": "A file's absolute path; it pins as the tile `tile_open` opens for `file:<path>`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tile to pin, in place of a message: `{key}` (a tile ref, as `tile_open` takes)\nor `{path}` (a file's absolute path)."
           }
         },
-        "required": [
-          "message_id"
-        ],
         "type": "object"
       },
       "name": "pin"
     },
     {
-      "description": "Post a progress note to the chat surface bound to your session and to the agent-updates store, available to dashboards through codesense.updates(). Notes do not appear in the native human Inbox. To send the human a report there, use send_message to human with kind update. Fire-and-forget: emits a UI event and returns immediately — for a blocking question, use ask_user instead. Inputs: `sessionId` (your `$CODESENSE_TAB_SESSION_ID`, stamped into your PTY at spawn), `text`. Optional: `role` (default \"agent\"). The render tripwire may route long or artifact-bearing messages to a doc or artifact pane; pass `subclass` (your Weft subclass: `review`/`research`/`impl`/`planning`) and `hasArtifacts: true` after a report_artifact call for better routing. For a DrillDoc target, `openDocPath` is the absolute context-repo path to open in the viewer (absent → DrillDoc rule skipped).\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "Post a progress note to the chat surface bound to your session and to the agent-updates store, available to dashboards through codesense.updates(). Notes do not appear in the native human Inbox. To send the human a report there, use send_message to human with kind update. Fire-and-forget: emits a UI event and returns immediately — for a blocking question, use ask_user instead. Inputs: `sessionId` (your `$CODESENSE_TAB_SESSION_ID`, stamped into your PTY at spawn), `text`. Optional: `role` (default \"agent\"). The render tripwire may route long or artifact-bearing messages to a doc or artifact pane; pass `subclass` (your Weft subclass: `review`/`research`/`impl`/`planning`) and `hasArtifacts: true` after a report_artifact call for better routing. For a DrillDoc target, `openDocPath` is the absolute context-repo path to open in the viewer (absent → DrillDoc rule skipped); it opens without moving focus. `focus: true`: set only when the person asked to be taken to the doc. `beside: true`: open the doc beside your own tile (the tile to its right, else a new one split off to its right), so the person can read it while still talking to you.\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "beside": {
+            "default": null,
+            "description": "Set `true` to open the DrillDoc beside your own tile, so the person reads\nit while still talking to you: in the tile to its right, else a new tile\nsplit off to its right. Absent or `false`, or with your tile not on\nscreen, the doc opens as it does without it.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "focus": {
+            "default": null,
+            "description": "Set `true` only when the person asked to be taken to the doc: the\nDrillDoc open then takes focus, as the person's own open does. Absent or\n`false`, the doc opens without moving focus.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "hasArtifacts": {
             "default": null,
             "description": "Set `true` after calling `report_artifact` so the render\ntripwire can annotate the bubble. The server does NOT infer this from\nrun-store state — the agent is the authoritative source.",
@@ -8001,7 +8486,7 @@
       "name": "refresh_history"
     },
     {
-      "description": "Join a role's queue: register as a live holder of {role} in {team} so you can claim the messages sent to that role (send_role_message). Args: {team} `{org, team}`; {role} any role name (usually an agent id from agent_list; no name is special); {sessionId} optional: defaults to this connection's verified tab (a supplied id must name that same tab). CodeSense keeps the registration alive while that session runs and releases it when it ends; {instanceId} is bound to that tab. Unbound callers are refused; {exclusive} optional boolean, default false — true makes the role one-holder-only. Returns {instanceId, sessionId?, exclusive, generation, expiresAt, pendingCount, acceptedUnacked}: pass instanceId and generation to claim_role_messages, accept_role_message, ack_role_message and release_role; generation stays the same while your registration stays live (registering again is harmless and returns the same generation); expiresAt is epoch seconds (CodeSense moves it forward every 15s while your session runs); pendingCount is how many messages wait in the role's queue; acceptedUnacked lists work an earlier holder accepted but never acknowledged — adopt it (claim_role_messages hands it back with existingReceipt). Each acceptedUnacked entry has shape {deliveryId, role, receiptId, messageId, kind, queueItemId}; queueItemId is deprecated and always null for new receipts — role work is not mirrored into wv_queue. Refusals: {status: alreadyHeld, instance} when the role is held exclusive by another live instance; {status: modeConflict, heldExclusive} when the role's live holders registered in the other mode (exclusive vs shared). A registration lapses after 60s (180s from a remote machine) once its session stops running or its machine stays unreachable; your next claim then fails with a stale registration — call register_role again. Next: claim_role_messages.\nDocs: arc-f-inboxes-and-triage/index.html",
+      "description": "Join a role's queue: register as a live holder of {role} in {team} so you can claim the messages sent to that role (send_role_message). Args: {team} `{org, team}`; {role} any role name (usually an agent id from agent_list; no name is special); {sessionId} optional: defaults to this connection's verified tab (a supplied id must name that same tab). CodeSense keeps the registration alive while that session runs and releases it when it ends; {instanceId} is bound to that tab. Unbound callers are refused; {exclusive} optional boolean, default false — true makes the role one-holder-only. Returns {instanceId, sessionId?, exclusive, generation, expiresAt, pendingCount, acceptedUnacked}: pass instanceId and generation to claim_role_messages, accept_role_message, ack_role_message and release_role; generation stays the same while your registration stays live (registering again is harmless and returns the same generation); expiresAt is epoch seconds (CodeSense moves it forward every 5s while your session runs); pendingCount is how many messages wait in the role's queue; acceptedUnacked lists work an earlier holder accepted but never acknowledged — adopt it (claim_role_messages hands it back with existingReceipt). Each acceptedUnacked entry has shape {deliveryId, role, receiptId, messageId, kind, queueItemId}; queueItemId is deprecated and always null for new receipts — role work is not mirrored into wv_queue. Refusals: {status: alreadyHeld, instance} when the role is held exclusive by another live instance; {status: modeConflict, heldExclusive} when the role's live holders registered in the other mode (exclusive vs shared). A registration lapses after 15s (180s from a remote machine) once its session stops running or its machine stays unreachable; your next claim then fails with a stale registration — call register_role again. The role is shared across the org's teams by repo: a role id used by more than one team reads `<team>/<role>`. A role with no record gets one, with a display name made from its id, and takers `any`. Next: claim_role_messages.\nDocs: arc-f-inboxes-and-triage/index.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -9144,12 +9629,106 @@
       "name": "reverse_sync_worktree"
     },
     {
-      "description": "Save team role settings. teamKey is org:team; config has id (stable queue id), name, icon (pack:id or null to reset), defaultHandler (one saved-agent key or null). Changing settings never changes queued mail, existing holders, or the saved agent's default role. A default handler does not launch automatically.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "description": "Create a role's record, or read the one that exists. Idempotent: two callers creating the same role at once is harmless, and the second gets the first's record unchanged. Args: {teamKey} as org:team, {role} the role id, optional {displayName} (default: the id made readable, e.g. research-helper becomes Research Helper), {scope} (global, story:<id> or workspace:<id>; default global), {note} (the role's state note, where a handoff packet lives), {takers} (a list of saved-agent keys, or \"any\"; default any). Returns {role: {id, displayName, scope, createdAt, note, takers}, created}. Registering a role (register_role) creates a missing record on its own.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "displayName": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          },
+          "scope": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takers": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "any"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ],
+                "description": "Who may take a role: any session, or only the listed saved-agent keys."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "teamKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "teamKey",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "role_create"
+    },
+    {
+      "description": "Read one role's record. Args: {teamKey} as org:team, {role}. Returns {role: {id, displayName, scope, createdAt, note, takers}}, or {role: null} when no record exists yet. Queue state and live holders are in role_state.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "role": {
+            "type": "string"
+          },
+          "teamKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "teamKey",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "role_get"
+    },
+    {
+      "description": "Save team role settings. teamKey is org:team; config has id (stable queue id), name, icon (pack:id or null to reset), defaultHandler (one saved-agent key or null), and the optional record fields scope (global, story:<id> or workspace:<id>), note and takers (a list of saved-agent keys, or \"any\"); a field you leave out keeps its saved value. Changing settings never changes queued mail, existing holders, or the saved agent's default role. A default handler does not launch automatically.\nDocs: arc-f-inboxes-and-triage/messages.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "config": {
             "properties": {
+              "createdAt": {
+                "description": "When the record was first made, epoch milliseconds.",
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
               "defaultHandler": {
                 "default": null,
                 "type": [
@@ -9169,6 +9748,72 @@
               },
               "name": {
                 "type": "string"
+              },
+              "note": {
+                "description": "The role's state note; the handoff packet lives here.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "persona": {
+                "anyOf": [
+                  {
+                    "description": "A persona: the name and face a role chats under, beside its own name.",
+                    "properties": {
+                      "avatar": {
+                        "description": "A face as launches name one: `pack:id`, `#rrggbb` or an emoji.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How the role shows in chat when it has a face of its own."
+              },
+              "scope": {
+                "description": "`global`, `story:<id>` or `workspace:<id>`; absent reads as `global`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "takers": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "any"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "description": "Who may take a role: any session, or only the listed saved-agent keys."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Who may take the role: saved-agent keys, or `any`."
               }
             },
             "required": [
@@ -9242,7 +9887,65 @@
       "name": "role_state"
     },
     {
-      "description": "List a team's configured role queues: stable id, display name, icon (pack:id or null for chess) and defaultHandler (saved-agent key or null). Pass teamKey as org:team. Queue state and live holders are available through role_state.\nDocs: arc-f-inboxes-and-triage/messages.html",
+      "description": "Take a role in one call: register_role plus role_create. For a CLI session with no saved agent that wants to act as a made-up role. Args are register_role's ({team} `{org, team}`, {role}, {sessionId}, {exclusive}). Allowed only when the role is new (no record and no live holder) or its record lists takers \"any\"; otherwise it is refused with {status: \"refused\", reason, takers} and nothing changes, because a role named for particular saved agents is taken by launching one of them (a person can always release a holder). On success it returns what register_role returns, plus {role: {id, displayName, scope, createdAt, note, takers}, created}. Next: claim_role_messages.\nDocs: arc-f-inboxes-and-triage/index.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "exclusive": {
+            "default": null,
+            "description": "`true`: one live holder at a time. Default `false` (shared).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "instanceId": {
+            "default": null,
+            "description": "Bound to this connection's verified tab session by MCP. Returned by\nregister_role and used with generation for subsequent role calls.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "description": "The role name (usually an agent id from `agent_list`).",
+            "type": "string"
+          },
+          "sessionId": {
+            "default": null,
+            "description": "Your `$CODESENSE_TAB_SESSION_ID`. With it, CodeSense keeps the registration\nalive while your session runs and releases it when the session ends.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "team": {
+            "description": "The `(org, team)` the role mailbox lives in. The viewer-visible\nteam identity, mirroring `InboxTeam`.",
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "team": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "org",
+              "team"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "team",
+          "role"
+        ],
+        "type": "object"
+      },
+      "name": "role_take"
+    },
+    {
+      "description": "List a team's configured role queues: stable id, display name, icon (pack:id or null for chess), defaultHandler (saved-agent key or null) and the role record (scope, createdAt, note, takers). Pass teamKey as org:team. Queue state and live holders are available through role_state.\nDocs: arc-f-inboxes-and-triage/messages.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -10780,7 +11483,7 @@
       "name": "schedule_wakeup"
     },
     {
-      "description": "Send an inbox message to an agent session or the human. To the human, set {kind}: \"needs-you\" when it waits on them (a question, a decision, something only they can unblock), \"update\" for progress, \"merged\", \"done\" (informational). Both kinds appear as conversations in the human Inbox; all unread human mail counts in its badge. Kind remains available to agent views and dashboards. Omitted, it is an \"update\" unless you set a {replyTo} naming someone other than the human, yourself or a role you hold (a question whose answer must reach someone) — so mark every question or decision `kind:\"needs-you\"`, or use ask_user when you must wait for the answer; a manager's digest with replyTo \"role:manager\" is an update. Durable. Optional {requestId} replays the original messageId for the same key and payload; changed payloads are refused. A recipient CodeSense can tell (inboxWaiter true in list_sessions) hears the inbox notice: an idle one starts a turn, a running one hears at its next step or turn. A Claude is told by its inbox waiter; an idle Codex is started a turn with it through its own engine (headed `[inbox <token>]`; this needs Codex 0.159.3 or a newer 0.x release), and a working one hears it at its next tool call or prompt. If Claude's waiter died, guarded recovery submits only the inbox notice when idle, with tools connected, empty input and no person typing. A recipient it cannot tell (inboxWaiter false in list_sessions: its CLI has no wake path, or its waiter has gone) keeps its mail held; wake it with send_to_session telling it to call read_messages. A supported CLI can be inbox-ready before its first prompt once its engine and trusted observers establish readiness; startup menus, approvals and unavailable engines keep it unready. Collect replies with read_messages. Args: {to} (a list_sessions handle or \"human\"), {text}, {session_id} (optional: omit it to use this connection's verified tab identity, including a CLI started by hand in a CodeSense tab; if supplied it must name that same tab; an unbound connection is refused (start the CLI in a CodeSense terminal), never sent as the human; the message shows as the sender's current tab name, see who_am_i). Optional: {contentType} \"plain\"|\"markdown\"|\"html\" — markdown (GFM) is the default. html to the human is a LIVE DASHBOARD: it renders in the Inbox like an HTML dashboard file — scripts run, `window.codesense` is available (sessions(), inbox(), roles(), act(...) through the same action gate), and the frame hears pushed events (codesense:inbox-changed, codesense:agent-activity-changed); see get_live_data_contract. html to another agent is sanitized to plain formatting. {onClick} makes the row actionable in the inbox: `{type:\"goto-agent\",agentId}` jumps to that agent's terminal, `{type:\"open-file\",path}` opens the path in the viewer, `{type:\"show-message\"}` (default) opens the thread. {media:{url|path,alt}} adds a GIF/image; alt and one source required. Find GIFs with gif_search. {attachFile} is a logical team-content path rendered as an attachment card with Open. {replyTo} is where replies to this message go instead of to you, like an email Reply-To (ONLY there): a running session's handle, \"human\", or `role:<agent id>` (that role's durable queue — any instance claims it with claim_role_messages). Use `role:` when you may exit before the answer. {summary} is one plain-text line (≤280 chars) shown as this message's preview in the human's Inbox and lists. Set it for html and long markdown; otherwise the preview is derived. {storyId} is the story's cs:id (at most 128 characters; inbox_list {story} filters on it; a reply without one inherits it; not in the {requestId} payload). Returns `{status:\"sent\",messageId,kind?,hint?}` or `{status:\"invalid\",message}` — `kind` (to the human) says whether it waits on them; `hint` says when an unmarked question defaulted to update (it is never reclassified by its words) — (blank text without media / unknown recipient / a sessionId that is not running / a replyTo session that is not running).\nDocs: arc-f-inboxes-and-triage/index.html",
+      "description": "Send an inbox message to an agent session or the human. To the human, set {kind}: \"needs-you\" when it waits on them (a question, a decision, something only they can unblock), \"update\" for progress, \"merged\", \"done\" (informational). Human mail appears as Inbox conversations and counts in its badge. Omitted, it is an \"update\" unless you set a {replyTo} naming someone other than the human, yourself or a role you hold (a question whose answer must reach someone) — so mark every question or decision `kind:\"needs-you\"`, or use ask_user to wait for the answer; a digest with replyTo \"role:manager\" is an update. Durable. Optional {requestId} replays the original messageId for the same key and payload; changed payloads are refused. A recipient CodeSense can tell (inboxWaiter true in list_sessions) hears the inbox notice: an idle one starts a turn, a running one hears at its next step or turn (an idle Codex is started through its own engine, headed `[inbox <token>]`, which needs Codex 0.159.3 or a newer 0.x release). If a Claude's waiter died, guarded recovery submits only the notice when it is idle, tools connected, input empty and nobody typing. A recipient it cannot tell (inboxWaiter false in list_sessions) keeps its mail held; wake it with send_to_session telling it to call read_messages. Collect replies with read_messages. Args: {to} (a list_sessions handle, \"human\", or \"role:<id>\": a role's mail goes to its current holder, or waits in the role's queue and is delivered when the role is next taken with register_role or role_take; an accepted, unacknowledged one is adopted by the next holder; a picture cannot go to a role), {text}, {session_id} (optional: omit it to use this connection's verified tab identity; if supplied it must name that same tab; an unbound connection is refused (start the CLI in a CodeSense terminal), never sent as the human; the message shows as the sender's current tab name, see who_am_i). Optional: {contentType} \"plain\"|\"markdown\"|\"html\" — markdown (GFM) is the default. html to the human is a LIVE DASHBOARD: it renders in the Inbox like an HTML dashboard file, with scripts, `window.codesense` (sessions(), inbox(), roles(), act(...)) and pushed events (codesense:inbox-changed, codesense:agent-activity-changed); see get_live_data_contract. html to another agent is sanitized to plain formatting. {onClick} makes the row actionable in the inbox: `{type:\"goto-agent\",agentId}` jumps to that agent's terminal, `{type:\"open-file\",path}` opens the path in the viewer, `{type:\"show-message\"}` (default) opens the thread. {media:{url|path,alt}} adds a GIF/image; alt and one source required. Find GIFs with gif_search. {attachFile} is a logical team-content path rendered as an attachment card with Open. {replyTo} is where replies to this message go instead of to you, like an email Reply-To (ONLY there): a running session's handle, \"human\", or `role:<agent id>` (that role's durable queue — any instance claims it with claim_role_messages). Use `role:` when you may exit before the answer. {summary} is one plain-text line (≤280 chars) shown as this message's preview in the human's Inbox and lists. Set it for html and long markdown; otherwise the preview is derived. {storyId} is the story's cs:id (at most 128 characters; inbox_list {story} filters on it; a reply without one inherits it; not in the {requestId} payload). Returns `{status:\"sent\",messageId,kind?,hint?}` or `{status:\"invalid\",message}` — `kind` (to the human) says whether it waits on them; `hint` says when an unmarked question defaulted to update (it is never reclassified by its words) — (blank text without media / unknown recipient / a sessionId that is not running / a replyTo session that is not running).\nDocs: arc-f-inboxes-and-triage/index.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -10996,7 +11699,7 @@
             "type": "string"
           },
           "to": {
-            "description": "Recipient: a session handle from `list_sessions`, or `\"human\"`.",
+            "description": "Recipient: a session handle from `list_sessions`, `\"human\"`, or `\"role:<id>\"` for a role.",
             "type": "string"
           }
         },
@@ -11999,7 +12702,7 @@
       "name": "set_team_starter_page"
     },
     {
-      "description": "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked. A patch the viewer would not show is refused with status invalid naming the field, and nothing is applied.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab open in that team (the patch's openTabs or the current)\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
+      "description": "Update CodeSense viewer state. Pass a partial JSON patch. navLens: {teamKey: {source, view}} selects clone or private and opens that team nav without switching teams. Private switches Files, Changes and History; view defaults to the current view. The first private selection per org makes a local baseline commit; never pushed. Only source and view are accepted. Unknown teams or sources reject the whole patch. A context worktree id or name (list_worktrees kind:context) selects its Changes, default view changes; Files stays your clone. Reserved clone/private win. shown:false means another team is showing; use set_active_team only if asked. A patch the viewer would not show is refused with status invalid naming the field, and nothing is applied.\n\nViewer state fields (per-team fields are keyed by teamKey, `${orgSlug}:${teamName}`):\n- openedTeams: [teamKey] — teams the user has visited this session\n- activeTab: {teamKey: filePath} — which file is shown per team; a write must name a tab open in that team (the patch's openTabs or the current)\n- openTabs: {teamKey: [{name, path}]} — open file tabs per team. With the tiles flag on, files open as tiles: a write of activeTab or openTabs is refused, use tile_open\n- drillPaths: {teamKey: dirPath} — nav drill root per team\n- cliChrome: {visible, layoutMode, lastTerminalMode, splitRatio, expanded, agentsDockCollapsed, agentsDockWidth} — the CLI's chrome, one value for every team. A write is merged field by field and honoured as asked: the agent decides, and may leave full screen, fold the CLI or bring it back. layoutMode is 'console' (full screen), 'shared' (a pane under the viewer) or 'viewer' (folded); visibility follows it (a 'shared' write may carry visible: false), and a shown layout becomes lastTerminalMode unless the write names one. visible written alone folds the CLI (false) or brings it back in lastTerminalMode (true). splitRatio is the viewer's share of the left column above the CLI pane (clamped to 0.1..0.9); expanded zooms the focused workspace when the team has multiple tiles and stays set with fewer tiles; agentsDockWidth is px or null\n- navCollapsed: {teamKey: bool} — left-nav collapsed state per team\n- navLens: {teamKey: {source, view}} — context nav source (clone, private or a context worktree id or name) and view; worktrees default to changes; writing source opens the nav. Only source and view are writable.\n- terminalLayout (read-only; get_viewer_state only): the terminal hosts' layouts, one snapshot per host — `workspaces` keyed `{teamKey}|{workspace id, or a story's story_id}` → {tabs: [{session, name, role, placement, state}], lastActive, grid}. Terminals are opened and closed through their host (open_terminal_tab); set_viewer_state cannot change them\n- statusNavExpandedPaths: {teamKey: [dirPath]} — expanded folders in status nav per team\n- rightPaneOpen: bool — right-pane visibility (global; hosts the Inbox, Notes and custom panes; with the right slot on, shows or hides the right area as ⌘J does)\n- rightPaneRatio: number — right-pane width ratio (global)\n- rightPaneLayout: {sections: [{id, group: {panelIds, activePanelId}, collapsed, size}]} — the right pane's layout (global; ordered sections → tab-groups). Its panels are the Inbox (`weft-board`), Notes (`scratch`) and custom panes (`pane:…`); a panel id that is none of these is dropped. Send the whole `sections` array — partial array patches are replaced wholesale, not merged\n- settings: {editor, terminal, appTheme, viewerFontSize, ...} — app settings. appTheme: codesense | dracula | github | nord | catppuccin | confluence\n\nA caller that knows only a repoPath resolves it to a teamKey first. rightPaneOpen, rightPaneRatio and cliChrome are global, so a per-team patch of them is invalid: the app ignores it, and its next save corrects what get_viewer_state returns. set_viewer_state takes a partial JSON patch — e.g. {\"openTabs\": {\"acme:default\": [{\"name\": \"a.md\", \"path\": \"/a.md\"}]}}\nDocs: arc-i-dashboard-primitives/reacting-to-state.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -12128,10 +12831,18 @@
       "name": "signal_done"
     },
     {
-      "description": "Report WHERE IN THE RUN you are, mid-task, so dashboards show live per-story progress. Call repeatedly as you advance (contrast signal_done, which is your FINAL act). Fire-and-forget; routes over the same story-keyed stream as signal_done. `phase` is one of: `planning` | `dev` | `review` | `pr` | `blocked` (call this whenever you stop to wait on the human — surfaces that you need them) | `done`. Optional `step`/`total` drive an N-of-M sub-bar; `note` is a short safe-DOM line. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `phase`.\nDocs: arc-e-agents/mcp-only-agents.html",
+      "description": "Report WHERE IN THE RUN you are, mid-task, so dashboards show live per-story progress. Call repeatedly as you advance (contrast signal_done, which is your FINAL act). Fire-and-forget; routes over the same story-keyed stream as signal_done. `phase` is one of: `planning` | `dev` | `review` | `pr` | `blocked` (call this whenever you stop to wait on the human — surfaces that you need them) | `done`. Optional `step`/`total` drive an N-of-M sub-bar; `note` is a short safe-DOM line. Optional `mood` (`sunny` | `cloudy` | `struggling` | `blocked` | `steady`) is how you say you are going, shown as a badge on your row in the agent list: set it when it changes (stuck, slowing down, going well) and `steady` to clear it; leave it out to keep the last one. Inputs: `sessionId` ($CODESENSE_TAB_SESSION_ID), `phase`.\nDocs: arc-e-agents/mcp-only-agents.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "mood": {
+            "default": null,
+            "description": "Optional: how you are going — `sunny` | `cloudy` | `struggling` | `blocked` |\n`steady`. Left out, the last mood stays; `steady` clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "note": {
             "default": null,
             "description": "Optional short, human-readable note (rendered untrusted / safe-DOM).",
@@ -12902,11 +13613,234 @@
       "name": "test_machine_connection"
     },
     {
-      "description": "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "description": "Ask an open app tile to take one of its view actions: open a row, set a filter, switch a view. `tile` is the id tile_read lists; `action` is one the app declares for that tile (app_describe lists them with their arguments); `args` must fit the declared types. Returns `{status:\"ok\", result:{ok:true, tile, action}}` once the tile's handler finished; then tile_read shows the new view. Refused with a reason when the action is not declared for the tile, the args do not fit, the tile has no handler for it, or the handler takes more than 5 s. Pass `why`, one short line on why you take the action: the person following along sees it with the action. A view action changes only what the person sees, never anything upstream. You may drive a tile only when your scope may read its page's file. Gated by the Interactive tier.\nDocs: arc-j-mcp/mcp-servers-in-a-tile.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "description": "A view action the app declares for that tile, like `gmail.filter`.",
+            "type": "string"
+          },
+          "args": {
+            "default": null,
+            "description": "The action's arguments, as app_describe declares them."
+          },
+          "tile": {
+            "description": "An open app tile, by the `tile` id `tile_read` lists.",
+            "type": "string"
+          },
+          "why": {
+            "default": null,
+            "description": "One short line on why you take this action, shown to the person following along.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tile",
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "tile_act"
+    },
+    {
+      "description": "Close a tab, or a whole tile group with all its tabs, as the person's own close does: the same checks, so a shell asks the person first, unsaved edits keep it open and the reply says why. Name the `tab` (key or exact title from tile_list) and optionally its `group`, or omit `tab` to close the `group` (a `tileId` or exact name, a minimized one too). `workspace` (a name or id from workspace_list) acts on that workspace's own tiles; the focused tiles when omitted. It never moves keyboard focus; a closed tab or group can be reopened by the person. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{closed:\"tab\"|\"group\", ...}}` or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, or why the close was declined).\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "The group the tab is in, or the group to close, by `tileId` or exact name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tab": {
+            "description": "The tab to close, by key or exact title. Omit it to close the whole `group`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "description": "A workspace's name or id (from workspace_list): the groups of its own tiles. The focused\ntiles when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "tile_close"
+    },
+    {
+      "description": "List the tile groups of the focused window's tiles, or with `workspace` (a name or id from workspace_list) of that workspace's own tiles: `{status:\"ok\", result:{workspace?, groups:[{tileId, name, nameIsDefault, minimized, tabs:[{key, title, active?}]}]}}`, open groups in tree order, then minimized ones. `name` is what the person sees on the group (a memorable default until renamed); `tabs` are its tabs in order (`key` names a tab for tile_move and tile_close, `title` is what the tab bar shows, `active` marks the shown one). Not gated. Needs the tiles flag.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "workspace": {
+            "default": null,
+            "description": "A workspace's name or id (from workspace_list): list the groups of its own tiles. The\nfocused tiles when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "tile_list"
+    },
+    {
+      "description": "Minimize a tile group to the bottom bar, its tabs kept, by `tileId` or its exact `name` (from tile_list), in the focused tiles or those of `workspace` (a name or id from workspace_list). Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault, minimized, changed}}` or `{status:\"validation\", message}` (unknown or ambiguous id or name).\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "default": null,
+            "description": "The group's exact name, as tile_list shows it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tileId": {
+            "default": null,
+            "description": "The group's `tileId`, from tile_list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "default": null,
+            "description": "A workspace's name or id (from workspace_list): act on the groups of its own tiles. The\nfocused tiles when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "tile_minimize"
+    },
+    {
+      "description": "Move a tab, or a whole tile group, to another group, or split it out into a group of its own on a side; one call, one undo step for the person, and it never moves keyboard focus. Name the `tab` (its key or exact title from tile_list) and its `group` (a `tileId` or exact name), or omit `tab` to move the whole `group`. `to:{group, side}`: `group` is the group to move into or beside, `side` is `center` (join it as a tab, the default) or `left`, `right`, `top`, `bottom` (a new group on that side of it): \"left of the agent group\" is `to:{group:\"<the agent group>\", side:\"left\"}`. A tab with no `to.group` goes beside its own group on `to.side`, which splits it out. To reorder a tab in its group give `to:{before|after:<tab>}` or `to:{index:n}`. `workspace` (a name or id from workspace_list) acts on the groups of that workspace's own tiles; the focused tiles when omitted. `to.workspace` (a name or id, or `foreground` for the team's own tiles) moves ONE tab to another workspace of the same team: into `to.group` (with `to.side` for a new group beside it) while that workspace shows its own tiles, else as a tab of its workspace tile; a whole group does not move across workspaces, and the move is not one undo step, so the reply carries `undoable:false` and the tile_move call that moves it back. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tab?, tileId, group, side}}` (a reorder returns `{tab, tileId, group, index, tabs}`) or `{status:\"validation\", message}` (an unknown or ambiguous group or tab, a move the tiles refuse or that changes nothing). Read the groups with tile_list.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "group": {
+            "description": "The group the tab is in, or the group to move, by `tileId` or exact name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tab": {
+            "description": "The tab to move, by key or exact title. Omit it to move the whole `group`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "additionalProperties": false,
+            "description": "Where it goes.",
+            "properties": {
+              "after": {
+                "description": "Reorder: put the tab just after this tab of its own group (a key or exact title).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "before": {
+                "description": "Reorder: put the tab just before this tab of its own group (a key or exact title).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "group": {
+                "description": "The group to move into or beside, by `tileId` or exact name (from tile_list). A tab with\nno `group` goes beside its own group, which splits it out.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "index": {
+                "description": "Reorder: put the tab at this place (0 is first) in its own group.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "side": {
+                "description": "`center` (join the group as a tab, the default with a `group`), or `left`, `right`, `top`\nor `bottom` (a new group on that side of it).",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "workspace": {
+                "description": "Move the tab (one tab, not a group) to another workspace of the same team, by name or id\nfrom workspace_list, or `foreground` for the team's own tiles: into `group` while that\nworkspace shows its own tiles, else as a tab of its workspace tile. Not undoable with layout Undo.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "workspace": {
+            "description": "A workspace's name or id (from workspace_list): the groups of its own tiles. The focused\ntiles when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "type": "object"
+      },
+      "name": "tile_move"
+    },
+    {
+      "description": "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>`, `diff:<context|source>:<worktree id>` or `file:<absolute path>`. `file:` opens any file by its absolute path as the app for its type (Markdown, HTML, code, Excalidraw): a file of the active team's content as that team's `doc:` tile, any other as a file of a source repo or worktree. With `file:`, optional `mode` (`rendered` or `source`, for Markdown and HTML) and `at` (a line number, e.g. \"42\", which scrolls a code tile to that line; for Markdown a line number or a heading's text; for a PDF `page=3`; for an Excel file `Sheet2!C5`, a sheet and a cell) set the view, also when the tile is already open. `mode` and `at` without a `file:` ref are refused. With no `target` it lands in the window showing your own tile or your workspace, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`); else as a tab in the tile of your workspace (`agentTile`), or a split to its right when that is the only tile (`besideAgent`); else, outside any workspace, as a tab in the current workspace's focused tile (`focusedTile`); else at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. `target:{group, side?, workspace?}` opens the ref in that tile group of the focused tiles (or of `workspace`'s own), by `tileId` or exact name from tile_list: as its shown tab, or with `side` (left, right, top, bottom) as a new group beside it; a ref already open is refused, naming its group; it does not combine with `window`. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "default": null,
+            "description": "With a `file:` ref: where to scroll to, a line number or, for Markdown, a heading.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mode": {
+            "default": null,
+            "description": "With a `file:` ref: `rendered` or `source`, for a Markdown or HTML file.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ref": {
             "description": "The tile ref to open, e.g. `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<id>`,\n`agent:<org>:<team>/<name>`, `story-page:<id>` or `inbox:<org>`.",
             "type": "string"
@@ -12917,6 +13851,22 @@
                 "additionalProperties": false,
                 "description": "Where `tile_open` lands, when the agent names it.",
                 "properties": {
+                  "group": {
+                    "default": null,
+                    "description": "A tile group of the focused tiles, by `tileId` or exact name (from tile_list): the ref\nopens as that group's shown tab. It does not combine with `window`.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "side": {
+                    "default": null,
+                    "description": "With `group`: `center` (the default, a tab of the group) or `left`, `right`, `top` or\n`bottom`, a new group on that side of it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "window": {
                     "default": null,
                     "description": "A window's number (1 is the main window): it lands in the file that window shows.",
@@ -12924,6 +13874,14 @@
                     "minimum": 0,
                     "type": [
                       "integer",
+                      "null"
+                    ]
+                  },
+                  "workspace": {
+                    "default": null,
+                    "description": "With `group`: a workspace's name or id (from workspace_list), for the groups of its own\ntiles.",
+                    "type": [
+                      "string",
                       "null"
                     ]
                   }
@@ -12943,6 +13901,91 @@
         "type": "object"
       },
       "name": "tile_open"
+    },
+    {
+      "description": "See what an open app tile shows (the tiles inside an app package, `content/apps/<id>/tiles/`). With `tile` (an id from this tool's list), returns `{status:\"ok\", result:{tile, app, scope, file, publishedAt, views:{<collection>:{query, rows, selected, state, publishedAt}}, reads:[{tool, args, at, answer}]}}`: the rows the tile shows in display order, its query, selection and view state, and the newest reads the engine handed it. With `app`, or nothing, lists the open instances: `{status:\"ok\", result:{tiles:[{tile, app, scope, file, publishedAt}]}}`, newest publish first. Held in memory while the tile is open; a closed or reloaded tile answers `{status:\"ok\", result:{status:\"no-snapshot\", reason}}`. You see a tile only when your scope may read its page's file. Times are epoch milliseconds. Gated by the Interactive tier.\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "default": null,
+            "description": "An app id: list its open tiles. With neither, every open app tile is listed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tile": {
+            "default": null,
+            "description": "An open app tile, by the `tile` id `tile_read {app}` lists.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "tile_read"
+    },
+    {
+      "description": "Rename a tile group by `tileId` (from tile_list). An empty `name` puts the default back. One undo step for the person; it never moves keyboard focus. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault}}` or `{status:\"validation\", message}` (unknown id, a name another group has, or one over 200 characters).\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The new name; empty puts the default back.",
+            "type": "string"
+          },
+          "tileId": {
+            "description": "The group's `tileId`, from tile_list.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tileId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "tile_rename"
+    },
+    {
+      "description": "Restore a minimized tile group from the bottom bar, by `tileId` or its exact `name` (from tile_list), in the focused tiles or those of `workspace` (a name or id from workspace_list). Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileId, name, nameIsDefault, minimized, changed}}` or `{status:\"validation\", message}` (unknown or ambiguous id or name).\nDocs: arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "default": null,
+            "description": "The group's exact name, as tile_list shows it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tileId": {
+            "default": null,
+            "description": "The group's `tileId`, from tile_list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspace": {
+            "default": null,
+            "description": "A workspace's name or id (from workspace_list): act on the groups of its own tiles. The\nfocused tiles when omitted.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "tile_restore"
     },
     {
       "description": "Take a dashboard down: sets its dashboard.yml publish.state back to draft and the local record to unpublished, then blocks viewing on the share host and clears cached live answers. Unpublish deletes all hosted file versions. publish.retain in dashboard.yml keeps current or 1–5 versions (default 5), applied on the next new version commit. hostedFilesDeleted reports {versions, files}, or null when unknown. Pass dashboard as the absolute folder path. Refused unless the dashboard is published, or a takedown is still pending. hostedCopy is removed, or still_live with hostedCopyError: takedown or file deletion is unconfirmed, so call unpublish_dashboard again to retry (a build with no dashboard host cannot retry). The output's visibility is null, because unpublish does not read it. A child agent cannot unpublish a parent's dashboard, even when shared; a human can.\nDocs: arc-i-dashboard-primitives/your-first-dashboard.html",
@@ -13240,7 +14283,7 @@
       "name": "validate_story"
     },
     {
-      "description": "Who you are in CodeSense. {session_id} is optional: omitted, it is the tab this MCP connection runs in; pass your $CODESENSE_TAB_SESSION_ID to name a session (on a remote machine it is your remote tab's session id). Returns {handle, sessionId, displayName, machine, machineId?, workspaceHandle?, workspace, story?, role?, avatar?, agent?, launchedBy, state}: your own list_sessions row. `displayName` is your tab's current name — your inbox messages (send_message, reply) show as that name; rename yourself with rename_terminal_tab and the new name shows from then on. `handle` is how others address you (send_message {to}). `machine` is \"This Mac\" for a tab on this Mac. `machineId` is the id of a remote tab's machine (what machine tools address it by); it is absent on this Mac. Errors when the session is not running (exited, or its machine is not connected).\nDocs: arc-a-first-touch/identity-menu-and-switcher.html",
+      "description": "Who you are in CodeSense. {session_id} is optional: omitted, it is the tab this MCP connection runs in; pass your $CODESENSE_TAB_SESSION_ID to name a session (on a remote machine it is your remote tab's session id). Returns {handle, sessionId, displayName, machine, machineId?, workspaceHandle?, workspace, story?, role?, avatar?, persona?, agent?, launchedBy, state}: your own list_sessions row. `displayName` is your tab's current name — your inbox messages (send_message, reply) show as that name; when you claim a role (register_role, role_take) it becomes that role's readable label unless a person named your tab; rename yourself with rename_terminal_tab and the new name shows from then on. `persona` is the role whose persona (name and face) your launch chose, if any; `handle` never changes with the name. `workspace` is your workspace's id: open_terminal_tab accepts it for your own workspace. `handle` is how others address you (send_message {to}). `machine` is \"This Mac\" for a tab on this Mac. `machineId` is the id of a remote tab's machine (what machine tools address it by); it is absent on this Mac. Errors when the session is not running (exited, or its machine is not connected).\nDocs: arc-a-first-touch/identity-menu-and-switcher.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -13354,6 +14397,14 @@
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "asRole": {
+            "default": null,
+            "description": "Speak as this role, when you hold several (its id or display name). Omit it and\nthe post speaks as the role scoped to this chat, else your global role.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "contentType": {
             "anyOf": [
               {
@@ -13517,13 +14568,13 @@
       "name": "workspace_chat_send"
     },
     {
-      "description": "Close a named workspace (by name or `ws:<slug>` id). A saved workspace just closes and stays listed. {discard: true} throws an unsaved workspace away with no prompt, stopping only the agents launched into it (never ones it adopted), and only for a workspace you created; any other close of an unsaved workspace shows the person Save / Discard / Cancel and returns at once with `asked`. Args: {name}, optional {discard}. Returns `{status: \"closed\" | \"discarded\" | \"asked\" | \"invalid\", id?, name?, message?}`. Closing never stops an agent otherwise.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Close a named workspace (by name or `ws:<slug>` id), as the Workspaces list's Close does: a deliberate stop. Its agents and terminals end, and it stays listed, closed, with its layout and nesting, and reopens later. If an agent in it is working now, the call is refused with `status: \"confirmationNeeded\"` and `working` (the working agents' names): ask the user first, and only after they say yes call again with {confirm: true}. Idle agents and shells end without asking. The Foreman workspace never closes. Args: {name}, optional {confirm}. Returns `{status: \"closed\" | \"confirmationNeeded\" | \"invalid\", id?, name?, working?, message?}`. To remove a workspace use workspace_delete.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
-          "discard": {
+          "confirm": {
             "default": null,
-            "description": "Throw the workspace away with no prompt. Only for a workspace you created.",
+            "description": "Close although an agent in it is working now, stopping it. Only after the user has said\nyes to this close; without it a workspace with a working agent is refused.",
             "type": [
               "boolean",
               "null"
@@ -13542,424 +14593,18 @@
       "name": "workspace_close"
     },
     {
-      "description": "Add workspaceId or storyId to a custom workspace group by groupId. Applies to current membership atomically, moves from another custom group, and preserves other members. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "description": "Delete a named workspace (by name or `ws:<slug>` id) you created, stopping the agents launched into it (never ones it adopted). Delete is the only way a workspace goes; close keeps it. You may delete only a workspace you created; one a person or another agent made is refused. If a terminal, agent or other tile is running in it, the call is refused with `status: \"confirmationNeeded\"`: ask the user first, and only after they say yes call again with {confirm: true}. Args: {name}, optional {confirm}. Returns `{status: \"deleted\" | \"refused\" | \"confirmationNeeded\" | \"invalid\", id?, name?, running?, message?}`.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
-          "groupId": {
+          "confirm": {
+            "default": null,
+            "description": "Delete although something is running in it. Only after the user has said yes to this\ndelete; without it a workspace with a terminal, agent or other tile running is refused.",
             "type": [
-              "string",
+              "boolean",
               "null"
             ]
           },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_add"
-    },
-    {
-      "description": "Create a named custom workspace group. Names must be unique within the team; trimmed, at most 80 characters. Optional workspaceIds or storyIds seed its members. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "groupId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_create"
-    },
-    {
-      "description": "Delete a custom workspace group by groupId. Its workspaces stay open and return to their epic groups. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "groupId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_delete"
-    },
-    {
-      "description": "List personal custom workspace groups, including empty groups. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "groupId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_list"
-    },
-    {
-      "description": "Remove workspaceId or storyId from a custom workspace group by groupId. Other members, including closed workspaces, remain. Empty groups remain. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "groupId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_remove"
-    },
-    {
-      "description": "Rename a custom workspace group by groupId. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "groupId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_rename"
-    },
-    {
-      "description": "Replace a custom group membership by groupId and workspaceIds or storyIds. Membership moves from other custom groups. Empty groups remain. Roots cannot join. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
-          "groupId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "storyIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          },
-          "teamKey": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "workspaceIds": {
-            "items": {
-              "type": "string"
-            },
-            "type": [
-              "array",
-              "null"
-            ]
-          }
-        },
-        "type": "object"
-      },
-      "name": "workspace_group_set_members"
-    },
-    {
-      "description": "List the named workspaces (the bottom-pane workspaces a person or an agent made by name): saved ones and open unsaved ones. Returns `{workspaces: [{id, name, saved, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents}]}`: `id` is `ws:<slug>`; `saved: false` means never saved (closing it asks Save / Discard / Cancel); `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object"
-      },
-      "name": "workspace_list"
-    },
-    {
-      "description": "Save a named workspace (by name or `ws:<slug>` id) so it stays listed after it closes and after a restart, and reopens with its layout and agents (Claude agents resume their session). From then on it saves itself. Args: {name}. Returns `{status:\"saved\", id, name}`, or `{status:\"invalid\", message}` for an unknown name.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "properties": {
           "name": {
             "description": "The workspace's name, as workspace_list shows it (or its `ws:<slug>` id).",
             "type": "string"
@@ -13970,7 +14615,40 @@
         ],
         "type": "object"
       },
-      "name": "workspace_save"
+      "name": "workspace_delete"
+    },
+    {
+      "description": "List the named workspaces (the bottom-pane workspaces a person or an agent made by name); every one is saved when it is made and stays until it is deleted. Returns `{workspaces: [{id, name, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents, running}]}`: `id` is `ws:<slug>`; `running` counts the tabs running in it now; `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object"
+      },
+      "name": "workspace_list"
+    },
+    {
+      "description": "Move a workspace under another workspace in the Workspaces list, or back to the top level: nesting is placement only, so tiles, agents and worktrees never change. Any workspace can hold others, to any depth: build a project by making each level with open_workspace {target:\"workspace\", name, parentId} or by moving one in. Args: {workspaceId, parentId}; both take an id from workspace_list (`ws:<slug>`), a named workspace's name, or a story workspace's id or story id. `parentId: null` (or omitted) puts the workspace at the top level. Gated by the Interactive tier. Returns `{workspaceId, parentId, chain}`: `chain` is the new parent chain, nearest parent first, ending at the top-level workspace. A move into itself or into one of its own children, or an unknown id, is an error naming the reason, and nothing changes.\nDocs: arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "parentId": {
+            "default": null,
+            "description": "The workspace to put it under, named the same way; `null` or omitted puts it at the top\nlevel of the Workspaces list.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace to move: an id from `workspace_list` (`ws:<slug>`), a story workspace's\nid or story id, or a named workspace's name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "workspace_move"
     },
     {
       "description": "Write worktree config — persist a source repo's worktree.yaml to the canonical codesense location. Resolves org_root from the active org (not passed in); derives the owner/repo slug from the repo's `origin` remote. Validates the YAML before writing and never writes inside the source repo. Inputs: repoPath (the source repo's path) + yaml (the full worktree.yaml document). Returns {writtenPath}.\nDocs: arc-c-workspaces-and-worktrees/index.html",
