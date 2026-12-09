@@ -862,12 +862,19 @@ export function PrivateRepoStatusButton({
           onPointerEnter={() => setNow(Date.now())}
           onFocus={() => setNow(Date.now())}
           onClick={() => (error ? setOpen(!open) : onOpenChanges())}
-          className="inline-flex h-[22px] items-center gap-1.5 rounded-md border border-border px-1.5 text-[11.5px] text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-[22px] min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-md border border-border px-1.5 text-[11.5px] text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Lock size={11} aria-hidden />
-          Private
-          <span aria-hidden className="h-3 w-px bg-border" />
-          <span className="@max-[12rem]:hidden">{error ? "can't read" : "local only"}</span>
+          <Lock size={11} className="flex-none" aria-hidden />
+          {/* One line: the scope label beside it already says Private, so a narrower nav sheds
+              the words (below 15rem only the lock is left) and they end in an ellipsis before
+              that; the tooltip says it all. */}
+          <span className="min-w-0 truncate @max-[15rem]:hidden">
+            Private
+            <span className="@max-[24rem]:hidden">
+              <span aria-hidden className="mx-1.5 inline-block h-3 w-px bg-border align-middle" />
+              {error ? "can't read" : "local only"}
+            </span>
+          </span>
         </button>
       </PopoverAnchor>
       {error && (
