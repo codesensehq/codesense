@@ -240,7 +240,7 @@ describe("Workbench: one right column, one host per team", () => {
     expect(layer).toHaveAttribute("data-tile-body-layer");
     // The terminal section is hidden: no tile host draws over the file viewer.
     expect(document.querySelector("[data-tile-host-mount]")).toBeNull();
-    const tray = await screen.findByRole("navigation", { name: "Open work" });
+    const tray = await screen.findByTestId("workspace-bar-chrome");
     expect(layer.compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(layer.parentElement?.closest('[role="main"], [role="region"], section')).toBeNull();
   });

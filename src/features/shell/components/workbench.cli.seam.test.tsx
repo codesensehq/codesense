@@ -1084,7 +1084,7 @@ describe("Workbench: the bottom slot", () => {
       seed({ layoutMode: null });
       slotOn();
       await mount();
-      await waitFor(() => expect(q("[data-testid=open-work-strip]")).not.toBeNull());
+      await waitFor(() => expect(q("[data-testid=workspace-bar-chrome]")).not.toBeNull());
       expect(document.querySelector("[data-slot-label]")).toBeNull();
       expect(document.querySelector("[data-area-switcher]")).toBeNull();
     } finally {

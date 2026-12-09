@@ -22,7 +22,9 @@ export const LEFT_NAV_VIEWS: readonly { id: LeftNavView; label: string }[] = [
 ];
 
 const STORAGE_KEY = "codesense.left-nav-view";
-const DEFAULT_VIEW: LeftNavView = "context";
+/** The Workspaces list is the one list of workspaces, so the nav opens on it until the person
+ *  picks another view; a saved choice is kept. */
+const DEFAULT_VIEW: LeftNavView = "workspaces";
 
 const isView = (value: unknown): value is LeftNavView => LEFT_NAV_VIEWS.some((v) => v.id === value);
 
@@ -67,7 +69,7 @@ export const useLeftNavViewStore = create<{
 
 const NO_PROFILE = "";
 
-/** The view the active profile chose, or Context. */
+/** The view the active profile chose, or Workspaces. */
 export function useLeftNavView(): [LeftNavView, (view: LeftNavView) => void] {
   const principal = useLocalProfileStore((s) => s.status?.active?.principal) ?? NO_PROFILE;
   const view = useLeftNavViewStore((s) => s.byProfile[principal]) ?? DEFAULT_VIEW;

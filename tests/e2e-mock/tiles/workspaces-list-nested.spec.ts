@@ -54,10 +54,6 @@ test("a workspace nests under another by the ⋯ menu, sits after the parent's t
   test.setTimeout(120_000);
   const list = await openList(page);
 
-  // The Name sort shows the tree; Recent stays flat.
-  const sort = list.getByTestId("workspaces-sort");
-  while ((await sort.innerText()).trim() !== "Name") await sort.click();
-
   // Two new workspaces, a parent and a child.
   const make = async () => {
     const before = await rowIds(page);

@@ -52,7 +52,8 @@ export const TRAFFIC_LIGHT_WIDTH = 78;
  * With main a slot (tiles on, `tilesMainWorkspace`) the row is the window's top row, in cells over
  * the columns below: the nav cell (traffic lights and the repo) spans the nav's column, so the
  * repo truncates only with it, and the next cell spans main's column and holds main's workspace
- * pills (`OpenWorkStrip`, portaled in from main's slot). There is no separate strip row. What the
+ * controls (`WorkspaceBarChrome`, portaled in from main's slot; the left nav lists the
+ * workspaces). There is no separate strip row. What the
  * cells leave of the row stays title bar, room for a later cell.
  *
  * Drag region: the outer container is `titlebar-drag` + `startDragging`;

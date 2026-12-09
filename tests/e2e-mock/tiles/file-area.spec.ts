@@ -88,6 +88,8 @@ async function openApp(page: Page) {
   await page.goto(URL);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
   await expect.poll(() => mainSlotOn(page), { timeout: 30_000 }).toBe(true);
+  // The nav opens on Workspaces; the files these tests click are the Context view's.
+  await page.getByRole("radio", { name: "Context" }).click();
 }
 
 /** Opens a named workspace on the team, the one main shows. */
@@ -312,7 +314,7 @@ const openInMain = (page: Page, key: string) =>
     [STORES.keys, TEAM_KEY, key] as const,
   );
 
-/** Main shows workspace `id`, as a pill pick does. */
+/** Main shows workspace `id`, as a pick in the Workspaces list does. */
 const showWorkspace = (page: Page, id: string) =>
   page.evaluate(
     ([teamKey, id]) =>

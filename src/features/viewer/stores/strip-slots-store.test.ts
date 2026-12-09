@@ -10,6 +10,7 @@ import {
   publishStripOrder,
   resetStripSlotsForTests,
   syncStripSlots,
+  moveSlot,
 } from "./strip-slots-store";
 
 beforeEach(() => {
@@ -87,5 +88,23 @@ describe("publishing the slots to ⌘1…9", () => {
     useViewerStore.setState({ activeWorkspace: { t1: "c" } });
     useViewerStore.getState().closeWorkspace("t1", "c");
     expect(useViewerStore.getState().activeWorkspace.t1).toBe("b");
+  });
+});
+
+describe("moveSlot", () => {
+  it("moves an item before or after another, shifting the ones between", () => {
+    expect(moveSlot(["a", "b", "c", "d"], "d", "b", "before")).toEqual(["a", "d", "b", "c"]);
+    expect(moveSlot(["a", "b", "c", "d"], "a", "c", "after")).toEqual(["b", "c", "a", "d"]);
+  });
+
+  it("keeps empty slots where they are", () => {
+    expect(moveSlot(["a", null, "b", "c"], "c", "a", "before")).toEqual(["c", null, "a", "b"]);
+  });
+
+  it("changes nothing when either holds no slot, or it is moved onto itself", () => {
+    const prev = ["a", "b"] as const;
+    expect(moveSlot(prev, "x", "a", "before")).toBe(prev);
+    expect(moveSlot(prev, "a", "x", "after")).toBe(prev);
+    expect(moveSlot(prev, "a", "a", "after")).toBe(prev);
   });
 });

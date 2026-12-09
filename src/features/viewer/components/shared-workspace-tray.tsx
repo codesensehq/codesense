@@ -16,7 +16,7 @@ import { useTeamTree } from "../lib/team-surface-store";
 import { isBottomSlot, isMainSlot } from "../lib/terminal-column";
 import { AgentsDockToggle } from "./agents-dock-toggle";
 import { CliBottomChrome } from "./cli-bottom-chrome";
-import { OpenWorkStrip } from "./open-work-strip";
+import { WorkspaceBarChrome } from "./workspace-bar-chrome";
 import { WorkspaceTray } from "./workspace-tray";
 
 /**
@@ -25,9 +25,10 @@ import { WorkspaceTray } from "./workspace-tray";
  * its right end; in full screen it portals its top part (the flat switcher, or the epic rail when
  * grouped) into the title bar's slot. Epic grouping reads the team's published pipeline tree.
  *
- * With tiles on the open-work strip takes the tray's place, in the same slot; with tiles off (and
- * until the flag is read) the tray shows as before. With main a slot, the strip is main's
- * workspace pills, portaled into the title bar's cell over main's column: there is no strip row.
+ * With tiles on the left nav's Workspaces list is the one list of workspaces: no pills show here,
+ * only the controls the row carries (`WorkspaceBarChrome`), which also keeps ⌘1…9 pointed at the
+ * open workspaces. With main a slot those controls fill the title bar's cell over main's column.
+ * With tiles off (and until the flag is read) the tray shows as before, the kill switch's app.
  */
 export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   const tree = useTeamTree(teamKey);
@@ -59,7 +60,7 @@ export function SharedWorkspaceTray({ teamKey }: { teamKey: string }) {
   if (tiles) {
     const topRow = mainSlot && !isConsole;
     const strip = (
-      <OpenWorkStrip
+      <WorkspaceBarChrome
         teamKey={teamKey}
         topRow={topRow}
         trailing={isConsole ? undefined : <CliBottomChrome leadingDivider />}

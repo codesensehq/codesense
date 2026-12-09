@@ -346,7 +346,7 @@ describe("the terminal section as the bottom slot, in each flag state", () => {
   });
 });
 
-describe("the slot label in the strip's row, in each flag state", () => {
+describe("the slot label in the workspace bar, in each flag state", () => {
   const mountTray = async () => {
     // Out of full screen, where the strip draws in the section rather than the title bar, and
     // with the agents list folded, so the Agents control draws.
@@ -368,22 +368,22 @@ describe("the slot label in the strip's row, in each flag state", () => {
     });
   });
 
-  it("the sub-flag on: no label and no Agents control in the strip's row", async () => {
+  it("the sub-flag on: no label and no Agents control in the bar", async () => {
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
     await mountTray();
-    const strip = screen.getByRole("navigation", { name: "Open work" });
+    const strip = screen.getByTestId("workspace-bar-chrome");
     expect(label()).toBeNull();
     expect(strip).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Agents/ })).toBeNull();
   });
 
-  it("the sub-flag off: the strip as before, with no label", async () => {
+  it("the sub-flag off: the bar, with no label", async () => {
     await mountTray();
-    expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
+    expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument();
     expect(label()).toBeNull();
   });
 
-  it("main's slot on: the strip is main's, in the title bar's cell, with no bottom label", async () => {
+  it("main's slot on: the bar is main's, in the title bar's cell, with no bottom label", async () => {
     const cell = document.createElement("div");
     document.body.append(cell);
     act(() => {
@@ -393,9 +393,10 @@ describe("the slot label in the strip's row, in each flag state", () => {
     });
     try {
       await mountTray();
-      const strip = screen.getByRole("navigation", { name: "Open work" });
+      const strip = screen.getByTestId("workspace-bar-chrome");
       expect(cell.contains(strip)).toBe(true);
-      expect(within(strip).getByRole("tablist", { name: "Workspaces" })).toBeInTheDocument();
+      // No workspace pills: the left nav's Workspaces list is the one list.
+      expect(within(strip).queryByRole("tablist")).toBeNull();
       expect(label()).toBeNull();
     } finally {
       act(() => useUiStore.setState({ topRowWorkspaceSlot: null }));
@@ -403,12 +404,12 @@ describe("the slot label in the strip's row, in each flag state", () => {
     }
   });
 
-  it("a satellite window: its strip, with no label even with the sub-flag on", async () => {
+  it("a satellite window: its bar, with no label even with the sub-flag on", async () => {
     windowKind.main = false;
     try {
       act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
       await mountTray();
-      expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
+      expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument();
       expect(label()).toBeNull();
     } finally {
       windowKind.main = null;
@@ -419,7 +420,7 @@ describe("the slot label in the strip's row, in each flag state", () => {
     flag.read = Promise.resolve(false);
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
     await mountTray();
-    expect(screen.queryByRole("navigation", { name: "Open work" })).toBeNull();
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
     expect(label()).toBeNull();
   });
 });

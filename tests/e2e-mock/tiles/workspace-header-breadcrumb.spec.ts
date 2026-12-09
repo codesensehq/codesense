@@ -29,7 +29,7 @@ const rowIds = (page: Page) =>
     .locator("[data-workspace-row]")
     .evaluateAll((els) => els.map((el) => el.getAttribute("data-workspace-row")!));
 
-/** Opens the list on the Name sort and makes `count` new workspaces; returns their ids. */
+/** Opens the list and makes `count` new workspaces; returns their ids. */
 async function makeWorkspaces(page: Page, count: number) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=teams&tiles=on");
@@ -47,8 +47,6 @@ async function makeWorkspaces(page: Page, count: number) {
   await page.getByRole("radio", { name: "Workspaces" }).click();
   const list = page.getByTestId("workspaces-list").locator("visible=true");
   await expect(list).toBeVisible();
-  const sort = list.getByTestId("workspaces-sort");
-  while ((await sort.innerText()).trim() !== "Name") await sort.click();
   const ids: string[] = [];
   for (let n = 0; n < count; n += 1) {
     const before = await rowIds(page);

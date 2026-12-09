@@ -1852,14 +1852,14 @@ type FilterMenuPlace = { up: boolean; edge: number; right: number; maxHeight: nu
 
 /**
  * Where the filter menu goes: below the field when it fits there whole, else on the side with more
- * room, between the title bar and the workspace bar (or the open-work strip), its right edge on
+ * room, between the title bar and the workspace bar (or its controls bar), its right edge on
  * the field's. `edge` is its top when it opens down and its bottom's distance from the window's
  * bottom when it opens up.
  */
 function filterMenuPlace(field: HTMLElement, menu: HTMLElement): FilterMenuPlace {
   const f = field.getBoundingClientRect();
   const bounds = appPopoverBounds();
-  const strip = queryShown("[data-testid='open-work-strip']")?.getBoundingClientRect();
+  const strip = queryShown("[data-testid='workspace-bar-chrome']")?.getBoundingClientRect();
   const floor = strip && strip.height > 0 ? Math.min(bounds.bottom, strip.top) : bounds.bottom;
   const below = floor - f.bottom - FILTER_MENU_GAP - FILTER_MENU_MARGIN;
   const above = f.top - FILTER_MENU_GAP - FILTER_MENU_MARGIN - bounds.top;

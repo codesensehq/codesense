@@ -56,8 +56,6 @@ test("a workspace is dragged into another and back out, and never into itself or
 }) => {
   test.setTimeout(150_000);
   const list = await openList(page);
-  const sort = list.getByTestId("workspaces-sort");
-  while ((await sort.innerText()).trim() !== "Name") await sort.click();
 
   const make = async () => {
     const before = await rowIds(page);
@@ -110,8 +108,6 @@ test("drilling scopes the list to a subtree, under a trail that ‹ back and Esc
 }) => {
   test.setTimeout(150_000);
   const list = await openList(page);
-  const sort = list.getByTestId("workspaces-sort");
-  while ((await sort.innerText()).trim() !== "Name") await sort.click();
 
   const make = async () => {
     const before = await rowIds(page);
@@ -130,19 +126,14 @@ test("drilling scopes the list to a subtree, under a trail that ‹ back and Esc
   await rowOf(low).dragTo(rowOf(mid));
   const [topName, midName] = [await nameOf(top), await nameOf(mid)];
   const trail = page.getByRole("navigation", { name: "Drilled into" }).locator("visible=true");
-  const drillInto = async (id: string, name: string) => {
-    await rowOf(id).hover();
-    await rowOf(id)
-      .getByRole("button", { name: `Drill into ${name}` })
-      .click();
+  // ⌘↓ on a focused row drills into it.
+  const drillInto = async (id: string) => {
+    await rowOf(id).locator("button[data-tree-nav]").focus();
+    await page.keyboard.press("Meta+ArrowDown");
   };
 
-  // A row with nothing inside offers no drill.
-  await rowOf(other).hover();
-  await expect(rowOf(other).getByRole("button", { name: /^Drill into / })).toHaveCount(0);
-
   // Drilled in, the list is that workspace's subtree, and the trail names the way down.
-  await drillInto(top, topName);
+  await drillInto(top);
   await expect(rowOf(other)).toHaveCount(0);
   await expect(rowOf(top)).toBeVisible();
   await expect(rowOf(mid)).toBeVisible();
@@ -150,7 +141,7 @@ test("drilling scopes the list to a subtree, under a trail that ‹ back and Esc
   await expect(trail).toContainText(topName);
 
   // Drilling on from a child adds a crumb; ‹ back goes up one level.
-  await drillInto(mid, midName);
+  await drillInto(mid);
   await expect(rowOf(top)).toHaveCount(0);
   await expect(rowOf(low)).toBeVisible();
   await expect(trail).toContainText(topName);
@@ -166,7 +157,7 @@ test("drilling scopes the list to a subtree, under a trail that ‹ back and Esc
   await expect(rowOf(low)).toHaveAttribute("data-depth", "2");
 
   // ‹ back from a drill at the top level also ends at All workspaces.
-  await drillInto(top, topName);
+  await drillInto(top);
   await expect(trail).toBeVisible();
   await list.getByRole("button", { name: "Back" }).click();
   await expect(trail).toHaveCount(0);
@@ -178,8 +169,6 @@ test("← goes to the parent row, → opens, and ⌘↑ jumps to the top-level w
 }) => {
   test.setTimeout(150_000);
   const list = await openList(page);
-  const sort = list.getByTestId("workspaces-sort");
-  while ((await sort.innerText()).trim() !== "Name") await sort.click();
 
   const make = async () => {
     const before = await rowIds(page);

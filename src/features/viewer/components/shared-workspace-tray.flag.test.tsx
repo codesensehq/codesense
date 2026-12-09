@@ -74,31 +74,36 @@ import { TEAM, resetStrip, seedStrip, storyWs, strip } from "./test-utils/open-w
 beforeEach(resetStrip);
 
 describe("the tiles flag", () => {
-  it("off: today's tray shows and the strip is not mounted", () => {
+  it("off: today's tray shows, the kill switch's app, and no workspace bar", () => {
     strip.tiles = false;
     seedStrip([storyWs("1")]);
     render(<SharedWorkspaceTray teamKey={TEAM} />);
     expect(screen.getByTestId("workspace-tray")).toBeInTheDocument();
-    expect(screen.queryByTestId("open-work-strip")).toBeNull();
+    expect(screen.queryByTestId("workspace-bar-chrome")).toBeNull();
   });
 
-  it("on: the strip takes the tray's place, with the same items", async () => {
+  it("on: no workspace pills, and ⌘1…9 still point at the open workspaces in order", async () => {
     seedStrip([storyWs("1"), storyWs("2")]);
     render(<SharedWorkspaceTray teamKey={TEAM} />);
     expect(screen.queryByTestId("workspace-tray")).toBeNull();
-    await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: /^2, ⌘2/ })).toBeInTheDocument();
+    const bar = await screen.findByTestId("workspace-bar-chrome");
+    // The left nav's Workspaces list is the one list: the bar names no workspace.
+    expect(bar.textContent).not.toMatch(/\b[12]\b/);
+    expect(document.querySelector("[data-strip-chip], [data-strip-item]")).toBeNull();
+    await waitFor(() =>
+      expect(useViewerStore.getState().trayOrderByTeam[TEAM]).toEqual(["story:1", "story:2"]),
+    );
   });
 });
 
 describe("the CLI's one home with tiles on", () => {
   const cliChip = () => document.querySelector('[data-strip-item="cli"]');
 
-  it("on: the strip has no CLI chip, and ⌘\\ still shows or hides the CLI", async () => {
+  it("on: the bar has no CLI chip, and ⌘\\ still shows or hides the CLI", async () => {
     seedStrip([storyWs("1")]);
     useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "delivery" });
     render(<SharedWorkspaceTray teamKey={TEAM} />);
-    await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument());
     expect(cliChip()).toBeNull();
     expect(screen.queryByText(/\\ CLI$/)).toBeNull();
     act(() => findShortcutAction("viewer.toggle-terminal")!.run());
@@ -111,7 +116,7 @@ describe("the CLI's one home with tiles on", () => {
     act(() => useViewerStore.getState().applyLayout({ kind: "bottomSlot", on: true }));
     try {
       render(<SharedWorkspaceTray teamKey={TEAM} />);
-      await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument());
       const toggle = findShortcutAction("viewer.toggle-terminal")!;
       expect(toggle.available?.() ?? true).toBe(true);
       expect(toggle.unlisted?.()).toBeUndefined();

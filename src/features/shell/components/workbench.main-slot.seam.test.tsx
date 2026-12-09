@@ -209,11 +209,11 @@ describe("Workbench: main's slot", () => {
     // The foreground's grids are main's, once each; the bottom draws none.
     expect([...all("[data-cli-team]")].map((grid) => grid.dataset.cliTeam)).toEqual([A]);
     expect(main.contains(q(`[data-cli-team='${A}']`))).toBe(true);
-    // The strip, with tiles on, is the tray's open work strip: main's pills, in the title bar's
-    // cell over main, never a row of main's own.
-    expect(all("[data-testid='open-work-strip']")).toHaveLength(1);
-    expect(topRowCell.contains(q("[data-testid='open-work-strip']"))).toBe(true);
-    expect(main.contains(q("[data-testid='open-work-strip']"))).toBe(false);
+    // With tiles on the row's controls (no workspace pills: the left nav lists the workspaces)
+    // fill the title bar's cell over main, never a row of main's own.
+    expect(all("[data-testid='workspace-bar-chrome']")).toHaveLength(1);
+    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
+    expect(main.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
     // The one CLI host stays in the bottom, for the window's terminal keys, holding its empty state.
     expect(all("[data-xterm-host]")).toHaveLength(1);
     expect(liveInstanceCount("cli")).toBe(1);
@@ -358,7 +358,7 @@ describe("Workbench: main's slot", () => {
     expect(q("[data-testid='terminal-section']")!.style.flex).toBe("0 0 0px");
     const kept = q("[data-testid='terminal-drag-handle']")!;
     expect(kept).toHaveAttribute("aria-expanded", "false");
-    expect(topRowCell.contains(q("[data-testid='open-work-strip']"))).toBe(true);
+    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
     fireEvent.click(kept);
     expect(useViewerStore.getState().layoutMode).not.toBe("viewer");
     expect(q("[data-testid='terminal-drag-handle']")).toHaveAttribute("role", "separator");

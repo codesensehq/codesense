@@ -144,9 +144,14 @@ const workspaces = (page: Page) =>
     };
   });
 
-/** Shows the saved active workspace from its strip chip, as a person returns to it. */
+/** Shows the saved active workspace from its row in the Workspaces list, as a person returns to
+ *  it. */
 async function showSaved(page: Page, saved: string) {
-  await page.locator(`[data-strip-chip="${saved}"]`).click();
+  await page
+    .getByTestId("workspaces-list")
+    .locator("visible=true")
+    .locator(`[data-workspace-row="${saved}"] [data-tree-nav]`)
+    .click();
   await expect.poll(async () => (await workspaces(page)).active).toBe(saved);
 }
 
@@ -171,7 +176,7 @@ test("several open workspaces: one tile, the saved active one, over the Foreman'
   await landed(page);
   const { open, saved } = await workspaces(page);
   expect(open.length).toBeGreaterThan(2);
-  // The other open workspaces stay in the strip, never a tile each.
+  // The other open workspaces stay in the Workspaces list, never a tile each.
   await expect.poll(() => frameKeys(page)).toEqual([saved, FOREMAN]);
 });
 

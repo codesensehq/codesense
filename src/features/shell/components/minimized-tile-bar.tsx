@@ -16,7 +16,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { SEGMENT_CLASS } from "@/features/viewer/components/open-work-strip";
 import { useWaitingAgentKeys } from "@/features/viewer/lib/agent-waiting";
 import { overflowLabel } from "@/features/viewer/lib/tile-chrome-fit";
 import {
@@ -27,12 +26,19 @@ import {
 } from "@/features/viewer/lib/tile-key-actions";
 import { cn } from "@/lib/utils";
 import {
+  SWITCH_SEGMENT,
   SWITCH_SEGMENT_OFF,
   SWITCH_TRACK,
 } from "@/features/workspaces-nav/components/left-nav-toggle";
 import { StatusMark } from "@/shared/components/status-mark";
 import { closedVersionOf, subscribeClosed } from "@/shared/stores/layout-store-client";
 import type { TileScopeId } from "@/features/viewer/lib/tile-scope";
+
+/** A chip of the bar: a segment of the nav switch's track, text only. */
+const SEGMENT_CLASS = cn(
+  "flex min-w-0 items-center gap-1 whitespace-nowrap px-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+  SWITCH_SEGMENT,
+);
 
 /** The chips drawn before the rest fold into +N. */
 const CHIPS_SHOWN = 6;

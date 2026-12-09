@@ -16,15 +16,15 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split } from "./fixtures/tile-host";
 
 /**
- * The bottom of the window as a workspace slot (`tilesBottomSlot`, with tiles on): the open-work
- * strip is its top row, the dock and the tiles sit under it, and ⌘\ hides and shows it as it did
+ * The bottom of the window as a workspace slot (`tilesBottomSlot`, with tiles on): the workspace
+ * bar is its top row, the dock and the tiles sit under it, and ⌘\ hides and shows it as it did
  * the pane. Its top edge resizes it up over main to main's 80px floor and collapses it as the pane's
  * border did, staying as the way back while it is hidden; the size is the saved split. A file, an agent and a
  * terminal open into it and work there, and a running terminal's close asks first. A saved
  * full-screen CLI starts it full screen, and ⌘⇧\ gives main back; a saved hidden one starts it hidden.
  *
  * With main's slot on too (`tilesMainWorkspace`), main is the primary area: the foreground's tiles,
- * strip and opens are main's, and the bottom, bound to nothing, is its one line.
+ * bar and opens are main's, and the bottom, bound to nothing, is its one line.
  */
 
 // The agents world's team, whose content workspace runs a shell, and one worker agent.
@@ -97,7 +97,7 @@ const hostPlace = async (page: Page) => ((await mainSlotOn(page)) ? "main" : "sl
 const edge = (page: Page) => page.getByRole("separator", { name: "Resize bottom" });
 /** The hidden slot's kept top edge, which opens it again. */
 const keptEdge = (page: Page) => page.getByRole("button", { name: /^Expand bottom slot/ });
-const strip = (page: Page) => page.getByRole("navigation", { name: "Open work" });
+const bar = (page: Page) => page.getByTestId("workspace-bar-chrome");
 const height = async (page: Page, testId: string) =>
   (await page.getByTestId(testId).boundingBox())!.height;
 /** Whether `locator` draws inside the foreground's place (tile bodies draw in a layer over the
@@ -203,13 +203,13 @@ const hostPlaces = (page: Page) =>
     ),
   );
 
-test("the bottom is the slot: the strip on top, the tiles under it, and ⌘⇧\\ fills the window with it @p0", async ({
+test("the bottom is the slot: the bar on top, the tiles under it, and ⌘⇧\\ fills the window with it @p0", async ({
   page,
 }) => {
   await openSlot(page);
   await expect(section(page)).toHaveAttribute("data-bottom-slot", "true");
   if (await mainSlotOn(page)) {
-    // Main holds the one tile host and the strip above it; the empty bottom keeps its split, its
+    // Main holds the one tile host and the bar above it; the empty bottom keeps its split, its
     // empty state under its ▾ row, with its edge, and nothing hides main.
     expect(await hostPlaces(page)).toEqual(["main"]);
     await expect(
@@ -219,11 +219,11 @@ test("the bottom is the slot: the strip on top, the tiles under it, and ⌘⇧\\
     await expect(section(page).getByTestId("agents-dock")).toHaveCount(0);
     await expect(edge(page)).toBeVisible();
     await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 40);
-    await expect(section(page).getByRole("navigation", { name: "Open work" })).toHaveCount(0);
-    // The strip sits in the window's title row now, above main's tiles.
-    const strip = page.getByTestId("title-bar").getByRole("navigation", { name: "Open work" });
+    await expect(section(page).getByTestId("workspace-bar-chrome")).toHaveCount(0);
+    // The bar sits in the window's title row now, above main's tiles.
+    const strip = page.getByTestId("title-bar").getByTestId("workspace-bar-chrome");
     await expect(strip).toBeVisible();
-    await expect(mainFrame(page).getByRole("navigation", { name: "Open work" })).toHaveCount(0);
+    await expect(mainFrame(page).getByTestId("workspace-bar-chrome")).toHaveCount(0);
     const stripBox = (await strip.boundingBox())!;
     const hostBox = (await page.locator("[data-tile-host-mount]").boundingBox())!;
     expect(stripBox.y + stripBox.height).toBeLessThanOrEqual(hostBox.y + 1);
@@ -245,15 +245,15 @@ test("the bottom is the slot: the strip on top, the tiles under it, and ⌘⇧\\
     return;
   }
   expect(await hostPlaces(page)).toEqual(["slot"]);
-  // One slot component holds the strip and the tile host; no Agents column sits beside it.
+  // One slot component holds the bar and the tile host; no Agents column sits beside it.
   const slot = page.locator("[data-workspace-slot='bottom']");
   await expect(slot.locator("[data-tile-host-mount]")).toHaveCount(1);
-  await expect(slot.getByRole("navigation", { name: "Open work" })).toHaveCount(1);
+  await expect(slot.getByTestId("workspace-bar-chrome")).toHaveCount(1);
   await expect(slot.getByTestId("agents-dock")).toHaveCount(0);
   await expect(section(page).getByTestId("agents-dock")).toHaveCount(0);
 
-  // The strip is the slot's top row, above the tiles, and the window's bottom is the slot's.
-  const strip = page.getByRole("navigation", { name: "Open work" });
+  // The bar is the slot's top row, above the tiles, and the window's bottom is the slot's.
+  const strip = bar(page);
   await expect(strip).toBeVisible();
   expect(await strip.evaluate((el) => Boolean(el.closest("[data-bottom-slot]")))).toBe(true);
   const stripBox = (await strip.boundingBox())!;
@@ -302,7 +302,7 @@ test("⌘\\ hides the slot, giving main the column, and shows it again @p0", asy
   await expect.poll(() => height(page, "terminal-section")).toBeCloseTo(0, 0);
   await expect(edge(page)).toHaveCount(0);
   expect((await mainBox()).height).toBeGreaterThan(mainShown + shown - 20);
-  // Its top edge stays as the way back (with main as the team view, the strip hides with it).
+  // Its top edge stays as the way back (with main as the team view, the bar hides with it).
   await expect(keptEdge(page)).toBeVisible();
   await expect(keptEdge(page)).toHaveAttribute("aria-expanded", "false");
 
@@ -945,7 +945,7 @@ test("a saved hidden CLI starts the slot hidden, with a way back on screen @p1",
   await expect.poll(layoutMode).not.toBe("viewer");
   await expect(edge(page)).toBeVisible();
   await expect(keptEdge(page)).toHaveCount(0);
-  await expect(strip(page)).toBeVisible();
+  await expect(bar(page)).toBeVisible();
   expect(await splitRatio(page)).toBe(0.6);
   // At the saved size.
   await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
@@ -975,7 +975,7 @@ test("a saved full screen CLI is the slot's full screen, and back returns the sa
   await expect.poll(() => height(page, "terminal-section")).toBeGreaterThan(SLOT_FLOOR + 100);
 });
 
-test("the strip's + opens a new workspace in the slot, focused @p1", async ({ page }) => {
+test("the bar's + opens a new workspace in the slot, focused @p1", async ({ page }) => {
   await openSlot(page);
   const active = () =>
     page.evaluate(
@@ -983,15 +983,19 @@ test("the strip's + opens a new workspace in the slot, focused @p1", async ({ pa
       TEAM_KEY,
     );
   const before = await active();
-  const name = (await mainSlotOn(page)) ? "New workspace" : "New workspace in Bottom";
-  await page.getByRole("button", { name, exact: true }).click();
+  await bar(page).getByTestId("strip-new-workspace").click();
   await expect.poll(active).toMatch(/^ws:/);
   expect(await active()).not.toBe(before);
-  const strip = page.getByRole("navigation", { name: "Open work" });
-  await expect(strip.getByRole("button", { name: /Untitled/ }).first()).toBeVisible();
+  const id = (await active())!;
+  // The Workspaces list shows it, open.
+  await expect(
+    page
+      .getByTestId("workspaces-list")
+      .locator("visible=true")
+      .locator(`[data-workspace-row="${id}"]`),
+  ).toHaveAttribute("data-state", "open");
   // It shows in the place's tile host, the only one, and focus is in the new workspace's tile.
   expect(await hostPlaces(page)).toEqual([await hostPlace(page)]);
-  const id = (await active())!;
   await expect
     .poll(() =>
       page.evaluate(

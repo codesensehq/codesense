@@ -6,7 +6,7 @@ slotShowsInItsProject(test);
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A new named workspace is named by its strip pill from the start (`?agents=team&tiles=on`), and
+ * A new named workspace is named by its Workspaces list row from the start (`?agents=team&tiles=on`), and
  * draws no header row above its tiles, with an agent in its room or not: Party chat opens from
  * ⌥⌘G. Creating it keeps the page: no reload, so a caller awaiting it in the page gets its id back.
  */
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("a new named workspace is named by its pill and draws no header row, even with an agent in its room @p0", async ({
+test("a new named workspace is named by its row in the Workspaces list and draws no header row, even with an agent in its room @p0", async ({
   page,
 }) => {
   const id = await page.evaluate(async (team) => {
@@ -44,8 +44,13 @@ test("a new named workspace is named by its pill and draws no header row, even w
     return app.newNamedWorkspace(team, { name: "Release prep" });
   }, TEAM_KEY);
   expect(id).toMatch(/^ws:/);
-  const pill = page.locator(`[data-strip-chip="${id}"]`);
-  await expect(pill).toHaveAttribute("aria-label", /^Release prep, /);
+  // Its row in the Workspaces list names it.
+  const pill = page
+    .getByTestId("workspaces-list")
+    .locator("visible=true")
+    .getByRole("treeitem", { name: /^Release prep, / })
+    .locator(`[data-workspace-row="${id}"]`);
+  await expect(pill).toBeVisible();
   await expect(page.getByTestId("workspace-header")).toHaveCount(0);
 
   // An agent's room becomes the workspace, as the host binds it when its tab sits there.
