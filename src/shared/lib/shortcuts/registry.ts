@@ -12,7 +12,6 @@ import {
   flipFocusedAgentTile,
   keyboardWorkspaceOf,
   storyKeyOnFocusedAgentTile,
-  toggleStoryInChat,
 } from "@/features/viewer/lib/agent-tile-keys";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { storyDocOf } from "@/shared/lib/story-doc";
@@ -25,7 +24,6 @@ import { requestNewWorkspaceTerminal } from "@/features/viewer/lib/new-workspace
 import { openPartyChat } from "@/features/viewer/lib/open-party-tab";
 import {
   flipAgentView,
-  showAgentChat,
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { toast } from "sonner";
@@ -950,34 +948,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       if (!jumpToWhatNeedsYou(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
     },
   },
-  // The ids keep their first names so saved rebinds carry over.
-  {
-    id: "viewer.toggle-story-hud",
-    label: "Toggle Story in Chat",
-    menuPath: ["View", "Toggle Story in Chat"],
-    defaultKeystroke: "CmdOrCtrl+Shift+H",
-    scope: "workspace",
-    windowScope: "main",
-    run: () => {
-      // The story pinned in the agent's chat: open or closed on a chat, the chat with it open
-      // from the CLI. A shell tab opens it in the viewer.
-      if (storyKeyOnFocusedAgentTile("toggle")) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
-      const doc = storyDocOf(workspace);
-      if (!workspace || !doc) return flashBlockedNavForWorkspace(workspace?.id, "pulse");
-      const viewer = useViewerStore.getState();
-      const tab = selectActiveTerminalTab(viewer, teamKey, workspace.id);
-      if (!tab) return flashBlockedNavForWorkspace(workspace.id, "pulse");
-      // Before Ready an agent tab counts as one, as it does for ⌘I.
-      if (!isRunningAgent(useAgentStateStore.getState(), tab))
-        return viewer.openStoryDocForTeam(teamKey, doc);
-      toggleStoryInChat(
-        workspace.id,
-        useAgentInboxRailStore.getState().bySession[tab]?.shown === true,
-        () => showAgentChat(tab, "focus"),
-      );
-    },
-  },
+  // The id keeps its first name so saved rebinds carry over.
   {
     id: "viewer.toggle-story-hud-size",
     label: "Open Story in Viewer",
@@ -986,7 +957,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     windowScope: "main",
     run: () => {
-      if (storyKeyOnFocusedAgentTile("viewer")) return;
+      if (storyKeyOnFocusedAgentTile()) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       const doc = storyDocOf(workspace);
       if (!workspace || !doc) return flashBlockedNavForWorkspace(workspace?.id, "pulse");

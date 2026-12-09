@@ -15,7 +15,6 @@ import {
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 
 import { ChatOverlayExtrasContext } from "./chat-overlay-extras";
-import type { ChatStory } from "./story-pin";
 
 // The chat (markdown renderer, thread) loads only once some tab opens it.
 const ChatOverlay = lazy(() => import("./chat-overlay").then((m) => ({ default: m.ChatOverlay })));
@@ -32,9 +31,8 @@ const UNMEASURED = { width: 640, height: 480 };
  * CLI, the chat stays mounted out of sight, so flipping back keeps its thread, scroll and draft.
  *
  * `shown`, when given, is what the tab shows in place of its chat state (an agent tile's view,
- * its override included). `chatSlot` sits in the chat above its conversation; `story` is pinned
- * first in it. An ended agent's chat shows its history, with Start a fresh session in its
- * composer's place.
+ * its override included). `chatSlot` sits in the chat above its conversation. An ended agent's
+ * chat shows its history, with Start a fresh session in its composer's place.
  */
 export function InboxSplit({
   tab,
@@ -42,7 +40,6 @@ export function InboxSplit({
   visible = true,
   shown: shownView,
   chatSlot,
-  story,
   children,
 }: {
   tab: { id: string; sessionId: string };
@@ -50,8 +47,6 @@ export function InboxSplit({
   visible?: boolean;
   shown?: boolean;
   chatSlot?: ReactNode;
-  /** A story or epic workspace's story, pinned first in the chat. */
-  story?: ChatStory;
   children: ReactNode;
 }) {
   const runningAgent = useRunningAgent(tab.sessionId);
@@ -134,7 +129,6 @@ export function InboxSplit({
                 composerClosed={
                   afterEnd ? <EndedComposer sessionId={tab.sessionId} /> : extras?.composerClosed
                 }
-                story={story}
               />
             </Suspense>
           </div>

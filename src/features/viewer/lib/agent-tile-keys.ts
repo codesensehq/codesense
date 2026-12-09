@@ -74,36 +74,11 @@ function agentStateUnread(
 }
 
 /**
- * ⌘⇧H on a running agent's tab or tile, for the story of `workspaceId`: on its chat the story's
- * sheet opens or closes; on its CLI the chat shows (`showChat`) with the sheet open. With
- * `showChat` null the view is held on the CLI, so the key gets the blocked-nav cue.
+ * ⌘⇧U on the focused agent tile: opens its home workspace's story in the viewer. A home that is
+ * no story or epic gets the blocked-nav cue. True when the key was the tile's; false with tiles
+ * off, no agent tile focused, or a workspace leaf focused (the active tab's keys).
  */
-export function toggleStoryInChat(
-  workspaceId: string,
-  onChat: boolean,
-  showChat: (() => void) | null,
-): void {
-  const viewer = useViewerStore.getState();
-  if (onChat) viewer.toggleStorySheet(workspaceId);
-  else if (!showChat) flashBlockedNavForWorkspace(workspaceId, "pulse");
-  else {
-    viewer.toggleStorySheet(workspaceId, true);
-    showChat();
-  }
-}
-
-/**
- * ⌘⇧H (`toggle`) or ⌘⇧U (`viewer`) on the focused agent tile, for its home workspace's story:
- * `toggle` opens or closes the story in the tile's chat, flipping a tile on its CLI to the chat
- * with the story open; `viewer`, or an agent not running, opens it in the viewer. A home that is
- * no story or epic, or a tile held on its CLI, gets the blocked-nav cue. True when the key was
- * the tile's; false with tiles off, no agent tile focused, or a workspace leaf focused (the
- * active tab's keys).
- */
-export function storyKeyOnFocusedAgentTile(
-  action: "toggle" | "viewer",
-  teamKey = getActiveTeamKey(),
-): boolean {
+export function storyKeyOnFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
   const cell = focusedTileOf(teamKey);
   if (!cell) return false;
   const viewer = useViewerStore.getState();
@@ -117,18 +92,7 @@ export function storyKeyOnFocusedAgentTile(
     flashBlockedNavForWorkspace(home?.workspaceId, "pulse");
     return true;
   }
-  if (action === "viewer" || !isRunningAgent(useAgentStateStore.getState(), sessionId)) {
-    viewer.openStoryDocForTeam(home.teamKey, doc);
-    return true;
-  }
-  // The tile shows its override while one is set, else its session's chat state.
-  const override = agentTileViewOverride(key);
-  const shown = useAgentInboxRailStore.getState().bySession[sessionId]?.shown === true;
-  toggleStoryInChat(
-    home.workspaceId,
-    (override ?? (shown ? "chat" : "cli")) === "chat",
-    override ? null : () => chooseAgentTileView(key, sessionId, "chat", "focus"),
-  );
+  viewer.openStoryDocForTeam(home.teamKey, doc);
   return true;
 }
 
