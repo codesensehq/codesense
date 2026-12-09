@@ -357,6 +357,29 @@ describe("an agent tile coming back", () => {
     expect(reportLoading).toHaveBeenLastCalledWith(false);
   });
 
+  it("a session list read with no row for it yet keeps its pane on the session it last showed", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    const { reportLoading, view } = mountBody();
+    const pane = screen.getByTestId("terminal");
+    // The list is read again as other agents start, and this agent's row is not in it yet.
+    resume.value = "resuming";
+    act(() => seed(null, { sessionId: "sid-dev", kind: "interactive" }));
+    view.rerender(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Resuming");
+    expect(screen.getByTestId("terminal")).toBe(pane);
+    expect(seen.terminal).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "sid-dev" }));
+    // The row is back: the same pane, loaded.
+    resume.value = null;
+    act(() => seed(running, { sessionId: "sid-dev", kind: "interactive" }));
+    view.rerender(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByTestId("terminal")).toBe(pane);
+  });
+
   it("an agent the session list never listed: a plain line naming it, not loading", () => {
     seed(null);
     resume.value = "missing";

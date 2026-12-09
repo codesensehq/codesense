@@ -2,6 +2,7 @@
 import { EndedComposer } from "@/features/viewer/components/agent-activity-row";
 import { useRunningAgent } from "@/features/viewer/lib/hand-agents";
 import {
+  Activity,
   lazy,
   Suspense,
   useContext,
@@ -83,6 +84,14 @@ export function InboxSplit({
   const style: React.CSSProperties = { position: "absolute", inset: 0 };
 
   const covered = shown && live && visible;
+  // A chat that showed once stays mounted while its pane is hidden (another tab in front, its
+  // tile kept out of the tree): shown again, it has its thread, scroll and draft, and says Loading
+  // for nothing. Hidden, it is out of sight and its effects stop, as the whole tile's do.
+  const chatWanted = hasChat && (live || shown);
+  const [chatKept, setChatKept] = useState(false);
+  if (chatWanted && visible && !chatKept) setChatKept(true);
+  if (!chatWanted && chatKept) setChatKept(false);
+  const chatMounted = chatWanted && (visible || chatKept);
 
   return (
     // `flex-1 min-h-0`: under the caption it takes exactly the height left, never `h-full`
@@ -100,34 +109,36 @@ export function InboxSplit({
       {/* Hidden behind the CLI, the chat keeps its layout box (`visibility`, not `display`, so
           its scroll position holds) and takes no keys, clicks or focus. A hidden chat whose CLI
           exited is unmounted: the tab is a plain shell, and only the person's choice is kept. */}
-      {hasChat && visible && (live || shown) && (
-        <div
-          data-surface="canvas"
-          hidden={!live}
-          className={live ? "contents" : "hidden"}
-          style={shown ? undefined : { visibility: "hidden" }}
-          inert={!shown}
-        >
-          <Suspense fallback={<div className="ibx-ov" style={style} />}>
-            <ChatOverlay
-              tabId={tab.id}
-              sessionId={tab.sessionId}
-              teamKey={teamKey}
-              composeRequest={target?.composeRequest ?? 0}
-              size={size}
-              visible={live && shown}
-              style={style}
-              slot={chatSlot}
-              // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
-              rooms={shownView !== undefined}
-              activity={extras?.activity ?? extras?.activityOf?.(tab.sessionId)}
-              composerClosed={
-                afterEnd ? <EndedComposer sessionId={tab.sessionId} /> : extras?.composerClosed
-              }
-              story={story}
-            />
-          </Suspense>
-        </div>
+      {chatMounted && (
+        <Activity mode={visible ? "visible" : "hidden"}>
+          <div
+            data-surface="canvas"
+            hidden={!live}
+            className={live ? "contents" : "hidden"}
+            style={shown ? undefined : { visibility: "hidden" }}
+            inert={!shown}
+          >
+            <Suspense fallback={<div className="ibx-ov" style={style} />}>
+              <ChatOverlay
+                tabId={tab.id}
+                sessionId={tab.sessionId}
+                teamKey={teamKey}
+                composeRequest={target?.composeRequest ?? 0}
+                size={size}
+                visible={live && shown && visible}
+                style={style}
+                slot={chatSlot}
+                // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
+                rooms={shownView !== undefined}
+                activity={extras?.activity ?? extras?.activityOf?.(tab.sessionId)}
+                composerClosed={
+                  afterEnd ? <EndedComposer sessionId={tab.sessionId} /> : extras?.composerClosed
+                }
+                story={story}
+              />
+            </Suspense>
+          </div>
+        </Activity>
       )}
     </div>
   );

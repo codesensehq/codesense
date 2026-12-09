@@ -7,6 +7,7 @@ import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { AGENT_INBOX_CHANGED_EVENT, AGENT_STATE_CHANGED_EVENT } from "@/tauri/events";
 
 import type { InboxSource } from "../api";
+import { lastInboxRead, rememberInboxRead } from "./inbox-read-cache";
 
 export interface InboxRead<T> {
   data: T | null;
@@ -31,7 +32,11 @@ export function useInboxRead<T>(
    *  what did not change, so what shows it does not render again. */
   keep?: (prev: T | null, next: T) => T,
 ): InboxRead<T> {
-  const [state, setState] = useState<{ key: string; data: T; source: InboxSource } | null>(null);
+  const [state, setState] = useState<{ key: string; data: T; source: InboxSource } | null>(() => {
+    if (key === null) return null;
+    const kept = lastInboxRead(key);
+    return kept ? { key, data: kept.data as T, source: kept.source } : null;
+  });
   // The error is kept with its key, like the data: an older key's failure never shows under
   // a newer one.
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
@@ -43,11 +48,11 @@ export function useInboxRead<T>(
     try {
       const { dto, source } = await load(key);
       if (mine !== seq.current) return;
-      setState((s) => ({
-        key,
-        data: keep ? keep(s?.key === key ? s.data : null, dto) : dto,
-        source,
-      }));
+      setState((s) => {
+        const next = { key, data: keep ? keep(s?.key === key ? s.data : null, dto) : dto, source };
+        rememberInboxRead(key, next);
+        return next;
+      });
       setFailure(null);
     } catch (err) {
       if (mine !== seq.current) return;
@@ -70,7 +75,14 @@ export function useInboxRead<T>(
     };
   }, [key, reload, also]);
 
-  const current = state && state.key === key ? state : null;
+  // A key this hook never read here, but one it did elsewhere: its kept read shows meanwhile.
+  const kept = key !== null && state?.key !== key ? lastInboxRead(key) : undefined;
+  const current =
+    state && state.key === key
+      ? state
+      : kept && key !== null
+        ? { key, data: kept.data as T, source: kept.source }
+        : null;
   const error = failure && failure.key === key ? failure.message : null;
   return { data: current?.data ?? null, source: current?.source ?? null, error, reload };
 }
