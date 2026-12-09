@@ -12,7 +12,10 @@
 use super::list::{secret_like, Command, EnvValue};
 use std::{
     collections::{HashSet, VecDeque},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant},
 };
 use tokio::io::AsyncBufReadExt;
@@ -199,6 +202,15 @@ pub(crate) fn kill_all() {
 pub(crate) struct Child {
     _stop: tokio::sync::oneshot::Sender<()>,
     pub(crate) stderr: Stderr,
+    /// Set when the watcher stops the child (idle, or dropped), before its stream ends.
+    stopped: Arc<AtomicBool>,
+}
+
+impl Child {
+    /// Whether the watcher stopped the child: its connection must not be used again.
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::SeqCst)
+    }
 }
 
 /// Why a child could not be started.
@@ -283,6 +295,8 @@ pub(crate) fn spawn(
     // reset the idle time.
     let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
     let ring = stderr.clone();
+    let marked = Arc::new(AtomicBool::new(false));
+    let mark = marked.clone();
     tokio::spawn(async move {
         enum End {
             Exited(Option<std::process::ExitStatus>),
@@ -313,6 +327,7 @@ pub(crate) fn spawn(
         }
         match end {
             End::Stopped => {
+                mark.store(true, Ordering::SeqCst);
                 if let Some(pid) = pid {
                     kill_group(pid);
                 }
@@ -336,6 +351,7 @@ pub(crate) fn spawn(
         Child {
             _stop: stop,
             stderr,
+            stopped: marked,
         },
         stdout,
         stdin,

@@ -1470,6 +1470,7 @@ async fn a_closed_command_server_opens_again_and_lists_again() {
         fx.hub.connected_tools().is_empty()
     })
     .await;
+    assert_eq!(fx.status().await, "Stopped");
     for _ in 0..3 {
         assert!(fx.call("lookup").await.contains("called lookup"));
     }

@@ -16,7 +16,8 @@
 //!   call, through [`Hub::admit`], within 30 s.
 //!   A live connection serves calls as it is: its tools are listed when it opens, when the
 //!   server says they changed or after a call lost the server, and the stored token is read
-//!   only to open one. A status ([`Hub::servers`], [`Hub::status`]) still lists them again.
+//!   only to open one. A url server's status ([`Hub::servers`], [`Hub::status`]) still reads
+//!   the token and lists them again; a command server's never starts it.
 //! - [`Hub::connected_tools`]`()` — the tools of the servers connected now, from the last list;
 //!   it never connects, so a search stays fast.
 //! - [`Hub::approve`]`(id)` — the person's approval of a command server's command line.

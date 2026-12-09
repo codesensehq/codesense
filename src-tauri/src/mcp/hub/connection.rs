@@ -233,8 +233,9 @@ impl Connection {
         self.relist.load(Ordering::SeqCst)
     }
 
+    /// Closed, or a command server's child stopped (idle, or dropped) while its stream ends.
     pub(crate) fn is_closed(&self) -> bool {
-        self.service.is_closed()
+        self.service.is_closed() || self.child.as_ref().is_some_and(|c| c.stopped())
     }
 }
 
