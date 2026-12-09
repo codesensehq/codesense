@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
- * One state → icon mapping: an agent's activity is drawn from `AGENT_ACTIVITY` in
- * `shared/lib/agent-activity.ts` (and the mark vocabulary in `shared/lib/status-mark.ts`), so no
- * other file keeps its own table from a state to a status-mark glyph. A map literal typed
+ * One state → mark vocabulary: a session's activity is a `StatusMarkKind` from
+ * `shared/lib/status-mark.ts` (`markOfAgentStatus` for a status, `topMark` for a roll-up), and
+ * the saved Agents list's row states map to a mark in one place, `agent-row-state.ts`. No other
+ * file keeps its own table from a state to a status-mark glyph. A map literal typed
  * `Record<SomeState, StatusMarkKind>`, or `Record<SomeState, "question" | "thinking">`, outside
- * those homes fails here; read the state's look from `AGENT_ACTIVITY` instead. Maps keyed by
+ * those homes fails here; derive the mark with the shared functions instead. Maps keyed by
  * `string` (marks by session id) are data, not a vocabulary, and pass.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -18,8 +19,8 @@ const src = resolve(repo, "src");
 
 /** The homes of the mapping, and the maps that are not about an agent's activity. */
 const ALLOWED: Readonly<Record<string, string>> = {
-  "src/shared/lib/agent-activity.ts": "the one agent-activity mapping",
-  "src/shared/lib/status-mark.ts": "the mark vocabulary the mapping draws from",
+  "src/shared/lib/status-mark.ts": "the one mark vocabulary and its status mapping",
+  "src/features/agents/lib/agent-row-state.ts": "the saved Agents list's row states, as marks",
   "src/features/routines/lib/run-status.ts": "a routine run's phase, not an agent's activity",
 };
 
@@ -64,7 +65,7 @@ describe("agent-activity map guard", () => {
     expect(stateMarkMaps(`const out: Record<string, StatusMarkKind> = {};`)).toEqual([]);
     expect(stateMarkMaps(`const WORD: Record<InstanceState, string> = {`)).toEqual([]);
     expect(
-      stateMarkMaps(`const A: Record<RowState, AgentActivityState | null> = { needs: "needs" }`),
+      stateMarkMaps(`const A: Record<RowState, RowActivity | null> = { needs: "needs" }`),
     ).toEqual([]);
   });
 

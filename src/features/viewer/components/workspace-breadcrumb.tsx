@@ -17,17 +17,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
-import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
+import { useScopeMark } from "@/features/viewer/hooks/use-active-workspace-terminal-tabs";
 import { openWorkspaceRow } from "@/features/workspaces-nav/lib/open-workspace-row";
 import {
-  agentsByWorkspace,
   buildWorkspaceList,
   openWorkspaceInput,
   whenText,
   type WorkspaceListRow,
 } from "@/features/workspaces-nav/lib/workspace-list-model";
-import { placeAgents, workspaceActivityOf } from "@/features/workspaces-nav/lib/workspace-marks";
 import {
   childrenOf,
   parentOf,
@@ -35,21 +32,13 @@ import {
   type ParentMap,
 } from "@/features/workspaces-nav/lib/workspace-parents";
 import { useParentMap } from "@/features/workspaces-nav/lib/workspace-placement";
-import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
-import {
-  AGENT_ACTIVITY,
-  isQuietActivity,
-  workspaceActivity,
-  type AgentActivityState,
-} from "@/shared/lib/agent-activity";
+import { StatusMark } from "@/shared/components/status-mark";
+import { isQuietMark, MARK_WORDS, type StatusMarkKind } from "@/shared/lib/status-mark";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { readTeamKeyed, useViewerStore } from "@/shared/stores/viewer-store";
-import type { AgentSessionRow } from "@/tauri/commands";
 
 import { crumbsOf, foldCrumbs, siblingIds, type Crumb } from "../lib/workspace-header-model";
-
-const NO_AGENTS: readonly AgentSessionRow[] = [];
 
 /** What the breadcrumb reads about the workspaces of a team. */
 export interface Breadcrumb {
@@ -248,9 +237,48 @@ function Separator() {
 }
 
 /** The word for a workspace's state: closed, or open with what its agents say (idle when quiet). */
-function statusWord(row: WorkspaceListRow, state: AgentActivityState | undefined): string {
+function statusWord(row: WorkspaceListRow, mark: StatusMarkKind | undefined): string {
   if (!row.open) return "closed";
-  return isQuietActivity(state) ? "idle" : AGENT_ACTIVITY[state!].label.toLowerCase();
+  return isQuietMark(mark) ? "idle" : MARK_WORDS[mark!].toLowerCase();
+}
+
+/** One sibling: its name, the shared scope mark over it and the workspaces under it, its status
+ *  word and last use. */
+function SiblingItem({
+  teamKey,
+  row,
+  ids,
+  back,
+  onOpen,
+}: {
+  teamKey: string;
+  row: WorkspaceListRow;
+  /** The sibling and every workspace under it that the list holds. */
+  ids: readonly string[];
+  back: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const { mark } = useScopeMark({ teamKey, wsIds: ids });
+  return (
+    <DropdownMenuItem
+      data-sibling={row.id}
+      data-back={back ? "" : undefined}
+      className="gap-2"
+      onSelect={() => onOpen(row.id)}
+    >
+      <span className="min-w-0 flex-1 truncate">{row.name}</span>
+      {back && (
+        <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px]">back</span>
+      )}
+      {!isQuietMark(mark) && <StatusMark mark={mark!} size={8} />}
+      <span className="shrink-0 text-muted-foreground">{statusWord(row, mark)}</span>
+      {row.lastUsedAtMs > 0 && (
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {whenText(row.lastUsedAtMs)}
+        </span>
+      )}
+    </DropdownMenuItem>
+  );
 }
 
 /** The ▾ menu's rows: each sibling with its status, most urgent activity and last use, the workspace
@@ -268,16 +296,12 @@ function SiblingItems({
   parents: ParentMap;
   onOpen: (id: string) => void;
 }) {
-  const nodes = useAgentListNodes(teamKey);
-  const waiting = useWaitingSessions(teamPlace(teamKey));
-  const agents = useMemo(() => agentsByWorkspace(placeAgents(nodes)), [nodes]);
   // The workspace focus was on before this one: the store's recency, as flip-to-last reads it.
   const previous = useViewerStore(
     (s) => readTeamKeyed(s.mruWorkspaceStack, teamKey, []).find((id) => id !== workspaceId) ?? "",
   );
   const known = useMemo(() => new Set(rows.keys()), [rows]);
   const { ids, back } = siblingIds(parents, workspaceId, known, previous || undefined);
-  const own = (id: string) => workspaceActivityOf(agents.get(id) ?? NO_AGENTS, waiting);
   if (ids.length === 0)
     return (
       <div
@@ -289,36 +313,16 @@ function SiblingItems({
     );
   return (
     <>
-      {ids.map((id) => {
-        const row = rows.get(id)!;
-        const state = workspaceActivity([
-          own(id),
-          rollUp(parents, id, own, (c) => known.has(c)).state,
-        ]);
-        return (
-          <DropdownMenuItem
-            key={id}
-            data-sibling={id}
-            data-back={id === back ? "" : undefined}
-            className="gap-2"
-            onSelect={() => onOpen(id)}
-          >
-            <span className="min-w-0 flex-1 truncate">{row.name}</span>
-            {id === back && (
-              <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px]">
-                back
-              </span>
-            )}
-            {!isQuietActivity(state) && <AgentActivityIcon state={state!} size={8} decorative />}
-            <span className="shrink-0 text-muted-foreground">{statusWord(row, state)}</span>
-            {row.lastUsedAtMs > 0 && (
-              <span className="shrink-0 tabular-nums text-muted-foreground">
-                {whenText(row.lastUsedAtMs)}
-              </span>
-            )}
-          </DropdownMenuItem>
-        );
-      })}
+      {ids.map((id) => (
+        <SiblingItem
+          key={id}
+          teamKey={teamKey}
+          row={rows.get(id)!}
+          ids={[id, ...rollUp(parents, id, (c) => known.has(c)).ids]}
+          back={id === back}
+          onOpen={onOpen}
+        />
+      ))}
     </>
   );
 }

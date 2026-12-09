@@ -3,7 +3,7 @@ import { Inbox, Rocket, Terminal } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { AppButton as Button } from "@/shared/components/app-button";
-import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
+import { StatusMark } from "@/shared/components/status-mark";
 import { EmptyState } from "@/shared/components/empty-state";
 import { cn } from "@/lib/utils";
 import { goToSession } from "@/features/inbox/actions";
@@ -12,7 +12,7 @@ import { useActiveTeamKey } from "@/shared/lib/team-key";
 import type { AgentRow } from "@/tauri/commands";
 
 import type { RunningInstance } from "../lib/agent-running";
-import { INSTANCE_ACTIVITY } from "../lib/agent-row-state";
+import { INSTANCE_MARK } from "../lib/agent-row-state";
 import { INK, NEEDS_WASH } from "../lib/agent-tones";
 import { openLaunchSheet } from "../lib/launch-sheet";
 
@@ -32,7 +32,7 @@ function InstanceRow({ agent, instance: i }: { agent: AgentRow; instance: Runnin
       <span className="relative leading-none">
         <AgentRowFace agent={agent} size={28} />
         <span className="absolute -right-1 -bottom-1 grid size-3.5 place-items-center rounded-full bg-background">
-          <AgentActivityIcon state={INSTANCE_ACTIVITY[i.state]} />
+          <StatusMark mark={INSTANCE_MARK[i.state]} size={9} />
         </span>
       </span>
       <button
