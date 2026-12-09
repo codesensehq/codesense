@@ -66,6 +66,7 @@ import {
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 
 import { useCliInputNeeded } from "./agent-activity-row";
 import { useAgentTabDetail } from "./agent-tab-face";
@@ -146,7 +147,8 @@ function tabAnchor(tabId: string, tabs: readonly TerminalTab[]): HTMLElement | n
 
 /** The shown terminal's Chat | CLI switch, icon only, as an agent tile's and the strip caption's:
  *  the same view and the same ⌘I. An agent's tab keeps it once the agent ended, its Chat showing
- *  the history; a shell has none. */
+ *  the history; a shell has none. In a narrow bar it drops first, so the group's –, □ and × keep
+ *  their room; ⌘I still switches. */
 function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
   const chatShown = useAgentChatShown(tab.sessionId);
   // An agent's, running or ended: the roster keeps an ended agent's row.
@@ -154,6 +156,8 @@ function TerminalTabSwitch({ tab }: { tab: TerminalTab }) {
     (s) => s.sessions?.some((r) => r.sessionId === tab.sessionId && isFleetAgent(r)) ?? false,
   );
   const inputNeeded = useCliInputNeeded(tab.sessionId);
+  const fit = useTabBarFit();
+  if (!fit.folders) return null;
   return (
     <SessionChatCliSwitch
       tabId={tab.id}
@@ -387,7 +391,7 @@ export function WorkspaceTileTabBar({
     ) : null;
   };
   // The tile's ⋯ is the shown tab's rows, then Minimize group: the – parks the same tile.
-  // Not on the only tile: the active workspace stays drawn.
+  // Not on the only tile: the active workspace stays drawn, its – disabled.
   const canMinimize = useViewerStore(() => canCloseWorkspaceTile(teamKey, workspaceId));
   const shownMenu = menuOf(activeKey);
   const tileMenu = canMinimize ? (
@@ -402,7 +406,12 @@ export function WorkspaceTileTabBar({
       <TileTabBar
         leading={leading}
         tileMenu={tileMenu}
-        onMinimize={canMinimize ? () => void minimizeTileGroup(teamKey, workspaceId) : undefined}
+        // Every group in a workspace ends –, □ and ×, whatever its width.
+        onMinimize={() => void minimizeTileGroup(teamKey, workspaceId)}
+        canMinimize={canMinimize}
+        onMaximize={view?.onMaximize && (() => view.onMaximize?.(workspaceId))}
+        maximized={view?.maximizedOf?.(workspaceId)}
+        canMaximize={view?.canMaximize?.(workspaceId)}
         tabs={tileTabs}
         activeKey={activeKey}
         onSelect={(key) => {

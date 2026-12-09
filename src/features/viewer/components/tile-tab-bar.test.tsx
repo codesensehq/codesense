@@ -416,20 +416,45 @@ describe("TileTabBar in a narrow tile", () => {
     );
   });
 
-  it("under 420 px folds minimize into ⋯ and keeps ⋯ and ✕; at 420 it stays a button", async () => {
+  // Every group kind a workspace holds: files, agents, shells and a mix of them.
+  const shell: TileTab = { key: "term:acme:core/shell-1", kind: "shell", name: "zsh" };
+  const KINDS: [string, TileTab[]][] = [
+    ["file", [tab(1), tab(2)]],
+    ["agent", [agent, { ...agent, key: "agent:acme:team-2/other.bot_2", name: "other" }]],
+    ["terminal", [shell]],
+    ["mixed", [agent, shell, tab(1)]],
+  ];
+  it.each(KINDS.flatMap(([kind, tabs]) => [250, 300, 419, 420, 1200].map((w) => [kind, w, tabs])))(
+    "a %s group at %i px always shows –, □ and ×, never in ⋯",
+    async (_kind, width, tabs) => {
+      const all = tabs as TileTab[];
+      narrow(width as number, {
+        tabs: all,
+        activeKey: all[0]!.key,
+        onMinimize: vi.fn(),
+        onMaximize: vi.fn(),
+        onCloseGroup: vi.fn(),
+        tileMenu: <div role="menuitem">Own</div>,
+      });
+      for (const name of ["Minimize tile group", "Maximize tile group", "Close tile group"]) {
+        expect(screen.getByRole("button", { name })).toBeTruthy();
+      }
+      fireEvent.pointerDown(screen.getByRole("button", { name: /^More for/ }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      expect(await screen.findByRole("menuitem", { name: "Own" })).toBeTruthy();
+      expect(screen.queryByRole("menuitem", { name: /Minimize group|tile group$/ })).toBeNull();
+    },
+  );
+
+  it("draws – disabled when the group can't minimize, and never drops it", () => {
     const onMinimize = vi.fn();
-    const { unmount } = narrow(419, { onMinimize, tileMenu: <div role="menuitem">Own</div> });
-    expect(screen.queryByRole("button", { name: "Minimize tile group" })).toBeNull();
-    expect(screen.getByRole("button", { name: /^Close/ })).toBeTruthy();
-    fireEvent.pointerDown(screen.getByRole("button", { name: /^More for/ }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Minimize group" }));
-    expect(onMinimize).toHaveBeenCalledTimes(1);
-    unmount();
-    narrow(420, { onMinimize, tileMenu: <div role="menuitem">Own</div> });
-    expect(screen.getByRole("button", { name: "Minimize tile group" })).toBeTruthy();
+    narrow(250, { onMinimize, canMinimize: false, onMaximize: vi.fn() });
+    const button = screen.getByRole("button", { name: "Minimize tile group" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(button);
+    expect(onMinimize).not.toHaveBeenCalled();
   });
 
   it("ends the bar with –, □ and ×: × closes the group, not the active tab", () => {
@@ -474,30 +499,6 @@ describe("TileTabBar in a narrow tile", () => {
     expect(button.getAttribute("title")).toBe("Nothing else to hide");
     fireEvent.click(button);
     expect(onMaximize).not.toHaveBeenCalled();
-  });
-
-  it("under 420 px folds □ into ⋯ beside –, and keeps ⋯ and ×; at 420 □ is a button", async () => {
-    const onMaximize = vi.fn();
-    const onCloseGroup = vi.fn();
-    const { unmount } = narrow(419, {
-      onMaximize,
-      onCloseGroup,
-      onMinimize: vi.fn(),
-      tileMenu: <div role="menuitem">Own</div>,
-    });
-    expect(screen.queryByRole("button", { name: "Maximize tile group" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Minimize tile group" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Close tile group" })).toBeTruthy();
-    fireEvent.pointerDown(screen.getByRole("button", { name: /^More for/ }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    expect(await screen.findByRole("menuitem", { name: "Minimize group" })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Maximize tile group" }));
-    expect(onMaximize).toHaveBeenCalledTimes(1);
-    unmount();
-    narrow(420, { onMaximize, onCloseGroup, tileMenu: <div role="menuitem">Own</div> });
-    expect(screen.getByRole("button", { name: "Maximize tile group" })).toBeTruthy();
   });
 
   it.each([

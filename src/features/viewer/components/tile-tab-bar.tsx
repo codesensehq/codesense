@@ -161,6 +161,8 @@ export interface TileTabBarProps {
   onClose: (key: string) => void;
   /** – before □ and ×: parks the whole tile in the bottom bar. Unset, no button. */
   onMinimize?: () => void;
+  /** With `onMinimize`, false draws – disabled: the group is the only one, which stays drawn. */
+  canMinimize?: boolean;
   /** □ / ⧉ before ×: expands the whole tile over its area, or restores it when `maximized`.
    *  Unset, no button; with `canMaximize` false it is disabled (nothing else to hide). */
   onMaximize?: () => void;
@@ -279,6 +281,7 @@ export function TileTabBar({
   onMaximize,
   maximized = false,
   canMaximize = true,
+  canMinimize = true,
   onCloseGroup,
   onNewTab,
   newTabMenu,
@@ -375,16 +378,13 @@ export function TileTabBar({
     ) : (
       (ownMenu ?? columnMenu)
     );
-  // Under the folders threshold the bar keeps its controls, ⋯ and ✕; expand, maximize and minimize
-  // fold into ⋯.
+  // Under the folders threshold a column bar's expand folds into ⋯. A group's –, □ and × never
+  // fold: its controls drop first (each narrow-aware control reads the bar's fit), then its tabs.
   const narrow = !fit.folders;
   const foldExpand = narrow ? column?.expand : undefined;
-  const foldMinimize = narrow ? onMinimize : undefined;
-  const foldMaximize = narrow ? onMaximize : undefined;
   const maximizeLabel = maximized ? "Restore tile group" : "Maximize tile group";
-  const foldsControls = !!(foldExpand || foldMinimize || foldMaximize);
   const menu =
-    (hide && hideInMenu) || foldsControls ? (
+    (hide && hideInMenu) || foldExpand ? (
       <>
         {withColumn}
         {withColumn && <DropdownMenuSeparator />}
@@ -399,14 +399,6 @@ export function TileTabBar({
             {foldExpand.label}
             <DropdownMenuShortcut>{foldExpand.keys}</DropdownMenuShortcut>
           </DropdownMenuItem>
-        )}
-        {foldMaximize && (
-          <DropdownMenuItem disabled={!canMaximize} onSelect={foldMaximize}>
-            {canMaximize ? maximizeLabel : "Nothing else to hide"}
-          </DropdownMenuItem>
-        )}
-        {foldMinimize && (
-          <DropdownMenuItem onSelect={foldMinimize}>Minimize group</DropdownMenuItem>
         )}
       </>
     ) : (
@@ -1009,18 +1001,19 @@ export function TileTabBar({
             </button>
           </InfoTip>
         )}
-        {onMinimize && !foldMinimize && (
+        {onMinimize && (
           <button
             type="button"
             aria-label="Minimize tile group"
-            title="Minimize tile group"
+            title={canMinimize ? "Minimize tile group" : "The only group stays shown"}
+            disabled={!canMinimize}
             onClick={onMinimize}
-            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
           >
             <Minus size={ICON_SIZE} />
           </button>
         )}
-        {onMaximize && !foldMaximize && (
+        {onMaximize && (
           <button
             type="button"
             aria-label={maximizeLabel}
@@ -1028,7 +1021,7 @@ export function TileTabBar({
             aria-pressed={maximized}
             disabled={!canMaximize}
             onClick={onMaximize}
-            className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
+            className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
           >
             {maximized ? <Minimize2 size={ICON_SIZE} /> : <Maximize2 size={ICON_SIZE} />}
           </button>
