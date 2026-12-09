@@ -32,9 +32,13 @@ pub(super) fn now_secs() -> u64 {
 /// Whether `credential` is expired or within [`NEAR_EXPIRY_SECS`] of it. No `expires_at` means
 /// the server did not say, so it is trusted until it rejects the token.
 pub(super) fn near_expiry(credential: &StoredCredential) -> bool {
-    credential
-        .expires_at
-        .is_some_and(|at| at <= now_secs() + NEAR_EXPIRY_SECS)
+    ends_soon(credential.expires_at)
+}
+
+/// Whether a token that ends at `expires_at` (Unix seconds) is expired or within
+/// [`NEAR_EXPIRY_SECS`] of it; `None` never does.
+pub(super) fn ends_soon(expires_at: Option<u64>) -> bool {
+    expires_at.is_some_and(|at| at <= now_secs() + NEAR_EXPIRY_SECS)
 }
 
 /// A credential from an OAuth token response (`access_token`, `refresh_token?`, `expires_in?`).

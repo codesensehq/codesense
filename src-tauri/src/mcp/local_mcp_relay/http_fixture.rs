@@ -51,6 +51,8 @@ pub(crate) struct Fixture {
     pub(crate) active_headers: Arc<AtomicUsize>,
     pub(crate) active_sse: Arc<AtomicUsize>,
     pub(crate) safe_calls: Arc<AtomicUsize>,
+    /// `tools/list` requests the server answered.
+    pub(crate) tool_lists: Arc<AtomicUsize>,
     /// Session GETs, and those that resume a stream with Last-Event-ID.
     pub(crate) gets: Arc<AtomicUsize>,
     pub(crate) resumes: Arc<AtomicUsize>,
@@ -77,6 +79,8 @@ impl Fixture {
         let active_sse = Arc::new(AtomicUsize::new(0));
         let active = active_sse.clone();
         let safe_calls = Arc::new(AtomicUsize::new(0));
+        let tool_lists = Arc::new(AtomicUsize::new(0));
+        let lists = tool_lists.clone();
         let unblock = Arc::new(tokio::sync::Notify::new());
         let gets = Arc::new(AtomicUsize::new(0));
         let resumes = Arc::new(AtomicUsize::new(0));
@@ -98,7 +102,8 @@ impl Fixture {
                     let (b,s,u)=(b.clone(),s.clone(),u.clone());
                         let streams=(streams.0.clone(),streams.1.clone());
                         let oauth=oauth_task.clone();
-                        peers.spawn(async move{let _=handle(socket,i,e,l,b,s,u,ready,active,waiting,streams,oauth).await;});
+                        let lists=lists.clone();
+                        peers.spawn(async move{let _=handle(socket,i,e,l,b,s,u,ready,active,waiting,streams,oauth,lists).await;});
                     }
                     _=peers.join_next(),if !peers.is_empty()=>{}
                 }
@@ -113,6 +118,7 @@ impl Fixture {
             lost_mutations: lost,
             blocked,
             safe_calls,
+            tool_lists,
             gets,
             resumes,
             active_sse,
@@ -153,6 +159,7 @@ async fn handle(
     active_headers: Arc<AtomicUsize>,
     (gets, resumes): (Arc<AtomicUsize>, Arc<AtomicUsize>),
     oauth: Arc<OAuthFixture>,
+    tool_lists: Arc<AtomicUsize>,
 ) -> std::io::Result<()> {
     let mut reader = BufReader::new(socket);
     let mut first = String::new();
@@ -242,6 +249,7 @@ async fn handle(
     }
     let result = match operation {
         "tools/list" => {
+            tool_lists.fetch_add(1, Ordering::SeqCst);
             json!({"tools":[{"name":"safe","description":"authenticated fixture","annotations":{"readOnlyHint":true},"inputSchema":{"type":"object"}},{"name":"expire","inputSchema":{"type":"object"}},{"name":"lost","inputSchema":{"type":"object"}},{"name":"oversized","inputSchema":{"type":"object"}}]})
         }
         "prompts/list" => {

@@ -14,6 +14,9 @@
 //!   connection is opened on first use and kept; a closed one is opened again.
 //! - [`Hub::call`]`(caller, id, tool, args) -> Result<CallToolResult, CallError>` — one tool
 //!   call, through [`Hub::admit`], within 30 s.
+//!   A live connection serves calls as it is: its tools are listed when it opens, when the
+//!   server says they changed or after a call lost the server, and the stored token is read
+//!   only to open one. A status ([`Hub::servers`], [`Hub::status`]) still lists them again.
 //! - [`Hub::connected_tools`]`()` — the tools of the servers connected now, from the last list;
 //!   it never connects, so a search stays fast.
 //! - [`Hub::approve`]`(id)` — the person's approval of a command server's command line.
@@ -118,6 +121,16 @@ struct Loaded {
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<(Entry, connection::Connection)>>>;
+
+/// A connected server: its peer, cloned out of the slot, and the tools it listed.
+type Ready = (connection::Upstream, Arc<Vec<rmcp::model::Tool>>);
+
+/// The token to send, and when an OAuth one ends (Unix seconds).
+#[derive(Clone)]
+struct Token {
+    secret: Secret,
+    expires_at: Option<u64>,
+}
 
 pub(crate) struct Hub {
     file: PathBuf,
@@ -323,15 +336,19 @@ impl Hub {
         &self,
         entry: &Entry,
         rejected: Option<&Secret>,
-    ) -> Result<Option<Secret>, ConnectError> {
+    ) -> Result<Option<Token>, ConnectError> {
         if entry.auth == AuthKind::None {
             return Ok(None);
         }
         let mut credential = self.stored(&entry.id).await?;
-        if entry.auth == AuthKind::Oauth && credential.kind == CredentialKind::Oauth {
+        let oauth = entry.auth == AuthKind::Oauth && credential.kind == CredentialKind::Oauth;
+        if oauth {
             credential = self.fresh(entry, credential, rejected).await?;
         }
-        Ok(Some(Secret::new(credential.access_token)))
+        Ok(Some(Token {
+            expires_at: credential.expires_at.filter(|_| oauth),
+            secret: Secret::new(credential.access_token),
+        }))
     }
 
     /// `credential`, refreshed when it needs it. The refresh runs under the server's lock and
@@ -381,9 +398,23 @@ impl Hub {
         slots.entry(id.to_string()).or_default().clone()
     }
 
-    /// Makes sure `entry` has a live connection and counts its tools. A connection that fails
-    /// is dropped, so the next call opens a new one.
+    /// Makes sure `entry` has a live connection, lists its tools again, and counts them: what a
+    /// status shows. Its token is read again, so a new login replaces the connection.
     async fn open(&self, entry: &Entry) -> Result<usize, ConnectError> {
+        Ok(self.connect(entry, true).await?.1.len())
+    }
+
+    /// `entry` connected, with its peer and tools, for a call. A live connection is reused as
+    /// it is: no credential read and no tools/list. See [`Self::reusable`].
+    async fn ready(&self, entry: &Entry) -> Result<Ready, ConnectError> {
+        self.connect(entry, false).await
+    }
+
+    /// Makes sure `entry` has a live connection. Unless `relist`, a reusable one is taken as it
+    /// is; otherwise the token is read, the connection opened when it has none or a stale one,
+    /// and the tools listed when it is new, `relist`, or due. A connection that fails is
+    /// dropped, so the next call opens a new one.
+    async fn connect(&self, entry: &Entry, relist: bool) -> Result<Ready, ConnectError> {
         if let Source::Invalid(reason) = &entry.source {
             return Err(ConnectError::Error(reason.clone()));
         }
@@ -393,23 +424,49 @@ impl Hub {
             }
             lock_health(&self.health(&entry.id)).used();
         }
+        if !relist {
+            if let Some(ready) = self.reusable(entry).await {
+                return Ok(ready);
+            }
+        }
         let token = self.token(entry, None).await?;
-        let first = self.open_with(entry, token.clone()).await;
+        let first = self.open_with(entry, token.clone(), relist).await;
         if let (Err(ConnectError::NeedsLogin), Some(sent)) = (&first, &token) {
             // The server refused an OAuth token: refresh once, try once more.
             if entry.auth == AuthKind::Oauth {
-                let renewed = self.token(entry, Some(sent)).await?;
-                return self.open_with(entry, renewed).await;
+                let renewed = self.token(entry, Some(&sent.secret)).await?;
+                return self.open_with(entry, renewed, relist).await;
             }
         }
         first.map_err(|error| refused_without_login(entry, error))
     }
 
-    async fn open_with(&self, entry: &Entry, token: Option<Secret>) -> Result<usize, ConnectError> {
+    /// The connection in `entry`'s slot, when it can serve a call as it is: made from this
+    /// entry, open, its tools listed and not announced as changed, and its OAuth token more
+    /// than a minute from its end. The slot is held only to clone the peer and the tools out.
+    async fn reusable(&self, entry: &Entry) -> Option<Ready> {
+        let slot = self.slot(&entry.id);
+        let held = slot.lock().await;
+        let (made_from, conn) = held.as_ref()?;
+        let usable = made_from == entry
+            && !conn.is_closed()
+            && !conn.needs_list()
+            && !refresh::ends_soon(conn.expires_at);
+        usable.then(|| (conn.upstream(), conn.cached_tools()))
+    }
+
+    async fn open_with(
+        &self,
+        entry: &Entry,
+        token: Option<Token>,
+        relist: bool,
+    ) -> Result<Ready, ConnectError> {
         let slot = self.slot(&entry.id);
         let mut held = slot.lock().await;
+        let secret = token.as_ref().map(|t| t.secret.clone());
+        let expires_at = token.and_then(|t| t.expires_at);
         let stale = held.as_ref().is_some_and(|(made_from, conn)| {
-            made_from != entry || conn.token != token || conn.is_closed()
+            made_from != entry || conn.token != secret || conn.is_closed()
         });
         if stale {
             *held = None;
@@ -418,17 +475,27 @@ impl Hub {
         if fresh {
             let conn = match &entry.source {
                 Source::Stdio(command) => self.start(entry, command, &slot).await?,
-                source => connection::Connection::open(source, token).await?,
+                source => connection::Connection::open(source, secret).await?,
             };
             *held = Some((entry.clone(), conn));
         }
-        let counted = held.as_ref().unwrap().1.tool_count().await;
-        if counted.is_err() {
+        let (_, conn) = held.as_mut().expect("a connection was kept above");
+        // The token read now; a refresh that kept the same token may have moved its end.
+        conn.expires_at = expires_at;
+        let counted = if fresh || relist || conn.needs_list() {
+            conn.tool_count().await
+        } else {
+            Ok(conn.cached_tools().len())
+        };
+        if let Err(error) = counted {
             *held = None;
-        } else if fresh && entry.command().is_some() {
+            return Err(error);
+        }
+        if fresh && entry.command().is_some() {
             lock_health(&self.health(&entry.id)).started();
         }
-        counted
+        let (_, conn) = held.as_ref().expect("a connection was kept above");
+        Ok((conn.upstream(), conn.cached_tools()))
     }
 
     /// Starts command server `entry`, unless a crash's backoff still runs.
@@ -452,19 +519,6 @@ impl Hub {
             lock_health(&health).crashed(reason.clone());
         }
         opened
-    }
-
-    /// `entry` connected, with its peer and the tools it just listed.
-    async fn ready(
-        &self,
-        entry: &Entry,
-    ) -> Result<(connection::Upstream, Vec<rmcp::model::Tool>), ConnectError> {
-        self.open(entry).await?;
-        let slot = self.slot(&entry.id);
-        let held = slot.lock().await;
-        held.as_ref()
-            .map(|(_, conn)| (conn.upstream(), conn.cached_tools()))
-            .ok_or_else(|| ConnectError::Error("could not connect".into()))
     }
 
     /// Drops server `id`'s connection, so the next use opens a new one.
@@ -491,7 +545,8 @@ impl Hub {
                 if *made_from == entry && !conn.is_closed() {
                     found.extend(
                         conn.cached_tools()
-                            .into_iter()
+                            .iter()
+                            .cloned()
                             .map(|t| (entry.id.clone(), t)),
                     );
                 }

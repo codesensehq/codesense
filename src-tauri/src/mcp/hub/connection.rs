@@ -8,15 +8,18 @@ use crate::mcp::local_mcp_relay::{http::BoundedHttp, Failures};
 use rmcp::{
     model::{CallToolRequestParams, CallToolResult, JsonObject, Tool},
     service::RunningService,
-    service::{Peer, ServiceError},
+    service::{NotificationContext, Peer, ServiceError},
     transport::{
         common::client_side_sse::NeverRetry,
         streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
     },
-    RoleClient, ServiceExt,
+    ClientHandler, RoleClient, ServiceExt,
 };
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -33,13 +36,29 @@ pub(crate) enum ConnectError {
     Error(String),
 }
 
+/// The client side of a connection: it notes the server's `tools/list_changed`, so the next use
+/// lists the tools again.
+struct ListChanged(Arc<AtomicBool>);
+
+impl ClientHandler for ListChanged {
+    async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
 pub(crate) struct Connection {
-    service: RunningService<RoleClient, ()>,
+    service: RunningService<RoleClient, ListChanged>,
     failures: Failures,
     /// The token this connection was opened with, to tell when a new login replaces it.
     pub(super) token: Option<Secret>,
-    /// The tools the server listed last, kept for search so a search never connects.
-    tools: Mutex<Vec<Tool>>,
+    /// When that token ends (Unix seconds), for an OAuth login: a connection is not reused
+    /// within a minute of it, so the token is refreshed first.
+    pub(super) expires_at: Option<u64>,
+    /// The tools the server listed last. Calls and search use them, so a call does not list.
+    tools: Mutex<Arc<Vec<Tool>>>,
+    /// The tools must be listed again before the next use: never listed yet, the server said
+    /// they changed, or a call lost the server.
+    relist: Arc<AtomicBool>,
     /// A command server's child; dropping the connection stops it.
     child: Option<stdio::Child>,
 }
@@ -58,6 +77,7 @@ pub(crate) enum Failed {
 pub(crate) struct Upstream {
     peer: Peer<RoleClient>,
     failures: Failures,
+    relist: Arc<AtomicBool>,
 }
 
 impl Upstream {
@@ -71,12 +91,21 @@ impl Upstream {
         match tokio::time::timeout(limit, self.peer.call_tool(params)).await {
             Ok(Ok(result)) => Ok(result),
             Err(_) => Err(Failed::Timeout),
-            _ if rejected(&self.failures) => Err(Failed::Rejected),
+            _ if rejected(&self.failures) => {
+                // The token was refused: no other call reuses this connection as it is.
+                self.relist.store(true, Ordering::SeqCst);
+                Err(Failed::Rejected)
+            }
             // The server's own error is passed on, like its result would be; a transport
             // error could carry a URL or a header, so it is not.
             Ok(Err(ServiceError::McpError(e))) => Err(Failed::Upstream(e.message.to_string())),
             Ok(Err(ServiceError::Timeout { .. })) => Err(Failed::Timeout),
-            Ok(Err(_)) => Err(Failed::Upstream("the server did not answer".into())),
+            Ok(Err(_)) => {
+                // The server was lost mid-call: the next use lists the tools again, which drops
+                // the connection when the server is gone, rather than reuse it as it is.
+                self.relist.store(true, Ordering::SeqCst);
+                Err(Failed::Upstream("the server did not answer".into()))
+            }
         }
     }
 }
@@ -110,13 +139,17 @@ impl Connection {
             },
             config,
         );
-        let served = tokio::time::timeout(DEADLINE, ().serve(transport)).await;
+        let relist = Arc::new(AtomicBool::new(true));
+        let handler = ListChanged(relist.clone());
+        let served = tokio::time::timeout(DEADLINE, handler.serve(transport)).await;
         match served {
             Ok(Ok(service)) => Ok(Self {
                 service,
                 failures,
                 token,
+                expires_at: None,
                 tools: Mutex::default(),
+                relist,
                 child: None,
             }),
             _ if rejected(&failures) => Err(ConnectError::NeedsLogin),
@@ -135,7 +168,9 @@ impl Connection {
     ) -> Result<Self, ConnectError> {
         let (child, stdout, stdin) =
             stdio::spawn(command, health, idle, on_crash).map_err(ConnectError::Error)?;
-        let served = tokio::time::timeout(DEADLINE, ().serve((stdout, stdin))).await;
+        let relist = Arc::new(AtomicBool::new(true));
+        let handler = ListChanged(relist.clone());
+        let served = tokio::time::timeout(DEADLINE, handler.serve((stdout, stdin))).await;
         let failed = |child: &stdio::Child, what: &str| {
             ConnectError::Error(match child.stderr.last() {
                 Some(line) => format!("{what}: {line}"),
@@ -147,7 +182,9 @@ impl Connection {
                 service,
                 failures: Failures::default(),
                 token: None,
+                expires_at: None,
                 tools: Mutex::default(),
+                relist,
                 child: Some(child),
             }),
             Ok(Err(_)) => {
@@ -161,10 +198,12 @@ impl Connection {
 
     /// How many tools the server lists; the list is kept for [`Self::cached_tools`].
     pub(crate) async fn tool_count(&self) -> Result<usize, ConnectError> {
+        // Cleared first: a change the server announces while this list runs lists again.
+        self.relist.store(false, Ordering::SeqCst);
         match tokio::time::timeout(DEADLINE, self.service.peer().list_all_tools()).await {
             Ok(Ok(tools)) => {
                 let count = tools.len();
-                *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools;
+                *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(tools);
                 Ok(count)
             }
             _ if rejected(&self.failures) => Err(ConnectError::NeedsLogin),
@@ -180,12 +219,18 @@ impl Connection {
         Upstream {
             peer: self.peer(),
             failures: self.failures.clone(),
+            relist: self.relist.clone(),
         }
     }
 
     /// The tools the server listed when this connection last counted them.
-    pub(crate) fn cached_tools(&self) -> Vec<Tool> {
+    pub(crate) fn cached_tools(&self) -> Arc<Vec<Tool>> {
         self.tools.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Whether the tools must be listed again before the next use.
+    pub(crate) fn needs_list(&self) -> bool {
+        self.relist.load(Ordering::SeqCst)
     }
 
     pub(crate) fn is_closed(&self) -> bool {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
-use crate::commands::credential_store::FakeStore;
+use crate::commands::credential_store::{CredentialError, CredentialStore, FakeStore};
 use crate::mcp::local_mcp_relay::http_fixture::{
     Fixture, AUTH_CODE, DYNAMIC_CLIENT_ID, REFRESH_INVALID_GRANT, REFRESH_SERVER_ERROR, SENTINEL,
 };
@@ -953,11 +953,158 @@ async fn hub_tools_never_join_tools_list() {
     assert!(!names.iter().any(|n| n == "safe" || n == "up.safe"));
 }
 
+// ---- Reuse of a live connection ----
+
+/// A [`FakeStore`] that counts its reads: each is a Keychain read in the app.
+#[derive(Default)]
+struct CountingStore {
+    inner: FakeStore,
+    reads: std::sync::atomic::AtomicUsize,
+}
+
+impl CredentialStore for CountingStore {
+    fn get(&self, account: &str) -> Result<Option<Secret>, CredentialError> {
+        self.reads.fetch_add(1, SeqCst);
+        self.inner.get(account)
+    }
+
+    fn set(&self, account: &str, value: &Secret) -> Result<(), CredentialError> {
+        self.inner.set(account, value)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), CredentialError> {
+        self.inner.delete(account)
+    }
+}
+
+async fn until(what: &str, check: impl Fn() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !check() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+#[tokio::test]
+async fn calls_on_a_live_connection_list_the_tools_once() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    for _ in 0..5 {
+        hub.call(&agent(), "up", "safe", serde_json::Map::new())
+            .await
+            .unwrap();
+    }
+    assert_eq!(hub.tools(&agent(), "up").await.unwrap().len(), 4);
+    assert_eq!(fixture.safe_calls.load(SeqCst), 5);
+    assert_eq!(fixture.initializes.load(SeqCst), 1);
+    assert_eq!(fixture.tool_lists.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn calls_on_a_live_connection_read_the_credential_store_once() {
+    let fixture = Fixture::start().await;
+    let store = Arc::new(CountingStore::default());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mcp-servers.yml");
+    std::fs::write(
+        &file,
+        format!(
+            "servers:\n  - id: up\n    url: {}\n    auth: bearer\n",
+            fixture.url
+        ),
+    )
+    .unwrap();
+    let hub = Hub::new(file, HubCredentials::new(store.clone()));
+    hub.credentials()
+        .write(
+            "up",
+            &StoredCredential {
+                kind: CredentialKind::Bearer,
+                access_token: SENTINEL.into(),
+                refresh_token: None,
+                expires_at: None,
+                client_id: None,
+                token_endpoint: None,
+            },
+        )
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        hub.call(&agent(), "up", "safe", serde_json::Map::new())
+            .await
+            .unwrap();
+    }
+    assert_eq!(fixture.safe_calls.load(SeqCst), 5);
+    assert_eq!(store.reads.load(SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_second_call_to_a_server_runs_while_the_first_is_still_waiting() {
+    let fixture = Fixture::start().await;
+    let (_dir, hub) = connected_hub(&fixture).await;
+    let caller = agent();
+    // The fixture's `accepted` tool opens its answer stream and holds it until released.
+    let first = hub.call(&caller, "up", "accepted", serde_json::Map::new());
+    tokio::pin!(first);
+    let alongside = async {
+        until("the first call to reach the server", || {
+            fixture.blocked.load(SeqCst) == 1
+        })
+        .await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            hub.call(&caller, "up", "safe", serde_json::Map::new()),
+        )
+        .await
+        .expect("the second call did not wait for the first")
+    };
+    let second = tokio::select! {
+        _ = &mut first => panic!("the first call ended before it was released"),
+        second = alongside => second,
+    };
+    assert!(text_of(&second.unwrap()).contains("authenticated:true"));
+    assert_eq!(fixture.tool_lists.load(SeqCst), 1);
+    fixture.unblock.notify_waiters();
+}
+
+#[tokio::test]
+async fn a_token_refused_on_a_call_is_refreshed_once_and_the_call_tried_again() {
+    let fixture = Fixture::start().await;
+    let store = Arc::new(FakeStore::default());
+    seed_oauth(&store, &fixture, "revoked-token", None).await;
+    let (_dir, hub) = oauth_hub(&fixture.url, None, store);
+    for _ in 0..3 {
+        let result = hub
+            .call(&agent(), "up", "safe", serde_json::Map::new())
+            .await
+            .unwrap();
+        assert!(text_of(&result).contains("authenticated:true"));
+    }
+    assert_eq!(fixture.oauth.refreshes.load(SeqCst), 1);
+    assert_eq!(fixture.safe_calls.load(SeqCst), 3);
+    assert_eq!(fixture.tool_lists.load(SeqCst), 1);
+    // A refusal on a live connection opens again once; still refused, it needs a login, and
+    // the next call does not reuse the refused connection.
+    let err = hub
+        .call(&agent(), "up", "unauthenticated", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "needs-login");
+    let initialized = fixture.initializes.load(SeqCst);
+    hub.call(&agent(), "up", "safe", serde_json::Map::new())
+        .await
+        .unwrap();
+    assert_eq!(fixture.initializes.load(SeqCst), initialized + 1);
+}
+
 // ---- Command (stdio) servers ----
 
 /// A tiny MCP server on stdio: writes its pid to `argv[1]`, says something secret-looking and
-/// something plain on stderr, lists three tools (none marked read-only) and exits with code 3
-/// when `crash` is called.
+/// something plain on stderr, lists three tools (none marked read-only), notes each list in
+/// `argv[1].lists`, says its tools changed when `change` is called and exits with code 3 when
+/// `crash` is called.
 #[cfg(unix)]
 const STDIO_FIXTURE: &str = r#"
 import json, os, pathlib, sys
@@ -974,6 +1121,8 @@ for line in sys.stdin.buffer.raw:
         version = message.get('params', {}).get('protocolVersion', '2025-06-18')
         result = {'protocolVersion': version, 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'stdio-fixture', 'version': '1'}}
     elif method == 'tools/list':
+        with open(sys.argv[1] + '.lists', 'a') as lists:
+            lists.write('list\n')
         result = {'tools': [
             {'name': 'lookup', 'description': 'reads, without a hint', 'inputSchema': {'type': 'object'}},
             {'name': 'write', 'description': 'changes things', 'inputSchema': {'type': 'object'}},
@@ -985,6 +1134,8 @@ for line in sys.stdin.buffer.raw:
             sys.stderr.write('fatal: the fixture fell over\n')
             sys.stderr.flush()
             os._exit(3)
+        if name == 'change':
+            print(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/tools/list_changed'}), flush=True)
         result = {'content': [{'type': 'text', 'text': 'called ' + name}]}
     elif method == 'ping':
         result = {}
@@ -1055,6 +1206,22 @@ impl StdioHub {
 
     async fn status(&self) -> String {
         self.hub.status("files").await.unwrap().status.to_string()
+    }
+
+    /// The `tools/list` requests the children answered.
+    fn lists(&self) -> usize {
+        std::fs::read_to_string(self.dir.path().join("child-pid.lists"))
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    async fn call(&self, tool: &str) -> String {
+        let result = self
+            .hub
+            .call(&agent(), "files", tool, serde_json::Map::new())
+            .await
+            .unwrap();
+        text_of(&result)
     }
 }
 
@@ -1286,6 +1453,49 @@ async fn an_unused_command_server_stops_after_the_idle_time_and_starts_on_the_ne
     let second = fx.pid().unwrap();
     assert_ne!(second, first);
     assert!(alive(second));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_closed_command_server_opens_again_and_lists_again() {
+    let fx = StdioHub::new(std::time::Duration::from_millis(500));
+    fx.pre_approve();
+    for _ in 0..3 {
+        assert!(fx.call("lookup").await.contains("called lookup"));
+    }
+    assert_eq!(fx.lists(), 1);
+    let first = fx.pid().unwrap();
+    eventually("the idle stop", || !alive(first)).await;
+    eventually("the connection to close", || {
+        fx.hub.connected_tools().is_empty()
+    })
+    .await;
+    for _ in 0..3 {
+        assert!(fx.call("lookup").await.contains("called lookup"));
+    }
+    assert_ne!(fx.pid(), Some(first));
+    assert_eq!(fx.lists(), 2);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_server_that_says_its_tools_changed_is_listed_again_once() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.pre_approve();
+    fx.call("lookup").await;
+    assert_eq!(fx.lists(), 1);
+    fx.call("change").await;
+    eventually("the change to be noted", || {
+        let slot = fx.hub.slot("files");
+        let noted = slot
+            .try_lock()
+            .is_ok_and(|held| matches!(held.as_ref(), Some((_, conn)) if conn.needs_list()));
+        noted
+    })
+    .await;
+    fx.call("lookup").await;
+    fx.call("lookup").await;
+    assert_eq!(fx.lists(), 2);
 }
 
 #[cfg(unix)]
