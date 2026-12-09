@@ -5,7 +5,7 @@ import {
   validateGroupName,
   customRailKey,
   validateGroupEdit,
-} from "./workspace-groups";
+} from "./named-groups";
 import { trayWorkspaceOrder, railKeyOf, epicRailEntries } from "./group-workspaces-by-epic";
 import type { Workspace } from "@/shared/stores/viewer-store";
 const ws = (id: string, kind: Workspace["kind"] = "story"): Workspace => ({

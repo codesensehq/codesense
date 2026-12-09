@@ -406,19 +406,6 @@ export function useMcpActions() {
   }, []);
   useEffect(() => {
     if (!isMainWindow()) return;
-    const unlisten = listenScoped<import("@/features/viewer/lib/workspace-groups").GroupSnapshot>(
-      "mcp:workspace-groups-changed",
-      "main-only",
-      (event) => {
-        useViewerStore.getState().applyWorkspaceGroups(event.payload);
-      },
-    );
-    return () => {
-      unlisten.then(safeUnlisten).catch(() => {});
-    };
-  }, []);
-  useEffect(() => {
-    if (!isMainWindow()) return;
     // close_workspace dropped the row from the saved state; drop this copy too, or
     // the next save writes it back and the pill returns.
     const unlisten = listenScoped<RetiredWorkspace>(

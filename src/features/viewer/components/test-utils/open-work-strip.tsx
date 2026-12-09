@@ -12,7 +12,7 @@ import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { sampleDayRows } from "../../lib/story-workspace.test-util";
 import { clearTeamTree } from "../../lib/team-surface-store";
 import { resetStripSlotsForTests } from "../../stores/strip-slots-store";
-import type { WorkspaceGroup } from "../../lib/workspace-groups";
+import type { WorkspaceGroup } from "../../lib/named-groups";
 import { strip } from "../open-work-strip.test-state";
 
 export const TEAM = "acme:delivery";
@@ -59,7 +59,9 @@ export function seedStrip(
     workspaces: { [TEAM]: workspaces },
     softClosedWorkspaces: {},
     activeWorkspace: { [TEAM]: opts.active ?? workspaces[0]?.id ?? "" },
-    customGroupsByTeam: { [TEAM]: opts.groups ?? [] },
+    // The strip's groups are the named ones, which show with tiles on.
+    namedGroupsByTeam: { [TEAM]: opts.groups ?? [] },
+    terminalLayout: { ...useViewerStore.getState().terminalLayout, tiles: true },
     trayOrderByTeam: {},
   });
 }

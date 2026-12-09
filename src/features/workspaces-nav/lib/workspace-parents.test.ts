@@ -13,7 +13,7 @@ import {
   rollUp,
   sameParents,
   sanitizeDrillByRepo,
-  sanitizeMigratedRepos,
+  sanitizeMigratedTeams,
   sanitizeParentsByRepo,
   setParent,
   subtreeOf,
@@ -131,9 +131,9 @@ describe("saved placements", () => {
       }),
     ).toEqual({ "acme/ctx": { b: "a" } });
     expect(sanitizeParentsByRepo(undefined)).toEqual({});
-    expect(sanitizeMigratedRepos({ "acme/ctx": true, other: false, bad: "yes" })).toEqual({
-      "acme/ctx": true,
-    });
+    expect(
+      sanitizeMigratedTeams({ "acme/ctx:one": true, "acme/ctx": true, "a:b": false, c: "yes" }),
+    ).toEqual({ "acme/ctx:one": true });
   });
 
   it("compares placements by entries", () => {

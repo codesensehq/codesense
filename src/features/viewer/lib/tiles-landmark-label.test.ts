@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { ViewerState, Workspace } from "@/shared/stores/viewer-store";
 
 import { tilesLandmarkLabel } from "./tiles-landmark-label";
-import { customRailKey } from "./workspace-groups";
+import { customRailKey } from "./named-groups";
 
 const TEAM = "acme:default";
 const story = { id: "ws-1", kind: "story", storyId: "AB-12" } as Workspace;

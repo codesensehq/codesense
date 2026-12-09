@@ -24,7 +24,7 @@ import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer
 import { groupCommit, groupReveal } from "@/tauri/commands";
 
 import { shownGroupId, switchToGroup, switchToGroupKey } from "../lib/group-menu";
-import { customRailKey } from "../lib/workspace-groups";
+import { customRailKey } from "../lib/named-groups";
 import { GroupMenuButton } from "./group-menu-button";
 import { TEAM, seedStrip, storyWs } from "./test-utils/open-work-strip";
 

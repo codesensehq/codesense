@@ -816,28 +816,3 @@ mod dashboard_policy_tests {
         );
     }
 }
-
-pub(crate) fn save_workspace_groups(
-    app: &tauri::AppHandle,
-    principal: &str,
-    team: &str,
-    groups: serde_json::Value,
-    revision: u64,
-) -> Result<(), String> {
-    profile_workspace::save_groups(&app_state_path(app)?, principal, team, groups, revision)
-}
-#[tauri::command]
-pub async fn workspace_group_edit(
-    app: tauri::AppHandle,
-    team_key: String,
-    edit: serde_json::Value,
-    expected_principal: Option<String>,
-) -> Result<serde_json::Value, String> {
-    super::interactive_gate::InteractiveGate::admit("workspace_group_edit")
-        .map_err(|e| e.to_string())?;
-    let expected = expected_principal.ok_or("Choose a local profile before editing groups")?;
-    await_blocking("workspace_group_edit", move || {
-        crate::mcp::workspace_groups::apply(&app, &team_key, edit, Some(&expected))
-    })
-    .await
-}

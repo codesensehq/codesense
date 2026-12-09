@@ -332,9 +332,10 @@ describe("needs-you parity on the 14:02 sample day", () => {
           }),
         ),
       },
-      customGroupsByTeam: {
+      namedGroupsByTeam: {
         [teamKey]: groups.map((chip, i) => ({ id: `g${i}`, name: chip.name, workspaceIds: [] })),
       },
+      terminalLayout: { ...useViewerStore.getState().terminalLayout, tiles: true },
     });
     const view = (await invoke("live_hub_subscribe", {
       topic: "needsYou",

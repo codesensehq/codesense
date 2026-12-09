@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { railInfo } from "./group-workspaces-by-epic";
-import { customRailKey } from "./workspace-groups";
+import { customRailKey } from "./named-groups";
 import type { ViewerState } from "@/shared/stores/viewer-store";
 import { buildTeamKey, NO_TEAM_SENTINEL, parseTeamKey } from "@/shared/lib/team-key";
 import type { Org } from "@/shared/types/domain";
@@ -14,7 +14,7 @@ type Inputs = Pick<
   | "workspaceOrderByTeam"
   | "trayBaseOrderByTeam"
   | "railKeyByWorkspaceId"
-  | "customGroupsByTeam"
+  | "namedGroupsByTeam"
 >;
 
 /** These remain workspace-owned inputs; the hub applies their shared order to agent groups. */
@@ -61,11 +61,11 @@ export function agentListMirrorInputs(
           [
             ...new Set([
               ...Object.values(state.railKeyByWorkspaceId[team] ?? {}),
-              ...(state.customGroupsByTeam?.[team] ?? []).map((g) => customRailKey(g.id)),
+              ...(state.namedGroupsByTeam?.[team] ?? []).map((g) => customRailKey(g.id)),
             ]),
           ].map((key) => ({
             railKey: key,
-            ...railInfo(team, key, state.customGroupsByTeam?.[team]),
+            ...railInfo(team, key, state.namedGroupsByTeam?.[team]),
           })),
         ]),
       ),

@@ -97,15 +97,12 @@ const GROUPS = [
   { id: "triage", name: "Morning triage", workspaceIds: [] },
   { id: "build", name: "Build afternoon", workspaceIds: [] },
 ];
-const edit = vi.fn();
-
 beforeEach(() => {
   resetStrip();
   resetTileKeysForTests();
-  edit.mockReset();
   resetStatusLineForTests();
   seedStrip([storyWs("1"), storyWs("2")], { groups: GROUPS });
-  useViewerStore.setState({ trayMode: {}, editWorkspaceGroup: edit });
+  useViewerStore.setState({ trayMode: {} });
 });
 
 describe("the group menu and ⌃⌘ keys with the tiles flag", () => {
@@ -120,10 +117,7 @@ describe("the group menu and ⌃⌘ keys with the tiles flag", () => {
     for (const key of keys) expect(key.available?.(), key.id).toBe(false);
     expect(await switchToGroup(TEAM, "build")).toBe(false);
     expect(await saveAsGroup(TEAM, "Review")).toBeNull();
-    expect(edit).not.toHaveBeenCalled();
     expect(shownGroupId(TEAM)).toBeNull();
-    // Today's groups are untouched.
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toEqual(GROUPS);
   });
 
   it("on: the menu shows on the strip, the keys are live and a switch shows the group", async () => {

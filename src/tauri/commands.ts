@@ -10954,16 +10954,6 @@ export function dismissAgentMark(
   return invoke("dismiss_agent_mark", { sessionId, crashId, requestId, ...frame });
 }
 
-export const workspaceGroupEdit = async (
-  teamKey: string,
-  edit: import("@/features/viewer/lib/workspace-groups").GroupEdit,
-) =>
-  invoke<import("@/features/viewer/lib/workspace-groups").GroupResult>("workspace_group_edit", {
-    teamKey,
-    edit,
-    expectedPrincipal: await rendererPrincipal(),
-  });
-
 export interface RoutineCommandPreview {
   argv: string[];
   error: string | null;

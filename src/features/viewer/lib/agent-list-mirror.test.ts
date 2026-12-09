@@ -9,7 +9,7 @@ const inputs = () => ({
   workspaceOrderByTeam: {},
   trayBaseOrderByTeam: {},
   railKeyByWorkspaceId: {},
-  customGroupsByTeam: {},
+  namedGroupsByTeam: {},
 });
 const org = (slug: string, display_name: string, teams: string[]) => ({
   slug,
@@ -68,12 +68,12 @@ it("mirrors team display names for host-owned heads", () => {
   });
 });
 
-it("mirrors workspace group labels and membership independently of pane scope", () => {
+it("mirrors named group labels and membership independently of pane scope", () => {
   const state = inputs();
   const result = agentListMirrorInputs({
     ...state,
     railKeyByWorkspaceId: { "zoo:dev": { ws: " group:focus" } },
-    customGroupsByTeam: { "zoo:dev": [{ id: "focus", name: "Focus", workspaceIds: ["ws"] }] },
+    namedGroupsByTeam: { "zoo:dev": [{ id: "focus", name: "Focus", workspaceIds: ["ws"] }] },
   });
   expect(result.agentPane.openTeams).toEqual(state.openedTeams);
   expect(result.agentPane.railKeys).toEqual({ "zoo:dev": { ws: " group:focus" } });

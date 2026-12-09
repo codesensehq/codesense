@@ -7,7 +7,7 @@
  * Home is the team's flat foreground (no rail); a named group is its custom rail.
  */
 import { layoutFileRef, type LayoutTarget } from "@/shared/stores/layout-store-client";
-import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/workspace-groups";
+import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
 import { windowSetLayout } from "@/tauri/commands";
 
 type ForegroundTarget = Extract<LayoutTarget, { kind: "foreground" }>;

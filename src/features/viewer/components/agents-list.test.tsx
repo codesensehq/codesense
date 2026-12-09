@@ -389,7 +389,7 @@ let workspaceOrderState: Record<string, string[]> = {};
 // The tray's epic groups, by team and workspace id.
 let trayModesMock: Record<string, "flat" | "grouped"> = {};
 let railKeysMock: Record<string, Record<string, string>> = {};
-let customGroupsMock: Record<string, import("../lib/workspace-groups").WorkspaceGroup[]> = {};
+let namedGroupsMock: Record<string, import("../lib/named-groups").WorkspaceGroup[]> = {};
 const reorderWorkspace = vi.fn(
   (teamKey: string, id: string, place: { before: string } | { after: string }) => {
     const next = orderLib.moveInOrder(
@@ -443,7 +443,7 @@ const storeState = () => ({
   workspaceOrderByTeam: workspaceOrderState,
   trayBaseOrderByTeam: {},
   railKeyByWorkspaceId: railKeysMock,
-  customGroupsByTeam: customGroupsMock,
+  namedGroupsByTeam: namedGroupsMock,
   trayMode: trayModesMock,
   reorderWorkspace,
   activeWorkspace: activeWorkspaceMock,
@@ -897,7 +897,7 @@ beforeEach(() => {
   progressBySessionMock = {};
   workspaceOrderState = {};
   railKeysMock = {};
-  customGroupsMock = {};
+  namedGroupsMock = {};
   trayModesMock = {};
   scrollAreaPx = 4000;
   useAgentStateStore.setState({
@@ -8824,10 +8824,10 @@ describe("Manager view receiving fleet", () => {
       client.mockRestore();
     }
   });
-  it("shares custom group names and membership with both fleet views, with no group scope", async () => {
+  it("shares named group names and membership with both fleet views, with no group scope", async () => {
     fleet();
     trayModesMock = { "team-1": "grouped" };
-    customGroupsMock = {
+    namedGroupsMock = {
       "team-1": [
         { id: "release", name: "Release checks", workspaceIds: ["ws-b"] },
         { id: "empty", name: "Empty checks", workspaceIds: [] },
@@ -8853,11 +8853,11 @@ describe("Manager view receiving fleet", () => {
       "epic",
     );
     expect(screen.getByRole("heading", { name: "Ungrouped" })).toBeInTheDocument();
-    customGroupsMock = {
+    namedGroupsMock = {
       "team-1": [
-        { ...customGroupsMock["team-1"][0], name: "Ship checks", workspaceIds: ["ws-c"] },
-        customGroupsMock["team-1"][1],
-        customGroupsMock["team-1"][2],
+        { ...namedGroupsMock["team-1"][0], name: "Ship checks", workspaceIds: ["ws-c"] },
+        namedGroupsMock["team-1"][1],
+        namedGroupsMock["team-1"][2],
       ],
     };
     railKeysMock = {
@@ -8883,8 +8883,8 @@ describe("Manager view receiving fleet", () => {
       expect(screen.queryByTestId("agents-no-match")).toBeNull();
     }
     expect(JSON.stringify(agentIdentity)).toBe(identities);
-    expect(customGroupsMock["team-1"][0].workspaceIds).toEqual(["ws-c"]);
-    customGroupsMock = {};
+    expect(namedGroupsMock["team-1"][0].workspaceIds).toEqual(["ws-c"]);
+    namedGroupsMock = {};
     railKeysMock = {
       "team-1": {
         "ws-a": "pre-beta-fixes",

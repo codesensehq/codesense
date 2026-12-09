@@ -296,35 +296,9 @@ it("an MCP nav source reveals Changes and its removable chip, ignoring other len
 });
 
 describe("MCP group snapshots", () => {
-  it("replaces the group list, rebuilds tiles immediately, and ignores older deliveries", () => {
-    const teamKey = "groups:event";
-    const workspace = { id: "a", kind: "story" as const, cwd: "/a", status: "ready" as const };
-    useViewerStore.setState({
-      workspaces: { [teamKey]: [workspace] },
-      softClosedWorkspaces: {},
-      customGroupsByTeam: {},
-      railKeyByWorkspaceId: {},
-      trayMode: { [teamKey]: "grouped" },
-      activeWorkspace: { [teamKey]: "a" },
-      selectedEpicDirName: { [teamKey]: "" },
-    });
+  it("no longer listens for the old group snapshots", () => {
     renderHook(() => useMcpActions());
-    const emit = handlers.get("mcp:workspace-groups-changed")!;
-    act(() =>
-      emit({
-        payload: {
-          teamKey,
-          revision: 500,
-          groups: [{ id: "g", name: "Release checks", workspaceIds: ["a"] }],
-        },
-      }),
-    );
-    expect(useViewerStore.getState().railKeyByWorkspaceId[teamKey].a).toBe(" group:g");
-    expect(useViewerStore.getState().selectedEpicDirName[teamKey]).toBe(" group:g");
-    act(() => emit({ payload: { teamKey, revision: 499, groups: [] } }));
-    expect(useViewerStore.getState().customGroupsByTeam[teamKey][0].name).toBe("Release checks");
-    act(() => emit({ payload: { teamKey, revision: 501, groups: [] } }));
-    expect(useViewerStore.getState().railKeyByWorkspaceId[teamKey].a).toBe("");
+    expect(handlers.has("mcp:workspace-groups-changed")).toBe(false);
   });
 });
 

@@ -26,7 +26,7 @@ vi.mock("./shell-layout", () => ({
   layoutRefOf: async (t: { railKey: string | null }) => `acme:fg-${t.railKey ?? "home"}`,
 }));
 
-import { customRailKey } from "@/features/viewer/lib/workspace-groups";
+import { customRailKey } from "@/features/viewer/lib/named-groups";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 

@@ -39,8 +39,6 @@ vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), succe
 import {
   selectActiveTerminalTab,
   selectExpandedWorkspaceId,
-  expandedWorkspaceId,
-  activeForegroundTiles,
   shouldRenderTabGrid,
   useViewerStore,
   type Workspace,
@@ -74,7 +72,6 @@ function seed(tabs: string[], opts: { alone?: boolean } = {}) {
   useViewerStore.setState({
     foregroundLayout: {},
     foregroundLayoutByRail: {},
-    customGroupsByTeam: {},
     railKeyByWorkspaceId: {},
     selectedEpicDirName: {},
     trayMode: {},
@@ -254,57 +251,5 @@ describe("⌘⌥G belongs to group chat", () => {
     fireEvent.keyDown(el, { key: "©", code: "KeyG", metaKey: true, altKey: true });
     await settle();
     expect(view()).toBe("workspaces");
-  });
-});
-
-describe("expansion within a custom workspace group", () => {
-  it("uses the selected group's lone foreground tile, then keeps flat mode unchanged", async () => {
-    seed(["t1", "t2", "t3"]);
-    act(() =>
-      s().applyWorkspaceGroups({
-        teamKey: TEAM,
-        revision: 700,
-        groups: [{ id: "one", name: "Release checks", workspaceIds: [WS] }],
-      }),
-    );
-    useViewerStore.setState({
-      trayMode: { [TEAM]: "grouped" },
-      selectedEpicDirName: { [TEAM]: " group:one" },
-    });
-    render(<TerminalArea />);
-    expect(activeForegroundTiles(s(), TEAM).map((w) => w.id)).toEqual([WS]);
-    expect(expandedWorkspaceId(s(), TEAM)).toBe(WS);
-    await pressExpand();
-    expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(true);
-    await pressExpand();
-    expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(false);
-    expect(activeForegroundTiles(s(), TEAM).map((w) => w.id)).toEqual([WS]);
-    act(() => s().setTrayMode(TEAM, "flat"));
-    expect(expandedWorkspaceId(s(), TEAM)).toBeNull();
-    expect(activeForegroundTiles(s(), TEAM).map((w) => w.id)).toEqual([WS, OTHER]);
-  });
-  it("steps workspace, expanded and all-tabs views inside a two-member group", async () => {
-    seed(["t1", "t2", "t3"]);
-    const outside = story("outside");
-    useViewerStore.setState({ workspaces: { [TEAM]: [...s().workspaces[TEAM], outside] } });
-    seedTerminalTabs(TEAM, outside.id, ["outside-tab"]);
-    act(() =>
-      s().applyWorkspaceGroups({
-        teamKey: TEAM,
-        revision: 701,
-        groups: [{ id: "two", name: "Checks", workspaceIds: [WS, OTHER] }],
-      }),
-    );
-    useViewerStore.setState({
-      trayMode: { [TEAM]: "grouped" },
-      selectedEpicDirName: { [TEAM]: " group:two" },
-    });
-    render(<TerminalArea />);
-    for (const expected of ["expanded", "allTabs", "expanded", "workspaces"]) {
-      await pressExpand();
-      expect(view()).toBe(expected);
-      expect(activeForegroundTiles(s(), TEAM).map((w) => w.id)).toEqual([WS, OTHER]);
-    }
-    expect(s().workspaces[TEAM].some((w) => w.id === "outside")).toBe(true);
   });
 });

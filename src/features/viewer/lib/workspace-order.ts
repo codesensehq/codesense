@@ -15,7 +15,7 @@
 
 import type { SoftClosedWorkspace, Workspace } from "@/shared/stores/viewer-store";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
-import { CUSTOM_RAIL_PREFIX } from "./workspace-groups";
+import { CUSTOM_RAIL_PREFIX } from "./named-groups";
 import { trayWorkspaceOrder } from "./group-workspaces-by-epic";
 
 /** Where a moved workspace lands: just before or just after another workspace of its team. */

@@ -14,9 +14,8 @@
  * - Choosing or focusing a workspace outside the group that shows goes back to the view the first
  *   switch left, and focus stays where the person put it.
  *
- * The groups are the window's own with tiles on (`namedGroupsByTeam`): Save as, Rename and Delete
- * never write today's groups (`workspace_group_edit`, `save_workspace_groups`). A group's tiles
- * are saved to its group file through `group_commit`.
+ * The groups are the window's own with tiles on (`namedGroupsByTeam`). A group's tiles are saved
+ * to its group file through `group_commit`.
  */
 import { getActiveTeamKey, teamKeyHasTeam } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -44,7 +43,7 @@ import {
   validateGroupEdit,
   type GroupEdit,
   type WorkspaceGroup,
-} from "./workspace-groups";
+} from "./named-groups";
 
 export const GROUP_NAME_MAX = 40;
 /** How many groups hold a ⌃⌘ key, one per `viewer.switch-group-N`. */

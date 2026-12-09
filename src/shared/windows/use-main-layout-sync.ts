@@ -11,7 +11,7 @@
 import { useEffect } from "react";
 
 import { leaveShown } from "@/features/viewer/lib/group-menu";
-import { customGroupId } from "@/features/viewer/lib/workspace-groups";
+import { customGroupId } from "@/features/viewer/lib/named-groups";
 import { MAIN_WINDOW_LABEL } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { useActiveTeamKey } from "@/shared/lib/team-key";

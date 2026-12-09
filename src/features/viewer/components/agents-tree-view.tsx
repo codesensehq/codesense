@@ -505,7 +505,7 @@ export function AgentsTreeView({
   const reorderWorkspace = useViewerStore((st) => st.reorderWorkspace);
   // The tray's epic groups, so a newly opened workspace lands beside its own epic as it does there.
   const railKeys = useViewerStore((st) => st.railKeyByWorkspaceId);
-  const customGroups = useViewerStore((st) => st.customGroupsByTeam);
+  const namedGroups = useViewerStore((st) => st.namedGroupsByTeam);
   const trayModes = useViewerStore((st) => st.trayMode);
   const orderIdsByTeam = useMemo(() => {
     const out: Record<string, string[]> = {};
@@ -643,7 +643,7 @@ export function AgentsTreeView({
         filtering: plan.freezesFolds,
         workspaceOrder: orderIdsByTeam,
         workspaceRails: railKeys,
-        customGroups,
+        namedGroups,
         groupedTeams: trayModes,
         dragging:
           draggingTeam !== null && draggingId !== null
@@ -663,7 +663,7 @@ export function AgentsTreeView({
       orderIdsByTeam,
       railKeys,
       trayModes,
-      customGroups,
+      namedGroups,
       draggingTeam,
       draggingId,
     ],

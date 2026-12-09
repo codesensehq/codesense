@@ -8,6 +8,7 @@ import {
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import { loadLegacyGroups, resetLegacyGroupsForTests } from "./legacy-groups";
 import {
   migrateWorkspaceGroups,
   moveWorkspace,
@@ -25,11 +26,11 @@ async function named(name: string): Promise<string> {
 
 beforeEach(() => {
   resetNamedWorkspacesForTests();
+  resetLegacyGroupsForTests();
   useViewerStore.setState({
     workspaceParentsByRepo: {},
     workspaceParentsMigrated: {},
     workspaceDrillByRepo: {},
-    customGroupsByTeam: {},
     workspaces: {},
   });
 });
@@ -77,22 +78,21 @@ describe("removeFromTree", () => {
 
 describe("migrateWorkspaceGroups", () => {
   const groups = (...ids: string[]) => [{ id: "g1", name: "Checkout", workspaceIds: ids }];
+  const migrated = () => useViewerStore.getState().workspaceParentsMigrated;
 
-  it("makes a closed, saved workspace per group, places the members, and flags the repo", async () => {
+  it("makes a closed, saved workspace per group with its name and members, and flags the team", async () => {
     const [m1, m2] = [await named("One"), await named("Two")];
-    useViewerStore.setState({ customGroupsByTeam: { [TEAM]: groups(m1, m2) } });
+    loadLegacyGroups({ [TEAM]: groups(m1, m2) });
     await migrateWorkspaceGroups(TEAM);
     const parent = namedWorkspaceRows().find((r) => r.name === "Checkout")!;
     expect(parent).toMatchObject({ open: false });
     expect(parentMapOf(TEAM)).toEqual({ [m1]: parent.id, [m2]: parent.id });
-    expect(useViewerStore.getState().workspaceParentsMigrated).toEqual({ "acme/ctx": true });
-    // The groups' own data stays for rollback.
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toEqual(groups(m1, m2));
+    expect(migrated()).toEqual({ [TEAM]: true });
   });
 
   it("runs once: a second call makes nothing", async () => {
     const m1 = await named("One");
-    useViewerStore.setState({ customGroupsByTeam: { [TEAM]: groups(m1) } });
+    loadLegacyGroups({ [TEAM]: groups(m1) });
     await migrateWorkspaceGroups(TEAM);
     const count = namedWorkspaceRows().length;
     await migrateWorkspaceGroups(TEAM);
@@ -101,13 +101,42 @@ describe("migrateWorkspaceGroups", () => {
 
   it("names a second team's clashing group after the team", async () => {
     const [m1, m2] = [await named("One"), await named("Two")];
-    useViewerStore.setState({
-      customGroupsByTeam: { [TEAM]: groups(m1), [OTHER_TEAM]: groups(m2) },
-    });
+    loadLegacyGroups({ [TEAM]: groups(m1), [OTHER_TEAM]: groups(m2) });
     await migrateWorkspaceGroups(TEAM);
     expect(namedWorkspaceRows().map((r) => r.name)).toEqual(
       expect.arrayContaining(["Checkout", "Checkout (web)"]),
     );
+    expect(migrated()).toEqual({ [TEAM]: true, [OTHER_TEAM]: true });
+  });
+
+  it("flags no team before its groups were read", async () => {
+    await migrateWorkspaceGroups(TEAM);
+    expect(migrated()).toEqual({});
+  });
+
+  it("flags a team with no groups once the saved state was read, and makes nothing", async () => {
+    const m1 = await named("One");
+    loadLegacyGroups({}, true);
+    await migrateWorkspaceGroups(TEAM);
+    expect(migrated()).toEqual({ [TEAM]: true });
+    expect(namedWorkspaceRows().map((r) => r.id)).toEqual([m1]);
+    expect(parentMapOf(TEAM)).toEqual({});
+  });
+
+  it("runs a team flagged by an older version for its whole repo", async () => {
+    const m1 = await named("One");
+    useViewerStore.setState({ workspaceParentsMigrated: { "acme/ctx": true } });
+    loadLegacyGroups({ [TEAM]: groups(m1) }, true);
+    await migrateWorkspaceGroups(TEAM);
+    expect(namedWorkspaceRows().some((r) => r.name === "Checkout")).toBe(true);
+    expect(migrated()[TEAM]).toBe(true);
+  });
+
+  it("serializes concurrent runs of a repo, so a group is made once", async () => {
+    const m1 = await named("One");
+    loadLegacyGroups({ [TEAM]: groups(m1) });
+    await Promise.all([migrateWorkspaceGroups(TEAM), migrateWorkspaceGroups(OTHER_TEAM)]);
+    expect(namedWorkspaceRows().filter((r) => r.name === "Checkout")).toHaveLength(1);
   });
 });
 

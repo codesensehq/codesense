@@ -16,7 +16,7 @@
  */
 import { toast } from "sonner";
 
-import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/workspace-groups";
+import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
 import { windowOpen } from "@/tauri/commands";

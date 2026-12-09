@@ -70,7 +70,7 @@ import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
 import { openFileInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import { shownGroupIdIn } from "@/features/viewer/lib/group-menu";
-import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/workspace-groups";
+import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import { homeTarget, openInNewWindow, openRows } from "@/shared/windows/open-in-new-window";

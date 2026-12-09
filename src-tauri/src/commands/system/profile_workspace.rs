@@ -71,9 +71,7 @@ const VIEWER: &[&str] = &[
     "softClosedWorkspaces",
     // The shared order of a team's workspaces (tray pills and Agents pane cards) goes with them.
     "workspaceOrderByTeam",
-    "customGroupsByTeam",
     "namedGroupsByTeam",
-    "workspaceGroupVersionsByTeam",
     // Where a workspace sits in the Workspaces list, by context repo, and the repos whose groups
     // were already turned into parents.
     "workspaceParentsByRepo",
@@ -90,6 +88,9 @@ const VIEWER: &[&str] = &[
     "terminalTabGridSizes",
     "openedTeams",
 ];
+// The old flat workspace groups and their versions: no longer kept. A load still returns them so
+// the viewer can turn them into nested workspaces once; the next save drops them.
+const RETIRED_VIEWER: &[&str] = &["customGroupsByTeam", "workspaceGroupVersionsByTeam"];
 // Pre-v15 saves still need these fields attributed to their original profile
 // before the frontend's one-time cliChrome seed. They are never global settings.
 const LEGACY_VIEWER: &[&str] = &[
@@ -384,17 +385,10 @@ pub(super) fn save_value(
         merge_fields(&mut merged, &workspace);
         workspace = merged;
     }
-    // Reconciliation accepts a complete snapshot, after patch deletions resolve.
-    let mut viewer = workspace
-        .get("viewer")
-        .cloned()
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    crate::mcp::workspace_groups::reconcile_snapshot(
-        &disk[STORAGE][principal]["viewer"],
-        &mut viewer,
-    );
-    if viewer.as_object().is_some_and(|fields| !fields.is_empty()) {
-        workspace["viewer"] = viewer;
+    if let Some(viewer) = workspace.get_mut("viewer").and_then(Value::as_object_mut) {
+        for key in RETIRED_VIEWER {
+            viewer.remove(*key);
+        }
     }
     disk[STORAGE][principal] = workspace;
     for (key, value) in incoming.as_object().expect("validated object") {
@@ -404,6 +398,11 @@ pub(super) fn save_value(
             } else {
                 disk[key] = value.clone();
             }
+        }
+    }
+    if let Some(viewer) = disk.get_mut("viewer").and_then(Value::as_object_mut) {
+        for key in RETIRED_VIEWER {
+            viewer.remove(*key);
         }
     }
     write(path, &disk)?;
@@ -463,95 +462,53 @@ pub(crate) fn prefs_view(value: &Value, principal: Option<&str>) -> Value {
     }
 }
 
-pub(super) fn save_groups(
-    path: &Path,
-    principal: &str,
-    team: &str,
-    groups: Value,
-    revision: u64,
-) -> Result<(), String> {
-    let _io = crate::shared::lock_ext::lock_named(&IO, "app-state I/O")
-        .map_err(|_| "Workspace state unavailable")?;
-    let mut disk = read(path)?;
-    prepare(&mut disk, Some(principal));
-    if !disk[STORAGE][principal].is_object() {
-        disk[STORAGE][principal] = serde_json::json!({});
-    }
-    if !disk[STORAGE][principal]["viewer"].is_object() {
-        disk[STORAGE][principal]["viewer"] = serde_json::json!({});
-    }
-    if !disk[STORAGE][principal]["viewer"]["customGroupsByTeam"].is_object() {
-        disk[STORAGE][principal]["viewer"]["customGroupsByTeam"] = serde_json::json!({});
-    }
-    disk[STORAGE][principal]["viewer"]["customGroupsByTeam"][team] = groups;
-    if !disk[STORAGE][principal]["viewer"]["workspaceGroupVersionsByTeam"].is_object() {
-        disk[STORAGE][principal]["viewer"]["workspaceGroupVersionsByTeam"] = serde_json::json!({});
-    }
-    disk[STORAGE][principal]["viewer"]["workspaceGroupVersionsByTeam"][team] =
-        serde_json::json!(revision);
-    write(path, &disk)
-}
 #[cfg(test)]
 mod tests {
     #[test]
-    fn closing_a_team_with_a_field_patch_removes_its_versioned_groups() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        save(
-            &path,
-            "41",
-            r#"{"viewer":{"openedTeams":["a:one","b:two"],"workspaces":{"a:one":[],"b:two":[]}}}"#,
-        )
-        .unwrap();
-        let groups = serde_json::json!([{"id":"g","name":"Checks","workspaceIds":[]}]);
-        save_groups(&path, "41", "a:one", groups.clone(), 7).unwrap();
-        save_groups(&path, "41", "b:two", groups.clone(), 9).unwrap();
-
-        save_value(&path, "41", r#"{"viewer":{"openedTeams":["b:two"],"workspaces":{"a:one":null},"customGroupsByTeam":{"a:one":null},"workspaceGroupVersionsByTeam":{"a:one":null}}}"#, true).unwrap();
-
-        let restored: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
-        for field in [
-            "workspaces",
-            "customGroupsByTeam",
-            "workspaceGroupVersionsByTeam",
-        ] {
-            assert!(
-                restored["viewer"][field].get("a:one").is_none(),
-                "closed team survives in {field}"
-            );
-        }
-        assert_eq!(restored["viewer"]["customGroupsByTeam"]["b:two"], groups);
-        assert_eq!(
-            restored["viewer"]["workspaceGroupVersionsByTeam"]["b:two"],
-            9
-        );
-    }
-
-    #[test]
-    fn custom_groups_are_profile_scoped_and_stale_renderer_saves_cannot_erase_them() {
+    fn old_workspace_groups_load_once_and_the_next_save_drops_them() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
         let groups =
             serde_json::json!([{"id":"g","name":"Release checks","workspaceIds":["closed-story"]}]);
-        save_groups(&path, "41", "a:one", groups.clone(), 7).unwrap();
-        save(&path,"41",r#"{"viewer":{"openedTeams":["a:one"],"customGroupsByTeam":{"a:one":[]},"namedGroupsByTeam":{"a:one":[{"id":"n","name":"Morning","workspaceIds":[]}]},"workspaceGroupVersionsByTeam":{"a:one":6}}}"#).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::json!({
+                "viewer": {"settings": {"theme": "dark"}, "customGroupsByTeam": {"a:one": groups}},
+                "localProfileWorkspacesV1": {"41": {"viewer": {
+                    "openedTeams": ["a:one"],
+                    "customGroupsByTeam": {"a:one": groups},
+                    "workspaceGroupVersionsByTeam": {"a:one": 7},
+                    "namedGroupsByTeam": {"a:one": [{"id":"n","name":"Morning","workspaceIds":[]}]},
+                }}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+
         let first: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
         assert_eq!(first["viewer"]["customGroupsByTeam"]["a:one"], groups);
-        assert_eq!(first["viewer"]["namedGroupsByTeam"]["a:one"][0]["name"], "Morning");
-        let other: Value = serde_json::from_str(&load(&path, Some("42")).unwrap()).unwrap();
-        assert!(other["viewer"].get("customGroupsByTeam").is_none());
-        assert!(other["viewer"].get("namedGroupsByTeam").is_none());
-        assert!(other["viewer"]
-            .get("workspaceGroupVersionsByTeam")
-            .is_none());
-        save(
+        assert_eq!(first["viewer"]["workspaceGroupVersionsByTeam"]["a:one"], 7);
+
+        save_value(
             &path,
-            "42",
-            r#"{"viewer":{"customGroupsByTeam":{"b:two":[]}}}"#,
+            "41",
+            r#"{"viewer":{"openedTeams":["a:one","b:two"]}}"#,
+            true,
         )
         .unwrap();
         let again: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
-        assert_eq!(again["viewer"]["customGroupsByTeam"]["a:one"], groups);
+        for field in RETIRED_VIEWER {
+            assert!(
+                again["viewer"].get(*field).is_none(),
+                "{field} survived a save"
+            );
+        }
+        assert_eq!(
+            again["viewer"]["namedGroupsByTeam"]["a:one"][0]["name"],
+            "Morning"
+        );
+        assert_eq!(again["viewer"]["openedTeams"][1], "b:two");
+        assert_eq!(again["viewer"]["settings"]["theme"], "dark");
     }
 
     use super::*;
@@ -622,20 +579,6 @@ mod tests {
         assert_eq!(cached_policy(&path, "41"), Some(expected.clone()));
         let loaded: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
         assert_eq!(loaded["dashboardPolicy"], expected);
-    }
-
-    #[test]
-    fn save_groups_refreshes_the_kept_dashboard_policy() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        write_policy(&path, serde_json::json!({"preset": "open"}));
-        load(&path, Some("41")).unwrap();
-        write_policy(&path, serde_json::json!({"preset": "team-safe"}));
-        save_groups(&path, "41", "a:one", serde_json::json!([]), 1).unwrap();
-        assert_eq!(
-            cached_policy(&path, "41"),
-            Some(serde_json::json!({"preset": "team-safe"}))
-        );
     }
 
     #[test]
