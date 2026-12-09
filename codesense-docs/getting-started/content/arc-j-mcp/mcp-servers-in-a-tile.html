@@ -222,6 +222,48 @@ cs.subscribe('records', {collection: 'mcp-gmail-inbox', onChange: render})
         </p>
       </section>
 
+      <section
+        data-search="Apps: app packages, app.yaml, headless sync, app_list, app_validate, read_tools, enabled"
+        id="apps"
+      >
+        <h2>Apps: sync without a tile</h2>
+        <p>
+          An app is a folder <code>apps/&lt;id&gt;/</code> in your Private content or a team's
+          content, with an <code>app.yaml</code> that names its MCP server, the read tools its sync
+          may call, and the records collections it keeps. CodeSense runs each app's sync on its
+          own, every few minutes, whether or not any tile is open.
+        </p>
+        <ul>
+          <li>
+            An app syncs only while its <code>&lt;id&gt;-sync</code> collection has a
+            <code>settings</code> record with <code>enabled: true</code>. Write it with
+            <code>records_create</code>, or set it back to <code>false</code> to stop.
+          </li>
+          <li>
+            Its sync calls only the tools <code>app.yaml</code> lists in <code>read_tools</code>,
+            and only those the server marks read-only or the server's entry lists in its own
+            <code>read_tools</code> in <code>config/mcp-servers.yml</code>. It never reaches a
+            tool that changes anything.
+          </li>
+          <li>
+            After each run, the <code>status</code> record in the same collection says
+            <code>ok</code>, <code>needs-login</code>, <code>needs-approval</code>,
+            <code>needs-setup</code> or <code>error</code>, with what to do. A failing app waits
+            longer each time, up to 30 minutes. The status never holds a token, a URL or any
+            content from the server.
+          </li>
+          <li>
+            <code>app_list</code> shows each app, whether it is valid and on, and its last status.
+            <code>app_validate</code> with the app's folder name lists every problem in its
+            <code>app.yaml</code>. An app with a problem keeps no collections and never runs.
+          </li>
+        </ul>
+        <p>
+          The <code>&lt;id&gt;-sync</code> collection is local state on this Mac: the switch, the
+          last status and where each sync left off.
+        </p>
+      </section>
+
       <p style="margin-top: 24px">
         <a href="./index.html">← Arc J index</a> · Previous:
         <a href="./adding-the-mcp-to-your-agent.html">Adding the MCP to your agent</a>

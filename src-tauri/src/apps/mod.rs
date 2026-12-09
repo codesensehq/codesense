@@ -3,14 +3,22 @@
 //! engine runs the same way, with no per-app native code. `design/SV-APPS/app-spec.md` is the
 //! spec.
 //!
-//! This module finds packages and reads their manifests ([`discover`]), and gives the records
-//! loader the collections each valid package declares ([`app_collections`]). A package that
-//! fails validation declares nothing; `app_validate` says why.
+//! This module finds packages and reads their manifests ([`discover`]), gives the records
+//! loader the collections each valid package declares ([`app_collections`]), and runs each
+//! enabled app's connector headless ([`runner`], started by [`spawn`]). A package that fails
+//! validation declares nothing and never runs; `app_validate` says why.
 pub(crate) mod manifest;
+pub(crate) mod runner;
+#[cfg(test)]
+mod runner_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) mod upstream;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{json, Value};
 
 use crate::context_repo::caller_scope::CallerScope;
 use crate::records::schema::{guarded_path, Collection, Scope};
@@ -24,6 +32,7 @@ pub(crate) const APPS_DIR: &str = "content/apps";
 pub(crate) struct Package {
     /// The package folder's name.
     pub(crate) folder: String,
+    pub(crate) dir: PathBuf,
     /// The manifest when it parsed and passed every rule; the findings otherwise.
     pub(crate) manifest: Result<Manifest, Vec<Finding>>,
 }
@@ -54,7 +63,11 @@ pub(crate) fn read_package(dir: &Path, scope: Scope) -> Package {
             findings if findings.is_empty() => Ok(manifest),
             findings => Err(findings),
         });
-    Package { folder, manifest }
+    Package {
+        folder,
+        dir: dir.to_path_buf(),
+        manifest,
+    }
 }
 
 /// The packages under `root` that `caller` may see, sorted by folder. A folder without an
@@ -113,4 +126,164 @@ pub(crate) fn app_collections(
             collections.into_iter().map(move |c| (declarer.clone(), c))
         })
         .collect()
+}
+
+use crate::records::binding::Binding;
+
+/// Every package `binding` can see: Private first, then the team's.
+fn packages(binding: &Binding) -> Vec<(Scope, Package)> {
+    let roots = std::iter::once((binding.private_root.as_path(), Scope::Private)).chain(
+        binding
+            .team_root
+            .iter()
+            .map(|root| (root.as_path(), Scope::Team)),
+    );
+    roots
+        .flat_map(|(root, scope)| {
+            discover(root, scope, &binding.caller)
+                .unwrap_or_default()
+                .into_iter()
+                .map(move |p| (scope, p))
+        })
+        .collect()
+}
+
+fn scope_name(scope: Scope) -> &'static str {
+    if scope == Scope::Private {
+        "private"
+    } else {
+        "team"
+    }
+}
+
+/// `app_list`: each package with its scope, whether it is valid and enabled, and its last
+/// status.
+pub(crate) fn list(binding: &Binding) -> Value {
+    let apps: Vec<Value> = packages(binding)
+        .into_iter()
+        .map(|(scope, package)| {
+            let mut row = json!({
+                "app": package.folder,
+                "scope": scope_name(scope),
+                "path": package.declarer(),
+            });
+            match &package.manifest {
+                Ok(manifest) => {
+                    let sync = binding.resolve(&manifest.sync_collection()).ok();
+                    let read = |id: &str| sync.as_ref().and_then(|s| s.read(id).ok());
+                    let settings = read("settings");
+                    let status = read("status");
+                    row["valid"] = json!(true);
+                    row["enabled"] = json!(settings.is_some_and(|r| runner::is_on(&r.fields)));
+                    if let Some(status) = status {
+                        for key in ["state", "message", "lastSyncAt", "rowsWritten"] {
+                            if let Some(value) = status.fields.get(key) {
+                                row[key] = value.clone();
+                            }
+                        }
+                    }
+                }
+                Err(findings) => {
+                    row["valid"] = json!(false);
+                    row["enabled"] = json!(false);
+                    row["findings"] = json!(findings.len());
+                }
+            }
+            row
+        })
+        .collect();
+    json!({ "apps": apps })
+}
+
+/// `app_validate`: the findings for the package in folder `app`, Private first.
+pub(crate) fn validate(binding: &Binding, app: &str) -> Result<Value, String> {
+    let (scope, package) = packages(binding)
+        .into_iter()
+        .find(|(_, p)| p.folder == app)
+        .ok_or_else(|| format!("no app package apps/{app}/ in your Private or team content"))?;
+    let path = package.declarer();
+    let findings = package.manifest.err().unwrap_or_default();
+    Ok(json!({
+        "app": app,
+        "scope": scope_name(scope),
+        "path": path,
+        "valid": findings.is_empty(),
+        "findings": findings,
+    }))
+}
+
+/// The app's runner targets for the context open in the app: every valid package, Private and
+/// the active team's, bound to that team's records.
+fn targets(binding: &Binding) -> Vec<runner::Target> {
+    packages(binding)
+        .into_iter()
+        .filter(|(_, p)| p.manifest.is_ok())
+        .map(|(_, package)| runner::Target {
+            package,
+            binding: binding.clone(),
+        })
+        .collect()
+}
+
+/// The engine's connectors in the app: the active team's hub as upstream. No connector form
+/// ships yet, so every app reports `needs-setup` until the sync plan lands.
+struct AppEnv {
+    hub: Arc<crate::mcp::hub::Hub>,
+}
+
+impl runner::Env for AppEnv {
+    fn upstream(&self, target: &runner::Target) -> Arc<dyn upstream::Upstream> {
+        let manifest = target
+            .package
+            .manifest
+            .as_ref()
+            .expect("targets are valid packages");
+        Arc::new(upstream::HubUpstream::for_app(self.hub.clone(), manifest))
+    }
+    fn connector(&self, _: &runner::Target) -> Result<Arc<dyn upstream::Connector>, String> {
+        Err(
+            "this CodeSense cannot run the app's connector yet; declarative sync plans come \
+             in a later release"
+                .into(),
+        )
+    }
+}
+
+/// Starts the runner for the app: every [`runner::TICK`] it runs the due apps of the context
+/// open in the app. A tick with no context, no active team or no hub does nothing.
+pub(crate) fn spawn<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    tauri::async_runtime::spawn(async move {
+        let runner = runner::Runner::default();
+        let mut ticks = tokio::time::interval(runner::TICK);
+        // The first tick is immediate; skip it so the hub and the context are up first.
+        ticks.tick().await;
+        loop {
+            ticks.tick().await;
+            let Ok(ctx) = crate::commands::route_to_context::derive_active_context(&app).await
+            else {
+                continue;
+            };
+            let Ok(hub) = crate::mcp::hub::tools::active_hub(ctx.clone()).await else {
+                continue;
+            };
+            let (home, principal, org, team) = (
+                ctx.codesense_home.clone(),
+                ctx.principal(),
+                ctx.org_slug.clone(),
+                ctx.team_name.clone(),
+            );
+            let found = crate::commands::await_blocking("apps.targets", move || {
+                Binding::from_context(&home, &principal, &org, team.as_deref())
+                    .map(|binding| targets(&binding))
+            })
+            .await;
+            match found {
+                Ok(targets) if !targets.is_empty() => {
+                    runner.tick(targets, Arc::new(AppEnv { hub }));
+                }
+                Ok(_) => {}
+                Err(error) => log::warn!(target: "apps", "apps not read: {error}"),
+            }
+        }
+    });
 }

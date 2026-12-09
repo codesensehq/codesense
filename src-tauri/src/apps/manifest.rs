@@ -14,6 +14,8 @@ use crate::commands::field_schema::{canonical_field_type, FieldDef};
 use crate::commands::frontmatter_fields::validate_field_name;
 use crate::records::schema::{Collection, IdRule, Mode, Options, Scope};
 
+/// How often an app syncs when its manifest names no `interval`.
+pub(crate) const DEFAULT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// The shortest `interval` a manifest may ask for.
 const MIN_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -118,6 +120,13 @@ impl Manifest {
     /// The name of the app's own sync collection: its `settings`, `status` and watermarks.
     pub(crate) fn sync_collection(&self) -> String {
         format!("{}-sync", self.app)
+    }
+
+    pub(crate) fn interval(&self) -> Duration {
+        self.interval
+            .as_deref()
+            .and_then(parse_interval)
+            .unwrap_or(DEFAULT_INTERVAL)
     }
 
     /// Every rule a package must pass before the engine serves it. `folder` is the name of the

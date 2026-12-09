@@ -1217,6 +1217,8 @@ pub fn run() {
             // intake offers each finished session to routines first, then to its registered
             // consumers; they register before it starts so none misses an early signal.
             routines::scheduler::spawn_scheduler(app.handle().clone());
+            // Apps sync headless on their own task, once the hub and the context are up.
+            apps::spawn(app.handle().clone());
             agents::session_events::spawn_session_status_producer(app.handle().clone());
 
             // Start the claim-driven dispatcher — the single consumer that drains the durable

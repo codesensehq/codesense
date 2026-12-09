@@ -1938,3 +1938,85 @@ fn import_helpers_normalize_ids_and_resolve_commands() {
     );
     assert_eq!(import::resolve_command("./relative", &dirs), None);
 }
+
+fn app_caller(server: &str, read_tools: &[&str]) -> Caller {
+    Caller::App {
+        app: "fixture".into(),
+        server: server.into(),
+        read_tools: read_tools.iter().map(|t| t.to_string()).collect(),
+    }
+}
+
+#[tokio::test]
+async fn an_app_calls_only_its_listed_read_only_tools_on_its_own_server() {
+    let fixture = Fixture::start().await;
+    let store = Arc::new(FakeStore::default());
+    store_token(&store, SENTINEL).await;
+    let (_dir, hub) = hub_for(&fixture.url, "bearer", store);
+    let args = serde_json::Map::new;
+
+    // A listed tool the server marks read-only.
+    hub.call(&app_caller("up", &["safe"]), "up", "safe", args())
+        .await
+        .unwrap();
+    assert_eq!(fixture.safe_calls.load(SeqCst), 1);
+
+    // Not in the manifest's read_tools.
+    let refused = hub.call(&app_caller("up", &[]), "up", "safe", args()).await;
+    assert!(
+        matches!(&refused, Err(CallError::ToolRefused { reason }) if reason.contains("apps/fixture/app.yaml")),
+        "{refused:?}"
+    );
+    // Listed by the app, but the server does not mark it read-only and the entry does not list it.
+    let refused = hub
+        .call(&app_caller("up", &["expire"]), "up", "expire", args())
+        .await;
+    assert!(
+        matches!(&refused, Err(CallError::ToolRefused { reason }) if reason.contains("not marked read-only")),
+        "{refused:?}"
+    );
+    // A tool the server does not have.
+    let refused = hub
+        .call(&app_caller("up", &["nope"]), "up", "nope", args())
+        .await;
+    assert!(
+        matches!(refused, Err(CallError::ToolRefused { .. })),
+        "{refused:?}"
+    );
+    // Another server than the app's own.
+    let refused = hub
+        .call(&app_caller("other", &["safe"]), "up", "safe", args())
+        .await;
+    assert_eq!(refused.err(), Some(CallError::NotGranted));
+
+    // None of the refused calls reached the server.
+    assert_eq!(fixture.safe_calls.load(SeqCst), 1);
+    assert_eq!(fixture.expired_mutations.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_entrys_read_tools_admit_an_unmarked_tool_the_app_lists() {
+    let fixture = Fixture::start().await;
+    let store = Arc::new(FakeStore::default());
+    store_token(&store, SENTINEL).await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mcp-servers.yml");
+    std::fs::write(
+        &file,
+        format!(
+            "servers:\n  - id: up\n    url: {}\n    auth: bearer\n    read_tools: [lost]\n",
+            fixture.url
+        ),
+    )
+    .unwrap();
+    let hub = Hub::new(file, HubCredentials::new(store));
+    let _ = hub
+        .call(
+            &app_caller("up", &["lost"]),
+            "up",
+            "lost",
+            serde_json::Map::new(),
+        )
+        .await;
+    assert_eq!(fixture.lost_mutations.load(SeqCst), 1);
+}
