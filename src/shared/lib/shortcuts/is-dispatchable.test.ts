@@ -155,13 +155,9 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.find-in-terminal",
   "viewer.clear-terminal",
 ];
-/** Workspace actions on the active viewer document, which Settings is not: the story keys
- *  open the story there (a shell tab's ⌘⇧H, and ⌘⇧U). */
-const WORKSPACE_BLOCKED_ON_SETTINGS = [
-  "viewer.export-pdf",
-  "viewer.toggle-story-hud",
-  "viewer.toggle-story-hud-size",
-];
+/** Workspace actions on the active viewer document, which Settings is not: the story key
+ *  (⌘⇧U) opens the story there. */
+const WORKSPACE_BLOCKED_ON_SETTINGS = ["viewer.export-pdf", "viewer.toggle-story-hud-size"];
 
 const state = (overrides: Partial<DispatchGateState> = {}): DispatchGateState => ({
   settingsPanelOpen: false,

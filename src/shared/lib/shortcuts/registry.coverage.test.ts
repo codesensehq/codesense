@@ -132,7 +132,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // Toggle a file's Metadata: + 1 (viewer.toggle-file-metadata — ⌥⌘P).
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
     // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
-    expect(SHORTCUT_ACTIONS).toHaveLength(118);
+    // − 1 (viewer.toggle-story-hud — ⌘⇧H, Toggle Story in Chat, went with the chat's story pin).
+    expect(SHORTCUT_ACTIONS).toHaveLength(117);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
@@ -354,15 +355,6 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(consoleToggle?.scope).toBe("team");
     expect(consoleToggle?.menuPath).toEqual(["View", "Toggle Console"]);
     expect(findConflict("CmdOrCtrl+Shift+\\", {}, "viewer.toggle-console")).toBeNull();
-  });
-
-  it("includes Toggle Story in Chat (CmdOrCtrl+Shift+H, workspace-scoped, View menu, no conflict)", () => {
-    const pin = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud");
-    expect(pin?.label).toBe("Toggle Story in Chat");
-    expect(pin?.menuPath).toEqual(["View", "Toggle Story in Chat"]);
-    expect(pin?.defaultKeystroke).toBe("CmdOrCtrl+Shift+H");
-    expect(pin?.scope).toBe("workspace");
-    expect(findConflict("CmdOrCtrl+Shift+H", {}, "viewer.toggle-story-hud")).toBeNull();
   });
 
   it("includes Open Story in Viewer (CmdOrCtrl+Shift+U, workspace-scoped, View menu, no conflict)", () => {

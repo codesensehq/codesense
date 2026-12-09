@@ -83,7 +83,6 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.cycle-foreground-layout", "CmdOrCtrl+Shift+L", "CmdOrCtrl+Shift+L"],
   ["weft.jump-to-next-needs-you", "CmdOrCtrl+Alt+Shift+J", "CmdOrCtrl+Alt+Shift+J"],
   ["viewer.focus-tile-question", "CmdOrCtrl+Shift+J", ""],
-  ["viewer.toggle-story-hud", "CmdOrCtrl+Shift+H", "CmdOrCtrl+Shift+H"],
   ["viewer.toggle-story-hud-size", "CmdOrCtrl+Shift+U", "CmdOrCtrl+Shift+U"],
   ["viewer.toggle-source-diff", "CmdOrCtrl+Shift+D", ""],
   ["viewer.toggle-code-editor", "CmdOrCtrl+Shift+C", ""],
