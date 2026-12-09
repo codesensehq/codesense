@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { Activity, createElement } from "react";
 
 const { listenMock, sessionPromptMock, layoutState, heldMock, targetMock } = vi.hoisted(() => ({
   listenMock: vi.fn(),
@@ -526,5 +527,35 @@ describe("useSessionPrompt and the checkout's git moves", () => {
     });
     resetSessionPrompts();
     expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("a tab's caption in a hidden workspace (an Activity hidden) stops its backstop reads, and reads at once when shown", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    // A tab caption with no element of its own to lay out, as an agent tab's face reads it.
+    function Caption() {
+      useSessionPrompt("s1");
+      return null;
+    }
+    const tree = (mode: "visible" | "hidden") =>
+      createElement(Activity, { mode, children: createElement(Caption) });
+    const view = render(tree("visible"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKSTOP_MS * 2 + 100);
+    });
+    const shownReads = sessionPromptMock.mock.calls.length;
+    expect(shownReads).toBeGreaterThanOrEqual(2);
+
+    act(() => view.rerender(tree("hidden")));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(BACKSTOP_MS * 4);
+    });
+    expect(sessionPromptMock.mock.calls.length).toBe(shownReads);
+
+    act(() => view.rerender(tree("visible")));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock.mock.calls.length).toBe(shownReads + 1);
   });
 });
