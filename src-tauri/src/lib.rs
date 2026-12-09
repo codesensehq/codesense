@@ -7,6 +7,7 @@ pub mod agent_state;
 /// startup manifest, native CLI permissions) stored as git-synced revisioned
 /// YAML, plus the frozen startup-manifest types the context lifecycle consumes.
 pub mod agents;
+mod apps;
 mod attribution;
 mod avatars;
 mod commands;

@@ -91,9 +91,11 @@ impl Binding {
             .collections()?
             .into_iter()
             .filter(|(_, c)| c.name == name);
-        let (root, collection) = matching
-            .next()
-            .ok_or_else(|| format!("unknown collection: {name}"))?;
+        let Some((root, collection)) = matching.next() else {
+            return Err(self
+                .conflict(name)
+                .unwrap_or_else(|| format!("unknown collection: {name}")));
+        };
         if matching.next().is_some() {
             return Err(format!(
                 "ambiguous collection: {name}; give private and team collections distinct names"
@@ -105,6 +107,18 @@ impl Binding {
             (collection.scope == Scope::Private).then(|| self.scratch_repo.clone()),
         )
         .map(|store| store.for_transport().with_caller(self.caller.clone()))
+    }
+    /// Why `name` is not served when more than one place declares it, if so.
+    fn conflict(&self, name: &str) -> Option<String> {
+        let roots = std::iter::once((&self.private_root, Scope::Private))
+            .chain(self.team_root.iter().map(|root| (root, Scope::Team)));
+        roots
+            .filter_map(|(root, scope)| {
+                super::schema::load_collections_with_conflicts(root, scope, &self.caller).ok()
+            })
+            .flat_map(|(_, conflicts)| conflicts)
+            .find(|c| c.name == name)
+            .map(|c| c.message())
     }
     pub fn view_key(&self, store: &Store) -> String {
         let scope = if store.collection.scope == Scope::Private {
@@ -213,6 +227,12 @@ pub fn execute(
         return serde_json::to_value(collections).map_err(|e| e.to_string());
     }
     let mut store = binding.resolve(required(args, "collection")?)?;
+    if is_write(operation) && store.collection.mode == super::Mode::Cached {
+        return Err(format!(
+            "{} is a cached collection: only its app's sync and verbs write it",
+            store.collection.name
+        ));
+    }
     if let Some(frame) = frame {
         require_store_grant(&store, is_write(operation), frame)?;
     }
