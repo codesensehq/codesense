@@ -81,7 +81,7 @@ pub fn in_process_tools() -> Value {
 
 /// The one door to a hub server: [`Hub::tools`] and [`Hub::call`] as the tile `caller`, so the
 /// hub decides access (the `mcp:call:<server>` grant, read-only tools only), the login and its
-/// refresh. Nothing here opens `Hub::connection` or calls a tool itself.
+/// refresh. Nothing here opens a connection or calls a tool itself.
 ///
 /// `mcp.tools` answers `{tools:[{name, description, inputSchema, readOnly}]}`, only the tools
 /// the caller may call; `mcp.call` answers the server's `CallToolResult` as JSON, the shape

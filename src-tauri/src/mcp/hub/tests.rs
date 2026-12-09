@@ -45,6 +45,17 @@ fn loader_keeps_a_good_entry_beside_a_bad_one() {
 }
 
 #[test]
+fn loader_ids_follow_the_mcp_call_grammar() {
+    let long = "a".repeat(65);
+    let got = infos(&format!(
+        "servers:\n  - id: my_server\n    url: https://a.example.com\n  - id: -lead\n    url: https://b.example.com\n  - id: {long}\n    url: https://c.example.com\n"
+    ));
+    assert!(matches!(got[0].1, Source::Http { .. }));
+    assert!(reason(&got[1].1).contains("must start with"));
+    assert!(reason(&got[2].1).contains("at most 64"));
+}
+
+#[test]
 fn loader_reports_an_id_collision_and_keeps_the_first() {
     let got = infos("servers:\n  - id: a\n    url: https://one.example.com\n  - id: a\n    url: https://two.example.com\n");
     assert!(matches!(got[0].1, Source::Http { .. }));
@@ -240,7 +251,7 @@ async fn a_credential_and_a_live_server_connect_and_count_tools() {
     assert_eq!(info.status.to_string(), "Connected · 4 tools");
     // One connection per server: asking again does not initialize again.
     hub.status("up").await.unwrap();
-    hub.connection("up").await.unwrap();
+    hub.tools(&agent(), "up").await.unwrap();
     assert_eq!(
         fixture
             .initializes
@@ -320,7 +331,7 @@ async fn a_token_never_shows_in_status_output_or_a_debug_print() {
     assert!(!format!("{credential:?}").contains(secret));
     let secret_value = Secret::new(secret);
     assert!(!format!("{secret_value:?} {secret_value}").contains(secret));
-    let err = hub.connection("missing").await.err().unwrap();
+    let err = hub.tools(&agent(), "missing").await.err().unwrap();
     assert!(!format!("{err:?}").contains(secret));
 }
 
@@ -1028,7 +1039,7 @@ async fn a_command_server_waits_for_approval_and_shows_its_command_line() {
         .await
         .unwrap_err();
     assert_eq!(err.code(), "needs-approval");
-    assert!(fx.hub.connection("files").await.is_err());
+    assert!(fx.hub.tools(&agent(), "files").await.is_err());
     assert_eq!(fx.pid(), None, "nothing starts before the approval");
     let row = tools::status(&fx.hub, "files").await;
     assert_eq!(row["result"]["status"], "Needs approval");
@@ -1044,7 +1055,7 @@ async fn an_approved_command_server_starts_on_first_use_and_counts_its_tools() {
     let fx = StdioHub::new(stdio::IDLE);
     fx.pre_approve();
     assert_eq!(fx.pid(), None);
-    fx.hub.connection("files").await.unwrap();
+    fx.hub.tools(&agent(), "files").await.unwrap();
     let pid = fx.pid().expect("the first use starts the child");
     assert!(alive(pid));
     assert_eq!(fx.status().await, "Connected · 3 tools");
@@ -1149,7 +1160,7 @@ async fn a_team_page_calls_only_read_tools_and_only_once_the_command_is_approved
 async fn a_crash_shows_its_redacted_stderr_then_restarts_after_the_backoff() {
     let fx = StdioHub::new(stdio::IDLE);
     fx.pre_approve();
-    fx.hub.connection("files").await.unwrap();
+    fx.hub.tools(&agent(), "files").await.unwrap();
     let first = fx.pid().unwrap();
     let err = fx
         .hub
@@ -1185,14 +1196,14 @@ async fn a_crash_shows_its_redacted_stderr_then_restarts_after_the_backoff() {
 async fn an_unused_command_server_stops_after_the_idle_time_and_starts_on_the_next_use() {
     let fx = StdioHub::new(std::time::Duration::from_millis(500));
     fx.pre_approve();
-    fx.hub.connection("files").await.unwrap();
+    fx.hub.tools(&agent(), "files").await.unwrap();
     let first = fx.pid().unwrap();
     eventually("the idle stop", || !alive(first)).await;
     eventually("the connection to close", || {
         fx.hub.connected_tools().is_empty()
     })
     .await;
-    fx.hub.connection("files").await.unwrap();
+    fx.hub.tools(&agent(), "files").await.unwrap();
     let second = fx.pid().unwrap();
     assert_ne!(second, first);
     assert!(alive(second));
@@ -1577,6 +1588,9 @@ fn import_helpers_normalize_ids_and_resolve_commands() {
     );
     assert_eq!(import::hub_id("codesense"), None);
     assert_eq!(import::hub_id("__"), None);
+    let long = import::hub_id(&format!("{} tail", "a".repeat(63))).unwrap();
+    assert_eq!(long, "a".repeat(63));
+    assert!(crate::verbs::capabilities::valid_server_id(&long));
     let bin = bin_dir();
     let dirs = vec![bin.path().to_path_buf()];
     let resolved = bin.path().join("fixture-mcp").display().to_string();

@@ -8,11 +8,10 @@
 //!   [`Hub::new`]`(config_file, credentials)` — one over any store (tests).
 //! - [`Hub::servers`]`() -> Result<Vec<ServerInfo>, String>` — every entry with its [`Status`].
 //! - [`Hub::status`]`(id) -> Option<ServerInfo>` — one entry; `None` for an unknown id.
-//! - [`Hub::connection`]`(id) -> Result<Peer, ConnectError>` — the server's rmcp peer, opened on
-//!   first use and kept; a closed one is opened again.
 //! - [`Hub::credentials`]`() -> &HubCredentials` — the per-server Keychain item (login writes it).
 //! - [`Hub::login`]`(id)` — the OAuth login: opens the system browser, stores the token.
-//! - [`Hub::tools`]`(caller, id) -> Result<Vec<Tool>, CallError>` — a server's tools.
+//! - [`Hub::tools`]`(caller, id) -> Result<Vec<Tool>, CallError>` — a server's tools. Its
+//!   connection is opened on first use and kept; a closed one is opened again.
 //! - [`Hub::call`]`(caller, id, tool, args) -> Result<CallToolResult, CallError>` — one tool
 //!   call, through [`Hub::admit`], within 30 s.
 //! - [`Hub::connected_tools`]`()` — the tools of the servers connected now, from the last list;
@@ -429,22 +428,6 @@ impl Hub {
             lock_health(&health).crashed(reason.clone());
         }
         opened
-    }
-
-    pub(crate) async fn connection(
-        &self,
-        id: &str,
-    ) -> Result<rmcp::service::Peer<rmcp::RoleClient>, ConnectError> {
-        let entry = self
-            .entry(id)
-            .map_err(ConnectError::Error)?
-            .ok_or_else(|| ConnectError::Error("unknown server".into()))?;
-        self.open(&entry).await?;
-        let slot = self.slot(id);
-        let held = slot.lock().await;
-        held.as_ref()
-            .map(|(_, conn)| conn.peer())
-            .ok_or_else(|| ConnectError::Error("could not connect".into()))
     }
 
     /// `entry` connected, with its peer and the tools it just listed.
