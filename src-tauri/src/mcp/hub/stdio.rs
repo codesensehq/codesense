@@ -117,11 +117,31 @@ pub(crate) struct Health {
     reason: Option<String>,
     started: Option<Instant>,
     last_used: Option<Instant>,
+    restarts_pending: u32,
 }
 
 impl Health {
     pub(crate) fn used(&mut self) {
         self.last_used = Some(Instant::now());
+    }
+
+    /// The crashes counted since the child last stayed up [`STEADY`].
+    pub(crate) fn crashes(&self) -> u32 {
+        self.crashes
+    }
+
+    /// A restart task was scheduled; [`Self::restart_finished`] when it ends.
+    pub(crate) fn restart_scheduled(&mut self) {
+        self.restarts_pending += 1;
+    }
+
+    pub(crate) fn restart_finished(&mut self) {
+        self.restarts_pending = self.restarts_pending.saturating_sub(1);
+    }
+
+    /// The restart tasks in flight: waiting out a backoff, or starting the child.
+    pub(crate) fn pending_restarts(&self) -> u32 {
+        self.restarts_pending
     }
 
     pub(crate) fn idle_for(&self, idle: Duration) -> bool {
@@ -198,18 +218,61 @@ pub(crate) fn kill_all() {
     }
 }
 
+/// One child's crash report: the first of the watcher (the child ended on its own) and the
+/// opener (the child did not answer) records the crash in `health` and runs `on_crash`; the
+/// other finds it done. So a child that exits before it answers counts once, and starts one
+/// restart.
+struct Report {
+    health: SharedHealth,
+    on_crash: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    done: AtomicBool,
+}
+
+impl Report {
+    fn new(health: SharedHealth, on_crash: Box<dyn FnOnce() + Send>) -> Arc<Self> {
+        Arc::new(Self {
+            health,
+            on_crash: Mutex::new(Some(on_crash)),
+            done: AtomicBool::new(false),
+        })
+    }
+
+    fn crash(&self, reason: String) {
+        if self.done.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        lock(&self.health).crashed(reason);
+        let on_crash = self
+            .on_crash
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(on_crash) = on_crash {
+            on_crash();
+        }
+    }
+}
+
 /// A running child. Dropping it stops the child.
 pub(crate) struct Child {
     _stop: tokio::sync::oneshot::Sender<()>,
     pub(crate) stderr: Stderr,
-    /// Set when the watcher stops the child (idle, or dropped), before its stream ends.
+    /// Set when the child is gone: the watcher stopped it (idle, or dropped), before its stream
+    /// ends, or it ended on its own.
     stopped: Arc<AtomicBool>,
+    report: Arc<Report>,
 }
 
 impl Child {
-    /// Whether the watcher stopped the child: its connection must not be used again.
+    /// Whether the child is gone: its connection must not be used again.
     pub(crate) fn stopped(&self) -> bool {
         self.stopped.load(Ordering::SeqCst)
+    }
+
+    /// The child did not start as a server (no answer, or it ended first): records the crash
+    /// and schedules the restart, unless the watcher saw the child end and already did.
+    pub(crate) fn failed(&self, reason: String) {
+        self.report.crash(reason);
     }
 }
 
@@ -233,14 +296,21 @@ fn exit_reason(status: Option<std::process::ExitStatus>, stderr: &Stderr) -> Str
     }
 }
 
-/// Starts `command`. `on_crash` runs when the child ends on its own (not when it is stopped or
-/// idles out), after the crash is recorded in `health`.
+/// Starts `command`. `on_crash` runs once per child, after the crash is recorded in `health`:
+/// when the child ends on its own (not when it is stopped or idles out), when it could not be
+/// started, or when the opener reports that it never answered ([`Child::failed`]). However the
+/// child ends, its process group is killed, so nothing it started stays behind.
 pub(crate) fn spawn(
     command: &Command,
     health: SharedHealth,
     idle: Duration,
     on_crash: Box<dyn FnOnce() + Send>,
 ) -> Result<(Child, ChildStdout, ChildStdin), String> {
+    let report = Report::new(health.clone(), on_crash);
+    let failed = |reason: String| {
+        report.crash(reason.clone());
+        reason
+    };
     let mut cmd = tokio::process::Command::new(&command.command);
     cmd.args(&command.args)
         .stdin(std::process::Stdio::piped())
@@ -265,16 +335,16 @@ pub(crate) fn spawn(
     }
     #[cfg(unix)]
     cmd.process_group(0);
-    let mut child = cmd.spawn().map_err(|e| spawn_error(&e))?;
+    let mut child = cmd.spawn().map_err(|e| failed(spawn_error(&e)))?;
     let pid = child.id();
     let stdin = child
         .stdin
         .take()
-        .ok_or("the server's stdin is unavailable")?;
+        .ok_or_else(|| failed("the server's stdin is unavailable".into()))?;
     let stdout = child
         .stdout
         .take()
-        .ok_or("the server's stdout is unavailable")?;
+        .ok_or_else(|| failed("the server's stdout is unavailable".into()))?;
     let stderr = Stderr::default();
     if let Some(err) = child.stderr.take() {
         let ring = stderr.clone();
@@ -297,6 +367,7 @@ pub(crate) fn spawn(
     let ring = stderr.clone();
     let marked = Arc::new(AtomicBool::new(false));
     let mark = marked.clone();
+    let reported = report.clone();
     tokio::spawn(async move {
         enum End {
             Exited(Option<std::process::ExitStatus>),
@@ -324,13 +395,14 @@ pub(crate) fn spawn(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&pid);
+            // Whatever ended the child, what it started goes with it: the group outlives a
+            // leader that exited on its own.
+            kill_group(pid);
         }
+        // The child is gone either way, so its connection is closed from here.
+        mark.store(true, Ordering::SeqCst);
         match end {
             End::Stopped => {
-                mark.store(true, Ordering::SeqCst);
-                if let Some(pid) = pid {
-                    kill_group(pid);
-                }
                 let _ = child.kill().await;
             }
             // Stopped while it was ending on its own: not a crash.
@@ -342,8 +414,7 @@ pub(crate) fn spawn(
             End::Exited(status) => {
                 // Let the stderr reader catch the last words.
                 tokio::time::sleep(Duration::from_millis(50)).await;
-                lock(&health).crashed(exit_reason(status, &ring));
-                on_crash();
+                reported.crash(exit_reason(status, &ring));
             }
         }
     });
@@ -352,6 +423,7 @@ pub(crate) fn spawn(
             _stop: stop,
             stderr,
             stopped: marked,
+            report,
         },
         stdout,
         stdin,

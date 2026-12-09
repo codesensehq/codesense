@@ -499,7 +499,8 @@ impl Hub {
         Ok((conn.upstream(), conn.cached_tools()))
     }
 
-    /// Starts command server `entry`, unless a crash's backoff still runs.
+    /// Starts command server `entry`, unless a crash's backoff still runs. A start that fails
+    /// is one crash, counted by the child, which also schedules the one restart.
     async fn start(
         &self,
         entry: &Entry,
@@ -514,12 +515,7 @@ impl Hub {
             )));
         }
         let on_crash = restart_later(slot.clone(), entry.clone(), health.clone(), self.idle);
-        let opened =
-            connection::Connection::open_stdio(command, health.clone(), self.idle, on_crash).await;
-        if let Err(ConnectError::Error(reason)) = &opened {
-            lock_health(&health).crashed(reason.clone());
-        }
-        opened
+        connection::Connection::open_stdio(command, health, self.idle, on_crash).await
     }
 
     /// Drops server `id`'s connection, so the next use opens a new one.
@@ -593,7 +589,25 @@ fn lock_health(health: &stdio::SharedHealth) -> std::sync::MutexGuard<'_, stdio:
     health.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What a command server's child runs when it crashes: a restart after the backoff.
+/// A restart task in flight, counted in the server's health from the moment it is scheduled
+/// until it ends, however it ends.
+struct PendingRestart(stdio::SharedHealth);
+
+impl PendingRestart {
+    fn new(health: stdio::SharedHealth) -> Self {
+        lock_health(&health).restart_scheduled();
+        Self(health)
+    }
+}
+
+impl Drop for PendingRestart {
+    fn drop(&mut self) {
+        lock_health(&self.0).restart_finished();
+    }
+}
+
+/// What a command server's child runs when it crashes: a restart after the backoff. The child
+/// runs it once, so each crash has one restart task.
 fn restart_later(
     slot: Slot,
     entry: Entry,
@@ -601,20 +615,26 @@ fn restart_later(
     idle: Duration,
 ) -> Box<dyn FnOnce() + Send> {
     Box::new(move || {
-        tokio::spawn(restart(slot, entry, health, idle));
+        let pending = PendingRestart::new(health.clone());
+        tokio::spawn(restart(slot, entry, health, idle, pending));
     })
 }
 
 /// Restarts command server `entry` once its backoff has run, unless it went unused for `idle`,
-/// a use already started it again, or the entry changed. A start that fails waits the next,
-/// longer backoff. Boxed: a restart's own child gets a restart of its own.
+/// a use already started it again, or the entry changed. A start that fails is counted by its
+/// child, which schedules the next restart after the next, longer backoff; this task ends.
+/// A child that started but could not list its tools is counted here and tried again by this
+/// task, since the child is stopped, not crashed. Boxed: a restart's own child gets a restart
+/// of its own.
 fn restart(
     slot: Slot,
     entry: Entry,
     health: stdio::SharedHealth,
     idle: Duration,
+    pending: PendingRestart,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
+        let _pending = pending;
         let Source::Stdio(command) = &entry.source else {
             return;
         };
@@ -644,7 +664,6 @@ fn restart(
                         Err(ConnectError::Error(reason)) => reason,
                         Err(_) => "could not list tools".to_string(),
                     },
-                    Err(ConnectError::Error(reason)) => reason,
                     Err(_) => return,
                 };
             lock_health(&health).crashed(reason);

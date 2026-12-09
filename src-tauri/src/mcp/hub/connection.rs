@@ -159,7 +159,8 @@ impl Connection {
     }
 
     /// Starts `command` and opens MCP over its stdin and stdout. A failure's reason is fixed
-    /// words, or the child's last stderr line, redacted.
+    /// words, or the child's last stderr line, redacted. Every failure is recorded in `health`
+    /// once and runs `on_crash` once, by the child (`stdio`): the caller counts nothing.
     pub(crate) async fn open_stdio(
         command: &Command,
         health: stdio::SharedHealth,
@@ -172,10 +173,12 @@ impl Connection {
         let handler = ListChanged(relist.clone());
         let served = tokio::time::timeout(DEADLINE, handler.serve((stdout, stdin))).await;
         let failed = |child: &stdio::Child, what: &str| {
-            ConnectError::Error(match child.stderr.last() {
+            let reason = match child.stderr.last() {
                 Some(line) => format!("{what}: {line}"),
                 None => what.to_string(),
-            })
+            };
+            child.failed(reason.clone());
+            ConnectError::Error(reason)
         };
         match served {
             Ok(Ok(service)) => Ok(Self {
