@@ -49,9 +49,10 @@ const invokePattern = /invoke\s*(?:<[^>]*>)?\s*\(\s*["']([a-z0-9_]+)["']/g;
 // `flags` hosts the release flags' boot-value commands.
 // `windows` hosts the window commands; `windows::commands` hosts the window registry's.
 // `groups::commands` hosts the group store's commands (group files and window pins).
-// `named_workspaces` hosts the saved named workspaces' commands.
+// `named_workspaces` hosts the saved named workspaces' commands; `apps::actions` the app view
+// actions' reply.
 const handlerPattern =
-  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands|named_workspaces)(?:::\w+)*::(\w+)/g;
+  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands|named_workspaces|apps::actions)(?:::\w+)*::(\w+)/g;
 // The same pattern held to a whole `generate_handler!` entry, so `zz_commands::foo` can't
 // pass through its `commands::foo` substring. No `g` flag: `.test()` with `g` is stateful.
 const handlerEntryPattern = new RegExp(`^(?:${handlerPattern.source})$`);
