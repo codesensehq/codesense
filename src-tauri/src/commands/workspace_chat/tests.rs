@@ -379,6 +379,7 @@ fn media_post(workspace: &str, text: &str) -> ChatAppend {
         role: None,
         client_id: None,
         media: Some(super::store::ChatAppendMedia {
+            more: Vec::new(),
             team: crate::commands::dashboard_launch::LaunchTeam {
                 org: "acme".into(),
                 team: "default".into(),
@@ -665,7 +666,7 @@ mod human_send {
             on_click: None,
             primary_file: None,
             media,
-            local_image: None,
+            local_images: Vec::new(),
         }
     }
 
@@ -883,7 +884,7 @@ mod human_send {
         let store = fake.chat().clone();
         let post = ChatPost {
             role: None,
-            local_image: Some(image),
+            local_images: vec![image],
             ..post(text, media)
         };
         send(&host, &store, sender, post, async {}, |_| {}).await
@@ -899,6 +900,31 @@ mod human_send {
             .unwrap();
         assert_eq!(sent.media_team, Some(launch_team("default")));
         assert_eq!(sent.attachments, vec![image]);
+        assert_eq!(sent.media_state, Some(ChatMediaState::Cached));
+        assert!(fake.prepare_calls().is_empty(), "no url or path prepared");
+    }
+
+    #[tokio::test]
+    async fn several_ingested_images_are_stored_on_one_message_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeHost::new();
+        let images: Vec<_> = (0..3)
+            .map(|i| crate::media::Attachment {
+                alt: format!("{i}.png"),
+                ..ingested_png(dir.path())
+            })
+            .collect();
+        let host = port(&fake);
+        let store = fake.chat().clone();
+        let post = ChatPost {
+            role: None,
+            local_images: images.clone(),
+            ..post("look", None)
+        };
+        let sent = send(&host, &store, human(Some("default")), post, async {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(sent.attachments, images);
         assert_eq!(sent.media_state, Some(ChatMediaState::Cached));
         assert!(fake.prepare_calls().is_empty(), "no url or path prepared");
     }

@@ -156,6 +156,20 @@ describe("WorkspaceChatMessageRow media bubble", () => {
   });
 });
 
+describe("WorkspaceChatMessageRow several images", () => {
+  it("shows every image of a message, in order, each read by its own hash", async () => {
+    const shas = ["1", "2", "3"].map((c) => c.repeat(64));
+    row({
+      text: "three",
+      attachments: shas.map((sha256, i) => gif({ sha256, alt: `pic ${i + 1}`, mime: "image/png" })),
+      mediaState: "cached",
+    });
+    const alts = (await screen.findAllByRole("img")).map((i) => i.getAttribute("alt"));
+    expect(alts).toEqual(["pic 1", "pic 2", "pic 3"]);
+    expect(readWorkspaceChatMedia.mock.calls.map((c) => c[2])).toEqual(shas);
+  });
+});
+
 describe("WorkspaceChatMessageRow lightbox and attribution", () => {
   it("opens the full image with its sender, time, alt, kind, size and source; Esc returns focus", async () => {
     row(cached, { name: "Builder", color: "#123", initials: "B", machine: "studio" });

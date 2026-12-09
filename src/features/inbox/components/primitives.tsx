@@ -344,6 +344,7 @@ export function MessageBody({
       ? m.onClick.agent_id.slice(0, -4)
       : null;
   const media = m.attachments?.[0];
+  const pictures = m.attachments ?? [];
   return (
     <>
       {!media ? (
@@ -358,13 +359,14 @@ export function MessageBody({
       ) : (
         m.text.trim() && <InboxMessageContent text={m.text} contentType="markdown" />
       )}
-      {media && (
+      {pictures.map((a, i) => (
         <MessageMedia
-          a={media}
+          key={`${i}:${a.sha256 ?? a.alt}`}
+          a={a}
           loader={inboxMediaLoader(m)}
           sender={{ name: m.fromName, atMs: m.createdAtMs }}
         />
-      )}
+      ))}
       {capTarget && (
         <button
           type="button"

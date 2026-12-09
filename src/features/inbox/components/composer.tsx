@@ -34,7 +34,7 @@ import {
   type ReplyRequest,
 } from "./inbox-view-context";
 import type { ConversationMessage } from "../api";
-import type { IngestedImage } from "@/tauri/commands";
+import { IMAGE_LIMIT, useStagedImages } from "@/shared/hooks/use-staged-images";
 import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
 import { useAgentChatState } from "./agent-chat-state";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
@@ -120,10 +120,12 @@ export function Composer({
   const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
   // The quick composer's staged GIF, kept with the draft.
   const [media, setMedia] = useState<DraftGif | null>(() => drafts.get(draftKey)?.media ?? null);
-  // An image dropped, pasted or chosen with "+", staged for the next send (one picture per
-  // message, so it and a GIF replace each other), or the name of a file refused because it
-  // isn't an image. Not kept with the draft: its token is single-use and expires.
-  const [image, setImage] = useState<IngestedImage | null>(null);
+  // Images dropped, pasted or chosen with "+", staged for the next send (up to 8, a chip
+  // each; they and a GIF replace each other), or the name of a file refused because it isn't
+  // an image. Not kept with the draft: a token is single-use and expires.
+  const stagedImages = useStagedImages();
+  const { images } = stagedImages;
+  const clearImages = stagedImages.clear;
   const [refused, setRefused] = useState<string | null>(null);
   const [stageNote, setStageNote] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -166,7 +168,7 @@ export function Composer({
     setText(saved?.text ?? "");
     setPicked(pickOf(saved, selection));
     setMedia(saved?.media ?? null);
-    setImage(null);
+    clearImages();
     setRefused(null);
     setStageNote(null);
   }
@@ -282,20 +284,21 @@ export function Composer({
       toast(GIF_OTHER_TEAM);
     }
   }, [media, to, recipientTeam]);
-  // One picture per message: a staged GIF replaces a staged image or refused file.
+  // A GIF stays alone: a staged GIF replaces the staged images and a refused file.
   useEffect(() => {
     if (media) {
-      setImage(null);
+      clearImages();
       setRefused(null);
       setStageNote(null);
     }
-  }, [media]);
+  }, [media, clearImages]);
+  const hasImages = images.length > 0;
   useEffect(() => {
-    if (image && to && isRoleKey(to)) {
-      setImage(null);
+    if (hasImages && to && isRoleKey(to)) {
+      clearImages();
       toast("Images can't go to a role queue");
     }
-  }, [image, to]);
+  }, [hasImages, to, clearImages]);
   const dropEnabled = useRef(false);
   dropEnabled.current = !!to && !ended && !sending && !(to && isRoleKey(to));
   const fileDrop = useComposerFileDrop({
@@ -304,23 +307,20 @@ export function Composer({
     onStaged: (next, note) => {
       setMedia(null);
       setRefused(null);
-      setImage(next);
-      setStageNote(note);
+      setStageNote(stagedImages.add(next) ? note : IMAGE_LIMIT);
       boxRef.current?.focus();
     },
     onError: setStageNote,
     onRefused: (name) => {
       setMedia(null);
-      setImage(null);
+      clearImages();
       setStageNote(null);
       setRefused(name);
     },
   });
-  const chip: StagedFile | null = image
-    ? { kind: "image", image }
-    : refused
-      ? { kind: "refused", name: refused }
-      : null;
+  const chips: StagedFile[] = refused
+    ? [{ kind: "refused", name: refused }]
+    : images.map((image) => ({ kind: "image", image }));
 
   /** Send `text` to `to` as a pending row of the chat thread: the box is cleared and free at once.
    *  A failure stays on the row, with its text and a Retry that sends it again under its id. */
@@ -361,7 +361,7 @@ export function Composer({
   const send = async () => {
     // Nothing to send: the chat says so instead of doing nothing.
     if (refused) return;
-    if (quick && !text.trim() && !media && !image && to && !ended && !sendingRef.current) {
+    if (quick && !text.trim() && !media && !hasImages && to && !ended && !sendingRef.current) {
       setEmptyNudge(true);
       return;
     }
@@ -371,7 +371,7 @@ export function Composer({
       quick &&
       scope != null &&
       !media &&
-      !image &&
+      !hasImages &&
       to &&
       !ended &&
       text.trim() &&
@@ -381,7 +381,7 @@ export function Composer({
       return;
     }
     // A ref, not the `sending` state: two ⌘↵ before a re-render must not both send.
-    if (!to || ended || (!text.trim() && !media && !image) || sendingRef.current) return;
+    if (!to || ended || (!text.trim() && !media && !hasImages) || sendingRef.current) return;
     sendingRef.current = true;
     const sentScope = draftKey;
     setSendingFor({ scope: sentScope });
@@ -394,7 +394,7 @@ export function Composer({
     const sentPick = current;
     const sentMedia = media;
     const sentGif = media ? toHumanMedia(media) : null;
-    const sentImage = image;
+    const sentImages = images;
     // Out of the kept drafts while it is on its way: a surface closed and reopened meanwhile
     // must not offer it again. The box keeps it until the send lands.
     drafts.inFlight.set(sentScope, sent);
@@ -409,7 +409,7 @@ export function Composer({
         team: recipientTeam,
         inReplyTo: current?.inReplyTo ?? null,
         media: sentGif,
-        imageToken: sentImage?.token ?? null,
+        imageTokens: sentImages.map((image) => image.token),
         // The chat says why under the box; elsewhere the toast does.
         onFailed: quick
           ? (reason, canRetry) => {
@@ -451,7 +451,7 @@ export function Composer({
     if (shownScope.current === sentScope) {
       setText((t) => (t === sent ? "" : t));
       setMedia((m) => (sameGif(m, sentMedia) ? null : m));
-      setImage((now) => (now === sentImage ? null : now));
+      stagedImages.removeSent(sentImages);
       setStageNote(null);
     }
     // A reply answers once; the next message in the thread is not another reply to it. Only
@@ -591,18 +591,21 @@ export function Composer({
           }}
         />
       )}
-      {chip && (
-        <div className="ibx-gif-stage" data-testid="ibx-image-stage">
-          <StagedImageChip
-            staged={chip}
-            testId="ibx-image"
-            onRemove={() => {
-              setImage(null);
-              setRefused(null);
-              setStageNote(null);
-              boxRef.current?.focus();
-            }}
-          />
+      {chips.length > 0 && (
+        <div className="ibx-gif-stage cs-staged-images" data-testid="ibx-image-stage">
+          {chips.map((chip) => (
+            <StagedImageChip
+              key={chip.kind === "image" ? chip.image.token : "refused"}
+              staged={chip}
+              testId="ibx-image"
+              onRemove={() => {
+                if (chip.kind === "image") stagedImages.remove(chip.image.token);
+                else setRefused(null);
+                setStageNote(null);
+                boxRef.current?.focus();
+              }}
+            />
+          ))}
         </div>
       )}
       <div className="ibx-box" data-drop-over={fileDrop.isDragOver || undefined}>

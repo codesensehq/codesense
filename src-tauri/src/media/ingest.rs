@@ -18,6 +18,8 @@ use super::{Attachment, MediaState, MAX_BYTES};
 pub const DROP_TTL: Duration = Duration::from_secs(60);
 /// How long an ingest token stays sendable.
 pub const TOKEN_TTL: Duration = Duration::from_secs(10 * 60);
+/// The most images one message carries.
+pub const MAX_IMAGES: usize = 8;
 /// The alt a pasted image is staged with.
 pub const PASTED_ALT: &str = "Pasted image";
 
@@ -78,6 +80,37 @@ impl IngestTokens {
             Some((attachment, at)) if now.duration_since(at) < TOKEN_TTL => Ok(attachment),
             Some(_) => Err("the staged image expired; add it again".into()),
             None => Err("the staged image is no longer available; add it again".into()),
+        }
+    }
+
+    /// The images `wanted` hold, in order, each once: all or none. When one is refused (unknown,
+    /// used or expired), those already taken go back under their own tokens, so the send
+    /// can be tried again as it was. Over [`MAX_IMAGES`] is refused before any is taken.
+    pub(crate) fn take_all(
+        &self,
+        wanted: &[String],
+        now: Instant,
+    ) -> Result<Vec<(String, Attachment)>, String> {
+        if wanted.len() > MAX_IMAGES {
+            return Err(format!("send at most {MAX_IMAGES} images in one message"));
+        }
+        let mut taken: Vec<(String, Attachment)> = Vec::with_capacity(wanted.len());
+        for token in wanted {
+            match self.take(token, now) {
+                Ok(attachment) => taken.push((token.clone(), attachment)),
+                Err(refusal) => {
+                    self.settle_all(taken, false, now);
+                    return Err(refusal);
+                }
+            }
+        }
+        Ok(taken)
+    }
+
+    /// [`Self::settle`] for every image of a send, each under its own token.
+    pub(crate) fn settle_all(&self, taken: Vec<(String, Attachment)>, sent: bool, now: Instant) {
+        for (token, attachment) in taken {
+            self.settle(&token, attachment, sent, now);
         }
     }
 

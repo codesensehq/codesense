@@ -229,6 +229,9 @@ pub struct ChatAppendMedia {
     /// The sender session's team, whose media config governs the image.
     pub team: LaunchTeam,
     pub attachment: Attachment,
+    /// The message's further images, in order after `attachment`: the person's own, all
+    /// cached. Empty for any other message.
+    pub more: Vec<Attachment>,
     /// What the send admitted: `pending` (it fetches now), `tapToLoad` or `cached`.
     pub state: ChatMediaState,
 }
@@ -1008,7 +1011,11 @@ fn message_of(
     now_ms: i64,
 ) -> WorkspaceChatMessage {
     let (attachments, media_team, media_state) = match at.media {
-        Some(m) => (vec![m.attachment], Some(m.team), Some(m.state)),
+        Some(m) => (
+            std::iter::once(m.attachment).chain(m.more).collect(),
+            Some(m.team),
+            Some(m.state),
+        ),
         None => (Vec::new(), None, None),
     };
     WorkspaceChatMessage {

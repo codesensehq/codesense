@@ -10,7 +10,7 @@ import { workspaceChatReact, type WorkspaceChatMessage } from "@/tauri/commands"
 import { MessageReactions } from "@/features/inbox/components/message-reactions";
 
 import type { ChatIdentity } from "./workspace-chat-body";
-import { chatMediaAttachment, chatMediaLoader } from "../lib/chat-media-loader";
+import { chatMediaAttachments, chatMediaLoader } from "../lib/chat-media-loader";
 import type { ChatFaceSize } from "../lib/chat-face-size";
 import { formatMessageTime } from "../lib/format-time";
 import { roleLabelColour } from "../lib/role-colour";
@@ -77,7 +77,8 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
   };
   const role = identity?.role?.trim();
 
-  const media = chatMediaAttachment(message);
+  const pictures = chatMediaAttachments(message);
+  const media = pictures.length > 0;
   const hasText = message.text.trim() !== "";
   // One to three emoji alone read as a reaction: drawn large (workspace-chat.css).
   const lone = !media && message.contentType !== "html" && isLoneEmoji(message.text);
@@ -186,14 +187,15 @@ export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
               <InboxMessageContent text={message.text} contentType={message.contentType} />
             )
           )}
-          {media && (
+          {pictures.map((a, i) => (
             <MessageMedia
-              a={media}
+              key={`${i}:${a.sha256 ?? a.alt}`}
+              a={a}
               loader={chatMediaLoader(message, identity?.machine)}
               sender={{ name, atMs: message.createdAtMs }}
               maxHeight={hasText ? undefined : BARE_MEDIA_MAX_HEIGHT}
             />
-          )}
+          ))}
           {!send && message.kind === "chat" && (
             <MessageReactions
               messageKey={message.messageId}

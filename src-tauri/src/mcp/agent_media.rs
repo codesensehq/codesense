@@ -11,7 +11,7 @@ use base64::Engine as _;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::ErrorData;
 
-use crate::commands::agent_inbox::{InboxHost, ReadMessage, MEDIA_SLOT};
+use crate::commands::agent_inbox::{InboxHost, ReadMessage};
 use crate::commands::dashboard_launch::LaunchTeam;
 use crate::commands::workspace_chat::model::{ChatMediaState, MessageKind, WorkspaceChatMessage};
 use crate::media::{Attachment, Config, MediaProvider, Remote};
@@ -112,8 +112,8 @@ pub(crate) fn inbox_candidates(team: &LaunchTeam, messages: &mut [ReadMessage]) 
 }
 
 /// The pictures the person posted among chat `messages`, presented, for a reader in team
-/// `reader` whose read watermark was `read_before`: one per message, shown only past the
-/// watermark (an earlier read returned it).
+/// `reader` whose read watermark was `read_before`: every image of a message, shown only
+/// past the watermark (an earlier read returned them).
 pub(crate) fn chat_candidates(
     messages: &[WorkspaceChatMessage],
     reader: Option<&LaunchTeam>,
@@ -122,22 +122,24 @@ pub(crate) fn chat_candidates(
     messages
         .iter()
         .filter(|m| m.from == HUMAN && m.kind == MessageKind::Chat)
-        .filter_map(|m| {
-            let a = m
-                .attachments
-                .get(MEDIA_SLOT)
-                .filter(|a| a.kind == "image")?;
-            Some(Candidate {
-                message_id: m.message_id,
-                team: m.media_team.clone()?,
-                reader: reader.cloned(),
-                attachment: chat_attachment(a.clone(), m.media_state),
-                showing: if m.message_id > read_before {
-                    Showing::Image
-                } else {
-                    Showing::Earlier(Reason::ShownEarlier)
-                },
-            })
+        .flat_map(|m| {
+            let team = m.media_team.clone();
+            m.attachments
+                .iter()
+                .filter(|a| a.kind == "image")
+                .filter_map(move |a| {
+                    Some(Candidate {
+                        message_id: m.message_id,
+                        team: team.clone()?,
+                        reader: reader.cloned(),
+                        attachment: chat_attachment(a.clone(), m.media_state),
+                        showing: if m.message_id > read_before {
+                            Showing::Image
+                        } else {
+                            Showing::Earlier(Reason::ShownEarlier)
+                        },
+                    })
+                })
         })
         .collect()
 }

@@ -47,3 +47,16 @@
   background: var(--cs-hover, color-mix(in oklab, var(--cs-fg) 10%, transparent));
   color: var(--cs-fg);
 }
+/* Several staged images: chips side by side, wrapping, with a cap on the height so eight of
+   them never push the box off the pane. */
+.cs-staged-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.cs-staged-images > .cs-gif.gs {
+  flex: 1 1 200px;
+  min-width: 0;
+}

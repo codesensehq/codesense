@@ -4310,13 +4310,50 @@ fn an_image_token_resolves_once_and_only_for_the_inbox_pane() {
     let now = std::time::Instant::now();
     // From a frame that isn't the app's own inbox: refused, and the token stays usable.
     let token = tokens.issue(image.clone(), now);
-    assert!(resolve_image_token(&tokens, &token, false, MediaOwner::Human).is_err());
-    assert!(resolve_image_token(&tokens, &token, true, MediaOwner::InboxPane).is_err());
+    let wanted = [token.clone()];
+    assert!(resolve_image_tokens(&tokens, &wanted, false, MediaOwner::Human).is_err());
+    assert!(resolve_image_tokens(&tokens, &wanted, true, MediaOwner::InboxPane).is_err());
     assert_eq!(
-        resolve_image_token(&tokens, &token, false, MediaOwner::InboxPane).unwrap(),
-        image
+        resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).unwrap(),
+        vec![(token, image)]
     );
     // Used once.
-    assert!(resolve_image_token(&tokens, &token, false, MediaOwner::InboxPane).is_err());
-    assert!(resolve_image_token(&tokens, "unknown", false, MediaOwner::InboxPane).is_err());
+    assert!(resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).is_err());
+    let unknown = ["unknown".to_string()];
+    assert!(resolve_image_tokens(&tokens, &unknown, false, MediaOwner::InboxPane).is_err());
+}
+
+#[test]
+fn several_image_tokens_resolve_in_order_and_a_refused_one_takes_none() {
+    use crate::media::ingest::{IngestTokens, MAX_IMAGES};
+    let tokens = IngestTokens::default();
+    let now = std::time::Instant::now();
+    let issue = |alt: &str| tokens.issue(crate::media::Attachment::empty(alt), now);
+    let wanted: Vec<String> = ["a.png", "b.png", "c.png"].map(issue).to_vec();
+    // One unknown token refuses the send and leaves the others sendable.
+    let mut with_unknown = wanted.clone();
+    with_unknown.push("unknown".into());
+    assert!(resolve_image_tokens(&tokens, &with_unknown, false, MediaOwner::InboxPane).is_err());
+    let taken = resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).unwrap();
+    let alts: Vec<&str> = taken.iter().map(|(_, image)| image.alt.as_str()).collect();
+    assert_eq!(alts, ["a.png", "b.png", "c.png"]);
+    // A send that does not go puts every image back under its own token.
+    tokens.settle_all(taken, false, now);
+    let again = resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).unwrap();
+    assert_eq!(again.len(), 3);
+    // A send that went leaves them spent.
+    tokens.settle_all(again, true, now);
+    assert!(resolve_image_tokens(&tokens, &wanted, false, MediaOwner::InboxPane).is_err());
+    // Over the cap is refused outright.
+    let many: Vec<String> = (0..=MAX_IMAGES).map(|i| issue(&format!("{i}.png"))).collect();
+    assert!(resolve_image_tokens(&tokens, &many, false, MediaOwner::InboxPane).is_err());
+}
+
+#[test]
+fn the_single_image_token_joins_the_list_once() {
+    let one = Some("t1".to_string());
+    assert_eq!(wanted_image_tokens(one.clone(), None), ["t1"]);
+    let list = Some(vec!["t2".to_string(), "t1".to_string()]);
+    assert_eq!(wanted_image_tokens(one, list), ["t2", "t1"]);
+    assert!(wanted_image_tokens(None, None).is_empty());
 }

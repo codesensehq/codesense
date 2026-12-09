@@ -172,6 +172,7 @@ pub(crate) async fn prepare(
         media: ChatAppendMedia {
             team,
             attachment,
+            more: Vec::new(),
             state,
         },
         fetch: state == ChatMediaState::Pending,
@@ -213,10 +214,30 @@ pub(crate) async fn prepare_local(
         media: ChatAppendMedia {
             team,
             attachment,
+            more: Vec::new(),
             state: ChatMediaState::Cached,
         },
         fetch: false,
     })
+}
+
+/// [`prepare_local`] for every image of a post, in order: the first is the message's
+/// attachment, the rest follow it. One refused image refuses the post.
+pub(crate) async fn prepare_local_images(
+    host: &dyn InboxHost,
+    sender: &ChatSender,
+    images: Vec<Attachment>,
+) -> Result<PreparedChatMedia, MediaRefusal> {
+    let mut images = images.into_iter();
+    let first = images
+        .next()
+        .ok_or_else(|| MediaRefusal::Invalid("no image to send".into()))?;
+    let mut prepared = prepare_local(host, sender, first).await?;
+    for image in images {
+        let next = prepare_local(host, sender, image).await?;
+        prepared.media.more.push(next.media.attachment);
+    }
+    Ok(prepared)
 }
 
 /// `message` was appended with media: index it, register it once, and start the fetch
