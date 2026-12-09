@@ -99,6 +99,13 @@ the [`routine`](skills/routine/SKILL.md) skill.
   `mcp-gmail-inbox` that [`gmail-sync.html`](dashboards/gmail-sync.html) keeps, with no polling, and says when the sync
   needs a login, approval or setup, or is paused.
 
+Example apps, packages a person or agent installs by copying the folder to `apps/<id>/` in
+their Private content (see the app spec):
+
+- [`apps/gmail/`](apps/gmail/README.md): your inbox, important mail first, in a read-only tile
+  that agents read with `tile_read`, search by grepping its cache files, and drive with
+  `gmail.open` and `gmail.filter`. The way forward from the three Gmail dashboards above.
+
 Reference dashboards that rebuild built-in panes with only the public bridge and the
 dashboard kit (`window.codesense.kit` and the `cs-` classes every live page gets):
 
