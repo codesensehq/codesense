@@ -27,19 +27,21 @@ import {
   whenText,
   type WorkspaceListRow,
 } from "@/features/workspaces-nav/lib/workspace-list-model";
-import { ownMarkOf, placeAgents } from "@/features/workspaces-nav/lib/workspace-marks";
+import { placeAgents, workspaceActivityOf } from "@/features/workspaces-nav/lib/workspace-marks";
 import {
-  ROLL_MARK_GLYPH,
-  ROLL_MARK_WORD,
   childrenOf,
   parentOf,
   rollUp,
-  strongestMark,
   type ParentMap,
-  type RollMark,
 } from "@/features/workspaces-nav/lib/workspace-parents";
 import { useParentMap } from "@/features/workspaces-nav/lib/workspace-placement";
-import { StatusMark } from "@/shared/components/status-mark";
+import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
+import {
+  AGENT_ACTIVITY,
+  isQuietActivity,
+  workspaceActivity,
+  type AgentActivityState,
+} from "@/shared/lib/agent-activity";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { readTeamKeyed, useViewerStore } from "@/shared/stores/viewer-store";
@@ -245,13 +247,13 @@ function Separator() {
   );
 }
 
-/** The word for a workspace's state: closed, or open with what its agents say. */
-function statusWord(row: WorkspaceListRow, mark: RollMark | undefined): string {
+/** The word for a workspace's state: closed, or open with what its agents say (idle when quiet). */
+function statusWord(row: WorkspaceListRow, state: AgentActivityState | undefined): string {
   if (!row.open) return "closed";
-  return mark ? ROLL_MARK_WORD[mark] : "idle";
+  return isQuietActivity(state) ? "idle" : AGENT_ACTIVITY[state!].label.toLowerCase();
 }
 
-/** The ▾ menu's rows: each sibling with its status, strongest mark and last use, the workspace
+/** The ▾ menu's rows: each sibling with its status, most urgent activity and last use, the workspace
  *  the person came from first and marked "back". Read only while the menu is open. */
 function SiblingItems({
   teamKey,
@@ -275,7 +277,7 @@ function SiblingItems({
   );
   const known = useMemo(() => new Set(rows.keys()), [rows]);
   const { ids, back } = siblingIds(parents, workspaceId, known, previous || undefined);
-  const own = (id: string) => ownMarkOf(agents.get(id) ?? NO_AGENTS, waiting);
+  const own = (id: string) => workspaceActivityOf(agents.get(id) ?? NO_AGENTS, waiting);
   if (ids.length === 0)
     return (
       <div
@@ -289,7 +291,10 @@ function SiblingItems({
     <>
       {ids.map((id) => {
         const row = rows.get(id)!;
-        const mark = strongestMark(own(id), rollUp(parents, id, own, (c) => known.has(c)).mark);
+        const state = workspaceActivity([
+          own(id),
+          rollUp(parents, id, own, (c) => known.has(c)).state,
+        ]);
         return (
           <DropdownMenuItem
             key={id}
@@ -304,8 +309,8 @@ function SiblingItems({
                 back
               </span>
             )}
-            {mark && <StatusMark mark={ROLL_MARK_GLYPH[mark]} size="sm" />}
-            <span className="shrink-0 text-muted-foreground">{statusWord(row, mark)}</span>
+            {!isQuietActivity(state) && <AgentActivityIcon state={state!} size={8} decorative />}
+            <span className="shrink-0 text-muted-foreground">{statusWord(row, state)}</span>
             {row.lastUsedAtMs > 0 && (
               <span className="shrink-0 tabular-nums text-muted-foreground">
                 {whenText(row.lastUsedAtMs)}

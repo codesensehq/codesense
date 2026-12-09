@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
+import type { AgentActivityState } from "@/shared/lib/agent-activity";
+
 import {
   ancestors,
   childrenOf,
@@ -97,13 +99,13 @@ describe("workspace parents", () => {
   });
 
   describe("rollUp", () => {
-    const marks: Record<string, "needs" | "working"> = { c: "working", d: "needs" };
-    it("counts descendant workspaces and picks the strongest mark, needs-you first", () => {
-      expect(rollUp(tree, "a", (id) => marks[id])).toEqual({ count: 3, mark: "needs" });
-      expect(rollUp(tree, "b", (id) => marks[id])).toEqual({ count: 1, mark: "working" });
+    const states: Record<string, AgentActivityState> = { c: "running", d: "needs" };
+    it("counts descendant workspaces and picks the most urgent activity, needs-you first", () => {
+      expect(rollUp(tree, "a", (id) => states[id])).toEqual({ count: 3, state: "needs" });
+      expect(rollUp(tree, "b", (id) => states[id])).toEqual({ count: 1, state: "running" });
     });
 
-    it("has no mark when nothing under it speaks, and counts none for a leaf", () => {
+    it("has no state when nothing under it speaks, and counts none for a leaf", () => {
       expect(rollUp(tree, "a", () => undefined)).toEqual({ count: 3 });
       expect(rollUp(tree, "c", () => undefined)).toEqual({ count: 0 });
     });

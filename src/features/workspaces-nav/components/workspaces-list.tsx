@@ -76,16 +76,20 @@ import { focusTileCell, openKeyInTiles } from "@/features/viewer/lib/tile-key-ac
 import { workspaceScopeOf } from "@/features/shell/slots/slot-areas";
 import { useTreeStoryStatusById } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
-import { StatusMark } from "@/shared/components/status-mark";
+import { AgentActivityIcon } from "@/shared/components/agent-activity-icon";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { questionFor } from "@/shared/lib/managed-session";
 import { UNDER_PANEL_PAD } from "@/shared/lib/panel-behaviour";
-import { markOfAgentStatus, markWithAvailability } from "@/shared/lib/status-mark";
-import { agentStatusWord } from "@/shared/lib/terminal-dot-words";
+import {
+  AGENT_ACTIVITY,
+  agentActivity,
+  isQuietActivity,
+  workspaceActivity,
+  type AgentActivityState,
+} from "@/shared/lib/agent-activity";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
-import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import {
   agentsDiscardStops,
   namedWorkspaceById,
@@ -113,7 +117,7 @@ import {
   whenText,
 } from "../lib/workspace-list-model";
 import { openWorkspaceRow } from "../lib/open-workspace-row";
-import { ownMarkOf, placeAgents } from "../lib/workspace-marks";
+import { placeAgents, workspaceActivityOf } from "../lib/workspace-marks";
 import {
   migrateWorkspaceGroups,
   moveWorkspace,
@@ -128,13 +132,9 @@ import {
   dropPlacement,
   indentLevel,
   rollUp,
-  strongestMark,
   subtreeOf,
   type DropZone,
-  type RollMark,
   type RollUp,
-  ROLL_MARK_GLYPH,
-  ROLL_MARK_NAME,
 } from "../lib/workspace-parents";
 import {
   type GroupNode,
@@ -195,6 +195,8 @@ function Highlight({ text, find }: { text: string; find: string }) {
 }
 
 const NO_AGENTS: readonly AgentSessionRow[] = [];
+/** The activity icon's box on a workspace or agent row. */
+const ROW_ICON_PX = 8;
 const NO_TREE: WorkspaceTree = { groups: [], layout: "loading" };
 
 /** The tree row at the head of a workspace's tree item: the button that takes focus. */
@@ -447,13 +449,14 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     return () => clearTimeout(timer);
   }, [showing]);
 
-  // What each workspace says to its parents: an agent needs the person, or one is working.
+  // What each workspace's agents say, to its own row and to its parents: the shared activity.
   const existing = useMemo(
     () => new Set([...named.map((n) => n.id), ...openWorkspaces.map((w) => w.id)]),
     [named, openWorkspaces],
   );
-  const ownMark = useCallback(
-    (id: string): RollMark | undefined => ownMarkOf(agents.get(id) ?? NO_AGENTS, waiting),
+  const ownActivity = useCallback(
+    (id: string): AgentActivityState | undefined =>
+      workspaceActivityOf(agents.get(id) ?? NO_AGENTS, waiting),
     [agents, waiting],
   );
 
@@ -502,7 +505,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       key={node.row.id}
       {...rowProps(node.row)}
       depth={depth}
-      roll={rollUp(parents, node.row.id, ownMark, (id) => existing.has(id))}
+      roll={rollUp(parents, node.row.id, ownActivity, (id) => existing.has(id))}
     >
       {node.children.length > 0 ? node.children.map((child) => renderNode(child, depth + 1)) : null}
     </WorkspaceRow>
@@ -926,13 +929,14 @@ const WorkspaceRow = memo(function WorkspaceRow({
   // With no tile focused in the store, the active workspace's own tile has focus.
   const focusedCell = useTileFocus((s) => (scope ? (s.byTeam[scope]?.focused ?? row.id) : null));
   const needs = agents.some((a) => !!a.sessionId && waiting.has(a.sessionId));
+  const own = workspaceActivityOf(agents, waiting);
   const inside = roll?.count ?? 0;
   const name = [
     row.name,
     row.open ? "open" : "closed",
     needs && "needs you",
     inside > 0 && `${inside} workspace${inside === 1 ? "" : "s"} inside`,
-    roll?.mark && ROLL_MARK_NAME[roll.mark],
+    !isQuietActivity(roll?.state) && `inside: ${AGENT_ACTIVITY[roll!.state!].label.toLowerCase()}`,
   ]
     .filter(Boolean)
     .join(", ");
@@ -1135,9 +1139,10 @@ const WorkspaceRow = memo(function WorkspaceRow({
         <span className="ml-auto flex shrink-0 items-center gap-1 text-xs">
           {row.storyId && <StoryBadge teamKey={teamKey} storyId={row.storyId} />}
           {inside > 0 && !expanded ? (
-            <RollUpChip roll={roll!} needs={needs} />
+            <RollUpChip roll={roll!} own={own} />
           ) : (
-            needs && !expanded && <StatusMark mark="question" size="sm" />
+            !expanded &&
+            !isQuietActivity(own) && <AgentActivityIcon state={own!} size={ROW_ICON_PX} />
           )}
           {row.madeBy && <MadeBy session={row.madeBy} />}
           {!row.open && agents.length > 0 && (
@@ -1225,17 +1230,17 @@ const WorkspaceRow = memo(function WorkspaceRow({
   );
 });
 
-/** A collapsed workspace's roll-up: the strongest mark among its descendants (its own question
- *  counts too), then how many workspaces sit under it. */
-function RollUpChip({ roll, needs }: { roll: RollUp; needs: boolean }) {
-  const mark = strongestMark(roll.mark, needs ? "needs" : undefined);
+/** A collapsed workspace's roll-up: the most urgent activity among its descendants and its own
+ *  agents (a quiet one shows no icon), then how many workspaces sit under it. */
+function RollUpChip({ roll, own }: { roll: RollUp; own: AgentActivityState | undefined }) {
+  const state = workspaceActivity([roll.state, own]);
   return (
     <span
       data-rollup={roll.count}
       className="flex items-center gap-1 tabular-nums text-muted-foreground group-hover/ws:hidden group-focus-within/ws:hidden"
       title={`${roll.count} workspace${roll.count === 1 ? "" : "s"} inside`}
     >
-      {mark && <StatusMark mark={ROLL_MARK_GLYPH[mark]} size="sm" />}
+      {!isQuietActivity(state) && <AgentActivityIcon state={state!} size={ROW_ICON_PX} />}
       {roll.count}
     </span>
   );
@@ -1575,7 +1580,6 @@ const AgentRow = memo(function AgentRow({
   const face = useTabFace(row.sessionId ?? "");
   const statusOf = useAgentStatusOf(NO_AGENTS);
   const status = statusOf(row);
-  const subagents = useSubagentsOpen(row.sessionId);
   const progress = useSessionProgress(row.sessionId ?? "");
   const question = useManagedSessionStore((s) =>
     row.sessionId ? questionFor(s.pendingAsks, row.sessionId) : undefined,
@@ -1593,11 +1597,11 @@ const AgentRow = memo(function AgentRow({
   const { requestStop, dialog } = useAgentStop();
   const rowEl = useRef<HTMLDivElement>(null);
   const label = agentRowLabel(row);
-  const needs = !!row.sessionId && waiting.has(row.sessionId);
-  const mark = needs
-    ? "question"
-    : markWithAvailability(markOfAgentStatus(status), !!offlineMachine);
-  const word = mark === "offline" ? "Offline" : agentStatusWord(status, subagents);
+  const state = agentActivity(status, {
+    waiting: !!row.sessionId && waiting.has(row.sessionId),
+    offline: !!offlineMachine,
+  });
+  const word = AGENT_ACTIVITY[state].label;
   const ask =
     status === "awaiting-answer"
       ? (question ?? "Waiting for your answer")
@@ -1629,7 +1633,7 @@ const AgentRow = memo(function AgentRow({
         role="treeitem"
         data-tree-nav=""
         data-agent-row={row.handle}
-        aria-label={[label, needs ? "needs you" : word].join(", ")}
+        aria-label={[label, word].join(", ")}
         title={tooltip}
         className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
         onClick={() => void showAgent(row, { teamKey })}
@@ -1637,7 +1641,7 @@ const AgentRow = memo(function AgentRow({
         {face && <AgentFaceView face={face.face} size={16} tag={face.tag} />}
         <span className="truncate">{label}</span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground">{word}</span>
-        <StatusMark mark={mark} size="sm" />
+        <AgentActivityIcon state={state} size={ROW_ICON_PX} />
       </button>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger asChild>

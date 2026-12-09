@@ -8,6 +8,7 @@
  * Everything here is pure, so the list, the drag and drill work, the header breadcrumb and the
  * move verb for agents all call the same functions.
  */
+import { workspaceActivity, type AgentActivityState } from "@/shared/lib/agent-activity";
 
 /** Child workspace id to parent workspace id. */
 export type ParentMap = Readonly<Record<string, string>>;
@@ -174,61 +175,33 @@ export function pruneParents(parents: ParentMap, known: ReadonlySet<string>): Pa
   return out;
 }
 
-/** What a collapsed workspace's descendants say: an agent needs the person, or one is working. */
-export type RollMark = "needs" | "working";
-
-const STRENGTH: Record<RollMark, number> = { needs: 2, working: 1 };
-
-/** The status-mark glyph each roll-up mark draws. */
-export const ROLL_MARK_GLYPH: Record<RollMark, "question" | "thinking"> = {
-  needs: "question",
-  working: "thinking",
-};
-
-/** The word each roll-up mark says for a workspace. */
-export const ROLL_MARK_WORD: Record<RollMark, string> = {
-  needs: "needs you",
-  working: "working",
-};
-
-/** What a roll-up mark adds to a collapsed workspace's accessible name; working adds none. */
-export const ROLL_MARK_NAME: Partial<Record<RollMark, string>> = { needs: "one needs you" };
-
-/** The stronger of two marks; needs-you beats working. */
-export function strongestMark(
-  a: RollMark | undefined,
-  b: RollMark | undefined,
-): RollMark | undefined {
-  if (!a) return b;
-  if (!b) return a;
-  return STRENGTH[a] >= STRENGTH[b] ? a : b;
-}
-
 export interface RollUp {
   /** Descendant workspaces, not tiles. */
   count: number;
-  mark?: RollMark;
+  /** The most urgent activity among them, by the shared aggregate rule. */
+  state?: AgentActivityState;
 }
 
 /**
- * A collapsed workspace's roll-up: how many workspaces sit under it, at any depth, and the
- * strongest mark among them. `markOf` reads one workspace's own mark; `exists` limits the count
- * to workspaces the list holds.
+ * A collapsed workspace's roll-up: how many workspaces sit under it, at any depth, and the most
+ * urgent activity among them ({@link workspaceActivity}). `stateOf` reads one workspace's own
+ * activity; `exists` limits the count to workspaces the list holds.
  */
 export function rollUp(
   parents: ParentMap,
   id: string,
-  markOf: (id: string) => RollMark | undefined,
+  stateOf: (id: string) => AgentActivityState | undefined,
   exists: (id: string) => boolean = () => true,
 ): RollUp {
   let count = 0;
-  let mark: RollMark | undefined;
+  const states: (AgentActivityState | undefined)[] = [];
   for (const below of descendants(parents, id)) {
     if (!exists(below)) continue;
     count += 1;
-    mark = strongestMark(mark, markOf(below));
+    states.push(stateOf(below));
   }
-  return mark ? { count, mark } : { count };
+  const state = workspaceActivity(states);
+  return state ? { count, state } : { count };
 }
 
 /** Whether two placement maps hold the same entries. */
