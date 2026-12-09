@@ -752,41 +752,41 @@ it("says since when a frame went stale, and stays stale once shown until it read
   const marks = post.mock.calls.filter(([p]) => p.type === "codesense:stale");
   expect(marks).toEqual([[{ type: "codesense:stale", since }]]);
   expect(onStale.mock.calls).toEqual([[since]]);
-  expect(hub.staleSinceOf("since")).toBe(since);
   // Shown: the hub asks it to read again, which is no data yet.
   f.visible(true);
   expect(post.mock.calls.filter(([p]) => p.type === "codesense:resync")).toHaveLength(1);
-  expect(hub.staleSinceOf("since")).toBe(since);
   expect(onStale.mock.calls).toEqual([[since]]);
   // It reads its view again: current.
   await f.subscribe("sessions", 2);
-  expect(hub.staleSinceOf("since")).toBeNull();
   expect(onStale.mock.calls).toEqual([[since], [null]]);
-  expect(hub.staleSinceOf("no-such-frame")).toBeNull();
 });
 
 it("is current once shown when it drops, or rekeys away from, the view it was asked to read", async () => {
   vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 2));
   const since = Date.UTC(2026, 11, 1, 14, 2);
+  // The frame's stale mark now: when it went stale, or null once current.
+  const marks = new Map<string, number | null>();
   const goneStale = async (id: string) => {
-    const f = hub.attach(id, "all", vi.fn(), true);
+    const f = hub.attach(id, "all", vi.fn(), true, false, undefined, {
+      onStale: (at: number | null) => marks.set(id, at),
+    });
     await f.subscribe("sessions");
     f.visible(false);
     hub.receive({ topic: "sessions", viewKey: "all", rev: 1, upserts: [], removes: [] });
     f.visible(true);
-    expect(hub.staleSinceOf(id)).toBe(since);
+    expect(marks.get(id)).toBe(since);
     return f;
   };
   // It unsubscribes before reading again: nothing is left to read.
   await (await goneStale("dropped")).unsubscribe("sessions");
-  expect(hub.staleSinceOf("dropped")).toBeNull();
+  expect(marks.get("dropped")).toBeNull();
   // It rekeys: the old key's view no longer counts, and reading the new key's makes it current.
   const rekeyed = await goneStale("rekeyed");
   rekeyed.rekey("other");
-  expect(hub.staleSinceOf("rekeyed")).toBe(since);
+  expect(marks.get("rekeyed")).toBe(since);
   read.mockResolvedValueOnce({ ...snapshot(), viewKey: "other" });
   await rekeyed.subscribe("sessions", 0);
-  expect(hub.staleSinceOf("rekeyed")).toBeNull();
+  expect(marks.get("rekeyed")).toBeNull();
 });
 
 it("never calls a frame that subscribes to nothing stale", () => {
@@ -797,7 +797,6 @@ it("never calls a frame that subscribes to nothing stale", () => {
   expect(post.mock.calls.filter(([p]) => p.type === "codesense:stale")).toHaveLength(1);
   f.visible(true);
   expect(onStale).not.toHaveBeenCalled();
-  expect(hub.staleSinceOf("static")).toBeNull();
 });
 
 it("replays all affected context scopes after hidden changes in different orgs", async () => {

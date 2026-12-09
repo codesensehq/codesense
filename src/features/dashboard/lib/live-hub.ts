@@ -1296,10 +1296,6 @@ export class LiveHub {
     if (key !== undefined) frame.behind.delete(key);
     if (frame.visible && frame.behind.size === 0) this.setStaleSince(frame, undefined);
   }
-  /** When frame `id` went stale (epoch ms), or null while it is current or unknown. */
-  staleSinceOf(id: string): number | null {
-    return this.frames.get(id)?.staleSince ?? null;
-  }
   receive(delta: HubDelta) {
     if (delta.topic === "sessions") this.joinedSessionsRead = undefined;
     const key = keyOf(delta.topic, delta.viewKey);
