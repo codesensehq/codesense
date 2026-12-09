@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 pub(crate) const SERVICE: &str = "codesense-mcp";
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum CredentialKind {
     Bearer,
