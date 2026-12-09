@@ -55,3 +55,10 @@ condition = "AND"
 commits = ["39d8ebd872d81d499bd304e7ca840da6dd73e16f"]
 paths = ['''(^|/)src-tauri/src/routines/machine_arm_app\.rs$''']
 regexes = ['''acme/api/nightly''']
+
+[[allowlists]]
+description = "fixture agent handles (org/team/name) in a test's `key` field, in two commits already on the integration branch; no credential, and the current file builds them so no scanner reads them as keys"
+condition = "AND"
+commits = ["13d18b6793833167c8b5fa5325542a22294317bb", "be56e91e8a934179c7625a55d85c991f853e563c"]
+paths = ['''(^|/)src/features/agent-context/hooks/use-agent-context-union\.test\.ts$''']
+regexes = ['''^alderco/default/(?:blossom|bubbles|buttercup)$''']
