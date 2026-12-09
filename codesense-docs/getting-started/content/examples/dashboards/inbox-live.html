@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="dashboard" />
+    <!-- The Gmail sync keeps its records in your Private content, so this page reads them with
+         records:read:own. A page in shared team content reads them too, under the default Open
+         dashboards policy (same org). -->
+    <meta name="codesense:capabilities" content="records:read:own" />
+    <!-- Example dashboard · Inbox live. The unread count and the newest inbox messages (sender,
+         subject, time) from the mcp-gmail-inbox records collection, which the Gmail sync tile
+         keeps up to date. This page only subscribes: each change arrives as a delta and updates
+         just the rows it names, with no polling. It never reads a message body or a token. -->
+    <title>Inbox live</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--cs-bg); color: var(--cs-fg); }
+      body { font: 13px/1.5 var(--cs-font-sans); -webkit-font-smoothing: antialiased; }
+      .page { padding: 20px 24px 40px; max-width: 760px; }
+      header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+      h1 { font-size: 16px; margin: 0; }
+      .spacer { flex: 1; }
+      .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--cs-muted-fg); }
+      .live:empty { display: none; }
+      .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cs-muted-fg); }
+      .live[data-live="live"]::before { background: var(--cs-success); }
+      .live[data-live="syncing"]::before { background: var(--cs-accent); }
+      .live[data-live="paused"]::before { background: var(--cs-warning); }
+      .unread { font-size: 13px; color: var(--cs-muted-fg); }
+      .unread:empty { display: none; }
+      .unread strong { font-size: 20px; color: var(--cs-fg); font-weight: 600; margin-right: 4px; }
+      button {
+        font: 12px var(--cs-font-sans);
+        color: var(--cs-fg);
+        background: var(--cs-surface);
+        border: 1px solid var(--cs-border);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      .list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--cs-border); border-radius: var(--cs-radius-lg, 10px); overflow: hidden; }
+      .list:empty { display: none; }
+      .row { display: grid; grid-template-columns: 8px minmax(0, 11em) minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 12px; border-top: 1px solid var(--cs-border); }
+      .row:first-child { border-top: 0; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; }
+      .row.unread .dot { background: var(--cs-accent); }
+      .row.unread .from, .row.unread .subject { font-weight: 600; }
+      .from { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .row:not(.unread) .subject { color: var(--cs-muted-fg); }
+      .when { color: var(--cs-muted-fg); font-size: 12px; white-space: nowrap; }
+      .row.arrived { animation: arrived 1.6s ease-out; }
+      @keyframes arrived { from { background: var(--cs-highlight, var(--cs-selected)); } to { background: transparent; } }
+      @media (prefers-reduced-motion: reduce) { .row.arrived { animation-duration: 0.01s; } }
+      .state { padding: 16px; margin-bottom: 12px; border: 1px dashed var(--cs-border); border-radius: var(--cs-radius-lg, 10px); color: var(--cs-muted-fg); }
+      .state:empty { display: none; }
+      .state p { margin: 0; }
+      .state strong { color: var(--cs-fg); font-weight: 500; }
+      .state code { font: 12px var(--cs-font-mono); color: var(--cs-fg); }
+      .state.error strong { color: var(--cs-danger); }
+      .state button { margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1>Inbox</h1>
+        <span class="live" id="live" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <span class="unread" id="unread" aria-live="polite"></span>
+      </header>
+      <div class="state" id="state" role="status"></div>
+      <ul class="list" id="list" aria-label="Newest inbox messages"></ul>
+    </div>
+    <script>
+      // Explicit page readiness keeps this example live when copied into a slot.
+      window.codesense?.ready?.();
+
+      // ---- Settings: the collection the Gmail sync tile writes, and its fields. ----
+      const COLLECTION = "mcp-gmail-inbox";
+      // The one record that is not a message: the sync's state, last sync time and unread count.
+      const STATUS_ID = "sync-status";
+      // Message fields: from, subject, date (ISO-8601), unread (yes-no), labels, threadId. The
+      // unread field is the truth; labels are not read.
+      const FIELDS = { from: "from", subject: "subject", date: "date", unread: "unread" };
+      // The MCP server the sync reads Gmail through, for the login and approval hints.
+      const SERVER = "google-workspace";
+      const MAX_ROWS = 25;
+      // A sync older than this means the sync tile is closed.
+      const STALE_MS = 2 * 60 * 1000;
+
+      const cs = window.codesense;
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = String(text);
+        return node;
+      };
+      const setText = (node, text) => {
+        if (node.textContent !== text) node.textContent = text;
+      };
+
+      /** "Ada Lovelace <ada@example.com>" → "Ada Lovelace"; a bare address stays. */
+      const senderName = (from) => {
+        const value = String(from || "").trim();
+        const named = /^"?([^"<]+?)"?\s*<[^>]+>$/.exec(value);
+        return named ? named[1] : value.replace(/^<|>$/g, "") || "(unknown sender)";
+      };
+      const isUnread = (value) => value === true || value === "yes" || value === "true";
+      const timeOf = (date) => {
+        const at = Date.parse(date || "");
+        return Number.isNaN(at) ? 0 : at;
+      };
+
+      /** A short relative time ("now", "5m", "3h", "2d"), or the date for older mail. */
+      function relative(date, now = Date.now()) {
+        const at = timeOf(date);
+        if (!at) return "";
+        const minutes = Math.max(0, Math.round((now - at) / 60000));
+        if (minutes < 1) return "now";
+        if (minutes < 60) return `${minutes}m`;
+        if (minutes < 24 * 60) return `${Math.round(minutes / 60)}h`;
+        if (minutes < 7 * 24 * 60) return `${Math.round(minutes / 1440)}d`;
+        return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      }
+
+      // ---- States: shown above the list (status problems) or instead of it. ----
+      let shownState = "";
+      function showState(kind, detail, retry) {
+        const box = $("state");
+        const key = JSON.stringify([kind, detail || "", Boolean(retry)]);
+        box.dataset.state = kind;
+        if (key === shownState) return;
+        shownState = key;
+        box.className = kind === "error" ? "state error" : "state";
+        box.replaceChildren();
+        const say = (lead, ...rest) => {
+          const p = el("p");
+          p.append(el("strong", "", lead), ...rest);
+          box.append(p);
+        };
+        const code = (text) => el("code", "", text);
+        switch (kind) {
+          case "data":
+            break;
+          case "loading":
+            box.textContent = "Loading…";
+            break;
+          case "empty":
+            box.textContent = "No messages in the inbox.";
+            break;
+          case "not-set-up":
+            say("Live updates are not on. ", "Open the Gmail sync tile to start them; this page fills in as it syncs.");
+            break;
+          case "not-granted":
+            say("This page may not read your Private records. ", "Keep it in your Private or team content with ", code("records:read:own"), " in its capabilities.");
+            break;
+          case "needs-login":
+            say("Log in to Gmail: ", "ask an agent to run ", code(`mcp_login ${SERVER}`), ", then reopen the Gmail sync tile.");
+            break;
+          case "needs-approval":
+            say(`Approve ${SERVER}: `, "ask an agent to run ", code(`mcp_approve ${SERVER}`), ", then reopen the Gmail sync tile.");
+            break;
+          case "needs-setup":
+            say("Set up the Gmail sync tile. ", detail || "Open it to see what it needs.");
+            break;
+          default:
+            say("The inbox sync failed. ", detail || "");
+        }
+        if (retry) {
+          const again = el("button", "", "Retry");
+          again.type = "button";
+          again.addEventListener("click", start);
+          box.append(again);
+        }
+      }
+
+      // ---- Rendering: keyed rows, touched only when their record changed. ----
+      const rows = new Map(); // id → {node, from, subject, when, key}
+      let status = null;
+      let seeded = false;
+
+      function rowFor(record) {
+        let row = rows.get(record.id);
+        if (!row) {
+          const node = el("li", "row");
+          node.dataset.id = record.id;
+          row = { node, key: "", from: el("span", "from"), subject: el("span", "subject"), when: el("span", "when") };
+          node.append(el("span", "dot"), row.from, row.subject, row.when);
+          node.addEventListener("animationend", () => node.classList.remove("arrived"));
+          // Only a message that arrives after the first snapshot is highlighted.
+          if (seeded) node.classList.add("arrived");
+          rows.set(record.id, row);
+        }
+        const f = record.fields || {};
+        const key = JSON.stringify([f[FIELDS.from], f[FIELDS.subject], f[FIELDS.date], f[FIELDS.unread]]);
+        if (key !== row.key) {
+          row.key = key;
+          row.date = f[FIELDS.date];
+          setText(row.from, senderName(f[FIELDS.from]));
+          setText(row.subject, f[FIELDS.subject] || record.title || "(no subject)");
+          row.when.title = f[FIELDS.date] || "";
+          const unread = isUnread(f[FIELDS.unread]);
+          row.node.classList.toggle("unread", unread);
+          row.node.setAttribute("aria-label", `${unread ? "Unread: " : ""}${row.from.textContent}, ${row.subject.textContent}`);
+        }
+        setText(row.when, relative(row.date));
+        return row;
+      }
+
+      function render(value) {
+        if (!value || !Array.isArray(value.snapshot)) return;
+        status = null;
+        const messages = [];
+        for (const record of value.snapshot) {
+          if (record.id === STATUS_ID) status = record.fields || {};
+          else messages.push(record);
+        }
+        messages.sort((a, b) => timeOf(b.fields?.[FIELDS.date]) - timeOf(a.fields?.[FIELDS.date]) || (a.id < b.id ? -1 : 1));
+        const newest = messages.slice(0, MAX_ROWS);
+
+        // Place rows in order, moving a node only when it is out of place.
+        const list = $("list");
+        const keep = new Set(newest.map((m) => m.id));
+        for (const [id, row] of rows) {
+          if (!keep.has(id)) {
+            row.node.remove();
+            rows.delete(id);
+          }
+        }
+        let cursor = list.firstChild;
+        for (const record of newest) {
+          const { node } = rowFor(record);
+          if (node === cursor) cursor = cursor.nextSibling;
+          else list.insertBefore(node, cursor);
+        }
+        seeded = true;
+
+        // The sync counts unread mail up to its cap; unreadCapped says there are more.
+        const unread = typeof status?.unreadCount === "number"
+          ? status.unreadCount
+          : messages.filter((m) => isUnread(m.fields?.[FIELDS.unread])).length;
+        const count = $("unread");
+        const text = `${unread}${isUnread(status?.unreadCapped) ? "+" : ""}`;
+        if (count.firstChild?.textContent !== text) count.replaceChildren(el("strong", "", text), "unread");
+        renderStatus(messages.length);
+      }
+
+      /** The Live indicator and any status problem, from the sync-status record. */
+      function renderStatus(messageCount = rows.size) {
+        const live = $("live");
+        const state = status?.state;
+        if (!status && !messageCount) {
+          live.replaceChildren();
+          live.dataset.live = "";
+          return showState("empty");
+        }
+        const synced = timeOf(status?.lastSyncAt);
+        const ago = synced ? relative(status.lastSyncAt) : "";
+        const stale = !synced || Date.now() - synced > STALE_MS;
+        let mode, label;
+        if (stale) {
+          mode = "paused";
+          label = "Paused: the sync tile is closed";
+        } else if (state === "syncing") {
+          mode = "syncing";
+          label = "Syncing…";
+        } else {
+          mode = "live";
+          label = ago === "now" ? "Live · synced just now" : `Live · synced ${ago} ago`;
+        }
+        live.dataset.live = mode;
+        setText(live, label);
+        if (synced) live.title = `Last sync ${new Date(synced).toLocaleString()}`;
+
+        if (state === "needs-login" || state === "needs-approval") showState(state);
+        else if (state === "needs-setup") showState(state, String(status.message || ""));
+        else if (state === "error") showState("error", String(status.message || ""));
+        else showState("data");
+      }
+
+      // ---- Subscribe: the snapshot, then a delta per change. ----
+      const options = { collection: COLLECTION, onChange: render };
+      function failed(error) {
+        const message = String((error && error.message) || error || "");
+        seeded = false;
+        $("list").replaceChildren();
+        rows.clear();
+        $("unread").replaceChildren();
+        $("live").replaceChildren();
+        if (/unknown collection/i.test(message)) showState("not-set-up", "", true);
+        else if (/denied|not granted|capabilit/i.test(message)) showState("not-granted");
+        else showState("error", message || "Could not read the inbox records.", true);
+      }
+      function start() {
+        if (!cs || !cs.subscribe) return showState("error", "Open this in CodeSense to see live updates.");
+        seeded = false;
+        showState("loading");
+        cs.unsubscribe("records", render, { collection: COLLECTION })
+          .catch(() => {})
+          .then(() => cs.subscribe("records", options))
+          .then(render)
+          .catch(failed);
+      }
+      // Relative times and the Paused check age on a clock; the data itself only arrives by delta.
+      const tick = setInterval(() => {
+        if (!seeded) return;
+        for (const row of rows.values()) setText(row.when, relative(row.date));
+        renderStatus();
+      }, 15_000);
+      cs?.onTeardown?.(() => {
+        clearInterval(tick);
+        cs.unsubscribe("records", render, { collection: COLLECTION });
+      });
+      start();
+    </script>
+  </body>
+</html>

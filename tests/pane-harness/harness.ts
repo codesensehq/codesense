@@ -33,6 +33,8 @@ export type PaneTheme = {
 export type PaneFixtures = Pick<
   FakeTauriOptions,
   | "records"
+  | "recordCollections"
+  | "undeclaredCollections"
   | "runs"
   | "runReads"
   | "sessions"
@@ -111,6 +113,10 @@ export type MountedPane = {
   sendIntent: (intent: Record<string, unknown>) => Promise<void>;
   /** Replace or add a row of a topic and push the delta to the pane. */
   upsert: (topic: string, row: Row) => Promise<void>;
+  /** Create or update a record of a `recordCollections` collection, pushing its records delta. */
+  setRecord: (collection: string, id: string, fields: Record<string, unknown>) => Promise<void>;
+  /** Delete a record of a `recordCollections` collection, pushing its records delta. */
+  removeRecord: (collection: string, id: string) => Promise<void>;
   /** The windows the pane has requested for a topic, in order. */
   windows: (topic: string) => Promise<[number, number][]>;
   /** Verbs the pane called, with their args, in order. */
@@ -311,6 +317,19 @@ export const test = base.extend<
             },
             [topic, row] as const,
           ),
+        setRecord: async (collection, id, fields) => {
+          await page.evaluate(([c, i, f]) => (window as any).recordFixture.set(c, i, f), [
+            collection,
+            id,
+            fields,
+          ] as const);
+        },
+        removeRecord: async (collection, id) => {
+          await page.evaluate(([c, i]) => (window as any).recordFixture.remove(c, i), [
+            collection,
+            id,
+          ] as const);
+        },
         windows: (topic) =>
           page.evaluate(
             (t) =>
