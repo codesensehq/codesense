@@ -641,30 +641,6 @@
   outline-offset: 2px;
   border-radius: 2px;
 }
-.ibx-ov[data-pins="rail"] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 236px;
-  grid-template-rows: auto auto minmax(0, 1fr);
-}
-.ibx-ov[data-pins="rail"] > .ibx-ov-head {
-  grid-column: 1 / -1;
-}
-.ibx-ov[data-pins="rail"] > .ibx-ov-pins {
-  grid-column: 2;
-  grid-row: 2 / -1;
-  align-content: start;
-  border-bottom: 0;
-  border-left: 1px solid var(--ibx-border);
-  overflow-y: auto;
-}
-.ibx-ov[data-pins="rail"] > :not(.ibx-ov-head, .ibx-ov-pins) {
-  grid-column: 1;
-}
-/* Beside the rail, a sheet in the chat's place takes the room the thread had and the composer
-   keeps its own height under it. */
-.ibx-ov[data-pins="rail"]:has(> .ibx-ov-sheet[data-in-place="true"]) {
-  grid-template-rows: auto minmax(0, 1fr) auto;
-}
 .ibx-pk {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;

@@ -52,7 +52,6 @@ export const SETTINGS_TAB_BLOCKED: ReadonlySet<string> = new Set([
 export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
   "viewer.toggle-source-diff",
   "viewer.toggle-code-editor",
-  "viewer.toggle-agent-inbox",
   "viewer.open-group-chat",
   "viewer.cycle-workspace-next",
   "viewer.cycle-workspace-prev",

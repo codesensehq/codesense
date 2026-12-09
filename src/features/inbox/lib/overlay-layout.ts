@@ -8,10 +8,11 @@ import { TILE_SHORT_BELOW_PX, TILE_XS_BELOW_PX } from "@/shared/tiling/size-clas
 
 export type OverlayWidth = "XS" | "S" | "M" | "L";
 export type OverlayHeight = "short" | "medium" | "tall";
-/** How the pins are drawn: side-by-side tiles, rows, a column beside the chat, or chips. */
 /** The sender avatar's size: small when narrow or short, the default at M, larger at L. */
 type OverlayAvatarSize = "sm" | "md" | "lg";
-export type OverlayPinShape = "tiles" | "rows" | "rail" | "line";
+/** How the pins are drawn: side-by-side tiles, rows, or chips. Never a column beside the chat,
+ *  which would make the chat narrower than its pane. */
+export type OverlayPinShape = "tiles" | "rows" | "line";
 export type OverlayRecordField = "model" | "cost" | "files" | "time" | "story";
 
 export interface OverlayLayout {
@@ -37,13 +38,7 @@ export function overlayLayout(w: number, h: number): OverlayLayout {
   const short = height === "short";
   const oneLine = short || (w < 480 && h < 600);
   const pins: OverlayPinShape =
-    w >= 480 && h >= TILE_SHORT_BELOW_PX
-      ? "tiles"
-      : w < 480 && h >= 600
-        ? "rows"
-        : short && w >= 640
-          ? "rail"
-          : "line";
+    w >= 480 && h >= TILE_SHORT_BELOW_PX ? "tiles" : w < 480 && h >= 600 ? "rows" : "line";
   const recordFields = (["model", "cost", "files", "time", "story"] as const).filter(
     (f) => !(f === "time" && w < 480) && !(f === "files" && w < 400) && !(f === "model" && w < 300),
   );

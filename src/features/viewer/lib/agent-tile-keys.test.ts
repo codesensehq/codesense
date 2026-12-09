@@ -171,6 +171,58 @@ describe("⌘I with tiles on", () => {
     seed("w1");
     expect(flipFocusedAgentTile()).toBe(false);
   });
+
+  it("flips an agent tile in a team with no workspace open, through the key itself", () => {
+    seed(DEV);
+    useViewerStore.setState({ workspaces: { [TEAM]: [] }, activeWorkspace: {} });
+    const run = () => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-agent-inbox")!.run();
+    run();
+    expect(shown("sid-dev")).toBe(true);
+    run();
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("flips a live agent tile once its agent's running state, still being read, comes in", () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(storedAgentTileView(DEV)).toBe("chat");
+    expect(shown("sid-dev")).toBe(false);
+    useAgentStateStore.getState().setProcessAgent("sid-dev", "claude");
+    expect(shown("sid-dev")).toBe(true);
+  });
+
+  it("a second ⌘I before the agent's state comes in keeps the CLI", () => {
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    seed(DEV);
+    flipFocusedAgentTile();
+    flipFocusedAgentTile();
+    expect(storedAgentTileView(DEV)).toBe("cli");
+    useAgentStateStore.getState().setProcessAgent("sid-dev", "claude");
+    expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("shows the blocked-key cue on an agent tile with nothing to flip, never nothing", () => {
+    const frame = document.createElement("div");
+    frame.setAttribute("data-tile-frame", DEV);
+    document.body.append(frame);
+    useInboxSessionsStore.setState({
+      sessions: [{ handle: "_worker/acme/default/dev", sessionId: null, state: "exited" } as never],
+    });
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(frame.classList.contains("blocked-nav-pulse")).toBe(true);
+    // Its agent has gone: the session is listed, but its exit is in.
+    frame.classList.remove("blocked-nav-pulse");
+    useInboxSessionsStore.setState({ sessions: [row("dev", "sid-dev")] });
+    useAgentStateStore.setState({
+      processAgentBySession: {},
+      exitBySession: { "sid-dev": { code: 0 } } as never,
+    });
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(frame.classList.contains("blocked-nav-pulse")).toBe(true);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
 });
 
 describe("⌘I in a workspace a slot area shows, its own tree", () => {

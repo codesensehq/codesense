@@ -118,6 +118,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "weft.jump-to-next-needs-you",
   "viewer.focus-tile-question",
   "viewer.toggle-inbox-rollup",
+  "viewer.toggle-agent-inbox",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-workspace-${i + 1}`),
   ...Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`),
   "viewer.flip-last-workspace",
@@ -137,7 +138,6 @@ const TEAM_BLOCKED_ON_SETTINGS = ["nav.goto-heading", "viewer.edit-file"];
 const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.toggle-source-diff",
   "viewer.toggle-code-editor",
-  "viewer.toggle-agent-inbox",
   "viewer.open-group-chat",
   "viewer.cycle-workspace-next",
   "viewer.cycle-workspace-prev",

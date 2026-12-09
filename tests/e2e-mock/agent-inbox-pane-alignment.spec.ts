@@ -193,7 +193,7 @@ test.describe("the shown terminal is sized to its tile", () => {
 const SIZES = [
   { w: 250, h: 250, width: "XS", height: "short", head: "one-line", pins: "line" },
   { w: 300, h: 700, width: "XS", height: "tall", head: "two-line", pins: "rows" },
-  { w: 900, h: 250, width: "L", height: "short", head: "one-line", pins: "rail" },
+  { w: 900, h: 250, width: "L", height: "short", head: "one-line", pins: "line" },
   { w: 640, h: 480, width: "M", height: "medium", head: "two-line", pins: "tiles" },
 ] as const;
 
@@ -264,7 +264,9 @@ const CHIPS = '[data-testid^="chat-overlay-pin-"], [data-testid="chat-overlay-st
 const ROOM = [
   // The composer's emoji button costs the two sizes below a pixel or two (99.6 and 393.4 px).
   { w: 250, h: 250, px: 99, lines: 5 },
-  { w: 900, h: 250, px: 174, lines: 10 },
+  // The pins' line of chips sits above the thread, never in a column beside it, so the chat keeps
+  // the pane's whole width; the line costs the thread one chip row of height.
+  { w: 900, h: 250, px: 145, lines: 8 },
   // The taller sizes keep the room they had, less the story's row where pins are rows.
   { w: 300, h: 700, px: 393, lines: 0 },
   { w: 640, h: 480, px: 257, lines: 0 },

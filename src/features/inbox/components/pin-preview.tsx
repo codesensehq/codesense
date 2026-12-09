@@ -7,7 +7,7 @@ import type { AgentPin, AgentPinChart, AgentPinStatus } from "@/tauri/commands";
 import type { OverlayPinShape } from "../lib/overlay-layout";
 
 /** How many key lines each shape shows (a tile on a pane 600+ tall shows 2). */
-const LINES: Record<OverlayPinShape, number> = { tiles: 1, rows: 2, rail: 1, line: 0 };
+const LINES: Record<OverlayPinShape, number> = { tiles: 1, rows: 2, line: 0 };
 
 const hhmm = (ms: number) => {
   const d = new Date(ms);
@@ -140,7 +140,7 @@ export const PinPreview = forwardRef<
         {shape !== "line" && (
           <span className="ibx-pk-ls">
             <span className="ibx-pk-l ibx-pk-meta">{own.meta}</span>
-            {own.kind === "quote" && own.rest && shape !== "rail" && (
+            {own.kind === "quote" && own.rest && (
               <span className="ibx-pk-l ibx-pk-q">&ldquo;{own.rest}&rdquo;</span>
             )}
           </span>

@@ -4,6 +4,7 @@
 import { toast } from "sonner";
 
 import { closeCurrentWindow } from "@/shared/lib/current-window";
+import { backForwardStepTabs } from "@/shared/lib/focus-utils";
 import { shellShown } from "@/shared/windows/shell-shown";
 
 import type { SatelliteRunContext } from "./registry";
@@ -28,6 +29,14 @@ export function runsHere(fn: () => void): () => "done" {
  *  window runs `run` in itself, a `tab` or empty satellite forwards it. */
 export function shellRunsHere(ctx: SatelliteRunContext, run: () => void): "done" | "forward" {
   if (ctx.kind !== "shell") return forwardFromTabOrEmpty(ctx);
+  run();
+  return "done";
+}
+
+/** Back and Forward: a shell window with keyboard focus in one of its tiles steps that tile's tabs
+ *  (`run`) in itself; anywhere else they are `main`'s team and workspace history, so they forward. */
+export function stepTabsInShellTile(ctx: SatelliteRunContext, run: () => void): "done" | "forward" {
+  if (ctx.kind !== "shell" || !backForwardStepTabs()) return "forward";
   run();
   return "done";
 }

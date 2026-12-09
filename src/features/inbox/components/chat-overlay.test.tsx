@@ -316,9 +316,6 @@ describe("ChatOverlay contrast and focus (inbox.css)", () => {
   it("gives any sheet in the chat's place the thread's room: the chat under it keeps only the composer's height", () => {
     expect(ruleOf('.ibx-ov-sheet[data-in-place="true"]')).toContain("flex: 1");
     expect(ruleOf('.ibx-ov-sheet[data-in-place="true"] ~ .ibx-ov-chat')).toContain("flex: none");
-    expect(
-      ruleOf('.ibx-ov[data-pins="rail"]:has(> .ibx-ov-sheet[data-in-place="true"])'),
-    ).toContain("grid-template-rows: auto minmax(0, 1fr) auto");
   });
 
   it("draws the composer's hint, placeholder and key words in the muted ink that reads at 4.5:1", () => {
@@ -501,7 +498,7 @@ describe("ChatOverlay", () => {
       { width: "XS", height: "short", head: "one-line", pins: "line", record: "own-line" },
     ],
     [300, 700, { width: "XS", height: "tall", head: "two-line", pins: "rows", record: "own-line" }],
-    [900, 250, { width: "L", height: "short", head: "one-line", pins: "rail", record: "in-head" }],
+    [900, 250, { width: "L", height: "short", head: "one-line", pins: "line", record: "in-head" }],
     [
       640,
       480,
@@ -3193,7 +3190,7 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
   it.each([
     [640, 480, "tiles"],
     [300, 700, "rows"],
-    [900, 250, "rail"],
+    [900, 250, "line"],
     [250, 250, "line"],
   ])("in a %i × %i pane the story pin takes the row's %s shape", async (w, h, shape) => {
     await renderStory(w, h);
