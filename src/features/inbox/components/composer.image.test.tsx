@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
  * Images in the Inbox composer (1:1 chat and the full composer): a drop, a paste or the "+"
- * stages one chip, sent by its token; a file that isn't an image stages a red chip and keeps
+ * stages a chip each (up to 8), sent together by their tokens; a file that isn't an image stages a red chip and keeps
  * Send off; a #role recipient takes none.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test-utils";
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import type { IngestedImage } from "@/tauri/commands";
@@ -114,7 +114,12 @@ describe("images in the Inbox composer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sends()).toHaveLength(1));
     expect(sends()[0]![1]).toEqual(
-      expect.objectContaining({ team: TEAM, to: `@${AGENT}`, text: "", imageToken: "t-cat.png" }),
+      expect.objectContaining({
+        team: TEAM,
+        to: `@${AGENT}`,
+        text: "",
+        imageTokens: ["t-cat.png"],
+      }),
     );
     expect(sends()[0]![1]).toEqual(expect.objectContaining({ media: null }));
     await waitFor(() => expect(screen.queryByTestId("ibx-image")).toBeNull());
@@ -127,7 +132,7 @@ describe("images in the Inbox composer", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     await waitFor(() => expect(sends()).toHaveLength(1));
     expect(sends()[0]![1]).toEqual(
-      expect.objectContaining({ text: "this one?", imageToken: "t-cat.png" }),
+      expect.objectContaining({ text: "this one?", imageTokens: ["t-cat.png"] }),
     );
   });
 
@@ -172,13 +177,16 @@ describe("images in the Inbox composer", () => {
     expect(screen.getByRole("button", { name: "Send" })).not.toBeDisabled();
   });
 
-  it("keeps the first image of several files, and says so", async () => {
+  it("stages every image of a multi-file drop, and says what it skipped", async () => {
     render(<Chat />);
-    await dropOn(["/Users/me/a.png", "/Users/me/b.png"]);
-    expect(ingestDrop).toHaveBeenCalledTimes(1);
-    expect(ingestDrop).toHaveBeenCalledWith("/Users/me/a.png");
+    await dropOn(["/Users/me/a.png", "/Users/me/notes.txt", "/Users/me/b.png"]);
+    expect(ingestDrop.mock.calls.map(([path]) => path)).toEqual([
+      "/Users/me/a.png",
+      "/Users/me/b.png",
+    ]);
+    expect(screen.getAllByTestId("ibx-image")).toHaveLength(2);
     expect(screen.getByTestId("ibx-image-note").textContent).toBe(
-      "Took the first image of the 2 files dropped.",
+      "Skipped 1 file that isn't an image.",
     );
   });
 
@@ -206,6 +214,100 @@ describe("images in the Inbox composer", () => {
     expect(screen.getByTestId("ibx-image")).toBeTruthy();
   });
 
+  it("stages three images, one chip each, and removes one on its own", async () => {
+    render(<Chat />);
+    await dropOn(["/Users/me/a.png", "/Users/me/b.png"]);
+    const file = new File([new Uint8Array(4)], "c.png", { type: "image/png" });
+    ingestPaste.mockResolvedValueOnce(image("c.png"));
+    await act(async () => {
+      fireEvent.paste(box(), { clipboardData: { getData: () => "", files: [file] } });
+    });
+    const chips = screen.getAllByTestId("ibx-image");
+    expect(chips.map((c) => c.textContent)).toEqual([
+      expect.stringContaining("a.png"),
+      expect.stringContaining("b.png"),
+      expect.stringContaining("c.png"),
+    ]);
+    fireEvent.click(within(chips[1]!).getByLabelText("Remove image"));
+    const left = screen.getAllByTestId("ibx-image");
+    expect(left.map((c) => c.textContent)).toEqual([
+      expect.stringContaining("a.png"),
+      expect.stringContaining("c.png"),
+    ]);
+  });
+
+  it("stages the several files chosen with the + button", async () => {
+    render(<Chat />);
+    const files = ["a", "b"].map(
+      (n) => new File([new Uint8Array(4)], `${n}.png`, { type: "image/png" }),
+    );
+    ingestPaste.mockResolvedValueOnce(image("a.png")).mockResolvedValueOnce(image("b.png"));
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("compose-attach-input"), { target: { files } });
+    });
+    expect(screen.getAllByTestId("ibx-image")).toHaveLength(2);
+  });
+
+  it("sends three images with the text as one message, tokens in the order staged", async () => {
+    render(<Chat />);
+    await dropOn(["/Users/me/a.png", "/Users/me/b.png", "/Users/me/c.png"]);
+    fireEvent.change(box(), { target: { value: "these three" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(sends()[0]![1]).toEqual(
+      expect.objectContaining({
+        text: "these three",
+        imageTokens: ["t-a.png", "t-b.png", "t-c.png"],
+        media: null,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("ibx-image")).toBeNull());
+  });
+
+  it("keeps every image when the send does not go, and Retry sends the same tokens", async () => {
+    let attempt = 0;
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd !== "send_inbox_as_human") return undefined;
+      attempt += 1;
+      if (attempt === 1) throw new Error("could not reach the app");
+      return { status: "sent", messageId: 7 };
+    });
+    render(<Chat />);
+    await dropOn(["/Users/me/a.png", "/Users/me/b.png", "/Users/me/c.png"]);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByTestId("ibx-send-failed")).toBeTruthy());
+    expect(screen.getAllByTestId("ibx-image")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sends()).toHaveLength(2));
+    expect(sends()[1]![1]).toEqual(sends()[0]![1]);
+    expect(sends()[1]![1]).toEqual(
+      expect.objectContaining({ imageTokens: ["t-a.png", "t-b.png", "t-c.png"] }),
+    );
+  });
+
+  it("takes eight images, says the limit is 8 for a ninth, and keeps the first 8", async () => {
+    render(<Chat />);
+    const names = Array.from({ length: 9 }, (_, i) => `/Users/me/${i + 1}.png`);
+    await dropOn(names);
+    const chips = screen.getAllByTestId("ibx-image");
+    expect(chips).toHaveLength(8);
+    expect(chips[7]!.textContent).toContain("8.png");
+    expect(screen.getByTestId("ibx-image-note").textContent).toMatch(/limit is 8/);
+    // One more, added by itself, is refused the same way.
+    const file = new File([new Uint8Array(4)], "10.png", { type: "image/png" });
+    ingestPaste.mockResolvedValueOnce(image("10.png"));
+    await act(async () => {
+      fireEvent.paste(box(), { clipboardData: { getData: () => "", files: [file] } });
+    });
+    expect(screen.getAllByTestId("ibx-image")).toHaveLength(8);
+    expect(screen.getByTestId("ibx-image-note").textContent).toMatch(/limit is 8/);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect((sends()[0]![1] as { imageTokens: string[] }).imageTokens).toEqual(
+      Array.from({ length: 8 }, (_, i) => `t-${i + 1}.png`),
+    );
+  });
+
   it("takes no image for a #role recipient: no + button, and a drop does nothing", async () => {
     render(<Chat to="#reviewer" />);
     expect(screen.queryByTestId("compose-attach")).toBeNull();
@@ -221,6 +323,6 @@ describe("images in the Inbox composer", () => {
     expect(screen.getByTestId("ibx-image")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^Send/ }));
     await waitFor(() => expect(sends()).toHaveLength(1));
-    expect(sends()[0]![1]).toEqual(expect.objectContaining({ imageToken: "t-cat.png" }));
+    expect(sends()[0]![1]).toEqual(expect.objectContaining({ imageTokens: ["t-cat.png"] }));
   });
 });

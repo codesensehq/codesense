@@ -1722,8 +1722,8 @@ export type HumanSendResult =
  *  only by the app's own inbox composer, which has no frame. `clientId` is the
  *  caller's own name for the message: stored with it, echoed on the result and on every
  *  later read of it, and a repeat send under the same id and text replays the first.
- *  `imageToken` is the single-use token of an image the composer staged from a drop or a
- *  paste (`appInbox` only; never with `media`). */
+ *  `imageTokens` are the single-use tokens of the images the composer staged from a drop or a
+ *  paste, in order, up to 8 (`appInbox` only; never with `media`). */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1738,7 +1738,7 @@ export const sendInboxAsHuman = (
   frameId: string | null = null,
   appInbox = false,
   clientId: string | null = null,
-  imageToken: string | null = null,
+  imageTokens: readonly string[] | null = null,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1754,8 +1754,8 @@ export const sendInboxAsHuman = (
     frameId,
     appInbox,
     clientId,
-    // Only an image from the app's own inbox composer carries one.
-    ...(imageToken ? { imageToken } : {}),
+    // Only images from the app's own inbox composer carry any.
+    ...(imageTokens?.length ? { imageTokens } : {}),
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust
@@ -10517,8 +10517,9 @@ export const workspaceChatSend = (
     /** The caller's own name for the message, stored on it and echoed on every read. */
     clientId?: string;
     /** The token of an image staged with `workspaceChatIngestDrop` or `…Paste`; sent with
-     *  `team` like `media`, never with it. */
+     *  `team` like `media`, never with it. `imageTokens` is the same for several. */
     imageToken?: string;
+    imageTokens?: readonly string[];
   },
 ) =>
   invoke<WorkspaceChatSendResult>("workspace_chat_send", {
@@ -10531,6 +10532,7 @@ export const workspaceChatSend = (
     team: options?.team ?? null,
     clientId: options?.clientId ?? null,
     imageToken: options?.imageToken ?? null,
+    ...(options?.imageTokens?.length ? { imageTokens: options.imageTokens } : {}),
   });
 
 /** An image the person staged in a chat composer: the host keeps it in the media cache, and

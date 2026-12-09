@@ -346,9 +346,11 @@ pub async fn workspace_chat_send(
     team: Option<InboxTeam>,
     client_id: Option<String>,
     image_token: Option<String>,
+    image_tokens: Option<Vec<String>>,
 ) -> Result<ChatSendResult, String> {
+    let wanted = crate::commands::agent_read_model::wanted_image_tokens(image_token, image_tokens);
     let trimmed: &str = text.trim();
-    if trimmed == "" && media.is_none() && image_token.is_none() {
+    if trimmed == "" && media.is_none() && wanted.is_empty() {
         return Err(ChatStoreError::EmptyText.to_string());
     }
     if is_archived(&app, &workspace_id) {
@@ -359,19 +361,17 @@ pub async fn workspace_chat_send(
         return Err("workspace chat engine not installed".to_string());
     }
     let from_name = resolve_human_from(&app).await;
-    let sent = match (&media, &image_token) {
-        (_, Some(_)) => Some(SentMedia::Image),
-        (Some(_), None) => Some(SentMedia::Gif),
-        (None, None) => None,
+    let sent = match (&media, wanted.is_empty()) {
+        (_, false) => Some(SentMedia::Image),
+        (Some(_), true) => Some(SentMedia::Gif),
+        (None, true) => None,
     };
     let with_media = sent.is_some();
-    // Resolved once, here; a send that does not go puts the image back for its retry.
+    // Resolved once, here; a send that does not go puts every image back for its retry.
     let tokens = app.state::<crate::media::ingest::IngestTokens>();
-    let local_image = match &image_token {
-        Some(token) => Some(tokens.take(token, std::time::Instant::now())?),
-        None => None,
-    };
-    let staged = image_token.as_deref().zip(local_image.clone());
+    let staged = tokens.take_all(&wanted, std::time::Instant::now())?;
+    let local_images: Vec<crate::media::Attachment> =
+        staged.iter().map(|(_, image)| image.clone()).collect();
     let sender = ChatSender::Human {
         team: team.filter(|_| with_media).map(Into::into),
     };
@@ -387,7 +387,7 @@ pub async fn workspace_chat_send(
         on_click,
         primary_file,
         media,
-        local_image,
+        local_images,
     };
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
     // First-use: `Chat started.` is message id=1, written only once the send is checked.
@@ -396,9 +396,7 @@ pub async fn workspace_chat_send(
         fire_fanout(&app, &m.workspace_id, m.message_id, m.kind, &m.from, &m.text)
     };
     let msg = super::send::send(&host, &store, sender, post, started, fanout).await;
-    if let Some((token, image)) = staged {
-        tokens.settle(token, image, msg.is_ok(), std::time::Instant::now());
-    }
+    tokens.settle_all(staged, msg.is_ok(), std::time::Instant::now());
     let msg = msg.map_err(|e| human_send_error_for(&e, sent))?;
     // `@role` in the person's post reaches the role's holder, or waits for the next one.
     super::role_chat::enqueue_role_mentions(&app, &msg, None).await;

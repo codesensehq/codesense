@@ -625,6 +625,7 @@ async fn chat_media_stale_pending_reads_as_interrupted_and_loads() {
                 on_click: None,
                 primary_file: None,
                 media: Some(ChatAppendMedia {
+                    more: Vec::new(),
                     team: team(),
                     attachment: image,
                     state: ChatMediaState::Pending,
@@ -766,6 +767,7 @@ async fn chat_media_load_refusals() {
             ChatAppend {
                 role: None,
                 media: Some(ChatAppendMedia {
+                    more: Vec::new(),
                     team: team(),
                     attachment: cached.attachments[0].clone(),
                     state: ChatMediaState::Pending,
@@ -850,6 +852,7 @@ async fn chat_media_read_projection() {
         on_click: None,
         primary_file: None,
         media: media.map(|(attachment, state)| ChatAppendMedia {
+            more: Vec::new(),
             team: team(),
             attachment,
             state,
@@ -1007,6 +1010,7 @@ async fn chat_media_owner_claim_given_back_is_claimed_again() {
                 on_click: None,
                 primary_file: None,
                 media: Some(ChatAppendMedia {
+                    more: Vec::new(),
                     team: team(),
                     attachment: tagged_cached(),
                     state: ChatMediaState::Cached,
@@ -1066,6 +1070,7 @@ async fn chat_media_owner_same_id_stays_apart() {
                 on_click: None,
                 primary_file: None,
                 media: Some(ChatAppendMedia {
+                    more: Vec::new(),
                     team: team(),
                     attachment: tagged_cached(),
                     state: ChatMediaState::Cached,
@@ -1126,6 +1131,7 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
         on_click: None,
         primary_file: None,
         media: Some(ChatAppendMedia {
+            more: Vec::new(),
             team: team(),
             attachment,
             state,
@@ -1229,6 +1235,7 @@ fn post_bytes(fake: &FakeHost, from: &str, bytes: &[u8], len: usize) -> i64 {
                 on_click: None,
                 primary_file: None,
                 media: Some(ChatAppendMedia {
+                    more: Vec::new(),
                     team: team(),
                     attachment,
                     state: ChatMediaState::Cached,

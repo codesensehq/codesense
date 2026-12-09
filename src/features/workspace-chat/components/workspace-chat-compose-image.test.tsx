@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, fireEvent, render, screen } from "@/test-utils";
+import { act, fireEvent, render, screen, within } from "@/test-utils";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { IngestedImage } from "@/tauri/commands";
 
@@ -105,7 +105,7 @@ describe("a dropped or pasted image", () => {
     const send = screen.getByTestId("workspace-chat-send");
     expect(send).not.toBeDisabled();
     await act(async () => fireEvent.click(send));
-    expect(onSend).toHaveBeenCalledWith("", undefined, "t-cat.png");
+    expect(onSend).toHaveBeenCalledWith("", undefined, ["t-cat.png"]);
     expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
   });
 
@@ -134,13 +134,36 @@ describe("a dropped or pasted image", () => {
     expect(screen.getByTestId("workspace-chat-send")).toBeDisabled();
   });
 
-  it("is replaced by a second drop, and a multi-file drop says it took the first", async () => {
+  it("adds a second drop to the staged images, and a multi-file drop stages them all", async () => {
     render(<Harness />);
     await dropOn(["/a.png"]);
     await dropOn(["/b.png", "/c.png"]);
-    expect(screen.getAllByTestId("workspace-chat-image")).toHaveLength(1);
-    expect(screen.getByTestId("workspace-chat-image").textContent).toContain("b.png");
-    expect(screen.getByTestId("workspace-chat-stage-note").textContent).toContain("first image");
+    const chips = screen.getAllByTestId("workspace-chat-image");
+    expect(chips.map((c) => c.textContent)).toEqual([
+      expect.stringContaining("a.png"),
+      expect.stringContaining("b.png"),
+      expect.stringContaining("c.png"),
+    ]);
+  });
+
+  it("sends three images by their tokens, in order, and removes one on its own", async () => {
+    const onSend = vi.fn(async () => {});
+    render(<Harness onSend={onSend} />);
+    await dropOn(["/a.png", "/b.png", "/c.png"]);
+    fireEvent.click(
+      within(screen.getAllByTestId("workspace-chat-image")[1]!).getByLabelText("Remove image"),
+    );
+    expect(screen.getAllByTestId("workspace-chat-image")).toHaveLength(2);
+    await act(async () => fireEvent.click(screen.getByTestId("workspace-chat-send")));
+    expect(onSend).toHaveBeenCalledWith("", undefined, ["t-a.png", "t-c.png"]);
+    expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
+  });
+
+  it("says the limit is 8 for a ninth image and keeps the first 8", async () => {
+    render(<Harness />);
+    await dropOn(Array.from({ length: 9 }, (_, i) => `/${i + 1}.png`));
+    expect(screen.getAllByTestId("workspace-chat-image")).toHaveLength(8);
+    expect(screen.getByTestId("workspace-chat-stage-note").textContent).toMatch(/limit is 8/);
   });
 
   it("stages a red chip for a non-image file, with Send off until it is removed", async () => {
@@ -196,12 +219,12 @@ describe("a dropped or pasted image", () => {
     render(<Harness initialMedia={gif} onSend={onSend} />);
     await dropOn(["/cat.png"]);
     await act(async () => fireEvent.click(screen.getByTestId("workspace-chat-send")));
-    expect(onSend).toHaveBeenCalledWith("", undefined, "t-cat.png");
+    expect(onSend).toHaveBeenCalledWith("", undefined, ["t-cat.png"]);
   });
 
   it("is cleared, with its note, when a GIF is staged", async () => {
     render(<Harness />);
-    await dropOn(["/b.png", "/c.png"]);
+    await dropOn(["/b.png", "/notes.txt"]);
     expect(screen.getByTestId("workspace-chat-stage-note")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("harness-stage-gif"));
     expect(screen.queryByTestId("workspace-chat-image")).toBeNull();

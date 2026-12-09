@@ -92,12 +92,13 @@ export function AttachButton({
         hidden
         tabIndex={-1}
         accept="image/png,image/jpeg,image/gif,image/webp"
+        multiple
         data-testid="compose-attach-input"
         onChange={(e) => {
-          const file = e.currentTarget.files?.[0];
+          const files = Array.from(e.currentTarget.files ?? []);
           // The same file chosen again must still fire a change.
           e.currentTarget.value = "";
-          if (file) onFile(file);
+          for (const file of files) onFile(file);
         }}
       />
     </>

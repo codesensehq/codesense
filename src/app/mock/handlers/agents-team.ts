@@ -1550,11 +1550,18 @@ export function agentTeamInboxHandlers(
       const media = humanMedia(args.media);
       if (typeof media === "string") return { status: "invalid", message: media };
       // The person's own image, staged from a drop or paste: cached here, nothing to fetch.
-      const imageToken = typeof args.imageToken === "string" && args.imageToken ? "image" : null;
-      if (imageToken && media) {
+      const imageCount = Array.isArray(args.imageTokens)
+        ? args.imageTokens.length
+        : typeof args.imageToken === "string" && args.imageToken
+          ? 1
+          : 0;
+      if (imageCount > 8) {
+        return { status: "invalid", message: "send at most 8 images in one message" };
+      }
+      if (imageCount > 0 && media) {
         return { status: "invalid", message: "Not sent: a picture or a GIF, not both." };
       }
-      if (!text.trim() && !media && !imageToken) {
+      if (!text.trim() && !media && imageCount === 0) {
         return { status: "invalid", message: "text must not be blank" };
       }
       const raw = String(args.to ?? "").trim();
@@ -1580,7 +1587,7 @@ export function agentTeamInboxHandlers(
       // The real send refuses a blank recipient and a role queue named `human`.
       if (!to) return { status: "invalid", message: "Not sent: no recipient." };
       if (role === "human") return { status: "invalid", message: "Not sent: human is not a role." };
-      if (role && (media || imageToken)) {
+      if (role && (media || imageCount > 0)) {
         return { status: "invalid", message: "Not sent: media can't go to a role queue." };
       }
       const messageId = next++;
@@ -1598,8 +1605,15 @@ export function agentTeamInboxHandlers(
         summary: storedSummary(args.summary),
         ...(role ? { delivery: queued() } : {}),
         ...(media ? { attachments: [media] } : {}),
-        ...(imageToken
-          ? { attachments: [{ kind: "image", alt: "Image", state: "cached", mime: "image/png" }] }
+        ...(imageCount > 0
+          ? {
+              attachments: Array.from({ length: imageCount }, () => ({
+                kind: "image",
+                alt: "Image",
+                state: "cached",
+                mime: "image/png",
+              })),
+            }
           : {}),
       };
       rows.push(row);

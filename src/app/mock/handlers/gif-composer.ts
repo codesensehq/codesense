@@ -97,10 +97,15 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
       if (fail) throw new Error(GIF_COMPOSER_SEND_ERROR);
       const id = messages.length + 1;
       const media = args.media as { alt?: string } | null;
-      const image = args.imageToken ? staged.get(args.imageToken as string) : undefined;
+      const tokens = Array.isArray(args.imageTokens)
+        ? (args.imageTokens as string[])
+        : args.imageToken
+          ? [args.imageToken as string]
+          : [];
+      const images = tokens.flatMap((token) => staged.get(token) ?? []);
       const text =
         (args.text as string) ||
-        (media ? `GIF · ${media.alt ?? ""}` : image ? `Image · ${image}` : "");
+        (media ? `GIF · ${media.alt ?? ""}` : images.length ? `Image · ${images.join(", ")}` : "");
       messages.push({ ...post(id, "human", text), fromName: "You" });
       events.emit("codesense:workspace-chat-updated", { workspaceId: GIF_COMPOSER_WS, headId: id });
       return { messageId: id, createdAtMs: AT + id * 60_000, headId: id };

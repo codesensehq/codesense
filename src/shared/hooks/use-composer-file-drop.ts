@@ -14,7 +14,8 @@ export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 export const NOT_AN_IMAGE = "Only images can be sent for now.";
 export const UNSUPPORTED_IMAGE = "Only PNG, JPEG, GIF and WebP images can be sent.";
 export const IMAGE_TOO_BIG = "That image is over 8 MB.";
-export const tookFirst = (count: number) => `Took the first image of the ${count} files dropped.`;
+export const skippedNonImages = (count: number) =>
+  `Skipped ${count} ${count === 1 ? "file" : "files"} that ${count === 1 ? "isn't an image" : "aren't images"}.`;
 
 const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp)$/i;
 const IMAGE_MIME = /^image\/(png|jpeg|gif|webp)$/;
@@ -32,9 +33,10 @@ export interface ComposerFileDrop {
 }
 
 /**
- * Images from Finder or the clipboard into a chat composer. One image at a time: each
- * stage replaces the last, through `onStaged`. The host checks the bytes; the extension
- * here only picks which dropped file to offer it.
+ * Images from Finder or the clipboard into a chat composer. Each image is staged through
+ * `onStaged`, one call per image, in the order dropped or pasted; the composer keeps them
+ * (see `useStagedImages`). The host checks the bytes; the extension here only picks which
+ * dropped files to offer it.
  *
  * Like `useTerminalDragDrop`, the webview's drag-drop event is global: `targetRef` is
  * the composer's element, and only a drop whose position hits it, with nothing drawn over
@@ -45,7 +47,7 @@ export function useComposerFileDrop(options: {
   targetRef: React.RefObject<HTMLElement | null>;
   /** Read on every event: false while the composer is hidden or sending. */
   enabledRef: React.RefObject<boolean>;
-  /** An image was staged, with an inline `note` (a multi-file drop) or null. */
+  /** An image was staged, with an inline `note` (a drop that skipped files) or null. */
   onStaged: (image: IngestedImage, note: string | null) => void;
   /** Nothing was staged: an inline error to show. */
   onError: (message: string) => void;
@@ -59,17 +61,16 @@ export function useComposerFileDrop(options: {
   useEffect(() => {
     latest.current = options;
   });
-  // Only the newest ingest stages: an earlier one finishing later is dropped.
-  const generation = useRef(0);
 
-  const stage = useCallback(async (ingest: Promise<IngestedImage>, note: string | null) => {
-    const mine = ++generation.current;
-    try {
-      const image = await ingest;
-      if (mine === generation.current) latest.current.onStaged(image, note);
-    } catch (err) {
-      if (mine === generation.current) latest.current.onError(message(err));
-    }
+  /** Stage what `ingests` hold, in order: every image the host took, then the first refusal
+   *  (if any), which the composer shows last. `note` goes with the final image. */
+  const stage = useCallback(async (ingests: Promise<IngestedImage>[], note: string | null) => {
+    const settled = await Promise.allSettled(ingests);
+    const { onStaged, onError } = latest.current;
+    const taken = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+    taken.forEach((image, i) => onStaged(image, i === taken.length - 1 ? note : null));
+    const refused = settled.find((s) => s.status === "rejected");
+    if (refused) onError(message(refused.reason));
   }, []);
 
   const refuse = useCallback((name: string) => {
@@ -94,13 +95,16 @@ export function useComposerFileDrop(options: {
       } else if (payload.type === "drop") {
         setIsDragOver(false);
         if (!hits(payload.position) || payload.paths.length === 0) return;
-        const image = payload.paths.find((p) => IMAGE_EXTENSION.test(fileName(p)));
-        if (!image) {
+        const images = payload.paths.filter((p) => IMAGE_EXTENSION.test(fileName(p)));
+        if (images.length === 0) {
           refuse(fileName(payload.paths[0]!));
           return;
         }
-        const note = payload.paths.length > 1 ? tookFirst(payload.paths.length) : null;
-        void stage(workspaceChatIngestDrop(image), note);
+        const skipped = payload.paths.length - images.length;
+        void stage(
+          images.map((path) => workspaceChatIngestDrop(path)),
+          skipped > 0 ? skippedNonImages(skipped) : null,
+        );
       }
     });
     return () => {
@@ -120,7 +124,7 @@ export function useComposerFileDrop(options: {
         latest.current.onError(IMAGE_TOO_BIG);
       } else {
         void stage(
-          file.arrayBuffer().then((buffer) => workspaceChatIngestPaste(new Uint8Array(buffer))),
+          [file.arrayBuffer().then((buffer) => workspaceChatIngestPaste(new Uint8Array(buffer)))],
           null,
         );
       }
@@ -135,7 +139,7 @@ export function useComposerFileDrop(options: {
       if (data.getData("text/plain") !== "" || data.files.length === 0) return;
       event.preventDefault();
       if (!enabledRef.current) return;
-      stageFile(data.files[0]!);
+      for (const file of Array.from(data.files)) stageFile(file);
     },
     [enabledRef, stageFile],
   );

@@ -106,12 +106,16 @@ describe("sendFromInbox", () => {
     expect(sendAsHuman).toHaveBeenLastCalledWith(B, FX.impl, "hi", 42, GIF, null, null);
   });
 
-  it("sends a staged image by its token, with the text or alone", async () => {
+  it("sends staged images by their tokens, with the text or alone", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 5 });
-    await send({ text: "look", imageToken: "tok-1" });
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "look", null, null, null, "tok-1");
-    await send({ text: "", imageToken: "tok-2" });
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, null, null, "tok-2");
+    await send({ text: "look", imageTokens: ["tok-1"] });
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "look", null, null, null, ["tok-1"]);
+    await send({ text: "", imageTokens: ["tok-2", "tok-3", "tok-4"] });
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, null, null, [
+      "tok-2",
+      "tok-3",
+      "tok-4",
+    ]);
   });
 
   it("keeps the first line's indentation and drops only blank lines around the message", async () => {

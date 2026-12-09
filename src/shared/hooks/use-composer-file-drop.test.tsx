@@ -31,7 +31,7 @@ import {
   NOT_AN_IMAGE,
   UNSUPPORTED_IMAGE,
   IMAGE_TOO_BIG,
-  tookFirst,
+  skippedNonImages,
 } from "./use-composer-file-drop";
 import { useTerminalDragDrop } from "./use-terminal-drag-drop";
 import { dropPositionInRect } from "@/shared/lib/drag-drop-hit-test";
@@ -107,11 +107,22 @@ describe("useComposerFileDrop: drop", () => {
     expect(onStaged).not.toHaveBeenCalled();
   });
 
-  it("takes the first image of a multi-file drop and says so", async () => {
+  it("stages every image of a multi-file drop in order and says what it skipped", async () => {
     const { onStaged } = renderComposer(placeBox(composerRect));
     await dispatch({ type: "drop", paths: ["/notes.txt", "/b.jpg", "/c.png"], position: at });
-    expect(ingestDrop).toHaveBeenCalledWith("/b.jpg");
-    expect(onStaged).toHaveBeenCalledWith(image("b.jpg"), tookFirst(3));
+    expect(ingestDrop.mock.calls.map(([path]) => path)).toEqual(["/b.jpg", "/c.png"]);
+    expect(onStaged.mock.calls).toEqual([
+      [image("b.jpg"), null],
+      [image("c.png"), skippedNonImages(1)],
+    ]);
+  });
+
+  it("stages what the host took of a multi-file drop, then shows its refusal of the rest", async () => {
+    ingestDrop.mockRejectedValueOnce(new Error("That image is over 8 MB."));
+    const { onError, onStaged } = renderComposer(placeBox(composerRect));
+    await dispatch({ type: "drop", paths: ["/big.png", "/ok.png"], position: at });
+    expect(onStaged).toHaveBeenCalledWith(image("ok.png"), null);
+    expect(onError).toHaveBeenCalledWith("That image is over 8 MB.");
   });
 
   it("refuses a non-image drop inline without asking the host", async () => {

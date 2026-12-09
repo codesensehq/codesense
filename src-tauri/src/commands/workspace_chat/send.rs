@@ -25,9 +25,9 @@ pub(crate) struct ChatPost {
     pub media: Option<MediaInput>,
     /// The sender's own name for the post, stored on the message and echoed.
     pub client_id: Option<String>,
-    /// The person's own image, ingested and resolved from its token by the host. Only
-    /// the person's send sets it, never with `media`.
-    pub local_image: Option<crate::media::Attachment>,
+    /// The person's own images, ingested and resolved from their tokens by the host, in
+    /// order. Only the person's send sets them, never with `media`.
+    pub local_images: Vec<crate::media::Attachment>,
     /// The role the post speaks as, set by the server for an agent that holds one. No
     /// client supplies it.
     pub role: Option<super::roles::RoleVoice>,
@@ -54,26 +54,26 @@ pub(crate) async fn send(
     started: impl Future<Output = ()>,
     fanout: impl FnOnce(&WorkspaceChatMessage),
 ) -> Result<WorkspaceChatMessage, SendRefusal> {
-    if post.text.trim() == "" && post.media.is_none() && post.local_image.is_none() {
+    if post.text.trim() == "" && post.media.is_none() && post.local_images.is_empty() {
         return Err(SendRefusal::Store(ChatStoreError::EmptyText));
     }
-    let prepared = match (&post.media, post.local_image) {
-        (Some(_), Some(_)) => {
+    let prepared = match (&post.media, post.local_images) {
+        (Some(_), images) if !images.is_empty() => {
             return Err(SendRefusal::Media(MediaRefusal::Invalid(
                 "one picture per message".into(),
             )))
         }
-        (Some(input), None) => Some(
+        (Some(input), _) => Some(
             super::media::prepare(&**host, &sender, input)
                 .await
                 .map_err(SendRefusal::Media)?,
         ),
-        (None, Some(image)) => Some(
-            super::media::prepare_local(&**host, &sender, image)
+        (None, images) if !images.is_empty() => Some(
+            super::media::prepare_local_images(&**host, &sender, images)
                 .await
                 .map_err(SendRefusal::Media)?,
         ),
-        (None, None) => None,
+        (None, _) => None,
     };
     let fetch = prepared.as_ref().is_some_and(|p| p.fetch);
     let at = ChatAppend {

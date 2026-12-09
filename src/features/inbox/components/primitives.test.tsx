@@ -89,6 +89,27 @@ describe("MessageBody image attachments", () => {
     expect(img.closest("figure")!.className).toBe("ibx-media");
   });
 
+  it("shows every image of a message, in order, each read by its own hash", async () => {
+    const shas = ["1", "2", "3"].map((c) => c.repeat(64));
+    const m = {
+      ...base,
+      text: "three",
+      attachments: shas.map((sha256, i) =>
+        image({ sha256, alt: `pic ${i + 1}`, mime: "image/png" }),
+      ),
+    };
+    const { container } = render(<MessageBody m={m} />);
+    await waitFor(() => expect(container.querySelectorAll("figure")).toHaveLength(3));
+    expect(
+      [...container.querySelectorAll("figure")].map(
+        (f) => f.getAttribute("aria-label") ?? f.textContent,
+      ),
+    ).toHaveLength(3);
+    expect(readInboxMedia.mock.calls.map((c) => c[2])).toEqual(shas);
+    const alts = (await screen.findAllByRole("img")).map((i) => i.getAttribute("alt"));
+    expect(alts).toEqual(["pic 1", "pic 2", "pic 3"]);
+  });
+
   it("leaves out the empty text of a media-only message", () => {
     const { container } = render(<MessageBody m={withMedia(image())} />);
     expect(container.querySelector("p")).toBeNull();

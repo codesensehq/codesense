@@ -1115,6 +1115,16 @@ pub(crate) async fn offer_queued_role(host: &dyn InboxHost, team: &LaunchTeam, r
     }
 }
 
+/// The content hashes of a send's own images, for its request hash: one image hashes as its
+/// sha alone, as it always has, several as the list.
+fn image_shas(images: &[crate::media::Attachment]) -> serde_json::Value {
+    match images {
+        [] => serde_json::Value::Null,
+        [image] => serde_json::json!(image.sha256.as_deref()),
+        many => serde_json::json!(many.iter().map(|a| a.sha256.as_deref()).collect::<Vec<_>>()),
+    }
+}
+
 /// [`store_message_with`] for a send that carries no pre-ingested image.
 #[allow(clippy::too_many_arguments)]
 async fn store_message(
@@ -1154,7 +1164,7 @@ async fn store_message(
         media,
         owner,
         story_id,
-        None,
+        Vec::new(),
     )
     .await
 }
@@ -1182,10 +1192,10 @@ async fn store_message_with(
     media: Option<&crate::media::MediaInput>,
     owner: MediaOwner,
     story_id: Option<String>,
-    local_image: Option<crate::media::Attachment>,
+    local_images: Vec<crate::media::Attachment>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
     let request_hash = request_hash.or_else(|| {
-        if media.is_none() && local_image.is_none() {
+        if media.is_none() && local_images.is_empty() {
             return None;
         }
         request_id.map(|_| {
@@ -1201,7 +1211,7 @@ async fn store_message_with(
                 summary,
                 kind,
                 media,
-                local_image.as_ref().and_then(|a| a.sha256.as_deref())
+                image_shas(&local_images)
             ]))
         })
     });
@@ -1210,23 +1220,26 @@ async fn store_message_with(
             return Ok((result, None));
         }
     }
-    // The person's own image, already ingested and cached on this Mac (see
-    // `media::ingest`): nothing to fetch, and only the app's own inbox composer sends one.
-    let prepared = if let Some(mut attachment) = local_image {
+    // The person's own images, already ingested and cached on this Mac (see
+    // `media::ingest`): nothing to fetch, and only the app's own inbox composer sends them.
+    let mut prepared: Vec<(crate::media::Attachment, bool)> = Vec::new();
+    if !local_images.is_empty() {
         if media.is_some() {
             return Ok((
                 SendResult::invalid("send a picture or a GIF, not both"),
                 None,
             ));
         }
-        if owner != MediaOwner::InboxPane
-            || attachment.state != "cached"
-            || attachment.source_url.is_some()
-        {
-            return Ok((SendResult::invalid("not an ingested image"), None));
+        for mut attachment in local_images {
+            if owner != MediaOwner::InboxPane
+                || attachment.state != "cached"
+                || attachment.source_url.is_some()
+            {
+                return Ok((SendResult::invalid("not an ingested image"), None));
+            }
+            attachment.inbox_pane = true;
+            prepared.push((attachment, false));
         }
-        attachment.inbox_pane = true;
-        Some((attachment, false))
     } else if let Some(input) = media {
         let own = input.url.is_some()
             && match owner {
@@ -1245,16 +1258,16 @@ async fn store_message_with(
             )
             .await
         {
-            Ok(mut prepared) => {
-                prepared.0.inbox_pane = owner == MediaOwner::InboxPane;
-                Some(prepared)
+            Ok(mut one) => {
+                one.0.inbox_pane = owner == MediaOwner::InboxPane;
+                prepared.push(one);
             }
             Err(e) => return Ok((SendResult::invalid(e), None)),
         }
-    } else {
-        None
-    };
-    let attachments = prepared.as_ref().map(|(a, _)| vec![a.clone()]);
+    }
+    let attachments = (!prepared.is_empty())
+        .then(|| prepared.iter().map(|(a, _)| a.clone()).collect::<Vec<_>>());
+    let to_store = attachments.clone();
     let fetch_location = location.clone();
     let text = text.to_string();
     let recipient = to.clone();
@@ -1276,7 +1289,7 @@ async fn store_message_with(
             kind,
             request_id.as_deref(),
             request_hash.as_deref(),
-            attachments.as_deref(),
+            to_store.as_deref(),
             story_id.as_deref(),
         )
     })
@@ -1290,10 +1303,10 @@ async fn store_message_with(
     }
     let mut newly = None;
     if inserted {
-        if let Some((attachment, _)) = &prepared {
-            host.note_media(&location.team, message_id, std::slice::from_ref(attachment))
-                .await;
-            newly = Some(StoredMedia {
+        if let Some(all) = &attachments {
+            host.note_media(&location.team, message_id, all).await;
+            // Registration (a GIF's) concerns the first slot only.
+            newly = all.first().map(|attachment| StoredMedia {
                 team: location.team.clone(),
                 message_id,
                 slot: MEDIA_SLOT,
@@ -1301,8 +1314,10 @@ async fn store_message_with(
                 chat: None,
             });
         }
-        if let Some((attachment, true)) = prepared {
-            start_media_fetch(host.clone(), fetch_location, message_id, attachment);
+        for (attachment, fetch) in prepared {
+            if fetch {
+                start_media_fetch(host.clone(), fetch_location.clone(), message_id, attachment);
+            }
         }
         host.inbox_event(InboxEvent::new(
             InboxChange::Stored,
@@ -1677,7 +1692,7 @@ pub(crate) async fn send_message_stored(
         media,
         owner,
         story_id,
-        None,
+        Vec::new(),
     )
     .await
 }
@@ -1703,9 +1718,9 @@ pub(crate) async fn send_message_stored_with(
     media: Option<&crate::media::MediaInput>,
     owner: MediaOwner,
     story_id: Option<&str>,
-    local_image: Option<crate::media::Attachment>,
+    local_images: Vec<crate::media::Attachment>,
 ) -> Result<(SendResult, Option<StoredMedia>), String> {
-    if text.trim().is_empty() && media.is_none() && local_image.is_none() {
+    if text.trim().is_empty() && media.is_none() && local_images.is_empty() {
         return Ok((SendResult::invalid("the text is blank"), None));
     }
     let story_id = match inbox::normalize_story_id(story_id) {
@@ -1730,8 +1745,17 @@ pub(crate) async fn send_message_stored_with(
                 .unwrap()
                 .push(serde_json::json!(media));
         }
-        if let Some(sha) = local_image.as_ref().and_then(|a| a.sha256.as_deref()) {
-            payload.as_array_mut().unwrap().push(serde_json::json!(sha));
+        match local_images.as_slice() {
+            [] => {}
+            [image] => {
+                if let Some(sha) = image.sha256.as_deref() {
+                    payload.as_array_mut().unwrap().push(serde_json::json!(sha));
+                }
+            }
+            _ => payload
+                .as_array_mut()
+                .unwrap()
+                .push(image_shas(&local_images)),
         }
         inbox::request_payload_hash(&payload)
     });
@@ -1753,7 +1777,7 @@ pub(crate) async fn send_message_stored_with(
                 summary,
                 request_id,
                 story_id: story_id.as_deref(),
-                has_media: media.is_some() || local_image.is_some(),
+                has_media: media.is_some() || !local_images.is_empty(),
             };
             return Ok((send_to_role(host, &sessions, session_id, send).await?, None));
         }
@@ -1825,7 +1849,7 @@ pub(crate) async fn send_message_stored_with(
         media,
         owner,
         story_id,
-        local_image,
+        local_images,
     )
     .await?;
     if matches!(result, SendResult::Sent { .. }) {

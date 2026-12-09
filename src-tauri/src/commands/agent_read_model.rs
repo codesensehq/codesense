@@ -780,7 +780,7 @@ pub(crate) async fn send_as_human_as(
         media,
         None,
         owner,
-        None,
+        Vec::new(),
     )
     .await
 }
@@ -816,14 +816,14 @@ pub(crate) async fn send_as_human_keyed(
         media,
         client_id,
         MediaOwner::Human,
-        None,
+        Vec::new(),
     )
     .await
 }
 
-/// A human send under `client_id`, as `owner`. `local_image` is an image the person
+/// A human send under `client_id`, as `owner`. `local_images` are images the person
 /// ingested (see `media::ingest`), already cached on this Mac; only the app's own inbox
-/// sends one.
+/// sends them.
 #[allow(clippy::too_many_arguments)]
 async fn send_as_human_owned(
     host: &Arc<dyn InboxHost>,
@@ -839,7 +839,7 @@ async fn send_as_human_owned(
     media: Option<&crate::media::MediaInput>,
     client_id: Option<&str>,
     owner: MediaOwner,
-    local_image: Option<crate::media::Attachment>,
+    local_images: Vec<crate::media::Attachment>,
 ) -> Result<HumanSendResult, String> {
     let client_id = crate::weft::inbox::clean_client_id(client_id);
     if let Some(message) = media.and_then(human_media_refusal) {
@@ -913,7 +913,7 @@ async fn send_as_human_owned(
         }
     };
     // Role rows carry no pictures in v1.
-    if !is_session && (media.is_some() || local_image.is_some()) {
+    if !is_session && (media.is_some() || !local_images.is_empty()) {
         return Ok(HumanSendResult::Invalid {
             message: "Not sent: media can't go to a role queue.".into(),
         });
@@ -936,7 +936,7 @@ async fn send_as_human_owned(
             media,
             owner,
             story_id.as_deref(),
-            local_image,
+            local_images,
         )
         .await?;
         // Registered once, after the store.
@@ -2215,22 +2215,38 @@ pub async fn agent_read_roles(
     app_roles_for(&app, &team.into(), role, limit, &scope).await
 }
 
-/// The image `token` holds, for a send from the Inbox pane's own composer: refused from
-/// any other frame (a token is the app window's own, taken from its drop or paste), with
-/// a GIF alongside it, or when unknown, used or expired.
-fn resolve_image_token(
+/// The images `wanted` hold, in order, for a send from the Inbox pane's own composer:
+/// refused from any other frame (a token is the app window's own, taken from its drop or
+/// paste), with a GIF alongside them, over the cap, or when one is unknown, used or expired
+/// (then none is taken).
+fn resolve_image_tokens(
     tokens: &crate::media::ingest::IngestTokens,
-    token: &str,
+    wanted: &[String],
     with_media: bool,
     owner: MediaOwner,
-) -> Result<crate::media::Attachment, String> {
+) -> Result<Vec<(String, crate::media::Attachment)>, String> {
     if with_media {
         return Err("send a picture or a GIF, not both".into());
     }
     if owner != MediaOwner::InboxPane {
         return Err("images can be sent only from the app's inbox".into());
     }
-    tokens.take(token, std::time::Instant::now())
+    tokens.take_all(wanted, std::time::Instant::now())
+}
+
+/// The tokens a send names: the list, with the single `image_token` older callers pass
+/// first when the list lacks it.
+pub(crate) fn wanted_image_tokens(
+    image_token: Option<String>,
+    image_tokens: Option<Vec<String>>,
+) -> Vec<String> {
+    let mut wanted = image_tokens.unwrap_or_default();
+    if let Some(token) = image_token {
+        if !wanted.contains(&token) {
+            wanted.insert(0, token);
+        }
+    }
+    wanted
 }
 
 /// The human sends a message from a dashboard or the inbox (the bridge's
@@ -2257,6 +2273,7 @@ pub async fn send_inbox_as_human(
     app_inbox: Option<bool>,
     client_id: Option<String>,
     image_token: Option<String>,
+    image_tokens: Option<Vec<String>>,
 ) -> Result<HumanSendReply, String> {
     let owner = crate::commands::agent_inbox::human_media_owner(
         &app,
@@ -2269,11 +2286,10 @@ pub async fn send_inbox_as_human(
     // Resolved once, here; a send that does not go puts the image back for its retry.
     use tauri::Manager;
     let tokens = app.state::<crate::media::ingest::IngestTokens>();
-    let local_image = match &image_token {
-        Some(token) => Some(resolve_image_token(&tokens, token, media.is_some(), owner)?),
-        None => None,
-    };
-    let staged = image_token.as_deref().zip(local_image.clone());
+    let wanted = wanted_image_tokens(image_token, image_tokens);
+    let staged = resolve_image_tokens(&tokens, &wanted, media.is_some(), owner)?;
+    let local_images: Vec<crate::media::Attachment> =
+        staged.iter().map(|(_, image)| image.clone()).collect();
     let result = send_as_human_owned(
         &host,
         &team.into(),
@@ -2288,13 +2304,11 @@ pub async fn send_inbox_as_human(
         media.as_ref(),
         client_id.as_deref(),
         owner,
-        local_image,
+        local_images,
     )
     .await;
-    if let Some((token, image)) = staged {
-        let sent = matches!(result, Ok(HumanSendResult::Sent { .. }));
-        tokens.settle(token, image, sent, std::time::Instant::now());
-    }
+    let sent = matches!(result, Ok(HumanSendResult::Sent { .. }));
+    tokens.settle_all(staged, sent, std::time::Instant::now());
     let result = result?;
     if matches!(
         result,

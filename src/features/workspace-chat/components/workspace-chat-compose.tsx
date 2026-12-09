@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
-import type { HumanMedia, InboxTeam, IngestedImage } from "@/tauri/commands";
+import type { HumanMedia, InboxTeam } from "@/tauri/commands";
+import { IMAGE_LIMIT, useStagedImages } from "@/shared/hooks/use-staged-images";
 import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
 import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
 import { stopEscape, toHumanMedia, useGifCompose } from "../lib/use-gif-compose";
@@ -39,8 +40,9 @@ export interface WorkspaceChatComposeProps {
   error: string | null;
   onDismissError: () => void;
   /** `media` is the staged GIF: its animated URL, description and where it came from.
-   *  `imageToken` is a staged image's (dropped or pasted), never sent with `media`. */
-  onSend: (text: string, media?: HumanMedia, imageToken?: string) => Promise<void>;
+   *  `imageTokens` are the staged images' (dropped or pasted), in order, never sent with
+   *  `media`. */
+  onSend: (text: string, media?: HumanMedia, imageTokens?: string[]) => Promise<void>;
   /** The room's team, which every GIF search and send uses. Null: no GIF button. */
   gifTeam?: InboxTeam | null;
   /** The picker's `act` and consent for a team; the native one by default. */
@@ -109,9 +111,10 @@ export function WorkspaceChatCompose({
     onButtonKeyDown: onEmojiButtonKeyDown,
     onHostKeyDown: onEmojiHostKeyDown,
   } = useEmojiCompose({ textareaRef, onChange: setText, visible, sheet });
-  // One picture per message: a staged image (dropped or pasted) and a staged GIF replace
-  // each other.
-  const [image, setImage] = useState<IngestedImage | null>(null);
+  // Staged images (dropped, pasted or chosen, up to 8) and a staged GIF replace each other.
+  const stagedImages = useStagedImages();
+  const { images } = stagedImages;
+  const clearImages = stagedImages.clear;
   // A dropped, pasted or chosen file that isn't an image: its name, on a red chip that keeps
   // Send off until it is removed.
   const [refused, setRefused] = useState<string | null>(null);
@@ -122,7 +125,7 @@ export function WorkspaceChatCompose({
   if (media !== seenMedia) {
     setSeenMedia(media);
     if (media) {
-      setImage(null);
+      clearImages();
       setRefused(null);
       setStageNote(null);
     }
@@ -137,23 +140,20 @@ export function WorkspaceChatCompose({
     onStaged: (next, note) => {
       setMedia(null);
       setRefused(null);
-      setImage(next);
-      setStageNote(note);
+      setStageNote(stagedImages.add(next) ? note : IMAGE_LIMIT);
       textareaRef.current?.focus();
     },
     onError: setStageNote,
     onRefused: (name) => {
       setMedia(null);
-      setImage(null);
+      clearImages();
       setStageNote(null);
       setRefused(name);
     },
   });
-  const chip: StagedFile | null = image
-    ? { kind: "image", image }
-    : refused
-      ? { kind: "refused", name: refused }
-      : null;
+  const chips: StagedFile[] = refused
+    ? [{ kind: "refused", name: refused }]
+    : images.map((image) => ({ kind: "image", image }));
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -164,17 +164,25 @@ export function WorkspaceChatCompose({
   }, [text]);
 
   const trimmed = text.trim();
-  const canSend = !sending && !refused && (trimmed.length > 0 || staged || image !== null);
+  const canSend = !sending && !refused && (trimmed.length > 0 || staged || images.length > 0);
 
   const handleSend = async () => {
     if (!canSend) return;
     const toSend = trimmed;
-    const gif: HumanMedia | undefined = media && !image ? toHumanMedia(media) : undefined;
+    const sentImages = images;
+    const gif: HumanMedia | undefined =
+      media && sentImages.length === 0 ? toHumanMedia(media) : undefined;
     try {
-      await (image ? onSend(toSend, undefined, image.token) : onSend(toSend, gif));
+      await (sentImages.length > 0
+        ? onSend(
+            toSend,
+            undefined,
+            sentImages.map((image) => image.token),
+          )
+        : onSend(toSend, gif));
       setText((current) => (current.trim() === toSend ? "" : current));
       if (gif) setMedia(null);
-      if (image) setImage((current) => (current === image ? null : current));
+      stagedImages.removeSent(sentImages);
       setStageNote(null);
     } catch {
       // Error is already surfaced by the parent via the `error` prop; don't
@@ -267,18 +275,21 @@ export function WorkspaceChatCompose({
             textareaRef.current?.focus();
           }}
         />
-        {chip && (
-          <div className="wc-gif-stage">
-            <StagedImageChip
-              staged={chip}
-              testId="workspace-chat-image"
-              onRemove={() => {
-                setImage(null);
-                setRefused(null);
-                setStageNote(null);
-                textareaRef.current?.focus();
-              }}
-            />
+        {chips.length > 0 && (
+          <div className="wc-gif-stage cs-staged-images">
+            {chips.map((chip) => (
+              <StagedImageChip
+                key={chip.kind === "image" ? chip.image.token : "refused"}
+                staged={chip}
+                testId="workspace-chat-image"
+                onRemove={() => {
+                  if (chip.kind === "image") stagedImages.remove(chip.image.token);
+                  else setRefused(null);
+                  setStageNote(null);
+                  textareaRef.current?.focus();
+                }}
+              />
+            ))}
           </div>
         )}
         {options.length > 0 && (

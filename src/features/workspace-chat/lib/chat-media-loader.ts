@@ -21,13 +21,18 @@ export function chatMediaLoader(
   };
 }
 
-/** `message`'s image as the media bubble shows it, from the chat read's presented attachment
+/** `message`'s images, in order, as the media bubbles show them, from the chat read's presented attachment
  *  and the stored `mediaState`: media Off is `blocked` whatever was stored; a fetch in flight
  *  is `loading` (no Load); a held image is `tapToLoad`; a cached one with no hash is gone
  *  from the cache. */
-export function chatMediaAttachment(message: WorkspaceChatMessage): InboxMediaAttachment | null {
-  const a = message.attachments?.[0];
-  if (!a) return null;
+export function chatMediaAttachments(message: WorkspaceChatMessage): InboxMediaAttachment[] {
+  return (message.attachments ?? []).map((a) => presentChatAttachment(a, message));
+}
+
+function presentChatAttachment(
+  a: InboxMediaAttachment,
+  message: WorkspaceChatMessage,
+): InboxMediaAttachment {
   if (a.state === "blocked") return a;
   switch (message.mediaState) {
     case "cached": {

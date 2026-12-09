@@ -308,7 +308,7 @@ pub(crate) async fn send_core(
         on_click: params.on_click,
         primary_file: params.primary_file,
         media: params.media,
-        local_image: None,
+        local_images: Vec::new(),
     };
     // The MCP tool fans out itself, after the send.
     send::send(

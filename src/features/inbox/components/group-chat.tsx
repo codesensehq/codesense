@@ -303,8 +303,8 @@ export function GroupChatPane({
     }),
     [teamRoles, room.sessions],
   );
-  const sendDraft = async (text: string, media?: HumanMedia, imageToken?: string) => {
-    if (!media && !imageToken) {
+  const sendDraft = async (text: string, media?: HumanMedia, imageTokens?: string[]) => {
+    if (!media && !imageTokens?.length) {
       // Text shows in the log at once, pending, and goes behind the box, so the next message
       // can be written while this one lands. A failure stays on its row with its text.
       setStageError(null);
@@ -329,8 +329,12 @@ export function GroupChatPane({
     drafts.announce(draftKey);
     try {
       // A staged image goes with the room's team, which ingested it.
-      const team = media ? sent.media?.team : imageToken ? (gifTeam ?? undefined) : undefined;
-      await actions.send(text, media, team, imageToken);
+      const team = media
+        ? sent.media?.team
+        : imageTokens?.length
+          ? (gifTeam ?? undefined)
+          : undefined;
+      await actions.send(text, media, team, imageTokens);
     } catch (error) {
       // A failed send returns to its room, with its GIF, including after the pane closed.
       // Anything written since it was submitted always wins.

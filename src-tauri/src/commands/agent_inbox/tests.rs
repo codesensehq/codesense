@@ -7560,6 +7560,15 @@ async fn send_local_image(
     local: crate::media::Attachment,
     owner: MediaOwner,
 ) -> SendResult {
+    send_local_images(host, text, vec![local], owner).await
+}
+
+async fn send_local_images(
+    host: &Arc<dyn InboxHost>,
+    text: &str,
+    local: Vec<crate::media::Attachment>,
+    owner: MediaOwner,
+) -> SendResult {
     send_message_stored_with(
         host,
         None.into(),
@@ -7576,7 +7585,7 @@ async fn send_local_image(
         None,
         owner,
         None,
-        Some(local),
+        local,
     )
     .await
     .unwrap()
@@ -7596,6 +7605,24 @@ async fn an_ingested_image_is_stored_as_one_attachment_with_blank_text() {
         row.attachments[0].inbox_pane,
         "shown to the agent that reads it"
     );
+}
+
+#[tokio::test]
+async fn several_ingested_images_are_stored_as_one_message_in_order() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let named = |alt: &str| crate::media::Attachment {
+        alt: alt.into(),
+        ..ingested_image()
+    };
+    let images = vec![named("one.png"), named("two.png"), named("three.png")];
+    let id = sent_id(send_local_images(&host, "look", images, MediaOwner::InboxPane).await);
+    let rows = fake.rows();
+    assert_eq!(rows.iter().filter(|m| m.id == id).count(), 1);
+    let row = rows.into_iter().find(|m| m.id == id).unwrap();
+    let alts: Vec<&str> = row.attachments.iter().map(|a| a.alt.as_str()).collect();
+    assert_eq!(alts, ["one.png", "two.png", "three.png"]);
+    assert!(row.attachments.iter().all(|a| a.inbox_pane));
 }
 
 #[tokio::test]
