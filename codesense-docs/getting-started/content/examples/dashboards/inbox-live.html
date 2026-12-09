@@ -25,7 +25,7 @@
       .live:empty { display: none; }
       .live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--cs-muted-fg); }
       .live[data-live="live"]::before { background: var(--cs-success); }
-      .live[data-live="syncing"]::before { background: var(--cs-accent); }
+      .live[data-live="stopped"]::before { background: var(--cs-danger); }
       .live[data-live="paused"]::before { background: var(--cs-warning); }
       .unread { font-size: 13px; color: var(--cs-muted-fg); }
       .unread:empty { display: none; }
@@ -89,6 +89,13 @@
       const MAX_ROWS = 25;
       // A sync older than this means the sync tile is closed.
       const STALE_MS = 2 * 60 * 1000;
+      // The Live label for each state the sync stops on; the state box says what to do.
+      const STOPPED = {
+        "needs-login": "Sync stopped: needs a login",
+        "needs-approval": "Sync stopped: needs approval",
+        "needs-setup": "Sync stopped: needs setup",
+        error: "Sync failing: it retries on its own",
+      };
 
       const cs = window.codesense;
       const $ = (id) => document.getElementById(id);
@@ -261,12 +268,14 @@
         const ago = synced ? relative(status.lastSyncAt) : "";
         const stale = !synced || Date.now() - synced > STALE_MS;
         let mode, label;
-        if (stale) {
+        if (state && state !== "ok") {
+          // The sync writes lastSyncAt only after a good check, so a failing sync is labelled by
+          // its state, not as a closed tile.
+          mode = "stopped";
+          label = STOPPED[state] || "Sync stopped";
+        } else if (stale) {
           mode = "paused";
           label = "Paused: the sync tile is closed";
-        } else if (state === "syncing") {
-          mode = "syncing";
-          label = "Syncing…";
         } else {
           mode = "live";
           label = ago === "now" ? "Live · synced just now" : `Live · synced ${ago} ago`;
