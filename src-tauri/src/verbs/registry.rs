@@ -43,7 +43,8 @@ impl Registry {
                 "agent",
                 "commands",
                 "files",
-                "mcp"
+                "mcp",
+                "app"
             ]
             .contains(&module),
             "unknown resource module"
@@ -196,27 +197,50 @@ fn capability_for_verb(name: &str) -> &'static str {
         );
     }
     match name {
-        "agent" | "agents" | "gotoAgent" | "sessions" | "sessions.watchText"
-        | "sessions.unwatchText" | "sessionRead" | "whyLine" | "storyChanges" | "storyTotals" | "sessionUsage" | "sessionRecord" | "modelRates" | "canPasteToTerminal" | "prefs"
-        | "setPrefs" | "setUiState" | "subscribe" | "unsubscribe" | "page" | "moveWorkspace"
-        | "openLauncher" | "openRoutineDraft" | "launchUnder" | "dismiss_agent_mark"
-        | "showMenu" | "showPopover" | "focusOut" | "focusTerminal" | "commands.register" => {
-            "sessions:read"
-        }
+        "agent"
+        | "agents"
+        | "gotoAgent"
+        | "sessions"
+        | "sessions.watchText"
+        | "sessions.unwatchText"
+        | "sessionRead"
+        | "whyLine"
+        | "storyChanges"
+        | "storyTotals"
+        | "sessionUsage"
+        | "sessionRecord"
+        | "modelRates"
+        | "canPasteToTerminal"
+        | "prefs"
+        | "setPrefs"
+        | "setUiState"
+        | "subscribe"
+        | "unsubscribe"
+        | "page"
+        | "moveWorkspace"
+        | "openLauncher"
+        | "openRoutineDraft"
+        | "launchUnder"
+        | "dismiss_agent_mark"
+        | "showMenu"
+        | "showPopover"
+        | "focusOut"
+        | "focusTerminal"
+        | "commands.register" => "sessions:read",
         "openDiff" => "repo:read",
         "commands.list" | "commands.run" => "commands:run",
         "sendPrompt" | "sendToSession" | "sendToWorkspaceTab" | "runPrompt" => "sessions:send",
         "closeTerminalTab" | "closeWorkspace" | "stopSession" => "sessions:stop",
         "openTab" | "openWorkspace" | "runSkill" => "launch",
         "humanStatus" | "inbox" | "roles" | "updates" | "watchInbox" | "watchAgentInbox"
-        | "watchAgentActivity" | "openMessage" | "embedMessage" | "openAgentInbox"
-        | "pins" => "inbox:read:team",
+        | "watchAgentActivity" | "openMessage" | "embedMessage" | "openAgentInbox" | "pins" => {
+            "inbox:read:team"
+        }
         "inboxRollup" => "inbox:read:all-teams",
         "loadMedia" | "gifSearch" | "gifProvider" | "gifPicked" | "openGifSettings" | "archive"
-        | "unarchive" | "markRead" | "markUnread" | "postMessage" | "replyAsHuman" | "react" | "sendAsHuman"
-        | "setHumanStatus" | "pin" | "unpin" | "restorePin" | "replacePin" | "reorderPins" => {
-            "inbox:write"
-        }
+        | "unarchive" | "markRead" | "markUnread" | "postMessage" | "replyAsHuman" | "react"
+        | "sendAsHuman" | "setHumanStatus" | "pin" | "unpin" | "restorePin" | "replacePin"
+        | "reorderPins" => "inbox:write",
         "analyze" | "context" | "getDocDir" | "getEpicHandle" | "openFile" | "queryContext"
         | "validateYaml" => "context:read",
         "draft" | "routeToContext" | "setField" | "setStatus" => "context:write",
@@ -230,6 +254,7 @@ fn capability_for_verb(name: &str) -> &'static str {
         "getDependencyStatus" | "machines" | "setupState" => "machines:read",
         "setModelRate" => "accounts:manage",
         "mcp.tools" | "mcp.call" => super::capabilities::MCP_CALL_GRANT,
+        "app.read" | "app.view" => "apps:tile",
         _ => panic!("no capability for verb {name}"),
     }
 }
@@ -413,6 +438,22 @@ fn register_resources(registry: &mut Registry) {
         registry.register(
             "mcp",
             spec(name, Class::Read, false, Some(twin), None, false, false),
+        );
+    }
+    // An app tile's live reads and what it shows. The host admits only a page inside an app
+    // package (`crate::apps::view::app_tile`); agents read the same through `tile_read`.
+    for name in ["app.read", "app.view"] {
+        registry.register(
+            "app",
+            spec(
+                name,
+                Class::Read,
+                false,
+                Some("tile_read"),
+                None,
+                false,
+                false,
+            ),
         );
     }
     for name in ["showMenu", "showPopover", "focusOut", "focusTerminal"] {
@@ -1184,7 +1225,15 @@ fn register_resources(registry: &mut Registry) {
     );
     registry.register_existing(
         "records",
-        spec("setup", Class::Read, false, Some("describe_setup"), None, false, false),
+        spec(
+            "setup",
+            Class::Read,
+            false,
+            Some("describe_setup"),
+            None,
+            false,
+            false,
+        ),
     );
     registry.register_existing(
         "records",
@@ -1377,17 +1426,52 @@ mod agent {
         );
         registry.register(
             "agent",
-            spec("storyChanges", Class::Read, false, Some("story_changes"), None, false, false),
+            spec(
+                "storyChanges",
+                Class::Read,
+                false,
+                Some("story_changes"),
+                None,
+                false,
+                false,
+            ),
         );
         Registry::register(
             registry,
             "agent",
-            spec("storyTotals", Class::Read, false, Some("story_totals"), None, false, false),
+            spec(
+                "storyTotals",
+                Class::Read,
+                false,
+                Some("story_totals"),
+                None,
+                false,
+                false,
+            ),
         );
-        registry.register("agent", spec("openDiff", Class::Spawn, false, None, Some("Opens a read-only source diff tab in the Mac viewer."), true, true));
         registry.register(
             "agent",
-            spec("whyLine", Class::Read, false, Some("why_line"), None, false, false),
+            spec(
+                "openDiff",
+                Class::Spawn,
+                false,
+                None,
+                Some("Opens a read-only source diff tab in the Mac viewer."),
+                true,
+                true,
+            ),
+        );
+        registry.register(
+            "agent",
+            spec(
+                "whyLine",
+                Class::Read,
+                false,
+                Some("why_line"),
+                None,
+                false,
+                false,
+            ),
         );
         registry.register(
             "agent",

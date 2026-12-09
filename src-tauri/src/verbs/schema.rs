@@ -65,6 +65,10 @@ pub fn args_schema(name: &str) -> Value {
         "files.read" => json!({"path":string(),"maxBytes":{"type":"integer","minimum":0}}),
         "mcp.tools" => json!({"server":string()}),
         "mcp.call" => json!({"server":string(),"tool":string(),"args":{"type":"object"}}),
+        "app.read" => json!({"tool":string(),"args":{"type":"object"}}),
+        "app.view" => {
+            json!({"collection":string(),"rows":{"type":"array","items":{"type":"object"}},"query":{},"selected":{"type":["string","null"]},"state":{"type":"object"}})
+        }
         "files.move" => json!({"from":string(),"to":string()}),
         "files.delete" => json!({"path":string()}),
         "files.create" => {
@@ -196,6 +200,8 @@ pub fn args_schema(name: &str) -> Value {
         "files.read" | "files.delete" => &["path"],
         "mcp.tools" => &["server"],
         "mcp.call" => &["server", "tool"],
+        "app.read" => &["tool"],
+        "app.view" => &["collection", "rows"],
         "files.move" => &["from", "to"],
         "files.create" => &["path", "onCollision"],
         "markUnread" | "unarchive" => &["messageIds"],
@@ -258,9 +264,13 @@ pub fn result_schema(name: &str) -> Value {
             {"type":"object","properties":{"tools":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"description":{"type":"string"},"inputSchema":{"type":"object"},"readOnly":{"type":"boolean"}},"required":["name","description","inputSchema","readOnly"]}}},"required":["tools"]},
             mcp_error()
         ]}),
-        "mcp.call" => json!({"oneOf":[
+        "mcp.call" | "app.read" => json!({"oneOf":[
             {"type":"object","properties":{"content":{"type":"array"},"structuredContent":{"type":"object"},"isError":{"type":"boolean"}},"required":["content","isError"]},
             mcp_error()
+        ]}),
+        "app.view" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"rows":{"type":"integer"},"cached":{"type":"integer"}},"required":["status","rows","cached"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","invalid-view"]},"message":{"type":"string"}},"required":["status","error","message"]}
         ]}),
         "files.list" => {
             json!({"type":"object","properties":{"rows":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"path":{"type":"string"},"name":{"type":"string"},"kind":{"enum":["dir","file","story","epic"]},"size":{"type":["number","null"]},"mtime":{"type":["number","null"]},"inheritedFrom":{"type":"string"},"gitState":{"type":"string"}},"required":["id","path","name","kind"]}}},"required":["rows"]})

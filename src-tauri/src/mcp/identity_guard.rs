@@ -259,6 +259,7 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("mcp_approve", &["id"]),
     ("mcp_import", &["source", "dry_run", "ids"]),
     ("tile_list", &["workspace"]),
+    ("tile_read", &["tile", "app"]),
     ("tile_rename", &["tileId", "name"]),
     ("tile_minimize", &["tileId", "name", "workspace"]),
     ("tile_restore", &["tileId", "name", "workspace"]),

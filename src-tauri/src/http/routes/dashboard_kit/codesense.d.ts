@@ -360,6 +360,26 @@ declare namespace CodesenseSdk {
         ? Operation
         : never]: VerbMethods[V];
     };
+    /** MCP tools under the `mcp:call:<server>` grant; `"codesense"` is the app's own MCP. */
+    readonly mcp: {
+      tools(server: string): ReturnType<VerbMethods["mcp.tools"]>;
+      call(
+        server: string,
+        tool: string,
+        args?: Record<string, unknown>,
+      ): ReturnType<VerbMethods["mcp.call"]>;
+    };
+    /** An app tile's live reads of its own app's server, and what it shows, for `tile_read`. */
+    readonly app: {
+      read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods["app.read"]>;
+      view(view: {
+        collection: string;
+        rows: Record<string, unknown>[];
+        query?: unknown;
+        selected?: string | null;
+        state?: Record<string, unknown>;
+      }): ReturnType<VerbMethods["app.view"]>;
+    };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
         ? Operation
@@ -1374,6 +1394,42 @@ declare namespace CodesenseSdk {
     agents(args?: Record<string, unknown>): Promise<Array<Record<string, unknown>>>;
     /** read · context:read */
     analyze(args?: Record<string, unknown>): Promise<unknown>;
+    /** read · apps:tile · MCP twin tile_read */
+    "app.read"(args: {
+      args?: Record<string, unknown>;
+      tool: string;
+      [key: string]: unknown;
+    }): Promise<{
+      content: unknown[];
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · apps:tile · MCP twin tile_read */
+    "app.view"(args: {
+      collection: string;
+      query?: unknown;
+      rows: Array<Record<string, unknown>>;
+      selected?: string | null;
+      state?: Record<string, unknown>;
+      [key: string]: unknown;
+    }): Promise<{
+      cached: number;
+      rows: number;
+      status: "ok";
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "invalid-view";
+      message: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
     /** metadata · inbox:write */
     archive(args?: Record<string, unknown>): Promise<unknown>;
     /** read · sessions:read */
@@ -2043,6 +2099,44 @@ declare namespace CodesenseSdk {
       [key: string]: unknown;
     }): Promise<{
       marked: number;
+      [key: string]: unknown;
+    }>;
+    /** read · mcp:call:<server> · MCP twin codesense_call_tool */
+    "mcp.call"(args: {
+      args?: Record<string, unknown>;
+      server: string;
+      tool: string;
+      [key: string]: unknown;
+    }): Promise<{
+      content: unknown[];
+      isError: boolean;
+      structuredContent?: Record<string, unknown>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
+      [key: string]: unknown;
+    }>;
+    /** read · mcp:call:<server> · MCP twin codesense_search_tools */
+    "mcp.tools"(args: {
+      server: string;
+      [key: string]: unknown;
+    }): Promise<{
+      tools: Array<{
+        description: string;
+        inputSchema: Record<string, unknown>;
+        name: string;
+        readOnly: boolean;
+        [key: string]: unknown;
+      }>;
+      [key: string]: unknown;
+    } | {
+      error: "not-granted" | "unknown-server" | "needs-login" | "tool-refused" | "upstream" | "timeout";
+      message: string;
+      server?: string;
+      status: "error";
       [key: string]: unknown;
     }>;
     /** read · sessions:read · MCP twin model_rates */

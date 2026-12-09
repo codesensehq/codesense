@@ -30,6 +30,7 @@ pub const ALL: &[&str] = &[
     "terminal:view",
     "terminal:control",
     "commands:run",
+    "apps:tile",
     "admin",
 ];
 
@@ -46,6 +47,7 @@ pub const TEAM_EXCLUDED: &[&str] = &[
 ];
 // Policy: messages retain reads and inbox metadata, without other act capabilities.
 pub const MESSAGE_EXCLUDED: &[&str] = &[
+    "apps:tile",
     "records:write:team",
     "sessions:send",
     "sessions:stop",
@@ -136,7 +138,7 @@ mod tests {
 
     #[test]
     fn vocabulary_excludes_reserved_peer_capabilities() {
-        assert_eq!(ALL.len(), 30);
+        assert_eq!(ALL.len(), 31);
         assert!(known("inbox:read:all-teams"));
         assert!(!known("inbox:nuke"));
         assert!(!known("peer:query"));

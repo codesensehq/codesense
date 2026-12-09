@@ -11,6 +11,8 @@ import {
   agentReadSessions,
   fileSurfaceCall,
   fileSurfacePrepareView,
+  appRead,
+  appView,
   mcpCall,
   mcpInProcessTools,
   mcpTools,
@@ -1392,6 +1394,33 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     } catch (error) {
       return toolFailure(error);
     }
+  },
+  // [app.read] An app tile's live read of its own app's server, answered like mcp.call. The
+  // host admits only a page inside an app package and keeps the answer for tile_read.
+  "app.read": async (args, ctx) => {
+    const a = argObject(args, "app.read");
+    if (Object.keys(a).some((key) => !["tool", "args"].includes(key)))
+      throw new Error("app.read: unknown field");
+    const tool = requiredId(a, ["tool"], "app.read: tool is required");
+    if (
+      a.args !== undefined &&
+      (a.args === null || typeof a.args !== "object" || Array.isArray(a.args))
+    )
+      throw new Error("app.read: args must be an object");
+    return appRead(tool, a.args ?? {}, ctx?.frame?.frameId);
+  },
+  // [app.view] What an app tile shows now, kept for tile_read; the host checks the rows.
+  "app.view": async (args, ctx) => {
+    const a = argObject(args, "app.view");
+    if (
+      Object.keys(a).some(
+        (key) => !["collection", "rows", "query", "selected", "state"].includes(key),
+      )
+    )
+      throw new Error("app.view: unknown field");
+    requiredId(a, ["collection"], "app.view: collection is required");
+    if (!Array.isArray(a.rows)) throw new Error("app.view: rows must be a list");
+    return appView(a, ctx?.frame?.frameId);
   },
   whyLine: (args, ctx) => {
     const a = argObject(args, "whyLine");

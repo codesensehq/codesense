@@ -62,6 +62,18 @@ pub struct TileListParams {
     pub workspace: Option<String>,
 }
 
+/// `tile_read` inputs: one open app tile by `tile`, or the open tiles of `app`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TileReadParams {
+    /// An open app tile, by the `tile` id `tile_read {app}` lists.
+    #[serde(default)]
+    pub tile: Option<String>,
+    /// An app id: list its open tiles. With neither, every open app tile is listed.
+    #[serde(default)]
+    pub app: Option<String>,
+}
+
 /// `tile_rename` inputs.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

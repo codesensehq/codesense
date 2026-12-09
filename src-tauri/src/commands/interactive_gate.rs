@@ -137,6 +137,8 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     // so deliberately absent from `crate::weft::WV_INTERACTIVE_VERBS` (the cross-check is
     // one-way). Gated at their `mcp/handler.rs` dispatch branches.
     "tile_open",
+    // An agent reads what an open app tile shows (`tile_read`).
+    "tile_read",
     "tile_rename",
     "tile_minimize",
     "tile_restore",

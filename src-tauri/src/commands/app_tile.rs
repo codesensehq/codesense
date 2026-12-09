@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: MIT
+//! The host side of the page verbs `app.read` and `app.view`, for a tile inside an app package
+//! (`crate::apps::view::app_tile`). The page bridge calls these after admission.
+//!
+//! - `app.read {tool, args}` calls the app's own server through the hub as
+//!   `Caller::App`, so a tile reaches only the manifest's `read_tools` that the server marks
+//!   read-only or its hub entry lists. The answer is kept for `tile_read`.
+//! - `app.view {collection, rows, query?, selected?, state?}` says what the tile shows. It is
+//!   kept for `tile_read`, and a `cache: files` collection's rows are written to the app's file
+//!   cache.
+//!
+//! A refusal is an answer (`{status:"error", error, message}`), not a command failure, as for
+//! `mcp.call`.
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use tauri::Manager;
+
+use crate::apps::view::{app_tile, AppTile, ViewStore};
+use crate::dashboard_stream::frame::{FrameRecord, FrameStore};
+use crate::verbs::mcp_call::{self, HubOp};
+use crate::verbs::mcp_call_error::McpCallError;
+
+/// The frame, when it holds the verb's grant and shows an app tile; the error value otherwise.
+fn tile_frame<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    frame_id: Option<&str>,
+    verb: &str,
+) -> Result<(FrameRecord, AppTile), Value> {
+    let frame = frame_id
+        .and_then(|id| {
+            app.try_state::<Arc<FrameStore>>()
+                .and_then(|store| store.by_id(id))
+        })
+        .ok_or_else(|| McpCallError::NotGranted.to_value())?;
+    crate::verbs::check_frame_capability(&frame, verb, &json!({}))
+        .map_err(|_| McpCallError::NotGranted.to_value())?;
+    let tile = app_tile(&frame).map_err(
+        |message| json!({"status": "error", "error": "not-granted", "message": message}),
+    )?;
+    Ok((frame, tile))
+}
+
+fn views<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Arc<ViewStore>> {
+    app.try_state::<Arc<ViewStore>>().map(|s| s.inner().clone())
+}
+
+/// `app.read(tool, args)`: one of the app's read tools, answered as `mcp.call` answers.
+#[tauri::command]
+pub async fn app_read<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    tool: String,
+    args: Option<Value>,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.read") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let args = args.unwrap_or_else(|| json!({}));
+    let server = tile.manifest.server.clone().unwrap_or_default();
+    let caller = crate::mcp::hub::Caller::App {
+        app: tile.app.clone(),
+        server: server.clone(),
+        read_tools: tile.manifest.read_tools.clone(),
+    };
+    let result = match super::mcp_call::frame_hub(&app, &frame).await {
+        Ok(hub) => {
+            mcp_call::hub_op(
+                &hub,
+                &caller,
+                &server,
+                HubOp::Call {
+                    tool: &tool,
+                    args: &args,
+                },
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+    Ok(match result {
+        Ok(answer) => {
+            if let Some(store) = views(&app) {
+                store.record_read(
+                    &frame.frame_id,
+                    &tile,
+                    &frame.grant.principal,
+                    &tool,
+                    &args,
+                    &answer,
+                    crate::records::notes::now_millis(),
+                );
+            }
+            answer
+        }
+        Err(error) => error.to_value(),
+    })
+}
+
+/// `app.view(view)`: what the tile shows now, for `tile_read` and the file cache.
+#[tauri::command]
+pub async fn app_view<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    view: Value,
+    frame_id: Option<String>,
+) -> Result<Value, String> {
+    let (frame, tile) = match tile_frame(&app, frame_id.as_deref(), "app.view") {
+        Ok(found) => found,
+        Err(refusal) => return Ok(refusal),
+    };
+    let Some(store) = views(&app) else {
+        return Err("the view store is not running".into());
+    };
+    let published = store.publish(
+        &frame.frame_id,
+        &tile,
+        &frame.grant.principal,
+        &view,
+        crate::records::notes::now_millis(),
+    );
+    let (collection, rows) = match published {
+        Ok(accepted) => accepted,
+        Err(message) => {
+            return Ok(json!({"status": "error", "error": "invalid-view", "message": message}))
+        }
+    };
+    let (home, user_id) = super::route_to_context::resolve_ambient(&app).await?;
+    let count = rows.len();
+    let cached = super::await_blocking("app.view", move || {
+        crate::apps::view::cache_rows(&tile, &collection, &rows, &home, user_id)
+    })
+    .await?;
+    Ok(json!({"status": "ok", "rows": count, "cached": cached}))
+}

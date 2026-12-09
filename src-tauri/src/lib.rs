@@ -681,6 +681,7 @@ pub fn run() {
         // handler, the MCP agent verbs, and the SSE route all reach the one hub.
         .manage(dashboard_stream::DashboardStreamHub::new())
         .manage(std::sync::Arc::new(dashboard_stream::frame::FrameStore::default()))
+        .manage(std::sync::Arc::new(apps::view::ViewStore::default()))
         // SW-DX-7: the dashboard execution-loop registry (SpawnCap + storyId↔sessionId).
         .manage(commands::dashboard_launch::DashboardLaunchState::default())
         // SW-WA-F11: per-session launch telemetry — in-flight registration for the
@@ -1917,6 +1918,8 @@ pub fn run() {
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
             commands::frames::release_frame,
+            commands::app_tile::app_read,
+            commands::app_tile::app_view,
             commands::frames::rebind_frame_team,
             commands::frames::resolve_frame_grant,
             commands::dashboard_commands::commands_register,

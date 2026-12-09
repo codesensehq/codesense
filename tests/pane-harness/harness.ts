@@ -46,6 +46,7 @@ export type PaneFixtures = Pick<
   | "confirm"
   | "rollupWindow"
   | "mcp"
+  | "appReads"
 > & {
   slotId?: "right-pane" | "dock" | "file-nav";
   /** The app's active team before the pane mounts, as `setTeam` sets it. Default: fixture/dev.

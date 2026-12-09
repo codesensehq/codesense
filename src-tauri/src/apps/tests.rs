@@ -226,7 +226,7 @@ fn an_invalid_package_declares_nothing_and_says_why() {
     install(
         &b.private_root,
         "fixture",
-        &FIXTURE.replace("mode: cached", "mode: live"),
+        &FIXTURE.replace("mode: cached", "mode: kept"),
     );
     assert!(!names(&b).iter().any(|n| n.starts_with("fixture-")));
     let package = discover(&b.private_root, Scope::Private, &Default::default())
@@ -259,8 +259,13 @@ fn the_fixture_validates_and_each_rule_names_its_path() {
         ),
         (
             "mode: cached",
-            "mode: live",
-            "collections.fixture-items.mode",
+            "mode: cached\n    cache: files",
+            "collections.fixture-items.cache",
+        ),
+        (
+            "mode: cached",
+            "mode: live\n    cache: disk",
+            "collections.fixture-items.cache",
         ),
         (
             "labels: list",

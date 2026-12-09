@@ -22,6 +22,7 @@ pub mod story_create;
 pub mod agent_runner;
 // SW-AGR-14: no App Nap while remote machines are connected.
 pub mod app_nap;
+pub mod app_tile;
 pub mod async_helpers;
 pub mod attach_policy;
 pub mod attachments;

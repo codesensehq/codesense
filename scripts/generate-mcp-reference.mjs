@@ -247,6 +247,7 @@ export const META = {
   mcp_import: { arc: "I", write: true },
   tile_open: { arc: "I", write: true },
   tile_list: { arc: "I", write: false },
+  tile_read: { arc: "I", write: false },
   tile_close: { arc: "I", write: true },
   file_rename: { arc: "I", write: true },
   file_duplicate: { arc: "I", write: true },

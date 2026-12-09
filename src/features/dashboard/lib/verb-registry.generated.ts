@@ -31,6 +31,26 @@ export const VERB_REGISTRY = [
     "presentationOnlyReason": "Host presentation or dashboard-local operation"
   },
   {
+    "name": "app.read",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_read",
+    "presentationOnlyReason": null
+  },
+  {
+    "name": "app.view",
+    "class": "read",
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "action": false,
+    "mcpTwin": "tile_read",
+    "presentationOnlyReason": null
+  },
+  {
     "name": "archive",
     "class": "metadata",
     "grant": "inbox:write",
@@ -1322,6 +1342,7 @@ export const SLOT_GRANT_CEILINGS = {
     "terminal:view",
     "terminal:control",
     "commands:run",
+    "apps:tile",
     "admin"
   ],
   "file-nav": [
@@ -1354,6 +1375,7 @@ export const SLOT_GRANT_CEILINGS = {
     "terminal:view",
     "terminal:control",
     "commands:run",
+    "apps:tile",
     "admin"
   ],
   "dock": [
@@ -1378,7 +1400,8 @@ export const SLOT_GRANT_CEILINGS = {
     "machines:read",
     "dashboards:publish:team",
     "terminal:view",
-    "commands:run"
+    "commands:run",
+    "apps:tile"
   ]
 } as const;
 export const PAGE_SDK_FEATURES = [

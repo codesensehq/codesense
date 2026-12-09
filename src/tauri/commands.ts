@@ -4463,6 +4463,14 @@ export const mcpCall = (server: string, tool: string, args: unknown, frameId?: s
     ...(frameId !== undefined ? { frameId } : {}),
   });
 
+/** `app.read` for an app tile: the tool's result, or an MCP call error value. */
+export const appRead = (tool: string, args: unknown, frameId?: string) =>
+  invoke<unknown>("app_read", { tool, args, ...(frameId !== undefined ? { frameId } : {}) });
+
+/** `app.view` for an app tile: what it shows now, kept for `tile_read`. */
+export const appView = (view: unknown, frameId?: string) =>
+  invoke<unknown>("app_view", { view, ...(frameId !== undefined ? { frameId } : {}) });
+
 /** `mcp.tools("codesense")`: the tools a page may call in-process, with their descriptions. */
 export const mcpInProcessTools = (frameId?: string) =>
   invoke<unknown>("mcp_in_process_tools", { ...(frameId !== undefined ? { frameId } : {}) });
