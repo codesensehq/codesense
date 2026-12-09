@@ -22,6 +22,7 @@ title: Inbox
 scope: private
 server: mail-server
 read_tools: [search, get]
+how_to: Search fixture threads and read one.
 collections:
   inbox-threads:
     mode: live

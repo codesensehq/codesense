@@ -12,6 +12,7 @@
 //!   `lastSyncAt` and `rowsWritten`. Neither the status nor the log carries a server's error
 //!   text, a token, a header, a URL or a record body.
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,11 +40,11 @@ pub(crate) struct Target {
 
 impl Target {
     fn manifest(&self) -> Option<&Manifest> {
-        self.package.manifest.as_ref().ok()
+        Result::ok(self.package.manifest.as_ref())
     }
     /// The same app in another root is another app: the key is the package folder's path.
     fn key(&self) -> String {
-        self.package.dir.display().to_string()
+        Path::display(&self.package.dir).to_string()
     }
 }
 

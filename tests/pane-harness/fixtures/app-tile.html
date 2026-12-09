@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- An app tile for the view-action spec: it handles `fixture.filter`, refuses
+     `fixture.fail`, never answers `fixture.slow`, and republishes its view after an action. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fixture app tile</title>
+  </head>
+  <body>
+    <p>Filter: <span id="filter">all</span></p>
+    <script>
+      const cs = window.codesense;
+      cs.app.onAction("fixture.filter", (args) => {
+        document.getElementById("filter").textContent = String(args.query);
+        cs.app
+          .view({ collection: "fixture-threads", rows: [], state: { filter: args.query } })
+          .catch(() => {});
+      });
+      cs.app.onAction("fixture.fail", () => {
+        throw new Error("nothing to open");
+      });
+      cs.app.onAction("fixture.slow", () => new Promise(() => {}));
+    </script>
+  </body>
+</html>

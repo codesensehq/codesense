@@ -203,7 +203,7 @@ pub(crate) fn load_collections_with_conflicts(
         .map(|(name, declarers)| Conflict { name, declarers })
         .collect();
     let clashes = |name: &str| conflicts.iter().any(|c| c.name == name);
-    out.retain(|c| !clashes(&c.name));
+    Vec::retain(&mut out, |c| !clashes(&c.name));
     out.extend(
         apps.into_iter()
             .map(|(_, c)| c)
@@ -380,7 +380,7 @@ impl Collection {
                 Some("boolean" | "yes-no") => value.is_boolean(),
                 Some("list") => value
                     .as_array()
-                    .is_some_and(|items| items.iter().all(Value::is_string)),
+                    .is_some_and(|items| Iterator::all(&mut items.iter(), Value::is_string)),
                 Some("date") => value.as_str().is_some_and(|s| {
                     s.len() == 10 && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok()
                 }),

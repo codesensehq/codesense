@@ -186,6 +186,14 @@
       "calls": [{"tool": "pane_write", "arguments": {"id": "hello", "html": "<!doctype html><html><body><h1>Hello</h1></body></html>"}}]
     },
     {
+      "id": "apps",
+      "title": "App packages",
+      "tools": ["app_list", "app_validate", "app_describe", "tile_act"],
+      "docs": "arc-j-mcp/mcp-servers-in-a-tile.html",
+      "searchTerms": ["app", "apps", "package", "manifest", "view action", "how_to"],
+      "calls": [{"tool": "app_list", "arguments": {}}, {"tool": "app_describe", "arguments": {"app": "mail"}}]
+    },
+    {
       "id": "groups",
       "title": "Tiles and workspaces",
       "tools": ["group_list", "group_get", "tile_open", "tile_list", "tile_read", "tile_rename", "tile_minimize", "tile_restore", "tile_move", "tile_close", "file_rename", "file_duplicate", "file_history", "file_export"],

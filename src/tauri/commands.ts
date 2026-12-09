@@ -3586,6 +3586,10 @@ export const resolveRenderedDocument = (
   error: string | null,
 ) => invoke<void>("resolve_rendered_document", { requestId, capture, error });
 
+/** The main window's answer to an agent's `tile_act`: the tile's handler finished, or why not. */
+export const resolveAppAction = (requestId: string, ok: boolean, error: string | null) =>
+  invoke<void>("resolve_app_action", { requestId, ok, error });
+
 /** Answers an agent's `open_terminal_tab` with tiles on: where its new terminal landed in the
  *  tiles (`placeOpenedTerminalInTile`). */
 export const resolveTerminalTilePlacement = (requestId: string, placement: unknown) =>

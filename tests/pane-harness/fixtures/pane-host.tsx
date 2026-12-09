@@ -28,6 +28,10 @@ import {
 } from "../../../src/features/dashboard/lib/dashboard-prefs";
 import { fromTuples, toTuples } from "../../../src/features/workspace-chat/lib/emoji-prefs";
 import { installFakeTauri } from "../../frame-security/fixtures/fake-tauri";
+import {
+  appActionTargets,
+  runAppActionRequest,
+} from "../../../src/shared/hooks/use-app-action-bridge";
 import type { PaneHostFixtures, PaneTheme } from "../harness";
 
 const fixtures: PaneHostFixtures | undefined = (window as any).paneFixtures;
@@ -130,6 +134,17 @@ function Host() {
       },
       setTheme,
       sendIntent: (next: Record<string, unknown>) => setIntent({ ...next }),
+      // A view action, delivered the way the main window delivers the engine's `tile_act`, to
+      // the one open tile; resolves with the answer the engine would get.
+      act: async (action: string, args: Record<string, unknown>) => {
+        const [frameId] = appActionTargets();
+        if (!frameId) return { ok: false, error: "no open tile takes actions" };
+        let answer: { ok: boolean; error: string | null } = { ok: false, error: "no answer" };
+        await runAppActionRequest({ requestId: "harness", frameId, action, args }, async (_, ok, error) => {
+          answer = { ok, error };
+        });
+        return answer.ok ? { ok: true } : { ok: false, error: answer.error };
+      },
       // The pane's own prefs entry, and a pick in a React chat composer written to it the way
       // the app's composers write theirs (the harness entry has no dashboard ref: a `pane:` key).
       panePrefs: () => readDashboardPrefs(prefsKey()),
