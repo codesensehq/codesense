@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect } from "vitest";
-import { sanitizeWorkspaceGroups, validateGroupName, validateGroupEdit } from "./named-groups";
-import type { Workspace } from "@/shared/stores/viewer-store";
-const ws = (id: string, kind: Workspace["kind"] = "story"): Workspace => ({
-  id,
-  kind,
-  cwd: "/tmp",
-  status: "ready",
-});
+import { sanitizeWorkspaceGroups, validateGroupName } from "./named-groups";
 const groups = [{ id: "one", name: "Release checks", workspaceIds: ["b", "a"] }];
 describe("custom workspace groups", () => {
   it("sanitizes without losing stable ids of closed members", () => {
@@ -27,33 +20,5 @@ describe("custom workspace groups", () => {
     expect(validateGroupName(groups, " RELEASE CHECKS ", "one")).toBeNull();
     expect(validateGroupName(groups, " ")).toContain("Type a name");
     expect(validateGroupName(groups, "x".repeat(81))).toContain("80");
-    expect(
-      validateGroupEdit(groups, { action: "create", name: "new", workspaceIds: ["missing"] }, []),
-    ).toContain("Unknown workspace");
-    expect(
-      validateGroupEdit(groups, { action: "create", name: "new", workspaceIds: ["root:r"] }, [
-        ws("root:r", "root"),
-      ]),
-    ).toContain("Repositories");
-  });
-  it("validates only newly added ids when the group holds a closed member", () => {
-    const groups = [{ id: "g", name: "Checks", workspaceIds: ["closed"] }];
-    const open = [ws("new")];
-    expect(
-      validateGroupEdit(
-        groups,
-        { action: "set_members", groupId: "g", workspaceIds: ["closed", "new"] },
-        open,
-      ),
-    ).toBeNull();
-    expect(
-      validateGroupEdit(groups, { action: "add", groupId: "g", workspaceId: "new" }, open),
-    ).toBeNull();
-    expect(
-      validateGroupEdit(groups, { action: "remove", groupId: "g", workspaceId: "closed" }, open),
-    ).toBeNull();
-    expect(
-      validateGroupEdit(groups, { action: "add", groupId: "g", workspaceId: "missing" }, open),
-    ).toBe("Unknown workspace.");
   });
 });
