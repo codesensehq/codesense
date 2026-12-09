@@ -252,6 +252,8 @@ export const META = {
   app_list: { arc: "I", write: false },
   app_validate: { arc: "I", write: false },
   app_describe: { arc: "I", write: false },
+
+  app_call: { arc: "I", write: true },
   tile_close: { arc: "I", write: true },
   file_rename: { arc: "I", write: true },
   file_duplicate: { arc: "I", write: true },

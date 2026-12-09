@@ -65,6 +65,10 @@ export type FakeTauriOptions = {
    *  every read answers `not-granted`, as for a page outside an app package. A published view
    *  (`app_view`) is recorded in `window.calls` and answers ok. */
   appReads?: FakeMcpServer["calls"];
+  /** An app tile's data verbs (`app_call`): each verb's answers, chosen by its args like
+   *  `appReads`. Omitted, every call answers `not-granted`. `app_cancel` answers ok and is
+   *  recorded in `window.calls`; the fake has no hold, so a call answers at once. */
+  appCalls?: FakeMcpServer["calls"];
 };
 
 export type FakeMcpServer = {
@@ -357,6 +361,19 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
         mcpAnswers.set(rule, taken + 1);
         return rule.results[Math.min(taken, rule.results.length - 1)];
       }
+      if (command === "app_call") {
+        if (!options.appCalls)
+          return { status: "error", error: "not-granted", message: "Not an app tile." };
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        const rule = (options.appCalls[args.verb] ?? []).find((r) =>
+          Object.entries(r.when ?? {}).every(([key, value]) => same(args.args?.[key], value)),
+        );
+        if (!rule) return { status: "error", error: "upstream", message: "No fixture answer." };
+        const taken = mcpAnswers.get(rule) ?? 0;
+        mcpAnswers.set(rule, taken + 1);
+        return rule.results[Math.min(taken, rule.results.length - 1)];
+      }
+      if (command === "app_cancel") return { status: "ok", cancelled: false };
       if (command === "app_view")
         return { status: "ok", rows: args.view?.rows?.length ?? 0, cached: 0 };
       if (command === "run_read_list") return options.runs ?? [];

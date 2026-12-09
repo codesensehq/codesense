@@ -30,6 +30,15 @@ pub(crate) enum Caller {
         server: String,
         read_tools: Vec<String>,
     },
+    /// One of an app's data verbs (`crate::apps::verbs`), called by its tile after the gate. It
+    /// reaches only its own `server`, and there only the one tool the verb declares, whatever
+    /// the server marks: a verb exists to write.
+    AppVerb {
+        app: String,
+        verb: String,
+        server: String,
+        tool: String,
+    },
 }
 
 impl Caller {
@@ -39,6 +48,7 @@ impl Caller {
             Self::Agent { session } => format!("agent {session}"),
             Self::Tile { dashboard, .. } => format!("tile on {dashboard}"),
             Self::App { app, .. } => format!("app:{app}"),
+            Self::AppVerb { app, verb, .. } => format!("app:{app} verb {verb}"),
         }
     }
 }
@@ -155,6 +165,25 @@ impl Hub {
                 }
                 Ok(())
             }
+            Caller::AppVerb {
+                verb,
+                server: own,
+                tool: declared,
+                ..
+            } => {
+                if own != server {
+                    return Err(CallError::NotGranted);
+                }
+                match tool {
+                    Some(tool) if tool.name != *declared => Err(CallError::ToolRefused {
+                        reason: format!(
+                            "{verb} calls only {declared}; {} is another tool",
+                            tool.name
+                        ),
+                    }),
+                    _ => Ok(()),
+                }
+            }
             Caller::App {
                 app,
                 server: own,
@@ -230,7 +259,11 @@ impl Hub {
         match tools.iter().find(|t| t.name == tool) {
             Some(listed) => self.admit(caller, server, Some(listed))?,
             // An agent may still try a tool the server does not list; the server decides.
-            None if matches!(caller, Caller::Tile { .. } | Caller::App { .. }) => {
+            None if matches!(
+                caller,
+                Caller::Tile { .. } | Caller::App { .. } | Caller::AppVerb { .. }
+            ) =>
+            {
                 return Err(CallError::ToolRefused {
                     reason: format!(
                         "{server} has no tool named {tool}; mcp.tools lists the ones this \

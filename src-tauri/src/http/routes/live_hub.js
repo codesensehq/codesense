@@ -10,7 +10,9 @@
   };
   c.app = {
     read: function(tool,args){return c.invoke('app.read',{tool:tool,args:args||{}});},
-    view: function(view){return c.invoke('app.view',view||{});}
+    view: function(view){return c.invoke('app.view',view||{});},
+    call: function(verb,args,why){var a={verb:verb,args:args||{}};if(why!==undefined)a.why=why;return c.invoke('app.call',a);},
+    cancel: function(verb){return c.invoke('app.cancel',{verb:verb});}
   };
   // View actions (tile_act): the engine checked the action and its args against the manifest;
   // the tile's handler runs it, then republishes with app.view so tile_read shows the result.

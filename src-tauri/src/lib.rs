@@ -682,6 +682,7 @@ pub fn run() {
         .manage(dashboard_stream::DashboardStreamHub::new())
         .manage(std::sync::Arc::new(dashboard_stream::frame::FrameStore::default()))
         .manage(std::sync::Arc::new(apps::view::ViewStore::default()))
+        .manage(std::sync::Arc::new(apps::verbs::Holds::default()))
         .manage(std::sync::Arc::new(apps::actions::ActionRequests::default()))
         // SW-DX-7: the dashboard execution-loop registry (SpawnCap + storyId↔sessionId).
         .manage(commands::dashboard_launch::DashboardLaunchState::default())
@@ -1921,6 +1922,8 @@ pub fn run() {
             commands::frames::release_frame,
             commands::app_tile::app_read,
             commands::app_tile::app_view,
+            commands::app_tile::app_call,
+            commands::app_tile::app_cancel,
             apps::actions::resolve_app_action,
             commands::frames::rebind_frame_team,
             commands::frames::resolve_frame_grant,

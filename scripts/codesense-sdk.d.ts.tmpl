@@ -384,6 +384,14 @@ declare namespace CodesenseSdk {
          */
         state?: Record<string, unknown>;
       }): ReturnType<VerbMethods["app.view"]>;
+      /** Runs one data verb the app's manifest declares; a confirm: always verb asks the person first. */
+      call(
+        verb: string,
+        args?: Record<string, unknown>,
+        why?: string,
+      ): ReturnType<VerbMethods["app.call"]>;
+      /** Ends this tile's held call of `verb`. */
+      cancel(verb: string): ReturnType<VerbMethods["app.cancel"]>;
       /**
        * Handles a view action an agent asks for with `tile_act`. The engine has already checked
        * that the manifest declares `name` for this tile and that `args` fit its types. Resolve

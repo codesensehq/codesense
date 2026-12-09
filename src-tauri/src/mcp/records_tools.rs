@@ -78,6 +78,25 @@ impl AppParams {
     }
 }
 
+/// `app_call`: one of an app's declared data verbs, by app folder and verb name.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppCallParams {
+    /// The package's folder name, `apps/<app>/`.
+    pub app: String,
+    /// The verb's full name as the manifest declares it, like `gmail.draft`.
+    pub verb: String,
+    /// The verb's arguments, as `app_describe` lists them.
+    #[schemars(with = "Option<super::AnyJson>")]
+    pub args: Option<Value>,
+    /// One short line: why you are calling it.
+    pub why: Option<String>,
+    /// Org containing the app; defaults to the session's org.
+    pub org: Option<String>,
+    /// Team for a team app; defaults to the session's team.
+    pub team: Option<String>,
+}
+
 /// Apply the named caller's context before consulting any ambient UI state.
 pub(crate) fn bind_defaults(
     params: &mut RecordsParams,

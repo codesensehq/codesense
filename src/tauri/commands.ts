@@ -4467,6 +4467,19 @@ export const mcpCall = (server: string, tool: string, args: unknown, frameId?: s
     ...(frameId !== undefined ? { frameId } : {}),
   });
 
+/** `app.call` for an app tile: one declared data verb's answer, `cancelled`, or an error value. */
+export const appCall = (verb: string, args: unknown, why?: string, frameId?: string) =>
+  invoke<unknown>("app_call", {
+    verb,
+    args,
+    ...(why !== undefined ? { why } : {}),
+    ...(frameId !== undefined ? { frameId } : {}),
+  });
+
+/** `app.cancel` for an app tile: ends its held call of `verb`. */
+export const appCancel = (verb: string, frameId?: string) =>
+  invoke<unknown>("app_cancel", { verb, ...(frameId !== undefined ? { frameId } : {}) });
+
 /** `app.read` for an app tile: the tool's result, or an MCP call error value. */
 export const appRead = (tool: string, args: unknown, frameId?: string) =>
   invoke<unknown>("app_read", { tool, args, ...(frameId !== undefined ? { frameId } : {}) });

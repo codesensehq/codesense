@@ -290,6 +290,8 @@ describe("HTML_BRIDGE_ALLOWLIST", () => {
       "agent",
       "agents",
       "analyze",
+      "app.call",
+      "app.cancel",
       "app.read",
       "app.view",
       "archive",

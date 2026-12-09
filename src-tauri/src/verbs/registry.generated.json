@@ -66,6 +66,136 @@
     "module": "records"
   },
   {
+    "name": "app.call",
+    "class": "send",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "args": {
+          "type": "object"
+        },
+        "verb": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "oneOf": [
+        {
+          "properties": {
+            "result": {
+              "type": "object"
+            },
+            "status": {
+              "const": "ok"
+            }
+          },
+          "required": [
+            "status",
+            "result"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "cancelled"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "enum": [
+                "not-granted",
+                "unknown-verb",
+                "invalid-args",
+                "unknown-server",
+                "needs-login",
+                "tool-refused",
+                "upstream",
+                "timeout"
+              ]
+            },
+            "message": {
+              "type": "string"
+            },
+            "server": {
+              "type": "string"
+            },
+            "status": {
+              "const": "error"
+            }
+          },
+          "required": [
+            "status",
+            "error",
+            "message"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": "app_call",
+    "presentationOnlyReason": null,
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
+    "name": "app.cancel",
+    "class": "read",
+    "argsSchema": {
+      "additionalProperties": true,
+      "properties": {
+        "verb": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    },
+    "resultSchema": {
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        },
+        "status": {
+          "const": "ok"
+        }
+      },
+      "required": [
+        "status",
+        "cancelled"
+      ],
+      "type": "object"
+    },
+    "grant": "apps:tile",
+    "inboxTarget": false,
+    "confirmable": false,
+    "mcpTwin": null,
+    "presentationOnlyReason": "ends a held call of the page's own app.call; an agent has no held call",
+    "audited": false,
+    "action": false,
+    "module": "app"
+  },
+  {
     "name": "app.read",
     "class": "read",
     "argsSchema": {

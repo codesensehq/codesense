@@ -568,6 +568,9 @@ pub fn release_frame(app: tauri::AppHandle, frame_id: String) {
     if let Some(views) = app.try_state::<std::sync::Arc<crate::apps::view::ViewStore>>() {
         views.drop_frame(&frame_id);
     }
+    if let Some(holds) = app.try_state::<std::sync::Arc<crate::apps::verbs::Holds>>() {
+        holds.drop_frame(&frame_id);
+    }
     FrameStore::release(&app.state::<std::sync::Arc<FrameStore>>(), &frame_id);
 }
 

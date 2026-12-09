@@ -66,6 +66,8 @@ pub fn args_schema(name: &str) -> Value {
         "mcp.tools" => json!({"server":string()}),
         "mcp.call" => json!({"server":string(),"tool":string(),"args":{"type":"object"}}),
         "app.read" => json!({"tool":string(),"args":{"type":"object"}}),
+        "app.call" => json!({"verb":string(),"args":{"type":"object"},"why":string()}),
+        "app.cancel" => json!({"verb":string()}),
         "app.view" => {
             json!({"collection":string(),"rows":{"type":"array","items":{"type":"object"}},"query":{},"selected":{"type":["string","null"]},"state":{"type":"object"}})
         }
@@ -201,6 +203,7 @@ pub fn args_schema(name: &str) -> Value {
         "mcp.tools" => &["server"],
         "mcp.call" => &["server", "tool"],
         "app.read" => &["tool"],
+        "app.call" | "app.cancel" => &["verb"],
         "app.view" => &["collection", "rows"],
         "files.move" => &["from", "to"],
         "files.create" => &["path", "onCollision"],
@@ -268,6 +271,14 @@ pub fn result_schema(name: &str) -> Value {
             {"type":"object","properties":{"content":{"type":"array"},"structuredContent":{"type":"object"},"isError":{"type":"boolean"}},"required":["content","isError"]},
             mcp_error()
         ]}),
+        "app.call" => json!({"oneOf":[
+            {"type":"object","properties":{"status":{"const":"ok"},"result":{"type":"object"}},"required":["status","result"]},
+            {"type":"object","properties":{"status":{"const":"cancelled"}},"required":["status"]},
+            {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","unknown-verb","invalid-args","unknown-server","needs-login","tool-refused","upstream","timeout"]},"message":{"type":"string"},"server":{"type":"string"}},"required":["status","error","message"]}
+        ]}),
+        "app.cancel" => {
+            json!({"type":"object","properties":{"status":{"const":"ok"},"cancelled":{"type":"boolean"}},"required":["status","cancelled"]})
+        }
         "app.view" => json!({"oneOf":[
             {"type":"object","properties":{"status":{"const":"ok"},"rows":{"type":"integer"},"cached":{"type":"integer"}},"required":["status","rows","cached"]},
             {"type":"object","properties":{"status":{"const":"error"},"error":{"enum":["not-granted","invalid-view"]},"message":{"type":"string"}},"required":["status","error","message"]}

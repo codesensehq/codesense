@@ -386,8 +386,19 @@ impl Dispatcher {
                 },
             };
         }
+        // An app verb declared `confirm: always` is held for the person, whatever the policy says:
+        // the manifest, not the page or a saved override, decides.
+        let confirm = verb == "app.call" && crate::apps::verbs::needs_confirm(frame, &args);
         let caller = Caller::from(frame);
-        self.dispatch_with_grant(caller, verb, args, policy, now, &frame.effective_grant)
+        self.dispatch_with_grant(
+            caller,
+            verb,
+            args,
+            policy,
+            now,
+            &frame.effective_grant,
+            confirm,
+        )
     }
     // Raw callers are a policy-test seam; production always dispatches a stored frame.
     #[cfg(test)]
@@ -406,6 +417,7 @@ impl Dispatcher {
             policy,
             now,
             &super::capabilities::full(),
+            false,
         )
     }
     fn dispatch_with_grant(
@@ -416,6 +428,7 @@ impl Dispatcher {
         policy: &Policy,
         now: u64,
         grant: &[String],
+        app_confirm: bool,
     ) -> Decision {
         let registry = builtin_registry();
         let spec = registry.get(verb);
@@ -503,7 +516,11 @@ impl Dispatcher {
             }
             window.push((now, call_id.clone()));
         }
-        let confirm = policy.confirm(&call.caller, spec);
+        let confirm = if app_confirm {
+            Confirm::Prompt
+        } else {
+            policy.confirm(&call.caller, spec)
+        };
         // A headed dir/epic opens a terminal without launching an agent.
         let confirm = if verb == "openWorkspace"
             && cap_free(verb, &call.args)
