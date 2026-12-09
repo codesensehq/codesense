@@ -78,6 +78,7 @@ import {
   openAgentFullView,
   teamAgentPage,
 } from "@/features/inbox/lib/agent-full-view";
+import { useDocumentVisible } from "@/features/inbox/hooks/use-document-visible";
 import { useProjectedTeamAgents } from "@/features/viewer/lib/agent-list-projection";
 import {
   BASELINE_SANDBOX,
@@ -303,20 +304,6 @@ function dispatchFrameKey(
   if (!satelliteClaims(action)) return false;
   void dispatchSatelliteMenuAction(action.id, "frame");
   return true;
-}
-
-/** What a doc's `sessions()` would return now, as a comparable key. Every live
- *  viewer asks on every roster write (heartbeats included), so the key is built
- *  once per change of either store, not once per viewer. */
-/** Whether the app window itself is on screen. */
-function useDocumentVisible(): boolean {
-  const [shown, setShown] = useState(() => document.visibilityState !== "hidden");
-  useEffect(() => {
-    const onChange = () => setShown(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", onChange);
-    return () => document.removeEventListener("visibilitychange", onChange);
-  }, []);
-  return shown;
 }
 
 /** How long a doc whose load pre-check failed at the network level (no HTTP
