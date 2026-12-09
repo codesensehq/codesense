@@ -272,3 +272,51 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
   expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await expect(bar.getByRole("button", { name: /^(Summary|Editor|Diff)$/ })).toHaveCount(0);
 });
+
+test("an agent's chat is as wide as its tile group at every width, tall or short @p0", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await openWorld(page, 1, { width: 2200, height: 950 });
+  const target = { beside: CONTENT_WS, axis: "row", side: "after" };
+  expect(await openAgent(page, "scout", target)).toEqual({
+    status: "opened",
+    key: keyOf("scout"),
+  });
+  await writeLayout(page, TEAM_KEY, split("row", [leaf(CONTENT_WS), leaf(keyOf("scout"))]));
+  const body = tile(page, "scout");
+  const chat = body.getByTestId("chat-overlay");
+  await expect(chat).toBeVisible();
+
+  // Tall, then under the short-tile threshold, where the pins once took a column of their own.
+  for (const [height, shape] of [
+    [950, /^(tall|medium)$/],
+    [400, /^short$/],
+  ] as const) {
+    await page.setViewportSize({ width: 2200, height });
+    for (const width of [420, 800, 1280, 1600]) {
+      await test.step(`${width} px wide, ${height} px window`, async () => {
+        const row = (await page.locator("[data-tile-host]").boundingBox())!;
+        const share = (width / row.width) * 100;
+        await page.evaluate(
+          ([module, teamKey, sizes]) =>
+            import(/* @vite-ignore */ module).then(({ useViewerStore }) =>
+              useViewerStore.getState().setForegroundNodeSizes(teamKey, [], sizes),
+            ),
+          [STORE, TEAM_KEY, [100 - share, share]] as const,
+        );
+        await expect
+          .poll(async () => Math.abs((await body.boundingBox())!.width - width))
+          .toBeLessThanOrEqual(4);
+        await expect(chat).toHaveAttribute("data-height", shape);
+        // The thread and the composer under it, which is what the person reads and types in.
+        const group = (await body.boundingBox())!;
+        for (const part of [".ibx-ov-chat", ".ibx-msgs", ".ibx-comp"]) {
+          const at = (await chat.locator(part).first().boundingBox())!;
+          expect(Math.abs(at.width - group.width), `${part} width`).toBeLessThanOrEqual(2);
+          expect(Math.abs(at.x - group.x), `${part} left edge`).toBeLessThanOrEqual(2);
+        }
+      });
+    }
+  }
+});

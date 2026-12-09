@@ -158,6 +158,7 @@ import { requestNewMenu } from "@/features/dashboard/lib/new-doc-host";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
+import { backForwardStepTabs } from "@/shared/lib/focus-utils";
 import { PANEL_LABELS, panelModeLabel, type PanelId } from "@/shared/lib/panel-behaviour";
 import { getPanelMode, togglePanelMode } from "@/shared/stores/panel-behaviour";
 import {
@@ -166,6 +167,7 @@ import {
   forwardFromTabOrEmpty,
   runsHere,
   shellRunsHere,
+  stepTabsInShellTile,
 } from "./satellite-runners";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
@@ -291,6 +293,17 @@ function resolvePaneNav(
     activePaneId: fallbackWorkspaceId,
     switchFn: (tk, id) => switchContext({ teamKey: tk, workspaceId: id }, "nav"),
   };
+}
+
+/** ⇧⌘] and ⇧⌘[ (and ⌘] and ⌘[ in a tile): the next or previous tab of the focused tile with tiles
+ *  on, else of the active workspace's terminal, wrapping; the blocked cue when it has one tab. */
+function cycleTabs(way: "next" | "prev"): void {
+  if (stepFocusedTab(way)) return;
+  const { teamKey, workspace } = getActiveWorkspaceContext();
+  if (!workspace) return;
+  if (useViewerStore.getState().cycleTerminalTab(teamKey, way))
+    focusActiveWorkspaceTerminal(teamKey);
+  else flashBlockedNavForWorkspace(workspace.id, "pulse");
 }
 
 /** Whether the main window's bottom is a workspace slot (its full-screen toggle does nothing). */
@@ -643,7 +656,8 @@ const shortcutActions: readonly ShortcutAction[] = [
   {
     // Back and forward over the teams and workspaces the user switched between (not the file
     // history, which stays on the mouse's back and forward buttons). ⌘ only on macOS: ⌃[ is
-    // Escape in a terminal.
+    // Escape in a terminal. With keyboard focus in a tile, ⌘[ and ⌘] step its group's tabs as
+    // ⇧⌘[ and ⇧⌘] do; a text editor keeps them for outdent and indent (`editorOwnsShortcut`).
     id: "nav.context-back",
     label: "Back",
     menuPath: ["Go", "Back"],
@@ -651,10 +665,12 @@ const shortcutActions: readonly ShortcutAction[] = [
       return isMac() ? "CmdOrCtrl+[" : "Alt+ArrowLeft";
     },
     scope: "global",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: stepTabsInShellTile,
     macCmdOnly: true,
     run: () => {
-      contextBack();
+      if (backForwardStepTabs()) cycleTabs("prev");
+      else contextBack();
     },
   },
   {
@@ -665,10 +681,12 @@ const shortcutActions: readonly ShortcutAction[] = [
       return isMac() ? "CmdOrCtrl+]" : "Alt+ArrowRight";
     },
     scope: "global",
-    windowScope: "main",
+    windowScope: "focused",
+    satellite: stepTabsInShellTile,
     macCmdOnly: true,
     run: () => {
-      contextForward();
+      if (backForwardStepTabs()) cycleTabs("next");
+      else contextForward();
     },
   },
   {
@@ -1030,15 +1048,16 @@ const shortcutActions: readonly ShortcutAction[] = [
   },
   {
     // Flip the FOCUSED tile's ACTIVE TAB between its chat and its CLI. Per-session scoping
-    // via `agent-inbox-rail-store`; inert when no active tab exists. ⌘ only on
-    // macOS: ⌃I is Tab to a shell.
+    // via `agent-inbox-rail-store`; the blocked-key cue when no agent tab is there to flip. ⌘ only
+    // on macOS: ⌃I is Tab to a shell. A team key, as an agent tile needs no focused workspace; a
+    // workspace or group window flips its own tiles.
     id: "viewer.toggle-agent-inbox",
     label: "Toggle Agent Inbox",
     menuPath: ["View", "Toggle Agent Inbox"],
     defaultKeystroke: "CmdOrCtrl+I",
-    scope: "workspace",
+    scope: "team",
     windowScope: "focused",
-    satellite: forwardFromTabOrEmpty,
+    satellite: shellRunsHere,
     macCmdOnly: true,
     run: () => {
       if (flipFocusedAgentTile()) return;
@@ -1047,7 +1066,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       const workspace = keyboardWorkspaceOf(teamKey) ?? active;
       if (!workspace) return;
       const activeTabId = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
-      if (!activeTabId) return;
+      if (!activeTabId) return flashBlockedNavForWorkspace(workspace.id, "pulse");
       // An ended agent's tab flips to its chat's history, as its Chat | CLI switch does.
       const running = isRunningAgent(useAgentStateStore.getState(), activeTabId);
       const ended =
@@ -1056,7 +1075,7 @@ const shortcutActions: readonly ShortcutAction[] = [
           .getState()
           .sessions?.some((r) => r.sessionId === activeTabId && isFleetAgent(r)) ??
           false);
-      if (!running && !ended) return;
+      if (!running && !ended) return flashBlockedNavForWorkspace(workspace.id, "pulse");
       flipAgentView(activeTabId, { ended });
     },
   },
@@ -1175,15 +1194,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "team",
     windowScope: "focused",
     satellite: shellRunsHere,
-    run: () => {
-      // With tiles on, the focused tile's tabs.
-      if (stepFocusedTab("next")) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      if (useViewerStore.getState().cycleTerminalTab(teamKey, "next"))
-        focusActiveWorkspaceTerminal(teamKey);
-      else flashBlockedNavForWorkspace(workspace.id, "pulse");
-    },
+    run: () => cycleTabs("next"),
   },
   {
     id: "viewer.cycle-terminal-tab-prev",
@@ -1193,15 +1204,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "team",
     windowScope: "focused",
     satellite: shellRunsHere,
-    run: () => {
-      // With tiles on, the focused tile's tabs.
-      if (stepFocusedTab("prev")) return;
-      const { teamKey, workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      if (useViewerStore.getState().cycleTerminalTab(teamKey, "prev"))
-        focusActiveWorkspaceTerminal(teamKey);
-      else flashBlockedNavForWorkspace(workspace.id, "pulse");
-    },
+    run: () => cycleTabs("prev"),
   },
   // OC-6: previous/next EPIC in grouped tray mode — the epic-group axis (the
   // workspace-cycle above stays WITHIN a rail; these move BETWEEN rails). The

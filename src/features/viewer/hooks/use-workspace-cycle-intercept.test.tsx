@@ -349,6 +349,16 @@ describe("useWorkspaceCycleIntercept — every intercepted chord delegates to th
     expect(ptyKey).not.toHaveBeenCalled();
   });
 
+  it("hands ⌘[ and ⌘] in a terminal's tile to Back and Forward's run, which steps its tabs", () => {
+    const ptyKey = vi.fn();
+    const { getByTestId } = render(<HarnessTile ptyKey={ptyKey} terminal />);
+    press(getByTestId("pty-mock"), { key: "[", code: "BracketLeft", metaKey: true });
+    press(getByTestId("pty-mock"), { key: "]", code: "BracketRight", metaKey: true });
+    expect(runFor("nav.context-back")).toHaveBeenCalledTimes(1);
+    expect(runFor("nav.context-forward")).toHaveBeenCalledTimes(1);
+    expect(ptyKey).not.toHaveBeenCalled();
+  });
+
   it("does NOT intercept in a file's tile of a slot area", () => {
     const ptyKey = vi.fn();
     const { getByTestId } = render(<HarnessTile ptyKey={ptyKey} terminal={false} />);

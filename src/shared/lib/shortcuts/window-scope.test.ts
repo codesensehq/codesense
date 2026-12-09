@@ -69,6 +69,7 @@ describe("window scope", () => {
 
 /** The keys a shell window runs in itself. */
 const SHELL_LOCAL = [
+  "viewer.toggle-agent-inbox",
   "viewer.new-terminal-tab",
   "viewer.find-in-terminal",
   "viewer.clear-terminal",
@@ -101,12 +102,31 @@ describe("a shell window's keys", () => {
     }
   });
 
-  it("disables the keys that need a window kind that is not wired (no-op, not a forward)", () => {
-    for (const id of ["viewer.toggle-agent-inbox", "viewer.new-terminal-on-machine"]) {
+  it("disables the key that needs a window kind that is not wired (no-op, not a forward)", () => {
+    const run = vi.fn();
+    const a = action("viewer.new-terminal-on-machine");
+    expect(a.satellite?.({ label: "pane-b", kind: "shell" }, run)).toBe("done");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("steps its own tile's tabs on ⌘[ and ⌘] with focus in a tile, and forwards Back otherwise", () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    const tile = document.createElement("div");
+    tile.setAttribute("data-tile-body", "doc:a");
+    const input = tile.appendChild(document.createElement("input"));
+    document.body.append(tile);
+    for (const id of ["nav.context-back", "nav.context-forward"]) {
       const run = vi.fn();
-      expect(action(id).satellite?.({ label: "pane-b", kind: "shell" }, run), id).toBe("done");
-      expect(run, id).not.toHaveBeenCalled();
+      const a = action(id);
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(a.satellite?.({ label: "pane-b", kind: "shell" }, run), id).toBe("forward");
+      input.focus();
+      expect(a.satellite?.({ label: "pane-b", kind: "shell" }, run), id).toBe("done");
+      expect(run, id).toHaveBeenCalledOnce();
+      expect(a.satellite?.({ label: "pane-b", kind: "tab" }, run), id).toBe("forward");
     }
+    tile.remove();
+    vi.restoreAllMocks();
   });
 
   it("ends the shown workspace with the action's own run, and a group toasts and ends nothing", () => {

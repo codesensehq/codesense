@@ -6,6 +6,7 @@
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { queryShown } from "@/shared/lib/warm-scopes";
 import { storyDocOf } from "@/shared/lib/story-doc";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -20,7 +21,7 @@ import {
   chooseAgentTileView,
   flipAgentTile,
 } from "../stores/agent-tile-view";
-import { flashBlockedNavForWorkspace } from "./blocked-nav-cue";
+import { flashBlockedNav, flashBlockedNavForWorkspace } from "./blocked-nav-cue";
 import { isRunningAgent } from "./hand-agents";
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { focusedTileOf } from "./tile-key-actions";
@@ -29,9 +30,11 @@ import { scopeHoldingCell, type TileScopeId } from "./tile-scope";
 /**
  * Flips the focused tile's agent tab. True when a tile is focused, so the key is the tile's:
  * a tile whose shown tab is no running agent (a file being edited, a shell, a diff) leaves it
- * inert while it holds the keyboard. False with tiles off, no tile focused, a workspace leaf
- * focused, whose active tab today's flip finds, or a tile that is not an agent's named only by
- * the last focus while the keyboard is elsewhere.
+ * inert while it holds the keyboard. An agent tile flips while its agent's running state is still
+ * loading (its chat shows once the session is live); one with no live session to flip (the
+ * session list not read yet, or the agent exited) gets the blocked-key cue. False with tiles off,
+ * no tile focused, a workspace leaf focused, whose active tab today's flip finds, or a tile that
+ * is not an agent's named only by the last focus while the keyboard is elsewhere.
  */
 export function flipFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
   const cell = focusedTileOf(keyboardScopeOf(teamKey));
@@ -41,9 +44,33 @@ export function flipFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
   const key = tabs.active;
   if (tileKindOf(key) !== "agent") return keyboardIn(cell, tabs.keys);
   const sessionId = runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
-  if (sessionId && isRunningAgent(useAgentStateStore.getState(), sessionId))
-    flipAgentTile(key, sessionId);
+  const state = useAgentStateStore.getState();
+  if (sessionId && isRunningAgent(state, sessionId)) flipAgentTile(key, sessionId);
+  else if (sessionId && agentStateUnread(state, sessionId)) flipOnceLive(key, sessionId);
+  else flashBlockedNav(queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`), "pulse");
   return true;
+}
+
+/** ⌘I on an agent tile whose agent's running state is still being read: its chat shows once the
+ *  agent runs, and a second press before then keeps the CLI. Nothing under an override. */
+function flipOnceLive(key: string, sessionId: string): void {
+  if (agentTileViewOverride(key)) return;
+  const waiting = useAgentInboxRailStore.getState().pending[sessionId] === true;
+  chooseAgentTileView(key, sessionId, waiting ? "cli" : "chat", "focus");
+  if (!waiting) useAgentInboxRailStore.getState().markOpenedAsAgent(sessionId);
+}
+
+/** Whether the agent state has said nothing about `sessionId` yet: it is still being read. */
+function agentStateUnread(
+  state: ReturnType<typeof useAgentStateStore.getState>,
+  sessionId: string,
+): boolean {
+  return (
+    !state.bySession[sessionId] &&
+    !state.activityBySession[sessionId] &&
+    !state.exitBySession[sessionId] &&
+    !state.processAgentBySession[sessionId]
+  );
 }
 
 /**

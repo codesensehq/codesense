@@ -11,7 +11,7 @@ describe("overlayLayout", () => {
       { width: "XS", height: "short", head: "one-line", record: "own-line", pins: "line" },
     ],
     [300, 700, { width: "XS", height: "tall", head: "two-line", record: "own-line", pins: "rows" }],
-    [900, 250, { width: "L", height: "short", head: "one-line", record: "in-head", pins: "rail" }],
+    [900, 250, { width: "L", height: "short", head: "one-line", record: "in-head", pins: "line" }],
     [
       640,
       480,
@@ -29,9 +29,11 @@ describe("overlayLayout", () => {
     expect(overlayLayout(400, 600).showKind).toBe(true);
   });
 
-  it("uses the line of chips when short and narrow, or medium and under 480 wide", () => {
+  it("uses the line of chips when short at any width, or medium and under 480 wide", () => {
     expect(overlayLayout(639, 300).pins).toBe("line");
-    expect(overlayLayout(640, 300).pins).toBe("rail");
+    // Never a column beside the chat: a short, wide chat keeps its pane's whole width.
+    expect(overlayLayout(640, 300).pins).toBe("line");
+    expect(overlayLayout(1600, 300).pins).toBe("line");
     expect(overlayLayout(479, 500).pins).toBe("line");
     expect(overlayLayout(480, 360).pins).toBe("tiles");
   });

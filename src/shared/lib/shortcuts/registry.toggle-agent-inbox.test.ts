@@ -56,7 +56,8 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
     expect(action!.defaultKeystroke).toBe("CmdOrCtrl+I");
     expect(action!.macCmdOnly).toBe(true);
     expect(action!.menuPath).toEqual(["View", "Toggle Agent Inbox"]);
-    expect(action!.scope).toBe("workspace");
+    // A team key: an agent tile needs no focused workspace.
+    expect(action!.scope).toBe("team");
   });
 
   it("opens the chat for the active tab's session when it shows the CLI, and asks for the composer", () => {
@@ -115,6 +116,20 @@ describe("SW-TP CAP-8 viewer.toggle-agent-inbox shortcut action", () => {
     useAgentStateStore.getState().setProcessAgent("sess1", null);
     run();
     expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("shows the blocked-key cue on the workspace's tile when it has nothing to flip", () => {
+    const pane = document.createElement("div");
+    pane.setAttribute("data-pane-id", "w1");
+    document.body.appendChild(pane);
+    useAgentStateStore.getState().setProcessAgent("sess1", null);
+    run();
+    expect(pane.classList.contains("blocked-nav-pulse")).toBe(true);
+    pane.classList.remove("blocked-nav-pulse");
+    selectActiveTerminalTabMock.mockReturnValue(null);
+    run();
+    expect(pane.classList.contains("blocked-nav-pulse")).toBe(true);
+    pane.remove();
   });
 
   it("flips an ended agent's tab to its chat's history and back, as its switch does", () => {
