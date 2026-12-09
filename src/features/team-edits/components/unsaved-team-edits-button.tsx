@@ -50,7 +50,7 @@ const CARD_BTN_PRIMARY =
 /** A pen over a line: the "unsaved" mark, in the scope row's stroke family. */
 function UnsavedGlyph() {
   return (
-    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden>
+    <svg width="11" height="11" viewBox="0 0 16 16" fill="none" className="flex-none" aria-hidden>
       <g stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
         <path d="M10.5 2.5l3 3L6 13H3v-3z" />
         <path d="M9 14h4.5" />
@@ -536,14 +536,15 @@ export function UnsavedTeamEditsButton({ teamKey }: { teamKey: string }) {
               });
             }}
             className={cn(
-              "inline-flex h-[22px] flex-none items-center gap-1 whitespace-nowrap rounded-md border pr-[7px] pl-1.5 text-[11.5px] tabular-nums text-foreground",
+              "inline-flex h-[22px] min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md border pr-[7px] pl-1.5 text-[11.5px] tabular-nums text-foreground",
               "border-[color-mix(in_srgb,var(--foreground)_14%,transparent)] transition-colors hover:bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)]",
               "focus-visible:outline-none focus-visible:ring-[1.5px] focus-visible:ring-ring",
               open && "bg-[color-mix(in_srgb,var(--foreground)_10%,transparent)]",
             )}
           >
             <UnsavedGlyph />
-            <span className="font-semibold">
+            {/* A narrow row ends the words in an ellipsis; the tooltip has the sentence. */}
+            <span className="min-w-0 truncate font-semibold">
               {status.total > 0 ? (
                 <>
                   {status.total}
@@ -559,7 +560,7 @@ export function UnsavedTeamEditsButton({ teamKey }: { teamKey: string }) {
             </span>
             {conflicts > 0 && (
               <span
-                className="inline-flex items-center gap-0.5 font-semibold text-[var(--cs-git-conflict)]"
+                className="inline-flex flex-none items-center gap-0.5 font-semibold text-[var(--cs-git-conflict)]"
                 data-testid="unsaved-conflicts"
               >
                 <ConflictGlyph />

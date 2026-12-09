@@ -1270,6 +1270,7 @@ export function NavFileActionsOwner({
   // reads as a match count.
   const anyChip =
     view.source?.kind === "worktree" ||
+    view.source?.kind === "private" ||
     changesView ||
     historyView ||
     view.lens !== "everything" ||
