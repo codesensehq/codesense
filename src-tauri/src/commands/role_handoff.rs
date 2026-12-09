@@ -853,6 +853,86 @@ mod tests {
         );
     }
 
+    /// Once the successor takes over the handle, the one listed holder
+    /// shows the old holder's name, face and persona; its `·2` launch name is gone.
+    #[test]
+    fn taking_over_the_handle_carries_the_old_holders_identity() {
+        use crate::commands::dashboard_launch::{
+            session_row, DashboardLaunchState, LaunchMeta, LaunchRecord,
+        };
+        use crate::mcp::session_list::session_list_rows_with_tabs;
+        let state = DashboardLaunchState::new(4);
+        let begin = |handle: &str, name: &str, meta: LaunchMeta| {
+            assert!(state
+                .begin_with_provenance(
+                    handle,
+                    None,
+                    LaunchRecord {
+                        meta: LaunchMeta {
+                            display_name: Some(name.into()),
+                            ..meta
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap());
+        };
+        begin(
+            "_worker/acme/web/lead",
+            "Lead",
+            LaunchMeta {
+                avatar: Some("#ff8800".into()),
+                persona: Some("lead".into()),
+                role: Some("lead".into()),
+                name_set_by_person: true,
+                ..Default::default()
+            },
+        );
+        state.bind("_worker/acme/web/lead", "s-old", None).unwrap();
+        let successor = plan().request(|_| false);
+        begin(
+            "_worker/acme/web/lead-2",
+            successor.name.as_deref().unwrap(),
+            LaunchMeta {
+                launched_by: successor.launched_by.clone(),
+                ..Default::default()
+            },
+        );
+        state
+            .bind("_worker/acme/web/lead-2", "s-new", None)
+            .unwrap();
+
+        state
+            .take_handle(
+                "s-new",
+                "_worker/acme/web/lead",
+                Some("Lead"),
+                Some("s-old"),
+            )
+            .unwrap();
+        let rows: Vec<_> = state
+            .snapshot()
+            .into_iter()
+            .map(|s| session_row(s, true))
+            .collect();
+        let listed = session_list_rows_with_tabs(rows, |_| None, None, |_| None);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        let holder = &listed[0];
+        assert_eq!(holder.handle, "_worker/acme/web/lead");
+        assert_eq!(holder.session.as_deref(), Some("s-new"));
+        assert_eq!(holder.display_name, "Lead");
+        assert_eq!(holder.avatar.as_deref(), Some("#ff8800"));
+        assert_eq!(holder.persona.as_deref(), Some("lead"));
+        assert_eq!(holder.role.as_deref(), Some("lead"));
+        assert!(!holder.display_name.contains('·'));
+        // Who named the holder carries too: a later claim keeps a person's name.
+        assert_eq!(state.claim_role_identity("s-new", "Lane W Lead"), None);
+        assert_eq!(
+            state.display_name("_worker/acme/web/lead").as_deref(),
+            Some("Lead")
+        );
+    }
+
     #[test]
     fn the_successor_name_skips_names_that_are_taken() {
         let request = plan().request(|name| name == "Lead·2" || name == "Lead·3");

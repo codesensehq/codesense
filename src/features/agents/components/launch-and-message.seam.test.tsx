@@ -502,6 +502,8 @@ describe("launch sheet", () => {
           launchedBy: "BUG-151#triage",
           queueRole: "qa",
           avatar: face!.dataset.testid!.slice("launch-face-".length),
+          persona: null,
+          nameSetByPerson: true,
           machineId: "local",
         },
       },
@@ -1526,6 +1528,8 @@ describe("launch sheet existing controls", () => {
           initialPrompt: "  /resume\nContinue.  ",
           queueRole: "qa",
           avatar: face.dataset.testid!.slice("launch-face-".length),
+          persona: null,
+          nameSetByPerson: true,
         },
       });
     },
@@ -1712,6 +1716,7 @@ describe("launch sheet: context worktrees", () => {
         org: "acme/widgets",
         name: "Claude",
         agent: "builtin/claude",
+        persona: null,
       },
     });
   });
@@ -1821,6 +1826,8 @@ describe("launch sheet: context worktrees", () => {
           role: "investigator",
           queueRole,
           avatar: "builtin-funny:sysadmin-goblin",
+          persona: null,
+          nameSetByPerson: true,
           launchedBy: MANAGER,
           initialPrompt: "/resume",
         },
@@ -1881,6 +1888,8 @@ describe("launch sheet picker contract", () => {
           launchedBy: MANAGER,
           queueRole: "qa",
           avatar: face.dataset.testid!.slice("launch-face-".length),
+          persona: null,
+          nameSetByPerson: true,
           initialPrompt: "  /resume\nKeep spacing.  ",
         });
     },

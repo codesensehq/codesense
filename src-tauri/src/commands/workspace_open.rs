@@ -64,6 +64,12 @@ pub(crate) struct OpenRequest {
     pub queue_role: Option<Option<String>>,
     /// The avatar the launcher assigns the session; display only.
     pub avatar: Option<String>,
+    /// The persona the session wears: a role id (with a `RolePersona`) in the target team.
+    /// It fills `name` and `avatar` when the request leaves them empty.
+    pub persona: Option<String>,
+    /// A person typed `name` (the launch sheet, changed from its suggested default): a role
+    /// claim then keeps it. A launcher's or a suggested name is replaced by the role label.
+    pub name_set_by_person: bool,
     /// The task a reviewer launch reviews (story targets only).
     pub reviews: Option<String>,
     pub mode: Option<String>,
@@ -584,7 +590,8 @@ async fn already_live(
 
 fn already_live_result(handle: String, name: String, req: &OpenRequest) -> OpenResult {
     let identity_asked = launch_label(req.role.as_deref()).is_some()
-        || launch_label(req.avatar.as_deref()).is_some();
+        || launch_label(req.avatar.as_deref()).is_some()
+        || non_blank(req.persona.as_deref()).is_some();
     let message = if identity_asked {
         format!(
             "{name} is already running; its role and avatar were not changed (they are set when a session is launched)."
@@ -947,6 +954,62 @@ async fn plan_open(
 /// Open (or find already running) the session `req` names. `active` is the UI-active
 /// org and team. `Err` is a launch failure other than the spawn cap (the story has no
 /// worktree, the agent CLI is missing, …), surfaced to the caller as a tool error.
+/// `req` with its persona worn: the role `persona` names in the target team
+/// supplies `name` and `avatar` where the request left them blank. A request with no
+/// persona comes back as it is. `Err` is the `invalid` result for a role the team has no
+/// record of, or one with no persona, naming the role.
+async fn wear_persona(
+    host: &dyn OpenHost,
+    active: &ActiveTeam,
+    story_target: bool,
+    req: &OpenRequest,
+) -> Result<OpenRequest, OpenResult> {
+    let mut worn = req.clone();
+    let Some(role) = non_blank(req.persona.as_deref()) else {
+        worn.persona = None;
+        return Ok(worn);
+    };
+    let (org, team) = if story_target {
+        let Some(story_id) = non_blank(req.story_id.as_deref()) else {
+            return Err(OpenResult::invalid("target: story needs story_id"));
+        };
+        let team = host
+            .story_team(story_id, non_blank(req.org.as_deref()))
+            .await
+            .map_err(|error| OpenResult::invalid(&error))?;
+        (team.org, team.team)
+    } else {
+        (
+            non_blank(req.org.as_deref())
+                .unwrap_or(&active.org)
+                .to_string(),
+            non_blank(req.team.as_deref())
+                .unwrap_or(&active.team)
+                .to_string(),
+        )
+    };
+    let content = host
+        .team_content_root(&org, &team)
+        .await
+        .map_err(|error| OpenResult::invalid(&error))?;
+    let record = crate::queue_roles::get(&content, role)
+        .map_err(|error| OpenResult::invalid(&error))?
+        .ok_or_else(|| OpenResult::invalid(&format!("persona: no role {role:?} in {team}")))?;
+    let Some(persona) = record.persona.as_ref() else {
+        return Err(OpenResult::invalid(&format!(
+            "persona: role {role:?} has no persona (role_save sets one)"
+        )));
+    };
+    worn.persona = Some(record.id.clone());
+    if non_blank(worn.name.as_deref()).is_none() {
+        worn.name = launch_label(Some(&persona.name));
+    }
+    if launch_label(worn.avatar.as_deref()).is_none() {
+        worn.avatar = launch_label(persona.avatar.as_deref());
+    }
+    Ok(worn)
+}
+
 pub(crate) async fn open_agent(
     host: &dyn OpenHost,
     active: &ActiveTeam,
@@ -990,6 +1053,13 @@ async fn open_agent_as(
             return Ok(OpenResult::invalid(&format!("unknown org {org:?}")));
         }
     }
+    // A persona fills the name and face the request left empty, before the name becomes
+    // the handle; a role with no persona, or no record, is refused.
+    let with_persona = match wear_persona(host, active, story_target, req).await {
+        Ok(request) => request,
+        Err(invalid) => return Ok(invalid),
+    };
+    let req = &with_persona;
     let requested_machine = non_blank(req.machine_id.as_deref());
     if requested_machine.is_some() && !story_target {
         return Ok(OpenResult::invalid(&team_folder_runs_here()));
@@ -1134,6 +1204,8 @@ async fn open_agent_as(
                 continues: None,
                 reviews: non_blank(req.reviews.as_deref()).map(str::to_string),
                 restored_by: None,
+                persona: non_blank(req.persona.as_deref()).map(str::to_string),
+                name_set_by_person: req.name_set_by_person,
             },
             started_with: initial_prompt,
             // carry the budget onto the entry; `None` → no deadline
@@ -1467,6 +1539,8 @@ pub(crate) async fn open_workspace_call_for(
             role: params.role,
             queue_role: params.queue_role,
             avatar: params.avatar,
+            persona: params.persona,
+            name_set_by_person: false,
             reviews: params.reviews,
             mode: params.mode,
             headed: params.headed,
@@ -1710,6 +1784,11 @@ pub struct UiLaunchArgs {
     #[serde(default, deserialize_with = "crate::queue_roles::nullable_role")]
     pub queue_role: Option<Option<String>>,
     pub avatar: Option<String>,
+    /// The persona it wears: a role id with one; `null` or absent for none.
+    pub persona: Option<String>,
+    /// The person typed the name (changed from the sheet's suggested default).
+    #[serde(default)]
+    pub name_set_by_person: Option<bool>,
     /// The machine a story launch runs on (`local`: This Mac); see [`OpenRequest`].
     pub machine_id: Option<String>,
     pub team: Option<String>,
@@ -1737,6 +1816,8 @@ impl From<UiLaunchArgs> for OpenRequest {
             role: args.role,
             queue_role: args.queue_role,
             avatar: args.avatar,
+            persona: args.persona,
+            name_set_by_person: args.name_set_by_person.unwrap_or(false),
             reviews: None,
             mode: args.mode.or_else(|| Some("headed".to_string())),
             headed: None,

@@ -516,6 +516,98 @@ async fn named_workspace_opens_a_fresh_agent_in_the_content_root_each_call() {
     ));
 }
 
+/// A persona is a role with one; it fills the name and face the request
+/// left empty, and the launch records it. A role without one, or no role, is refused.
+#[tokio::test]
+async fn a_persona_fills_the_name_and_face_or_is_refused_naming_the_role() {
+    use crate::queue_roles::{RoleConfig, RolePersona};
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let mut ada = RoleConfig::new("coordinator");
+    ada.persona = Some(RolePersona {
+        name: "Ada".into(),
+        avatar: Some("#ff8800".into()),
+    });
+    crate::queue_roles::save(host.content_root(), ada).unwrap();
+    crate::queue_roles::save(host.content_root(), RoleConfig::new("plain")).unwrap();
+
+    let with = |persona: &str, name: Option<&str>| OpenRequest {
+        target: "team-workspace".into(),
+        name: name.map(str::to_string),
+        persona: Some(persona.into()),
+        ..Default::default()
+    };
+    let unknown = open_agent(&host, &active(), &with("ghost", Some("Ghost")))
+        .await
+        .unwrap();
+    assert_eq!(unknown.status, OpenStatus::Invalid);
+    assert!(unknown.message.contains("\"ghost\""), "{}", unknown.message);
+    let bare = open_agent(&host, &active(), &with("plain", Some("Plain")))
+        .await
+        .unwrap();
+    assert_eq!(bare.status, OpenStatus::Invalid);
+    assert!(
+        bare.message.contains("\"plain\"") && bare.message.contains("no persona"),
+        "{}",
+        bare.message
+    );
+    assert!(host.launches().is_empty());
+
+    let worn = open_agent(&host, &active(), &with("coordinator", None))
+        .await
+        .unwrap();
+    assert_eq!(worn.status, OpenStatus::Opened, "{}", worn.message);
+    assert_eq!(worn.name.as_deref(), Some("Ada"));
+    let meta = host.launches()[0].record.meta.clone();
+    assert_eq!(meta.persona.as_deref(), Some("coordinator"));
+    assert_eq!(meta.display_name.as_deref(), Some("Ada"));
+    assert_eq!(meta.avatar.as_deref(), Some("#ff8800"));
+    assert!(!meta.name_set_by_person);
+    // A name and face the launch gives win over the persona's.
+    let named = open_agent(
+        &host,
+        &active(),
+        &OpenRequest {
+            avatar: Some("#0000ff".into()),
+            ..with("coordinator", Some("Sprint 2"))
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(named.status, OpenStatus::Opened, "{}", named.message);
+    let meta = host.launches()[1].record.meta.clone();
+    assert_eq!(
+        (
+            meta.display_name.as_deref(),
+            meta.avatar.as_deref(),
+            meta.persona.as_deref()
+        ),
+        (Some("Sprint 2"), Some("#0000ff"), Some("coordinator"))
+    );
+    // AC 8: no persona, no face, no role: the launch is as before.
+    let plain = open_agent(&host, &active(), &team_workspace("Sprint 3", None))
+        .await
+        .unwrap();
+    assert_eq!(plain.status, OpenStatus::Opened);
+    let meta = host.launches()[2].record.meta.clone();
+    assert_eq!((meta.persona, meta.avatar, meta.role), (None, None, None));
+    assert_eq!(meta.display_name.as_deref(), Some("Sprint 3"));
+
+    // The MCP params and the sheet's args carry the fields.
+    assert_eq!(
+        params(serde_json::json!({"target": "team-workspace", "persona": "coordinator"}))
+            .persona
+            .as_deref(),
+        Some("coordinator")
+    );
+    let sheet: UiLaunchArgs = serde_json::from_value(serde_json::json!({
+        "target": "team-workspace", "name": "Wendy", "persona": null, "nameSetByPerson": true
+    }))
+    .unwrap();
+    let request: OpenRequest = sheet.into();
+    assert_eq!((request.persona, request.name_set_by_person), (None, true));
+}
+
 #[tokio::test]
 async fn named_workspace_without_a_resolved_name_is_invalid() {
     let home = tempfile::tempdir().unwrap();
@@ -3650,6 +3742,8 @@ pub(crate) mod agent_opens {
             launched_by: Some("SW-9#lead".into()),
             role: Some("qa".into()),
             avatar: Some("builtin-funny:skeptical-goat".into()),
+            persona: None,
+            name_set_by_person: None,
             machine_id: None,
             org: None,
             team: None,
@@ -3697,6 +3791,8 @@ pub(crate) mod agent_opens {
             launched_by: Some("SW-9#lead".into()),
             role: Some("qa".into()),
             avatar: None,
+            persona: None,
+            name_set_by_person: None,
             machine_id: Some("box".into()),
             org: None,
             team: None,
@@ -4344,6 +4440,8 @@ pub(crate) mod agent_opens {
             launched_by: None,
             role: None,
             avatar: None,
+            persona: None,
+            name_set_by_person: None,
             machine_id: None,
             org: None,
             team: None,

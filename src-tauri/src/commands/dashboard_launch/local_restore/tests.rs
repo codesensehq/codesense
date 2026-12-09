@@ -95,6 +95,8 @@ fn bound_manager(state: &DashboardLaunchState, session: &str) {
             continues: None,
             reviews: None,
             restored_by: None,
+            persona: None,
+            name_set_by_person: false,
         },
         started_with: None,
         max_runtime_ms: None,
@@ -160,6 +162,70 @@ fn a_bound_launch_writes_its_whole_record_as_launch_tags() {
         .keys()
         .all(|key| is_launch_tag(key) || key == "chatWorkspaceId"));
     assert_eq!(state.launch_tags_for_session("sid-unknown"), None);
+}
+
+/// The displayed name, face, persona and who named the tab are written as
+/// launch tags and come back on the restored entry.
+#[test]
+fn the_launch_identity_is_tagged_on_the_tab_and_restored() {
+    let before = DashboardLaunchState::new(2);
+    let record = LaunchRecord {
+        meta: LaunchMeta {
+            display_name: Some("Coordinator".into()),
+            launched_by: Some("lead".into()),
+            avatar: Some("#ff8800".into()),
+            persona: Some("coordinator".into()),
+            name_set_by_person: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(before.begin_with_provenance("coord", None, record).unwrap());
+    before.bind("coord", "sid-coord", Some(DOC)).unwrap();
+    let patch = before.launch_tags_for_session("sid-coord").unwrap();
+    let get = |key: &str| patch.get(key).cloned().flatten();
+    assert_eq!(get(TAG_LAUNCH_NAME).as_deref(), Some("Coordinator"));
+    assert_eq!(get(TAG_LAUNCH_AVATAR).as_deref(), Some("#ff8800"));
+    assert_eq!(get(TAG_LAUNCH_PERSONA).as_deref(), Some("coordinator"));
+    assert_eq!(get(TAG_LAUNCH_NAME_BY_PERSON).as_deref(), Some("true"));
+    assert!(patch
+        .keys()
+        .all(|key| is_launch_tag(key) || key == "chatWorkspaceId"));
+
+    let mut recorded = Tags::new();
+    apply(&mut recorded, patch);
+    let launch = restorable_launches(&snapshot(vec![tab(
+        "sid-coord",
+        recorded,
+        EntryState::Live,
+    )]))
+    .remove(0);
+    assert_eq!(launch.persona.as_deref(), Some("coordinator"));
+    assert!(launch.name_set_by_person);
+    let after = DashboardLaunchState::new(2);
+    assert!(after.restore_launch(&launch, None, None));
+    let rows = after.snapshot();
+    let meta = session_row(
+        rows.into_iter().find(|s| s.handle == "coord").unwrap(),
+        true,
+    )
+    .meta;
+    assert_eq!(meta.display_name.as_deref(), Some("Coordinator"));
+    assert_eq!(meta.avatar.as_deref(), Some("#ff8800"));
+    assert_eq!(meta.persona.as_deref(), Some("coordinator"));
+    assert!(meta.name_set_by_person);
+    // A tab from an older build carries neither tag: no persona, and the name was not a
+    // person's, so a later claim may replace it.
+    let older = restorable_launches(&snapshot(vec![tab(
+        "s-old",
+        tags(&[
+            (TAG_LAUNCH_HANDLE, "s-old"),
+            (TAG_LAUNCH_NAME, "lane-s-20261204-1059"),
+        ]),
+        EntryState::Live,
+    )]))
+    .remove(0);
+    assert_eq!((older.persona, older.name_set_by_person), (None, false));
 }
 
 #[test]
@@ -869,6 +935,10 @@ fn restore_falls_back_to_the_persisted_deadline() {
             session_id: None,
             worktree_dir: None,
             work_item: None,
+            display_name: None,
+            avatar: None,
+            persona: None,
+            name_set_by_person: false,
         },
     );
     let mut store = Store::new(path.clone(), registry);
@@ -886,6 +956,10 @@ fn restore_falls_back_to_the_persisted_deadline() {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
             },
         )
         .unwrap();

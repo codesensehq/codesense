@@ -61,6 +61,9 @@ pub(crate) struct SessionListRow {
     /// The avatar its launcher assigned, when it assigned one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
+    /// The role whose persona it wears (a role id), when its launch chose one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
     /// The saved Agent it runs (its `agent_get` id, e.g. `builtin/claude`), when it was
     /// launched from one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -548,6 +551,7 @@ pub(crate) fn session_list_rows_with_tabs(
                 queue_role: row.meta.queue_role,
                 role_join_error: row.meta.role_join_error,
                 avatar: row.meta.avatar,
+                persona: row.meta.persona,
                 agent: row
                     .agent_revision
                     .as_deref()

@@ -509,7 +509,7 @@ fn apply_role_configs(
         queue.role_name = configs
             .iter()
             .find(|c| c.id == queue.role)
-            .map(|c| c.name.clone());
+            .map(|c| c.label());
     }
 }
 

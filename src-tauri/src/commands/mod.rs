@@ -172,6 +172,7 @@ pub mod data_read_model;
 // send_role_message.
 pub mod dashboard_launch;
 pub mod role_handoff;
+pub mod role_identity;
 pub mod role_inbox;
 pub(crate) mod role_startup;
 pub mod roles;

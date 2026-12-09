@@ -48,6 +48,11 @@ pub(crate) const TAG_LAUNCH_NAME: &str = "launchName";
 pub(crate) const TAG_LAUNCH_ROLE: &str = "launchRole";
 /// The avatar the launcher gave the session.
 pub(crate) const TAG_LAUNCH_AVATAR: &str = "launchAvatar";
+/// The role whose persona the session wears.
+pub(crate) const TAG_LAUNCH_PERSONA: &str = "launchPersona";
+/// `true` when a person set the session's name (the sheet, a tab rename): a role claim
+/// keeps it.
+pub(crate) const TAG_LAUNCH_NAME_BY_PERSON: &str = "launchNameByPerson";
 /// The story the session works on.
 pub(crate) const TAG_LAUNCH_STORY: &str = "launchStory";
 /// The named workspace (`ws:<slug>`) the session was launched or adopted into.
@@ -72,7 +77,7 @@ pub(crate) const TAG_LAUNCH_CHAT_MEMBER: &str = "launchChatMember";
 const TAG_REMOTE_HANDLE: &str = "remoteHandle";
 
 /// Every tag only the app writes.
-const LAUNCH_TAGS: [&str; 19] = [
+const LAUNCH_TAGS: [&str; 21] = [
     TAG_LAUNCH_HANDLE,
     TAG_LAUNCH_AGENT_REVISION,
     TAG_LAUNCH_TEAM,
@@ -85,6 +90,8 @@ const LAUNCH_TAGS: [&str; 19] = [
     TAG_LAUNCH_NAME,
     TAG_LAUNCH_ROLE,
     TAG_LAUNCH_AVATAR,
+    TAG_LAUNCH_PERSONA,
+    TAG_LAUNCH_NAME_BY_PERSON,
     TAG_LAUNCH_STORY,
     TAG_LAUNCH_WORKSPACE,
     TAG_LAUNCH_CWD,
@@ -170,6 +177,11 @@ impl DashboardLaunchState {
             (TAG_LAUNCH_NAME.to_string(), entry.meta.display_name.clone()),
             (TAG_LAUNCH_ROLE.to_string(), entry.meta.role.clone()),
             (TAG_LAUNCH_AVATAR.to_string(), entry.meta.avatar.clone()),
+            (TAG_LAUNCH_PERSONA.to_string(), entry.meta.persona.clone()),
+            (
+                TAG_LAUNCH_NAME_BY_PERSON.to_string(),
+                entry.meta.name_set_by_person.then(|| "true".to_string()),
+            ),
             (TAG_LAUNCH_STORY.to_string(), entry.meta.story.clone()),
             (TAG_LAUNCH_WORKSPACE.to_string(), entry.meta.workspace.clone()),
             (TAG_LAUNCH_ROUTINE.to_string(), entry.routine_key.clone()),
@@ -278,6 +290,8 @@ impl DashboardLaunchState {
         entry.launched_by_restored = entry.meta.launched_by.is_some();
         entry.meta.role = launch.role.clone();
         entry.meta.avatar = launch.avatar.clone();
+        entry.meta.persona = launch.persona.clone();
+        entry.meta.name_set_by_person = launch.name_set_by_person;
         entry.meta.story = launch.story.clone();
         entry.meta.workspace = launch.workspace.clone();
         entry.routine_key = launch.routine_key.clone();
@@ -335,6 +349,10 @@ pub(crate) struct RestoredLaunch {
     pub name: Option<String>,
     pub role: Option<String>,
     pub avatar: Option<String>,
+    /// The role whose persona the tab wears, from [`TAG_LAUNCH_PERSONA`].
+    pub persona: Option<String>,
+    /// Whether a person set its name, from [`TAG_LAUNCH_NAME_BY_PERSON`].
+    pub name_set_by_person: bool,
     pub story: Option<String>,
     /// The named workspace the tab recorded, from [`TAG_LAUNCH_WORKSPACE`].
     pub workspace: Option<String>,
@@ -390,6 +408,8 @@ pub(crate) fn restorable_launches(snapshot: &LayoutSnapshot) -> Vec<RestoredLaun
             name: tag(tags, TAG_LAUNCH_NAME),
             role: tag(tags, TAG_LAUNCH_ROLE),
             avatar: tag(tags, TAG_LAUNCH_AVATAR),
+            persona: tag(tags, TAG_LAUNCH_PERSONA),
+            name_set_by_person: tag(tags, TAG_LAUNCH_NAME_BY_PERSON).as_deref() == Some("true"),
             story: tag(tags, TAG_LAUNCH_STORY),
             workspace: crate::commands::workspace_chat::resolve::named_workspace_id(
                 tags.get(TAG_LAUNCH_WORKSPACE).map(String::as_str),

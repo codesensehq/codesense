@@ -133,6 +133,8 @@ import {
   defaultAgentKey,
   launchHandle,
   launchMachineLock,
+  applyPersona,
+  personaRoles,
   suggestName,
   toLaunchArgs,
   validateLaunch,
@@ -409,9 +411,11 @@ export function AgentLaunchSheet({
     role: request.role,
     queueRole: request.queueRole,
     face: request.face ?? null,
+    persona: request.persona ?? null,
     task: request.task ?? "",
   }));
   const [nameTouched, setNameTouched] = useState(Boolean(request.name));
+  const [faceTouched, setFaceTouched] = useState(Boolean(request.face));
   const worktreeRows = useWorktreeRosterStore((s) => s.rows);
   const worktreesError = useWorktreeRosterStore((s) => s.error);
   const reloadWorktrees = useWorktreeRosterStore((s) => s.reload);
@@ -456,7 +460,16 @@ export function AgentLaunchSheet({
   const { queues } = useRoleQueues(request.teamKey);
   const queueState = queues.find((q) => q.role === effectiveQueue) ?? null;
   const takenNames = identities.map((i) => i.label);
-  const name = nameTouched ? form.name : suggestName(agent?.name ?? "", takenNames);
+  const suggestedName = suggestName(agent?.name ?? "", takenNames);
+  // A persona fills the Name and Face the person has not changed; None leaves today's defaults.
+  const personas = personaRoles(queueRoles);
+  const worn = applyPersona(
+    form,
+    personas.find((r) => r.id === form.persona) ?? null,
+    { name: nameTouched, face: faceTouched },
+    suggestedName,
+  );
+  const name = worn.name;
   const preselected =
     contextWorktrees.find((r) => r.id === request.contextWorktreeId) ?? contextWorktrees[0];
   const worktree =
@@ -465,9 +478,10 @@ export function AgentLaunchSheet({
       ? { kind: "existing" as const, id: preselected.id }
       : { kind: "new" as const, name: "" });
   const effective: LaunchSheetForm = {
-    ...form,
+    ...worn,
     agentKey,
     name,
+    nameSetByPerson: nameTouched && name.trim() !== suggestedName,
     worktree:
       worktree.kind === "new" && !worktreeTouched
         ? {
@@ -713,6 +727,7 @@ export function AgentLaunchSheet({
             managerHandle: effective.manager ?? undefined,
             task: effective.task,
             face: effective.face ?? undefined,
+            persona: effective.persona ?? undefined,
           });
         },
       );
@@ -1134,7 +1149,7 @@ export function AgentLaunchSheet({
 
             {!branchMode && (
               <>
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-3">
                   <Field label="Name" htmlFor="ls-name" error={shownError("name")}>
                     <input
                       id="ls-name"
@@ -1147,6 +1162,21 @@ export function AgentLaunchSheet({
                         set("name", e.target.value);
                       }}
                       className="ls-input"
+                    />
+                  </Field>
+                  <Field label="Persona">
+                    <PortaledSelect
+                      ariaLabel="Persona"
+                      triggerClassName="h-7 w-auto min-w-24 text-[13px]"
+                      value={form.persona ?? ""}
+                      onValueChange={(v) => set("persona", v || null)}
+                      options={[
+                        { value: "", label: "None" },
+                        ...personas.map((r) => ({
+                          value: r.id,
+                          label: r.persona?.name ?? r.name,
+                        })),
+                      ]}
                     />
                   </Field>
                   <Field label="Queue role">
@@ -1231,14 +1261,17 @@ export function AgentLaunchSheet({
               <div className="flex items-baseline justify-between px-4 pt-4 pb-2">
                 <span className="ls-label">Face</span>
                 <span className="text-[11px] text-muted-foreground">
-                  {form.face ? "Picked" : "Auto"}
+                  {effective.face ? "Picked" : "Auto"}
                 </span>
               </div>
               <FacePicker
                 packs={avatars.packs}
-                value={form.face}
+                value={effective.face}
                 autoFace={autoFace}
-                onChange={(f) => set("face", f)}
+                onChange={(f) => {
+                  setFaceTouched(true);
+                  set("face", f);
+                }}
               />
             </aside>
           )}

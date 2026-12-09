@@ -564,6 +564,9 @@ mod tests {
         assert_eq!((poster.from_name.as_str(), poster.remote), ("Claude", false));
         launch.leave_hand_chat("s-1").unwrap();
         assert_eq!(post(&launch).from_name, "bright-otter");
+        // A claimed role's label is what its chat posts show as.
+        assert!(launch.claim_role_identity("s-1", "Coordinator").is_some());
+        assert_eq!(post(&launch).from_name, "Coordinator");
     }
 
     #[test]

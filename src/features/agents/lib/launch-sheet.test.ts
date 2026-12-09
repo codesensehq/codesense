@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   agentIdOfKey,
+  applyPersona,
+  personaRoles,
   defaultAgentKey,
   launchHandle,
   launchMachineLock,
@@ -11,7 +13,7 @@ import {
   validateLaunch,
   type LaunchSheetForm,
 } from "./launch-sheet";
-import type { AgentRow } from "@/tauri/commands";
+import type { AgentRow, RoleConfig } from "@/tauri/commands";
 
 const form = (patch: Partial<LaunchSheetForm> = {}): LaunchSheetForm => ({
   agentKey: "acme/backend/triage",
@@ -57,11 +59,13 @@ describe("launch sheet rules", () => {
       launchedBy: "BUG-151#triage",
       queueRole: "qa",
       avatar: "builtin-funny:robot",
+      persona: null,
     });
     expect(toLaunchArgs(form({ where: "team-workspace", task: "   " }))).toEqual({
       target: "team-workspace",
       name: "Replay checker",
       agent: "acme/backend/triage",
+      persona: null,
     });
     expect(toLaunchArgs(form({ queueRole: null }))).toHaveProperty("queueRole", null);
     expect(toLaunchArgs(form())).not.toHaveProperty("queueRole");
@@ -119,6 +123,7 @@ describe("launch sheet existing field contract", () => {
         role: "investigator",
         queueRole: "qa",
         avatar: "builtin-funny:robot",
+        persona: null,
       });
       expect(validateLaunch({ ...value, name: "" }).name).toBe(
         "Give it a name: it becomes the tab's name.",
@@ -146,7 +151,7 @@ describe("launch sheet existing field contract", () => {
         ),
       ),
     ).toBe(
-      '{"target":"story","storyId":"BUG-151","machineId":"box","name":"Replay checker","agent":"acme/backend/triage","initialPrompt":"  /resume\\nContinue.  ","launchedBy":"BUG-151#manager","avatar":"builtin-funny:robot"}',
+      '{"target":"story","storyId":"BUG-151","machineId":"box","name":"Replay checker","agent":"acme/backend/triage","initialPrompt":"  /resume\\nContinue.  ","launchedBy":"BUG-151#manager","avatar":"builtin-funny:robot","persona":null}',
     );
   });
 });
@@ -160,5 +165,70 @@ describe("launchMachineLock", () => {
     expect(launchMachineLock("team-workspace", "", null, labelOf, true)?.reason).toMatch(
       /^A shared folder runs on /,
     );
+  });
+});
+
+describe("launch persona", () => {
+  const role = (id: string, persona?: RoleConfig["persona"]): RoleConfig => ({
+    id,
+    name: id,
+    icon: null,
+    defaultHandler: null,
+    ...(persona ? { persona } : {}),
+  });
+  const roles = [
+    role("coordinator", { name: "Ada", avatar: "#ff8800" }),
+    role("plain"),
+    role("blank", { name: "  " }),
+  ];
+
+  it("lists only the roles that have a persona", () => {
+    expect(personaRoles(roles).map((r) => r.id)).toEqual(["coordinator"]);
+  });
+
+  it("launches as today with Name, Face and Persona untouched", () => {
+    const untouched = applyPersona(
+      form({ name: "" }),
+      null,
+      { name: false, face: false },
+      "Triage",
+    );
+    expect(untouched).toMatchObject({ name: "Triage", face: null, persona: null });
+    expect(validateLaunch(untouched)).toEqual({});
+    const args = toLaunchArgs(untouched);
+    expect(args.persona).toBeNull();
+    expect(args.name).toBe("Triage");
+    expect(args).not.toHaveProperty("avatar");
+    expect(args).not.toHaveProperty("nameSetByPerson");
+  });
+
+  it("fills Name and Face from a chosen persona unless the person changed them", () => {
+    const worn = applyPersona(form(), roles[0], { name: false, face: false }, "Triage");
+    expect(worn).toMatchObject({ name: "Ada", face: "#ff8800", persona: "coordinator" });
+    expect(toLaunchArgs(worn)).toMatchObject({
+      name: "Ada",
+      avatar: "#ff8800",
+      persona: "coordinator",
+    });
+    const kept = applyPersona(
+      form({ name: "Wendy", face: "builtin-funny:robot" }),
+      roles[0],
+      { name: true, face: true },
+      "Triage",
+    );
+    expect(kept).toMatchObject({
+      name: "Wendy",
+      face: "builtin-funny:robot",
+      persona: "coordinator",
+    });
+    // A role without a persona is None.
+    expect(
+      applyPersona(form(), roles[1], { name: false, face: false }, "Triage").persona,
+    ).toBeNull();
+  });
+
+  it("marks a name the person typed so a role claim keeps it", () => {
+    expect(toLaunchArgs(form({ nameSetByPerson: true }))).toHaveProperty("nameSetByPerson", true);
+    expect(toLaunchArgs(form({ nameSetByPerson: false }))).not.toHaveProperty("nameSetByPerson");
   });
 });

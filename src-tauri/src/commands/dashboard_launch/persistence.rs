@@ -84,6 +84,17 @@ pub(crate) struct PersistedLaunch {
         skip_serializing_if = "Option::is_none"
     )]
     pub work_item: Option<crate::work_item::WorkItemId>,
+    /// The session's launch identity: its displayed name, face and persona, and
+    /// whether a person set the name. Display-only ride-alongs; the live tab's launch tags
+    /// are what a restore reads them from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_set_by_person: bool,
 }
 
 /// The full on-disk document. `launches` is keyed by handle to match the
@@ -296,11 +307,45 @@ mod tests {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
             },
         );
         write_registry(&path, &registry).unwrap();
         let loaded = load_registry(&path);
         assert_eq!(loaded.launches, registry.launches);
+    }
+
+    /// The launch identity rides along, and an older file without it reads.
+    #[test]
+    fn round_trip_preserves_the_launch_identity() {
+        let (_dir, path) = tmp_registry();
+        let mut registry = PersistedRegistry::default();
+        registry.launches.insert(
+            "coordinator".into(),
+            PersistedLaunch {
+                launched_by: Some("lead".into()),
+                handle: "coordinator".into(),
+                display_name: Some("Coordinator".into()),
+                avatar: Some("#ff8800".into()),
+                persona: Some("coordinator".into()),
+                name_set_by_person: true,
+                ..Default::default()
+            },
+        );
+        write_registry(&path, &registry).unwrap();
+        let loaded = load_registry(&path);
+        assert_eq!(loaded.launches, registry.launches);
+        std::fs::write(
+            &path,
+            r#"{"version": 1, "launches": {"H": {"launchedBy": "M", "handle": "H"}}}"#,
+        )
+        .unwrap();
+        let older = load_registry(&path).launches.remove("H").unwrap();
+        assert_eq!(older.persona, None);
+        assert!(!older.name_set_by_person);
     }
 
     #[test]
@@ -376,6 +421,10 @@ mod tests {
                     session_id: None,
                     worktree_dir: None,
                     work_item: None,
+                    display_name: None,
+                    avatar: None,
+                    persona: None,
+                    name_set_by_person: false,
                 },
             )
             .unwrap();
@@ -406,6 +455,10 @@ mod tests {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
             },
         );
         write_registry(&path, &registry).unwrap();
@@ -440,6 +493,10 @@ mod tests {
                 session_id: None,
                 worktree_dir: None,
                 work_item: None,
+                display_name: None,
+                avatar: None,
+                persona: None,
+                name_set_by_person: false,
             },
         );
         let store = Store::new(path, registry);
