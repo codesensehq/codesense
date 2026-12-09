@@ -27,6 +27,7 @@ import { SELECT_TRIGGER } from "./agent-form-fields";
 import { PortaledSelect } from "@/components/ui/portaled-select";
 import { useAgentsStore } from "../stores/agents-store";
 import { useRoleEditorStore } from "../stores/role-editor-store";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 
 export function RoleLeaveGuard() {
   const pending = useRoleEditorStore((s) => s.pendingLeave);
@@ -50,6 +51,8 @@ export function RoleLeaveGuard() {
 }
 
 export function RolesView() {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
   const active = useActiveTeamKey();
   const selectedTeam = useRoleEditorStore((s) => s.teamKey);
   const selected = useRoleEditorStore((s) => s.role);
@@ -88,7 +91,11 @@ export function RolesView() {
       <EmptyState
         className="flex-1 pt-20"
         icon={<Inbox />}
-        title="Choose a team to manage its roles."
+        title={
+          teamless
+            ? "Open a context repo to manage its roles."
+            : "Choose a team to manage its roles."
+        }
       />
     );
   return (
@@ -253,6 +260,8 @@ function RoleEditor({
   config?: RoleConfig;
   queue?: RoleQueue;
 }) {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
   const base = config ?? { id, name: id, icon: null, defaultHandler: null };
   const [draft, setDraft] = useState<RoleConfig>(base);
   const [saved, setSaved] = useState<RoleConfig>(base);
@@ -376,8 +385,8 @@ function RoleEditor({
         />
         {missing && (
           <span role="status" className="text-warning-ink">
-            Handler not found · {draft.defaultHandler} was deleted or isn&apos;t in this team.
-            Nothing starts for this queue until you pick one.
+            Handler not found · {draft.defaultHandler} was deleted or isn&apos;t in this{" "}
+            {teamless ? "repo" : "team"}. Nothing starts for this queue until you pick one.
           </span>
         )}
         <span>

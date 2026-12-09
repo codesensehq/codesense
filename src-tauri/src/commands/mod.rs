@@ -3,6 +3,7 @@ pub mod agent_accounts;
 pub mod context_attachments;
 pub mod context_operation;
 pub mod context_query;
+pub(crate) mod default_team;
 pub mod local_organization;
 pub mod local_profile;
 // SW-DX-17a: durable JSONL agent-lifecycle audit trail (spawn / kill / abort).

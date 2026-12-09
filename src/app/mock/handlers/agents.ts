@@ -162,6 +162,8 @@ export interface MockAgentEntry {
   scope: AgentScope;
   /** The context repo a team agent lives in; the world's `teamOrg` when unset. */
   org?: string;
+  /** The team a team agent lives in; the fixture team when unset. */
+  team?: string;
   created_by: string;
   /** Routine keys naming it; the mock's routines all run the agent they name, so these are
    *  also its own routines (SW-AGR-1), which archiving it archives. */
@@ -335,7 +337,7 @@ const ROOT_DOC: Record<AgentDefinition["runtime"], string> = {
 function builtins(): Record<string, MockAgentEntry> {
   const starter = (runtime: AgentDefinition["runtime"], name: string, cli: string) => ({
     definition: agent(runtime, name, runtime, {
-      description: `${cli} with its defaults and your own login. Starts with the team's ${ROOT_DOC[runtime]} when it has one.`,
+      description: `${cli} with its defaults and your own login. Starts with the repo's ${ROOT_DOC[runtime]} when it has one.`,
       created_by: "CodeSense",
       revision: BUILTIN_REVISION,
       startup: [ROOT_DOC[runtime]],
@@ -629,7 +631,7 @@ export function createMockAgents(
         ? ["_personal", "personal"]
         : entry.scope === "builtin"
           ? ["builtin", ""]
-          : [entry.org ?? options.teamOrg ?? TEAM_ORG, TEAM];
+          : [entry.org ?? options.teamOrg ?? TEAM_ORG, entry.team ?? TEAM];
     return {
       key,
       name: entry.definition.name,
@@ -1212,15 +1214,19 @@ export function createMockAgents(
     },
     agent_copy_to_mine: (args) => {
       const source = find(args.key);
+      // With a team, the copy is a shared agent of that team; else it is yours.
+      const target = args.team as { org: string; team: string } | undefined;
+      const prefix = target ? `${target.org}/${target.team}` : `_personal/${ME}/personal`;
       let id = `${source.definition.id}-copy`;
-      for (let n = 2; agents[`_personal/${ME}/personal/${id}`]; n += 1) {
+      for (let n = 2; agents[`${prefix}/${id}`]; n += 1) {
         id = `${source.definition.id}-copy-${n}`;
       }
-      const key = `_personal/${ME}/personal/${id}`;
+      const key = `${prefix}/${id}`;
       agents[key] = {
         ...source,
         definition: { ...source.definition, id, created_by: ME, revision: 1, archived_at: null },
-        scope: "personal",
+        scope: target ? "team" : "personal",
+        ...(target ? { org: target.org, team: target.team } : {}),
         created_by: "you",
         used_by: [],
         bound: undefined,

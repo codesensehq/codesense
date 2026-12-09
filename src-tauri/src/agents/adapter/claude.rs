@@ -87,7 +87,7 @@ pub(super) fn desktop() -> DesktopCli {
         },
         starter: Starter {
             name: "Claude",
-            description: "Claude Code with its defaults and your own login. Starts with the team's CLAUDE.md when it has one.",
+            description: "Claude Code with its defaults and your own login. Starts with the repo's CLAUDE.md when it has one.",
             unattended_name: "Claude (unattended)",
             unattended_description: "Claude Code that runs without asking for permission (permission checks skipped), for unattended background work.",
         },

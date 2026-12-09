@@ -22,6 +22,7 @@ import { agentSentence } from "../lib/agent-display";
 import { useAgentsStore } from "../stores/agents-store";
 import { SpendCapChip } from "./spend-cap";
 import { showAgentCap } from "./agents-tab-nav";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 
 /** Tools shown on the sheet before "+N more". */
 const TOOLS_SHOWN = 4;
@@ -114,6 +115,8 @@ function SpendFact({ row }: { row: AgentRow }) {
  * in the strip above.
  */
 export function AgentFacts({ row, detail }: { row: AgentRow; detail: AgentDetailView }) {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
   const s = agentSentence(detail);
   const openSection = useAgentsStore((st) => st.openEditSection);
   const builtin = detail.scope === "builtin";
@@ -156,14 +159,14 @@ export function AgentFacts({ row, detail }: { row: AgentRow; detail: AgentDetail
             <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
             {builtin ? (
               <span>
-                This starter has no MCP servers beyond the bridge. The team offers:{" "}
-                {offered.join(", ")}. Click <strong>Use template</strong> to copy it, then check the
-                servers it should reach.
+                This starter has no MCP servers beyond the bridge. The {teamless ? "repo" : "team"}{" "}
+                offers: {offered.join(", ")}. Click <strong>Use template</strong> to copy it, then
+                check the servers it should reach.
               </span>
             ) : (
               <span>
-                This agent has no MCP servers beyond the bridge. The team offers:{" "}
-                {offered.join(", ")}. Edit the agent and check the servers it needs.
+                This agent has no MCP servers beyond the bridge. The {teamless ? "repo" : "team"}{" "}
+                offers: {offered.join(", ")}. Edit the agent and check the servers it needs.
               </span>
             )}
           </span>

@@ -33,6 +33,7 @@ import { useCurrentDocument } from "../lib/current-document";
 export const BOOTSTRAP_NOTE =
   "Named local product launches apply this startup manifest. Story, remote, and other launch paths retain their existing context behavior.";
 import { FIELD } from "./agent-form-fields";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -277,6 +278,8 @@ export function AgentManifestPanel({
    *  is not the agent's. */
   contentRoot: string;
 }) {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
   const [picking, setPicking] = useState(false);
   const [typed, setTyped] = useState("");
   const [typedError, setTypedError] = useState<string | null>(null);
@@ -411,7 +414,7 @@ export function AgentManifestPanel({
       <div className="flex flex-wrap items-start gap-2">
         <Button size="sm" variant="outline" onClick={() => setPicking((p) => !p)}>
           <FolderOpen />
-          Pick files/folders from team content
+          Pick files/folders from {teamless ? "the repo's" : "team"} content
         </Button>
         <Button
           size="sm"
@@ -421,8 +424,8 @@ export function AgentManifestPanel({
             current
               ? `Add ${current}`
               : contentRoot
-                ? "Open a document in this team first"
-                : "Switch to this agent's team to add the document you're viewing there"
+                ? `Open a document in this ${teamless ? "repo" : "team"} first`
+                : `Switch to this agent's ${teamless ? "repo" : "team"} to add the document you're viewing there`
           }
           onClick={() => {
             if (current) setTypedError(add(current));

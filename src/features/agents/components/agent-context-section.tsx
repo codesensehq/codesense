@@ -39,6 +39,7 @@ import {
 import { MAX_CONTEXT_ENTRIES, checkContextDest, checkContextPath } from "../lib/agent-form";
 import { useAgentContextEditor, type ContextEditProblem } from "../lib/use-agent-context-editor";
 import { FIELD } from "./agent-form-fields";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 
 /** The runtime's name as the product says it. */
 const RUNTIME_NAME: Record<AgentRuntime, string> = {
@@ -83,8 +84,9 @@ function inEditor(reason: string): string {
 }
 
 /** A warning in the words the editor uses. */
-function warningText(w: ViewWarning): string {
-  if (w.code === "missing") return `${w.path ?? "This"}: not in team content yet`;
+function warningText(w: ViewWarning, teamless: boolean): string {
+  if (w.code === "missing")
+    return `${w.path ?? "This"}: not in ${teamless ? "the repo's" : "team"} content yet`;
   return w.message;
 }
 
@@ -253,6 +255,7 @@ function ContentPathInput({
 }
 
 function WarningLine({ warning }: { warning: ViewWarning }) {
+  const teamless = useTilesFlag() === true;
   return (
     <span
       data-testid="agent-context-warning"
@@ -261,7 +264,7 @@ function WarningLine({ warning }: { warning: ViewWarning }) {
       className="flex items-start gap-1 text-xs text-warning-ink"
     >
       <TriangleAlert aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
-      {warningText(warning)}
+      {warningText(warning, teamless)}
     </span>
   );
 }
@@ -594,6 +597,9 @@ export function AgentContextSection({
   /** A path typed here and not yet added, so leaving asks first. */
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  // Tiles on, a context repo has one team, so no team is named.
+  const teamless = useTilesFlag() === true;
+  const workspaceWord = teamless ? "the context repo" : "the team workspace";
   const repos = useTeamRepos(team);
   const [picked, setPicked] = useState<string | null>(null);
   // The first repo until one is picked: a repo launch is what most agents run as.
@@ -708,7 +714,7 @@ export function AgentContextSection({
             }}
             options={[
               ...repos.map((label) => ({ value: label, label: repoName(label) })),
-              { value: WORKSPACE, label: "the team workspace" },
+              { value: WORKSPACE, label: workspaceWord },
             ]}
           />
         </label>
@@ -729,8 +735,8 @@ export function AgentContextSection({
             <div className="flex min-w-0 flex-col gap-0.5">
               <p className="text-sm font-medium">Add these to {shownName}&apos;s context?</p>
               <p className="text-xs text-muted-foreground">
-                Your team&apos;s retired projections.yml used to copy these into all workspaces.
-                Nothing changes unless you add them.
+                {teamless ? "This repo" : "Your team"}&apos;s retired projections.yml used to copy
+                these into all workspaces. Nothing changes unless you add them.
               </p>
             </div>
           </div>
@@ -847,7 +853,7 @@ export function AgentContextSection({
       )}
       {workspaceDefault.length > 0 && (
         <p data-testid="agent-context-workspace-default" className="text-xs text-muted-foreground">
-          In the team workspace this default delivers: {workspaceDefault.join(", ")}
+          In {workspaceWord} this default delivers: {workspaceDefault.join(", ")}
         </p>
       )}
       {removed && (
@@ -988,7 +994,7 @@ export function AgentContextSection({
           )}
         >
           {view
-            ? `${shownName} gets ${contextSummary(view.totals)} in ${repo ? repoName(repo) : "the team workspace"}`
+            ? `${shownName} gets ${contextSummary(view.totals)} in ${repo ? repoName(repo) : workspaceWord}`
             : ctx.error
               ? "Not resolved"
               : "Resolving…"}

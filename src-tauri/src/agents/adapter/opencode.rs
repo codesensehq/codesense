@@ -28,7 +28,7 @@ pub(super) fn desktop() -> DesktopCli {
         },
         starter: Starter {
             name: "OpenCode",
-            description: "OpenCode with your existing login. Starts with the team's AGENTS.md when it has one.",
+            description: "OpenCode with your existing login. Starts with the repo's AGENTS.md when it has one.",
             unattended_name: "OpenCode (unattended)",
             unattended_description: "OpenCode that runs without asking for permission, for unattended background work.",
         },

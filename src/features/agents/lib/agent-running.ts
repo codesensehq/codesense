@@ -68,6 +68,8 @@ export function instancesByAgent(opts: {
   sessions: readonly SessionListRow[];
   startedAt: Readonly<Record<string, number | null | undefined>>;
   needsBySender?: Readonly<Record<string, number>>;
+  /** Tiles on: a session outside a story is in the Shared folder, never a team's. */
+  teamless?: boolean;
 }): Map<string, RunningInstance[]> {
   const out = new Map<string, RunningInstance[]>();
   for (const s of opts.sessions) {
@@ -82,7 +84,9 @@ export function instancesByAgent(opts: {
       name: s.displayName,
       state,
       stateWord: WORD[state],
-      where: s.story ? `Story ${s.story}` : s.workspace || "Team folder",
+      where: s.story
+        ? `Story ${s.story}`
+        : s.workspace || (opts.teamless ? "Shared folder" : "Team folder"),
       machine: s.machineId ? s.machine || s.machineId : s.machine ? localMachineLabel() : null,
       since: typeof started === "number" ? formatClock(started) : null,
       unread: s.unread ?? 0,
@@ -99,6 +103,7 @@ export function runningInstances(opts: {
   sessions: readonly SessionListRow[];
   startedAt: Readonly<Record<string, number | null | undefined>>;
   needsBySender?: Readonly<Record<string, number>>;
+  teamless?: boolean;
 }): RunningInstance[] {
   return instancesByAgent(opts).get(opts.agentKey) ?? [];
 }

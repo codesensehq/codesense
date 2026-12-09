@@ -5,6 +5,7 @@ import { useInboxProjection } from "@/features/inbox/hooks/use-inbox-projection"
 import { useInboxSessions } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useTeamAgentIdentities } from "@/features/viewer/hooks/use-team-agent-identities";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import { useTilesFlag } from "@/features/shell/lib/use-tiles-flag";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import type { SessionListRow } from "@/tauri/commands";
 
@@ -31,6 +32,7 @@ export function useAgentInstanceIndex(): ReadonlyMap<string, readonly RunningIns
   const teamKey = useActiveTeamKey();
   const identities = useTeamAgentIdentities(teamKey);
   const projected = useAgentListProjectionStore((s) => s.sessions);
+  const teamless = useTilesFlag() === true;
   return useMemo(() => {
     const known: SessionListRow[] = [];
     for (const i of identities) {
@@ -53,8 +55,9 @@ export function useAgentInstanceIndex(): ReadonlyMap<string, readonly RunningIns
         ...startedAtByHandle(projected ?? NONE),
       },
       needsBySender: needsMailBySender(counts),
+      teamless,
     });
-  }, [sessions, counts, identities, projected]);
+  }, [sessions, counts, identities, projected, teamless]);
 }
 
 /** The live sessions of saved agent `agentKey`. */
