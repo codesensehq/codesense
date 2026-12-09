@@ -3773,6 +3773,56 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "See what an open app tile shows (the tiles inside an app package, `content/apps/<id>/tiles/`). With `tile` (an id from this tool's list), returns `{status:\"ok\", result:{tile, app, scope, file, publishedAt, views:{<collection>:{query, rows, selected, state, publishedAt}}, reads:[{tool, args, at, answer}]}}`: the rows the tile shows in display order, its query, selection and view state, and the newest reads the engine handed it. With `app`, or nothing, lists the open instances: `{status:\"ok\", result:{tiles:[{tile, app, scope, file, publishedAt}]}}`, newest publish first. Held in memory while the tile is open; a closed or reloaded tile answers `{status:\"ok\", result:{status:\"no-snapshot\", reason}}`. You see a tile only when your scope may read its page's file. Times are epoch milliseconds. Gated by the Interactive tier."
+    )]
+    async fn tile_read(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_read").map_err(gate_err)?;
+        if self.remote_authority.is_some() {
+            return Err(ErrorData::invalid_params(
+                "tile_read reads the tiles open on this Mac; call it from an agent on this Mac",
+                None,
+            ));
+        }
+        let Some(views) = self
+            .app_handle
+            .try_state::<Arc<crate::apps::view::ViewStore>>()
+            .map(|s| s.inner().clone())
+        else {
+            return Err(ErrorData::internal_error(
+                "the view store is not running",
+                None,
+            ));
+        };
+        if let Some(frames) = self
+            .app_handle
+            .try_state::<Arc<crate::dashboard_stream::frame::FrameStore>>()
+        {
+            views.retain(|id| frames.by_id(id).is_some());
+        }
+        let scope = self.caller_scope().await;
+        let (_, user_id) = commands::route_to_context::resolve_ambient(&self.app_handle)
+            .await
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        let user = user_id.to_string();
+        let may_read = crate::apps::view::may_read(&scope, &user);
+        let result = match params.tile.as_deref().filter(|t| !t.trim().is_empty()) {
+            Some(tile) => match views.read(tile, may_read) {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => serde_json::json!({
+                    "status": "no-snapshot",
+                    "reason": "no open app tile has that id; it closed or reloaded. tile_read {app} lists the open ones",
+                }),
+                Err(message) => return Err(ErrorData::invalid_params(message, None)),
+            },
+            None => serde_json::json!({ "tiles": views.list(params.app.as_deref(), may_read) }),
+        };
+        envelope_json(&super::tool_envelope::ToolEnvelope::Ok(result))
+    }
+
+    #[tool(
         description = "List the MCP servers CodeSense holds for this team (`config/mcp-servers.yml`): `{status:\"ok\", result:{servers:[{id, name, url, auth, status, command?, env?, imported_from?}]}}`. `auth` is `none`, `bearer` or `oauth`; `status` is `Needs login`, `Needs approval`, `Starting`, `Connected · N tools` or `Error: <reason>`. A command (stdio) server also has `command` (its command line) and `env` (variable names only) and starts on first use once the person approves it with mcp_approve. `imported_from` names where mcp_import found a server (`claude` or `agents`). Not gated."
     )]
     async fn mcp_list(&self) -> Result<CallToolResult, ErrorData> {
@@ -19298,6 +19348,7 @@ pub(crate) mod tests {
         "mcp_import",
         "tile_open",
         "tile_list",
+        "tile_read",
         "tile_rename",
         "tile_minimize",
         "tile_restore",

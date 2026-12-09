@@ -369,6 +369,17 @@ declare namespace CodesenseSdk {
         args?: Record<string, unknown>,
       ): ReturnType<VerbMethods["mcp.call"]>;
     };
+    /** An app tile's live reads of its own app's server, and what it shows, for `tile_read`. */
+    readonly app: {
+      read(tool: string, args?: Record<string, unknown>): ReturnType<VerbMethods["app.read"]>;
+      view(view: {
+        collection: string;
+        rows: Record<string, unknown>[];
+        query?: unknown;
+        selected?: string | null;
+        state?: Record<string, unknown>;
+      }): ReturnType<VerbMethods["app.view"]>;
+    };
     readonly records: {
       [V in keyof VerbMethods as V extends `records.${infer Operation}`
         ? Operation

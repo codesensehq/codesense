@@ -565,6 +565,9 @@ fn frame_document_target(path: &std::path::Path, baseline: bool) -> Result<PathB
 pub fn release_frame(app: tauri::AppHandle, frame_id: String) {
     crate::live_hub::agent_definitions::release(&app, &frame_id);
     crate::live_hub::drop_frame(&app, &frame_id);
+    if let Some(views) = app.try_state::<std::sync::Arc<crate::apps::view::ViewStore>>() {
+        views.drop_frame(&frame_id);
+    }
     FrameStore::release(&app.state::<std::sync::Arc<FrameStore>>(), &frame_id);
 }
 

@@ -227,6 +227,13 @@ pub fn execute(
         return serde_json::to_value(collections).map_err(|e| e.to_string());
     }
     let mut store = binding.resolve(required(args, "collection")?)?;
+    if store.collection.mode == super::Mode::Live {
+        return Err(format!(
+            "{} is a live collection: it keeps no records; read what an open tile shows with \
+             tile_read",
+            store.collection.name
+        ));
+    }
     if is_write(operation) && store.collection.mode == super::Mode::Cached {
         return Err(format!(
             "{} is a cached collection: only its app's sync and verbs write it",

@@ -220,15 +220,34 @@ fn stderr_keeps_the_last_lines_and_redacts_secret_looking_ones() {
 fn stderr_masks_token_shaped_runs_and_keeps_the_rest_of_the_line() {
     // Fake values only, shaped like the real ones; split so no source line holds a whole one.
     for (line, kept) in [
-        ("auth failed with ya29.a0FAKEfake0123_fake-456 at start", ["auth failed with", "at start"]),
-        (concat!("using gh", "p_FAKEfake0123456789FAKEfake now"), ["using", "now"]),
-        (concat!("got s", "k-FAKEfake0123456789abcdef from env"), ["got", "from env"]),
         (
-            concat!("jwt eyJ", "hbGciOiJub25lIn0.", "eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZw rejected"),
+            concat!("auth failed with ya29.a0FAKEfak", "e0123_fake-456 at start"),
+            ["auth failed with", "at start"],
+        ),
+        (
+            concat!("using gh", "p_FAKEfake0123456789FAKEfake now"),
+            ["using", "now"],
+        ),
+        (
+            concat!("got s", "k-FAKEfake0123456789abcdef from env"),
+            ["got", "from env"],
+        ),
+        (
+            concat!(
+                "jwt eyJ",
+                "hbGciOiJub25lIn0.",
+                "eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZw rejected"
+            ),
             ["jwt", "rejected"],
         ),
-        ("id 0123456789abcdef0123456789abcdef01 refused", ["id", "refused"]),
-        ("blob QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0123456789 dropped", ["blob", "dropped"]),
+        (
+            "id 0123456789abcdef0123456789abcdef01 refused",
+            ["id", "refused"],
+        ),
+        (
+            "blob QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0123456789 dropped",
+            ["blob", "dropped"],
+        ),
     ] {
         let shown = stdio::redact(line);
         assert!(shown.contains("[redacted]"), "{shown}");

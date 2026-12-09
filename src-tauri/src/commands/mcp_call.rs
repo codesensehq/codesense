@@ -63,7 +63,7 @@ fn hub_team(
 }
 
 /// The hub of the team the frame is bound to, or of the active team for a Private page.
-async fn frame_hub<R: tauri::Runtime>(
+pub(crate) async fn frame_hub<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     frame: &crate::dashboard_stream::frame::FrameRecord,
 ) -> Result<std::sync::Arc<crate::mcp::hub::Hub>, McpCallError> {

@@ -62,6 +62,17 @@ pub(crate) struct CollectionDecl {
     pub(crate) order: Vec<String>,
     #[serde(default)]
     pub(crate) fields: BTreeMap<String, FieldDecl>,
+    /// `files`: a live collection's published rows are also written as markdown files that
+    /// agents can grep (`super::file_cache`).
+    #[serde(default)]
+    pub(crate) cache: Option<String>,
+}
+
+impl CollectionDecl {
+    /// Whether the collection's published rows are written to the app's file cache.
+    pub(crate) fn caches_files(&self) -> bool {
+        self.cache.as_deref() == Some("files")
+    }
 }
 
 /// A field as `name: type`, or as `name: {type, allowedValues, required}`.
@@ -204,13 +215,21 @@ impl Manifest {
                 ));
             }
             match decl.mode.as_deref() {
-                Some("cached" | "owned") => {}
-                Some("live") => out.push(finding(
+                Some("live" | "cached" | "owned") => {}
+                Some(_) => out.push(finding(format!("{at}.mode"), "use live, cached or owned")),
+                None => out.push(finding(
                     format!("{at}.mode"),
-                    "live collections are not available yet; use cached",
+                    "declare live, cached or owned",
                 )),
-                Some(_) => out.push(finding(format!("{at}.mode"), "use cached or owned")),
-                None => out.push(finding(format!("{at}.mode"), "declare cached or owned")),
+            }
+            match decl.cache.as_deref() {
+                None => {}
+                Some("files") if decl.mode.as_deref() == Some("live") => {}
+                Some("files") => out.push(finding(
+                    format!("{at}.cache"),
+                    "only a live collection writes a file cache",
+                )),
+                Some(_) => out.push(finding(format!("{at}.cache"), "use files")),
             }
             if !matches!(decl.id.as_deref(), None | Some("slug" | "generated")) {
                 out.push(finding(format!("{at}.id"), "use slug or generated"));
@@ -280,10 +299,10 @@ impl Manifest {
                     fields,
                     order: decl.order.clone(),
                     options: Options::default(),
-                    mode: if decl.mode.as_deref() == Some("cached") {
-                        Mode::Cached
-                    } else {
-                        Mode::Owned
+                    mode: match decl.mode.as_deref() {
+                        Some("live") => Mode::Live,
+                        Some("cached") => Mode::Cached,
+                        _ => Mode::Owned,
                     },
                 }
             })

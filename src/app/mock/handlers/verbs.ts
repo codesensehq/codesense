@@ -17,6 +17,15 @@ export const verbHandlers: HandlerRegistry = {
   // Mock mode holds no MCP servers: a hub server is unknown, and codesense lists the read twins.
   mcp_call: () => unknownServer,
   mcp_tools: () => unknownServer,
+  // Mock mode has no app packages: an app tile's read reaches no server, and a view is kept.
+  app_read: () => unknownServer,
+  app_view: ({ view }) => ({
+    status: "ok",
+    rows: Array.isArray((view as { rows?: unknown[] } | undefined)?.rows)
+      ? (view as { rows: unknown[] }).rows.length
+      : 0,
+    cached: 0,
+  }),
   mcp_in_process_tools: () => ({
     tools: [...new Set(VERB_REGISTRY.map((v) => v.mcpTwin as string | null))]
       .filter((name): name is string => name !== null && inProcessVerb(name) !== null)

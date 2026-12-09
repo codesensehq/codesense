@@ -6,7 +6,9 @@
 //! This module finds packages and reads their manifests ([`discover`]), gives the records
 //! loader the collections each valid package declares ([`app_collections`]), and runs each
 //! enabled app's connector headless ([`runner`], started by [`spawn`]). A package that fails
-//! validation declares nothing and never runs; `app_validate` says why.
+//! validation declares nothing and never runs; `app_validate` says why. A package's tiles read
+//! live through [`view`], which keeps what they show for agents and writes [`file_cache`].
+pub(crate) mod file_cache;
 pub(crate) mod manifest;
 pub(crate) mod runner;
 #[cfg(test)]
@@ -14,6 +16,9 @@ mod runner_tests;
 #[cfg(test)]
 mod tests;
 pub(crate) mod upstream;
+pub(crate) mod view;
+#[cfg(test)]
+mod view_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

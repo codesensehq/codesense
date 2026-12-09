@@ -61,6 +61,10 @@ export type FakeTauriOptions = {
    *  A call takes the first rule whose `when` entries all equal its args, and that rule's
    *  `results` in order (the last one repeats). Omitted, every server is unknown. */
   mcp?: Record<string, FakeMcpServer>;
+  /** An app tile's reads (`app_read`): each tool's answers, chosen like `mcp` calls. Omitted,
+   *  every read answers `not-granted`, as for a page outside an app package. A published view
+   *  (`app_view`) is recorded in `window.calls` and answers ok. */
+  appReads?: FakeMcpServer["calls"];
 };
 
 export type FakeMcpServer = {
@@ -341,6 +345,20 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
         mcpAnswers.set(rule, taken + 1);
         return rule.results[Math.min(taken, rule.results.length - 1)];
       }
+      if (command === "app_read") {
+        if (!options.appReads)
+          return { status: "error", error: "not-granted", message: "Not an app tile." };
+        const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+        const rule = (options.appReads[args.tool] ?? []).find((r) =>
+          Object.entries(r.when ?? {}).every(([key, value]) => same(args.args?.[key], value)),
+        );
+        if (!rule) return { status: "error", error: "upstream", message: "No fixture answer." };
+        const taken = mcpAnswers.get(rule) ?? 0;
+        mcpAnswers.set(rule, taken + 1);
+        return rule.results[Math.min(taken, rule.results.length - 1)];
+      }
+      if (command === "app_view")
+        return { status: "ok", rows: args.view?.rows?.length ?? 0, cached: 0 };
       if (command === "run_read_list") return options.runs ?? [];
       if (command === "run_read") return options.runReads?.[args.runId] ?? null;
       if (command === "agent_read_roles") return { roles: options.roles ?? [] };
