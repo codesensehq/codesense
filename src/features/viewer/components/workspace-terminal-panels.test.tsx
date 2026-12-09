@@ -587,7 +587,7 @@ describe("WorkspaceTerminalPanels — agent chats", () => {
     useViewerStore.setState({ cliExpanded: false });
   });
 
-  it("mounts the shown workspace's chat only; a switch mounts the other's and keeps the CLI side", async () => {
+  it("mounts the shown workspace's chat only; a switch mounts the other's and keeps both", async () => {
     seedAgents();
     // Zoomed on A, B's tile is covered: not shown.
     act(() => useViewerStore.setState({ cliExpanded: true }));
@@ -596,7 +596,8 @@ describe("WorkspaceTerminalPanels — agent chats", () => {
     expect(chat(container, "sid-b")).toBeNull();
     act(() => useViewerStore.setState({ activeWorkspace: { [TEAM]: B } }));
     await findByTestId("mock-chat-sid-b");
-    expect(chat(container, "sid-a")).toBeNull();
+    // A's chat showed once: it stays mounted, out of sight, so it comes back loaded.
+    expect(chat(container, "sid-a")).not.toBeVisible();
     // Flipped to its CLI, a shown workspace's chat stays mounted out of sight.
     act(() => useAgentInboxRailStore.getState().close("sid-b"));
     expect(chat(container, "sid-b")).not.toBeNull();

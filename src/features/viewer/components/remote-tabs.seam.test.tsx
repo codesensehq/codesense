@@ -1183,7 +1183,11 @@ describe("a tab's agent inbox lives in that tab", () => {
       liveInboxAgent("remote-shell-1", "codex");
       openAgentInboxRail("remote-shell-1");
     });
-    const pane = await screen.findByTestId("chat-overlay");
+    // The tab behind keeps its chat mounted, out of sight; the shown tab's is the one in view.
+    const panes = await screen.findAllByTestId("chat-overlay");
+    const pane = panes.find((p) => p.getAttribute("data-session-id") === "remote-shell-1")!;
+    expect(pane).toBeVisible();
+    for (const other of panes.filter((p) => p !== pane)) expect(other).not.toBeVisible();
     const body = pane.closest<HTMLElement>("[data-pane-active]")!;
     expect(body).not.toBeNull();
     expect(within(body).getByTestId("terminal-grid-caption-remote-shell-1")).toBeTruthy();

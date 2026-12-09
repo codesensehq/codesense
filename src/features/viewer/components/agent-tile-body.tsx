@@ -182,7 +182,13 @@ export function AgentTileBody({
   // The team whose tree the tile was in when it first mounted: a key in one team's tile never
   // shows another team's agent.
   const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
-  const tabId = headless ? "" : running;
+  const listed = headless ? "" : running;
+  // The session list is read again as agents start and end; a read that has no row for this agent
+  // yet (Resuming, not yet missing) keeps the pane on the session it last showed, so the chat and
+  // the terminal never unmount for a list that is about to name it again.
+  const [lastListed, setLastListed] = useState("");
+  if (listed && listed !== lastListed) setLastListed(listed);
+  const tabId = listed || (resume === "resuming" ? lastListed : "");
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);

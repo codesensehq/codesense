@@ -297,6 +297,46 @@ describe("InboxSplit", () => {
     }
   });
 
+  it("keeps a shown chat mounted while its pane is hidden, and shows it again without a remount", async () => {
+    const at = (visible: boolean) => (
+      <InboxSplit tab={TAB} teamKey="o:t" visible={visible}>
+        <Terminal />
+      </InboxSplit>
+    );
+    const view = render(at(true));
+    act(() => openAgentInboxRail(TAB.sessionId));
+    const rail = await screen.findByTestId("chat-overlay");
+    fireEvent.click(screen.getByText("Select conversation"));
+
+    view.rerender(at(false));
+    // Out of sight, with its state, not gone.
+    expect(screen.getByTestId("chat-overlay")).toBe(rail);
+    expect(rail).not.toBeVisible();
+
+    view.rerender(at(true));
+    expect(screen.getByTestId("chat-overlay")).toBe(rail);
+    expect(rail).toBeVisible();
+    expect(screen.getByText("Selected conversation")).toBeVisible();
+    expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("mounts no chat for a pane never shown, and lets a hidden chat go once its CLI exits", async () => {
+    const at = (visible: boolean) => (
+      <InboxSplit tab={TAB} teamKey="o:t" visible={visible}>
+        <Terminal />
+      </InboxSplit>
+    );
+    const view = render(at(false));
+    act(() => openAgentInboxRail(TAB.sessionId));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    view.rerender(at(true));
+    await screen.findByTestId("chat-overlay");
+    view.rerender(at(false));
+    act(() => closeAgentInboxRail(TAB.sessionId));
+    act(() => useAgentStateStore.setState({ processAgentBySession: {} }));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+  });
+
   it("takes the covered terminal's keys while the chat covers the tab, and gives them back", async () => {
     render(
       <InboxSplit tab={TAB} teamKey="o:t">

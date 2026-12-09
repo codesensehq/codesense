@@ -16,6 +16,7 @@ vi.mock("@/features/viewer/lib/cli-workspace/transport/terminal-layout-source", 
 });
 import { useStatusTaxonomyStore } from "@/shared/stores/status-taxonomy-store";
 import { resetPendingSends } from "@/shared/lib/pending-sends";
+import { resetInboxReadsForTests } from "@/features/inbox/hooks/inbox-read-cache";
 
 // SW-GT-3 · AC-8a: reset the status-taxonomy snapshot to the default seed after
 // every test, so a suite that hydrates a CUSTOM taxonomy can't leak its states
@@ -24,6 +25,8 @@ afterEach(() => {
   useStatusTaxonomyStore.getState().resetForTest();
   // The unsent and failed chat sends are kept outside any component: none may reach the next test.
   resetPendingSends();
+  // The last inbox reads are kept across mounts, outside any component: none may reach the next test.
+  resetInboxReadsForTests();
 });
 
 // The codebase's keyboard handling assumes macOS (the primary dev

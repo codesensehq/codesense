@@ -2849,7 +2849,7 @@ describe("ChatOverlay for a CLI started by hand", () => {
     expect(composerBox()).toHaveAttribute("placeholder", "Message Claude");
   });
 
-  it("a draft survives a workspace switch, which unmounts the chat until its workspace shows", async () => {
+  it("a draft survives a workspace switch, which hides the chat until its workspace shows", async () => {
     const split = (visible: boolean) => (
       <div data-focus-pane="tab-1" data-pane-active="">
         <InboxSplit tab={TAB} teamKey={TEAM_KEY} visible={visible}>
@@ -2865,9 +2865,10 @@ describe("ChatOverlay for a CLI started by hand", () => {
     await screen.findByTestId("chat-overlay-empty");
     fireEvent.change(composerBox(), { target: { value: "half a thought" } });
     rerender(split(false));
-    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    expect(screen.getByTestId("chat-overlay")).not.toBeVisible();
     rerender(split(true));
     await screen.findByTestId("chat-overlay-empty");
+    expect(screen.getByTestId("chat-overlay")).toBeVisible();
     expect(composerBox().value).toBe("half a thought");
   });
 
