@@ -3,20 +3,23 @@
 // from JSON text, empty, needs-login, needs-approval, not-granted, tool-refused, error with Retry,
 // picking a tool, and that it never shows a body or secret field, handles a token or writes
 // server text as HTML.
-import { readFileSync } from "node:fs";
 import type { FakeMcpServer } from "../frame-security/fixtures/fake-tauri";
 import { expect, test, type MountedPane, type PaneFixtures } from "./harness";
+import {
+  expectNoTokenIn,
+  failingServer,
+  mcpCalls,
+  mcpServer,
+  mountMcpPane,
+  needsApproval,
+  needsLogin,
+  text,
+  tool,
+} from "./mcp-fixtures";
 
 const PANE = "codesense-docs/getting-started/content/examples/dashboards/mcp-tool-rows.html";
 const SERVER = "my-server";
 
-type Props = Record<string, unknown>;
-const tool = (name: string, properties: Props = {}, required: string[] = [], readOnly = true) => ({
-  name,
-  description: name,
-  inputSchema: { type: "object", properties, required },
-  readOnly,
-});
 const LIST = tool("list_items", { limit: {} });
 const OTHERS = [
   tool("get_item", { id: {} }, ["id"]),
@@ -45,26 +48,14 @@ const structured = (items: unknown[]) => ({
   structuredContent: { items },
   isError: false,
 });
-const text = (value: string) => ({ content: [{ type: "text", text: value }], isError: false });
-
-function server(calls: FakeMcpServer["calls"], tools = [LIST, ...OTHERS]): FakeMcpServer {
-  return { tools: { tools }, calls };
-}
-const failing = (error: string, message: string): FakeMcpServer => ({
-  tools: { status: "error", error, message, server: SERVER },
-});
+const server = (calls: FakeMcpServer["calls"], tools = [LIST, ...OTHERS]) =>
+  mcpServer(calls, tools);
+const failing = (error: string, message: string) => failingServer(SERVER, error, message);
 
 const mount = (
   mountPane: (path: string, fixtures?: PaneFixtures) => Promise<MountedPane>,
   mcp: NonNullable<PaneFixtures["mcp"]>,
-) => mountPane(PANE, { mcp, theme: { scheme: "light" } });
-
-const mcpCalls = (pane: MountedPane) =>
-  pane.page.evaluate(() =>
-    (window as any).calls
-      .filter((c: [string, unknown]) => c[0] === "mcp_call")
-      .map((c: [string, any]) => ({ tool: c[1].tool, args: c[1].args })),
-  );
+) => mountMcpPane(mountPane, PANE, mcp);
 
 test("data: picks the list tool and shows metadata columns only, then Refresh fetches again", async ({
   mountPane,
@@ -112,7 +103,7 @@ test("empty: no rows says so", async ({ mountPane }) => {
 
 test("needs-login: asks for mcp_login, with Retry", async ({ mountPane }) => {
   const pane = await mount(mountPane, {
-    [SERVER]: failing("needs-login", `The ${SERVER} server needs the person to sign in first.`),
+    [SERVER]: needsLogin(SERVER),
   });
   const state = pane.frame.locator("#state");
   await expect(state).toHaveAttribute("data-state", "needs-login");
@@ -122,10 +113,7 @@ test("needs-login: asks for mcp_login, with Retry", async ({ mountPane }) => {
 
 test("needs-approval: an unapproved command server asks for mcp_approve", async ({ mountPane }) => {
   const pane = await mount(mountPane, {
-    [SERVER]: failing(
-      "upstream",
-      `${SERVER} starts a command the person has not approved; see mcp_approve`,
-    ),
+    [SERVER]: needsApproval(SERVER),
   });
   const state = pane.frame.locator("#state");
   await expect(state).toHaveAttribute("data-state", "needs-approval");
@@ -196,8 +184,11 @@ test("not set up, and no list tool to pick, each say what to do", async ({ mount
 });
 
 test("the tile holds no token and never writes server text as HTML", async ({ mountPane }) => {
-  const source = readFileSync(PANE, "utf8");
-  expect(source).not.toMatch(/authorization|bearer|access_token|api[_-]?key|password\s*[:=]/i);
+  // The tile names a password field to hide it, so only an assignment counts.
+  const source = expectNoTokenIn(
+    PANE,
+    /authorization|bearer|access_token|api[_-]?key|password\s*[:=]/i,
+  );
   expect(source).not.toMatch(/\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write/);
   const pane = await mount(mountPane, {
     [SERVER]: server({ list_items: [{ results: [structured(ITEMS)] }] }),

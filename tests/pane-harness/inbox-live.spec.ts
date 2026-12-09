@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The Inbox live example tile, against a fake mcp-gmail-inbox records feed: the first snapshot,
 // live deltas that add, mark read and remove rows, the sync-status states, and the setup states.
-import { readFileSync } from "node:fs";
 import { expect, test, type MountedPane, type PaneFixtures } from "./harness";
+import { expectNoTokenIn } from "./mcp-fixtures";
 
 const PANE = "codesense-docs/getting-started/content/examples/dashboards/inbox-live.html";
 const COLLECTION = "mcp-gmail-inbox";
@@ -136,6 +136,16 @@ test("empty: no messages and no status says so", async ({ mountPane }) => {
   await expect(pane.frame.locator("#state")).not.toHaveAttribute("data-state", "empty");
 });
 
+test("empty: a healthy sync of an empty inbox says so, and stays Live", async ({ mountPane }) => {
+  const pane = await mount(mountPane, [status({ unreadCount: 0 })]);
+  await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "empty");
+  await expect(pane.frame.locator("#state")).toHaveText("No messages in the inbox.");
+  await expect(pane.frame.locator("#live")).toHaveAttribute("data-live", "live");
+  await expect(pane.frame.locator("#unread")).toHaveText("0unread");
+  await pane.setRecord(COLLECTION, "m1", INBOX[1].fields);
+  await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "data");
+});
+
 test("not set up: a missing collection says to open the sync tile", async ({ mountPane }) => {
   const pane = await mount(mountPane);
   const state = pane.frame.locator("#state");
@@ -200,23 +210,41 @@ test("error: the sync's message shows, and clears when the sync recovers", async
   await expect(state).toBeEmpty();
 });
 
-test("syncing and a stale sync: Syncing, then Paused", async ({ mountPane }) => {
-  const pane = await mount(mountPane, [status({ state: "syncing" }), ...INBOX.slice(1)]);
+test("a stale healthy sync is Paused, and a fresh one is Live again", async ({ mountPane }) => {
+  const pane = await mount(mountPane, [status({ lastSyncAt: ago(10) }), ...INBOX.slice(1)]);
   const live = pane.frame.locator("#live");
-  await expect(live).toHaveAttribute("data-live", "syncing");
-  await pane.setRecord(COLLECTION, "sync-status", { state: "ok", lastSyncAt: ago(10) });
   await expect(live).toHaveAttribute("data-live", "paused");
   await expect(live).toHaveText("Paused: the sync tile is closed");
   await pane.setRecord(COLLECTION, "sync-status", { lastSyncAt: ago(0) });
   await expect(live).toHaveAttribute("data-live", "live");
 });
 
+test("a sync that is open but failing says so, not that its tile is closed", async ({
+  mountPane,
+}) => {
+  // The last good sync was long ago: the sync tile is open, but every check fails.
+  const pane = await mount(mountPane, [
+    status({ state: "needs-login", lastSyncAt: ago(30) }),
+    ...INBOX.slice(1),
+  ]);
+  const live = pane.frame.locator("#live");
+  await expect(live).toHaveAttribute("data-live", "stopped");
+  await expect(live).toHaveText("Sync stopped: needs a login");
+  await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "needs-login");
+  await pane.setRecord(COLLECTION, "sync-status", {
+    state: "error",
+    message: "The server failed.",
+  });
+  await expect(live).toHaveText("Sync failing: it retries on its own");
+  await pane.setRecord(COLLECTION, "sync-status", { state: "ok", lastSyncAt: ago(0) });
+  await expect(live).toHaveAttribute("data-live", "live");
+});
+
 test("the tile subscribes only, writes text only, and declares records:read:own", async ({
   mountPane,
 }) => {
-  const source = readFileSync(PANE, "utf8");
+  const source = expectNoTokenIn(PANE);
   expect(source).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-  expect(source).not.toMatch(/authorization|bearer|access_token|api[_-]?key|password/i);
   expect(source).toContain('<meta name="codesense:capabilities" content="records:read:own" />');
   const pane = await mount(mountPane, INBOX);
   await expect(pane.frame.locator("#list li")).toHaveCount(3);

@@ -216,6 +216,8 @@
         return [...set].sort();
       }
       const sameList = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+      /** A message row stored without its headers, which a later check fills in. */
+      const lacksHeaders = (fields) => !fields.from && !fields.subject;
 
       // ---- Records ----
       // What the collection holds now, from the subscription: id -> fields.
@@ -284,8 +286,9 @@
         const unread = new Set(searchIds(unreadText).map((m) => m.id));
         const unreadCapped = /page_token|next page/i.test(unreadText) || unread.size >= UNREAD_CAP;
 
-        // Metadata, for new messages only.
-        const fresh = inbox.filter((m) => !rows.has(m.id));
+        // Metadata, for new messages and for rows stored without it (an id the batch answer left
+        // out, or a check with no batch tool).
+        const fresh = inbox.filter((m) => !rows.has(m.id) || lacksHeaders(rows.get(m.id)));
         let headers = new Map();
         if (fresh.length && batch) {
           const text = await call("get_gmail_messages_content_batch", {
@@ -317,6 +320,12 @@
           if (known.unread !== isUnread) patch.unread = isUnread;
           if (!sameList(known.labels, labels)) patch.labels = labels;
           if (!known.threadId && m.threadId) patch.threadId = m.threadId;
+          const h = lacksHeaders(known) && headers.get(m.id);
+          if (h && (h.from || h.subject)) {
+            patch.from = h.from || null;
+            patch.subject = h.subject || null;
+            patch.date = isoDate(h.date);
+          }
           if (Object.keys(patch).length) {
             await cs.records.setFields({ collection: COLLECTION, id: m.id, fields: patch });
             writes++;

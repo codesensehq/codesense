@@ -21,7 +21,7 @@ fields:
   labels: {}
   # The sync-status record.
   kind: { type: choice, allowed_values: [status] }
-  state: { type: choice, allowed_values: [ok, syncing, needs-login, needs-approval, needs-setup, error] }
+  state: { type: choice, allowed_values: [ok, needs-login, needs-approval, needs-setup, error] }
   message: { type: text }
   lastSyncAt: { type: text }
   unreadCount: { type: number }
