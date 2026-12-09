@@ -84,8 +84,9 @@ pub(crate) fn read_claude_config(path: &Path) -> Result<Value, String> {
     }
 }
 
-/// `name` as a hub id: lowercase, `a-z`, `0-9` and `-` only. `None` when nothing is left, and
-/// for `codesense` (the app's own server).
+/// `name` as a hub id: lowercase, `a-z`, `0-9` and `-` only, at most
+/// [`MAX_SERVER_ID_LEN`](crate::verbs::capabilities::MAX_SERVER_ID_LEN) characters. `None` when
+/// nothing is left, and for `codesense` (the app's own server).
 pub(crate) fn hub_id(name: &str) -> Option<String> {
     let mut id = String::new();
     for c in name.chars() {
@@ -95,7 +96,10 @@ pub(crate) fn hub_id(name: &str) -> Option<String> {
             id.push('-');
         }
     }
-    let id = id.trim_matches('-').to_string();
+    let id = id.trim_start_matches('-');
+    let id = id[..id.len().min(crate::verbs::capabilities::MAX_SERVER_ID_LEN)]
+        .trim_end_matches('-')
+        .to_string();
     (!id.is_empty() && id != "codesense").then_some(id)
 }
 

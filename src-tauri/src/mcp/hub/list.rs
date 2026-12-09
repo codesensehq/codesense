@@ -225,13 +225,6 @@ fn command_of(raw: &Raw, command: &str) -> Result<Command, String> {
     })
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
 pub(super) fn check_url(raw: &str) -> Result<(), String> {
     let url = url::Url::parse(raw).map_err(|_| "url is not a valid URL".to_string())?;
     let local = matches!(
@@ -264,8 +257,12 @@ fn entry(index: usize, value: serde_yaml::Value, seen: &mut Vec<String>) -> Entr
     let Some(id) = raw.id.clone() else {
         return bad(fallback, "entry has no id");
     };
-    if !valid_id(&id) {
-        return bad(id, "id may only use a-z, 0-9 and -");
+    // One grammar with the `mcp:call:<server>` capability, so every id a list holds can be granted.
+    if !crate::verbs::capabilities::valid_server_id(&id) {
+        return bad(
+            id,
+            "id must start with a-z or 0-9 and use only a-z, 0-9, _ and -, at most 64 characters",
+        );
     }
     if id == "codesense" {
         return bad(id, "id codesense is reserved");
