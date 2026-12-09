@@ -15,7 +15,7 @@ import {
   namedWorkspaceById,
   openNamedWorkspace,
   resetNamedWorkspacesForTests,
-  setDiscardedAgentsStopper,
+  setDeletedAgentsStopper,
   setNamedWorkspaceAgents,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -131,7 +131,7 @@ describe("delete", () => {
       { agentKey: "builtin/claude", cwd: "/ctx", sessionId: "s-1", launchedHere: true },
     ]);
     const stopped: string[] = [];
-    setDiscardedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.sessionId ?? "")));
+    setDeletedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.sessionId ?? "")));
 
     expect(await handleNamedWorkspaceRequest("delete", { id: phase, teamKey: TEAM })).toEqual({
       id: phase,

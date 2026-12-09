@@ -11,7 +11,7 @@ import {
   namedWorkspaceById,
   openNamedWorkspace,
   resetNamedWorkspacesForTests,
-  setDiscardedAgentsStopper,
+  setDeletedAgentsStopper,
   setNamedWorkspaceAgents,
   type NamedWorkspaceAgent,
 } from "@/shared/stores/named-workspaces";
@@ -68,7 +68,7 @@ describe("handleNamedWorkspaceRequest", () => {
       },
     ]);
     const stopped: NamedWorkspaceAgent[][] = [];
-    setDiscardedAgentsStopper((agents) => stopped.push(agents));
+    setDeletedAgentsStopper((agents) => stopped.push(agents));
     const closed = await handleNamedWorkspaceRequest("delete", { id });
     expect(closed).toEqual({ id, status: "deleted" });
     expect(namedWorkspaceById(id)).toBeUndefined();

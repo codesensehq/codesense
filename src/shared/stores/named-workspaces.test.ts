@@ -18,8 +18,8 @@ import {
   renameNamedWorkspace,
   resetNamedWorkspacesForTests,
   setNamedWorkspaceAgents,
-  setDiscardedAgentsStopper,
-  setDiscardedTabsDropper,
+  setDeletedAgentsStopper,
+  setDeletedTabsDropper,
   setNamedWorkspaceTabs,
   setNamedWorkspacesPersistence,
   TABS_SAVE_DELAY_MS,
@@ -106,7 +106,7 @@ describe("close", () => {
 
   it("closes a workspace created by an agent just the same, stopping nothing", async () => {
     const stopped: unknown[] = [];
-    setDiscardedAgentsStopper((agents) => stopped.push(...agents));
+    setDeletedAgentsStopper((agents) => stopped.push(...agents));
     const id = createNamedWorkspace({ createdBy: { agentSession: "s1" } });
     setNamedWorkspaceAgents(id, [{ ...AGENT, launchedHere: true }]);
     closeNamedWorkspace(id);
@@ -184,8 +184,8 @@ describe("rename, duplicate, delete", () => {
   it("delete stops only the agents launched into it and drops its tabs", async () => {
     const stopped: string[] = [];
     const dropped: string[] = [];
-    setDiscardedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.agentKey)));
-    setDiscardedTabsDropper((id) => dropped.push(id));
+    setDeletedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.agentKey)));
+    setDeletedTabsDropper((id) => dropped.push(id));
     const id = createNamedWorkspace({ createdBy: "person" });
     setNamedWorkspaceAgents(id, [
       { agentKey: "pip", cwd: "/repo", launchedHere: true },
@@ -303,7 +303,7 @@ describe("joined tabs", () => {
 
   it("closing a workspace keeps its tabs", async () => {
     const dropped: string[] = [];
-    setDiscardedTabsDropper((id) => dropped.push(id));
+    setDeletedTabsDropper((id) => dropped.push(id));
     const id = createNamedWorkspace({ name: "Kept", createdBy: "person" });
     setNamedWorkspaceTabs(id, TABS);
     closeNamedWorkspace(id);

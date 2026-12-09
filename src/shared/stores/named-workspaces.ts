@@ -377,7 +377,7 @@ export async function deleteNamedWorkspace(id: string): Promise<void> {
   await persistence.delete(id);
   entries.delete(id);
   emit();
-  stopAgents(agentsDiscardStops(entry.record));
+  stopAgents(agentsDeleteStops(entry.record));
   dropTabs(id);
 }
 
@@ -424,7 +424,7 @@ export function setNamedWorkspaceTabs(id: string, tabs: NamedWorkspaceTabs | und
 }
 
 /** The agents deleting this workspace would stop: only those launched into it. */
-export function agentsDiscardStops(row: Pick<NamedWorkspaceRow, "agents">): NamedWorkspaceAgent[] {
+export function agentsDeleteStops(row: Pick<NamedWorkspaceRow, "agents">): NamedWorkspaceAgent[] {
   return row.agents.filter((a) => a.launchedHere);
 }
 
@@ -449,12 +449,12 @@ export function setNamedWorkspacesPersistence(next: NamedWorkspacesPersistence):
 }
 
 /** Installs what stops the agents a deleted workspace launched. */
-export function setDiscardedAgentsStopper(stop: (agents: NamedWorkspaceAgent[]) => void): void {
+export function setDeletedAgentsStopper(stop: (agents: NamedWorkspaceAgent[]) => void): void {
   stopAgents = stop;
 }
 
 /** Installs what drops the tile tabs joined to a deleted workspace's tile. */
-export function setDiscardedTabsDropper(drop: (id: string) => void): void {
+export function setDeletedTabsDropper(drop: (id: string) => void): void {
   dropTabs = drop;
 }
 
