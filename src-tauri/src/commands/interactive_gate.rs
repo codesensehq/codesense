@@ -153,13 +153,6 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "workspace_close",
     "workspace_delete",
     "workspace_move",
-    "workspace_group_list",
-    "workspace_group_create",
-    "workspace_group_rename",
-    "workspace_group_set_members",
-    "workspace_group_add",
-    "workspace_group_remove",
-    "workspace_group_delete",
     "wv_spawn_worker",
     "wv_post_assertion",
     "wv_classify_action",
@@ -596,6 +589,28 @@ mod tests {
         // registered verb — the gate only admits a verb that is in this set.
         assert!(INTERACTIVE_VERBS.contains(&"close_workspace"));
         assert!(InteractiveGate::admit("close_workspace").is_ok());
+    }
+
+    /// Every interactive verb is a served MCP tool, so a removed tool leaves no stale entry. The
+    /// exceptions are the gate's non-MCP doors: wake delivery and the Weft dispatch bridge.
+    #[test]
+    fn every_interactive_verb_is_a_served_tool() {
+        const NOT_MCP: &[&str] = &["wake_deliver", "wv_dispatch_worker"];
+        const PUBLISH_ONLY: &[&str] = &[
+            "create_dashboard",
+            "publish_dashboard",
+            "unpublish_dashboard",
+            "share_dashboard",
+        ];
+        let router = crate::mcp::handler::CodesenseHandler::served_tool_router();
+        for name in INTERACTIVE_VERBS {
+            if NOT_MCP.contains(name)
+                || (!cfg!(feature = "dashboard-publish") && PUBLISH_ONLY.contains(name))
+            {
+                continue;
+            }
+            assert!(router.get(name).is_some(), "{name} is gated but not served");
+        }
     }
 
     fn literal_admit_calls(source: &str) -> Vec<(u32, String)> {
