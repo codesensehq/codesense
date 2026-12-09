@@ -550,7 +550,10 @@ To customize Inbox, Notes or the agent list, use the [built-in pane recipe](../a
 
 - A **dashboard** is an HTML file in team content, opened in CodeSense, or a **pane**: one HTML
   file in `<team>/panes/<id>.html` shown in the right pane.
-- Its scripts get `window.codesense`, a bridge to live app data and actions. Examples:
+- Its scripts get `window.codesense`, a bridge to live app data and actions. The bridge stays for
+  two things: live subscriptions and host-UI calls; agents do the same actions through the MCP
+  twin of each verb. See [what the bridge is for](../arc-i-dashboard-primitives/calling-codesense.html#what-for).
+  Examples:
   `codesense.queryContext(q)` and `subscribeContext(q, cb)` (context files by metadata),
   `codesense.sessions()` (live sessions), `codesense.agents()`, `codesense.routineResult({key})` (`key` is a `routines()` row's `id`),
   and `codesense.act(verb, args)` (`openWorkspace`, `runPrompt`, `runSkill`, `sendToSession`,

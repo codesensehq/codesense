@@ -746,15 +746,6 @@ export function AgentLaunchSheet({
               revealWhenListed(launchedHandle);
             }
           });
-        const where =
-          effective.where === "story"
-            ? launchMachine === LOCAL_MACHINE
-              ? effective.storyId.trim()
-              : `${effective.storyId.trim()} on ${labelOf(launchMachine)}`
-            : `${result.worktree?.created ? "new worktree " : ""}${result.worktree?.name ?? worktreeName}`;
-        toast.success(`${result.name ?? previewName} is starting in ${where}`, {
-          description: manager ? `Under ${manager.label}` : undefined,
-        });
         for (const w of result.warnings ?? []) toast.warning(w.message);
         onClose();
       })
