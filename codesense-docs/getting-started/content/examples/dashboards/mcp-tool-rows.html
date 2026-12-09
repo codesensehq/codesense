@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="dashboard" />
+    <!-- The one MCP server this tile calls. Keep it in step with SERVER below. In your Private
+         content it calls tools the server marks read-only or lists in read_tools; in team content
+         only the tools its team's config/mcp-servers.yml lists in read_tools for the server. -->
+    <meta name="codesense:capabilities" content="mcp:call:my-server" />
+    <!-- Example dashboard · MCP tool rows. A table of the rows one read tool of an MCP server
+         returns, through codesense.mcp.tools and codesense.mcp.call only. A starting point for a
+         server with no adapter of its own: set SERVER (and the capability above), and TOOL and
+         ARGS when the tile should not pick a list tool itself. The hub holds the login: this page
+         never sees a token. It shows metadata columns only, never a body or a secret field.
+         See handbook/guides/agent-builds-dashboard.md, "A tile over an MCP server". -->
+    <title>MCP tool rows</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--cs-bg); color: var(--cs-fg); }
+      body { font: 13px/1.5 var(--cs-font-sans); -webkit-font-smoothing: antialiased; }
+      .page { padding: 20px 24px 40px; max-width: 960px; }
+      header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+      h1 { font-size: 16px; margin: 0; }
+      .source { font: 11px var(--cs-font-mono); color: var(--cs-muted-fg); }
+      .spacer { flex: 1; }
+      .count { font-size: 12px; color: var(--cs-muted-fg); }
+      button {
+        font: 12px var(--cs-font-sans);
+        color: var(--cs-fg);
+        background: var(--cs-surface);
+        border: 1px solid var(--cs-border);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      button:disabled { opacity: 0.6; cursor: default; }
+      .wrap { border: 1px solid var(--cs-border); border-radius: var(--cs-radius-lg, 10px); overflow: auto; }
+      .wrap:has(tbody:empty) { display: none; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { text-align: left; padding: 6px 12px; border-top: 1px solid var(--cs-border); max-width: 28em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      thead th { border-top: 0; font-weight: 500; color: var(--cs-muted-fg); font-size: 12px; }
+      .state { padding: 16px; border: 1px dashed var(--cs-border); border-radius: var(--cs-radius-lg, 10px); color: var(--cs-muted-fg); margin-bottom: 12px; }
+      .state:empty { display: none; }
+      .state p { margin: 0; }
+      .state strong { color: var(--cs-fg); font-weight: 500; }
+      .state code { font: 12px var(--cs-font-mono); color: var(--cs-fg); }
+      .state.error strong { color: var(--cs-danger); }
+      .state ul { margin: 8px 0 0; padding-left: 18px; }
+      .state button { margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <h1 id="title">MCP tool rows</h1>
+        <span class="source" id="source"></span>
+        <span class="spacer"></span>
+        <span class="count" id="count" aria-live="polite"></span>
+        <button type="button" id="refresh">Refresh</button>
+      </header>
+      <div class="state" id="state" role="status"></div>
+      <div class="wrap">
+        <table aria-label="Rows the tool returned">
+          <thead><tr id="head"></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </div>
+    <script>
+      // Explicit page readiness keeps this example live when copied into a slot.
+      window.codesense?.ready?.();
+
+      // ---- Settings: what to read. Keep SERVER in step with the capability meta above. ----
+      // The server id from config/mcp-servers.yml (mcp_list shows it).
+      const SERVER = "my-server";
+      // The read tool to call. Empty: the first read-only tool named list_* or search_* that
+      // needs no arguments.
+      const TOOL = "";
+      // Arguments for TOOL, as its inputSchema asks.
+      const ARGS = {};
+      // Columns to show, by field name. Empty: the first few plain fields of the first row,
+      // leaving out bodies and secrets (HIDDEN).
+      const FIELDS = [];
+      const MAX_COLUMNS = 4;
+      const MAX_ROWS = 50;
+      // Field names never shown unless FIELDS names them: bodies, raw payloads and secrets.
+      const HIDDEN = /^(body|content|html|text|snippet|raw|payload|data)$|token|secret|password|credential|cookie/i;
+
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, cls, text) => {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined) node.textContent = String(text);
+        return node;
+      };
+
+      /** A state the tile shows instead of the rows. `kind` picks the words. */
+      class TileState extends Error {
+        constructor(kind, detail = "", tools) {
+          super(detail || kind);
+          this.kind = kind;
+          this.detail = detail;
+          this.tools = tools;
+        }
+      }
+
+      /** A typed error ({status:"error", error, message}) as the state the tile shows. */
+      function fromError(error) {
+        const message = String(error.message || "");
+        switch (error.error) {
+          case "needs-login":
+            return new TileState("needs-login", message);
+          case "unknown-server":
+            return new TileState("not-set-up", message);
+          case "not-granted":
+            return new TileState("not-granted", message);
+          case "tool-refused":
+            return new TileState("tool-refused", message);
+          case "timeout":
+            return new TileState("error", "The server did not answer in time.");
+          default:
+            // A command server the person has not approved answers upstream with the hub's
+            // approval message.
+            return /approv/i.test(message)
+              ? new TileState("needs-approval", message)
+              : new TileState("error", message || "The server failed.");
+        }
+      }
+
+      const textOf = (result) =>
+        ((result && result.content) || [])
+          .filter((block) => block && block.type === "text")
+          .map((block) => block.text)
+          .join("\n");
+      const firstLine = (text) => (String(text).split("\n").find((l) => l.trim()) || "The tool failed.").slice(0, 200);
+
+      /** The tool to call: TOOL, or the first read-only list_* / search_* tool with no
+       *  required arguments. */
+      function pickTool(tools) {
+        if (TOOL) {
+          const named = tools.find((t) => t.name === TOOL);
+          if (!named) throw new TileState("pick-tool", `${SERVER} lists no ${TOOL} tool.`, tools);
+          return named;
+        }
+        const required = (t) => (t.inputSchema && t.inputSchema.required) || [];
+        const pick = tools.find((t) => t.readOnly && /^(list|search)_/.test(t.name) && !required(t).length);
+        if (!pick) throw new TileState("pick-tool", "", tools);
+        return pick;
+      }
+
+      /** The rows in a tool's answer: structured content first, then JSON text, then text lines. */
+      function rowsOf(result) {
+        const fromValue = (value) => {
+          if (Array.isArray(value)) return value;
+          if (!value || typeof value !== "object") return null;
+          if (Array.isArray(value.result)) return value.result;
+          const list = Object.values(value).find((v) => Array.isArray(v) && v.every((r) => r && typeof r === "object"));
+          return list || null;
+        };
+        const structured = fromValue(result && result.structuredContent);
+        if (structured) return structured;
+        const text = textOf(result);
+        try {
+          const parsed = fromValue(JSON.parse(text));
+          if (parsed) return parsed;
+        } catch {
+          // Not JSON: one row per line.
+        }
+        return text
+          .split("\n")
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .map((line) => ({ line }));
+      }
+
+      const plain = (value) => value === null || ["string", "number", "boolean"].includes(typeof value);
+      function columnsOf(rows) {
+        if (FIELDS.length) return FIELDS;
+        const first = rows.find((r) => r && typeof r === "object") || {};
+        return Object.keys(first)
+          .filter((key) => !HIDDEN.test(key) && plain(first[key]))
+          .slice(0, MAX_COLUMNS);
+      }
+      const cell = (value) => (value === null || value === undefined ? "" : plain(value) ? String(value).slice(0, 200) : "…");
+
+      // ---- Rendering: text only, never innerHTML with server text. ----
+      function showState(kind, detail, retry, tools) {
+        const box = $("state");
+        box.className = kind === "error" ? "state error" : "state";
+        box.dataset.state = kind;
+        box.replaceChildren();
+        const say = (lead, ...rest) => {
+          const p = el("p");
+          p.append(el("strong", "", lead), ...rest);
+          box.append(p);
+        };
+        const code = (text) => el("code", "", text);
+        switch (kind) {
+          case "loading":
+            box.textContent = "Loading…";
+            break;
+          case "empty":
+            box.textContent = "The tool returned no rows.";
+            break;
+          case "needs-login":
+            say(`Log in to ${SERVER}: `, "ask an agent to run ", code(`mcp_login ${SERVER}`), ".");
+            break;
+          case "needs-approval":
+            say(`Approve ${SERVER}: `, "ask an agent to run ", code(`mcp_approve ${SERVER}`), ".");
+            break;
+          case "not-set-up":
+            say(`${SERVER} is not set up. `, "Add it to ", code("config/mcp-servers.yml"), ", or set SERVER at the top of this tile.");
+            break;
+          case "not-granted":
+            say("This tile may not call the server. ", "Keep it in your Private or team content, not a message, with ", code(`mcp:call:${SERVER}`), " in its capabilities.");
+            break;
+          case "tool-refused":
+            say(`${SERVER} refused the tool. `, detail || "List it in the server's read_tools.");
+            break;
+          case "pick-tool": {
+            say("Set TOOL ", "at the top of this tile to one of these read tools", detail ? ` (${detail})` : "", ":");
+            const list = el("ul");
+            for (const t of (tools || []).filter((t) => t.readOnly).slice(0, 20)) list.append(el("li", "", t.name));
+            if (!list.childElementCount) list.append(el("li", "", "The server lists no read-only tool. Add one to read_tools."));
+            box.append(list);
+            break;
+          }
+          default:
+            say("Could not load the rows. ", detail || "");
+        }
+        if (retry) {
+          const again = el("button", "", "Retry");
+          again.type = "button";
+          again.addEventListener("click", load);
+          box.append(again);
+        }
+      }
+
+      function render(rows) {
+        const shown = rows.slice(0, MAX_ROWS);
+        const columns = columnsOf(shown);
+        $("head").replaceChildren(...columns.map((c) => el("th", "", c)));
+        $("rows").replaceChildren(
+          ...shown.map((row) => {
+            const tr = el("tr");
+            for (const c of columns) {
+              const td = el("td", "", cell(row && row[c]));
+              td.title = td.textContent;
+              tr.append(td);
+            }
+            return tr;
+          }),
+        );
+        $("count").textContent = rows.length > shown.length ? `${shown.length} of ${rows.length}` : `${rows.length}`;
+        if (shown.length) {
+          $("state").replaceChildren();
+          $("state").dataset.state = "data";
+        } else showState("empty");
+      }
+
+      let generation = 0;
+      async function load() {
+        const mine = ++generation;
+        const button = $("refresh");
+        button.disabled = true;
+        $("head").replaceChildren();
+        $("rows").replaceChildren();
+        $("count").textContent = "";
+        $("source").textContent = SERVER;
+        try {
+          if (!window.codesense || !window.codesense.mcp) {
+            throw new TileState("error", "Open this in CodeSense; an older app has no codesense.mcp.");
+          }
+          showState("loading");
+          const listed = await window.codesense.mcp.tools(SERVER);
+          if (listed && listed.status === "error") throw fromError(listed);
+          const tool = pickTool((listed && listed.tools) || []);
+          $("source").textContent = `${tool.name} · ${SERVER}`;
+          const result = await window.codesense.mcp.call(SERVER, tool.name, ARGS);
+          if (result && result.status === "error") throw fromError(result);
+          if (result && result.isError) throw new TileState("error", firstLine(textOf(result)));
+          if (mine === generation) render(rowsOf(result));
+        } catch (error) {
+          if (mine !== generation) return;
+          const state = error instanceof TileState ? error : new TileState("error", error.message);
+          const detail = ["error", "pick-tool", "tool-refused"].includes(state.kind) ? state.detail : "";
+          showState(state.kind, detail, state.kind !== "pick-tool", state.tools);
+        } finally {
+          if (mine === generation) button.disabled = false;
+        }
+      }
+
+      $("refresh").addEventListener("click", load);
+      // Loads on open and on Refresh only: no polling.
+      load();
+    </script>
+  </body>
+</html>
