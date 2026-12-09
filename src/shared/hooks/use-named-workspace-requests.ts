@@ -3,9 +3,12 @@ import { useEffect } from "react";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 
 import { handleFileRequest } from "@/features/viewer/lib/file-ops";
-import { runningInNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
+import {
+  deleteNamedWorkspaceTile,
+  runningInNamedWorkspace,
+} from "@/features/viewer/lib/named-workspaces-app";
 import { handleTileGroupRequest } from "@/features/viewer/lib/tile-group-requests";
-import { handleWorkspaceRequest } from "@/features/viewer/lib/workspace-requests";
+import { handleWorkspaceRequest, teamOf } from "@/features/viewer/lib/workspace-requests";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { logger } from "@/shared/lib/logger";
@@ -108,7 +111,11 @@ export async function handleNamedWorkspaceRequest(
     case "delete": {
       const row = rowOf(args.id);
       if (isForemanWorkspaceId(row.id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
-      await deleteNamedWorkspace(row.id);
+      // As the Workspaces list deletes: an open one closes, the agents launched into it stop,
+      // and its child workspaces move up a level.
+      await deleteNamedWorkspaceTile(teamOf(args), row.id);
+      // With tiles off nothing is open to close: the record still goes.
+      if (namedWorkspaceById(row.id)) await deleteNamedWorkspace(row.id);
       return { id: row.id, status: "deleted" };
     }
     default:

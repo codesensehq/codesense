@@ -7,12 +7,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/tauri/commands", () => ({ resolveNamedWorkspaceRequest: vi.fn() }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 
 import { handleNamedWorkspaceRequest } from "@/shared/hooks/use-named-workspace-requests";
 import {
   createNamedWorkspace,
   namedWorkspaceById,
+  openNamedWorkspace,
   resetNamedWorkspacesForTests,
+  setDiscardedAgentsStopper,
+  setNamedWorkspaceAgents,
 } from "@/shared/stores/named-workspaces";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -109,5 +113,34 @@ describe("routing", () => {
     const other = await openWorkspace("Other");
     await move(id, other);
     expect(namedWorkspaceById(id)).toMatchObject({ name: "Mine", createdBy: "person" });
+  });
+});
+
+describe("delete", () => {
+  it("closes an open workspace, stops its agents and moves its children up a level", async () => {
+    const hide = vi.fn();
+    useViewerStore.setState({ requestCloseWorkspace: hide });
+    const project = await openWorkspace("Project");
+    const phase = await openWorkspace("Phase", project);
+    const task = await openWorkspace("Task", phase);
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: phase, kind: "named" } as never] },
+    });
+    openNamedWorkspace(phase);
+    setNamedWorkspaceAgents(phase, [
+      { agentKey: "builtin/claude", cwd: "/ctx", sessionId: "s-1", launchedHere: true },
+    ]);
+    const stopped: string[] = [];
+    setDiscardedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.sessionId ?? "")));
+
+    expect(await handleNamedWorkspaceRequest("delete", { id: phase, teamKey: TEAM })).toEqual({
+      id: phase,
+      status: "deleted",
+    });
+    expect(hide).toHaveBeenCalledWith(TEAM, phase);
+    expect(namedWorkspaceById(phase)).toBeUndefined();
+    expect(stopped).toEqual(["s-1"]);
+    expect(parents()[task]).toBe(project);
+    expect(parents()).not.toHaveProperty(phase);
   });
 });
