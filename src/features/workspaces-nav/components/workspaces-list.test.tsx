@@ -134,7 +134,7 @@ describe("a story workspace with agents", () => {
     expect(screen.getByRole("button", { name: "Open it" })).toBeInTheDocument();
   });
 
-  it("says 'No tiles' only once the layout is read and holds none", () => {
+  it("drops the chevron, and says nothing, once the layout is read and holds no tiles", () => {
     const ws = storyWs("story-3");
     seedStrip([ws]);
     render(<WorkspacesList teamKey={TEAM} />);
@@ -152,7 +152,13 @@ describe("a story workspace with agents", () => {
         },
       }),
     );
-    expect(screen.getByText("No tiles")).toBeInTheDocument();
+    // Nothing to open: no "No tiles" line, no chevron, and the row is not an open/closed item.
+    expect(screen.queryByText("No tiles")).toBeNull();
+    expect(screen.queryByRole("button", { name: /story-3's tiles$/ })).toBeNull();
+    expect(screen.queryByRole("group", { name: "story-3's tiles" })).toBeNull();
+    expect(
+      document.querySelector(`[data-workspace-row="${ws.id}"]`)?.closest("[role=treeitem]"),
+    ).not.toHaveAttribute("aria-expanded");
   });
 });
 
