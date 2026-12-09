@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The one tab bar every tile shows, with one tab or five: each tab's kind icon, its name and an
- * optional team chip, then + New tab, then the active tab's own controls, ⋯ and ✕. Built from
+ * optional team chip, then + New tab, then the active tab's own controls, ⋯ and the active tab's
+ * ✕. It is the second of a group's three chrome levels (SV-TW-331): the group's name, –, expand
+ * and × are its header's (`tile-group-header.tsx`), above it, never the bar's. Built from
  * `TerminalTabBar`'s strip (the tablist keys, middle-click close, drag to reorder, the press that
  * never starts a tile drag) for any kind. The bar is a sibling of the tile's body, so a tab
  * added or closed redraws the bar only.
@@ -36,10 +38,6 @@
  * a rename request for it (F2, its menu's Rename…; `requestTabRename`), opens the edit with the
  * text selected. Return keeps the new name and Esc the old one, focus back on the tab; clicking
  * away keeps it too.
- *
- * With `onRenameGroup`, the tile's group name edits the same way: a double-click on the bar's empty
- * part, or a rename request for `groupRequestId` (its ⋯ menu's Rename group…), opens the edit in
- * the bar's empty part with the name from `groupName`. An empty name asks for the default back.
  */
 import {
   useEffect,
@@ -61,7 +59,6 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Minus,
   PanelLeft,
   PanelRight,
   Plus,
@@ -159,17 +156,6 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
-  /** – before □ and ×: parks the whole tile in the bottom bar. Unset, no button. */
-  onMinimize?: () => void;
-  /** With `onMinimize`, false draws – disabled: the group is the only one, which stays drawn. */
-  canMinimize?: boolean;
-  /** □ / ⧉ before ×: expands the whole tile over its area, or restores it when `maximized`.
-   *  Unset, no button; with `canMaximize` false it is disabled (nothing else to hide). */
-  onMaximize?: () => void;
-  maximized?: boolean;
-  canMaximize?: boolean;
-  /** ×: closes the whole tile, all its tabs. Unset, × closes the active tab. */
-  onCloseGroup?: () => void;
   /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
    *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
@@ -180,8 +166,6 @@ export interface TileTabBarProps {
   /** Before the tabs: a control the bar's place owns (an area's workspace ▾ on the tile that
    *  carries it; the file area's + Workspace while no workspace is open). Unset, nothing. */
   leading?: ReactNode;
-  /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
-  identity?: ReactNode;
   /** The active tab's own controls, at the right before ⋯. */
   controls?: ReactNode;
   /** A tab's menu items, for ⋯ (the active tab) and a right-click on any tab. Unset or
@@ -223,12 +207,11 @@ export interface TileTabBarProps {
     /** The column's own rows (`DropdownMenuItem`s) at the end of ⋯, after the active tab's. */
     menu?: ReactNode;
   };
-  /** The group's name now, read when its edit opens. Set with `onRenameGroup`. */
-  groupName?: () => string;
-  /** Renames the group; returns why it can't, else null. Unset, the group has no rename. */
-  onRenameGroup?: (name: string) => string | null;
-  /** The id a rename request for the group names (`groupRequestIdOf`, in `tile-group-names.ts`). */
+  /** The id a rename request for the tile's group names (`groupRequestIdOf`): a request for it
+   *  (the ⋯ menu's Rename group…) calls `onRenameGroupRequest` once the menu has closed, so the
+   *  group's header opens its edit with focus kept. */
   groupRequestId?: string;
+  onRenameGroupRequest?: () => void;
 }
 
 /** The gap between a column bar's pills, and before its "+N". */
@@ -277,18 +260,11 @@ export function TileTabBar({
   activeKey,
   onSelect,
   onClose,
-  onMinimize,
-  onMaximize,
-  maximized = false,
-  canMaximize = true,
-  canMinimize = true,
-  onCloseGroup,
   onNewTab,
   newTabMenu,
   newTabOpen = false,
   onNewTabOpenChange,
   leading,
-  identity,
   controls,
   menuOf,
   tileMenu,
@@ -300,9 +276,8 @@ export function TileTabBar({
   canRename = () => true,
   onRevealTab,
   column,
-  groupName,
-  onRenameGroup,
   groupRequestId,
+  onRenameGroupRequest,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
   const plusRef = useRef<HTMLButtonElement>(null);
@@ -382,7 +357,6 @@ export function TileTabBar({
   // fold: its controls drop first (each narrow-aware control reads the bar's fit), then its tabs.
   const narrow = !fit.folders;
   const foldExpand = narrow ? column?.expand : undefined;
-  const maximizeLabel = maximized ? "Restore tile group" : "Maximize tile group";
   const menu =
     (hide && hideInMenu) || foldExpand ? (
       <>
@@ -421,7 +395,7 @@ export function TileTabBar({
   const [refocusKey, setRefocusKey] = useState<string | null>(null);
   const renames = (key: string) => !!onRename && canRename(key);
   const startRename = (key: string) => {
-    if (groupRenames && key === groupRequestId) setEditingGroup(true);
+    if (groupRenames && key === groupRequestId) onRenameGroupRequest?.();
     else if (renames(key)) setEditingKey(key);
   };
   const endRename = (key: string, refocus: boolean) => {
@@ -436,8 +410,7 @@ export function TileTabBar({
   // A rename request (F2, a menu's Rename…) for a tab of this bar opens its edit, once.
   const tabKeys = allTabs.map((t) => t.key).join("\n");
   const takesRenames = !!onRename;
-  const [editingGroup, setEditingGroup] = useState(false);
-  const groupRenames = !!onRenameGroup && !!groupRequestId;
+  const groupRenames = !!onRenameGroupRequest && !!groupRequestId;
   useEffect(() => {
     if (!takesRenames && !groupRenames) return;
     const keys = new Set(takesRenames ? tabKeys.split("\n") : []);
@@ -614,13 +587,6 @@ export function TileTabBar({
         const onControl = (e.target as Element).closest("button, a, input, [role='menuitem']");
         if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
       }}
-      // A double-click on the bar's empty part renames the group; on a tab's name, the tab.
-      onDoubleClick={(e) => {
-        if (!groupRenames) return;
-        if ((e.target as Element).closest("button, a, input, [role='tab'], [role='menuitem']"))
-          return;
-        setEditingGroup(true);
-      }}
     >
       {leading}
       {/* A column bar's pills and +N take what its controls leave; a tile's bar lays them out
@@ -715,7 +681,7 @@ export function TileTabBar({
                       ? { borderColor: "var(--cs-tab-border, var(--border))" }
                       : undefined
                   }
-                  className={`flex min-w-0 items-center gap-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
+                  className={`flex min-w-0 items-center gap-1.5 overflow-hidden text-xs transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 ${
                     column
                       ? // Main's viewer tabs: the active one joins the file below it.
                         `pl-3 pr-7 ${
@@ -921,21 +887,6 @@ export function TileTabBar({
         </DropdownMenu>
       )}
       {column && newTab}
-      {editingGroup && onRenameGroup && (
-        <GroupNameField
-          name={groupName?.() ?? ""}
-          onRename={onRenameGroup}
-          onEnd={() => setEditingGroup(false)}
-        />
-      )}
-      {identity && (
-        <span
-          data-tile-identity=""
-          className="flex min-w-0 items-center text-xs text-muted-foreground"
-        >
-          {identity}
-        </span>
-      )}
       <div
         data-tile-controls=""
         className={`ml-auto flex gap-0.5 ${column ? "mb-1 min-w-0 items-center self-end" : "flex-shrink-0 items-center self-center"}`}
@@ -1001,54 +952,16 @@ export function TileTabBar({
             </button>
           </InfoTip>
         )}
-        {onMinimize && (
-          <button
-            type="button"
-            aria-label="Minimize tile group"
-            title={canMinimize ? "Minimize tile group" : "The only group stays shown"}
-            disabled={!canMinimize}
-            onClick={onMinimize}
-            className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
-          >
-            <Minus size={ICON_SIZE} />
-          </button>
-        )}
-        {onMaximize && (
-          <button
-            type="button"
-            aria-label={maximizeLabel}
-            title={canMaximize ? maximizeLabel : "Nothing else to hide"}
-            aria-pressed={maximized}
-            disabled={!canMaximize}
-            onClick={onMaximize}
-            className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
-          >
-            {maximized ? <Minimize2 size={ICON_SIZE} /> : <Maximize2 size={ICON_SIZE} />}
-          </button>
-        )}
         {/* A column bar's active pill carries its own ✕. */}
-        {onCloseGroup && !column ? (
+        {active && !column && (
           <button
             type="button"
-            aria-label="Close tile group"
-            title="Close tile group"
-            onClick={onCloseGroup}
+            aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
+            onClick={() => onClose(active.key)}
             className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           >
-            <X size={ICON_SIZE} />
+            {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
           </button>
-        ) : (
-          active &&
-          !column && (
-            <button
-              type="button"
-              aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
-              onClick={() => onClose(active.key)}
-              className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-            >
-              {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
-            </button>
-          )
         )}
       </div>
     </div>
@@ -1084,39 +997,6 @@ function RenameField({
           onEnd(byKey.current);
         }}
         onCancel={() => onEnd(byKey.current)}
-      />
-    </span>
-  );
-}
-
-/** A group's name being edited, in the bar's empty part: Return keeps it, Esc and a click away
- *  leave it as it was; an empty name asks for the default back. */
-function GroupNameField({
-  name,
-  onRename,
-  onEnd,
-}: {
-  name: string;
-  onRename(name: string): string | null;
-  onEnd(): void;
-}) {
-  return (
-    <span
-      data-tile-group-name=""
-      className="flex h-6 min-w-[120px] max-w-64 flex-1 items-center px-2 text-xs"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <InlineRename
-        value={name}
-        ariaLabel="Group name"
-        allowEmpty
-        className="w-full min-w-[40px] rounded bg-background/60 px-1 text-xs text-inherit outline-none ring-1 ring-border"
-        onSubmit={async (next) => {
-          const problem = onRename(next);
-          if (!problem) onEnd();
-          return problem;
-        }}
-        onCancel={onEnd}
       />
     </span>
   );

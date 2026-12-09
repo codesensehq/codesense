@@ -53,13 +53,16 @@ async function share(page: Page, percent: number) {
 /** The agent group's bar: the tab bar under `content`'s header. */
 const frame = (page: Page) => page.locator(`[data-tile-frame="${CONTENT}"]`).first();
 const controls = (page: Page) => frame(page).locator("[data-tile-controls]");
+/** The group's header: –, the box and × live there, not in the tab row (SV-TW-331). */
+const header = (page: Page) => frame(page).locator("[data-tile-group-header]");
 const chatCli = (page: Page) => controls(page).getByRole("radiogroup", { name: "Chat or CLI" });
-const chip = (page: Page) => page.locator("[data-tile-expand-chip]");
+/** The expanded group's box, pressed: no chip says what is hidden. */
+const chip = (page: Page) => page.locator('[data-tile-group-expand][aria-pressed="true"]');
 const width = async (page: Page) => (await frame(page).boundingBox())?.width ?? 0;
 
-/** –, □ (⧉ while `maximized`) and × all show, in that order, inside the group's frame. */
+/** –, the box (Restore while `maximized`) and × all show, in that order, in the group's header. */
 async function expectThree(page: Page, maximized = false) {
-  const cluster = controls(page);
+  const cluster = header(page);
   const buttons = [
     cluster.getByRole("button", { name: "Minimize tile group" }),
     cluster.getByRole("button", { name: maximized ? "Restore tile group" : "Maximize tile group" }),
@@ -103,17 +106,17 @@ test("□ on a workspace's agent group fills the area, and ⧉ restores it @p0",
   await expect.poll(() => width(page)).toBeLessThan(700);
   const before = await width(page);
 
-  await controls(page).getByRole("button", { name: "Maximize tile group" }).click();
+  await header(page).getByRole("button", { name: "Maximize tile group" }).click();
   await expect(chip(page)).toBeVisible();
   await expect(scratch).toBeHidden();
   await expect.poll(() => width(page)).toBeGreaterThan(before * 1.5);
   await expectThree(page, true);
-  await expect(controls(page).getByRole("button", { name: "Restore tile group" })).toHaveAttribute(
+  await expect(header(page).getByRole("button", { name: "Restore tile group" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
 
-  await controls(page).getByRole("button", { name: "Restore tile group" }).click();
+  await header(page).getByRole("button", { name: "Restore tile group" }).click();
   await expect(chip(page)).toHaveCount(0);
   await expect(scratch).toBeVisible();
   await expect.poll(() => width(page)).toBeLessThan(before + 2);

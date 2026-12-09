@@ -227,7 +227,7 @@ describe("the tile menu's Swap with and Even out sizes", () => {
 
   afterEach(restorePlatform);
 
-  it("lists Swap with, the note directly under it, then Even out sizes with ⌥⌘=", () => {
+  it("lists Swap with, the note directly under it, then Even out sizes with ⌥⌘= and Undo layout change", () => {
     setPlatform("MacIntel");
     moves.swapRows = [swapRow("notes.md", "left")];
     menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
@@ -241,8 +241,12 @@ describe("the tile menu's Swap with and Even out sizes", () => {
     const even = screen.getByRole("menuitem", { name: "Even out sizes" });
     expect(note.nextElementSibling).toBe(even);
     expect(even.textContent).toMatch(/⌘⌥=$/);
+    // Undo layout change follows, with its key: no status line offers it any more (SV-TW-331).
+    const undo = screen.getByRole("menuitem", { name: "Undo layout change" });
+    expect(even.nextElementSibling).toBe(undo);
+    expect(undo.textContent).toMatch(/⌘⌥Z$/);
     const minimize = screen.getByRole("menuitem", { name: "Minimize group" });
-    expect(even.nextElementSibling).toBe(minimize);
+    expect(undo.nextElementSibling).toBe(minimize);
     expect(minimize.textContent).toMatch(/⌘⇧⌥M$/);
     const close = screen.getByRole("menuitem", { name: "Close tile" });
     expect(minimize.nextElementSibling).toBe(close);

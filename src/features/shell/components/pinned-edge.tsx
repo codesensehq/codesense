@@ -570,10 +570,12 @@ export function PinnedEdge() {
   return <BarEdge shown={edge === true} />;
 }
 
-/** The right bar's rail, drawn while `shown`. */
+/** The right bar's rail, drawn while `shown` and the right pane is open: hidden (⌘J, the ▾ panel
+ *  menu), the pane shows no icons at all (SV-TW-331), and ⌘J or the menu is the way back. */
 function BarEdge({ shown }: { shown: boolean }) {
   const org = useOrgStore((s) => s.activeOrgSlug);
   const teamKey = useActiveTeamKey();
+  const paneOpen = useViewerStore((s) => s.rightPaneOpen);
   const pins = usePinnedEdge((s) => s.pins);
   const placed = usePlacedAmong(teamKey, pins);
   // The pin's badge reads the count only while the Inbox is pinned; the title bar's count reads
@@ -596,7 +598,7 @@ function BarEdge({ shown }: { shown: boolean }) {
   }, [shown, org]);
 
   // With no org there are no pins to read or keep, so there is no rail and no toggle.
-  if (!shown || org === null) return null;
+  if (!shown || org === null || !paneOpen) return null;
   return (
     <PinStrip
       placed={placed}

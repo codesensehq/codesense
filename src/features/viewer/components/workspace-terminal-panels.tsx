@@ -33,7 +33,6 @@ import {
   getBackgroundSetupStepOutput,
   getViewerState,
   selectActiveTerminalTab,
-  selectExpandedWorkspaceId,
 } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import type {
   TerminalTab,
@@ -314,14 +313,6 @@ interface TileFrameHost {
 }
 
 const TileFrameHostContext = createContext<TileFrameHost | null>(null);
-
-/** The tile chrome's zoom: the expanded tile goes back to the grid; any other tile is focused
- *  and expanded. */
-function toggleTileZoom(teamKey: string, tileId: string): void {
-  const s = getViewerState();
-  if (selectExpandedWorkspaceId(s, teamKey) === tileId) s.setCliExpanded(false);
-  else s.expandWorkspace(teamKey, tileId);
-}
 
 export function WorkspaceTerminalPanels({
   teamKey,
@@ -1142,14 +1133,6 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
             onHideTile={() => hideWorkspace(teamKey, ws.id)}
             onCloseTile={() => void closeWorkspace(teamKey, ws.id)}
             onFocusTile={focusTileFromChrome}
-            onToggleZoom={
-              split
-                ? () => {
-                    focusTile();
-                    toggleTileZoom(teamKey, ws.id);
-                  }
-                : undefined
-            }
             isZoomed={isZoomed}
             hiddenTileCount={view.hiddenTileCount}
             hiddenAttentionScope={isZoomed ? { teamKey, wsIds: view.hiddenTileIds } : undefined}

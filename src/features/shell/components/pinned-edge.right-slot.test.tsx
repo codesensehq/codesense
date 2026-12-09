@@ -169,6 +169,8 @@ describe("with the right slot turned off again", () => {
     expect(document.querySelector("[data-pin]")).toBeNull();
     right.on = false;
     act(() => useViewerStore.getState().applyLayout({ kind: "rightSlot", on: false }));
+    // The rail draws only while the right pane is open (SV-TW-331).
+    act(() => useViewerStore.setState({ rightPaneOpen: true }));
     await waitFor(() => expect(document.querySelector("[data-right-bar-toggle]")).not.toBeNull());
     const rail = await screen.findByRole("complementary", { name: "Pinned" });
     const placed = await within(rail).findByRole("button", { name: /README\.md, pinned, open/ });

@@ -37,6 +37,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 const DASHBOARD = "dashboard:built-in:acme/usage";
 const STORY = "story-page:DEMO-1";
@@ -46,6 +47,8 @@ const edge = () => screen.findByRole("complementary", { name: "Pinned" });
 beforeEach(() => {
   resetWorld();
   resetStatusLineForTests();
+  // The rail draws only while the right pane is open (SV-TW-331).
+  useViewerStore.setState({ rightPaneOpen: true });
 });
 
 describe("the default edge", () => {

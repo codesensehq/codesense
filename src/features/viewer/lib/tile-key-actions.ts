@@ -28,8 +28,7 @@ import {
   useTileGroupNames,
 } from "@/features/viewer/lib/tile-group-names";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { postStatusLine, statusLinePosts } from "@/shared/stores/status-line-store";
+import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useTileExpand } from "@/shared/stores/tile-expand";
@@ -148,8 +147,6 @@ export function tileKeysOn(): boolean {
 export function resetTileKeysForTests(): void {
   flag = false;
   read = null;
-  clearTimeout(pendingOffer);
-  pendingOffer = undefined;
 }
 
 type Cells = TileLayout["cells"];
@@ -217,7 +214,7 @@ function scopeOf(
   const candidates = [
     focusedCellInDom(cells),
     focusOfTeam(useTileFocus.getState().byTeam, scopeId).focused,
-    s.activeWorkspace[teamKey] ?? null,
+    s.activeWorkspace?.[teamKey] ?? null,
   ];
   return {
     id: scopeId,
@@ -301,57 +298,11 @@ function snapshot(scope: KeyScope, layout: TileLayout): LayoutSnapshot {
   return { key: scope.layoutKey, tree: layout.tree, tabs, ...names, ...shown };
 }
 
-/** The person's layout gestures whose step the status line offers to undo. */
-const OFFERS_UNDO: ReadonlySet<string> = new Set([
-  "tile.joinSplit",
-  "tab.reorder",
-  "tile.closeKey",
-  "tile.moveTo",
-  "tile.splitRight",
-  "tile.splitDown",
-  "tile.dragJoin",
-  "tile.dragSplit",
-  "tile.dragReorder",
-  "tile.dragSwap",
-  "tile.resize",
-  "sizes.swap",
-  "sizes.evenOut",
-  "sizes.closeTile",
-  "layout.preset",
-]);
-
 const PERSON: LayoutActor = { kind: "person" };
 
-/** The key of the layout's status line, the Undo offer and an undo's "Nothing to" reply alike:
- *  each replaces the other, so a reply never waits behind an offer, nor comes back after it. */
+/** The key of an undo's "Nothing to" reply on the status line. No "Layout changed · Undo" line
+ *  follows a layout step any more (SV-TW-331): ⌥⌘Z and the group's ⋯ menu undo it. */
 const LAYOUT_UNDO_LINE = "tiles-layout-undo";
-
-/** The Undo offer waiting for its turn: a newer change's offer replaces it. */
-let pendingOffer: ReturnType<typeof setTimeout> | undefined;
-
-/**
- * Offers Undo (⌥⌘Z) for 10 s on the status line after a person's layout step in `scopeId`,
- * once the gesture is done: a gesture that says what it did, with its own Undo (a drop, a
- * removed tile), posts first and this offer stays out of its way.
- */
-function offerLayoutUndo(scopeId: TileScopeId): void {
-  const posts = statusLinePosts();
-  clearTimeout(pendingOffer);
-  pendingOffer = setTimeout(() => {
-    pendingOffer = undefined;
-    if (statusLinePosts() !== posts) return;
-    postStatusLine({
-      key: LAYOUT_UNDO_LINE,
-      kind: "undo",
-      text: "Layout changed",
-      action: {
-        label: "Undo",
-        keyHint: formatKeystrokeDisplay("CmdOrCtrl+Alt+Z"),
-        run: () => void undoTileLayout(scopeId),
-      },
-    });
-  });
-}
 
 /** Commits `next` over `scope`'s layout, with `closes` (closed-list ops) in the same commit,
  *  and unless `record` is false records it once for undo, by `by` (the person by default).
@@ -381,10 +332,7 @@ function commit(
   }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
-  const recorded = record && recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), by);
-  if (recorded && by.kind === "person" && "gesture" in cause && OFFERS_UNDO.has(cause.gesture)) {
-    offerLayoutUndo(scope.id);
-  }
+  if (record) recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), by);
   return true;
 }
 
@@ -439,9 +387,7 @@ export function resizeTileSplit(
   } else if (target.kind === "workspace") {
     store.setWorkspaceNodeSizes(target.workspaceKey, path, sizes, cause);
   } else return false;
-  const recorded = record && recordTileLayoutChange(scopeId, before);
-  if (recorded) offerLayoutUndo(scopeId);
-  return recorded;
+  return record && recordTileLayoutChange(scopeId, before);
 }
 
 /**
@@ -555,6 +501,31 @@ export function toggleTileExpand(
   return true;
 }
 
+/**
+ * ⇧⌘M: expands the tile group that holds the focus, or restores it, as the group header's box
+ * does: the same call, naming the group's cell. The focus may be on a tile of the team's tree, in
+ * a workspace leaf's own terminals or chat, or anywhere in a workspace's own tree: the group is
+ * the leaf of the team's tree that holds it, so the key never expands a cell inside the group.
+ * A workspace shown in a slot area, whose own tree is the area's, expands the focused group of
+ * that tree, the area's. ⌃⇧⌘ arrows (`mode`) span the row or column the same way. False with the
+ * flag off, no tile on screen, or nothing to hide.
+ */
+export function toggleFocusedGroupExpand(mode: TileViewMode = "fill"): boolean {
+  const scopeId = scopeOfFocusedCell();
+  const teamKey = teamOfScope(scopeId);
+  if (isWorkspaceScopeId(scopeId)) {
+    const ws = resolveScope(useViewerStore.getState(), scopeId);
+    if (!ws?.workspaceId) return false;
+    const team = scopeOf(teamKey, { anyTree: true, workspacesOnly: true });
+    if (team && leafWorkspaceIds(team.layout.tree).includes(ws.workspaceId)) {
+      return toggleTileExpand(teamKey, ws.workspaceId, mode);
+    }
+    return toggleTileExpand(scopeId, undefined, mode);
+  }
+  const cell = scopeOf(scopeId, { anyTree: true })?.focused;
+  return !!cell && toggleTileExpand(scopeId, cell, mode);
+}
+
 /** The expand chip and Esc: `scopeId`'s expanded tile restores, one layout undo step. */
 export function restoreTileView(scopeId: TileScopeId): void {
   const scope = scopeOf(scopeId, { anyTree: true });
@@ -563,11 +534,9 @@ export function restoreTileView(scopeId: TileScopeId): void {
   if (scope && before) recordTileView(scope, before);
 }
 
-/** Records a view change over `before` as the person's step, offering its Undo. */
+/** Records a view change over `before` as the person's step. */
 function recordTileView(scope: KeyScope, before: LayoutSnapshot): void {
-  if (recordLayoutChange(before, snapshot(scope, scope.layout), PERSON)) {
-    offerLayoutUndo(scope.id);
-  }
+  recordLayoutChange(before, snapshot(scope, scope.layout), PERSON);
 }
 
 /** Moves keyboard focus to `cell` of scope `scopeId`'s tiles, after the commit that put it there
@@ -605,7 +574,8 @@ export function workspaceTileClosable(s: ViewerState, scopeId: TileScopeId, leaf
   const leaves = leafWorkspaceIds(tree);
   if (!isWorkspace(leaf) || !leaves.includes(leaf)) return false;
   return (
-    s.activeWorkspace[scope.teamKey] !== leaf || leaves.some((id) => id !== leaf && isWorkspace(id))
+    s.activeWorkspace?.[scope.teamKey] !== leaf ||
+    leaves.some((id) => id !== leaf && isWorkspace(id))
   );
 }
 
@@ -1819,9 +1789,7 @@ export function renameTileGroup(
     names.set(scope.id, cell, before.names?.[cell] ?? null);
     return { ok: false, reason: `another group is already named ${mine}` };
   }
-  if (recordLayoutChange(before, snapshot(scope, scope.layout), by) && by.kind === "person") {
-    offerLayoutUndo(scope.id);
-  }
+  recordLayoutChange(before, snapshot(scope, scope.layout), by);
   return { ok: true, name: mine, nameIsDefault: next === "" };
 }
 

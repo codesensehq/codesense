@@ -58,6 +58,8 @@ import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts
 import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
 import { FileTileFooter } from "@/features/viewer/components/file-tile-footer";
 import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
+import { HtmlSourceIdentity } from "@/features/viewer/components/tile-tab-faces";
+import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
@@ -71,6 +73,7 @@ import {
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { StoryWorkspaceHeader } from "@/features/viewer/components/workspace-header";
+import { minimizeTileGroup, workspaceTileClosable } from "@/features/viewer/lib/tile-key-actions";
 import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { switcherTileOf } from "@/features/viewer/lib/switcher-tile";
 import { useEmptyWorkspaceTileClose } from "@/features/viewer/hooks/use-empty-workspace-tile-close";
@@ -121,7 +124,7 @@ import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { tileViewOf, useTileExpand } from "@/shared/stores/tile-expand";
-import { hiddenLeavesOf, tileViewZoomOf } from "@/shared/tiling/tile-view-zoom";
+import { tileViewZoomOf } from "@/shared/tiling/tile-view-zoom";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { focusTileCell, restoreTileView, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import {
@@ -164,7 +167,7 @@ import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
-import { isExpandEscapeTarget, TileExpandChip } from "./tile-expand-chip";
+import { isExpandEscapeTarget } from "@/features/viewer/lib/tile-expand-escape";
 import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
 import { MinimizedTileBar, useMinimizedGroups } from "./minimized-tile-bar";
@@ -199,9 +202,26 @@ const isFileAppDocument = (path: string) => {
 const isFindKey = (key: KeyboardEventInit & { key: string }) =>
   hasMod(key) && !key.shiftKey && !key.altKey && key.key.toLowerCase() === "f";
 
+/** Where an HTML file comes from ("team · org"), one muted line at the top of its body: the
+ *  tile's own chrome (SV-TW-331), not the tab bar's, and dropped first in a narrow tile. */
+function HtmlSourceLine({ tileKey }: { tileKey: string }) {
+  const fit = useTabBarFit();
+  const ref = tileRefOfKey(tileKey);
+  if (!fit.folders || ref?.kind !== "file") return null;
+  return (
+    <div
+      data-tile-source-line=""
+      className="flex h-6 min-w-0 shrink-0 items-center border-b border-border px-2 text-xs text-muted-foreground"
+    >
+      <HtmlSourceIdentity source={`${ref.team} · ${ref.org}`} />
+    </div>
+  );
+}
+
 /** An HTML file's frame in its tile, or its source in the editor while the tile is in Source. A
  *  click inside the frame focuses the tile through the host, which hears the frame's focus as a
- *  message; ⇧⌘V inside it switches mode, as outside. A body that leaves takes its mode with it. */
+ *  message; ⇧⌘V inside it switches mode, as outside. A body that leaves takes its mode with it.
+ *  Its source line (`HtmlSourceLine`) sits above the frame. */
 function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const file = useTileDocFile(tileKey);
   const report = useContext(DocBadgeContext);
@@ -236,23 +256,28 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   if (!file) return null;
   return (
     <FileTilePanels tileKey={tileKey} file={file}>
-      {editing ? (
-        <ViewerPath filePath={file.filePath}>
-          <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
-        </ViewerPath>
-      ) : (
-        <DocFrame
-          filePath={file.filePath}
-          teamContentPath={file.teamContentPath}
-          refreshKey={refreshKey}
-          changedPaths={changedPaths}
-          context={context}
-          onBadge={onBadge}
-          onFrameElement={setFrame}
-          onFrameShortcut={onFrameShortcut}
-          {...hash}
-        />
-      )}
+      <div className="flex h-full min-h-0 flex-col">
+        <HtmlSourceLine tileKey={tileKey} />
+        <div className="relative min-h-0 flex-1">
+          {editing ? (
+            <ViewerPath filePath={file.filePath}>
+              <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
+            </ViewerPath>
+          ) : (
+            <DocFrame
+              filePath={file.filePath}
+              teamContentPath={file.teamContentPath}
+              refreshKey={refreshKey}
+              changedPaths={changedPaths}
+              context={context}
+              onBadge={onBadge}
+              onFrameElement={setFrame}
+              onFrameShortcut={onFrameShortcut}
+              {...hash}
+            />
+          )}
+        </div>
+      </div>
     </FileTilePanels>
   );
 }
@@ -606,7 +631,8 @@ function WorkspaceLeafTabBar({ workspaceId, frameKey }: { workspaceId: string; f
 }
 
 /** The workspace's header in the frame of `frameKey`, drawn in the frame of the cell's shown tab
- *  only, so it mounts once. */
+ *  only, so it mounts once. It is the group's first chrome level (SV-TW-331): the name, –, the
+ *  one expand / restore and ×, for every workspace kind. */
 function WorkspaceLeafHeader({
   teamKey,
   workspaceId,
@@ -618,10 +644,23 @@ function WorkspaceLeafHeader({
 }) {
   const { workspaceIds } = useContext(LeavesContext);
   const view = useContext(TileTabsContext);
+  // Not on the only tile: the active workspace stays drawn, its – disabled.
+  const canMinimize = useViewerStore((s) => workspaceTileClosable(s, teamKey, workspaceId));
   if (!view || tabsOf(view.cells, cellOf(view.cells, frameKey)).active !== frameKey) return null;
   const focused = view.focused && workspaceIds.has(view.focused) ? view.focused : null;
   return (
-    <StoryWorkspaceHeader teamKey={teamKey} workspaceId={workspaceId} focusedWorkspace={focused} />
+    <StoryWorkspaceHeader
+      teamKey={teamKey}
+      workspaceId={workspaceId}
+      focusedWorkspace={focused}
+      controls={{
+        onMinimize: () => void minimizeTileGroup(teamKey, workspaceId),
+        canMinimize,
+        onMaximize: view.onMaximize && (() => view.onMaximize?.(workspaceId)),
+        maximized: view.maximizedOf?.(workspaceId),
+        canMaximize: view.canMaximize?.(workspaceId),
+      }}
+    />
   );
 }
 
@@ -926,7 +965,6 @@ function ScopeHost({
     scopeId && zoom && expandedCell
       ? tileNameOf(scopeId, tabs.cells.get(expandedCell)?.active ?? expandedCell)
       : null;
-  const expandHidden = hiddenLeavesOf(root, zoom).length;
   // A cell that left the tree, or no longer has anything to hide that way, ends its expand.
   useEffect(() => {
     if (scopeId && view && root && !zoom) useTileExpand.getState().restore(scopeId);
@@ -954,15 +992,11 @@ function ScopeHost({
         }}
         className={`pointer-events-none absolute inset-x-0 top-0 ${minimized.length > 0 ? "bottom-8" : "bottom-0"} [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none`}
       >
-        {scopeId && (
-          <TileExpandChip
-            teamKey={scopeId}
-            name={expandName}
-            hidden={expandHidden}
-            cell={expandedCell}
-            mode={view?.mode ?? "fill"}
-          />
-        )}
+        {/* No chip over the tiles: the group header's box alone shows the state (SV-TW-331).
+            The polite region still says what expanded. */}
+        <div role="status" aria-live="polite" className="sr-only" data-tile-expand-status="">
+          {expandName !== null ? `Expanded ${expandName}` : ""}
+        </div>
         <TileDragLayer />
         {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
         <AgentTileStopHost />

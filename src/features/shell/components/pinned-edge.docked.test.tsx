@@ -35,7 +35,7 @@ const many = (n: number) => Array.from({ length: n }, (_, i) => `file:pin-${i}.m
 beforeEach(() => {
   resetWorld();
   useViewerStore.setState({
-    rightPaneOpen: false,
+    rightPaneOpen: true,
     rightPaneRatio: 0.33,
     navCollapsed: {},
     persistState: vi.fn(),
@@ -100,6 +100,7 @@ describe("the docked column", () => {
 
   it("draws nothing while closed", () => {
     usePinnedEdge.setState({ pins: ["notes:scratch"], open: "notes:scratch" });
+    useViewerStore.setState({ rightPaneOpen: false });
     render(<RightBarColumn />);
     expect(screen.queryByTestId("right-bar")).toBeNull();
   });

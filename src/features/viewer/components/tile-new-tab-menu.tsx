@@ -16,6 +16,7 @@ import { areaShowing, useSlotAreas } from "@/features/shell/slots/slot-areas";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 
 import {
+  NEW_GROUP_FOOTER,
   NEW_TAB_FOOTER,
   useNewTabAgents,
   useTileNewTabRows,
@@ -78,6 +79,9 @@ export function TileNewTabMenu({
       )}
       <p className="mt-0.5 border-t border-border px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">
         {NEW_TAB_FOOTER}
+        <span className="block" data-new-group-footer="">
+          {NEW_GROUP_FOOTER}
+        </span>
       </p>
     </div>
   );
@@ -113,10 +117,11 @@ function KindRows({
   useEffect(() => {
     if (focusAgents) agentsRef.current?.focus();
   }, [focusAgents]);
-  const pick = (row: NewTabRow) => {
+  const pick = (row: NewTabRow, asNew = false) => {
     if (row.disabled) return;
     if (row.pick === "agents") return onAgents();
-    row.pick();
+    if (asNew && row.pickNew) row.pickNew();
+    else row.pick();
     onDone();
   };
   return (
@@ -170,7 +175,7 @@ function OpenAsTabRows({
 }: {
   rows: NewTabRow[];
   agentsRef: React.RefObject<HTMLButtonElement | null>;
-  pick: (row: NewTabRow) => void;
+  pick: (row: NewTabRow, asNew?: boolean) => void;
 }) {
   return (
     <div role="group" aria-label="Open as a tab" className="flex flex-col gap-0.5">
@@ -184,7 +189,7 @@ function OpenAsTabRows({
           title={row.disabled}
           aria-keyshortcuts={row.key?.aria}
           className={ROW}
-          onClick={() => pick(row)}
+          onClick={(e) => pick(row, e.altKey)}
         >
           <span className="flex min-w-0 flex-1 flex-col">
             <span>{row.label}</span>

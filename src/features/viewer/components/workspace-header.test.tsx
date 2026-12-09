@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const file = vi.hoisted(() => ({
@@ -38,6 +38,7 @@ import { useTileExpand } from "@/shared/stores/tile-expand";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { sampleDayRows } from "../lib/story-workspace.test-util";
+import { ActiveWorkspacePartyButton } from "./workspace-party-button";
 import { StoryWorkspaceHeader, WorkspaceHeader } from "./workspace-header";
 
 const TEAM = "acme:delivery";
@@ -85,20 +86,19 @@ beforeEach(() => {
 });
 
 describe("WorkspaceHeader", () => {
-  it("is one line: the name, Party with its unread count, ⋯ and close, with no minimize or maximize", async () => {
+  it("is one line: the name, ⋯ and close, with no Party (the title bar's, SV-TW-331)", async () => {
     acts.unread = 3;
     withRoom();
     await renderHeader();
     expect(screen.getByRole("toolbar", { name: "Workspace header" })).toBeTruthy();
     expect(screen.getByTestId("workspace-header-name").textContent).toBe("Pins per window");
-    expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("3");
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
     const row = [...screen.getByTestId("workspace-header").children].map((c) =>
       c.getAttribute("data-testid"),
     );
     expect(row).toEqual([
       "workspace-header-name",
       null,
-      "workspace-header-party",
       "workspace-header-more",
       "workspace-header-close",
     ]);
@@ -108,29 +108,60 @@ describe("WorkspaceHeader", () => {
     expect(screen.getByTestId("workspace-header").textContent).not.toMatch(/\$|Diff|Team|threads/);
   });
 
-  it("shows no unread badge at zero", async () => {
-    withRoom();
-    await renderHeader();
-    expect(screen.queryByTestId("workspace-header-party-badge")).toBeNull();
+  it("draws the group's – and the one box expand between ⋯ and close, the box the same icon in both states", async () => {
+    const onMinimize = vi.fn();
+    const onMaximize = vi.fn();
+    render(
+      <TooltipProvider>
+        <WorkspaceHeader
+          teamKey={TEAM}
+          workspace={WS}
+          storyId="431"
+          controls={{ onMinimize, onMaximize, maximized: false, canMaximize: true }}
+        />
+      </TooltipProvider>,
+    );
+    await act(async () => {});
+    const row = [...screen.getByTestId("workspace-header").children].map(
+      (c) => c.getAttribute("data-testid") ?? c.getAttribute("aria-label"),
+    );
+    expect(row).toEqual([
+      "workspace-header-name",
+      null,
+      "workspace-header-more",
+      "Minimize tile group",
+      "Maximize tile group",
+      "workspace-header-close",
+    ]);
+    const expand = screen.getByRole("button", { name: "Maximize tile group" });
+    expect(expand.querySelector("svg.lucide-maximize")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /tile group$/ })).toHaveLength(2);
+    fireEvent.click(expand);
+    fireEvent.click(screen.getByRole("button", { name: "Minimize tile group" }));
+    expect(onMaximize).toHaveBeenCalledOnce();
+    expect(onMinimize).toHaveBeenCalledOnce();
   });
 
-  it("opens Party as a tile from the button", async () => {
+  it("the title bar's Party button is the active story workspace's, with its unread, and none for a folder workspace", async () => {
+    acts.unread = 3;
     withRoom();
-    await renderHeader();
+    render(
+      <TooltipProvider>
+        <ActiveWorkspacePartyButton teamKey={TEAM} workspace={WS} />
+      </TooltipProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId("workspace-header-party-badge").textContent).toBe("3");
     fireEvent.click(screen.getByTestId("workspace-header-party"));
     expect(party.tab).toHaveBeenCalled();
-  });
-
-  it("dims Party with its reason, but keeps it, while no agent has joined", async () => {
-    useInboxSessionsStore.setState({ sessions: [] });
-    await renderHeader();
-    const button = screen.getByTestId("workspace-header-party");
-    expect(button.getAttribute("aria-disabled")).toBe("true");
-    expect(button.getAttribute("title")).toBe(
-      "No agent has joined this workspace’s party chat yet.",
+    cleanup();
+    render(
+      <ActiveWorkspacePartyButton
+        teamKey={TEAM}
+        workspace={{ id: "ws-dir", kind: "generic", cwd: "/w" } as Workspace}
+      />,
     );
-    fireEvent.click(button);
-    expect(party.tab).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("workspace-header-party")).toBeNull();
   });
 
   it("has no minimize or maximize, and a double-click on empty header space does nothing", async () => {
@@ -295,7 +326,7 @@ describe("WorkspaceHeader", () => {
     });
   });
 
-  it("holds exactly Open Party and Copy link under ⋯", async () => {
+  it("holds exactly Open Party, Copy link and Undo layout change under ⋯", async () => {
     withRoom();
     await renderHeader();
     const menu = await openMore();
@@ -303,7 +334,7 @@ describe("WorkspaceHeader", () => {
       [...menu.querySelectorAll("[role=menuitem]")].map((i) =>
         i.textContent?.replace(/[⌘⌥⇧⌃].*$/u, ""),
       ),
-    ).toEqual(["Open Party", "Copy link"]);
+    ).toEqual(["Open Party", "Copy link", "Undo layout change"]);
   });
 
   it("opens the room from Open Party, as ⌥⌘G does", async () => {
@@ -350,14 +381,24 @@ describe("StoryWorkspaceHeader on a workspace with no story of its own", () => {
   const EPIC = { id: "epic-e1", kind: "epic", cwd: "/wt/epic", storyId: "E1" } as Workspace;
 
   it.each([NAMED, CONTEXT, FOLDER, EPIC])(
-    "draws no row: the top row's pill names it, even with someone in its room (%#)",
+    "draws the plain group header: its label, –, the box and Close, and no Party (%#)",
     (ws) => {
       useInboxSessionsStore.setState({
         sessions: sampleDayRows().map((r, i) => (i === 0 ? { ...r, chatWorkspaceId: ws.id } : r)),
       });
       useViewerStore.setState({ workspaces: { [TEAM]: [ws] }, activeWorkspace: { [TEAM]: ws.id } });
-      render(<StoryWorkspaceHeader teamKey={TEAM} workspaceId={ws.id} />);
-      expect(screen.queryByTestId("workspace-header")).toBeNull();
+      render(
+        <StoryWorkspaceHeader
+          teamKey={TEAM}
+          workspaceId={ws.id}
+          controls={{ onMinimize: vi.fn(), onMaximize: vi.fn() }}
+        />,
+      );
+      const header = screen.getByTestId("workspace-header");
+      expect(within(header).getByTestId("workspace-header-name").textContent).not.toMatch(/^cw_/);
+      expect(within(header).getByRole("button", { name: "Minimize tile group" })).toBeTruthy();
+      expect(within(header).getByRole("button", { name: "Maximize tile group" })).toBeTruthy();
+      expect(within(header).getByRole("button", { name: "Close" })).toBeTruthy();
       expect(screen.queryByTestId("workspace-header-party")).toBeNull();
     },
   );

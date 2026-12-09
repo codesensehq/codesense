@@ -49,7 +49,7 @@ beforeEach(() => {
   resetWorld();
   mockOpenForeman.mockClear();
   mockMail.mockReturnValue(false);
-  useViewerStore.setState({ rightPaneOpen: false });
+  useViewerStore.setState({ rightPaneOpen: true });
   for (const fn of Object.values(commandsMock)) fn.mockClear();
   connectDocs();
 });
