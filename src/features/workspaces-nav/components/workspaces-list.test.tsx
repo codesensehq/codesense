@@ -36,6 +36,19 @@ vi.mock("@/shared/stores/layout-store-client", async (original) => ({
   peekWorkspaceLayout: vi.fn(async () => ({ tree: null, tabs: new Map(), minimized: [] })),
 }));
 
+const renamed = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
+  ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  renameTileGroup: (...args: unknown[]) => {
+    renamed.calls.push(args);
+    return { ok: true, name: String(args[2]), nameIsDefault: false };
+  },
+}));
+vi.mock("@/features/shell/slots/slot-areas", async (original) => ({
+  ...(await original<typeof import("@/features/shell/slots/slot-areas")>()),
+  workspaceScopeOf: (_teamKey: string, id: string) => `scope:${id}`,
+}));
+
 import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
 import {
   TEAM,
@@ -656,5 +669,79 @@ describe("a story workspace closed from the list", () => {
     expect(
       document.querySelector(`[data-workspace-row="${story.id}"]`)?.getAttribute("data-state"),
     ).toBe("open");
+  });
+});
+
+describe("tile groups and search keys", () => {
+  const seedTwoGroups = (id: string) => {
+    const ws = storyWs(id);
+    seedStrip([ws]);
+    render(<WorkspacesList teamKey={TEAM} />);
+    open(id);
+    act(() =>
+      useStoredLayouts.setState({
+        byKey: {
+          [workspaceKey(TEAM, ws)]: {
+            status: "ready",
+            tree: {
+              kind: "split",
+              axis: "row",
+              sizes: [1, 1],
+              children: [leaf("tile-a"), leaf("tile-b")],
+            } as MosaicNode,
+            tabs: new Map([
+              ["tile-a", { tabs: ["notes.md"], active: "notes.md" }],
+              ["tile-b", { tabs: ["plan.md"], active: "plan.md" }],
+            ]),
+            minimized: [],
+          },
+        },
+      }),
+    );
+    return ws;
+  };
+  const groupButton = (cell: string) =>
+    document.querySelector<HTMLElement>(`[data-tile-group="${cell}"]`)!;
+
+  beforeEach(() => {
+    renamed.calls = [];
+  });
+
+  it("renames an open workspace's tile group on F2, through the tile header's store", () => {
+    const ws = seedTwoGroups("story-rn");
+    fireEvent.keyDown(groupButton("tile-a"), { key: "F2" });
+    const input = screen.getByRole("textbox", { name: "Tile group name" });
+    fireEvent.change(input, { target: { value: "research" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(renamed.calls).toEqual([[`scope:${ws.id}`, "tile-a", "research"]]);
+  });
+
+  it("renames on double-click and from the row's ⋯ menu; Esc changes nothing", () => {
+    seedTwoGroups("story-dbl");
+    fireEvent.doubleClick(groupButton("tile-b"));
+    const input = screen.getByRole("textbox", { name: "Tile group name" });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(renamed.calls).toEqual([]);
+    expect(screen.queryByRole("textbox", { name: "Tile group name" })).toBeNull();
+    const more = groupButton("tile-b").parentElement!.querySelector<HTMLElement>(
+      "[aria-label^='More for']",
+    );
+    expect(more).not.toBeNull();
+  });
+
+  it("starts a search when a letter is typed on a row, and ⌘F goes to the search", () => {
+    seedTwoGroups("story-ta");
+    const search = screen.getByRole("searchbox", { name: "Find a workspace" });
+    groupButton("tile-a").focus();
+    fireEvent.keyDown(groupButton("tile-a"), { key: "f", metaKey: true });
+    expect(document.activeElement).toBe(search);
+    expect(search).toHaveValue("");
+    // A key with ⌘ or ⌥, or Space (which toggles the row), types nothing.
+    fireEvent.keyDown(groupButton("tile-b"), { key: "x", altKey: true });
+    fireEvent.keyDown(groupButton("tile-b"), { key: " " });
+    expect(search).toHaveValue("");
+    fireEvent.keyDown(groupButton("tile-b"), { key: "p" });
+    expect(document.activeElement).toBe(search);
+    expect(search).toHaveValue("p");
   });
 });

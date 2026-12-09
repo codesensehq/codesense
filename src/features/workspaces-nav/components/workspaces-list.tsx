@@ -75,12 +75,16 @@ import {
 import { useOpensInBottom } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { storyPageKey } from "@/features/viewer/lib/story-workspace";
-import { focusTileCell, openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import {
+  focusTileCell,
+  openKeyInTiles,
+  renameTileGroup,
+} from "@/features/viewer/lib/tile-key-actions";
 import { workspaceScopeOf } from "@/features/shell/slots/slot-areas";
 import { useTreeStoryStatusById } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
-import { hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { hasCommandModifier, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { useNow } from "@/shared/hooks/use-now";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { questionFor } from "@/shared/lib/managed-session";
@@ -211,6 +215,13 @@ function moveInTree(event: KeyboardEvent<HTMLElement>): void {
   if (!next) return;
   event.preventDefault();
   next.focus();
+}
+
+/** A printable key typed on a row (no ⌘, Ctrl or ⌥; Space toggles the row) starts a search. */
+function typesAhead(event: KeyboardEvent<HTMLElement>): boolean {
+  if (event.key.length !== 1 || event.key === " ") return false;
+  if (hasCommandModifier(event)) return false;
+  return !(event.target as HTMLElement).closest("input, [role=menu], [role=dialog]");
 }
 
 /**
@@ -452,6 +463,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const waiting = waitingSet;
   const listEl = useRef<HTMLDivElement>(null);
   const treeEl = useRef<HTMLDivElement>(null);
+  const searchEl = useRef<HTMLInputElement>(null);
   useRovingTree(treeEl);
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
   const [closing, setClosing] = useState<{
@@ -639,6 +651,13 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       data-testid="workspaces-list"
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(e) => {
+        // ⌘F (Ctrl+F elsewhere) inside the list goes to its search.
+        if (e.key.toLowerCase() === "f" && hasMod(e) && !e.altKey && !e.shiftKey) {
+          e.preventDefault();
+          searchEl.current?.focus();
+          searchEl.current?.select();
+          return;
+        }
         // Esc leaves the drill, unless it already closed something: a menu, a dialog, a rename or
         // the search's text.
         if (e.key !== "Escape" || e.defaultPrevented || !drill) return;
@@ -659,6 +678,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         <label className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border px-2 text-xs">
           <Search size={12} aria-hidden className="shrink-0 text-muted-foreground" />
           <input
+            ref={searchEl}
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -681,7 +701,15 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         ref={treeEl}
         role="tree"
         aria-label="Workspaces"
-        onKeyDown={moveInTree}
+        onKeyDown={(e) => {
+          if (typesAhead(e)) {
+            e.preventDefault();
+            setQuery((q) => q + e.key);
+            searchEl.current?.focus();
+            return;
+          }
+          moveInTree(e);
+        }}
         // Empty space in the list takes a dropped workspace to the top level (the drilled-into
         // workspace's own level, when drilled).
         onDragOver={(e) => {
@@ -1377,6 +1405,9 @@ const WorkspaceRow = memo(function WorkspaceRow({
               reveal={reveal}
               teamKey={teamKey}
               onOpenTile={(tile) => openTile(teamKey, row, group, tile)}
+              onRename={
+                row.open && group.id ? (name) => renameGroup(teamKey, row, group, name) : undefined
+              }
             />
           ))}
         </div>
@@ -1420,6 +1451,14 @@ function RollUpChip({ roll, mark }: { roll: RollUp; mark: StatusMarkKind | undef
 
 const groupMatches = (g: GroupNode, find: string) =>
   g.name.toLowerCase().includes(find) || g.tiles.some((t) => t.name.toLowerCase().includes(find));
+
+/** Names an open workspace's tile group, as its tile header does; says why when it can't. */
+function renameGroup(teamKey: string, row: WorkspaceListRow, group: GroupNode, name: string): void {
+  const scope = workspaceScopeOf(teamKey, row.id);
+  const done = scope ? renameTileGroup(scope, group.id, name) : null;
+  if (!done) toast.error("Couldn't rename: the workspace isn't on screen");
+  else if (!done.ok) toast.error(`Couldn't rename: ${done.reason}`);
+}
 
 /** Brings a tile forward: shows its workspace (opening a closed one) and focuses its group on it. */
 function openTile(teamKey: string, row: WorkspaceListRow, group: GroupNode, tile: TileNode): void {
@@ -1469,6 +1508,7 @@ function GroupTreeRow({
   reveal,
   teamKey,
   onOpenTile,
+  onRename,
 }: {
   teamKey: string;
   group: GroupNode;
@@ -1477,7 +1517,10 @@ function GroupTreeRow({
   focusedCell: string | null;
   reveal: Reveal | null;
   onOpenTile: (tile: TileNode) => void;
+  /** Names the group; only an open workspace's groups can be renamed. */
+  onRename?: (name: string) => void;
 }): ReactNode {
+  const [renaming, setRenaming] = useState(false);
   // A group holding an agent starts open: the agents are what the list is read for.
   const [open, setOpen] = useState(() => group.tiles.some((t) => t.agent));
   const expanded = open || forceOpen;
@@ -1493,31 +1536,79 @@ function GroupTreeRow({
       : group.tiles;
   return (
     <div role="treeitem" aria-expanded={expanded} aria-label={`Tile group ${group.name}`}>
-      <button
-        type="button"
-        data-tree-nav=""
-        data-tile-group={group.id || group.name}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowRight") setOpen(true);
-          else if (e.key === "ArrowLeft") setOpen(false);
-        }}
-        className={cn(NAV_ROW, "w-full pl-8 text-left text-muted-foreground")}
-        onClick={(e) => {
-          setOpen(!expanded);
-          if (e.altKey) setOpen(true);
-        }}
-      >
-        <ChevronRight
-          size={12}
-          aria-hidden
-          className={cn("shrink-0 transition-transform", expanded && "rotate-90")}
-        />
-        <SquareStack size={12} aria-hidden className="shrink-0" />
-        <span className="truncate">
-          <Highlight text={group.name} find={find} />
-        </span>
-        <span className="ml-auto text-xs tabular-nums">{group.tiles.length}</span>
-      </button>
+      {renaming && onRename ? (
+        <div className={cn(NAV_ROW, "w-full gap-1.5 pl-8 text-muted-foreground")}>
+          <SquareStack size={12} aria-hidden className="shrink-0" />
+          <RenameInput
+            name={group.name}
+            label="Tile group name"
+            onDone={(next) => {
+              setRenaming(false);
+              if (next && next !== group.name) onRename(next);
+            }}
+          />
+        </div>
+      ) : (
+        <div className="group/tg relative flex items-center">
+          <button
+            type="button"
+            data-tree-nav=""
+            data-tile-group={group.id || group.name}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight") setOpen(true);
+              else if (e.key === "ArrowLeft") setOpen(false);
+              else if (e.key === "F2" && onRename) {
+                e.preventDefault();
+                setRenaming(true);
+              }
+            }}
+            className={cn(NAV_ROW, "w-full pl-8 text-left text-muted-foreground")}
+            onClick={(e) => {
+              setOpen(!expanded);
+              if (e.altKey) setOpen(true);
+            }}
+            // The double-click's two clicks toggle the row back to where it was.
+            onDoubleClick={onRename ? () => setRenaming(true) : undefined}
+          >
+            <ChevronRight
+              size={12}
+              aria-hidden
+              className={cn("shrink-0 transition-transform", expanded && "rotate-90")}
+            />
+            <SquareStack size={12} aria-hidden className="shrink-0" />
+            <span className="truncate">
+              <Highlight text={group.name} find={find} />
+            </span>
+            <span
+              className={cn(
+                "ml-auto text-xs tabular-nums",
+                onRename && "group-hover/tg:invisible group-focus-within/tg:invisible",
+              )}
+            >
+              {group.tiles.length}
+            </span>
+          </button>
+          {onRename && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More for ${group.name}`}
+                  className="invisible absolute right-1 rounded p-0.5 text-muted-foreground hover:bg-accent/40 hover:text-foreground group-hover/tg:visible group-focus-within/tg:visible data-[state=open]:visible"
+                >
+                  <Ellipsis size={12} aria-hidden />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                  Rename
+                  <span className="ml-auto text-xs text-muted-foreground">F2</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      )}
       {expanded &&
         tiles.map((tile) => {
           if (tile.agent) return <AgentRow key={tile.key} teamKey={teamKey} row={tile.agent} />;
@@ -1600,12 +1691,20 @@ function place(
   else toast.error(result.reason);
 }
 
-function RenameInput({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
+function RenameInput({
+  name,
+  label = "Workspace name",
+  onDone,
+}: {
+  name: string;
+  label?: string;
+  onDone: (name: string | null) => void;
+}) {
   const [value, setValue] = useState(name);
   return (
     <input
       autoFocus
-      aria-label="Workspace name"
+      aria-label={label}
       value={value}
       onChange={(e) => setValue(e.target.value)}
       onFocus={(e) => e.currentTarget.select()}
