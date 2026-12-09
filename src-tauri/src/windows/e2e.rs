@@ -24,9 +24,10 @@ use super::registry::WindowRegistry;
 
 const PANE_PREFIX: &str = "pane-";
 
-/// The local org and team `e2e_seed` creates, and where in the home's parent it puts the org.
+/// The local org `e2e_seed` creates, the default team every new org comes with, and where in
+/// the home's parent it puts the org.
 const SEED_ORG: &str = "Windows E2E";
-const SEED_TEAM: &str = "windows";
+const SEED_TEAM: &str = crate::commands::default_team::DEFAULT_CONTEXT_TEAM_NAME;
 const SEED_DIR: &str = "codesense-windows-e2e";
 
 /// The probe dashboard and the file it reads, written into the team's content.
@@ -112,25 +113,12 @@ pub(crate) async fn seed_at<R: Runtime>(
 ) -> Result<Seeded, String> {
     use crate::mcp::local_setup::dispatch;
     if !root.exists() {
-        let created = dispatch(
+        // The new org comes with its one default team; the probe goes in it.
+        dispatch(
             app,
             home,
             "create_local_organization",
             serde_json::json!({"displayName": SEED_ORG, "destinationPath": root}),
-        )
-        .await?;
-        let org_slug = created["org_slug"]
-            .as_str()
-            .ok_or("the new org has no slug")?
-            .to_owned();
-        dispatch(
-            app,
-            home,
-            "commit_registry_edit_local",
-            serde_json::json!({
-                "orgSlug": org_slug,
-                "edit": {"type": "CreateTeam", "team_name": SEED_TEAM},
-            }),
         )
         .await?;
     }
