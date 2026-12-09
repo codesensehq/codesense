@@ -185,10 +185,21 @@ function withSuffixes(rows: WorkspaceListRow[]): void {
 const madeByOf = (row: NamedWorkspaceRow): string | undefined =>
   row.createdBy !== "person" && !row.open ? row.createdBy.agentSession : undefined;
 
+/** A story workspace closed from the list, as the model reads it. */
+export interface ClosedStoryInput {
+  id: string;
+  name: string;
+  storyId: string;
+  storyFilePath?: string;
+  closedAtMs: number;
+}
+
 export function buildWorkspaceList(input: {
   named: readonly NamedWorkspaceRow[];
   /** The team's open workspaces, in the strip's order. */
   openWorkspaces: readonly OpenWorkspaceInput[];
+  /** Story workspaces closed from the list, which keep a closed row until they open again. */
+  closedStories?: readonly ClosedStoryInput[];
   /** Where each workspace sits: child id to parent id. Absent, every row is top-level. */
   parents?: ParentMap;
   query: string;
@@ -249,6 +260,21 @@ export function buildWorkspaceList(input: {
   for (const n of named) if (n.open) seen.add(n.id);
 
   const closed = named.filter((n) => !seen.has(n.id)).map(fromNamed);
+  for (const c of input.closedStories ?? []) {
+    if (seen.has(c.id) || namedById.has(c.id)) continue;
+    seen.add(c.id);
+    closed.push({
+      id: c.id,
+      name: c.name,
+      open: false,
+      named: false,
+      kind: "story",
+      storyId: c.storyId,
+      storyFilePath: c.storyFilePath,
+      lastOpenedAtMs: c.closedAtMs,
+      lastUsedAtMs: stamp(c.id, input.usedAt?.get(c.id) ?? c.closedAtMs),
+    });
+  }
   withSuffixes([...open, ...closed]);
   const parsed = parseWorkspaceQuery(query);
   const matches = (row: WorkspaceListRow) =>

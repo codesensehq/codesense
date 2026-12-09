@@ -10,6 +10,12 @@ import { act, createEvent, fireEvent, render, screen, within } from "@/test-util
 
 const nodes = vi.hoisted(() => ({ list: [] as unknown[] }));
 const waiting = vi.hoisted(() => ({ set: new Set<string>() }));
+const closed = vi.hoisted(() => ({ ids: [] as string[] }));
+vi.mock("../lib/close-workspace-row", () => ({
+  closeWorkspaceRow: async (_teamKey: string, ws: { id: string }) => {
+    closed.ids.push(ws.id);
+  },
+}));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
 vi.mock("@/features/shell/components/tile-host-mount", () => ({ useTilesFlag: () => true }));
 vi.mock("@/features/viewer/hooks/use-waiting-set", async (original) => ({
@@ -47,6 +53,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import type { AgentSessionRow } from "@/tauri/commands";
 
+import { rememberClosedStory, resetClosedStoriesForTests } from "../lib/closed-stories";
 import { resetStoredLayoutsForTests, useStoredLayouts } from "../lib/stored-layouts";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -547,5 +554,107 @@ describe("the one list: open first, then closed", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+describe("Close stops the workspace's agents", () => {
+  const a = shellWs("checkout");
+  const b = shellWs("payments");
+  const rowEl = (id: string) => document.querySelector(`[data-workspace-row="${id}"]`)!;
+  const agentIn = (n: number, workspaceId: string, status: string) => ({
+    row: { ...row(n), effectiveStatus: status },
+    story: null,
+    workspace: { id: workspaceId },
+    children: [],
+  });
+  const closeButton = (id: string) =>
+    within(rowEl(id) as HTMLElement).getByRole("button", { name: /^Close / });
+
+  afterEach(() => {
+    closed.ids = [];
+    nodes.list = [];
+    useViewerStore.setState({ workspaceParentsByRepo: {} });
+  });
+
+  it("closes a leaf whose agents are idle at once, with no dialog", async () => {
+    seedStrip([a, b]);
+    nodes.list = [agentIn(1, a.id, "idle")];
+    render(<WorkspacesList teamKey={TEAM} />);
+    fireEvent.click(closeButton(a.id));
+    expect(screen.queryByTestId("workspace-close-confirm")).toBeNull();
+    await vi.waitFor(() => expect(closed.ids).toEqual([a.id]));
+  });
+
+  it("asks first when an agent is working, naming it; Cancel closes nothing", async () => {
+    seedStrip([a, b]);
+    nodes.list = [agentIn(1, a.id, "thinking"), agentIn(2, a.id, "idle")];
+    render(<WorkspacesList teamKey={TEAM} />);
+    fireEvent.click(closeButton(a.id));
+    const dialog = await screen.findByTestId("workspace-close-confirm");
+    expect(dialog.querySelector('[data-closing-agent="agent-1"]')).toHaveAttribute("data-busy");
+    expect(dialog.querySelector('[data-closing-agent="agent-2"]')).not.toHaveAttribute("data-busy");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(closed.ids).toEqual([]);
+    fireEvent.click(closeButton(a.id));
+    fireEvent.click(
+      within(await screen.findByTestId("workspace-close-confirm")).getByRole("button", {
+        name: "Close and stop 2 agents",
+      }),
+    );
+    await vi.waitFor(() => expect(closed.ids).toEqual([a.id]));
+  });
+
+  it("closes a parent's open subtree, child first, after one confirm listing every agent", async () => {
+    seedStrip([a, b]);
+    act(() => useViewerStore.setState({ workspaceParentsByRepo: { acme: { [b.id]: a.id } } }));
+    nodes.list = [agentIn(1, a.id, "idle"), agentIn(2, b.id, "idle")];
+    render(<WorkspacesList teamKey={TEAM} />);
+    fireEvent.click(closeButton(a.id));
+    const dialog = await screen.findByTestId("workspace-close-confirm");
+    expect(dialog.querySelectorAll("[data-closing-workspace]")).toHaveLength(2);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close and stop 2 agents" }));
+    await vi.waitFor(() => expect(closed.ids).toEqual([b.id, a.id]));
+  });
+
+  it("closes the focused row on Delete, with the same rules", async () => {
+    seedStrip([a, b]);
+    render(<WorkspacesList teamKey={TEAM} />);
+    const name = rowEl(b.id).querySelector<HTMLElement>("[data-tree-nav]")!;
+    fireEvent.keyDown(name, { key: "Delete" });
+    await vi.waitFor(() => expect(closed.ids).toEqual([b.id]));
+  });
+});
+
+describe("a story workspace closed from the list", () => {
+  afterEach(() => {
+    resetClosedStoriesForTests();
+    useViewerStore.setState({ workspaceParentsByRepo: {} });
+  });
+
+  it("keeps its row under Closed, nested under its parent, until it opens again", () => {
+    const parent = shellWs("checkout");
+    const story = storyWs("431");
+    seedStrip([parent]);
+    act(() =>
+      useViewerStore.setState({ workspaceParentsByRepo: { acme: { [story.id]: parent.id } } }),
+    );
+    rememberClosedStory(TEAM, {
+      id: story.id,
+      name: "431",
+      storyId: "431",
+      closedAtMs: 1,
+    });
+    render(<WorkspacesList teamKey={TEAM} />);
+    // Collapsed, the parent counts it; open, it shows closed at depth 1.
+    expect(document.querySelector("[data-rollup]")?.textContent).toBe("1");
+    open("checkout");
+    const row = document.querySelector(`[data-workspace-row="${story.id}"]`)!;
+    expect(row.getAttribute("data-state")).toBe("closed");
+    expect(row.getAttribute("data-depth")).toBe("1");
+    // Opening it again takes it off the closed list.
+    act(() => seedStrip([parent, story]));
+    expect(
+      document.querySelector(`[data-workspace-row="${story.id}"]`)?.getAttribute("data-state"),
+    ).toBe("open");
   });
 });
