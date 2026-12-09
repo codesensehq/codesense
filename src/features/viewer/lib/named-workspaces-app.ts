@@ -61,8 +61,8 @@ import {
   namedWorkspaceNameTaken,
   openNamedWorkspace,
   renameNamedWorkspace,
-  setDiscardedAgentsStopper,
-  setDiscardedTabsDropper,
+  setDeletedAgentsStopper,
+  setDeletedTabsDropper,
   setNamedWorkspaceAgents,
   setNamedWorkspacesPersistence,
   type NamedWorkspaceAgent,
@@ -440,7 +440,7 @@ export function deleteStopsText(agents: readonly NamedWorkspaceAgent[]): string 
 }
 
 /** Ends the tabs a Delete stops. */
-function stopDiscarded(agents: NamedWorkspaceAgent[]): void {
+function stopDeleted(agents: NamedWorkspaceAgent[]): void {
   for (const agent of agents) {
     if (!agent.sessionId) continue;
     void viewer()
@@ -685,8 +685,8 @@ export function bootNamedWorkspaces(): Promise<void> {
   booted ??= (async () => {
     if (!(await tilesEnabled())) return;
     setNamedWorkspacesPersistence(tauriNamedWorkspaces);
-    setDiscardedAgentsStopper(stopDiscarded);
-    setDiscardedTabsDropper(dropJoinedTabs);
+    setDeletedAgentsStopper(stopDeleted);
+    setDeletedTabsDropper(dropJoinedTabs);
     setUntitledOpener(openUntitledForOpen);
     setMainOpenRedirect(openInMain);
     try {

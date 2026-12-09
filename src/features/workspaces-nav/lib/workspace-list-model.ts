@@ -98,8 +98,6 @@ export interface WorkspaceListModel {
   open: WorkspaceListRow[];
   /** Every row, open and closed, nested or not, by the chosen sort: Recent's one flat list. */
   flat: WorkspaceListRow[];
-  /** The closed top-level rows. */
-  saved: WorkspaceListRow[];
   /** The open top-level rows with their children: Open first's first section. */
   openRoots: WorkspaceNode[];
   /** The closed top-level rows with their children. */
@@ -316,7 +314,6 @@ export function buildWorkspaceList(input: {
   return {
     open: openRoots.map((n) => n.row),
     flat,
-    saved: savedRoots.map((n) => n.row),
     openRoots,
     savedRoots,
     roots,

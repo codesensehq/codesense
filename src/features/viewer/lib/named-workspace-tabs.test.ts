@@ -19,7 +19,7 @@ import {
   namedWorkspaceById,
   openNamedWorkspace,
   resetNamedWorkspacesForTests,
-  setDiscardedTabsDropper,
+  setDeletedTabsDropper,
   setNamedWorkspacesPersistence,
   TABS_SAVE_DELAY_MS,
   type NamedWorkspacesPersistence,
@@ -59,7 +59,7 @@ beforeEach(() => {
     delete: async (id) => void records.delete(id),
   };
   setNamedWorkspacesPersistence(backend);
-  setDiscardedTabsDropper(dropJoinedTabs);
+  setDeletedTabsDropper(dropJoinedTabs);
   unfollow = followJoinedTabs();
 });
 afterEach(() => {

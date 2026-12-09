@@ -87,7 +87,7 @@ import { agentStatusWord } from "@/shared/lib/terminal-dot-words";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
 import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import {
-  agentsDiscardStops,
+  agentsDeleteStops,
   namedWorkspaceById,
   useNamedWorkspaces,
 } from "@/shared/stores/named-workspaces";
@@ -672,7 +672,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         }}
         title={`Delete “${deleting?.name ?? ""}”?`}
         description={`The layout is forgotten. ${deleteStopsText(
-          agentsDiscardStops(
+          agentsDeleteStops(
             deleting ? (namedWorkspaceById(deleting.id) ?? { agents: [] }) : { agents: [] },
           ),
         )} Agents keep their chats under their roles, and no files are touched.${

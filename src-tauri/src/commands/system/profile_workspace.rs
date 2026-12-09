@@ -72,8 +72,9 @@ const VIEWER: &[&str] = &[
     // The shared order of a team's workspaces (tray pills and Agents pane cards) goes with them.
     "workspaceOrderByTeam",
     "namedGroupsByTeam",
-    // Where a workspace sits in the Workspaces list, by context repo, and the repos whose groups
-    // were already turned into parents.
+    // Where a workspace sits in the Workspaces list, by context repo, and the teams whose old
+    // groups were already turned into parents (a key with no team part is an older version's flag
+    // for a whole repo, and counts for every team of it).
     "workspaceParentsByRepo",
     "workspaceParentsMigrated",
     // The workspace the Workspaces list is drilled into, by context repo.
