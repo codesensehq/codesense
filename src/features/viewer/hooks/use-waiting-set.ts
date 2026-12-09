@@ -18,7 +18,7 @@ export function teamPlace(teamKey: string): string | null {
 }
 
 /** The set's items at `place` ("all" or "team:‹org›/‹team›"), or null until the set is read. */
-export function useWaitingItems(place: string | null): readonly NeedsYouRow[] | null {
+function useWaitingItems(place: string | null): readonly NeedsYouRow[] | null {
   const [items, setItems] = useState<{ place: string; rows: NeedsYouRow[] }>();
   useEffect(() => {
     if (!place) return;

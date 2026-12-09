@@ -225,6 +225,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useAgentMessageListener", kind: "hook", class: "skip", why: why.mainStore },
   { id: "useCanvasRenderBridge", kind: "hook", class: "skip", why: "render replies are main-only" },
   { id: "useRenderedDocumentBridge", kind: "hook", class: "skip", why: "render replies are main-only" },
+  { id: "useAppActionBridge", kind: "hook", class: "skip", why: "app view actions are sent to main only" },
   { id: "useQuitRefusedListener", kind: "hook", class: "skip", why: "main says why its close did not quit" },
   { id: "useRescueNoticeListener", kind: "hook", class: "run", why: "the one notice Rust sends this window when a display change moved it" },
   { id: "useWindowListListener", kind: "hook", class: "run", why: "the window list with each window's number, which a tile live in another window names" },

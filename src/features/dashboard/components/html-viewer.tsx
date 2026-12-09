@@ -845,7 +845,8 @@ export function HtmlViewer({
   const deliverAppAction = useCallback(
     (action: string, args: Record<string, unknown>): Promise<void> => {
       const cw = iframeRef.current?.contentWindow;
-      if (!cw || typeof port !== "number") return Promise.reject(new Error("the tile is not ready"));
+      if (!cw || typeof port !== "number")
+        return Promise.reject(new Error("the tile is not ready"));
       const id = ++appActionIdRef.current;
       return new Promise<void>((resolve, reject) => {
         const timer = window.setTimeout(() => {

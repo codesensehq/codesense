@@ -312,7 +312,9 @@ export const test = base.extend<
         setTheme: (theme) => control("setTheme", theme),
         sendIntent: (intent) => control("sendIntent", intent),
         act: (action, args = {}) =>
-          control("act", action, args) as Promise<{ ok: true } | { ok: false; error: string | null }>,
+          control("act", action, args) as Promise<
+            { ok: true } | { ok: false; error: string | null }
+          >,
         upsert: (topic, row) =>
           page.evaluate(
             ([t, r]) => {

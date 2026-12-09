@@ -62,7 +62,7 @@ export interface NewTabRow {
  *  (SV-TW-331): Inbox, Notes, Agents, Settings and Machines, each a tab of the tile on a pick,
  *  or a new group beside it with ⌥ (when no room, a tab). One list, so a workspace-level + can
  *  offer the same. */
-export function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTabRow[] {
+function builtInTileRows(scopeId: string, cell: string, orgSlug: string): NewTabRow[] {
   const row = (label: string, key: string): NewTabRow => ({
     label,
     pick: () => {

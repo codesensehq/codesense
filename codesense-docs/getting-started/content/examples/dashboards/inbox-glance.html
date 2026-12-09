@@ -93,7 +93,7 @@
       /** One tool call. A typed error ({status:"error", error, message}) or a tool's own
        *  failure (isError) becomes a TileState; a result becomes its text. */
       async function call(tool, args) {
-        const result = await window.codesense.mcp.call(SERVER, tool, args);
+        const result = await window.codesense.mcp?.call(SERVER, tool, args);
         if (result && result.status === "error") throw fromError(result);
         if (result && result.isError) throw new TileState("error", firstLine(textOf(result)));
         return textOf(result);

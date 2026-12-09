@@ -23,8 +23,6 @@ import { windowOpen } from "@/tauri/commands";
 import { itemName, LAYOUT_ITEM_KIND, type ItemKey } from "./item-key";
 import type { WindowOpenResult } from "./window-slice";
 
-export const OPEN_IN_NEW_WINDOW = "Open in New Window";
-
 /** The palette row for `name`. */
 export const openInNewWindowRow = (name: string) => `Open ${name} in New Window`;
 

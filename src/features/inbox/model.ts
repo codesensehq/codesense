@@ -487,7 +487,7 @@ export function formatClock(ms: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export function dayLabel(ms: number, now: number = Date.now()): string {
+function dayLabel(ms: number, now: number = Date.now()): string {
   const start = (t: number) => {
     const d = new Date(t);
     d.setHours(0, 0, 0, 0);

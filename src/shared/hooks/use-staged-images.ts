@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from "react";
 import type { IngestedImage } from "@/tauri/commands";
 
 /** The most images one chat message carries (the host refuses more). */
-export const MAX_IMAGES = 8;
+const MAX_IMAGES = 8;
 
 /** What a composer says when an image past the cap is added. */
 export const IMAGE_LIMIT = `The limit is ${MAX_IMAGES} images per message; kept the first ${MAX_IMAGES}.`;

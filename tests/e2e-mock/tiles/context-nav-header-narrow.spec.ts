@@ -149,7 +149,9 @@ async function shoot(page: Page, name: string) {
   });
 }
 
-test("the Context nav header stays one line per row at the narrowest width", async ({ page }) => {
+test("the Context nav header stays one line per row at the narrowest width @p1", async ({
+  page,
+}) => {
   await openTeam(page);
   const header = nav(page).getByTestId("left-nav-scope-row");
   const field = nav(page).getByTestId("left-nav-filter-field");

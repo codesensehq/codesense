@@ -39,6 +39,7 @@ export interface ListenerRow {
 
 // prettier-ignore
 export const LISTENER_INVENTORY: readonly ListenerRow[] = [
+  { file: "shared/hooks/use-app-action-bridge.ts", event: "app:action-request", scope: "main-only", why: "runs an agent's app view action in the tile showing it; Rust sends it to main" },
   { file: "shared/lib/tauri-listeners.ts", event: "renderer-memory-pressure", scope: "every-window", why: "the watchdog samples every window's web content, and each window's tile host halves its cap" },
   { file: "app/App.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status for this window's gate" },
   { file: "app/App.tsx", event: "worktree-file-change", scope: "main-only", why: "path event, broadcast by Rust until it is routed to one window" },
@@ -61,6 +62,8 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "app/update-toast.tsx", event: "update-download-progress", scope: "main-only", why: "the app update runs from main" },
   { file: "features/agent-context/hooks/use-agent-context.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "re-reads an agent's context" },
   { file: "features/agent-context/hooks/use-agent-context.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
+  { file: "features/agent-context/hooks/use-agent-context-union.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "marks an agent's context set stale for a re-read" },
+  { file: "features/agent-context/hooks/use-agent-context-union.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
   { file: "features/agents/lib/agent-names.ts", event: "AGENTS_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-names.ts", event: "CONTEXT_INDEX_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
   { file: "features/agents/lib/agent-names.ts", event: "SESSION_STATE_CHANGED_EVENT", scope: "every-window", why: "re-reads agent names" },
