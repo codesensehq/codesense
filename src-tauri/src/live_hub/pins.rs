@@ -76,6 +76,7 @@ pub fn rows(
                     "preview": pin.preview,
                     "previewAtMs": pin.preview_at_ms,
                     "message": pin.message,
+                    "tile": pin.tile,
                     "org": team.org,
                     "team": team.team,
                     "agentId": thread.agent_id,
@@ -223,13 +224,14 @@ mod tests {
             pinned_at_ms: 1,
             preview: None,
             preview_at_ms: None,
-            message: crate::weft::pins::PinnedMessage {
+            message: Some(crate::weft::pins::PinnedMessage {
                 from: "dev".into(),
                 created_at_ms: 1,
                 text: format!("message {message_id}"),
                 content_type: None,
                 summary: None,
-            },
+            }),
+            tile: None,
         };
         let mut previewed = pin(3, 1);
         previewed.preview = Some(crate::weft::pins::PinPreview {

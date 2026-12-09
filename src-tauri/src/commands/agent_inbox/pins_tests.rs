@@ -4,6 +4,7 @@ use std::sync::Arc;
 use super::super::tests::{launch_team, port, sent_id, FakeHost};
 use super::*;
 use crate::weft::pins::{PinStatus, ThreadKey};
+use serde_json::json;
 
 const AGENT: &str = "acme/default/claude-dev";
 
@@ -631,4 +632,212 @@ async fn a_message_frame_pins_only_into_its_senders_thread() {
         .unwrap();
     assert!(matches!(read, PinResult::Pins { .. }));
     assert_eq!(listed(&human(&fake, Some("DEMO-2"), PinOp::Read).await), Vec::<i64>::new());
+}
+
+/// The `pin` tool as an agent calls it: its JSON args, read as the handler reads them, and
+/// the JSON it answers. A `tile.path` stands for the tile ref the handler looks up.
+async fn pin_tool(fake: &Arc<FakeHost>, args: serde_json::Value) -> serde_json::Value {
+    let params: crate::mcp::handler::PinParams = serde_json::from_value(args).unwrap();
+    let target = match crate::mcp::caller_tools::pin_target(&params) {
+        Ok(crate::mcp::caller_tools::PinAsked::Target(target)) => target,
+        Ok(crate::mcp::caller_tools::PinAsked::File(path)) => {
+            PinTarget::Tile(format!("doc:acme:default/{}", path.trim_start_matches('/')))
+        }
+        Err(message) => {
+            let reply = crate::mcp::caller_tools::pin_invalid(message).unwrap();
+            return serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap();
+        }
+    };
+    let reply = crate::mcp::caller_tools::pin(&**fake, Some("S1").into(), target, params)
+        .await
+        .unwrap();
+    serde_json::from_str(&reply.content[0].as_text().unwrap().text).unwrap()
+}
+
+async fn mail_as(
+    fake: &Arc<FakeHost>,
+    text: &str,
+    content_type: Option<crate::weft::inbox::MessageContentType>,
+) -> i64 {
+    sent_id(
+        super::super::send_message(
+            &port(fake),
+            Some("S1"),
+            "human",
+            text,
+            None,
+            None,
+            content_type,
+            None,
+            None,
+        )
+        .await
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn an_agent_pins_its_text_markdown_and_html_messages_through_the_tool() {
+    use crate::weft::inbox::MessageContentType;
+    let fake = FakeHost::new();
+    fake.launched_from("H1", AGENT, Some("DEMO-1"));
+    let text = mail_as(&fake, "build is green", Some(MessageContentType::Plain)).await;
+    let markdown = mail_as(
+        &fake,
+        "## Status\n- 5 of 5",
+        Some(MessageContentType::Markdown),
+    )
+    .await;
+    let html = mail_as(&fake, "<h1>Live</h1>", Some(MessageContentType::Html)).await;
+    for id in [text, markdown, html] {
+        let reply = pin_tool(&fake, serde_json::json!({ "message_id": id })).await;
+        assert_eq!(reply["status"], "pins", "{reply}");
+        assert_eq!(reply["outcome"], "pinned", "{reply}");
+    }
+    let reply = pin_tool(&fake, serde_json::json!({ "messageId": text })).await;
+    assert_eq!(reply["outcome"], "unchanged");
+    let pins = reply["pins"].as_array().unwrap();
+    let ids: Vec<_> = pins.iter().map(|p| p["messageId"].clone()).collect();
+    assert_eq!(ids, vec![json!(text), json!(markdown), json!(html)]);
+    // Each pin says how its message renders, and carries its text for the chat to open.
+    let kinds: Vec<_> = pins
+        .iter()
+        .map(|p| p["message"]["contentType"].clone())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![json!("plain"), json!("markdown"), json!("html")]
+    );
+    assert_eq!(pins[2]["message"]["text"], "<h1>Live</h1>");
+    assert!(pins.iter().all(|p| p.get("tile").is_none()));
+    // The person's view of the thread lists the same pins.
+    assert_eq!(
+        listed(&human(&fake, Some("DEMO-1"), PinOp::Read).await),
+        vec![text, markdown, html]
+    );
+}
+
+#[tokio::test]
+async fn an_agent_updates_its_status_pin_in_place_and_replaces_it_by_unpin_then_pin() {
+    let fake = FakeHost::new();
+    fake.launched_from("H1", AGENT, Some("DEMO-1"));
+    let status = mail(&fake, "S1", "human", "status").await;
+    let other = mail(&fake, "S1", "human", "dashboard").await;
+    let preview = |value: &str| json!({ "shortName": "Tests", "value": value, "unit": "passed", "status": "running" });
+    let first = pin_tool(
+        &fake,
+        json!({ "message_id": status, "preview": preview("3 of 9") }),
+    )
+    .await;
+    assert_eq!(first["outcome"], "pinned");
+    let updated = pin_tool(
+        &fake,
+        json!({ "message_id": status, "preview": preview("9 of 9") }),
+    )
+    .await;
+    assert_eq!(updated["outcome"], "updated");
+    assert_eq!(updated["pins"][0]["preview"]["value"], "9 of 9");
+    assert_eq!(updated["pins"][0]["position"], 0);
+    // Replace: unpin the old pin, then pin the new one in its place.
+    let removed = pin_tool(&fake, json!({ "message_id": status, "remove": true })).await;
+    assert_eq!(removed["outcome"], "unpinned");
+    let replaced = pin_tool(&fake, json!({ "message_id": other, "position": 0 })).await;
+    assert_eq!(replaced["outcome"], "pinned");
+    assert_eq!(
+        listed(&human(&fake, Some("DEMO-1"), PinOp::Read).await),
+        vec![other]
+    );
+    // Each change told the viewer once.
+    assert_eq!(fake.pin_events().len(), 4);
+}
+
+#[tokio::test]
+async fn an_agent_pins_a_tile_by_key_or_path_and_it_lists_with_its_tile() {
+    let fake = FakeHost::new();
+    fake.launched_from("H1", AGENT, Some("DEMO-1"));
+    let key = "doc:acme:default/reports/q3.xlsx";
+    let pinned = pin_tool(&fake, json!({ "tile": { "key": key } })).await;
+    assert_eq!(pinned["outcome"], "pinned", "{pinned}");
+    let pin = &pinned["pins"][0];
+    assert_eq!(
+        pin["tile"],
+        json!({ "key": key, "name": "q3.xlsx", "kind": "doc" })
+    );
+    assert!(pin.get("message").is_none(), "{pin}");
+    let id = pin["messageId"].as_i64().unwrap();
+    assert!(id < 0);
+    assert_eq!(id, crate::weft::pins::tile_pin_id(key));
+    // The same tile named by its file pins once.
+    let again = pin_tool(&fake, json!({ "tile": { "path": "/reports/q3.xlsx" } })).await;
+    assert_eq!(again["outcome"], "unchanged", "{again}");
+    // A status on a tile updates in place.
+    let status = pin_tool(
+        &fake,
+        json!({ "tile": { "key": key }, "preview": { "shortName": "Q3", "status": "needs-you" } }),
+    )
+    .await;
+    assert_eq!(status["outcome"], "updated");
+    // A new seat of the thread (a restart) reads the tile pin.
+    match human(&fake, Some("DEMO-1"), PinOp::Read).await {
+        PinResult::Pins { list, .. } => {
+            assert_eq!(list.pins.len(), 1);
+            assert_eq!(list.pins[0].tile.as_ref().unwrap().key, key);
+            assert!(list.pins[0].message.is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+    // It unpins and restores by the same tile.
+    let removed = pin_tool(&fake, json!({ "tile": { "key": key }, "remove": true })).await;
+    assert_eq!(removed["outcome"], "unpinned");
+    assert!(removed["pins"].as_array().unwrap().is_empty());
+    let restored = pin_tool(&fake, json!({ "tile": { "key": key }, "restore": true })).await;
+    assert_eq!(restored["outcome"], "restored");
+    assert_eq!(restored["pins"][0]["preview"]["shortName"], "Q3");
+}
+
+#[tokio::test]
+async fn a_tile_pin_asks_for_one_target_and_a_tile_ref() {
+    let fake = FakeHost::new();
+    fake.launched_from("H1", AGENT, Some("DEMO-1"));
+    let view = mail(&fake, "S1", "human", "a view").await;
+    for args in [
+        json!({}),
+        json!({ "message_id": view, "tile": { "key": "doc:acme:default/a.md" } }),
+        json!({ "tile": {} }),
+        json!({ "tile": { "key": "doc:acme:default/a.md", "path": "/a.md" } }),
+        json!({ "tile": { "key": "not a tile" } }),
+    ] {
+        let reply = pin_tool(&fake, args.clone()).await;
+        assert_eq!(reply["status"], "invalid", "{args} -> {reply}");
+    }
+    assert!(fake.pin_events().is_empty());
+}
+
+#[tokio::test]
+async fn the_cap_counts_message_and_tile_pins_together() {
+    let fake = FakeHost::new();
+    fake.launched_from("H1", AGENT, Some("DEMO-1"));
+    let a = mail(&fake, "S1", "human", "a").await;
+    let b = mail(&fake, "S1", "human", "b").await;
+    pin_tool(&fake, json!({ "message_id": a })).await;
+    pin_tool(
+        &fake,
+        json!({ "tile": { "key": "doc:acme:default/plan.md" } }),
+    )
+    .await;
+    pin_tool(&fake, json!({ "message_id": b })).await;
+    let fourth = pin_tool(
+        &fake,
+        json!({ "tile": { "key": "doc:acme:default/q3.xlsx" } }),
+    )
+    .await;
+    assert_eq!(fourth["status"], "invalid");
+    let message = fourth["message"].as_str().unwrap();
+    // The same refusal as a fourth message pin, naming the tile pin by its tile.
+    assert!(message.contains("at most 3"), "{message}");
+    assert!(message.contains("(plan.md)"), "{message}");
+    let c = mail(&fake, "S1", "human", "c").await;
+    let fourth = pin_tool(&fake, json!({ "message_id": c })).await;
+    assert_eq!(fourth["status"], "invalid");
+    assert!(fourth["message"].as_str().unwrap().contains("at most 3"));
 }

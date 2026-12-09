@@ -7701,7 +7701,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Pin a message into your own thread's pin list, the strip on your chat overlay and full view that the person and pages see, or take it out. Your thread is the saved Agent and story your session was launched with; you can pin into no other. Args: {message_id} (a message you sent, received, or are the reply target of, usually a live HTML view you posted; from send_message, reply or read_messages), {position} (optional: 0 is first; omitted or past the end, it goes last), {remove} (optional boolean: true unpins it), {restore} (optional boolean: true brings back an unpinned pin as it was, keeping who pinned it, when, its preview and its place; refused at 3 pins), {preview} (optional: what the folded pin shows, {shortName (<=24 chars), value (<=32), unit (<=64), status: \"on-track\"|\"running\"|\"needs-you\"|\"not-updating\", chart: {kind:\"segments\",segments:[status],label} | {kind:\"progress\",percent:0-100,label} | {kind:\"stack\",parts:[{label,value}],label}, lines: up to 3 key lines}; send it again to update a pinned view's preview), {session_id} (optional: omit it to use this connection's verified tab identity). A thread shows at most 3 pins; a fourth is refused until one is unpinned. Pinning a message already pinned leaves it where it is. Each pin's message.text is the first 2,000 characters of the pinned message; contentType and summary are absent when the sender set none. A pin whose message is archived or withdrawn drops out of the list. Returns `{status:\"pins\",org,team,agentId,storyId,pins:[{messageId,position,pinnedBy,pinnedAtMs,message:{from,createdAtMs,text,contentType?,summary?},preview?,previewAtMs?}],outcome:\"pinned\"|\"updated\"|\"unpinned\"|\"restored\"|\"unchanged\"}` or `{status:\"invalid\",message}` (a session not launched from a saved Agent has no thread, a fourth pin, or a preview too large). Example: pin {message_id: 42, preview: {shortName: \"QA\", value: \"5 of 5\", unit: \"ACs traced\", status: \"on-track\"}}."
+        description = "Pin a message or a tile at the top of your own chat, the strip on your chat overlay and full view that the person and pages see, or take it out. Nothing is pinned for you: pin what shows at a glance what you work on (your story, a status, a live dashboard, a file to review) and update or replace it as you go. Your thread is the saved Agent and story your session was launched with; you can pin into no other, and a session not launched from a saved Agent cannot pin. Args: give one of {message_id} (a message you sent, received, or are the reply target of: text, markdown or a live HTML view; from send_message, reply or read_messages) or {tile} (a tile: {key} a tile ref as tile_open takes, e.g. doc:<org>:<team>/<path>, or {path} a file's absolute path, e.g. an .xlsx, .md or .html dashboard; clicking the pin opens it as a tile), {position} (optional: 0 is first; omitted or past the end, it goes last), {remove} (optional boolean: true unpins it), {restore} (optional boolean: true brings back an unpinned pin as it was, keeping who pinned it, when, its preview and its place; refused at 3 pins), {preview} (optional: what the folded pin shows, {shortName (<=24 chars), value (<=32), unit (<=64), status: \"on-track\"|\"running\"|\"needs-you\"|\"not-updating\", chart: {kind:\"segments\",segments:[status],label} | {kind:\"progress\",percent:0-100,label} | {kind:\"stack\",parts:[{label,value}],label}, lines: up to 3 key lines}), {session_id} (optional: omit it to use this connection's verified tab identity). Status: send pin again on the same message or tile with a new {preview} to update it in place (outcome \"updated\"); to replace a pin, {remove:true} it, then pin the new one. A thread shows at most 3 pins across messages and tiles; a fourth is refused until one is unpinned. Pinning what is already pinned leaves it where it is. A message pin's message.text is the first 2,000 characters of the message; contentType and summary are absent when the sender set none; a pin whose message is archived or withdrawn drops out of the list. A tile pin has `tile:{key,name,kind}` in place of `message`, and a negative messageId; unpin or restore it by the same {tile}. Returns `{status:\"pins\",org,team,agentId,storyId,pins:[{messageId,position,pinnedBy,pinnedAtMs,message?:{from,createdAtMs,text,contentType?,summary?},tile?:{key,name,kind},preview?,previewAtMs?}],outcome:\"pinned\"|\"updated\"|\"unpinned\"|\"restored\"|\"unchanged\"}` or `{status:\"invalid\",message}` (no thread, neither or both of message_id and tile, an unknown tile, a fourth pin, or a preview too large). Examples: pin {message_id: 42, preview: {shortName: \"QA\", value: \"5 of 5\", unit: \"ACs traced\", status: \"on-track\"}}; pin {tile: {path: \"/abs/path/report.xlsx\"}}."
     )]
     async fn pin(
         &self,
@@ -7714,7 +7714,17 @@ impl CodesenseHandler {
         let connection = self.connection_session();
         let explicit = params.session_id.clone();
         let caller = self.inbox_caller(explicit.as_deref(), connection.as_deref())?;
-        super::caller_tools::pin(&host, caller, params).await
+        use super::caller_tools::{pin_invalid, pin_target, PinAsked};
+        // A tile named by its file pins as the tile `tile_open` opens for that file.
+        let target = match pin_target(&params) {
+            Ok(PinAsked::Target(target)) => target,
+            Ok(PinAsked::File(path)) => match self.file_tile_ref(&path).await {
+                Ok(key) => crate::commands::agent_inbox::pins::PinTarget::Tile(key),
+                Err(message) => return pin_invalid(message),
+            },
+            Err(message) => return pin_invalid(message),
+        };
+        super::caller_tools::pin(&host, caller, target, params).await
     }
 
     // Full description: `feedback_tool::DESCRIPTION`, set in `served_tool_router`.
@@ -14265,12 +14275,17 @@ pub struct ReactParams {
     pub session_id: Option<String>,
 }
 
-/// Pin a message into the caller's own thread, or unpin it.
+/// Pin a message or a tile into the caller's own thread, or unpin it.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct PinParams {
-    /// The message to pin, from `send_message`, `reply` or `read_messages`.
-    #[serde(alias = "messageId")]
-    pub message_id: i64,
+    /// The message to pin, from `send_message`, `reply` or `read_messages`. Give this or
+    /// `tile`.
+    #[serde(default, alias = "messageId")]
+    pub message_id: Option<i64>,
+    /// The tile to pin, in place of a message: `{key}` (a tile ref, as `tile_open` takes)
+    /// or `{path}` (a file's absolute path).
+    #[serde(default)]
+    pub tile: Option<PinTileParam>,
     /// Where it goes among the pins: 0 is first; omitted or past the end, it goes last.
     #[serde(default)]
     pub position: Option<u32>,
@@ -14289,6 +14304,17 @@ pub struct PinParams {
     /// same tab. An unbound connection is refused.
     #[serde(default, alias = "sessionId")]
     pub session_id: Option<String>,
+}
+
+/// A tile to pin: one of its tile key or a file's absolute path.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct PinTileParam {
+    /// A tile ref, as `tile_open` takes: `doc:<org>:<team>/<path>`, `dashboard:...`, ...
+    #[serde(default)]
+    pub key: Option<String>,
+    /// A file's absolute path; it pins as the tile `tile_open` opens for `file:<path>`.
+    #[serde(default)]
+    pub path: Option<String>,
 }
 
 /// The `(org, team)` the role mailbox lives in. The viewer-visible
