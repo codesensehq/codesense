@@ -294,6 +294,11 @@ const EXPLICIT: &[(Name, &[Name], &str)] = &[
         "X1 (c): the user moves a team-content file",
     ),
     (
+        "commands::file_ops::file_rename",
+        &["install::story_linker::apply_structural_source_op"],
+        "X1 (c): the user renames a team-content file from its file app's menu (a move)",
+    ),
+    (
         "commands::route_to_context::route_file_to_context",
         &["agents::prepare::publish::route"],
         "X1 (c): the user routes a file to a context",
