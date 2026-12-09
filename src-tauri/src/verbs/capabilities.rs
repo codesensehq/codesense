@@ -97,20 +97,22 @@ pub fn scope_allows(scope: &str, capability: &str) -> bool {
     known(capability)
         && (!matches!(scope, "team" | "message") || !TEAM_EXCLUDED.contains(&capability))
         && (scope != "message" || !MESSAGE_EXCLUDED.contains(&capability))
-        // Policy: team and message content never get `mcp:call:*` from a declaration or a preset.
-        && (!matches!(scope, "team" | "message") || !is_mcp_call(capability))
+        // Policy: message content never gets `mcp:call:*`. Team content may declare it; the hub
+        // then lets it call only the server's `read_tools` (`Caller::Tile::team_page`).
+        && (scope != "message" || !is_mcp_call(capability))
 }
 pub fn slot_allows(slot: &str, capability: &str) -> bool {
     known(capability)
-        && (slot != "message" || !is_mcp_call(capability))
+        && (!matches!(slot, "message" | "dock") || !is_mcp_call(capability))
         && (slot != "dock" || scope_allows("team", capability))
         && records_allows(slot, "private", capability)
 }
 
 /// Whether a source may hold `capability` of the `mcp:call:*` family. A message never does.
-/// Team content does only through the person's per-dashboard override (`overridden`); from its
-/// declaration the ordinary ceilings apply, which exclude it. Published (hosted) dashboards get
-/// no frame at all, and publishing refuses a page that declares the family.
+/// Private and team content may declare it (the dock, which follows the active team, may not);
+/// the person's per-dashboard override (`overridden`) can name it anywhere but a message.
+/// Published (hosted) dashboards get no frame at all, and publishing refuses a page that
+/// declares the family.
 pub(crate) fn mcp_call_allows(slot: &str, scope: &str, overridden: bool, capability: &str) -> bool {
     mcp_call_server(capability).is_some()
         && slot != "message"

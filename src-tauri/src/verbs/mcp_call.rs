@@ -181,6 +181,7 @@ mod tests {
         let caller = Caller::Tile {
             dashboard: "board".into(),
             grants: vec!["mcp:call:nope".into()],
+            team_page: false,
         };
         let args = json!({});
         assert_eq!(
@@ -212,6 +213,7 @@ mod tests {
         let caller = Caller::Tile {
             dashboard: "board".into(),
             grants: vec!["mcp:call:other".into()],
+            team_page: false,
         };
         assert_eq!(
             hub_op(&hub, &caller, "nope", HubOp::Tools).await,
@@ -229,6 +231,7 @@ mod tests {
         let caller = Caller::Tile {
             dashboard: "board".into(),
             grants: vec!["mcp:call:nope".into()],
+            team_page: false,
         };
         let args = json!([1, 2]);
         assert!(matches!(
