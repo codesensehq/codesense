@@ -19,6 +19,7 @@
  *   skeleton and leaves a surface slot. Pins mount whatever the gate says.
  */
 import {
+  Activity,
   createContext,
   memo,
   useCallback,
@@ -394,6 +395,25 @@ const SlotContext = createContext<TileHostStore | null>(null);
 
 /** The key of the tile whose body this is. */
 export const TileKeyContext = createContext<string | null>(null);
+
+/** Whether the body this is in is on screen (`TileBodyContext.visible`); true outside a body. */
+const TileShownContext = createContext(true);
+
+/** Whether the tile this is drawn in is on screen: in the shown tree, its cell's active tab and
+ *  not behind an Expand. Outside a tile body, always. The one answer a body's work gates on. */
+export function useTileShown(): boolean {
+  return useContext(TileShownContext);
+}
+
+/**
+ * Draws `children` only while their tile is on screen. A hidden tile's children keep their state
+ * and DOM but stop: their effects (intervals, polls, listeners, store subscriptions) are cleaned
+ * up and they don't render on store changes. Shown again, their effects run anew, so each reads
+ * what it missed at once.
+ */
+export function TileActivity({ children }: { children: ReactNode }) {
+  return <Activity mode={useTileShown() ? "visible" : "hidden"}>{children}</Activity>;
+}
 
 /** The host's reads, from inside a body. The value never changes. */
 export function useTileHost(): TileHostHandle {
@@ -810,33 +830,35 @@ const TileBody = memo(function TileBody({
       }}
     >
       <TileKeyContext.Provider value={tileKey}>
-        <div
-          data-tile-content=""
-          data-tile-loading={greyed ? "last-frame" : undefined}
-          className="absolute inset-0"
-          style={greyed ? { filter: "grayscale(1)", opacity: 0.5 } : undefined}
-        >
-          {owned &&
-            (Wrap ? (
-              <Wrap tileKey={tileKey} overlay={inPane}>
-                {body}
-              </Wrap>
-            ) : (
-              body
-            ))}
-        </div>
-        {owned ? (
-          loading && <TileLoadingForm skeleton={wasReady ? null : skeleton} />
-        ) : (
-          <div data-tile-held="" className="absolute inset-0">
-            {skeleton}
-            {!claiming && (
-              <div data-tile-surface={tileKey} className="absolute inset-0">
-                {renderSurface?.(tileKey)}
-              </div>
-            )}
+        <TileShownContext.Provider value={shown}>
+          <div
+            data-tile-content=""
+            data-tile-loading={greyed ? "last-frame" : undefined}
+            className="absolute inset-0"
+            style={greyed ? { filter: "grayscale(1)", opacity: 0.5 } : undefined}
+          >
+            {owned &&
+              (Wrap ? (
+                <Wrap tileKey={tileKey} overlay={inPane}>
+                  {body}
+                </Wrap>
+              ) : (
+                body
+              ))}
           </div>
-        )}
+          {owned ? (
+            loading && <TileLoadingForm skeleton={wasReady ? null : skeleton} />
+          ) : (
+            <div data-tile-held="" className="absolute inset-0">
+              {skeleton}
+              {!claiming && (
+                <div data-tile-surface={tileKey} className="absolute inset-0">
+                  {renderSurface?.(tileKey)}
+                </div>
+              )}
+            </div>
+          )}
+        </TileShownContext.Provider>
       </TileKeyContext.Provider>
     </div>
   );

@@ -150,6 +150,7 @@ import {
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import {
+  TileActivity,
   TileHost,
   type TileBodyContext,
   type TileHostProps,
@@ -665,17 +666,21 @@ function TabFrame({
   // A tab joined to a workspace tile shows that tile's bar, its tab among the terminals'.
   const cell = view ? cellOf(view.cells, tileKey) : tileKey;
   const joined = cell !== tileKey && leaves.workspaceIds.has(cell);
-  // A workspace tile's frame draws the focus edge and its terminals' tab bar.
+  // A workspace tile's frame draws the focus edge and its terminals' tab bar. Hidden (another
+  // tab of its cell, or out of the tree but kept), the whole workspace idles: its bar's and
+  // panes' polls and renders stop, and its terminals park their output until it shows again.
   if (kind === WORKSPACE_KIND)
     return (
-      <TileSizeProvider tileKey={tileKey}>
-        <TileFocusFrame
-          tileKey={tileKey}
-          bar={<WorkspaceLeafTabBar workspaceId={tileKey} frameKey={tileKey} />}
-        >
-          {children}
-        </TileFocusFrame>
-      </TileSizeProvider>
+      <TileActivity>
+        <TileSizeProvider tileKey={tileKey}>
+          <TileFocusFrame
+            tileKey={tileKey}
+            bar={<WorkspaceLeafTabBar workspaceId={tileKey} frameKey={tileKey} />}
+          >
+            {children}
+          </TileFocusFrame>
+        </TileSizeProvider>
+      </TileActivity>
     );
   return (
     <TileSizeProvider tileKey={tileKey}>
