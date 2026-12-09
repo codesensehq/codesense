@@ -194,6 +194,43 @@ test("live delta: new mail lands as one new row and a read flips one field", asy
   });
 });
 
+test("a row stored without headers gets them on a later check", async ({ mountPane }) => {
+  // The first batch answer leaves m2 out; the next one has it.
+  const pane = await mount(mountPane, {
+    [SERVER]: {
+      tools: { tools: [searchTool, batchTool] },
+      calls: {
+        search_gmail_messages: [
+          { when: INBOX, results: [found(INBOX.query, ["m1", "m2"])] },
+          { when: UNREAD, results: [found(UNREAD.query, [])] },
+        ],
+        get_gmail_messages_content_batch: [{ results: [metadata(["m1"]), metadata(["m2"])] }],
+      },
+    },
+  });
+  const { frame } = pane;
+  await expect(frame.locator("#summary")).toContainText("2 messages · 0 unread");
+  const first = await writes(pane);
+  expect(first.find(([, id]) => id === "m2")![2]).toMatchObject({ from: null, subject: null });
+
+  await frame.getByRole("button", { name: "Sync now" }).click();
+  await expect
+    .poll(async () => (await writes(pane)).slice(first.length))
+    .toEqual([
+      [
+        "setFields",
+        "m2",
+        { from: "grace@example.com", subject: "Compiler review", date: "2026-12-08T07:00:00.000Z" },
+      ],
+    ]);
+  // Only the row that lacked headers was asked for again.
+  expect(
+    (await mcpCalls(pane))
+      .filter((c) => c.tool === "get_gmail_messages_content_batch")
+      .map((c) => c.args.message_ids),
+  ).toEqual([["m1", "m2"], ["m2"]]);
+});
+
 test("quiet: an unchanged inbox writes nothing, and a message that leaves is removed", async ({
   mountPane,
 }) => {
