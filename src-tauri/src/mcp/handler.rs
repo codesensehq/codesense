@@ -2570,7 +2570,7 @@ impl CodesenseHandler {
             || patch.get("workspaceGroupVersionsByTeam").is_some()
         {
             return ok_json(
-                serde_json::json!({"status":"validation","message":"Use workspace_group tools to edit groups."}),
+                serde_json::json!({"status":"validation","message":"Workspace groups are gone: nest workspaces with workspace_move."}),
             );
         }
         if let Some(message) = viewer_patch_refusal(&patch, &current, self.tiles_on()) {
@@ -9960,120 +9960,6 @@ impl CodesenseHandler {
             "worktreeRemoved": false,
             "seatWorktreesRemoved": seats_removed,
         }))
-    }
-
-    #[tool(
-        description = "DEPRECATED alias, removed next release: workspace nesting replaced groups. A group is now any workspace that has child workspaces, and its id is that parent workspace's id; read the tree with workspace_list and nest with workspace_move. Lists the groups derived from the tree: `{status:\"ok\", teamKey, groups:[{id, name, workspaceIds}]}` (direct children only; a nested group is also a member of its parent). Every reply carries a `deprecated` note. teamKey defaults to the active team."
-    )]
-    async fn workspace_group_list(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_list")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("list", params).await
-    }
-
-    #[tool(
-        description = "DEPRECATED alias, removed next release: use open_workspace {target:\"workspace\", name} and workspace_move {workspaceId, parentId}. Makes a named workspace called `name` (unique, at most 80 characters) and moves the optional workspaceIds or storyIds under it; its id is the group id. Returns status ok with resulting groups and the new `group`, or validation with a message; every reply carries a `deprecated` note. teamKey defaults to the active team."
-    )]
-    async fn workspace_group_create(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_create")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("create", params).await
-    }
-
-    #[tool(
-        description = "DEPRECATED alias, removed next release: use rename_workspace. Renames the parent workspace that is group `groupId`. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
-    )]
-    async fn workspace_group_rename(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_rename")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("rename", params).await
-    }
-
-    #[tool(
-        description = "DEPRECATED alias, removed next release: use workspace_move. Makes exactly workspaceIds or storyIds the children of the parent workspace `groupId`: the others move to the top level. A move that would nest a workspace inside itself is refused and nothing changes. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
-    )]
-    async fn workspace_group_set_members(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_set_members")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("set_members", params).await
-    }
-
-    #[tool(
-        description = "DEPRECATED alias, removed next release: use workspace_move {workspaceId, parentId}. Moves workspaceId or storyId (or the lists) under the parent workspace `groupId`, from wherever it was. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
-    )]
-    async fn workspace_group_add(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_add")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("add", params).await
-    }
-    #[tool(
-        description = "DEPRECATED alias, removed next release: use workspace_move {workspaceId, parentId: null}. Moves workspaceId or storyId (or the lists), when it is a child of `groupId`, to the top level. teamKey defaults to the active team. Returns status ok with resulting groups, or validation with a message; every reply carries a `deprecated` note."
-    )]
-    async fn workspace_group_remove(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_remove")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("remove", params).await
-    }
-    #[tool(
-        description = "DEPRECATED alias, removed next release: use workspace_move on each child. Takes the parent workspace `groupId` out of the tree: its children move up to its own parent (or the top level), and no workspace is deleted or closed, the parent included. teamKey defaults to the active team. Returns status ok with resulting groups and the removed `group`, or validation with a message; every reply carries a `deprecated` note."
-    )]
-    async fn workspace_group_delete(
-        &self,
-        Parameters(params): Parameters<super::workspace_groups::GroupParams>,
-    ) -> Result<CallToolResult, ErrorData> {
-        crate::commands::interactive_gate::InteractiveGate::admit("workspace_group_delete")
-            .map_err(gate_err)?;
-        self.workspace_group_tool("delete", params).await
-    }
-
-    /// The deprecated group verbs run against the viewer's workspace tree (the placement the
-    /// Workspaces list shows), through the named-workspace bridge. They no longer write the
-    /// old `customGroupsByTeam`.
-    async fn workspace_group_tool(
-        &self,
-        action: &str,
-        params: super::workspace_groups::GroupParams,
-    ) -> Result<CallToolResult, ErrorData> {
-        let team = params.team_key.clone().or_else(|| {
-            self.remote_authority
-                .as_ref()
-                .map(|a| a.team_key().to_string())
-        });
-        let args = serde_json::json!({
-            "teamKey": team,
-            "groupId": params.group_id,
-            "name": params.name,
-            "workspaceIds": params.workspace_ids.unwrap_or_default(),
-            "storyIds": params.story_ids.unwrap_or_default(),
-            "workspaceId": params.workspace_id,
-            "storyId": params.story_id,
-        });
-        let reply = super::named_workspace_tools::request(
-            &self.app_handle,
-            &format!("workspace.group.{action}"),
-            args,
-        )
-        .await
-        .map_err(|e| ErrorData::invalid_params(e, None))?;
-        ok_json(reply)
     }
 
     /// Harness-only: the OPEN + RUN half of the round-trip through the
@@ -19112,6 +18998,30 @@ pub(crate) mod tests {
         assert!(router.get("get_publish_set").is_some());
     }
 
+    /// Nested workspaces replaced the workspace groups: the group tools are neither listed nor
+    /// callable, and the tools that replace them are.
+    #[test]
+    fn retired_workspace_group_tools_are_absent_from_discovery_and_dispatch() {
+        let router = CodesenseHandler::served_tool_router();
+        for name in [
+            "workspace_group_list",
+            "workspace_group_create",
+            "workspace_group_rename",
+            "workspace_group_set_members",
+            "workspace_group_add",
+            "workspace_group_remove",
+            "workspace_group_delete",
+        ] {
+            assert!(
+                router.get(name).is_none(),
+                "retired tool remains callable: {name}"
+            );
+        }
+        for name in ["workspace_move", "workspace_list", "open_workspace"] {
+            assert!(router.get(name).is_some(), "{name} is served");
+        }
+    }
+
     #[test]
     fn routine_cancel_is_discoverable_with_a_single_run_schema() {
         let router = CodesenseHandler::served_tool_router();
@@ -19486,13 +19396,6 @@ pub(crate) mod tests {
         "workspace_close",
         "workspace_delete",
         "workspace_move",
-        "workspace_group_list",
-        "workspace_group_create",
-        "workspace_group_rename",
-        "workspace_group_set_members",
-        "workspace_group_add",
-        "workspace_group_remove",
-        "workspace_group_delete",
         // The typed-ephemeral-worker spawn — behind the Interactive two-seam
         // gate, which does not identify the caller. Ungated by lease.
         "wv_spawn_worker",

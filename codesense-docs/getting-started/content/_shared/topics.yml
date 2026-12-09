@@ -257,14 +257,7 @@
         "close_workspace",
         "rename_workspace",
         "update_workspace_base",
-        "list_move_intents",
-        "workspace_group_list",
-        "workspace_group_create",
-        "workspace_group_rename",
-        "workspace_group_delete",
-        "workspace_group_add",
-        "workspace_group_remove",
-        "workspace_group_set_members"
+        "list_move_intents"
       ]
     },
     {

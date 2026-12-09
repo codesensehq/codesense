@@ -197,13 +197,6 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "validate_story",
     "workspace_close",
     "workspace_delete",
-    "workspace_group_add",
-    "workspace_group_create",
-    "workspace_group_delete",
-    "workspace_group_list",
-    "workspace_group_remove",
-    "workspace_group_rename",
-    "workspace_group_set_members",
     "workspace_list",
     "workspace_move",
     "write_worktree_config",
@@ -620,5 +613,32 @@ mod tests {
             &json!({"properties":{"renamedCaller":{"type":"string"}}})
         )
         .is_err());
+    }
+
+    /// Every tool the inventories name is still served, so a removed tool leaves no stale entry.
+    /// The dashboard tools are served only in the `dashboard-publish` build.
+    #[test]
+    fn every_classified_tool_is_served() {
+        const PUBLISH_ONLY: &[&str] = &[
+            "create_dashboard",
+            "publish_dashboard",
+            "unpublish_dashboard",
+            "share_dashboard",
+        ];
+        let router = crate::mcp::handler::CodesenseHandler::served_tool_router();
+        let listed = TARGET_TOOLS
+            .iter()
+            .chain(WORKSPACE_TARGET_TOOLS)
+            .chain(NO_IDENTITY_TOOLS)
+            .chain(CONNECTION_ONLY_IDENTITY_TOOLS.iter().map(|(tool, _)| tool));
+        for name in listed {
+            if !cfg!(feature = "dashboard-publish") && PUBLISH_ONLY.contains(name) {
+                continue;
+            }
+            assert!(
+                router.get(name).is_some(),
+                "{name} is listed but not served"
+            );
+        }
     }
 }

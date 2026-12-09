@@ -23,7 +23,7 @@
 | Check docs freshness | `codesense_overview`, `update_codesense_docs` | [Docs freshness](concepts/README.md#docs-freshness) |
 | Store and query records | `records_create`, `records_list`, `records_write` | [Records](arc-i-dashboard-primitives/records.html) |
 | Configure the roles registry | `role_save`, `roles_list`, `role_state` | [Role configuration](arc-f-inboxes-and-triage/roles.html#configuration) |
-| Group workspaces | `workspace_group_create`, `workspace_group_add`, `workspace_group_list` | [Workspace group tools](generated/mcp-tools.json) |
+| Nest workspaces | `workspace_move`, `workspace_list`, `open_workspace` | [Workspace tools](generated/mcp-tools.json) |
 | Create and verify a canvas | `apply_canvas`, `render_canvas` | [Canvas tools](generated/mcp-tools.json) |
 | Find and send a GIF, meme or document attachment; configure remote media | `gif_search`, `send_message`, `reply` | [Send a GIF or image](arc-f-inboxes-and-triage/messages.html#send-media) |
 | Keep a badge fresh while hidden | `get_live_data_contract` | [Live pane badges, with the Inbox example](arc-i-dashboard-primitives/reacting-to-state.html#live-badge) |

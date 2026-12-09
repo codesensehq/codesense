@@ -82,14 +82,7 @@ export const META = {
   update_workspace_base: { arc: "C", write: true },
 
   // ---- Arc C: Workspaces & Worktrees ----
-  workspace_group_list: { arc: "C", write: false },
   workspace_move: { arc: "C", write: true },
-  workspace_group_create: { arc: "C", write: true },
-  workspace_group_rename: { arc: "C", write: true },
-  workspace_group_set_members: { arc: "C", write: true },
-  workspace_group_add: { arc: "C", write: true },
-  workspace_group_remove: { arc: "C", write: true },
-  workspace_group_delete: { arc: "C", write: true },
   hydrate_story: { arc: "C", write: true },
   hydrate_worktree: { arc: "C", write: false },
   list_hydrated: { arc: "C", write: false },

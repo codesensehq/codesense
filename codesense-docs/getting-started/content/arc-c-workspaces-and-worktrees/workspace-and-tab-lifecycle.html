@@ -16,7 +16,7 @@
         <span class="cs-docs-eyebrow">Arc C · Workspaces and worktrees</span>
         <h1>Workspace and tab lifecycle tools</h1>
         <p class="lede">
-          Reference for the tools that open, read, drive, rename and close terminal tabs, close and rename workspaces, update a machine workspace's base, and manage custom workspace groups.
+          Reference for the tools that open, read, drive, rename and close terminal tabs, close and rename workspaces, and update a machine workspace's base.
         </p>
       </section>
       <section id="how-to-read" data-search="How to read this page">
@@ -139,82 +139,6 @@
         <pre data-tool-example="list_move_intents"><code>{
   &quot;tool&quot;: &quot;list_move_intents&quot;,
   &quot;arguments&quot;: {}
-}</code></pre>
-      </section>
-      <section id="groups" data-search="Custom workspace groups">
-        <h2>Custom workspace groups</h2>
-        <p>Personal groups of workspaces. <code>teamKey</code> (<code>org:team</code>) defaults to the active team on every group tool, and every group tool returns <code>{status:&quot;ok&quot;, ...}</code> with the resulting groups, or <code>{status:&quot;validation&quot;, message}</code>. A workspace is named by <code>workspaceId</code> or <code>storyId</code>; the plural forms take lists.</p>
-        <h3 id="tool-workspace_group_list"><code>workspace_group_list</code></h3>
-        <p>Lists the personal custom workspace groups, including empty groups.</p>
-        <pre data-tool-example="workspace_group_list"><code>{
-  &quot;tool&quot;: &quot;workspace_group_list&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;
-  }
-}</code></pre>
-        <h3 id="tool-workspace_group_create"><code>workspace_group_create</code></h3>
-        <p>Creates a named custom group. Names must be unique within the team, are trimmed, and are at most 80 characters. <code>workspaceIds</code> or <code>storyIds</code> optionally seed its members.</p>
-        <pre data-tool-example="workspace_group_create"><code>{
-  &quot;tool&quot;: &quot;workspace_group_create&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;,
-    &quot;name&quot;: &quot;Docs&quot;,
-    &quot;storyIds&quot;: [
-      &quot;DEMO-13&quot;
-    ]
-  }
-}</code></pre>
-        <h3 id="tool-workspace_group_rename"><code>workspace_group_rename</code></h3>
-        <p>Renames a custom group by <code>groupId</code>.</p>
-        <pre data-tool-example="workspace_group_rename"><code>{
-  &quot;tool&quot;: &quot;workspace_group_rename&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;,
-    &quot;groupId&quot;: &quot;&lt;groupId from workspace_group_list&gt;&quot;,
-    &quot;name&quot;: &quot;Docs wave&quot;
-  }
-}</code></pre>
-        <h3 id="tool-workspace_group_delete"><code>workspace_group_delete</code></h3>
-        <p>Deletes a custom group by <code>groupId</code>. Its workspaces stay open and return to their epic groups.</p>
-        <pre data-tool-example="workspace_group_delete"><code>{
-  &quot;tool&quot;: &quot;workspace_group_delete&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;,
-    &quot;groupId&quot;: &quot;&lt;groupId from workspace_group_list&gt;&quot;
-  }
-}</code></pre>
-        <h3 id="tool-workspace_group_add"><code>workspace_group_add</code></h3>
-        <p>Adds a workspace to a group by <code>groupId</code>. It applies to current membership atomically, moves the workspace out of any other custom group, and preserves the other members.</p>
-        <pre data-tool-example="workspace_group_add"><code>{
-  &quot;tool&quot;: &quot;workspace_group_add&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;,
-    &quot;groupId&quot;: &quot;&lt;groupId from workspace_group_list&gt;&quot;,
-    &quot;storyId&quot;: &quot;DEMO-13&quot;
-  }
-}</code></pre>
-        <h3 id="tool-workspace_group_remove"><code>workspace_group_remove</code></h3>
-        <p>Removes a workspace from a group by <code>groupId</code>. Other members, including closed workspaces, and the group itself remain, even if it is now empty.</p>
-        <pre data-tool-example="workspace_group_remove"><code>{
-  &quot;tool&quot;: &quot;workspace_group_remove&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;,
-    &quot;groupId&quot;: &quot;&lt;groupId from workspace_group_list&gt;&quot;,
-    &quot;storyId&quot;: &quot;DEMO-13&quot;
-  }
-}</code></pre>
-        <h3 id="tool-workspace_group_set_members"><code>workspace_group_set_members</code></h3>
-        <p>Replaces a group's membership with the given <code>workspaceIds</code> or <code>storyIds</code>. Membership moves from other custom groups, empty groups remain, and roots cannot join.</p>
-        <pre data-tool-example="workspace_group_set_members"><code>{
-  &quot;tool&quot;: &quot;workspace_group_set_members&quot;,
-  &quot;arguments&quot;: {
-    &quot;teamKey&quot;: &quot;acme:engineering&quot;,
-    &quot;groupId&quot;: &quot;&lt;groupId from workspace_group_list&gt;&quot;,
-    &quot;storyIds&quot;: [
-      &quot;DEMO-13&quot;,
-      &quot;DEMO-12&quot;
-    ]
-  }
 }</code></pre>
       </section>
       <p class="ref">
