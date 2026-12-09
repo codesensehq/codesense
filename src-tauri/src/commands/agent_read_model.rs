@@ -2266,17 +2266,14 @@ pub async fn send_inbox_as_human(
     let host = AppInboxHost::port(app.clone());
     let client_id: Option<String> =
         crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
-    // Resolved once, here: a refused send after this needs the image added again.
+    // Resolved once, here; a send that does not go puts the image back for its retry.
     use tauri::Manager;
+    let tokens = app.state::<crate::media::ingest::IngestTokens>();
     let local_image = match &image_token {
-        Some(token) => Some(resolve_image_token(
-            &app.state::<crate::media::ingest::IngestTokens>(),
-            token,
-            media.is_some(),
-            owner,
-        )?),
+        Some(token) => Some(resolve_image_token(&tokens, token, media.is_some(), owner)?),
         None => None,
     };
+    let staged = image_token.as_deref().zip(local_image.clone());
     let result = send_as_human_owned(
         &host,
         &team.into(),
@@ -2293,7 +2290,12 @@ pub async fn send_inbox_as_human(
         owner,
         local_image,
     )
-    .await?;
+    .await;
+    if let Some((token, image)) = staged {
+        let sent = matches!(result, Ok(HumanSendResult::Sent { .. }));
+        tokens.settle(token, image, sent, std::time::Instant::now());
+    }
+    let result = result?;
     if matches!(
         result,
         HumanSendResult::Sent {

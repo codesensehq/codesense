@@ -134,6 +134,10 @@ export function ChatOverlay({
   );
   const { data, source, error, reload } = useAgentInbox(sessionId, agentThread);
   const handle = data?.handle ?? row?.handle ?? "";
+  // A send goes to the handle the roster lists the running session under now. The thread read
+  // may name a launch handle the app no longer knows (a restart whose launch restore has not
+  // run), which no send can reach.
+  const sendTo = row?.handle || handle;
   // A CLI started by hand is named as its CLI ("Claude"), never by its session id.
   const name = row?.displayName || (handCli ? cliLabel(handCli) : handle || sessionId);
   const statusRows = useMemo(() => (row ? [row] : NO_ROWS), [row]);
@@ -725,7 +729,7 @@ export function ChatOverlay({
                 who={handle}
                 sessions={foreman ? foremanSessions : roleSessions}
                 request={null}
-                defaultTo={handle}
+                defaultTo={sendTo}
                 quick
                 avatars
                 compact={compact}

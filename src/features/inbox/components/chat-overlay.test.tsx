@@ -482,6 +482,29 @@ describe("ChatOverlay", () => {
     );
   });
 
+  it("sends to the session's live roster handle, not the launch handle its thread recorded", async () => {
+    // An app restart whose launch restore did not run: the roster lists the running session
+    // under its tab id, while its thread still names the launch's worker path.
+    const WORKER = "_worker/acme/widgets/lead-20261205-0645";
+    roster({ handle: SESSION });
+    api.loadSessionInbox.mockResolvedValue({
+      dto: {
+        handle: WORKER,
+        roles: [],
+        messages: [msg(1, WORKER, "human", "Review is clean; merge card is next.")],
+      },
+      source: "live",
+    });
+    await renderOverlay(420, 700);
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "Still there?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(api.sendAsHuman).toHaveBeenCalled());
+    expect(api.sendAsHuman.mock.calls[0]).toEqual(
+      expect.arrayContaining([expect.objectContaining(TEAM), SESSION, "Still there?"]),
+    );
+  });
+
   it("reads the pins of its saved agent and story", async () => {
     await renderOverlay(420, 700);
     await screen.findByTestId("chat-overlay-pin-3");

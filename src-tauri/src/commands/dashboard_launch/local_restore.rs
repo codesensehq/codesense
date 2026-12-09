@@ -547,6 +547,38 @@ fn local_sidecar_layout(
     })
 }
 
+/// What a layout read says of the local session server's layout.
+#[derive(Debug)]
+enum LocalLayout<'a> {
+    /// Its live layout.
+    Live(&'a LayoutSnapshot),
+    /// The read did not reach it (the read failed or timed out, as on a busy Mac): what it
+    /// holds is unknown, not absent.
+    Unread,
+    /// The read names no local session server.
+    Absent,
+}
+
+fn local_layout(replies: &[crate::commands::machines::RuntimeLayoutReply]) -> LocalLayout<'_> {
+    use crate::commands::machines::{RuntimeLayoutReply, RuntimeMemberSlot, LOCAL_MACHINE_ID};
+    if let Some(snapshot) = local_sidecar_layout(replies) {
+        return LocalLayout::Live(snapshot);
+    }
+    let unread = replies.iter().any(|reply| {
+        matches!(
+            reply,
+            RuntimeLayoutReply::Unavailable { member, .. }
+                if member.machine_id == LOCAL_MACHINE_ID
+                    && member.slot == RuntimeMemberSlot::Sidecar
+        )
+    });
+    if unread {
+        LocalLayout::Unread
+    } else {
+        LocalLayout::Absent
+    }
+}
+
 /// After the webview read every host's layout: restore the launches the local session
 /// server's live tabs recorded, when this app process did not start that server itself.
 /// Runs in the background, retrying with backoff what it had to defer.
@@ -566,23 +598,33 @@ pub(crate) fn spawn_local_launch_restore(
         launches.local_restore.settle();
         return;
     }
-    let Some(snapshot) = local_sidecar_layout(replies) else {
-        // No live layout of this Mac's session server: nothing it holds can be
-        // restored now. Settled; a wake does not launch over it either, since
-        // it treats an unreadable session server as unseen (SW-AGR-2).
-        launches.local_restore.settle();
-        return;
+    let snapshot = match local_layout(replies) {
+        LocalLayout::Live(snapshot) => Some(snapshot.clone()),
+        // The server runs but its layout read failed: restore once a retry reads it. Settling
+        // here left every agent it holds under its raw tab id, its launch handle unknown, until
+        // the app restarted.
+        LocalLayout::Unread => None,
+        LocalLayout::Absent => {
+            // No layout of this Mac's session server: nothing it holds can be
+            // restored now. Settled; a wake does not launch over it either, since
+            // it treats an unreadable session server as unseen (SW-AGR-2).
+            launches.local_restore.settle();
+            return;
+        }
     };
     if !launches.local_restore.begin() {
         return;
     }
-    let snapshot = snapshot.clone();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let host = AppRestoreHost { app: app.clone() };
         let mut snapshot = snapshot;
         for pass in 1..=MAX_RESTORE_PASSES {
-            if restore_local_launches(&host, &snapshot).await {
+            let restored = match &snapshot {
+                Some(snapshot) => restore_local_launches(&host, snapshot).await,
+                None => false,
+            };
+            if restored {
                 app.state::<DashboardLaunchState>().local_restore.settle();
                 leave_restored_members_of(&app);
                 // SV-7: the restored launches are this app's: claim them.
@@ -604,9 +646,13 @@ pub(crate) fn spawn_local_launch_restore(
                     .unwrap_or_else(|| Err("no webview layout read yet".into()))
             })
             .await;
-            match replies.as_deref().map(local_sidecar_layout) {
-                Ok(Some(next)) => snapshot = next.clone(),
-                Ok(None) => {
+            match replies.as_deref().map(local_layout) {
+                Ok(LocalLayout::Live(next)) => snapshot = Some(next.clone()),
+                // Its layout has not been read yet: read it again after the next wait.
+                Ok(LocalLayout::Unread) | Err(_) if snapshot.is_none() => {
+                    log::warn!(target: "agents", "local launch restore waiting: the session server's layout read failed (pass {pass})");
+                }
+                Ok(_) => {
                     log::warn!(target: "agents", "local launch restore paused: the session server's layout is not live; a later layout read resumes it");
                     app.state::<DashboardLaunchState>().local_restore.release();
                     leave_restored_members_of(&app);

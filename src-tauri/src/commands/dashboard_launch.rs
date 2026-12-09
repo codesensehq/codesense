@@ -1943,6 +1943,13 @@ impl DashboardLaunchState {
             .clone()
     }
 
+    /// The tab session `handle` ran in when a prior app run recorded it, for a send to a
+    /// handle this run has not bound again (its launch restore has not run).
+    pub(crate) fn persisted_session_id(&self, handle: &str) -> Option<String> {
+        let guard = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref()?.get(handle)?.session_id.clone()
+    }
+
     /// the persisted deadline for `handle`. Second-best source
     /// behind the live-tab `launchDeadlineAt` tag; `None` for an unbounded
     /// launch or when persistence is off.

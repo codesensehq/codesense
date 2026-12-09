@@ -272,6 +272,10 @@ pub(crate) trait InboxHost: Send + Sync {
     async fn sessions(&self) -> Result<KnownSessions, String>;
     /// Whether the launch registry holds `handle`.
     fn has_handle(&self, handle: &str) -> bool;
+    /// The tab session a prior app run recorded `handle` under, if any.
+    fn recorded_session(&self, _handle: &str) -> Option<String> {
+        None
+    }
     /// The name the session under `handle` was launched with, if any.
     fn display_name(&self, handle: &str) -> Option<String>;
     /// Tell the viewer the inbox changed. `changes` names, per team, the messages the change
@@ -878,15 +882,59 @@ pub(crate) async fn resolve_caller<'a>(
 
 /// A recipient as the inbox stores it: `human`, or a session's handle (its session id is
 /// accepted for it). A session that is not running may still be written to: its mail
-/// waits. `None` for an address nobody holds.
-fn recipient_address(host: &dyn InboxHost, sessions: &KnownSessions, to: &str) -> Option<String> {
+/// waits. An address this app run does not hold (a launch handle or name from before a
+/// restart whose launch restore has not run) reaches the one running session it names:
+/// the tab session a prior run recorded for it, else the running session of that name.
+/// `Err` says why none can be used: nobody holds it, or more than one session could.
+fn recipient_address(
+    host: &dyn InboxHost,
+    sessions: &KnownSessions,
+    to: &str,
+) -> Result<String, String> {
     let to = to.trim();
     // `Human` / `HUMAN` is the human, as a bare name is everywhere else.
     if to.eq_ignore_ascii_case(HUMAN) {
-        return Some(HUMAN.to_string());
+        return Ok(HUMAN.to_string());
     }
     let handle = session_handle(host, to, Some(sessions));
-    (sessions.find(to).is_some() || host.has_handle(&handle)).then_some(handle)
+    if sessions.find(to).is_some() || host.has_handle(&handle) {
+        return Ok(handle);
+    }
+    let no_session =
+        || format!("no session '{to}'; pass a handle from list_sessions, or \"human\"");
+    if let Some(live) = host
+        .recorded_session(to)
+        .and_then(|session| sessions.find(&session))
+        .filter(|s| s.running)
+    {
+        return Ok(live.handle.clone());
+    }
+    let name = last_segment(to);
+    if name.is_empty() {
+        return Err(no_session());
+    }
+    let named: Vec<&str> = sessions
+        .iter()
+        .filter(|s| {
+            s.running
+                && (s.name.trim().eq_ignore_ascii_case(name)
+                    || last_segment(&s.handle).eq_ignore_ascii_case(name))
+        })
+        .map(|s| s.handle.as_str())
+        .collect();
+    match named.as_slice() {
+        [] => Err(no_session()),
+        [one] => Ok((*one).to_string()),
+        many => Err(format!(
+            "'{to}' names more than one running session: {}; pass one of these handles",
+            many.join(", ")
+        )),
+    }
+}
+
+/// The last `/`- or `#`-separated part of an address: the name a launch handle ends in.
+fn last_segment(address: &str) -> &str {
+    address.rsplit(['/', '#']).next().unwrap_or(address).trim()
 }
 
 /// The address a session names. A captured session list takes precedence over the
@@ -1710,14 +1758,9 @@ pub(crate) async fn send_message_stored_with(
             return Ok((send_to_role(host, &sessions, session_id, send).await?, None));
         }
     }
-    let Some(to) = recipient_address(&**host, &sessions, to) else {
-        return Ok((
-            SendResult::invalid(format_args!(
-                "no session '{}'; pass a handle from list_sessions, or \"human\"",
-                to.trim()
-            )),
-            None,
-        ));
+    let to = match recipient_address(&**host, &sessions, to) {
+        Ok(to) => to,
+        Err(message) => return Ok((SendResult::invalid(message), None)),
     };
     let sender = match caller_handle(&sessions, session_id) {
         Ok(sender) => sender,
@@ -4099,6 +4142,10 @@ impl InboxHost for AppInboxHost {
 
     fn has_handle(&self, handle: &str) -> bool {
         self.launch().is_some_and(|l| l.has_handle(handle))
+    }
+
+    fn recorded_session(&self, handle: &str) -> Option<String> {
+        self.launch()?.persisted_session_id(handle)
     }
 
     async fn sessions(&self) -> Result<KnownSessions, String> {

@@ -80,6 +80,15 @@ impl IngestTokens {
             None => Err("the staged image is no longer available; add it again".into()),
         }
     }
+
+    /// After a send that took `attachment` from `token`: a send that did not go puts it back
+    /// under the same token, sendable for [`TOKEN_TTL`] from `now`, so its retry sends the same
+    /// image. A send that went leaves the token spent.
+    pub(crate) fn settle(&self, token: &str, attachment: Attachment, sent: bool, now: Instant) {
+        if !sent {
+            lock(&self.tokens).insert(token.to_string(), (attachment, now));
+        }
+    }
 }
 
 /// An image staged for a send: its token and what the composer shows.
@@ -235,6 +244,22 @@ mod tests {
         assert!(tokens.take(&token, t).is_err());
         let token = tokens.issue(a, t);
         assert!(tokens.take(&token, t + TOKEN_TTL).is_err());
+    }
+
+    #[test]
+    fn a_send_that_did_not_go_puts_its_image_back_and_one_that_went_spends_it() {
+        let tokens = IngestTokens::default();
+        let t = Instant::now();
+        let a = Attachment::empty("cat");
+        let token = tokens.issue(a.clone(), t);
+        let taken = tokens.take(&token, t).unwrap();
+        // Refused: the retry sends the same image under the same token.
+        tokens.settle(&token, taken, false, t);
+        let taken = tokens.take(&token, t + Duration::from_secs(5)).unwrap();
+        assert_eq!(taken, a);
+        // Sent: spent.
+        tokens.settle(&token, taken, true, t);
+        assert!(tokens.take(&token, t).is_err());
     }
 
     #[test]
