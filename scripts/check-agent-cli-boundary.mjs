@@ -50,6 +50,11 @@ export const ALLOWLIST = [
   { path: "src/mcp/remote_agent_task/mod.rs", max: 1, reason: "AUTH1 (SW-AN-55-CODEX)" },
   { path: "src/mcp/remote_agent_task/runtime.rs", max: 8, reason: "AUTH1 (SW-AN-55-CODEX)" },
   { path: "src/mcp/local_mcp_relay/native.rs", max: 4, reason: "AUTH1 (SW-AN-55-CODEX)" },
+  {
+    path: "src/mcp/hub/tools.rs",
+    max: 2,
+    reason: "mcp_import's source value: the Claude config to import servers from",
+  },
 ];
 
 const SCAN_ROOTS = ["src", "crates"];
