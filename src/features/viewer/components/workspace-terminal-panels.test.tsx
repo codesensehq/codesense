@@ -127,34 +127,28 @@ vi.mock("@/shared/lib/logger", () => ({
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
 
-// The chat's story sheet reuses the real markdown viewer; stub it so these
-// panel tests don't pull in the worker / mermaid / d2 render pipeline.
+// Stub the real markdown viewer so these panel tests don't pull in the worker /
+// mermaid / d2 render pipeline.
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
   MarkdownViewer: ({ filePath }: { filePath: string }) => (
     <div data-testid="mock-markdown-viewer">{filePath}</div>
   ),
 }));
 
-// The chat's story pin reads the story's title from this lazy hook; stub it so it
-// doesn't reach for the (mocked-out) get_story_details IPC.
+// A story's title is read from this lazy hook; stub it so it doesn't reach for the
+// (mocked-out) get_story_details IPC.
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: vi.fn(() => ({ data: { title: null, storyText: "summary" }, loading: false })),
 }));
 
 // The agent chat is the inbox's: a marker says which session's chat is mounted, whether it
-// shows, and the story it pins.
+// shows, and whether it was handed a story to pin (it never is: its pins are the agent's).
 vi.mock("@/features/inbox/components/chat-overlay", () => ({
-  ChatOverlay: (p: {
-    sessionId: string;
-    visible?: boolean;
-    story?: { workspace: { id: string }; teamKey: string; repoPath?: string };
-  }) => (
+  ChatOverlay: (p: { sessionId: string; visible?: boolean }) => (
     <div
       data-testid={`mock-chat-${p.sessionId}`}
       data-visible={String(p.visible ?? true)}
-      data-story={p.story?.workspace.id ?? ""}
-      data-story-team={p.story?.teamKey ?? ""}
-      data-story-repo={p.story?.repoPath ?? ""}
+      data-story={String("story" in p)}
     />
   ),
 }));
@@ -548,8 +542,8 @@ describe("WorkspaceTerminalPanels — focus on body click (SW-EW-27)", () => {
   });
 });
 
-// An agent tab's chat: mounted only while its workspace shows, and in a story or epic
-// workspace it pins that workspace's story, read from the workspace's own repo.
+// An agent tab's chat: mounted only while its workspace shows, and in any workspace, story or
+// generic, it is handed no story to pin.
 describe("WorkspaceTerminalPanels — agent chats", () => {
   function seedAgents(kinds: { a: WorkspaceKind; b: WorkspaceKind } = { a: "story", b: "story" }) {
     useViewerStore.setState({
@@ -603,31 +597,16 @@ describe("WorkspaceTerminalPanels — agent chats", () => {
     expect(chat(container, "sid-b")).not.toBeNull();
   });
 
-  it("a story workspace's chat pins its story, read from that workspace's repo", async () => {
-    seedAgents();
-    const { findByTestId } = renderPanels();
-    const a = await findByTestId("mock-chat-sid-a");
-    expect(a).toHaveAttribute("data-story", A);
-    expect(a).toHaveAttribute("data-story-team", TEAM);
-    expect(a).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
-  });
-
-  it("an epic workspace's chat pins its epic", async () => {
-    seedAgents({ a: "epic", b: "story" });
-    const { findByTestId } = renderPanels();
-    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", A);
-  });
-
-  it.each(["generic", "context", "root"] as const)(
-    "a %s workspace's chat pins no story",
+  it.each(["story", "epic", "generic"] as const)(
+    "a %s workspace's chat pins no story: nothing is pinned until the agent pins it",
     async (kind) => {
       seedAgents({ a: kind, b: "story" });
       const { findByTestId } = renderPanels();
-      expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "");
+      expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "false");
     },
   );
 
-  it("two agent tabs in one workspace each pin that workspace's story", async () => {
+  it("two agent tabs in a story workspace each start with no story pinned", async () => {
     seedAgents();
     seedTerminalTabs(TEAM, A, ["sid-c"]);
     useAgentStateStore.setState((s) => ({
@@ -638,8 +617,7 @@ describe("WorkspaceTerminalPanels — agent chats", () => {
     for (const sid of ["sid-a", "sid-c"]) {
       act(() => void seedTerminalTabs(TEAM, A, [], { active: sid }));
       const chat = await findByTestId(`mock-chat-${sid}`);
-      expect(chat).toHaveAttribute("data-story", A);
-      expect(chat).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
+      expect(chat).toHaveAttribute("data-story", "false");
     }
   });
 });

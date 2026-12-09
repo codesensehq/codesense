@@ -277,7 +277,7 @@ describe("with tiles off", () => {
   });
 });
 
-describe("⌘⇧H and ⌘⇧U on a focused agent tile: its home's story", () => {
+describe("⌘⇧U on a focused agent tile: its home's story", () => {
   const HOME: Workspace = {
     id: "home",
     kind: "story",
@@ -286,12 +286,10 @@ describe("⌘⇧H and ⌘⇧U on a focused agent tile: its home's story", () => 
     storyFilePath: "/r/acme/default/stories/S-1.md",
   };
   const openDoc = vi.fn();
-  const sheetOpen = () => useViewerStore.getState().storySheetOpen.home === true;
   function seedHome(home: Workspace = HOME) {
     seed(DEV);
     useViewerStore.setState({
       workspaces: { [TEAM]: [ws("w1"), home] },
-      storySheetOpen: {},
       openStoryDocForTeam: openDoc,
     });
     seedTerminalTabs(TEAM, home.id, ["sid-dev"]);
@@ -299,92 +297,49 @@ describe("⌘⇧H and ⌘⇧U on a focused agent tile: its home's story", () => 
     openDoc.mockClear();
   }
 
-  it("on a tile showing its chat, ⌘⇧H opens and closes the home's story sheet", () => {
+  it("opens the home's story in the viewer, from the tile's chat or its CLI", () => {
     seedHome();
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
     useAgentInboxRailStore.getState().open("sid-dev");
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(sheetOpen()).toBe(true);
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(sheetOpen()).toBe(false);
-    expect(shown("sid-dev")).toBe(true);
-  });
-
-  it("on a tile showing its CLI, ⌘⇧H flips the tile to its chat with the story open", () => {
-    seedHome();
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(shown("sid-dev")).toBe(true);
-    expect(storedAgentTileView(DEV)).toBe("chat");
-    expect(sheetOpen()).toBe(true);
-  });
-
-  it("under a CLI override ⌘⇧H opens nothing: the tile stays on its CLI and gets the cue", () => {
-    seedHome();
-    setAgentTileViewOverride(DEV, "cli");
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(sheetOpen()).toBe(false);
-    expect(shown("sid-dev")).toBe(false);
-    expect(flash).toHaveBeenCalledWith("home", "pulse");
-  });
-
-  it("under a chat override the tile shows its chat, so ⌘⇧H opens and closes the sheet there", () => {
-    seedHome();
-    setAgentTileViewOverride(DEV, "chat");
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(sheetOpen()).toBe(true);
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(sheetOpen()).toBe(false);
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
+    expect(openDoc).toHaveBeenCalledTimes(2);
+    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
     expect(flash).not.toHaveBeenCalled();
   });
 
-  it("a tile whose agent is not running opens the story in the viewer, as a shell tab does", () => {
+  it("a tile whose agent is not running opens the story in the viewer too", () => {
     seedHome();
     useAgentStateStore.setState({ processAgentBySession: {} });
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
     expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
-    expect(sheetOpen()).toBe(false);
     expect(shown("sid-dev")).toBe(false);
   });
 
-  it("⌘⇧U opens the home's story in the viewer", () => {
-    seedHome();
-    expect(storyKeyOnFocusedAgentTile("viewer")).toBe(true);
-    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
-    expect(sheetOpen()).toBe(false);
-  });
-
-  it("a tile whose home is no story or epic flashes the blocked-nav cue for both keys", () => {
+  it("a tile whose home is no story or epic flashes the blocked-nav cue", () => {
     seedHome({ ...HOME, kind: "generic", storyFilePath: undefined });
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
-    expect(storyKeyOnFocusedAgentTile("viewer")).toBe(true);
-    expect(flash).toHaveBeenCalledTimes(2);
+    expect(storyKeyOnFocusedAgentTile()).toBe(true);
+    expect(flash).toHaveBeenCalledWith("home", "pulse");
     expect(openDoc).not.toHaveBeenCalled();
-    expect(useViewerStore.getState().storySheetOpen).toEqual({});
     expect(shown("sid-dev")).toBe(false);
   });
 
-  it("the View menu's two actions hand the keys to the focused agent tile", () => {
+  it("the View menu's Open Story in Viewer hands the key to the focused agent tile", () => {
     seedHome();
-    const run = (id: string) => SHORTCUT_ACTIONS.find((a) => a.id === id)!.run();
-    run("viewer.toggle-story-hud");
-    expect(shown("sid-dev")).toBe(true);
-    expect(sheetOpen()).toBe(true);
-    run("viewer.toggle-story-hud");
-    expect(sheetOpen()).toBe(false);
-    run("viewer.toggle-story-hud-size");
+    SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud-size")!.run();
     expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
     expect(flash).not.toHaveBeenCalled();
   });
 
-  it("a focused workspace, or tiles off, leaves the keys to the active tab", async () => {
+  it("a focused workspace, or tiles off, leaves the key to the active tab", async () => {
     seedHome();
     useTileFocus.getState().focusTile(TEAM, "w1");
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(false);
+    expect(storyKeyOnFocusedAgentTile()).toBe(false);
     backend.tiles = false;
     resetTilesEnabledForTests();
     resetTileKeysForTests();
     await readTileKeysFlag();
     seedHome();
-    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(false);
-    expect(sheetOpen()).toBe(false);
+    expect(storyKeyOnFocusedAgentTile()).toBe(false);
+    expect(openDoc).not.toHaveBeenCalled();
   });
 });

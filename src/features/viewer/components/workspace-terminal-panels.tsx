@@ -65,7 +65,6 @@ import {
   useSessionTab,
   useSessionHomeWorkspace,
   useSessionHomeWorkspaceId,
-  useSessionTeamKey,
   useSessionTiled,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -85,8 +84,6 @@ import { railNameOf, TileRailFace, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
-import type { ChatStory } from "@/features/inbox/components/story-pin";
-import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { openStoryLeadLaunchSheet } from "@/features/story-launch/story-lead-launch";
@@ -1537,22 +1534,6 @@ interface PaneView {
   inTile?: boolean;
   /** An agent tile's pane: it offers the first line that came in while its chat covered it. */
   firstNewLine?: boolean;
-  /** Its workspace's story, pinned first in its chat: a story or epic workspace's only. */
-  story?: ChatStory;
-}
-
-/** The story a story or epic workspace's chats pin, read from its team's files (the
- *  workspace's own repo, as a strip's terminals are rooted). */
-function chatStoryOf(
-  ws: Workspace | undefined,
-  teamKey: string | undefined,
-): ChatStory | undefined {
-  if (!ws || !teamKey || !getKindCapabilities(ws.kind).storyInViewer) return undefined;
-  const repoPath = ws.sourceRepoSlug
-    ? (buildSyntheticRepoPathFromPrompt({ teamKey, sourceRepoSlug: ws.sourceRepoSlug }) ??
-      undefined)
-    : undefined;
-  return { workspace: ws, teamKey, repoPath };
 }
 
 /** The values every pane of a body shares. */
@@ -1669,7 +1650,6 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
         visible={view.inboxVisible}
         shown={view.chatShown}
         chatSlot={view.chatSlot}
-        story={view.story}
       >
         {tab.origin && ws ? (
           <RemoteTerminalPane
@@ -1857,7 +1837,6 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   // + the one-shot clear-on-settle + the materialize-start watchdog all live in
   // one focused hook (`useWorkspaceOverlayState`) so the body stays a thin render.
   const overlay = useWorkspaceOverlayState(ws, teamKey);
-  const story = useMemo(() => chatStoryOf(ws, teamKey), [ws, teamKey]);
   const operationAnnouncement = useOperationAnnouncement(ws);
   // SW-LN-29 (M-28): a command held for context that had to run without it
   // (hold timeout). Cleared once the context lands, so the chip then says ready.
@@ -1922,7 +1901,6 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           isVisible,
           // Only a shown workspace's chats are mounted (a CLI-side one included).
           inboxVisible: isVisible,
-          story,
           paneFocus: isCell ? paneFocusIndicator(tab.id) : undefined,
           tileFocusIndicator: isActiveTab ? tileFocusIndicator : undefined,
           autoFocus: isFocused && isActiveTab,
@@ -2268,9 +2246,6 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   const tiled = useSessionTiled(tabId);
   const ws = useSessionHomeWorkspace(tabId);
   const workspaceId = useSessionHomeWorkspaceId(tabId);
-  // The chat's story is its home's, read from the home team's files.
-  const homeTeamKey = useSessionTeamKey(tabId);
-  const story = useMemo(() => chatStoryOf(ws, homeTeamKey), [ws, homeTeamKey]);
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const lives = useTerminalLives();
@@ -2288,7 +2263,6 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       // An agent tile mounts its chat only while the tile shows.
       inboxVisible: chatShown !== undefined && context.visible,
       chatShown,
-      story,
       firstNewLine: chatShown !== undefined,
       chatSlot,
       paneFocus: undefined,

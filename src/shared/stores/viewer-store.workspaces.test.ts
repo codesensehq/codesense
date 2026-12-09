@@ -7,7 +7,6 @@ import {
   selectActiveTerminalTab,
   selectMinimizedTerminalTabIndex,
   selectWorkspaceTabs,
-  viewerMirrorFields,
 } from "./viewer-store";
 import type { Workspace } from "./viewer-store";
 import { teamWorkspaceOrder } from "@/features/viewer/lib/workspace-order";
@@ -653,18 +652,8 @@ describe("workspaces — close", () => {
     expect(useViewerStore.getState().softClosedWorkspaces[repo]?.["30-10"]).toBeUndefined();
   });
 
-  it("a chat's story sheet starts closed on launch and is never saved", () => {
-    expect(useViewerStore.getInitialState().storySheetOpen).toEqual({});
-    useViewerStore.getState().toggleStorySheet("30-10", true);
-    expect(useViewerStore.getState().storySheetOpen).toEqual({ "30-10": true });
-    expect(viewerMirrorFields(useViewerStore.getState())).not.toHaveProperty("storySheetOpen");
-  });
-
   it("closeWorkspace cleans up the workspace's per-tile state", () => {
     useViewerStore.setState(() => ({
-      // The chat's story sheet must be pruned on close (deterministic story ids are
-      // reused, so a reopened workspace must not inherit an open sheet).
-      storySheetOpen: { "30-10": true },
       // SLW-WD-2/WD-6: per-tile source-diff state must also be pruned on close.
       sourceDiffShown: { "30-10": true },
       sourceDiffSelectedFile: { "30-10": "src/a.ts" },
@@ -693,7 +682,6 @@ describe("workspaces — close", () => {
 
     useViewerStore.getState().closeWorkspace(repo, "30-10");
 
-    expect("30-10" in useViewerStore.getState().storySheetOpen).toBe(false);
     // Per-tab slices key on sessionId, so a workspace close drops the entries
     // for the workspace's tabs (not the wsId). Here the workspace was closed
     // with no live tabs, so visibility maps are empty.

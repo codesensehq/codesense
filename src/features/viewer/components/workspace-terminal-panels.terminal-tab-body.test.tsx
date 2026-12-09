@@ -30,16 +30,8 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 }));
 vi.mock("./source-editor-inset", () => ({ WorktreeEditorSurface: () => null }));
 vi.mock("@/features/inbox/components/chat-overlay", () => ({
-  ChatOverlay: (p: {
-    sessionId: string;
-    story?: { workspace: { id: string }; teamKey: string; repoPath?: string };
-  }) => (
-    <div
-      data-testid={`mock-chat-${p.sessionId}`}
-      data-story={p.story?.workspace.id ?? ""}
-      data-story-team={p.story?.teamKey ?? ""}
-      data-story-repo={p.story?.repoPath ?? ""}
-    />
+  ChatOverlay: (p: { sessionId: string }) => (
+    <div data-testid={`mock-chat-${p.sessionId}`} data-story={String("story" in p)} />
   ),
 }));
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({ MarkdownViewer: () => null }));
@@ -182,28 +174,14 @@ describe("TerminalTabBody: an agent tile's chat", () => {
   it.each([
     ["story", { storyFilePath: "/w/story.md" }],
     ["epic", { epicDocPath: "/w/README.md" }],
-  ] as const)(
-    "a %s home pins its story, read from the home's repo in the home's team",
-    async (kind, doc) => {
-      home({ kind, sourceRepoSlug: "acme/app", ...doc });
-      await tileA();
-      // The tile's own team key is not the home's: the story is read where the home lives.
-      const { findByTestId } = render(
-        <TerminalTabBody teamKey="acme:elsewhere" tabId="sid-a" context={shown} chatShown />,
-      );
-      const chat = await findByTestId("mock-chat-sid-a");
-      expect(chat).toHaveAttribute("data-story", W);
-      expect(chat).toHaveAttribute("data-story-team", TEAM);
-      expect(chat).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
-    },
-  );
-
-  it("a generic home pins no story", async () => {
+    ["generic", {}],
+  ] as const)("a %s home's chat pins no story: its pins are the agent's", async (kind, doc) => {
+    home({ kind, sourceRepoSlug: "acme/app", ...doc });
     await tileA();
     const { findByTestId } = render(
-      <TerminalTabBody teamKey={TEAM} tabId="sid-a" context={shown} chatShown />,
+      <TerminalTabBody teamKey="acme:elsewhere" tabId="sid-a" context={shown} chatShown />,
     );
-    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "");
+    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "false");
   });
 
   it("a hidden tile mounts no chat; shown again, its chat mounts", async () => {

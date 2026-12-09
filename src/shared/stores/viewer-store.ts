@@ -2988,10 +2988,6 @@ export interface ViewerState {
    *  reads it to tell a running agent that's quietly ticking from one that has
    *  gone silent (`IDLE_STALLED_MS`). Ephemeral, pruned with `progressBySession`. */
   progressTickBySession: Record<string, number>;
-  /** Per-workspace story sheet in its agent chats: `true` = the story (or epic README) is
-   *  open in the thread's place. Every chat of the workspace (its tabs and agent tiles with
-   *  it as home) shows the same state. Keyed by workspace id. Runtime-only: closed on launch. */
-  storySheetOpen: Record<string, boolean>;
   /** Per-tab source-diff overlay visibility — `true` = the source-diff review
    *  overlay is open for the terminal session with this id. **Keyed by terminal
    *  `sessionId`**, so different tabs of the same workspace are independent, and
@@ -3852,8 +3848,6 @@ export interface ViewerState {
    *  no-op. Keyboard sibling of the tab-bar click (`setActiveTerminalTab`).
    *  Returns `true` when it moved, `false` on the ≤1-tab no-op. */
   cycleTerminalTab: (teamKey: string, direction: "next" | "prev") => boolean;
-  /** Open or close a workspace's story sheet in its agent chats. `open` omitted → toggle. */
-  toggleStorySheet: (workspaceId: string, open?: boolean) => void;
   /** Show/hide a terminal tab's source-diff overlay. Keyed by `sessionId` — a
    *  tile with multiple tabs tracks each independently. `workspaceId` + `teamKey`
    *  carry context: the single-source slot stores the triple so an eviction can
@@ -4648,7 +4642,6 @@ function pushMruStack(
  *  closed-but-running shadow it stashes. */
 type SoftCloseSlices = Pick<
   ViewerState,
-  | "storySheetOpen"
   | "sourceDiffShownBySession"
   | "sourceDiffSelectedFile"
   | "sourceDiffHistoryMode"
@@ -4733,8 +4726,6 @@ function captureSoftCloseShadow(
   workspace: Workspace,
   keepRunning: boolean,
 ): SoftCloseSlices {
-  const storySheetOpen = { ...s.storySheetOpen };
-  delete storySheetOpen[workspaceId];
   // Session-keyed overlay visibility: a workspace soft-close drops every
   // SESSION entry belonging to this workspace's tabs. Deriving the sid set
   // from the terminal projection keeps this safe even for a workspace with
@@ -4798,7 +4789,6 @@ function captureSoftCloseShadow(
       }
     : s.softClosedWorkspaces;
   return {
-    storySheetOpen,
     sourceDiffShownBySession,
     sourceDiffSelectedFile,
     sourceDiffHistoryMode,
@@ -7943,7 +7933,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   aiStatusBySession: {},
   progressBySession: {},
   progressTickBySession: {},
-  storySheetOpen: {},
   sourceDiffShownBySession: {},
   sourceDiffSelectedFile: {},
   sourceDiffHistoryMode: {},
@@ -10074,14 +10063,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const nextId = tabs[(((base + delta) % tabs.length) + tabs.length) % tabs.length].id;
     get().setActiveTerminalTab(teamKey, nextId, wsId);
     return true;
-  },
-
-  toggleStorySheet: (workspaceId, open) => {
-    set((s) => {
-      const next = open ?? !s.storySheetOpen[workspaceId];
-      if ((s.storySheetOpen[workspaceId] ?? false) === next) return s; // change-only
-      return { storySheetOpen: { ...s.storySheetOpen, [workspaceId]: next } };
-    });
   },
 
   toggleSourceDiffShown: ({ sessionId, shown }) => {
