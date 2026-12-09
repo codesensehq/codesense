@@ -140,6 +140,24 @@ fn an_approval_is_kept_per_server_and_command_and_survives_a_restart() {
 }
 
 #[test]
+fn approvals_made_at_once_are_all_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("approvals.json");
+    let approvals = Approvals::file(file.clone());
+    let ids: Vec<String> = (0..8).map(|n| format!("server-{n}")).collect();
+    std::thread::scope(|scope| {
+        for id in &ids {
+            let approvals = &approvals;
+            scope.spawn(move || approvals.approve(id, "one").unwrap());
+        }
+    });
+    let again = Approvals::file(file);
+    for id in &ids {
+        assert!(again.approved(id, "one"), "{id} was saved");
+    }
+}
+
+#[test]
 fn stderr_keeps_the_last_lines_and_redacts_secret_looking_ones() {
     let ring = stdio::Stderr::default();
     for i in 0..250 {

@@ -4,7 +4,11 @@
 //! (`mcp_approve`). An approval holds for one server id and one command digest
 //! ([`super::list::Command::digest`]), so a changed command needs approval again. Kept on this
 //! Mac, in the app's own state, never in the team's context repo.
-use std::{collections::BTreeSet, path::PathBuf, sync::Mutex};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Stored {
@@ -62,25 +66,35 @@ impl Approvals {
     }
 
     /// Records the approval of `digest` for server `id`; the older approvals of `id` go, so the
-    /// file holds one command per server.
+    /// file holds one command per server. The file is written under the lock, so two approvals
+    /// at once never write over each other.
     pub(crate) fn approve(&self, id: &str, digest: &str) -> Result<(), String> {
         let prefix = format!("{id}:");
-        let approved = self.with(|set| {
+        self.with(|set| {
             set.retain(|k| !k.starts_with(&prefix));
             set.insert(key(id, digest));
-            set.clone()
-        });
-        let Some(path) = &self.file else {
-            return Ok(());
-        };
-        let text = serde_json::to_string_pretty(&Stored { approved })
-            .map_err(|_| "the approval could not be saved".to_string())?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|_| "the approval could not be saved")?;
-        }
-        let partial = path.with_extension("json.partial");
-        std::fs::write(&partial, text)
-            .and_then(|()| std::fs::rename(&partial, path))
-            .map_err(|_| "the approval could not be saved".to_string())
+            match &self.file {
+                Some(path) => save(path, set),
+                None => Ok(()),
+            }
+        })
     }
+}
+
+#[derive(serde::Serialize)]
+struct StoredRef<'a> {
+    approved: &'a BTreeSet<String>,
+}
+
+/// Writes `approved` to `path` through a partial file and a rename. Called under the lock.
+fn save(path: &Path, approved: &BTreeSet<String>) -> Result<(), String> {
+    const FAILED: &str = "the approval could not be saved";
+    let text = serde_json::to_string_pretty(&StoredRef { approved }).map_err(|_| FAILED)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|_| FAILED)?;
+    }
+    let partial = path.with_extension("json.partial");
+    std::fs::write(&partial, text)
+        .and_then(|()| std::fs::rename(&partial, path))
+        .map_err(|_| FAILED.to_string())
 }
