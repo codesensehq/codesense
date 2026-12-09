@@ -71,6 +71,9 @@ pub(crate) enum Status {
     /// A command server's child is being started.
     Starting,
     Connected(usize),
+    /// A command server that is not running now: never started, or stopped after its idle
+    /// time. It starts on the next use.
+    Stopped,
     Error(String),
 }
 
@@ -81,6 +84,7 @@ impl std::fmt::Display for Status {
             Self::NeedsApproval => f.write_str("Needs approval"),
             Self::Starting => f.write_str("Starting"),
             Self::Connected(tools) => write!(f, "Connected · {tools} tools"),
+            Self::Stopped => f.write_str("Stopped"),
             Self::Error(reason) => write!(f, "Error: {reason}"),
         }
     }
@@ -98,6 +102,11 @@ pub(crate) struct ServerInfo {
     pub(crate) command: Option<String>,
     /// The names of the variables a command server is given; never their values.
     pub(crate) env: Vec<String>,
+    /// A command server's variables as the list writes them (`NAME=$REF` or `NAME=value`), so
+    /// the person sees everything an approval covers; never what a reference resolves to.
+    pub(crate) env_as_written: Vec<String>,
+    /// The folder a command server runs in, when its entry sets one.
+    pub(crate) cwd: Option<String>,
     /// Where `mcp_import` found it; `None` for an entry added by hand.
     pub(crate) imported_from: Option<String>,
     pub(crate) status: Status,
@@ -240,13 +249,18 @@ impl Hub {
             auth: entry.auth,
             command: command.map(list::Command::line),
             env: command.map(list::Command::env_names).unwrap_or_default(),
+            env_as_written: command
+                .map(list::Command::env_as_written)
+                .unwrap_or_default(),
+            cwd: command.and_then(|c| c.cwd.clone()),
             imported_from: entry.imported_from.clone(),
             status,
         }
     }
 
-    /// A command server's status when it can be told without starting it or keeping it awake:
-    /// not approved, being started, or running. `None` when it has to be opened to tell.
+    /// A command server's status, told without starting it or keeping it awake: not approved,
+    /// being started, running, waiting to restart after a crash, or stopped. Only a use starts
+    /// it, so reading the status never defeats its idle stop. `None` for a url entry.
     fn stdio_status(&self, entry: &Entry) -> Option<Status> {
         let command = entry.command()?;
         if !self.approvals.approved(&entry.id, &command.digest()) {
@@ -256,12 +270,20 @@ impl Hub {
         let Ok(held) = slot.try_lock() else {
             return Some(Status::Starting);
         };
-        match held.as_ref() {
-            Some((made_from, conn)) if made_from == entry && !conn.is_closed() => {
-                Some(Status::Connected(conn.cached_tools().len()))
+        if let Some((made_from, conn)) = held.as_ref() {
+            if made_from == entry && !conn.is_closed() {
+                return Some(Status::Connected(conn.cached_tools().len()));
             }
-            _ => None,
         }
+        let health = self.health(&entry.id);
+        let waiting = lock_health(&health).waiting();
+        Some(match waiting {
+            Some((reason, left)) => Status::Error(format!(
+                "{reason}; restarting in {} s",
+                left.as_secs().max(1)
+            )),
+            None => Status::Stopped,
+        })
     }
 
     fn health(&self, id: &str) -> stdio::SharedHealth {
@@ -277,6 +299,8 @@ impl Hub {
             return Err("only a command server needs approval".into());
         };
         self.approvals.approve(id, &command.digest())?;
+        // Start it now, as approving asks; a failed start shows in the status.
+        let _ = self.open(&entry).await;
         Ok(self.info(&entry).await)
     }
 

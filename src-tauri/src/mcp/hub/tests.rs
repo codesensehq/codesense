@@ -113,6 +113,29 @@ fn loader_refuses_a_bad_command_entry() {
     assert!(reason(&got[3].1).contains("reference"));
 }
 
+#[tokio::test]
+async fn the_approval_row_shows_the_folder_and_the_variables_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mcp-servers.yml");
+    std::fs::write(
+        &file,
+        "servers:\n  - id: files\n    command: /usr/local/bin/files-mcp\n    cwd: /srv\n    env: { GITHUB_TOKEN: \"$GITHUB_TOKEN\", LOG_LEVEL: info }\n",
+    )
+    .unwrap();
+    let hub = Hub::new(file, HubCredentials::new(Arc::new(FakeStore::default())));
+    let row = tools::status(&hub, "files").await;
+    assert_eq!(row["result"]["status"], "Needs approval");
+    assert_eq!(row["result"]["cwd"], "/srv");
+    assert_eq!(
+        row["result"]["env_as_written"],
+        serde_json::json!(["GITHUB_TOKEN=$GITHUB_TOKEN", "LOG_LEVEL=info"])
+    );
+    assert_eq!(
+        row["result"]["env"],
+        serde_json::json!(["GITHUB_TOKEN", "LOG_LEVEL"])
+    );
+}
+
 #[test]
 fn a_command_digest_changes_with_what_runs() {
     let digest = |text: &str| list::parse(text).unwrap()[0].command().unwrap().digest();
@@ -191,6 +214,37 @@ fn stderr_keeps_the_last_lines_and_redacts_secret_looking_ones() {
         .lines()
         .iter()
         .all(|l| !l.contains("abc") && !l.contains("hunter2")));
+}
+
+#[test]
+fn stderr_masks_token_shaped_runs_and_keeps_the_rest_of_the_line() {
+    // Fake values only, shaped like the real ones; split so no source line holds a whole one.
+    for (line, kept) in [
+        ("auth failed with ya29.a0FAKEfake0123_fake-456 at start", ["auth failed with", "at start"]),
+        (concat!("using gh", "p_FAKEfake0123456789FAKEfake now"), ["using", "now"]),
+        (concat!("got s", "k-FAKEfake0123456789abcdef from env"), ["got", "from env"]),
+        (
+            concat!("jwt eyJ", "hbGciOiJub25lIn0.", "eyJzdWIiOiJmYWtlIn0.ZmFrZXNpZw rejected"),
+            ["jwt", "rejected"],
+        ),
+        ("id 0123456789abcdef0123456789abcdef01 refused", ["id", "refused"]),
+        ("blob QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0123456789 dropped", ["blob", "dropped"]),
+    ] {
+        let shown = stdio::redact(line);
+        assert!(shown.contains("[redacted]"), "{shown}");
+        for word in kept {
+            assert!(shown.contains(word), "{shown} keeps {word}");
+        }
+        assert!(!shown.to_ascii_lowercase().contains("fake"), "{shown}");
+        assert!(!shown.contains("0123456789"), "{shown}");
+    }
+    // A long word, a path and a version are not tokens.
+    for plain in [
+        "listening on /srv/a_very_long_directory_name_without_any_numbers_in_it",
+        "fixture-mcp 1.2.3 ready",
+    ] {
+        assert_eq!(stdio::redact(plain), plain);
+    }
 }
 
 #[test]
@@ -1067,6 +1121,31 @@ async fn an_approved_command_server_starts_on_first_use_and_counts_its_tools() {
         .await
         .unwrap();
     assert!(text_of(&result).contains("called write"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reading_the_status_or_the_list_never_starts_a_stopped_command_server() {
+    let fx = StdioHub::new(std::time::Duration::from_millis(500));
+    fx.pre_approve();
+    assert_eq!(fx.status().await, "Stopped");
+    let listed = fx.hub.servers().await.unwrap();
+    assert_eq!(listed[0].status, Status::Stopped);
+    assert_eq!(fx.pid(), None, "a status read starts nothing");
+    // A use starts it; once it stops for idleness, reading the status keeps it stopped.
+    fx.hub.tools(&agent(), "files").await.unwrap();
+    let first = fx.pid().unwrap();
+    eventually("the idle stop", || !alive(first)).await;
+    eventually("the connection to close", || {
+        fx.hub.connected_tools().is_empty()
+    })
+    .await;
+    std::fs::remove_file(fx.pid_file()).unwrap();
+    for _ in 0..3 {
+        assert_eq!(fx.status().await, "Stopped");
+        fx.hub.servers().await.unwrap();
+    }
+    assert_eq!(fx.pid(), None, "no read started it again");
 }
 
 #[cfg(unix)]

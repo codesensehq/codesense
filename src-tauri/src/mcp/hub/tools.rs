@@ -80,11 +80,16 @@ fn row(info: &ServerInfo) -> Value {
         "auth": info.auth.as_str(),
         "status": info.status.to_string(),
     });
-    // A command server shows what it runs, so the person knows what they approve: the command
-    // line and the names of the variables it is given, never their values.
+    // A command server shows everything its approval covers, so the person knows what they
+    // approve: the command line, the folder it runs in, and its variables as the list writes
+    // them (a `$NAME` reference or a plain value), never what a reference resolves to.
     if let Some(command) = &info.command {
         row["command"] = json!(command);
         row["env"] = json!(info.env);
+        row["env_as_written"] = json!(info.env_as_written);
+        if let Some(cwd) = &info.cwd {
+            row["cwd"] = json!(cwd);
+        }
     }
     if let Some(source) = &info.imported_from {
         row["imported_from"] = json!(source);
