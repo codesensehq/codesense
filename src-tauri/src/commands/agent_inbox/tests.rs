@@ -46,6 +46,8 @@ pub(crate) struct FakeHost {
     real_home: Mutex<Option<PathBuf>>,
     /// The sessions `list_sessions` lists: its tabs, each with its current name.
     sessions: Mutex<Vec<KnownSession>>,
+    /// handle → the tab session a prior app run recorded it under.
+    recorded: Mutex<HashMap<String, String>>,
     /// Read scopes used by local-media seam tests; default is the human scope.
     media_scopes: Mutex<HashMap<String, crate::context_repo::caller_scope::CallerScope>>,
     /// Sender session → captured local workspace root for local-media seam tests.
@@ -200,6 +202,7 @@ impl FakeHost {
                 known("H1", "S1", "Manager", true),
                 known("H2", "S2", "Sprint 1", true),
             ]),
+            recorded: Mutex::default(),
             media_scopes: Mutex::default(),
             media_workspaces: Mutex::default(),
             queued: Mutex::default(),
@@ -796,6 +799,9 @@ impl InboxHost for FakeHost {
     fn has_handle(&self, handle: &str) -> bool {
         self.handles.values().any(|h| h == handle)
     }
+    fn recorded_session(&self, handle: &str) -> Option<String> {
+        self.recorded.lock().unwrap().get(handle).cloned()
+    }
     fn display_name(&self, handle: &str) -> Option<String> {
         self.names.get(handle).cloned()
     }
@@ -875,6 +881,121 @@ pub(crate) fn sent_id(result: SendResult) -> i64 {
 
 fn is_invalid(result: &SendResult) -> bool {
     matches!(result, SendResult::Invalid { .. })
+}
+
+/// Whom the message `result` stored was addressed to.
+fn stored_to(fake: &FakeHost, result: SendResult) -> String {
+    let id = sent_id(result);
+    fake.rows().into_iter().find(|m| m.id == id).unwrap().to
+}
+
+#[tokio::test]
+async fn a_send_to_a_launch_handle_reaches_its_session_listed_under_its_raw_id() {
+    // A restart whose launch restore has not run lists the session under its tab id, while
+    // the thread a chat opened on still names the handle the session was launched under.
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let worker = "_worker/acme/widgets/lead-20261205-0645";
+    fake.tab("shell-mcp-7", "shell-mcp-7", "Lead", true);
+    fake.recorded
+        .lock()
+        .unwrap()
+        .insert(worker.into(), "shell-mcp-7".into());
+    let sent = send_message(
+        &host,
+        Some("S1"),
+        worker,
+        "still there?",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_to(&fake, sent), "shell-mcp-7");
+    // Its old tab session id reaches it too.
+    let sent = send_message(
+        &host,
+        Some("S1"),
+        "shell-mcp-7",
+        "and now?",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_to(&fake, sent), "shell-mcp-7");
+}
+
+#[tokio::test]
+async fn a_send_to_an_unknown_address_reaches_the_one_running_session_of_that_name() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    fake.tab("shell-mcp-8", "shell-mcp-8", "Reviewer", true);
+    let sent = send_message(
+        &host,
+        Some("S1"),
+        "_worker/acme/widgets/Reviewer",
+        "look again",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_to(&fake, sent), "shell-mcp-8");
+
+    // Two running sessions of that name: refused, naming both.
+    fake.tab("shell-mcp-9", "shell-mcp-9", "Reviewer", true);
+    let before = fake.rows().len();
+    let SendResult::Invalid { message } = send_message(
+        &host,
+        Some("S1"),
+        "Reviewer",
+        "which?",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap() else {
+        panic!("expected invalid");
+    };
+    assert!(
+        message.contains("shell-mcp-8") && message.contains("shell-mcp-9"),
+        "{message}"
+    );
+
+    // None: still no session.
+    let SendResult::Invalid { message } = send_message(
+        &host,
+        Some("S1"),
+        "_worker/acme/widgets/ghost",
+        "hi",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap() else {
+        panic!("expected invalid");
+    };
+    assert!(
+        message.contains("no session '_worker/acme/widgets/ghost'"),
+        "{message}"
+    );
+    assert_eq!(fake.rows().len(), before, "nothing stored");
 }
 
 #[tokio::test]

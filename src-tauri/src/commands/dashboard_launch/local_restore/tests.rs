@@ -442,6 +442,36 @@ fn the_restore_runs_once_unless_it_stopped_short() {
 }
 
 #[test]
+fn a_failed_read_of_the_local_servers_layout_is_unread_not_absent() {
+    use crate::commands::machines::{
+        RuntimeCounter, RuntimeLayoutReply, RuntimeMemberAddress, RuntimeMemberSlot,
+        LOCAL_MACHINE_ID,
+    };
+    let unavailable = |machine_id: &str, slot| RuntimeLayoutReply::Unavailable {
+        member: RuntimeMemberAddress {
+            machine_id: machine_id.into(),
+            slot,
+        },
+        admission_revision: RuntimeCounter::new(1),
+    };
+    // A busy Mac: the session server runs, but its layout read timed out. The restore waits
+    // for a later read rather than settling with every agent under its raw tab id.
+    assert!(matches!(
+        local_layout(&[unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::Sidecar)]),
+        LocalLayout::Unread
+    ));
+    // Another machine's server, or this Mac's in-process one, says nothing of it.
+    assert!(matches!(
+        local_layout(&[
+            unavailable("studio", RuntimeMemberSlot::Remote),
+            unavailable(LOCAL_MACHINE_ID, RuntimeMemberSlot::InProcess),
+        ]),
+        LocalLayout::Absent
+    ));
+    assert!(matches!(local_layout(&[]), LocalLayout::Absent));
+}
+
+#[test]
 fn the_inbox_gate_reads_a_released_restore_as_settled_but_a_wake_waits() {
     use crate::routines::wake::Restore;
     let once = RestoreOnce::default();

@@ -365,14 +365,13 @@ pub async fn workspace_chat_send(
         (None, None) => None,
     };
     let with_media = sent.is_some();
-    // Resolved once, here: a refused send after this needs the image added again.
+    // Resolved once, here; a send that does not go puts the image back for its retry.
+    let tokens = app.state::<crate::media::ingest::IngestTokens>();
     let local_image = match &image_token {
-        Some(token) => Some(
-            app.state::<crate::media::ingest::IngestTokens>()
-                .take(token, std::time::Instant::now())?,
-        ),
+        Some(token) => Some(tokens.take(token, std::time::Instant::now())?),
         None => None,
     };
+    let staged = image_token.as_deref().zip(local_image.clone());
     let sender = ChatSender::Human {
         team: team.filter(|_| with_media).map(Into::into),
     };
@@ -396,9 +395,11 @@ pub async fn workspace_chat_send(
     let fanout = |m: &WorkspaceChatMessage| {
         fire_fanout(&app, &m.workspace_id, m.message_id, m.kind, &m.from, &m.text)
     };
-    let msg = super::send::send(&host, &store, sender, post, started, fanout)
-        .await
-        .map_err(|e| human_send_error_for(&e, sent))?;
+    let msg = super::send::send(&host, &store, sender, post, started, fanout).await;
+    if let Some((token, image)) = staged {
+        tokens.settle(token, image, msg.is_ok(), std::time::Instant::now());
+    }
+    let msg = msg.map_err(|e| human_send_error_for(&e, sent))?;
     // `@role` in the person's post reaches the role's holder, or waits for the next one.
     super::role_chat::enqueue_role_mentions(&app, &msg, None).await;
     Ok(ChatSendResult {
