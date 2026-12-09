@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * Opening or switching to a workspace never opens, closes or resizes the bottom or the right pane:
- * they move only when the person asks. The open tails used to call `expandTerminalOnOpen`, which
+ * they move only when the person asks, a first run's hidden default included. The open tails used to call `expandTerminalOnOpen`, which
  * turned a hidden bottom pane back on at every open.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -127,11 +127,14 @@ describe("the first run's hidden default", () => {
     viewer().applyLayout({ kind: "bottomSlot", on: false });
   });
 
-  it("shows for a first workspace nobody has had to see yet", () => {
+  it("stays hidden through a first open and a switch, nobody having toggled it", () => {
     viewer().settleInitialLayout(TEAM);
     expect(viewer().layoutMode).toBe("viewer");
     open("a");
-    expect(viewer().layoutMode).toBe("shared");
+    open("b");
+    viewer().switchWorkspace(TEAM, "a");
+    expect(viewer().layoutMode).toBe("viewer");
+    expect(viewer().terminalVisible).toBe(false);
   });
 
   it("stays hidden once a toggle has hidden it", () => {

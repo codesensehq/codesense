@@ -19,7 +19,7 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
  * workspace open, a new "Untitled ‹n›" opens with the file as its first tab, and a later open
  * joins it; with only a workspace on screen, the open joins that workspace as a tab beside its
  * terminal; and a link in a Markdown tab opens its target beside it. None falls back to the main
- * view.
+ * view, and none shows the bottom pane the first run left hidden: the person shows it.
  */
 
 const GUIDE = docKey("guide.md");
@@ -29,6 +29,26 @@ const FILES = {
   "other.md": longMarkdown("Other", "kettles", 10),
 };
 const APP = "/src/features/viewer/lib/named-workspaces-app.ts";
+const PANES = "/src/features/shell/lib/global-panes.ts";
+
+/** The bottom pane, hidden by the first run's default, stays hidden through every open (no open
+ *  shows it); the person shows it, as ⌘\\ does, to see what opened. */
+async function showPaneAsThePersonDoes(page: Page) {
+  const state = () =>
+    page.evaluate(async (panes) => {
+      const { globalPaneState } = await import(/* @vite-ignore */ panes);
+      return globalPaneState("bottom") as string;
+    }, PANES);
+  expect(await state()).toBe("hidden");
+  await page.evaluate(
+    async ([panes, teamKey]) => {
+      const { toggleGlobalPane } = await import(/* @vite-ignore */ panes);
+      toggleGlobalPane("bottom", teamKey);
+    },
+    [PANES, TEAM_KEY] as const,
+  );
+  await expect.poll(state).toBe("shown");
+}
 
 /** Opens the file at `path` pinned, as a person's open from the palette does. */
 const openFile = (page: Page, path: string) =>
@@ -75,6 +95,7 @@ test("with no workspace open, a file open opens a new Untitled workspace holding
       keys: [UNTITLED, GUIDE],
       active: GUIDE,
     });
+  await showPaneAsThePersonDoes(page);
   await expect(page.getByText("Workspace: Untitled 1")).toBeVisible();
   await expect(page.getByText("Paragraph 1 about lanterns.")).toBeVisible({ timeout: 30_000 });
 
@@ -107,6 +128,7 @@ test("with only a workspace on screen, a file open joins it beside its terminal 
   expect(await openFile(page, docPath("guide.md"))).toBe(true);
   await expect.poll(() => tabsOfCell(page, id!)).toEqual({ keys: [id, GUIDE], active: GUIDE });
   expect((await workspaces(page)).ids).toEqual(["named:ws:sprint"]);
+  await showPaneAsThePersonDoes(page);
   await expect(page.getByText("Paragraph 1 about lanterns.")).toBeVisible({ timeout: 30_000 });
 });
 
@@ -120,6 +142,10 @@ test("a link in a Markdown tab opens its target as a tab of the same workspace @
   });
   expect(await openFile(page, docPath("guide.md"))).toBe(true);
   const UNTITLED = "ws:untitled-1";
+  await expect
+    .poll(() => workspaces(page))
+    .toEqual({ ids: [`named:${UNTITLED}`], active: UNTITLED });
+  await showPaneAsThePersonDoes(page);
   await page.getByRole("link", { name: "the other file" }).click();
   await expect
     .poll(() => tabsOfCell(page, UNTITLED))

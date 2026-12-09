@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
  * A first launch with the right slot on (it follows the bottom slot, `tilesBottomSlot`): the right
  * area opens at its kept width showing the Foreman workspace, its tile and its one agent there, and
  * main doesn't show it. With the bottom slot off there is no right slot, and the Foreman lands
- * where it always has. A later
+ * where it always has, in a bottom pane its open doesn't show. A later
  * launch never places it again, and keeps the width the person dragged. Nothing here skips the
  * Foreman landing.
  */
@@ -99,6 +99,14 @@ test("with the bottom slot off, there is no right slot and a first launch lands 
   await page.goto(FIRST_LAUNCH);
   await expect.poll(() => mainActive(page), { timeout: 60_000 }).toBe(FOREMAN);
   await expect(column(page)).toHaveCount(0);
+  // Its open leaves the bottom pane as the first run settled it; shown, the Foreman is there.
+  await page.evaluate(async (panes) => {
+    const { globalPaneState, toggleGlobalPane } = await import(/* @vite-ignore */ panes);
+    if (globalPaneState("bottom") === "hidden") {
+      const { activeOrgSlug, activeTeamName } = window.__stores!.useOrgStore.getState();
+      toggleGlobalPane("bottom", `${activeOrgSlug}:${activeTeamName}`);
+    }
+  }, "/src/features/shell/lib/global-panes.ts");
   await expect(foremanBody(page)).toBeVisible();
 });
 
