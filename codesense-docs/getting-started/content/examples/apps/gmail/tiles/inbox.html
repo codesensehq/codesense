@@ -62,6 +62,15 @@
       #detail dt { color: var(--cs-muted-fg); margin-top: 8px; }
       #detail dd { margin: 0; overflow-wrap: anywhere; }
       .more { margin: 8px 10px; }
+      .primary { background: var(--cs-accent); color: var(--cs-accent-fg, var(--cs-bg)); border-color: var(--cs-accent); font-weight: 600; }
+      #compose { border-top: 1px solid var(--cs-border); padding: 8px 12px; display: grid; gap: 6px; max-height: 50%; overflow: auto; }
+      #compose[hidden] { display: none; }
+      #compose .chead { display: flex; align-items: center; gap: 8px; }
+      #compose label { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 6px; font-size: 12px; color: var(--cs-muted-fg); }
+      #compose textarea { font: 13px/1.45 var(--cs-font-sans); color: var(--cs-fg); background: var(--cs-surface); border: 1px solid var(--cs-border); border-radius: 6px; padding: 6px 8px; min-height: 120px; resize: vertical; }
+      #compose .cacts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+      #cStatus { font-size: 12px; color: var(--cs-muted-fg); }
+      #cStatus[data-tone="problem"] { color: var(--cs-danger); }
       @media (max-width: 899px) {
         .panes { grid-template-columns: minmax(200px, 300px) minmax(0, 1fr); }
         #detail { display: none; }
@@ -79,6 +88,7 @@
       <h1>Gmail</h1>
       <span class="state" id="state" role="status" aria-live="polite"></span>
       <span class="spacer"></span>
+      <button type="button" id="new" hidden>Compose</button>
       <button type="button" id="refresh">Refresh</button>
     </header>
     <div class="tools">
@@ -101,6 +111,24 @@
       <section class="pane" id="thread" aria-label="Thread"></section>
       <aside class="pane" id="detail" aria-label="Thread details"></aside>
     </div>
+    <!-- Draft first: every message is a real Gmail draft before it can be sent, and it is sent
+         only as the draft shown here. -->
+    <section id="compose" hidden aria-label="Draft">
+      <div class="chead">
+        <b id="cTitle">New message</b>
+        <span id="cStatus" role="status" aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button type="button" id="cClose">Close</button>
+      </div>
+      <label>To <input id="cTo" autocomplete="off" /></label>
+      <label>Cc <input id="cCc" autocomplete="off" /></label>
+      <label>Subject <input id="cSubject" autocomplete="off" /></label>
+      <textarea id="cBody" aria-label="Message"></textarea>
+      <div class="cacts">
+        <button type="button" id="cSave">Save draft</button>
+        <button type="button" id="cSend" class="primary">Send</button>
+      </div>
+    </section>
     <script>
       window.codesense?.ready?.();
 
@@ -362,7 +390,15 @@
           .map((id) => messages.get(id))
           .filter(Boolean)
           .sort((a, b) => time(a.date) - time(b.date));
-        pane.append(el("div", "thead", msgs[msgs.length - 1]?.subject || "(no subject)"));
+        const head = el("div", "thead", msgs[msgs.length - 1]?.subject || "(no subject)");
+        if (canCall && msgs.length) {
+          const reply = el("button", "", "Reply");
+          reply.type = "button";
+          reply.style.marginLeft = "8px";
+          reply.addEventListener("click", () => replyTo(msgs));
+          head.append(reply);
+        }
+        pane.append(head);
         for (const m of msgs) {
           const box = el("article", m.id === view.message ? "msg hl" : "msg");
           box.dataset.id = m.id;
@@ -426,6 +462,9 @@
         query: view.query,
         selection: { thread: view.thread, message: view.message },
         scrollAnchor: view.message || view.thread || shown[0]?.id || null,
+        compose: draft.open
+          ? { draftId: draft.id, threadId: draft.threadId, to: draft.to, cc: draft.cc, subject: draft.subject, body: draft.body, status: draft.status, by: draft.by }
+          : null,
       });
       function messageRows() {
         const open = new Set(view.thread ? threadMessages.get(view.thread) || [] : []);
@@ -587,7 +626,7 @@
         next.scrollIntoView({ block: "nearest" });
       }
       document.addEventListener("keydown", (event) => {
-        const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+        const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement;
         if (typing) {
           if (event.key === "Escape") event.target.blur();
           return;
@@ -610,6 +649,127 @@
         }
       });
 
+      // ---- Draft first, then send: a message is sent only as a draft shown here ----
+      // Drafting and sending are data verbs (codesense.app.call). A CodeSense build without them
+      // keeps the read-only inbox: no Compose, no Reply.
+      const canCall = typeof cs?.app?.call === "function";
+      const draft = { open: false, id: null, threadId: null, to: "", cc: "", subject: "", body: "", status: "", by: "person", sending: false };
+      /** A verb's answer: {status: "ok", result} from the bridge, or a bare tool answer. */
+      const verbOk = (answer) =>
+        Boolean(answer) && (answer.status === "ok" || (answer.status === undefined && Array.isArray(answer.content))) && !(answer.result ?? answer).isError;
+      const verbResult = (answer) => answer?.result ?? answer;
+      const textOf = (result) => (result?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
+      const STATUS = {
+        "": "",
+        editing: "Not saved yet",
+        saving: "Saving the draft…",
+        saved: "Draft saved in Gmail",
+        agent: "Drafted by an agent. This is what will be sent.",
+        sending: "Sending…",
+        sent: "Sent",
+        cancelled: "Not sent. The draft is kept.",
+        "no-draft": "There is no saved draft to send.",
+        failed: "Gmail did not take it. The draft is kept; try again.",
+      };
+      function setStatus(status) {
+        draft.status = status;
+        const line = $("cStatus");
+        line.textContent = STATUS[status] ?? STATUS.failed;
+        line.dataset.state = status;
+        line.dataset.tone = status === "failed" ? "problem" : "info";
+      }
+      function fillCompose() {
+        $("compose").hidden = !draft.open;
+        $("cTitle").textContent = draft.threadId ? "Reply" : "New message";
+        $("cTo").value = draft.to;
+        $("cCc").value = draft.cc;
+        $("cSubject").value = draft.subject;
+        $("cBody").value = draft.body;
+        for (const id of ["cTo", "cCc", "cSubject", "cBody", "cSave", "cSend"]) $(id).disabled = draft.sending || draft.status === "sent";
+      }
+      function readCompose() {
+        draft.to = $("cTo").value.trim();
+        draft.cc = $("cCc").value.trim();
+        draft.subject = $("cSubject").value;
+        draft.body = $("cBody").value;
+      }
+      function openCompose(fields, by = "person") {
+        Object.assign(draft, { open: true, id: null, threadId: null, to: "", cc: "", subject: "", body: "", sending: false, by }, fields);
+        fillCompose();
+        setStatus(by === "agent" ? "agent" : draft.id ? "saved" : "editing");
+        void publish();
+      }
+      function replyTo(msgs) {
+        const inbound = msgs.filter((m) => addressOf(m.from) !== me);
+        const last = inbound[inbound.length - 1] || msgs[msgs.length - 1];
+        const subject = last.subject || "";
+        openCompose({ threadId: view.thread, to: last.from, subject: /^re:/i.test(subject) ? subject : `Re: ${subject}` });
+        $("cBody").focus();
+      }
+      /** Creates or updates the real Gmail draft. Nothing leaves the account. */
+      async function saveDraft() {
+        readCompose();
+        const args = { action: draft.id ? "update" : "create", to: draft.to, subject: draft.subject, body: draft.body };
+        if (draft.cc) args.cc = draft.cc;
+        if (draft.id) args.draft_id = draft.id;
+        if (draft.threadId) args.thread_id = draft.threadId;
+        setStatus("saving");
+        let answer;
+        try {
+          answer = await cs.app.call("gmail.draft", args, "save the draft shown in the Gmail tile");
+        } catch {
+          answer = null;
+        }
+        if (!verbOk(answer)) {
+          setStatus("failed");
+          void publish();
+          return false;
+        }
+        draft.id = /Draft ID:\s*([A-Za-z0-9_-]+)/.exec(textOf(verbResult(answer)))?.[1] || draft.id;
+        draft.by = "person";
+        setStatus("saved");
+        void publish();
+        return Boolean(draft.id);
+      }
+      /** Sends the saved draft as it stands: the verb passes only its id, so nothing is sent that
+       *  was not first a draft shown here. */
+      async function sendDraft() {
+        readCompose();
+        if (!(await saveDraft())) return;
+        draft.sending = true;
+        fillCompose();
+        setStatus("sending");
+        void publish();
+        let answer;
+        try {
+          answer = await cs.app.call("gmail.send", { draftId: draft.id }, "send the draft shown in the Gmail tile");
+        } catch {
+          answer = null;
+        }
+        draft.sending = false;
+        if (verbOk(answer)) setStatus("sent");
+        else setStatus(answer?.status === "cancelled" ? "cancelled" : "failed");
+        fillCompose();
+        void publish();
+      }
+      $("new").hidden = !canCall;
+      $("new").addEventListener("click", () => {
+        openCompose({});
+        $("cTo").focus();
+      });
+      $("cClose").addEventListener("click", () => {
+        draft.open = false;
+        fillCompose();
+        void publish();
+      });
+      for (const id of ["cTo", "cCc", "cSubject", "cBody"])
+        $(id).addEventListener("input", () => {
+          readCompose();
+          if (draft.status !== "editing") setStatus("editing");
+        });
+      $("cSave").addEventListener("click", () => void saveDraft());
+      $("cSend").addEventListener("click", () => void sendDraft());
+
       // ---- View actions for agents (tile_act) ----
       const offs = [];
       if (cs?.app?.onAction) {
@@ -621,6 +781,31 @@
             const m = messages.get(id);
             if (!m) throw new Error("no such message");
             await openThread(m.threadId || id, id);
+          }),
+          // An agent drafts in the open: the draft fills the compose view for the person to read,
+          // edit, save and send. A view action changes nothing in Gmail by itself.
+          cs.app.onAction("gmail.showDraft", async (args) => {
+            if (!canCall) throw new Error("this CodeSense build cannot draft yet");
+            if (draft.sending) throw new Error("a send is waiting for the person");
+            const same = draft.open && args?.draftId && args.draftId === draft.id;
+            if (args?.sent === true) {
+              if (!same) throw new Error("show the draft before marking it sent");
+              setStatus("sent");
+              fillCompose();
+              await publish();
+              return;
+            }
+            openCompose(
+              {
+                id: String(args?.draftId || (same ? draft.id : "")) || null,
+                threadId: String(args?.threadId || "") || null,
+                to: String(args?.to || ""),
+                cc: String(args?.cc || ""),
+                subject: String(args?.subject || ""),
+                body: String(args?.body || ""),
+              },
+              "agent",
+            );
           }),
           cs.app.onAction("gmail.filter", async (args) => {
             view.query = String(args?.query || "");

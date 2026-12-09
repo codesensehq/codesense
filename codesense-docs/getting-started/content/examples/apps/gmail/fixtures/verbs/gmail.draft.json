@@ -1,0 +1,41 @@
+[
+  {
+    "when": {
+      "action": "create"
+    },
+    "results": [
+      {
+        "status": "ok",
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Draft created! Draft ID: r-101"
+            }
+          ],
+          "isError": false
+        }
+      }
+    ]
+  },
+  {
+    "when": {
+      "action": "update",
+      "draft_id": "r-101"
+    },
+    "results": [
+      {
+        "status": "ok",
+        "result": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Draft updated! Draft ID: r-101"
+            }
+          ],
+          "isError": false
+        }
+      }
+    ]
+  }
+]

@@ -1,4 +1,5 @@
-# Example app · Gmail: your inbox, important mail first, in a tile any agent can read and drive.
+# Example app · Gmail: your inbox, important mail first, in a tile any agent can read and drive,
+# and mail written draft first: every message is a visible Gmail draft before it is sent.
 # Install it by copying this folder to apps/gmail/ in your Private content. Delete the folder to
 # turn it off. See README.md. Every name and address in fixtures/ is invented.
 app: gmail
@@ -47,6 +48,28 @@ collections:
       attachments: list # "name|mime|size"
       body: text
 
+# Data verbs: the only way this app changes Gmail. Agents call them with app_call; the tile calls
+# them with codesense.app.call. Every message is a real Gmail draft before it is sent.
+verbs:
+  gmail.draft:
+    description: "Create or update a Gmail draft (action create, or update with draft_id). Nothing leaves the account."
+    args:
+      action: text # create or update
+      draft_id: text # the draft to update
+      thread_id: text # makes it a reply in that thread
+      to: text
+      cc: text
+      subject: text
+      body: text # plain text
+    tool: draft_gmail_message
+  gmail.send:
+    description: "Send an existing draft exactly as it stands. Only its id is passed."
+    args: { draftId: text }
+    tool: send_gmail_message
+    # send_gmail_message can also compose and send directly; passing only draft_id means nothing is
+    # ever sent that was not first a draft.
+    map: { draft_id: "$args.draftId" }
+
 how_to: |
   Gmail, read only. The inbox tile shows the person's mail, important first.
   See what the person sees: tile_read on the inbox tile returns the rows on screen, the
@@ -57,8 +80,17 @@ how_to: |
   Show the person something: tile_act gmail.open {messageId} opens that message's thread, and
   tile_act gmail.filter {query, label} runs a Gmail search (query like "from:ada has:attachment",
   label inbox, unread or sent). Then tile_read to confirm what the tile shows.
-  Never edit the cache files: they mirror Gmail, and this app has no verbs yet, so nothing an agent
-  does here changes mail.
+  Write mail draft first, in the open:
+    1. app_call gmail.draft {action: "create", to, subject, body, thread_id?} creates a real Gmail
+       draft and answers "Draft ID: <id>". To revise it, action "update" with draft_id.
+    2. tile_act gmail.showDraft {draftId, to, subject, body, threadId?} shows that draft in the
+       tile's compose view, so the person sees exactly what will be sent.
+    3. Ask the person in chat before sending, unless they already told you to send.
+    4. app_call gmail.send {draftId} sends that draft as it stands, then
+       tile_act gmail.showDraft {draftId, sent: true} marks it sent in the tile.
+  Draft first, show it, ask the user in chat before gmail.send unless they already told you to send.
+  Never edit the cache files: they mirror Gmail. Mail changes only through gmail.draft and
+  gmail.send.
 
 tiles:
   - file: tiles/inbox.html
@@ -69,4 +101,7 @@ tiles:
       gmail.filter:
         description: "Search with a Gmail query and a label filter (inbox, unread or sent)."
         args: { query: text, label: text }
+      gmail.showDraft:
+        description: "Show a draft in the compose view so the person can read it before it is sent; sent marks it sent."
+        args: { draftId: text, threadId: text, to: text, cc: text, subject: text, body: text, sent: boolean }
     anchors: [thread, message]
