@@ -181,6 +181,20 @@ describe("rename, duplicate, delete", () => {
     expect(namedWorkspaceById(copy)).toBeDefined();
   });
 
+  it("a rename whose save fails keeps the old name", async () => {
+    const id = createNamedWorkspace({ name: "Gamma", createdBy: "person" });
+    setNamedWorkspacesPersistence({
+      list: async () => [],
+      put: async () => {
+        throw new Error("disk full");
+      },
+      delete: async () => {},
+    });
+    await expect(renameNamedWorkspace(id, "Delta")).rejects.toThrow("disk full");
+    expect(namedWorkspaceById(id)?.name).toBe("Gamma");
+    expect(namedWorkspaceByName("delta")).toBeUndefined();
+  });
+
   it("delete stops only the agents launched into it and drops its tabs", async () => {
     const stopped: string[] = [];
     const dropped: string[] = [];
@@ -328,7 +342,7 @@ describe("the Foreman workspace", () => {
 
   it("leaves an existing record running it exactly as it is", async () => {
     await ensureForemanWorkspace(FOREMAN);
-    renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
+    await renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
     setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [{ ...FOREMAN, cliSessionId: "c1" }]);
     const before = namedWorkspaceById(FOREMAN_WORKSPACE_ID);
     await ensureForemanWorkspace({ ...FOREMAN, cwd: "/elsewhere" });
@@ -337,7 +351,7 @@ describe("the Foreman workspace", () => {
 
   it("gets its agent back when the record has lost it, keeping the rest", async () => {
     await ensureForemanWorkspace(FOREMAN);
-    renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
+    await renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
     const shell = { agentKey: "terminal", cwd: "/docs", sessionId: "s1" };
     setNamedWorkspaceAgents(FOREMAN_WORKSPACE_ID, [shell]);
     await ensureForemanWorkspace(FOREMAN);
@@ -350,7 +364,7 @@ describe("the Foreman workspace", () => {
 
   it("keeps one saved before a restart, after loading", async () => {
     await ensureForemanWorkspace(FOREMAN);
-    renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
+    await renameNamedWorkspace(FOREMAN_WORKSPACE_ID, "Home");
     await new Promise((r) => setTimeout(r));
     resetRowsKeepingBackend();
     await loadNamedWorkspaces();

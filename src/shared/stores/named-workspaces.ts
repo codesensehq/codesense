@@ -334,7 +334,8 @@ function persistSoon(record: SavedNamedWorkspace): void {
     .catch((error: unknown) => logger.warn("viewer", `saving ${record.id}: ${String(error)}`));
 }
 
-/** Renames a workspace; it keeps its id and saves the new name at once. */
+/** Renames a workspace; it keeps its id and saves the new name at once. A failed save keeps
+ *  the old name. */
 export async function renameNamedWorkspace(id: string, name: string): Promise<void> {
   const entry = entryOf(id);
   const trimmed = name.trim();
@@ -342,8 +343,10 @@ export async function renameNamedWorkspace(id: string, name: string): Promise<vo
   if (namedWorkspaceNameTaken(trimmed, id)) {
     throw new Error(`A workspace called ${trimmed} already exists`);
   }
+  const next = { ...entry.record, name: trimmed };
+  await persistence.put(next);
+  // Other changes may have landed while the save ran: only the name is this rename's.
   entry.record = { ...entry.record, name: trimmed };
-  await persistence.put(entry.record);
   emit();
 }
 
