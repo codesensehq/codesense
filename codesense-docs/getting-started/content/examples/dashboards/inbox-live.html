@@ -252,10 +252,10 @@
       function renderStatus(messageCount = rows.size) {
         const live = $("live");
         const state = status?.state;
-        if (!status && !messageCount) {
+        if (!status) {
           live.replaceChildren();
           live.dataset.live = "";
-          return showState("empty");
+          return showState(messageCount ? "data" : "empty");
         }
         const synced = timeOf(status?.lastSyncAt);
         const ago = synced ? relative(status.lastSyncAt) : "";
@@ -278,6 +278,8 @@
         if (state === "needs-login" || state === "needs-approval") showState(state);
         else if (state === "needs-setup") showState(state, String(status.message || ""));
         else if (state === "error") showState("error", String(status.message || ""));
+        // A healthy sync of an inbox with nothing in it.
+        else if (!messageCount) showState("empty");
         else showState("data");
       }
 

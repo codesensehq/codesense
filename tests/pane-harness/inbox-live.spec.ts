@@ -136,6 +136,16 @@ test("empty: no messages and no status says so", async ({ mountPane }) => {
   await expect(pane.frame.locator("#state")).not.toHaveAttribute("data-state", "empty");
 });
 
+test("empty: a healthy sync of an empty inbox says so, and stays Live", async ({ mountPane }) => {
+  const pane = await mount(mountPane, [status({ unreadCount: 0 })]);
+  await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "empty");
+  await expect(pane.frame.locator("#state")).toHaveText("No messages in the inbox.");
+  await expect(pane.frame.locator("#live")).toHaveAttribute("data-live", "live");
+  await expect(pane.frame.locator("#unread")).toHaveText("0unread");
+  await pane.setRecord(COLLECTION, "m1", INBOX[1].fields);
+  await expect(pane.frame.locator("#state")).toHaveAttribute("data-state", "data");
+});
+
 test("not set up: a missing collection says to open the sync tile", async ({ mountPane }) => {
   const pane = await mount(mountPane);
   const state = pane.frame.locator("#state");
