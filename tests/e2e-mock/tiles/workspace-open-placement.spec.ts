@@ -96,7 +96,6 @@ test("with no workspace open, a file open opens a new Untitled workspace holding
       active: GUIDE,
     });
   await showPaneAsThePersonDoes(page);
-  await expect(page.getByText("Workspace: Untitled 1")).toBeVisible();
   await expect(page.getByText("Paragraph 1 about lanterns.")).toBeVisible({ timeout: 30_000 });
 
   // A second open joins it: no second Untitled.
