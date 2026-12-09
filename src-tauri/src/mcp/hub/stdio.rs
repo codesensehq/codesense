@@ -245,7 +245,8 @@ pub(crate) fn spawn(
             .unwrap_or_else(|e| e.into_inner())
             .insert(pid);
     }
-    lock(&health).used();
+    // Starting is not a use: only a real call marks one (`Hub::open`), so a restart does not
+    // reset the idle time.
     let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
     let ring = stderr.clone();
     tokio::spawn(async move {

@@ -1094,6 +1094,31 @@ async fn an_approved_command_server_starts_on_first_use_and_counts_its_tools() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn reading_the_status_or_the_list_never_starts_a_stopped_command_server() {
+    let fx = StdioHub::new(std::time::Duration::from_millis(500));
+    fx.pre_approve();
+    assert_eq!(fx.status().await, "Stopped");
+    let listed = fx.hub.servers().await.unwrap();
+    assert_eq!(listed[0].status, Status::Stopped);
+    assert_eq!(fx.pid(), None, "a status read starts nothing");
+    // A use starts it; once it stops for idleness, reading the status keeps it stopped.
+    fx.hub.tools(&agent(), "files").await.unwrap();
+    let first = fx.pid().unwrap();
+    eventually("the idle stop", || !alive(first)).await;
+    eventually("the connection to close", || {
+        fx.hub.connected_tools().is_empty()
+    })
+    .await;
+    std::fs::remove_file(fx.pid_file()).unwrap();
+    for _ in 0..3 {
+        assert_eq!(fx.status().await, "Stopped");
+        fx.hub.servers().await.unwrap();
+    }
+    assert_eq!(fx.pid(), None, "no read started it again");
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn approving_starts_the_server_and_a_changed_command_needs_approval_again() {
     let fx = StdioHub::new(stdio::IDLE);
     let approved = tools::approve(&fx.hub, "files").await;
