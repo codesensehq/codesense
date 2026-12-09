@@ -5,7 +5,7 @@ import { skipForemanLanding } from "./fixtures/app-layout";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A folder workspace's Party (`?tiles=on`): it has no header row (its strip pill names it), so
+ * A folder workspace's Party (`?tiles=on`): it has no header row (its Workspaces list row names it), so
  * Party chat opens from ⌥⌘G. Once a live session's room is the workspace's, the key opens the room
  * as a Party tab among the workspace cell's own tabs, its composer focused. Pressed again it
  * selects that tab: never a second one.
@@ -13,6 +13,14 @@ test.beforeEach(({ page }) => skipForemanLanding(page));
 
 // The agents world's team, whose active workspace is the team's content folder.
 const TEAM_KEY = "acme/widgets:default";
+
+/** An open workspace's row in the left nav's Workspaces list. */
+const openRow = (page: Page) =>
+  page
+    .getByTestId("workspaces-list")
+    .locator("visible=true")
+    .locator('[data-workspace-row][data-state="open"]')
+    .first();
 
 const viewerLoaded = (page: Page) =>
   page.evaluate(() => {
@@ -56,7 +64,7 @@ test("a folder workspace has no header row; ⌥⌘G opens its room among the cel
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
   await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
-  await expect(page.locator("[data-strip-chip]").first()).toBeVisible();
+  await expect(openRow(page)).toBeVisible();
   await expect(page.getByTestId("workspace-header")).toHaveCount(0);
 
   const { room, kind } = await seatInActiveRoom(page);
@@ -93,7 +101,7 @@ test("a workspace tile's + New tab menu opens its Party room as a tab @p0", asyn
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
   await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
-  await expect(page.locator("[data-strip-chip]").first()).toBeVisible();
+  await expect(openRow(page)).toBeVisible();
 
   const shellTab = page.locator('[data-tile-tab="demo-shell"]:visible');
   const bar = page.getByRole("tablist").filter({ has: shellTab });

@@ -22,7 +22,7 @@ import { FileAreaHost } from "@/features/shell/components/tile-host-mount";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
 import { sayIfCloseFails } from "@/features/shell/lib/close-failure-toast";
-import { NewWorkspaceButton } from "@/features/viewer/components/open-work-strip";
+import { NewWorkspaceButton } from "@/features/viewer/components/new-workspace-button";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useFileAreaExpand } from "@/shared/stores/file-area-expand";

@@ -13,7 +13,7 @@ import {
 
 /**
  * Main's content area as the workspace slot (`tilesMainWorkspace`, with tiles and the bottom
- * slot on): main is the primary area, its tiles and strip beside the Context nav; the bottom,
+ * slot on): main is the primary area, its tiles and bar beside the left nav; the bottom,
  * bound to nothing, keeps its split and offers the window's other workspaces; a file open lands as a
  * tile in main with no viewer tab, and main's frame is the same node across a workspace and a team
  * switch.
@@ -51,7 +51,7 @@ const viewerTabs = (page: Page) =>
     TEAM_KEY,
   );
 
-test("main holds the tiles beside the nav, its strip in the title row, and the empty bottom offers its picker under its line @p0", async ({
+test("main holds the tiles beside the nav, its bar in the title row, and the empty bottom offers its picker under its line @p0", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -60,10 +60,10 @@ test("main holds the tiles beside the nav, its strip in the title row, and the e
   await expect(page.locator("[data-tile-host-mount]")).toHaveCount(1);
   await expect(mainFrame(page).locator("[data-tile-host-mount]")).toBeVisible();
   await expect(mainFrame(page).getByRole("main")).toBeVisible();
-  // Main's strip is in the title row, not a row of main's; with no workspace open, the
+  // Main's bar is in the title row, not a row of main's; with no workspace open, the
   // foreground's empty state fills main.
-  await expect(mainFrame(page).getByTestId("open-work-strip")).toHaveCount(0);
-  await expect(page.getByTestId("title-bar").getByTestId("open-work-strip")).toBeVisible();
+  await expect(mainFrame(page).getByTestId("workspace-bar-chrome")).toHaveCount(0);
+  await expect(page.getByTestId("title-bar").getByTestId("workspace-bar-chrome")).toBeVisible();
   await expect(mainFrame(page).getByText("No workspace open").locator("visible=true")).toHaveCount(
     1,
   );
@@ -98,13 +98,8 @@ test("a file open lands as a tile in main, never as a viewer tab @p0", async ({ 
   expect((await viewerTabs(page)).map((tab: { path: string }) => tab.path)).not.toContain(
     docPath(GUIDE),
   );
-  // And the title bar draws no viewer tabs to show it in: its only tabs are main's workspaces.
-  await expect(
-    page
-      .getByTestId("title-bar-middle")
-      .getByRole("tab")
-      .and(page.locator(":not([data-strip-chip]):not([data-strip-group])")),
-  ).toHaveCount(0);
+  // And the title bar draws no viewer tabs to show it in.
+  await expect(page.getByTestId("title-bar-middle").getByRole("tab")).toHaveCount(0);
 });
 
 test("Settings (through its shortcuts row) and Agents from the palette open as tabs of the file area @p0", async ({

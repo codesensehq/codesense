@@ -55,7 +55,7 @@ vi.mock("./agent-run-output-host", () => ({
 }));
 import { SlotFrame } from "@/features/shell/slots/slot-frame";
 import { GlobalCli } from "./global-cli";
-import { OpenWorkStrip } from "./open-work-strip";
+import { WorkspaceBarChrome } from "./workspace-bar-chrome";
 
 const originalActions = {
   openWorkspace: useViewerStore.getState().openWorkspace,
@@ -233,7 +233,7 @@ it("as the bottom slot with no workspace: the strip with no chip, then the empty
           label="Bottom"
           teamKey={TEAM}
           asSlot
-          strip={<OpenWorkStrip teamKey={TEAM} />}
+          strip={<WorkspaceBarChrome teamKey={TEAM} />}
         >
           <GlobalCli teamKey={TEAM} hostTiles />
         </SlotFrame>
@@ -241,7 +241,7 @@ it("as the bottom slot with no workspace: the strip with no chip, then the empty
     );
     await act(async () => new Promise((r) => setTimeout(r)));
     const box = document.querySelector('[data-workspace-slot="bottom"]')!;
-    const strip = screen.getByTestId("open-work-strip");
+    const strip = screen.getByTestId("workspace-bar-chrome");
     expect(box.firstElementChild).toBe(strip);
     expect(box.querySelectorAll("[data-tile-host-mount]")).toHaveLength(1);
     // The strip holds no chip and no place to focus but its +; no Arrange.

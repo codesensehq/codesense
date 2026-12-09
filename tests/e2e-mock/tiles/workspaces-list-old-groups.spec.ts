@@ -99,8 +99,6 @@ test("a team's old groups show as nested workspaces of the same name, with their
   for (const id of members) expect(parents[id]).toBe(parentId);
 
   // The list shows the parent by the group's name; its members sit under it.
-  const sort = list.getByTestId("workspaces-sort");
-  while ((await sort.innerText()).trim() !== "Name") await sort.click();
   const parentRow = list.locator(`[data-workspace-row='${parentId}']`);
   await expect(parentRow.locator("button[data-tree-nav]")).toHaveText(GROUP);
   const show = parentRow.getByRole("button", { name: /^Show .*'s tiles$/ });

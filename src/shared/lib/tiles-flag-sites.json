@@ -204,11 +204,11 @@
   },
   {
     "file": "src/features/viewer/stores/strip-slots-store.ts",
-    "what": "points Cmd+1..9 at the open-work strip's slots in place of the tray's order"
+    "what": "points Cmd+1..9 at the open workspaces' slots in place of the tray's order"
   },
   {
-    "file": "src/features/viewer/components/open-work-strip.tsx",
-    "what": "closes an open-work strip chip's tiles, keeping its agents running"
+    "file": "src/features/workspaces-nav/lib/close-workspace-row.ts",
+    "what": "closes a Workspaces list row's tiles, keeping its agents running"
   },
   {
     "file": "src/features/shell/components/empty-workspace-cell.tsx",

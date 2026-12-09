@@ -19,6 +19,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -26,6 +27,7 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { toast } from "sonner";
 
@@ -47,10 +49,10 @@ import {
 } from "@/features/shell/host-agent-menu";
 import { useAgentStop } from "@/features/viewer/components/agent-stop-dialog";
 import { blockedLine } from "@/features/viewer/components/agents-tree-view";
-import { closeChip } from "@/features/viewer/components/open-work-strip";
 import { useTabFace } from "@/features/viewer/components/terminal-tab-bar";
 import { AgentFaceView } from "@/features/viewer/components/agent-identity";
 import { useScopeMark } from "@/features/viewer/hooks/use-active-workspace-terminal-tabs";
+import { useJumpKeyText } from "@/features/viewer/hooks/use-shortcut-text";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentListNodes } from "@/features/viewer/lib/agent-list-projection";
@@ -110,13 +112,13 @@ import {
   buildWorkspaceList,
   openWorkspaceInput,
   parseWorkspaceQuery,
-  RECENT_LIMIT,
   type UsedAt,
   type WorkspaceListRow,
   type WorkspaceNode,
   type WorkspaceSort,
-  whenText,
 } from "../lib/workspace-list-model";
+import { reorderStripSlot } from "@/features/viewer/stores/strip-slots-store";
+import { closeWorkspaceRow } from "../lib/close-workspace-row";
 import { openWorkspaceRow } from "../lib/open-workspace-row";
 import { placeAgents } from "../lib/workspace-marks";
 import {
@@ -148,37 +150,6 @@ import {
 import { loadStoredLayout } from "../lib/stored-layouts";
 import { NAV_ROW } from "./nav-row";
 import { MoveIntoMenu } from "./workspace-move-menu";
-
-const SORTS: readonly WorkspaceSort[] = ["recent", "open", "name"];
-const SORT_LABEL: Record<WorkspaceSort, string> = {
-  recent: "Recent",
-  open: "Open first",
-  name: "Name",
-};
-const sortKey = (teamKey: string) => `codesense.workspaces-sort.${teamKey}`;
-
-/** The list's sort, kept per team across remounts. */
-function useSortChoice(teamKey: string): [WorkspaceSort, (sort: WorkspaceSort) => void] {
-  const [sort, set] = useState<WorkspaceSort>(() => {
-    try {
-      const saved = localStorage.getItem(sortKey(teamKey));
-      return SORTS.find((s) => s === saved) ?? "recent";
-    } catch {
-      return "recent";
-    }
-  });
-  return [
-    sort,
-    (next) => {
-      set(next);
-      try {
-        localStorage.setItem(sortKey(teamKey), next);
-      } catch {
-        // Not kept; the choice still holds for this mount.
-      }
-    },
-  ];
-}
 
 /** `text` with its first match of `find` marked. */
 function Highlight({ text, find }: { text: string; find: string }) {
@@ -239,6 +210,37 @@ function moveInTree(event: KeyboardEvent<HTMLElement>): void {
   next.focus();
 }
 
+/**
+ * One Tab stop for the whole tree (roving tabindex): the row that last had focus while it is still
+ * there, else the active workspace's row, else the first row, is in the tab order; every other row
+ * is reached with the arrow keys. Re-applied after each render, since rows come and go as
+ * workspaces open and close.
+ */
+function useRovingTree(tree: RefObject<HTMLElement | null>): void {
+  const last = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const rows = [...(tree.current?.querySelectorAll<HTMLElement>("[data-tree-nav]") ?? [])];
+    const stop =
+      (last.current?.isConnected && rows.includes(last.current) ? last.current : null) ??
+      rows.find((row) => row.getAttribute("aria-current") === "page") ??
+      rows[0];
+    for (const row of rows) row.tabIndex = row === stop ? 0 : -1;
+  });
+  useEffect(() => {
+    const el = tree.current;
+    if (!el) return;
+    const onFocus = (event: FocusEvent) => {
+      const row = (event.target as HTMLElement).closest<HTMLElement>("[data-tree-nav]");
+      if (!row) return;
+      last.current = row;
+      for (const other of el.querySelectorAll<HTMLElement>("[data-tree-nav]"))
+        other.tabIndex = other === row ? 0 : -1;
+    };
+    el.addEventListener("focusin", onFocus);
+    return () => el.removeEventListener("focusin", onFocus);
+  }, [tree]);
+}
+
 /** A workspace the list brings into view: its parents open once per `n`, and with `scroll` it
  *  scrolls to the row. */
 interface Showing {
@@ -285,8 +287,16 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   );
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useSortChoice(teamKey);
-  const [showAll, setShowAll] = useState(false);
+  // One list: the open workspaces first, in their ⌘1…9 order, nested, then the closed ones.
+  const sort: WorkspaceSort = "open";
+  const slots = useViewerStore((s) => s.trayOrderByTeam[teamKey]);
+  const slotOf = useMemo(() => {
+    const out = new Map<string, number>();
+    (slots ?? []).slice(0, 9).forEach((id, i) => {
+      if (id) out.set(id, i + 1);
+    });
+    return out;
+  }, [slots]);
   const usedRecord = useWorkspaceUse((s) => s.usedAt);
   const usedAt = useMemo<UsedAt>(() => new Map(Object.entries(usedRecord)), [usedRecord]);
   const [frozen, setFrozen] = useState<UsedAt | null>(null);
@@ -294,6 +304,15 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const openWorkspaces = useMemo(() => workspaces.map(openWorkspaceInput), [workspaces]);
   const nodes = useAgentListNodes(teamKey);
   const agents = useMemo(() => agentsByWorkspace(placeAgents(nodes)), [nodes]);
+  const waitingSet = useWaitingSessions(teamPlace(teamKey));
+  const needsById = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const [id, rows] of agents) {
+      const n = rows.filter((a) => !!a.sessionId && waitingSet.has(a.sessionId)).length;
+      if (id && n > 0) out.set(id, n);
+    }
+    return out;
+  }, [agents, waitingSet]);
   const agentNames = useMemo(
     () =>
       new Map(
@@ -398,8 +417,10 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
   }, [drill, parents, treeRows]);
   const find = parseWorkspaceQuery(query).text;
   const reveal = useReveal(teamKey, activeId);
-  const waiting = useWaitingSessions(teamPlace(teamKey));
+  const waiting = waitingSet;
   const listEl = useRef<HTMLDivElement>(null);
+  const treeEl = useRef<HTMLDivElement>(null);
+  useRovingTree(treeEl);
   const [deleting, setDeleting] = useState<WorkspaceListRow | null>(null);
   const deletingKids = deleting ? childrenOf(parents, deleting.id).length : 0;
 
@@ -441,8 +462,10 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       }),
     [teamKey],
   );
+  // Whatever switched it (a click, ⌘1…9, the palette, an agent), the active workspace's row is
+  // shown: its parents open and it scrolls into view.
   useEffect(() => {
-    if (activeId) show(activeId, false);
+    if (activeId) show(activeId, true);
   }, [activeId, show]);
   useEffect(() => {
     if (!showing) return;
@@ -465,8 +488,13 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
       dragged,
       drop: (id, targetId, zone) => {
         const placement = dropPlacement(parentMapOf(teamKey), id, targetId, zone);
-        if (placement.ok) place(teamKey, id, placement.parentId, (moved) => show(moved, true));
-        else toast.error(placement.reason);
+        if (!placement.ok) {
+          toast.error(placement.reason);
+          return;
+        }
+        place(teamKey, id, placement.parentId, (moved) => show(moved, true));
+        // Beside another open workspace, it also takes that place in the ⌘1…9 order.
+        if (zone !== "into") void reorderStripSlot(teamKey, id, targetId, zone);
       },
     }),
     [teamKey, show],
@@ -494,28 +522,35 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     showing,
     onMoved: (id: string) => show(id, true),
     forceOpen: model.forcedOpen.has(row.id),
+    slot: row.open ? slotOf.get(row.id) : undefined,
+    needsOwn: needsById.get(row.id) ?? 0,
+    needsBelow: 0,
   });
   /** A top-level or nested row with its child workspaces under it. */
-  const renderNode = (node: WorkspaceNode, depth = 0): ReactNode => (
-    <WorkspaceRow
-      key={node.row.id}
-      {...rowProps(node.row)}
-      depth={depth}
-      roll={rollUp(parents, node.row.id, (id) => existing.has(id))}
-    >
-      {node.children.length > 0 ? node.children.map((child) => renderNode(child, depth + 1)) : null}
-    </WorkspaceRow>
-  );
+  const renderNode = (node: WorkspaceNode, depth = 0): ReactNode => {
+    const roll = rollUp(parents, node.row.id, (id) => existing.has(id));
+    return (
+      <WorkspaceRow
+        key={node.row.id}
+        {...rowProps(node.row)}
+        depth={depth}
+        roll={roll}
+        needsBelow={roll.ids.reduce((sum, id) => sum + (needsById.get(id) ?? 0), 0)}
+      >
+        {node.children.length > 0
+          ? node.children.map((child) => renderNode(child, depth + 1))
+          : null}
+      </WorkspaceRow>
+    );
+  };
   const newLabel = newWorkspaceLabel(useOpensInBottom());
   const newWorkspace = () =>
     withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
   const searching = query.trim() !== "";
-  const limited = sort === "recent" && !showAll && !searching && model.flat.length > RECENT_LIMIT;
-  const shownFlat = limited ? model.flat.slice(0, RECENT_LIMIT) : model.flat;
   const openSection = (
     <SectionHead
-      label={sort === "open" ? "Open" : SORT_LABEL[sort]}
-      count={sort === "open" ? model.open.length : model.flat.length}
+      label={searching || drill ? "Workspaces" : "Open"}
+      count={searching || drill ? model.flat.length : model.open.length}
     >
       <button
         type="button"
@@ -569,19 +604,10 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
           />
         </label>
-        <button
-          type="button"
-          data-testid="workspaces-sort"
-          aria-label={`Sorted by ${SORT_LABEL[sort]}; change the sort`}
-          title="Recent, Open first or Name. Rows hold their place while you point at the list."
-          className="h-7 shrink-0 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-          onClick={() => setSort(SORTS[(SORTS.indexOf(sort) + 1) % SORTS.length])}
-        >
-          {SORT_LABEL[sort]}
-        </button>
       </div>
       {drill && <DrillTrail trail={trail} onDrill={setDrill} />}
       <div
+        ref={treeEl}
         role="tree"
         aria-label="Workspaces"
         onKeyDown={moveInTree}
@@ -614,16 +640,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           />
         ) : (
           <>
-            {sort === "open" ? (
-              <>
-                {openSection}
-                {model.openRoots.map((node) => renderNode(node))}
-                {model.savedRoots.length > 0 && (
-                  <SectionHead label="Closed" count={model.savedRoots.length} />
-                )}
-                {model.savedRoots.map((node) => renderNode(node))}
-              </>
-            ) : sort === "name" || searching || drill ? (
+            {searching || drill ? (
               <>
                 {openSection}
                 {model.roots.map((node) => renderNode(node))}
@@ -631,28 +648,11 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
             ) : (
               <>
                 {openSection}
-                {shownFlat.map((row) => (
-                  <WorkspaceRow key={row.id} {...rowProps(row)} showPath />
-                ))}
-                {limited && (
-                  <button
-                    type="button"
-                    data-testid="workspaces-show-all"
-                    className="ml-1 mt-1 h-6 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                    onClick={() => setShowAll(true)}
-                  >
-                    Show all ({model.flat.length})
-                  </button>
+                {model.openRoots.map((node) => renderNode(node))}
+                {model.savedRoots.length > 0 && (
+                  <SectionHead label="Closed" count={model.savedRoots.length} />
                 )}
-                {showAll && sort === "recent" && model.flat.length > RECENT_LIMIT && !searching && (
-                  <button
-                    type="button"
-                    className="ml-1 mt-1 h-6 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent/40 hover:text-foreground"
-                    onClick={() => setShowAll(false)}
-                  >
-                    Show recent only
-                  </button>
-                )}
+                {model.savedRoots.map((node) => renderNode(node))}
               </>
             )}
             {model.flat.length === 0 && (
@@ -820,8 +820,12 @@ interface WorkspaceRowProps {
   roll?: RollUp;
   /** Its child workspaces' rows, shown below its tiles, after a separator. */
   children?: ReactNode;
-  /** Recent's muted suffix: the parents' names. */
-  showPath?: boolean;
+  /** Its ⌘1…9 number, when it is open and holds one. */
+  slot?: number;
+  /** How many of its own agents are in the needs-you set. */
+  needsOwn: number;
+  /** How many of its descendants' agents are, shown while it is collapsed. */
+  needsBelow: number;
   /** Every workspace as a tree, for "Move into". */
   moveTree: readonly WorkspaceNode[];
   /** The workspace the list is bringing into view. */
@@ -862,7 +866,9 @@ const WorkspaceRow = memo(function WorkspaceRow({
   depth = 0,
   roll,
   children,
-  showPath = false,
+  slot,
+  needsOwn,
+  needsBelow,
   moveTree,
   showing,
   onMoved,
@@ -933,17 +939,25 @@ const WorkspaceRow = memo(function WorkspaceRow({
     [expanded, row.id, roll?.ids],
   );
   const { mark } = useScopeMark({ teamKey, wsIds: scopeIds });
+  const slotKey = useJumpKeyText(slot ?? 0);
+  // Its agents waiting on the person, by the needs-you set; collapsed, its descendants' too.
+  const needsYou = needsOwn + (!expanded ? needsBelow : 0);
   const name = [
     row.name,
     row.open ? "open" : "closed",
-    needs && "needs you",
+    needsYou > 0 ? `${needsYou} need${needsYou === 1 ? "s" : ""} you` : needs && "needs you",
+    slot !== undefined && slotKey,
     inside > 0 && `${inside} workspace${inside === 1 ? "" : "s"} inside`,
     inside > 0 && !expanded && !isQuietMark(mark) && `inside: ${MARK_WORDS[mark!].toLowerCase()}`,
   ]
     .filter(Boolean)
     .join(", ");
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "F2" && row.named) {
+    if (event.key === " " && !empty) {
+      event.preventDefault();
+      setExpanded(!expanded);
+      if (event.altKey) setAll(!expanded);
+    } else if (event.key === "F2" && row.named) {
       event.preventDefault();
       setRenaming(true);
     } else if (event.key === "ArrowDown" && hasMod(event) && !event.altKey) {
@@ -1114,11 +1128,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
             data-tree-nav=""
             aria-current={current ? "page" : undefined}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
-            onClick={(e) => {
-              openRow(teamKey, row);
-              setExpanded(!expanded);
-              if (e.altKey) setAll(!expanded);
-            }}
+            // A click shows the workspace and changes no expansion; the chevron or Space opens it.
+            onClick={() => openRow(teamKey, row)}
             onKeyDown={onKeyDown}
           >
             <span className="truncate">
@@ -1127,12 +1138,6 @@ const WorkspaceRow = memo(function WorkspaceRow({
                 <span data-name-suffix="" className="text-[var(--cs-muted-fg)]">
                   {" · "}
                   {row.suffix}
-                </span>
-              )}
-              {showPath && row.path && (
-                <span data-name-path="" className="text-[var(--cs-muted-fg)]">
-                  {" · "}
-                  {row.path}
                 </span>
               )}
             </span>
@@ -1148,7 +1153,15 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <StatusMark mark={mark!} size={ROW_ICON_PX} label={MARK_WORDS[mark!]} />
             )
           )}
-          {row.madeBy && <MadeBy session={row.madeBy} />}
+          {needsYou > 0 && (
+            <span
+              data-needs-you={needsYou}
+              aria-hidden
+              className="rounded-full bg-[var(--cs-status-needs)] px-1 text-[10px] font-semibold leading-4 text-background tabular-nums"
+            >
+              {needsYou}
+            </span>
+          )}
           {!row.open && agents.length > 0 && (
             <button
               type="button"
@@ -1160,14 +1173,6 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <ArrowRight size={11} aria-hidden />
             </button>
           )}
-          {!row.madeBy && agents.length === 0 && row.lastUsedAtMs > 0 && (
-            <span
-              className="text-muted-foreground tabular-nums group-hover/ws:hidden"
-              title={new Date(row.lastUsedAtMs).toLocaleString()}
-            >
-              {whenText(row.lastUsedAtMs)}
-            </span>
-          )}
           <RowMenu
             teamKey={teamKey}
             row={row}
@@ -1178,19 +1183,14 @@ const WorkspaceRow = memo(function WorkspaceRow({
             onMoved={onMoved}
             onOpened={() => setExpanded(true)}
           />
-          {!drillRoot && (hasKids || groups.length > 0) && (
-            <button
-              type="button"
-              aria-label={`Drill into ${row.name}`}
-              title={`Drill into ${row.name}`}
-              className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent/40 hover:text-foreground group-hover/ws:opacity-100 group-focus-within/ws:opacity-100 focus-visible:opacity-100"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDrill(row.id);
-              }}
+          {slot !== undefined && (
+            <span
+              data-jump-slot={slot}
+              aria-hidden
+              className="w-3 text-right text-[10px] text-muted-foreground tabular-nums"
             >
-              <ChevronRight size={12} aria-hidden />
-            </button>
+              {slot}
+            </span>
           )}
         </span>
       </div>
@@ -1432,13 +1432,6 @@ function place(
   else toast.error(result.reason);
 }
 
-function MadeBy({ session }: { session: string }) {
-  const face = useTabFace(session);
-  return (
-    <span className="text-muted-foreground italic">by {face?.names.primary ?? "an agent"}</span>
-  );
-}
-
 function RenameInput({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
   const [value, setValue] = useState(name);
   return (
@@ -1506,7 +1499,7 @@ function RowMenu({
             onSelect={() =>
               row.named
                 ? void closeNamedWorkspaceTile(teamKey, row.id)
-                : workspace && void closeChip(teamKey, workspace)
+                : workspace && void closeWorkspaceRow(teamKey, workspace)
             }
           >
             Close

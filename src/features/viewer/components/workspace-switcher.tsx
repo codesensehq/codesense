@@ -47,8 +47,12 @@ import { useBoundWorkspace, useShownElsewhere } from "@/features/shell/slots/use
 import { registerAreaSwitcherOpener } from "../lib/area-switcher-opener";
 import { isPickable, slotPickerItems, type SlotPickerRow } from "../lib/slot-picker-items";
 import { syncStripSlots } from "../stores/strip-slots-store";
-import { joinName } from "./open-work-strip";
 import { pillLabelNow, usePillLabel } from "./workspace-pill";
+
+/** An accessible name from its words joined with ", ", the false ones left out. */
+function joinName(...words: Array<string | false | null | undefined>): string {
+  return words.filter(Boolean).join(", ");
+}
 
 const TRIGGER_CLASS =
   "relative flex h-6 max-w-64 shrink-0 items-center gap-1 rounded-[6px] pr-1.5 pl-2.5 text-xs text-muted-foreground whitespace-nowrap hover:bg-foreground/[0.07] focus-visible:outline-2 focus-visible:-outline-offset-2 data-[state=open]:bg-accent/60";

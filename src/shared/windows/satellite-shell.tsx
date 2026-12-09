@@ -23,7 +23,6 @@ import {
   useWorkspaceCycleIntercept,
   type WorkspaceCycleInterceptDeps,
 } from "@/features/viewer/hooks/use-workspace-cycle-intercept";
-import { OpenWorkStrip } from "@/features/viewer/components/open-work-strip";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
@@ -201,7 +200,12 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
   return (
     <div data-window-role={windowRole()} className="flex h-full w-full flex-col">
       <TitleBar />
-      <OpenWorkStrip teamKey={teamKey} satellite leading={chip} />
+      <div
+        data-testid="satellite-bar"
+        className="flex h-8 min-w-0 shrink-0 items-center gap-1 border-t border-border bg-muted/30 px-1 text-xs"
+      >
+        {chip}
+      </div>
       <div data-xterm-host data-repo-path={repoPath} className="relative min-h-0 flex-1">
         {body}
       </div>

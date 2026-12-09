@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
- * The open-work strip's numbered slots, per window: slot N is what ⌘N opens. A slot keeps its item
+ * The open workspaces' numbered slots, per window: slot N is what ⌘N opens. A slot keeps its item
  * while it is open; when it closes the slot stays empty until the next item opened takes the
  * lowest empty slot, so ⌘3 stays the same item after ⌘2 closes. The table lives in this window's
  * memory only, so a reopened window numbers from 1.
  *
- * With tiles on the strip publishes its slots as the tray order ⌘1…9 read
- * (`trayOrderByTeam`), in place of the tray's; with tiles off nothing here writes, and the tray
- * publishes its own order as before.
+ * With tiles on the workspace bar publishes the slots as the tray order ⌘1…9 read
+ * (`trayOrderByTeam`), in place of the tray's, and the Workspaces list shows each open row's
+ * number; with tiles off nothing here writes, and the tray publishes its own order as before.
  */
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -66,6 +66,40 @@ export async function publishStripOrder(teamKey: string, slots: StripSlots): Pro
     teamKey,
     slots.filter((id): id is string => id !== null),
   );
+}
+
+/**
+ * `prev` with `id` moved to just before or after `targetId`, both holding a slot: the moved item
+ * takes the target's place and the items between shift by one, so the numbers follow the new
+ * order. An empty slot stays where it is. `prev` comes back when either has no slot.
+ */
+export function moveSlot(
+  prev: StripSlots,
+  id: string,
+  targetId: string,
+  side: "before" | "after",
+): StripSlots {
+  if (id === targetId || !prev.includes(id) || !prev.includes(targetId)) return prev;
+  const items = prev.filter((slot): slot is string => slot !== null && slot !== id);
+  const at = items.indexOf(targetId) + (side === "after" ? 1 : 0);
+  items.splice(at, 0, id);
+  let next = 0;
+  return prev.map((slot) => (slot === null ? null : items[next++]));
+}
+
+/** Moves `id` before or after `targetId` in team `teamKey`'s slots and points ⌘1…9 at the new
+ *  order. Nothing happens when either holds no slot. */
+export async function reorderStripSlot(
+  teamKey: string,
+  id: string,
+  targetId: string,
+  side: "before" | "after",
+): Promise<void> {
+  const prev = table.get(teamKey) ?? EMPTY;
+  const next = moveSlot(prev, id, targetId, side);
+  if (next === prev) return;
+  table.set(teamKey, next);
+  await publishStripOrder(teamKey, next);
 }
 
 /** Forgets every slot, as a reopened window does. */

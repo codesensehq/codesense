@@ -247,9 +247,13 @@ test("a pick in either slot, and ⌘J hiding right and back, leave the other's t
     (teamKey) => window.__stores!.useViewerStore.getState().activeWorkspace[teamKey] ?? null,
     TEAM_KEY,
   );
+  // Another open workspace, picked from its row in the Workspaces list.
   const other = page
-    .getByRole("navigation", { name: "Open work" })
-    .locator(`[data-strip-chip]:not([data-strip-chip="${shownBottom}"])`)
+    .getByTestId("workspaces-list")
+    .locator("visible=true")
+    .locator(
+      `[data-workspace-row][data-state="open"]:not([data-workspace-row="${shownBottom}"]) [data-tree-nav]`,
+    )
     .first();
   await expect(other).toBeVisible();
   await other.click();

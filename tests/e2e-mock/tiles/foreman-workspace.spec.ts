@@ -59,8 +59,13 @@ test("a start lands on the Foreman workspace, focused and shown in the foregroun
   await expect(tile).toBeVisible();
   if (await mainSlotOn(page))
     await expect(page.locator('[data-tile-area="main"]').locator(tile)).toBeVisible();
-  const chip = page.locator(`[data-strip-chip="${FOREMAN}"]`);
-  await expect(chip).toBeVisible();
+  // Its row in the Workspaces list is the current one.
+  await expect(
+    page
+      .getByTestId("workspaces-list")
+      .locator("visible=true")
+      .locator(`[data-workspace-row="${FOREMAN}"] [data-tree-nav]`),
+  ).toHaveAttribute("aria-current", "page");
   // Its tab runs the Foreman.
   await expect(foremanTab(page)).toBeVisible();
 });
@@ -68,20 +73,17 @@ test("a start lands on the Foreman workspace, focused and shown in the foregroun
 test("no menu, key or button closes, ends, deletes or duplicates it @p0", async ({ page }) => {
   await start(page);
   const gone = /^(Close|Delete|Duplicate|End|Hide)\b/;
-  // The open-work strip: its chip has no close, and the close and end keys leave it.
-  const strip = page.getByRole("navigation", { name: "Open work" });
-  const chip = strip.locator(`[data-strip-chip="${FOREMAN}"]`);
-  await chip.hover();
-  await expect(strip.getByRole("button", { name: /^Close Foreman/ })).toHaveCount(0);
-  await chip.focus();
+  // Its row in the Workspaces list: the close and end keys leave it.
+  await page.getByRole("radio", { name: "Workspaces" }).click();
+  const list = page.getByRole("tree", { name: "Workspaces" });
+  const rowButton = list.locator(`[data-workspace-row="${FOREMAN}"] [data-tree-nav]`);
+  await rowButton.focus();
   await page.keyboard.press("Delete");
   await page.keyboard.press("ControlOrMeta+Shift+W");
   await page.keyboard.press("ControlOrMeta+Shift+Backspace");
-  await expect(chip).toBeVisible();
+  await expect(rowButton).toBeVisible();
   expect((await viewer(page)).open).toContain(FOREMAN);
-  // Its row's menu in the Workspaces list: it renames, and offers nothing that ends or copies it.
-  await page.getByRole("radio", { name: "Workspaces" }).click();
-  const list = page.getByRole("tree", { name: "Workspaces" });
+  // Its row's menu: it renames, and offers nothing that ends or copies it.
   await list.getByRole("treeitem", { name: /^Foreman, open/ }).hover();
   await list.getByRole("button", { name: "More for Foreman" }).click();
   const row = page

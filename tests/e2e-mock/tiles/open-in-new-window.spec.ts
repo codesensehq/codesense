@@ -36,7 +36,7 @@ async function openApp(page: Page, answer: string) {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto(`/?agents=team&tiles=on&windowOpen=${answer}`);
   await expect.poll(() => activeTeamKey(page), { timeout: 60_000 }).toBe(TEAM_KEY);
-  await expect(page.getByRole("navigation", { name: "Open work" })).toBeVisible();
+  await expect(page.getByTestId("workspace-bar-chrome")).toBeVisible();
   return homeFile(page);
 }
 

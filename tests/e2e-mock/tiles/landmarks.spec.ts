@@ -11,8 +11,8 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the
  * banner, the team nav a named navigation, the tiles the window's main, named for what they show,
  * the CLI workspace that holds them a named group, and the pinned edge (the window's default pins,
- * Inbox and Notes) a named complementary region, and the open-work strip a named navigation. F6
- * visits the regions that show, in order, the pinned edge after the tiles and the strip after
+ * Inbox and Notes) a named complementary region, and the workspace bar an F6 stop. F6
+ * visits the regions that show, in order, the pinned edge after the tiles and the bar after
  * the pinned edge, wrapping at the end, and ⇧F6 goes back; a story workspace's header
  * is the stop after the nav and before the tiles, and the tiles' dividers the stop after them,
  * where the arrows move a divider in 5% steps. Another writer's change to the layout never
@@ -57,7 +57,7 @@ const focusedRegion = (page: Page) =>
     const active = document.activeElement;
     if (!active || active === document.body) return "none";
     if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
-    if (active.closest('nav[aria-label="Open work"]')) return "strip";
+    if (active.closest('[data-testid="workspace-bar-chrome"]')) return "strip";
     if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
     if (active.closest("[data-tile-divider]")) return "dividers";
     // The tile bodies are drawn in the main row's layer, counted with the tiles.
@@ -113,7 +113,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   await expect(page.getByRole("main", { name: /^(Workspace|Group): \S/ })).toHaveCount(1);
   await expect(page.getByRole("group", { name: "CLI workspace" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Open work" })).toBeVisible();
+  await expect(page.getByTestId("workspace-bar-chrome")).toBeVisible();
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const walk = async (key: string, times: number) => {
@@ -126,7 +126,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   };
   // From outside every region, F6 starts at the first and wraps after the last; the tiles come
   // after the nav (the active folder workspace draws no header), their dividers after them, then
-  // the pinned edge and the strip.
+  // the pinned edge and the bar.
   expect(await walk("F6", 8)).toEqual([
     "banner",
     "navigation",

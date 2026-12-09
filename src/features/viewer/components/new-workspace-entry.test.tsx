@@ -37,7 +37,7 @@ import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context"
 import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { OpenWorkStrip } from "./open-work-strip";
+import { WorkspaceBarChrome } from "./workspace-bar-chrome";
 import { TEAM, seedStrip, storyWs } from "./test-utils/open-work-strip";
 
 const slot = (on: boolean) =>
@@ -50,14 +50,14 @@ beforeEach(() => {
 afterEach(() => slot(false));
 
 describe("New workspace with the bottom slot", () => {
-  it("the strip's +: there only as the slot, it reads the slot and opens a workspace there", async () => {
-    const { unmount } = render(<OpenWorkStrip teamKey={TEAM} />);
-    await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
+  it("the workspace bar's +: there only as the slot, it reads the slot and opens a workspace there", async () => {
+    const { unmount } = render(<WorkspaceBarChrome teamKey={TEAM} />);
+    await waitFor(() => expect(screen.getByTestId("workspace-bar-chrome")).toBeInTheDocument());
     expect(screen.queryByTestId("strip-new-workspace")).toBeNull();
     unmount();
 
     slot(true);
-    render(<OpenWorkStrip teamKey={TEAM} />);
+    render(<WorkspaceBarChrome teamKey={TEAM} />);
     const plus = await screen.findByRole("button", { name: "New workspace in Bottom" });
     // Its name is the shared tooltip's, not a native one.
     expect(plus).not.toHaveAttribute("title");
@@ -66,13 +66,13 @@ describe("New workspace with the bottom slot", () => {
     expect(made.newNamedWorkspace).toHaveBeenCalledWith(TEAM);
   });
 
-  it("the strip's +: a double click makes one workspace", async () => {
+  it("the workspace bar's +: a double click makes one workspace", async () => {
     let done!: (id: string) => void;
     made.newNamedWorkspace.mockImplementationOnce(
       () => new Promise<string>((resolve) => (done = resolve)),
     );
     slot(true);
-    render(<OpenWorkStrip teamKey={TEAM} />);
+    render(<WorkspaceBarChrome teamKey={TEAM} />);
     const plus = await screen.findByRole("button", { name: "New workspace in Bottom" });
     fireEvent.click(plus);
     fireEvent.click(plus);
@@ -82,13 +82,13 @@ describe("New workspace with the bottom slot", () => {
     expect(made.newNamedWorkspace).toHaveBeenCalledTimes(2);
   });
 
-  it("the strip's +: the new workspace lands focused in the bottom slot", async () => {
+  it("the workspace bar's +: the new workspace lands focused in the bottom slot", async () => {
     const real = await vi.importActual<typeof import("../lib/named-workspaces-app")>(
       "../lib/named-workspaces-app",
     );
     made.newNamedWorkspace.mockImplementationOnce(real.newNamedWorkspace);
     slot(true);
-    render(<OpenWorkStrip teamKey={TEAM} />);
+    render(<WorkspaceBarChrome teamKey={TEAM} />);
     fireEvent.click(await screen.findByRole("button", { name: "New workspace in Bottom" }));
     const id = await made.newNamedWorkspace.mock.results[0].value;
     expect(id).toMatch(/^ws:/);

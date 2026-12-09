@@ -66,9 +66,9 @@ describe("showNavViewOrCollapse", () => {
   });
 
   it("switches an open nav to another tab without collapsing it", () => {
-    showNavViewOrCollapse(TEAM, "workspaces");
+    showNavViewOrCollapse(TEAM, "context");
     expect(navCollapsed()).toBe(false);
-    expect(shown()).toBe("workspaces");
+    expect(shown()).toBe("context");
   });
 
   it("collapses an open nav that already shows the tab", () => {
@@ -78,8 +78,8 @@ describe("showNavViewOrCollapse", () => {
     expect(shown()).toBe("agents");
   });
 
-  it("collapses on Context, the default tab, with nothing chosen yet", () => {
-    showNavViewOrCollapse(TEAM, "context");
+  it("collapses on Workspaces, the default tab, with nothing chosen yet", () => {
+    showNavViewOrCollapse(TEAM, "workspaces");
     expect(navCollapsed()).toBe(true);
   });
 });
