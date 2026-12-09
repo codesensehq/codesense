@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
+import { stopNamedWorkspace } from "@/features/viewer/lib/named-workspaces-app";
 import { closeAndKeepInApp } from "@/features/viewer/lib/story-workspace-app";
 import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { closeNamedWorkspace, namedWorkspaceById } from "@/shared/stores/named-workspaces";
+import { namedWorkspaceById } from "@/shared/stores/named-workspaces";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { rememberClosedStory } from "./closed-stories";
@@ -36,10 +37,12 @@ export async function closeWorkspaceRow(
     });
     return;
   }
-  if (namedWorkspaceById(ws.id)) closeNamedWorkspace(ws.id);
-  useViewerStore
-    .getState()
-    .closeWorkspace(teamKey, ws.id, { killTerminals: true, endRemote: true });
+  // A named one stops by the one rule the MCP workspace_close shares.
+  if (namedWorkspaceById(ws.id)) stopNamedWorkspace(ws.id);
+  else
+    useViewerStore
+      .getState()
+      .closeWorkspace(teamKey, ws.id, { killTerminals: true, endRemote: true });
 }
 
 /** Why a story's close stopped short, in words. */

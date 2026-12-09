@@ -6,6 +6,8 @@ import { handleFileRequest } from "@/features/viewer/lib/file-ops";
 import {
   deleteNamedWorkspaceTile,
   runningInNamedWorkspace,
+  stopNamedWorkspace,
+  workingInNamedWorkspace,
 } from "@/features/viewer/lib/named-workspaces-app";
 import { handleTileGroupRequest } from "@/features/viewer/lib/tile-group-requests";
 import { handleWorkspaceRequest, teamOf } from "@/features/viewer/lib/workspace-requests";
@@ -13,7 +15,6 @@ import { isForemanWorkspaceId } from "@/shared/lib/foreman-workspace";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { logger } from "@/shared/lib/logger";
 import {
-  closeNamedWorkspace,
   createNamedWorkspace,
   deleteNamedWorkspace,
   FOREMAN_WORKSPACE_STAYS,
@@ -50,8 +51,9 @@ function text(value: unknown): string | undefined {
 }
 
 /**
- * Run one MCP named-workspace request against the store and return its reply. `close` closes a
- * workspace and keeps it; `delete` removes one, which Rust has already checked (only its creator,
+ * Run one MCP named-workspace request against the store and return its reply. `close` stops a
+ * workspace's agents and terminals and keeps it listed, closed (asking first, through
+ * `confirmationNeeded`, when an agent is working); `delete` removes one, which Rust has already checked (only its creator,
  * and with the person's confirmation when anything runs in it). `list` adds `running`, the
  * live tabs it holds, for that check. The Foreman workspace's close and delete are refused with
  * the reason.
@@ -104,8 +106,13 @@ export async function handleNamedWorkspaceRequest(
     }
     case "close": {
       const row = rowOf(args.id);
-      // closeNamedWorkspace refuses the Foreman workspace, so the tool hears why.
-      closeNamedWorkspace(row.id);
+      if (isForemanWorkspaceId(row.id)) throw new Error(FOREMAN_WORKSPACE_STAYS);
+      // As the Workspaces list closes: a deliberate stop of its agents and terminals, never of a
+      // working agent without the person's yes.
+      const working = workingInNamedWorkspace(row.id);
+      if (working.length > 0 && args.confirm !== true)
+        return { id: row.id, status: "confirmationNeeded", working };
+      stopNamedWorkspace(row.id);
       return { id: row.id, status: "closed" };
     }
     case "delete": {

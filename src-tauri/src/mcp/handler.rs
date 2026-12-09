@@ -7516,7 +7516,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Close a named workspace (by name or `ws:<slug>` id). It stays listed, with its layout and agents, and reopens later; closing never stops an agent and never asks. Args: {name}. Returns `{status: \"closed\" | \"invalid\", id?, name?, message?}`. To remove a workspace use workspace_delete."
+        description = "Close a named workspace (by name or `ws:<slug>` id), as the Workspaces list's Close does: a deliberate stop. Its agents and terminals end, and it stays listed, closed, with its layout and nesting, and reopens later. If an agent in it is working now, the call is refused with `status: \"confirmationNeeded\"` and `working` (the working agents' names): ask the user first, and only after they say yes call again with {confirm: true}. Idle agents and shells end without asking. The Foreman workspace never closes. Args: {name}, optional {confirm}. Returns `{status: \"closed\" | \"confirmationNeeded\" | \"invalid\", id?, name?, working?, message?}`. To remove a workspace use workspace_delete."
     )]
     async fn workspace_close(
         &self,
@@ -7531,11 +7531,19 @@ impl CodesenseHandler {
         let reply = super::named_workspace_tools::request(
             &self.app_handle,
             "close",
-            serde_json::json!({ "id": id }),
+            serde_json::json!({ "id": id, "confirm": params.confirm.unwrap_or(false) }),
         )
         .await
         .map_err(|e| ErrorData::invalid_params(e, None))?;
-        ok_json(serde_json::json!({ "status": reply["status"], "id": id, "name": row["name"] }))
+        let mut out =
+            serde_json::json!({ "status": reply["status"], "id": id, "name": row["name"] });
+        if let Some(working) = reply.get("working") {
+            out["working"] = working.clone();
+            out["message"] = serde_json::json!(
+                "An agent in it is working; ask the user, then call again with {confirm: true}."
+            );
+        }
+        ok_json(out)
     }
 
     #[tool(
