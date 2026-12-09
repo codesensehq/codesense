@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * `main` tells the registry the Layout it shows (`use-main-layout-sync.ts`): Home or a named
- * group with `auto`, nothing for another rail, and it leaves a Layout another window shows.
+ * `main` tells the registry the Layout it shows (`use-main-layout-sync.ts`): Home with `auto`,
+ * nothing for a rail, and it leaves a Home another window shows.
  */
 import { renderHook, waitFor } from "@testing-library/react";
 import { act } from "react";
@@ -21,19 +21,17 @@ vi.mock("@/tauri/commands", () => ({
   windowSetRepo: seam.setRepo,
   windowSetLayout: seam.setLayout,
 }));
-vi.mock("@/features/viewer/lib/group-menu", () => ({ leaveShown: seam.leaveShown }));
 vi.mock("./shell-layout", () => ({
   layoutRefOf: async (t: { railKey: string | null }) => `acme:fg-${t.railKey ?? "home"}`,
+  leaveShown: seam.leaveShown,
 }));
 
-import { customRailKey } from "@/features/viewer/lib/named-groups";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useMainLayoutSync } from "./use-main-layout-sync";
 
 const TEAM = "acme:docs";
-const GROUP_RAIL = customRailKey("g1");
 
 const show = (mode: "flat" | "grouped", rail = "") =>
   act(() => {
@@ -69,23 +67,17 @@ describe("useMainLayoutSync", () => {
     expect(seam.leaveShown).not.toHaveBeenCalled();
   });
 
-  it("announces a named group, then Home again when its switch is left", async () => {
-    show("grouped", GROUP_RAIL);
-    renderHook(() => useMainLayoutSync());
-    await waitFor(() => expect(seam.setLayout).toHaveBeenCalledTimes(1));
-    expect(seam.setLayout).toHaveBeenLastCalledWith("main", `acme:fg-${GROUP_RAIL}`, {
-      auto: true,
-    });
-    show("flat");
-    await waitFor(() => expect(seam.setLayout).toHaveBeenCalledTimes(2));
-    expect(seam.setLayout).toHaveBeenLastCalledWith("main", "acme:fg-home", { auto: true });
-  });
-
-  it("announces nothing for a rail that is no file", async () => {
+  it("announces nothing for a rail, an old layout's included, then Home again", async () => {
     show("grouped", "epic-1");
     renderHook(() => useMainLayoutSync());
     await waitFor(() => expect(seam.setLayout).toHaveBeenCalledTimes(1));
     expect(seam.setLayout).toHaveBeenCalledWith("main", null, { auto: true });
+    show("grouped", " group:g1");
+    await waitFor(() => expect(seam.setLayout).toHaveBeenCalledTimes(2));
+    expect(seam.setLayout).toHaveBeenLastCalledWith("main", null, { auto: true });
+    show("flat");
+    await waitFor(() => expect(seam.setLayout).toHaveBeenCalledTimes(3));
+    expect(seam.setLayout).toHaveBeenLastCalledWith("main", "acme:fg-home", { auto: true });
   });
 
   it("leaves Home for the next view when another window shows it", async () => {
@@ -94,11 +86,10 @@ describe("useMainLayoutSync", () => {
     await waitFor(() => expect(seam.leaveShown).toHaveBeenCalledWith(TEAM, null));
   });
 
-  it("leaves a Layout a pending window holds", async () => {
+  it("leaves a Home a pending window holds", async () => {
     seam.outcome = { focused: null, pending: "pane-2" };
-    show("grouped", GROUP_RAIL);
     renderHook(() => useMainLayoutSync());
-    await waitFor(() => expect(seam.leaveShown).toHaveBeenCalledWith(TEAM, GROUP_RAIL));
+    await waitFor(() => expect(seam.leaveShown).toHaveBeenCalledWith(TEAM, null));
   });
 
   it("asks for nothing with tiles off or no org", async () => {

@@ -90,7 +90,6 @@ export const STATUS_SECTIONS: readonly { id: string; label: string; rank: 0 | 1 
 ];
 
 export interface PaneRowsInput {
-  namedGroups?: Record<string, import("./named-groups").WorkspaceGroup[]>;
   /** The Pinned group's entries, already narrowed to what the plan shows. */
   pinned: readonly PinnedEntry[];
   pinnedExpanded: boolean;
@@ -267,7 +266,7 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
         railKey !== undefined &&
         railKey !== previousRail
       ) {
-        const info = railInfo(teamKey, railKey, input.namedGroups?.[teamKey]);
+        const info = railInfo(teamKey, railKey);
         rows.push({
           kind: "rail-head",
           key: `rail:${teamKey}|${railKey}|${group.workspaceId}`,

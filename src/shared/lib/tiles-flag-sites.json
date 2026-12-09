@@ -121,10 +121,6 @@
     "what": "asks the person to pin a ref an agent tried to open from another repo, and adds it to the window's pins"
   },
   {
-    "file": "src/features/viewer/lib/group-menu.ts",
-    "what": "switches, saves, renames and deletes named groups and writes a new group's tiles to its file"
-  },
-  {
     "file": "src/features/viewer/lib/tile-key-actions.ts",
     "what": "runs the tile keys on the tile tree and cell tabs, records each change for layout undo and remembers closes for reopen"
   },

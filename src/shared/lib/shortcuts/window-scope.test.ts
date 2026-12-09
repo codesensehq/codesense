@@ -87,7 +87,6 @@ const SHELL_LOCAL = [
   ]),
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-workspace-${i + 1}`),
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
-  ...Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`),
 ];
 
 describe("a shell window's keys", () => {

@@ -4,7 +4,6 @@
  * breadcrumb's crumbs both come here, so a crumb does what the row does.
  */
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
-import { leaveGroupFor } from "@/features/viewer/lib/group-menu";
 import {
   openSavedNamedWorkspace,
   showInPrimaryArea,
@@ -23,7 +22,6 @@ export function openWorkspaceRow(
     withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
     return;
   }
-  leaveGroupFor(teamKey, row.id);
   showInPrimaryArea(teamKey, row.id);
   activateAndFocusTrayWorkspace(teamKey, row.id);
 }

@@ -13,8 +13,9 @@ fn digest(text: &str) -> String {
     hex[..ID_HEX].to_string()
 }
 
-/// The id of the file holding `team_key`'s foreground: flat when `rail_key` is `None`, else that
-/// rail's (the ungrouped rail is `Some("")`).
+/// The id of the file holding `team_key`'s foreground: flat (Home) when `rail_key` is `None`,
+/// else that rail's (the ungrouped rail is `Some("")`). An old tile layout's file is its rail's,
+/// `Some(" group:<id>")`: only the migration that makes it a named workspace reads it.
 pub fn foreground_file_id(team_key: &str, rail_key: Option<&str>) -> String {
     let text = match rail_key {
         None => team_key.to_string(),
@@ -44,7 +45,7 @@ mod tests {
         let rows: Vec<Value> =
             serde_json::from_str(include_str!("../../../tests/fixtures/group-file-ids.json"))
                 .unwrap();
-        assert!(rows.len() >= 5);
+        assert!(rows.len() >= 6);
         for row in rows {
             let target = &row["target"];
             let (owner, id) = match Value::as_str(&target["kind"]) {
@@ -76,6 +77,13 @@ mod tests {
             foreground_file_id("acme:app", None),
             foreground_file_id("acme:app", Some(""))
         );
+    }
+
+    #[test]
+    fn an_old_layouts_file_is_its_rails_and_never_home() {
+        let layout = foreground_file_id("acme:app", Some(" group:g1"));
+        assert_eq!(layout, "fg-109bb89859ebd5c3b0d38cfcb917c99c");
+        assert_ne!(layout, foreground_file_id("acme:app", None));
     }
 
     #[test]

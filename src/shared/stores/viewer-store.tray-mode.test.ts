@@ -22,6 +22,12 @@ vi.mock("@/shared/lib/logger", () => ({
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
 
+import {
+  dropSavedLayout,
+  loadSavedLayouts,
+  resetSavedLayoutsForTests,
+} from "@/features/viewer/lib/saved-layouts";
+
 import { useViewerStore } from "./viewer-store";
 import * as commands from "@/tauri/commands";
 import {
@@ -174,51 +180,25 @@ describe("the old workspace groups", () => {
   });
 });
 
-describe("a named group's view stays out of the saved tray", () => {
-  const TILES_ON = { ...useViewerStore.getState().terminalLayout, tiles: true };
+describe("the saved tile layouts the migration has not made into workspaces", () => {
   const saved = async () => {
     await useViewerStore.getState().flushPersist();
     return JSON.parse(saveAppStateMock.mock.calls.at(-1)![0]).viewer;
   };
+  const one = { id: "one", name: "Morning", workspaceIds: [] };
+  const two = { id: "two", name: "Release", workspaceIds: [] };
 
-  it("saves the mode the switch left while a group shows, so tiles off opens as it was", async () => {
-    useViewerStore.setState({
-      terminalLayout: TILES_ON,
-      trayMode: { [TEAM]: "flat" },
-      selectedEpicDirName: {},
-      groupViewLeftByTeam: {},
-    });
-    useViewerStore.getState().switchGroup(TEAM, " group:one");
-    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
-    expect((await saved()).trayMode[TEAM]).toBe("flat");
-    useViewerStore.getState().switchGroup(TEAM, null);
-    expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
-  });
-
-  it("goes back to the view the latest switch left, not one changed since", async () => {
-    useViewerStore.setState({
-      terminalLayout: TILES_ON,
-      trayMode: { [TEAM]: "flat" },
-      selectedEpicDirName: {},
-      groupViewLeftByTeam: {},
-    });
-    const store = () => useViewerStore.getState();
-    store().switchGroup(TEAM, " group:one");
-    // The view moves another way (an epic rail chosen), then a group shows again.
-    store().setSelectedEpicGroup(TEAM, "epic-foo");
-    store().switchGroup(TEAM, " group:two");
-    expect((await saved()).trayMode[TEAM]).toBe("grouped");
-    store().switchGroup(TEAM, null);
-    expect(store().trayMode[TEAM]).toBe("grouped");
-    expect(store().selectedEpicDirName[TEAM]).toBe("epic-foo");
-  });
-
-  it("saves named groups under their own key", async () => {
-    const named = [{ id: "n", name: "Morning", workspaceIds: [] }];
-    useViewerStore.setState({ terminalLayout: TILES_ON, namedGroupsByTeam: {} });
-    useViewerStore.getState().setNamedGroups(TEAM, named);
+  it("keeps the ones left under their old key, and none once the team is migrated", async () => {
+    resetSavedLayoutsForTests();
+    useViewerStore.setState({ layoutsMigrated: {} });
+    loadSavedLayouts({ [TEAM]: [one, two] });
+    expect((await saved()).namedGroupsByTeam).toEqual({ [TEAM]: [one, two] });
+    dropSavedLayout(TEAM, "one");
+    expect((await saved()).namedGroupsByTeam).toEqual({ [TEAM]: [two] });
+    dropSavedLayout(TEAM, "two");
+    useViewerStore.getState().markLayoutsMigrated(TEAM);
     const viewer = await saved();
-    expect(viewer.namedGroupsByTeam[TEAM]).toEqual(named);
-    expect(viewer.customGroupsByTeam).toBeUndefined();
+    expect(viewer.namedGroupsByTeam?.[TEAM] ?? null).toBeNull();
+    expect(viewer.layoutsMigrated).toEqual({ [TEAM]: true });
   });
 });

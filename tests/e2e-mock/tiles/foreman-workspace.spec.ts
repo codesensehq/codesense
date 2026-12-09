@@ -79,15 +79,7 @@ test("no menu, key or button closes, ends, deletes or duplicates it @p0", async 
   await page.keyboard.press("ControlOrMeta+Shift+Backspace");
   await expect(chip).toBeVisible();
   expect((await viewer(page)).open).toContain(FOREMAN);
-  // The group menu: it renames, and offers nothing that ends or copies it.
-  await page.locator("[data-group-menu]").click();
-  const group = page.getByRole("menu", { name: "Group menu" });
-  await expect(group).toBeVisible();
-  await expect(group.getByRole("menuitem", { name: "Rename…" })).toBeVisible();
-  await expect(group.getByRole("menuitem", { name: gone })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(group).toHaveCount(0);
-  // Its row's menu in the Workspaces list: the same.
+  // Its row's menu in the Workspaces list: it renames, and offers nothing that ends or copies it.
   await page.getByRole("radio", { name: "Workspaces" }).click();
   const list = page.getByRole("tree", { name: "Workspaces" });
   await list.getByRole("treeitem", { name: /^Foreman, open/ }).hover();

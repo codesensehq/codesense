@@ -12,7 +12,6 @@ import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { sampleDayRows } from "../../lib/story-workspace.test-util";
 import { clearTeamTree } from "../../lib/team-surface-store";
 import { resetStripSlotsForTests } from "../../stores/strip-slots-store";
-import type { WorkspaceGroup } from "../../lib/named-groups";
 import { strip } from "../open-work-strip.test-state";
 
 export const TEAM = "acme:delivery";
@@ -42,25 +41,15 @@ export const FIXTURE_STORIES = SAMPLE_DAY.strip
   .filter((chip) => chip.kind === "workspace")
   .map((chip) => chip.name);
 
-/** The fixture's group chips other than the CLI's. */
-export const FIXTURE_GROUPS: WorkspaceGroup[] = SAMPLE_DAY.strip
-  .filter((chip) => chip.kind === "group" && chip.name !== "CLI")
-  .map((chip, i) => ({ id: `g${i + 1}`, name: chip.name, workspaceIds: [] }));
-
 /** A story file whose front matter names `stage`. */
 export const storyAt = (stage: string) => `---\nstatus: ${stage}\n---\n# A story\n`;
 
-/** Seeds the team's open workspaces (in open order), its groups and the active one. */
-export function seedStrip(
-  workspaces: Workspace[],
-  opts: { groups?: WorkspaceGroup[]; active?: string } = {},
-): void {
+/** Seeds the team's open workspaces (in open order) and the active one. */
+export function seedStrip(workspaces: Workspace[], opts: { active?: string } = {}): void {
   useViewerStore.setState({
     workspaces: { [TEAM]: workspaces },
     softClosedWorkspaces: {},
     activeWorkspace: { [TEAM]: opts.active ?? workspaces[0]?.id ?? "" },
-    // The strip's groups are the named ones, which show with tiles on.
-    namedGroupsByTeam: { [TEAM]: opts.groups ?? [] },
     terminalLayout: { ...useViewerStore.getState().terminalLayout, tiles: true },
     trayOrderByTeam: {},
   });

@@ -5,11 +5,8 @@ import { warmScopes } from "@/shared/lib/warm-scopes";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { migrateThemeSettings } from "@/themes/settings";
 import { hasLiveFrames, retireAfterFlush } from "@/features/dashboard/lib/frame-lifecycle";
-import {
-  customGroupId,
-  sanitizeWorkspaceGroups,
-  type WorkspaceGroup,
-} from "@/features/viewer/lib/named-groups";
+import { sanitizeWorkspaceGroups, type WorkspaceGroup } from "@/features/viewer/lib/named-groups";
+import { loadSavedLayouts, savedLayoutsToKeep } from "@/features/viewer/lib/saved-layouts";
 import {
   NO_PARENTS,
   sameParents,
@@ -2454,38 +2451,6 @@ export function activeRailKey(state: ForegroundSlotState, teamKey: string): stri
     : null;
 }
 
-/** The view a switch into a named group left (`groupViewLeftByTeam`). */
-export interface GroupViewLeft {
-  mode: "flat" | "grouped";
-  rail: string;
-}
-
-const NO_GROUPS: WorkspaceGroup[] = [];
-
-/** The named groups `teamKey` shows: with tiles on, the window's own (`namedGroupsByTeam`);
- *  with tiles off, none. */
-export function shownGroupsOf(
-  s: Pick<ViewerState, "terminalLayout" | "namedGroupsByTeam">,
-  teamKey: string,
-): WorkspaceGroup[] {
-  return s.terminalLayout.tiles === true ? (s.namedGroupsByTeam[teamKey] ?? NO_GROUPS) : NO_GROUPS;
-}
-
-/** The tray modes to save: a team showing a named group saves the mode the switch left, so a
- *  later launch with tiles off opens its tray as it was. */
-function persistedTrayMode(
-  s: Pick<ViewerState, "trayMode" | "selectedEpicDirName" | "groupViewLeftByTeam">,
-): Record<string, "flat" | "grouped"> {
-  let saved = s.trayMode;
-  for (const [teamKey, left] of Object.entries(s.groupViewLeftByTeam))
-    if (
-      s.trayMode[teamKey] === "grouped" &&
-      customGroupId(s.selectedEpicDirName[teamKey] ?? "") !== null
-    )
-      saved = { ...saved, [teamKey]: left.mode };
-  return saved;
-}
-
 /** The mode-aware foreground tile workspaces for a team: flat → all foreground
  *  tiles; grouped → the selected rail's tiles. Shared by the mosaic read-site,
  *  the empty-state gate, the CLI chrome, and the zoom shortcut. */
@@ -3272,11 +3237,13 @@ export interface ViewerState {
    * order. A workspace closed for good leaves it. PERSISTED (additive slice, absent → {}; on load
    * de-duplicated and kept to the workspaces that came back, open or minimized).
    */
-  /** With tiles on, the named groups the group menu edits (`shownGroupsOf`). PERSISTED under
-   *  its own key. */
-  namedGroupsByTeam: Record<string, WorkspaceGroup[]>;
-  /** Sets `teamKey`'s named groups (tiles on) and the rail index over them. */
-  setNamedGroups: (teamKey: string, groups: WorkspaceGroup[]) => void;
+  /** The teams whose saved tile layouts were all made into named workspaces
+   *  (`layout-migration.ts`), in this window. PERSISTED (additive slice, absent → {}). */
+  layoutsMigrated: Record<string, true>;
+  /** Records that `teamKey`'s saved tile layouts were all migrated. */
+  markLayoutsMigrated: (teamKey: string) => void;
+  /** Drops `teamKey`'s kept arrangement for rail `railKey`: a migrated layout's. */
+  forgetLayout: (teamKey: string, railKey: string) => void;
   /**
    * Where each workspace sits in the Workspaces list, by context repo (the org part of a team
    * key, so every team in a repo shares one tree): child id to parent id. A workspace with no
@@ -3622,14 +3589,6 @@ export interface ViewerState {
    *  resolved rail key (epic→key resolution lives in the FE, near the tree).
    *  Runtime-only (R3) — does NOT persist. */
   setSelectedEpicGroup: (teamKey: string, railKey: string) => void;
-  /** Shows the rail `railKey` of `teamKey` (a named group's) in one store write, so the tile
-   *  host draws the new tree in one frame; `seed` is a layout the rail is given in the same write
-   *  (a new group's copy of the tiles). Null leaves the group view for the view the first switch
-   *  left (`groupViewLeftByTeam`), else the flat foreground. */
-  switchGroup: (teamKey: string, railKey: string | null, seed?: ForegroundLayout) => void;
-  /** Per team, while a named group shows, the view the first switch into it left: its tray mode
-   *  and rail. Runtime-only; persist saves that mode, not the group view (`persistedTrayMode`). */
-  groupViewLeftByTeam: Record<string, GroupViewLeft>;
   /** SW-EW-3 AC-4: set the tiling axis (`row` columns / `column` rows). */
   setForegroundDirection: (teamKey: string, direction: "row" | "column") => void;
   /** Expanded on or off (D68): one setting for every team, always on the focused workspace. */
@@ -4943,8 +4902,6 @@ const TEAM_KEYED_SLICES: ReadonlyArray<keyof ViewerState> = [
   // The shared workspace order and the computed tray order it applies over (both persisted,
   // so a restart keeps the order before the tree syncs).
   "workspaceOrderByTeam",
-  "namedGroupsByTeam",
-  "groupViewLeftByTeam",
   "trayBaseOrderByTeam",
   // SW-EW-38: tray lens + selected epic-rail key (the latter runtime-only — here
   // only for closeTeam cleanup).
@@ -6737,7 +6694,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     foregroundLayout,
     foregroundLayoutByRail,
     workspaceOrderByTeam,
-    namedGroupsByTeam,
+    layoutsMigrated,
     workspaceParentsByRepo,
     workspaceParentsMigrated,
     workspaceDrillByRepo,
@@ -6903,14 +6860,14 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // like selectedEpicDirName).
     foregroundLayoutByRail: savedForegroundLayoutsByRail(foregroundLayoutByRail),
     // SW-EW-38: persist the per-team tray lens (selectedEpicDirName is
-    // runtime-only — R3 — so it is deliberately NOT serialized here). A named group's view
-    // saves the mode it left.
-    trayMode: persistedTrayMode(state),
+    // runtime-only — R3 — so it is deliberately NOT serialized here).
+    trayMode: state.trayMode,
     // The person's shared workspace order (pills and pane cards), per team, and the last
     // computed tray order it applies over (so a restart keeps it before the tree syncs).
     // Kept to the workspaces saved beside them: one dropped by any path leaves both.
-    // With tiles on, the named groups, under their own key.
-    namedGroupsByTeam: sanitizeWorkspaceGroups(namedGroupsByTeam),
+    // The tile layouts not yet made into workspaces, kept for the migration's next run.
+    namedGroupsByTeam: savedLayoutsToKeep(),
+    layoutsMigrated,
     workspaceParentsByRepo,
     workspaceParentsMigrated,
     workspaceDrillByRepo,
@@ -8050,22 +8007,19 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   workspaceParentsByRepo: {},
   workspaceParentsMigrated: {},
   workspaceDrillByRepo: {},
-  namedGroupsByTeam: {},
-  setNamedGroups: (teamKey, groups) => {
-    set((s) => {
-      const tree = useTeamSurfaceStore.getState().trees[teamKey] ?? null;
-      const { railKeyIndex, baseOrder } = buildWorkspaceGrouping(
-        s.workspaces[teamKey] ?? [],
-        s.softClosedWorkspaces[teamKey] ?? {},
-        tree,
-        groups,
-      );
-      return {
-        namedGroupsByTeam: updateTeamKeyed(s.namedGroupsByTeam, teamKey, groups),
-        railKeyByWorkspaceId: updateTeamKeyed(s.railKeyByWorkspaceId, teamKey, railKeyIndex),
-        trayBaseOrderByTeam: updateTeamKeyed(s.trayBaseOrderByTeam, teamKey, baseOrder),
-      };
-    });
+  layoutsMigrated: {},
+  markLayoutsMigrated: (teamKey) => {
+    if (get().layoutsMigrated[teamKey]) return;
+    set((s) => ({ layoutsMigrated: { ...s.layoutsMigrated, [teamKey]: true } }));
+    get().persistState();
+  },
+  forgetLayout: (teamKey, railKey) => {
+    const rails = get().foregroundLayoutByRail[teamKey];
+    if (!rails || !Object.hasOwn(rails, railKey)) return;
+    const { [railKey]: _gone, ...rest } = rails;
+    set((s) => ({
+      foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, rest),
+    }));
     get().persistState();
   },
   setWorkspaceParents: (repoKey, parents) => {
@@ -9372,45 +9326,6 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setSelectedEpicGroup: (teamKey, railKey) => {
     set((s) => ({ selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey) }));
   },
-
-  switchGroup: (teamKey, railKey, seed) => {
-    set((s) => {
-      const fromRail = activeRailKey(s, teamKey);
-      if (railKey === null) {
-        // Back to the view the first switch left, when a group still shows.
-        const left = customGroupId(fromRail ?? "") !== null ? s.groupViewLeftByTeam[teamKey] : null;
-        const { [teamKey]: _gone, ...rest } = s.groupViewLeftByTeam;
-        return {
-          trayMode: updateTeamKeyed(s.trayMode, teamKey, left?.mode ?? "flat"),
-          ...(left
-            ? { selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, left.rail) }
-            : {}),
-          groupViewLeftByTeam: rest,
-        };
-      }
-      // A switch from a view that is no group's records it afresh, so a view changed another way
-      // since (Cycle Epic Group, a follow) is the one to go back to.
-      const left: GroupViewLeft | null =
-        customGroupId(fromRail ?? "") === null
-          ? { mode: s.trayMode[teamKey] ?? "flat", rail: s.selectedEpicDirName[teamKey] ?? "" }
-          : null;
-      return {
-        trayMode: updateTeamKeyed(s.trayMode, teamKey, "grouped"),
-        selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey),
-        ...(left ? { groupViewLeftByTeam: { ...s.groupViewLeftByTeam, [teamKey]: left } } : {}),
-        ...(seed
-          ? {
-              foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, {
-                ...s.foregroundLayoutByRail[teamKey],
-                [railKey]: seed,
-              }),
-            }
-          : {}),
-      };
-    });
-    get().persistState();
-  },
-  groupViewLeftByTeam: {},
 
   expandTerminalOnOpen: (teamKey = getActiveTeamKey()) => {
     if (teamKey !== getActiveTeamKey()) return;
@@ -11905,12 +11820,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // store otherwise has no tree — so this is the seam. Covers the open ∪
     // soft-closed union (built before the empty-open early-return below). No-op
     // guard so a tick that doesn't change the mapping doesn't churn subscribers.
-    const groups = shownGroupsOf(get(), teamKey);
     const { railKeyIndex: nextRailIndex, baseOrder: nextBaseOrder } = buildWorkspaceGrouping(
       workspaces ?? [],
       teamShadow ?? {},
       tree,
-      groups,
     );
     // The base order and the rail index land in ONE set(), so no subscriber sees one without the
     // other.
@@ -13686,6 +13599,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           workspaceOrderByTeam: savedWorkspaceOrderByTeam,
           customGroupsByTeam: savedLegacyGroups,
           namedGroupsByTeam: savedNamedGroupsByTeam,
+          layoutsMigrated: savedLayoutsMigrated,
           workspaceParentsByRepo: savedParentsByRepo,
           workspaceParentsMigrated: savedParentsMigrated,
           workspaceDrillByRepo: savedDrillByRepo,
@@ -13989,6 +13903,16 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           pruneTeamKeyed(dropVirtualTabs(openTabs)),
           pruneTeamKeyed(dropVirtualActive(activeTab)),
         );
+        // The tile layouts are no longer kept in the store: the migration reads them from here.
+        // Handed over before the state counts as loaded, so no save drops them first.
+        const layoutsDone = sanitizeMigratedTeams(savedLayoutsMigrated);
+        loadSavedLayouts(
+          Object.fromEntries(
+            Object.entries(sanitizeWorkspaceGroups(savedNamedGroupsByTeam)).filter(
+              ([teamKey]) => !layoutsDone[teamKey],
+            ),
+          ),
+        );
         set({
           stateLoaded: true,
           persistedStateRestored: true,
@@ -14059,7 +13983,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           ),
           // Additive slices, absent → {}: each team's ids de-duplicated and kept to the
           // workspaces that came back (open or minimized; a remote one is restored as a record).
-          namedGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedNamedGroupsByTeam)),
+          layoutsMigrated: layoutsDone,
           // Keyed by context repo, not team: no team sweep applies. Absent → {}.
           workspaceParentsByRepo: sanitizeParentsByRepo(savedParentsByRepo),
           workspaceParentsMigrated: sanitizeMigratedTeams(savedParentsMigrated),

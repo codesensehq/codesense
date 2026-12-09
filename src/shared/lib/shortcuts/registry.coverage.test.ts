@@ -116,7 +116,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
-    // Named groups: + 9 (viewer.switch-group-1..9 — ⌃⌘1…9, tiles on, main window only).
+    // Named groups: + 9, then − 9 (viewer.switch-group-1..9 — ⌃⌘1…9 — went with the layouts).
     // Tile layout: + 5 (viewer.swap-tile-left/right/up/down — ⌃⌥⌘+arrow — and
     // viewer.even-out-tiles — ⌥⌘=).
     // + 5 (viewer.full-width-tile-left/right and viewer.full-height-tile-up/down — ⌃⇧⌘+arrow —
@@ -132,7 +132,7 @@ describe("SHORTCUT_ACTIONS", () => {
     // Toggle a file's Metadata: + 1 (viewer.toggle-file-metadata — ⌥⌘P).
     // Nav tabs: + 3 (nav.show-context / nav.show-agents / nav.show-workspaces — ⌥⌘X, ⌥⌘I, ⌥⌘S).
     // The right area's full screen: + 1 (viewer.toggle-right-full-screen — ⌥⌘J).
-    expect(SHORTCUT_ACTIONS).toHaveLength(127);
+    expect(SHORTCUT_ACTIONS).toHaveLength(118);
   });
 
   it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {

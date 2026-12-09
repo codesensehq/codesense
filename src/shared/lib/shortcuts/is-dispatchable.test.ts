@@ -120,7 +120,6 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "viewer.toggle-inbox-rollup",
   "viewer.toggle-agent-inbox",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-workspace-${i + 1}`),
-  ...Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`),
   "viewer.flip-last-workspace",
   "viewer.reopen-closed-tab",
   "viewer.send-to-workspace",

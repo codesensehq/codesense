@@ -160,11 +160,6 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "scroll and resize reposition this panel's own selection menu; no input, no id lookup.",
   },
-  "src/features/viewer/components/group-menu-button.tsx": {
-    count: 3,
-    reason:
-      "Gated: the group-key hint's keydown, keyup and blur listeners install only while ownsKeys (useScopeActive).",
-  },
   "src/features/viewer/components/source-diff-overlay.tsx": {
     count: 2,
     reason:

@@ -29,11 +29,7 @@ import { logger } from "@/shared/lib/logger";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
-import {
-  selectForegroundTileRoot,
-  shownGroupsOf,
-  useViewerStore,
-} from "@/shared/stores/viewer-store";
+import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { windowFocus, windowShowMain } from "@/tauri/commands";
 
 import { useSatelliteTitle } from "./satellite-tab-item";
@@ -50,7 +46,7 @@ export type ShellState =
   | { kind: "showing"; shown: Shown }
   | { kind: "home-elsewhere"; holder: string; number: number | null };
 
-/** The shell's title: "‹group› · ‹repo›", or "Window" when it shows nothing. */
+/** The shell's title: "Home · ‹repo›", or "Window" when it shows nothing. */
 export function shellTitle(state: ShellState, repo: string | null | undefined): string {
   if (state.kind !== "showing") return "Window";
   return repo ? `${state.shown.name} · ${repo}` : state.shown.name;
@@ -62,10 +58,9 @@ export async function settleShell(
   label: string,
   layoutRef: string | null,
   teamKey: string,
-  groups: Parameters<typeof resolveLayoutRef>[2],
 ): Promise<ShellState> {
   if (layoutRef !== null) {
-    const shown = await resolveLayoutRef(layoutRef, teamKey, groups);
+    const shown = await resolveLayoutRef(layoutRef, teamKey);
     if (shown) return { kind: "showing", shown };
   }
   const home = await askHome(label, teamKey);
@@ -80,12 +75,9 @@ export async function settleShell(
   return { kind: "resolving" };
 }
 
-/** Points this window's store at `shown`: Home is the flat foreground, a group its rail. */
+/** Points this window's store at `shown`: Home is the flat foreground. */
 function showIn(shown: Shown): void {
-  const store = useViewerStore.getState();
-  const { teamKey, railKey } = shown.target;
-  if (railKey === null) store.setTrayMode(teamKey, "flat");
-  else store.switchGroup(teamKey, railKey);
+  useViewerStore.getState().setTrayMode(shown.target.teamKey, "flat");
 }
 
 function WindowChip({ number }: { number: number | undefined }): ReactNode {
@@ -154,7 +146,6 @@ const SHELL_INTERCEPT_DEPS: WorkspaceCycleInterceptDeps = {
 
 export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
   const teamKey = useActiveTeamKey();
-  const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
   const empty = useViewerStore((s) => selectForegroundTileRoot(s, teamKey) === null);
   const [state, setState] = useState<ShellState>({ kind: "resolving" });
   const { label, layoutRef, repo } = slice;
@@ -169,7 +160,7 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
     void (async () => {
       // The shell draws only with the flag on; a `shell: true` slice with it off never asks.
       if (!(await tilesEnabled())) return;
-      const next = await settleShell(label, layoutRef, teamKey, groups);
+      const next = await settleShell(label, layoutRef, teamKey);
       if (!live) return;
       if (next.kind === "showing") showIn(next.shown);
       setState(next);
@@ -177,7 +168,7 @@ export function SatelliteShell({ slice }: { slice: SliceView }): ReactNode {
     return () => {
       live = false;
     };
-  }, [label, layoutRef, teamKey, groups]);
+  }, [label, layoutRef, teamKey]);
 
   const shownKind =
     state.kind === "showing" ? (state.shown.target.railKey === null ? "home" : "group") : null;

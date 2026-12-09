@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: MIT
 /**
- * ⌃⌘1…9, the group switch keys: they parse, format and match as ⌃ held with ⌘, and a ⌃⌘N press
- * runs the group switch, never the ⌘N workspace jump or a ⌥⌘N key. Mac only: off macOS no ⌃⌘
- * chord exists.
+ * ⌃⌘1…9 are no shortcut: the saved tile layouts they switched became named workspaces, and the
+ * keys left the registry and the shortcut help. ⌘1…9 still jump to the Nth workspace in strip
+ * order. The ⌃⌘ chord itself still parses, formats and matches as ⌃ held with ⌘, on a Mac.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const switched = vi.hoisted(() => ({ keys: [] as number[] }));
-vi.mock("@/features/viewer/lib/group-menu", () => ({
-  GROUP_KEY_COUNT: 9,
-  switchToGroupKey: async (_team: string, n: number) => {
-    switched.keys.push(n);
-    return true;
-  },
-}));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   tileKeysOn: () => true,
@@ -40,7 +35,9 @@ import {
   matchesKeystroke,
   parseKeystroke,
 } from "./keystroke";
-import { findConflict, resolveBindings, SHORTCUT_ACTIONS } from "./registry";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import { resolveBindings, SHORTCUT_ACTIONS } from "./registry";
 
 const gate = {
   settingsPanelOpen: false,
@@ -51,11 +48,10 @@ const gate = {
 const press = (n: number, mods: KeyboardEventInit) =>
   keydown({ key: String(n), code: `Digit${n}`, ...mods });
 const ctrlCmd = { ctrlKey: true, metaKey: true };
-const ids = Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`);
+const digits = Array.from({ length: 9 }, (_, i) => i + 1);
 
 beforeEach(() => {
   setPlatform("MacIntel");
-  switched.keys = [];
 });
 afterEach(restorePlatform);
 
@@ -85,44 +81,49 @@ describe("⌃⌘N", () => {
   });
 });
 
-describe("the group switch keys", () => {
-  it("are nine actions on ⌃⌘1…9, run in a workspace or group window and forwarded from no other", () => {
+describe("⌃⌘1…9", () => {
+  it("are gone from the registry: no action is bound to them or named for a group switch", () => {
+    expect(SHORTCUT_ACTIONS.filter((a) => /switch-group/.test(a.id))).toEqual([]);
     const bindings = resolveBindings({});
-    expect(ids.map((id) => bindings.get(id)?.keystroke)).toEqual(
-      Array.from({ length: 9 }, (_, i) => `Ctrl+CmdOrCtrl+${i + 1}`),
-    );
-    for (const id of ids) {
-      const action = SHORTCUT_ACTIONS.find((a) => a.id === id)!;
-      expect(action.windowScope, id).toBe("focused");
+    for (const n of digits)
       expect(
-        action.satellite?.({ label: "pane-a", kind: "tab" }, () => {}),
-        id,
-      ).toBe("forward");
-      expect(
-        action.satellite?.({ label: "pane-a", kind: "shell" }, () => {}),
-        id,
-      ).toBe("done");
-    }
+        [...bindings.values()].filter((b) => b.keystroke === `Ctrl+CmdOrCtrl+${n}`),
+        `⌃⌘${n}`,
+      ).toEqual([]);
   });
 
-  it("collide with no other action", () => {
-    const bindings = resolveBindings({});
-    for (const id of ids) expect(findConflict(bindings.get(id)!.keystroke, {}, id), id).toBeNull();
+  it("do nothing when pressed", () => {
+    for (const n of digits)
+      expect(matchShortcut(press(n, ctrlCmd), {}, gate)?.id, `⌃⌘${n}`).toBeUndefined();
   });
 
-  it("run the group switch on ⌃⌘N, while ⌘N jumps and ⌥⌘N stays a tab key", () => {
-    expect(matchShortcut(press(2, ctrlCmd), {}, gate)?.id).toBe("viewer.switch-group-2");
-    expect(matchShortcut(press(2, { metaKey: true }), {}, gate)?.id).toBe(
-      "viewer.jump-workspace-2",
+  it("are gone from the shortcut help", () => {
+    const manifest = readFileSync(
+      join(
+        process.cwd(),
+        "codesense-docs/getting-started/content/arc-n-reference/shortcuts.manifest.json",
+      ),
+      "utf8",
     );
+    expect(manifest).not.toMatch(/switch-group|⌃⌘\d/);
+  });
+});
+
+describe("⌘1…9", () => {
+  it("still jump to the Nth workspace in strip order, and ⌥⌘N stays a tab key", () => {
+    for (const n of digits)
+      expect(matchShortcut(press(n, { metaKey: true }), {}, gate)?.id, `⌘${n}`).toBe(
+        `viewer.jump-workspace-${n}`,
+      );
     expect(matchShortcut(press(2, { metaKey: true, altKey: true }), {}, gate)?.id).not.toMatch(
-      /switch-group|jump-workspace/,
+      /jump-workspace/,
     );
   });
 
-  it("switch to the Nth group", async () => {
-    SHORTCUT_ACTIONS.find((a) => a.id === "viewer.switch-group-3")!.run();
-    await Promise.resolve();
-    expect(switched.keys).toEqual([3]);
+  it("run the strip-order jump", () => {
+    const jump = vi.spyOn(useViewerStore.getState(), "jumpToTrayIndex").mockReturnValue(true);
+    SHORTCUT_ACTIONS.find((a) => a.id === "viewer.jump-workspace-3")!.run();
+    expect(jump).toHaveBeenCalledWith("acme:default", 2);
+    jump.mockRestore();
   });
 });

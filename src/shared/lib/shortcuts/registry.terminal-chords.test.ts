@@ -20,10 +20,6 @@ const GENERATED_UNCHANGED: ReadonlyArray<[string, string]> = [
     `CmdOrCtrl+${i + 1}`,
   ]),
   ...Array.from({ length: 9 }, (_, i): [string, string] => [
-    `viewer.switch-group-${i + 1}`,
-    `Ctrl+CmdOrCtrl+${i + 1}`,
-  ]),
-  ...Array.from({ length: 9 }, (_, i): [string, string] => [
     `viewer.jump-terminal-tab-${i + 1}`,
     `CmdOrCtrl+Alt+${i + 1}`,
   ]),

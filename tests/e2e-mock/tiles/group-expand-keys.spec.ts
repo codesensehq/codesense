@@ -9,16 +9,16 @@ import { leaf, split } from "./fixtures/tile-host";
 test.beforeEach(({ page }) => skipForemanLanding(page));
 
 /**
- * A team's named group of tiles with no workspace open, in the app with tiles on: ⇧⌘M expands the
- * focused tile and a second press restores it. The group's keys act on its tiles, so they must
- * not wait for a focused workspace.
+ * A team's tiles with no workspace open, in the app with tiles on: ⇧⌘M expands the focused tile
+ * and a second press restores it. The tile keys act on its tiles, so they must not wait for a
+ * focused workspace.
  */
 
 const ORG = "codesense/docs";
 const TEAM = "getting-started";
 const TEAM_KEY = `${ORG}:${TEAM}`;
 const dashboardKey = (id: string) => `dashboard:team:${ORG}:${TEAM}/${id}`;
-// The group keys are macOS only: both engines run as a Mac's.
+// Both engines run as a Mac's, so ⌘ is the tile keys' modifier.
 test.use({ userAgent: devices["Desktop Safari"].userAgent });
 
 const TILE_KEYS = "/src/features/viewer/lib/tile-key-actions.ts";
@@ -30,9 +30,9 @@ const expandedCell = (page: Page) =>
     return Object.values(byTeam).find((e) => e != null)?.cell ?? null;
   });
 
-/** A named group of two dashboard tiles in a team with no workspace open, shown, with the first
- *  tile focused. A third dashboard is written too, for a test to add as a tab. */
-async function openGroup(page: Page) {
+/** Two dashboard tiles in a team with no workspace open, shown, with the first tile focused. A
+ *  third dashboard is written too, for a test to add as a tab. */
+async function openTiles(page: Page) {
   const run = randomUUID().slice(0, 8);
   const [first, second, third] = ["first", "second", "third"].map((n) => `board-${run}-${n}`);
   for (const id of [first, second, third]) await writeProbe(page, TEAM, id);
@@ -45,23 +45,18 @@ async function openGroup(page: Page) {
       const viewer = await import(/* @vite-ignore */ "/src/shared/stores/viewer-store.ts");
       const tree = await import(/* @vite-ignore */ "/src/shared/tiling/mosaic-tree.ts");
       const store = window.__stores!.useViewerStore;
-      const id = crypto.randomUUID();
-      store.getState().setNamedGroups(teamKey, [{ id, name: "Morning", workspaceIds: [] }]);
       const layout = viewer.defaultForegroundLayout({
         preset: "custom",
         root: tree.parseMosaicNode(root),
       });
       store.setState((s) => ({
-        foregroundLayoutByRail: {
-          ...s.foregroundLayoutByRail,
-          [teamKey]: { ...s.foregroundLayoutByRail[teamKey], [` group:${id}`]: layout },
-        },
+        trayMode: { ...s.trayMode, [teamKey]: "flat" },
+        foregroundLayout: { ...s.foregroundLayout, [teamKey]: layout },
       }));
     },
     [TEAM_KEY, split("row", [leaf(dashboardKey(first)), leaf(dashboardKey(second))])] as const,
   );
-  await page.keyboard.press("Control+Meta+1");
-  await expect(page.getByRole("button", { name: "Group menu, Group: Morning" })).toBeVisible();
+  await expect(page.locator(`[data-tile-body="${dashboardKey(second)}"]`)).toHaveCount(1);
   await page.evaluate(
     async ([path, teamKey, key]) =>
       (await import(/* @vite-ignore */ path)).focusTileCell(teamKey, key),
@@ -81,20 +76,18 @@ const shownTab = (page: Page, cell: string) =>
     ["/src/shared/stores/tile-cell-tabs.ts", TEAM_KEY, cell] as const,
   );
 
-test("⇧⌘M expands the focused tile of a group with no workspace and restores it @p0", async ({
-  page,
-}) => {
-  const { first } = await openGroup(page);
+test("⇧⌘M expands the focused tile with no workspace and restores it @p0", async ({ page }) => {
+  const { first } = await openTiles(page);
   await page.keyboard.press("Meta+Shift+m");
   await expect.poll(() => expandedCell(page)).toBe(first);
   await page.keyboard.press("Meta+Shift+m");
   await expect.poll(() => expandedCell(page)).toBeNull();
 });
 
-test("⇧⌘[ and ⇧⌘] step the focused tile's tabs in a group with no workspace, wrapping @p0", async ({
+test("⇧⌘[ and ⇧⌘] step the focused tile's tabs with no workspace, wrapping @p0", async ({
   page,
 }) => {
-  const { first, third } = await openGroup(page);
+  const { first, third } = await openTiles(page);
   await page.evaluate(
     async ([path, teamKey, cell, key]) => {
       const { useTileCellTabs } = await import(/* @vite-ignore */ path);
