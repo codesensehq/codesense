@@ -1179,6 +1179,17 @@ impl StdioHub {
         std::fs::write(self.file(), serde_yaml::to_string(&list).unwrap()).unwrap();
     }
 
+    /// A command that starts a grandchild (`sleep`, its pid in the pid file) and exits at once,
+    /// before it answers anything.
+    fn write_dying(&self) {
+        let list = serde_json::json!({"servers": [{
+            "id": "files",
+            "command": "/bin/sh",
+            "args": ["-c", "sleep 30 & echo $! > \"$0\"; exit 1", self.pid_file().display().to_string()],
+        }]});
+        std::fs::write(self.file(), serde_yaml::to_string(&list).unwrap()).unwrap();
+    }
+
     fn new(idle: std::time::Duration) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("mcp-servers.yml");
@@ -1435,6 +1446,38 @@ async fn a_crash_shows_its_redacted_stderr_then_restarts_after_the_backoff() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     assert_eq!(connected, "Connected · 3 tools");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_start_counts_one_crash_schedules_one_restart_and_leaves_no_child() {
+    let fx = StdioHub::new(stdio::IDLE);
+    fx.write_dying();
+    fx.pre_approve();
+    fx.hub.tools(&agent(), "files").await.unwrap_err();
+    eventually("the grandchild's pid", || fx.pid().is_some()).await;
+    let grandchild = fx.pid().unwrap();
+    // The watcher reports within its 50 ms stderr grace; the first backoff is 1 s, so the one
+    // restart is still waiting when this looks.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let health = fx.hub.health("files");
+    assert_eq!(
+        lock_health(&health).crashes(),
+        1,
+        "one crash for one failed start"
+    );
+    assert_eq!(
+        lock_health(&health).pending_restarts(),
+        1,
+        "one restart task in flight"
+    );
+    let status = fx.status().await;
+    assert!(status.starts_with("Error: "), "{status}");
+    assert!(status.contains("restarting in"), "{status}");
+    eventually("the grandchild to be killed with its group", || {
+        !alive(grandchild)
+    })
+    .await;
 }
 
 #[cfg(unix)]
