@@ -16,6 +16,7 @@ import {
   SECOND_TEAM_TABS,
   SECOND_TEAM_WORKSPACES,
   TEAM_KEY,
+  agentTeamContextWorkspaces,
   agentTeamTabs,
   isAgentTeamsWorld,
 } from "./agents-team";
@@ -370,7 +371,10 @@ export function agentTeamListWorld(
     sessions,
     placements,
     workspaces: {
-      [TEAM_KEY]: AGENT_TEAM_STORY_WORKSPACES as Workspace[],
+      [TEAM_KEY]: [
+        ...AGENT_TEAM_STORY_WORKSPACES,
+        ...agentTeamContextWorkspaces(search),
+      ] as Workspace[],
       [SECOND_TEAM_KEY]: SECOND_TEAM_WORKSPACES as Workspace[],
     },
     teamOrder: secondTeam ? [TEAM_KEY, SECOND_TEAM_KEY] : [TEAM_KEY],

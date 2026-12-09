@@ -10,6 +10,7 @@ import {
   AGENT_TEAM_PROCESSES,
   AGENT_TEAM_STORY_WORKSPACES,
   agentTeamHostSnapshots,
+  agentTeamContextWorkspaces,
   agentTeamTabs,
   isAgentTeamWorld,
   TABLESS_AGENT_SESSION,
@@ -243,7 +244,7 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
     }
   }
   const storyWorkspaces = [
-    ...(agentTeam ? AGENT_TEAM_STORY_WORKSPACES : []),
+    ...(agentTeam ? [...AGENT_TEAM_STORY_WORKSPACES, ...agentTeamContextWorkspaces(search)] : []),
     ...(navDemo ? LEFT_NAV_DEMO_WORKSPACES : []),
   ];
   if (agentTeam) {
@@ -254,7 +255,11 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
           kind: tab.kind,
           ...(tab.kind === "story" && { storyId: tab.workspaceId }),
         }),
-        descriptor(tab.kind === "story" ? tab.workspaceId : "content", tab.kind, tab.dir),
+        descriptor(
+          tab.kind === "story" ? tab.workspaceId : tab.kind === "context" ? tab.name : "content",
+          tab.kind,
+          tab.dir,
+        ),
         { session: tab.session, name: tab.name },
       );
     }

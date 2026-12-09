@@ -2,12 +2,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { NamedWorkspaceRow } from "@/shared/stores/named-workspaces";
+import type { Workspace } from "@/shared/stores/viewer-store";
 
 import {
   buildWorkspaceList,
   folderOf,
   matchesWorkspace,
   moveTargetsOf,
+  openWorkspaceInput,
   parseWorkspaceQuery,
   sortSaved,
   whenText,
@@ -343,5 +345,40 @@ describe("moveTargetsOf", () => {
 
   it("searches names and keeps the parents of a match", () => {
     expect(moveTargetsOf(tree, "d", "card").map((t) => t.id)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("a context-repo worktree's name", () => {
+  const ctx = (name: string, over: Partial<Workspace> = {}): Workspace =>
+    ({
+      id: `cw_${name}`,
+      kind: "context",
+      cwd: `/u/context-worktrees/acme/widgets/lakeside/${name}/lakeside/content`,
+      status: "ready",
+      ...over,
+    }) as Workspace;
+
+  it("is its worktree's name, not the `content` folder every one of them ends in", () => {
+    const rows = ["sv-1-ctx", "sv-2-ctx"].map((n) =>
+      openWorkspaceInput(ctx(n, { contextWorktreeName: n })),
+    );
+    expect(rows.map((r) => r.name)).toEqual(["sv-1-ctx", "sv-2-ctx"]);
+    const model = build([], { openWorkspaces: rows });
+    expect(model.flat.map((r) => [r.name, r.suffix])).toEqual([
+      ["sv-1-ctx", undefined],
+      ["sv-2-ctx", undefined],
+    ]);
+  });
+
+  it("falls back to its branch's last part, then to the worktree's folder", () => {
+    expect(
+      openWorkspaceInput(ctx("a-ctx", { contextWorktreeBranch: "cs/lakeside/b-ctx" })).name,
+    ).toBe("b-ctx");
+    expect(openWorkspaceInput(ctx("c-ctx")).name).toBe("c-ctx");
+  });
+
+  it("leaves other workspaces named by their folder", () => {
+    const generic = { id: "generic:/x/site", kind: "generic", cwd: "/x/site" } as Workspace;
+    expect(openWorkspaceInput(generic).name).toBe("site");
   });
 });

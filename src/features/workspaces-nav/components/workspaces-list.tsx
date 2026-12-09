@@ -910,6 +910,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const hits = find ? groups.filter((g) => groupMatches(g, find)) : [];
   const forced = hits.length > 0;
   const expanded = open || forced || forceOpen;
+  // A workspace whose layout is read and holds no tiles, agents or workspaces has nothing to open.
+  const empty = tree.layout === "ready" && groups.length === 0 && !children;
   // A workspace no area shows reads its own layout when its row opens.
   const fileKey = expanded ? tree.fileKey : undefined;
   useEffect(() => {
@@ -1037,7 +1039,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
     },
   };
   return (
-    <div role="treeitem" aria-expanded={expanded} aria-label={name}>
+    <div role="treeitem" aria-expanded={empty ? undefined : expanded} aria-label={name}>
       <div
         ref={rowEl}
         data-workspace-row={row.id}
@@ -1060,22 +1062,26 @@ const WorkspaceRow = memo(function WorkspaceRow({
           depth > 0 && !row.open && "text-muted-foreground",
         )}
       >
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={expanded ? `Hide ${row.name}'s tiles` : `Show ${row.name}'s tiles`}
-          className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground"
-          onClick={(e) => {
-            setExpanded(!expanded);
-            if (e.altKey) setAll(!expanded);
-          }}
-        >
-          <ChevronRight
-            size={12}
-            aria-hidden
-            className={cn("transition-transform", expanded && "rotate-90")}
-          />
-        </button>
+        {empty ? (
+          <span aria-hidden className="size-4 shrink-0" />
+        ) : (
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={expanded ? `Hide ${row.name}'s tiles` : `Show ${row.name}'s tiles`}
+            className="grid size-4 shrink-0 place-items-center rounded text-muted-foreground"
+            onClick={(e) => {
+              setExpanded(!expanded);
+              if (e.altKey) setAll(!expanded);
+            }}
+          >
+            <ChevronRight
+              size={12}
+              aria-hidden
+              className={cn("transition-transform", expanded && "rotate-90")}
+            />
+          </button>
+        )}
         <Layers
           size={12}
           aria-hidden
@@ -1179,7 +1185,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           )}
         </span>
       </div>
-      {expanded && (
+      {expanded && !empty && (
         <div role="group" aria-label={`${row.name}'s tiles`}>
           {groups.length === 0 && (
             <LayoutNote layout={tree.layout} onOpen={() => openRow(teamKey, row)} />
@@ -1249,7 +1255,7 @@ function openTile(teamKey: string, row: WorkspaceListRow, group: GroupNode, tile
 }
 
 /** What a workspace with no groups shows: placeholder rows while its layout is read, a way to
- *  open it when it can't be, else that it has no tiles. */
+ *  open it when it can't be, else nothing. */
 function LayoutNote({ layout, onOpen }: { layout: WorkspaceTree["layout"]; onOpen: () => void }) {
   if (layout === "loading")
     return (
@@ -1274,7 +1280,7 @@ function LayoutNote({ layout, onOpen }: { layout: WorkspaceTree["layout"]; onOpe
         </button>
       </p>
     );
-  return <p className="py-0.5 pl-9 text-xs text-muted-foreground">No tiles</p>;
+  return null;
 }
 
 /** A tile group under its workspace, opening to its tiles. */

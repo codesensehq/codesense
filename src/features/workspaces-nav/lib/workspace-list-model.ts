@@ -58,12 +58,28 @@ export interface OpenWorkspaceInput {
   storyFilePath?: string;
 }
 
+/** A context-repo worktree's name: every such worktree's folder ends in `<team>/content`, so it
+ *  is named by its worktree, else the last part of its branch, else the folder the worktree is. */
+function contextWorktreeLabel(ws: Workspace): string | undefined {
+  return (
+    ws.contextWorktreeName ||
+    ws.contextWorktreeBranch?.split("/").pop() ||
+    basename(dirname(dirname(ws.cwd))) ||
+    undefined
+  );
+}
+
 /** An open workspace of the viewer's strip, as the list needs it: a story is named by its id or
- *  title, any other by its folder. */
+ *  title, a context-repo worktree by its worktree, any other by its folder. */
 export function openWorkspaceInput(ws: Workspace): OpenWorkspaceInput {
   return {
     id: ws.id,
-    name: ws.storyId ?? ws.storyTitle ?? (basename(ws.cwd) || undefined) ?? ws.id,
+    name:
+      ws.storyId ??
+      ws.storyTitle ??
+      (ws.kind === "context" ? contextWorktreeLabel(ws) : undefined) ??
+      (basename(ws.cwd) || undefined) ??
+      ws.id,
     cwd: ws.cwd,
     storyId: ws.storyId,
     storyTitle: ws.storyTitle,

@@ -376,11 +376,39 @@ export const AGENT_TEAM_STORY_WORKSPACES = [
   },
 ];
 
+/** `?ctx=1` adds three workspaces on context-repo worktrees, as a coordinator's are: each
+ *  worktree's folder ends in `<team>/content`, so only its worktree name tells them apart. */
+const hasContextWorktrees = (search: string): boolean =>
+  new URLSearchParams(search).get("ctx") === "1";
+const CONTEXT_WORKTREES = ["alpha-ctx", "beta-ctx", "gamma-ctx"].map((name, n) => ({
+  id: `cw_${name.replace("-", "_")}`,
+  name,
+  dir: `/mock/users/${MOCK_USER.userId}/context-worktrees/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${name}/${MOCK_TEAM_NAME}/content`,
+  session: `sess-ctx-${n}`,
+  coordinator: `${name.replace("-ctx", "")}-coordinator`,
+}));
+
+/** The team world's context-worktree workspaces, for `?ctx=1`, as persisted viewer state holds
+ *  them. */
+export function agentTeamContextWorkspaces(search: string) {
+  return hasContextWorktrees(search)
+    ? CONTEXT_WORKTREES.map((w) => ({
+        id: w.id,
+        kind: "context",
+        cwd: w.dir,
+        status: "ready",
+        contextWorktreeId: w.id,
+        contextWorktreeName: w.name,
+        contextWorktreeBranch: `cs/${MOCK_TEAM_NAME}/${w.name}`,
+      }))
+    : [];
+}
+
 /** One terminal tab the host already runs for the team world: an agent or a plain shell. */
 export interface AgentTeamTab {
-  /** The workspace record it sits in (`generic:<dir>` or a story id). */
+  /** The workspace record it sits in (`generic:<dir>`, a story id or a context worktree id). */
   workspaceId: string;
-  kind: "generic" | "story";
+  kind: "generic" | "story" | "context";
   dir: string;
   session: string;
   name: string;
@@ -424,6 +452,15 @@ export function agentTeamTabs(search: string): AgentTeamTab[] {
     story("BUG-151", HAND_CODEX_SESSION, "codex review"),
     ...teamWorkers(search).map((w) => story("BUG-142", w.session, w.displayName)),
     ...(hasRoleHandoff(search) ? [story("BUG-142", RELAY_LIVE_SESSION, "Sprint lead")] : []),
+    ...(hasContextWorktrees(search)
+      ? CONTEXT_WORKTREES.map((w) => ({
+          workspaceId: w.id,
+          kind: "context" as const,
+          dir: w.dir,
+          session: w.session,
+          name: w.coordinator,
+        }))
+      : []),
   ];
 }
 
@@ -505,6 +542,14 @@ export function agentTeamSessions(search: string): AgentSessionRow[] {
     ...(params.get("headless") === "1" ? [headlessRow()] : []),
     ...teamWorkers(search).map(workerRow),
     ...(hasRoleHandoff(search) ? relayRows() : []),
+    ...(hasContextWorktrees(search)
+      ? CONTEXT_WORKTREES.map((w) =>
+          row(workerHandle(w.coordinator), w.session, 30, {
+            displayName: w.coordinator,
+            agentRevision: "builtin/claude@13",
+          }),
+        )
+      : []),
   ].map((r) =>
     ended && (r.handle === ended || r.handle.endsWith(`#${ended}`)) ? { ...r, alive: false } : r,
   );
