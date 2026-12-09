@@ -3924,6 +3924,26 @@ impl CodesenseHandler {
     }
 
     #[tool(
+        description = "App packages: list the apps in your Private content and the session's team content (`content/apps/<id>/app.yaml`). Returns `{status:\"ok\", result:{apps:[{app, scope, path, valid, enabled, findings?, state?, message?, lastSyncAt?, rowsWritten?}]}}`. `enabled` comes from the app's `<app>-sync/settings` row (`enabled: true`); `state` is its last run's status (`ok`, `needs-login`, `needs-approval`, `needs-setup` or `error`). Read-only. Org and team default to the session context."
+    )]
+    async fn app_list(
+        &self,
+        Parameters(params): Parameters<super::records_tools::AppParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.records_reply("appList", params.records()).await
+    }
+
+    #[tool(
+        description = "App packages: validate the package in folder `app` (`content/apps/<app>/app.yaml`, Private first, then team). Returns `{status:\"ok\", result:{app, scope, path, valid, findings:[{path, reason}]}}`; each finding names a dotted path in the manifest. A package with any finding declares no collections and never runs. Read-only. Org and team default to the session context."
+    )]
+    async fn app_validate(
+        &self,
+        Parameters(params): Parameters<super::records_tools::AppParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.records_reply("appValidate", params.records()).await
+    }
+
+    #[tool(
         description = "Records collections: operate on a declared Markdown folder collection through the shared records core. Org and team default to the session context. Private collections have local git history; team and story collections do not. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself."
     )]
     async fn records_collections(
@@ -19211,6 +19231,8 @@ pub(crate) mod tests {
         // Validated canvas writer (Excalidraw skeleton → scene → file).
         "apply_canvas",
         // Custom right panes: `<space>/panes/<id>.html`.
+        "app_list",
+        "app_validate",
         "records_collections",
         "records_list",
         "records_read",

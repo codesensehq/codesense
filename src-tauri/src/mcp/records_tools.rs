@@ -44,7 +44,38 @@ pub fn run(
     actor: &crate::records::Actor,
     index: Option<crate::context_query::ContextIndexService>,
 ) -> Result<Value, String> {
-    crate::records::binding::execute(binding, operation, &params.args(), actor, index, None)
+    match operation {
+        "appList" => Ok(crate::apps::list(binding)),
+        "appValidate" => {
+            crate::apps::validate(binding, params.id.as_deref().ok_or("app is required")?)
+        }
+        _ => {
+            crate::records::binding::execute(binding, operation, &params.args(), actor, index, None)
+        }
+    }
+}
+
+/// `app_list` and `app_validate`: an app package by its folder name, in the session's org and
+/// team.
+#[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppParams {
+    /// The package's folder name, `apps/<app>/` (app_validate only).
+    pub app: Option<String>,
+    /// Org containing the app; defaults to the session's org.
+    pub org: Option<String>,
+    /// Team for a team app; defaults to the session's team.
+    pub team: Option<String>,
+}
+impl AppParams {
+    pub fn records(self) -> RecordsParams {
+        RecordsParams {
+            id: self.app,
+            org: self.org,
+            team: self.team,
+            ..Default::default()
+        }
+    }
 }
 
 /// Apply the named caller's context before consulting any ambient UI state.

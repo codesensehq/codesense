@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The one way into a hub server's tools: [`Hub::tools`] lists them and [`Hub::call`] calls one,
-//! for an agent (through `codesense_call_tool`) or a dashboard tile. Every call passes
-//! [`Hub::admit`] first.
+//! for an agent (through `codesense_call_tool`), a dashboard tile, or an app's headless sync.
+//! Every call passes [`Hub::admit`] first.
 use super::{connection::Failed, ConnectError, Hub};
 use rmcp::model::{CallToolResult, Tool};
 use serde_json::Value;
@@ -22,6 +22,14 @@ pub(crate) enum Caller {
         grants: Vec<String>,
         team_page: bool,
     },
+    /// An app's headless sync (`crate::apps`), run with no agent or tile. It reaches only its
+    /// own `server`, and there only a tool its manifest lists in `read_tools` that the server
+    /// marks read-only or the entry lists in its own `read_tools`.
+    App {
+        app: String,
+        server: String,
+        read_tools: Vec<String>,
+    },
 }
 
 impl Caller {
@@ -30,6 +38,7 @@ impl Caller {
         match self {
             Self::Agent { session } => format!("agent {session}"),
             Self::Tile { dashboard, .. } => format!("tile on {dashboard}"),
+            Self::App { app, .. } => format!("app:{app}"),
         }
     }
 }
@@ -146,6 +155,35 @@ impl Hub {
                 }
                 Ok(())
             }
+            Caller::App {
+                app,
+                server: own,
+                read_tools,
+            } => {
+                if own != server {
+                    return Err(CallError::NotGranted);
+                }
+                let Some(tool) = tool else { return Ok(()) };
+                if !read_tools.iter().any(|t| *t == tool.name) {
+                    return Err(CallError::ToolRefused {
+                        reason: format!(
+                            "{} is not in read_tools in apps/{app}/app.yaml; an app's sync calls \
+                             only the tools listed there.",
+                            tool.name
+                        ),
+                    });
+                }
+                if !self.listed_read(server, &tool.name) && !read_only(tool) {
+                    return Err(CallError::ToolRefused {
+                        reason: format!(
+                            "{} is not marked read-only by {server}; add it to read_tools for \
+                             {server} in config/mcp-servers.yml if it only reads.",
+                            tool.name
+                        ),
+                    });
+                }
+                Ok(())
+            }
         }
     }
 
@@ -192,7 +230,7 @@ impl Hub {
         match tools.iter().find(|t| t.name == tool) {
             Some(listed) => self.admit(caller, server, Some(listed))?,
             // An agent may still try a tool the server does not list; the server decides.
-            None if matches!(caller, Caller::Tile { .. }) => {
+            None if matches!(caller, Caller::Tile { .. } | Caller::App { .. }) => {
                 return Err(CallError::ToolRefused {
                     reason: format!(
                         "{server} has no tool named {tool}; mcp.tools lists the ones this \
