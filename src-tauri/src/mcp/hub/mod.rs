@@ -98,6 +98,11 @@ pub(crate) struct ServerInfo {
     pub(crate) command: Option<String>,
     /// The names of the variables a command server is given; never their values.
     pub(crate) env: Vec<String>,
+    /// A command server's variables as the list writes them (`NAME=$REF` or `NAME=value`), so
+    /// the person sees everything an approval covers; never what a reference resolves to.
+    pub(crate) env_as_written: Vec<String>,
+    /// The folder a command server runs in, when its entry sets one.
+    pub(crate) cwd: Option<String>,
     /// Where `mcp_import` found it; `None` for an entry added by hand.
     pub(crate) imported_from: Option<String>,
     pub(crate) status: Status,
@@ -240,6 +245,10 @@ impl Hub {
             auth: entry.auth,
             command: command.map(list::Command::line),
             env: command.map(list::Command::env_names).unwrap_or_default(),
+            env_as_written: command
+                .map(list::Command::env_as_written)
+                .unwrap_or_default(),
+            cwd: command.and_then(|c| c.cwd.clone()),
             imported_from: entry.imported_from.clone(),
             status,
         }

@@ -113,6 +113,29 @@ fn loader_refuses_a_bad_command_entry() {
     assert!(reason(&got[3].1).contains("reference"));
 }
 
+#[tokio::test]
+async fn the_approval_row_shows_the_folder_and_the_variables_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("mcp-servers.yml");
+    std::fs::write(
+        &file,
+        "servers:\n  - id: files\n    command: /usr/local/bin/files-mcp\n    cwd: /srv\n    env: { GITHUB_TOKEN: \"$GITHUB_TOKEN\", LOG_LEVEL: info }\n",
+    )
+    .unwrap();
+    let hub = Hub::new(file, HubCredentials::new(Arc::new(FakeStore::default())));
+    let row = tools::status(&hub, "files").await;
+    assert_eq!(row["result"]["status"], "Needs approval");
+    assert_eq!(row["result"]["cwd"], "/srv");
+    assert_eq!(
+        row["result"]["env_as_written"],
+        serde_json::json!(["GITHUB_TOKEN=$GITHUB_TOKEN", "LOG_LEVEL=info"])
+    );
+    assert_eq!(
+        row["result"]["env"],
+        serde_json::json!(["GITHUB_TOKEN", "LOG_LEVEL"])
+    );
+}
+
 #[test]
 fn a_command_digest_changes_with_what_runs() {
     let digest = |text: &str| list::parse(text).unwrap()[0].command().unwrap().digest();

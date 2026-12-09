@@ -53,6 +53,16 @@ pub(crate) enum EnvValue {
     Literal(String),
 }
 
+impl EnvValue {
+    /// The value as the list writes it: `$NAME` for a reference, else the plain value.
+    pub(crate) fn written(&self) -> String {
+        match self {
+            Self::Ref(from) => format!("${from}"),
+            Self::Literal(text) => text.clone(),
+        }
+    }
+}
+
 /// How a command (stdio) server is started.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Command {
@@ -77,6 +87,15 @@ impl Command {
         self.env.iter().map(|(name, _)| name.clone()).collect()
     }
 
+    /// Each variable as `NAME=value` as written in the list: a `$NAME` reference, or a plain
+    /// value the loader accepted as not a secret. Never what a reference resolves to.
+    pub(crate) fn env_as_written(&self) -> Vec<String> {
+        self.env
+            .iter()
+            .map(|(name, value)| format!("{name}={}", value.written()))
+            .collect()
+    }
+
     /// A digest of what runs: command, arguments, `env` as written (names and `$` references,
     /// never the values those resolve to) and `cwd`. An approval holds for one digest, so a
     /// changed command needs approval again.
@@ -85,13 +104,7 @@ impl Command {
         let env: Vec<(&str, String)> = self
             .env
             .iter()
-            .map(|(name, value)| {
-                let written = match value {
-                    EnvValue::Ref(from) => format!("${from}"),
-                    EnvValue::Literal(text) => text.clone(),
-                };
-                (name.as_str(), written)
-            })
+            .map(|(name, value)| (name.as_str(), value.written()))
             .collect();
         let text = serde_json::json!([self.command, self.args, env, self.cwd]).to_string();
         let hash = sha2::Sha256::digest(text.as_bytes());
