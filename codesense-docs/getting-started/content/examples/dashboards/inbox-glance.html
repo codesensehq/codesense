@@ -328,7 +328,9 @@
           if (mine !== generation) return;
           const kind = error instanceof TileState ? error.kind : "error";
           const retry = !["unsupported", "needs-email"].includes(kind);
-          showState(kind, kind === "error" ? error.message : kind === "unsupported" ? error.message : "", retry);
+          // These kinds carry the server's own reason; the others have fixed words.
+          const detail = ["error", "unsupported", "tool-refused"].includes(kind) ? error.message : "";
+          showState(kind, detail, retry);
         } finally {
           if (mine === generation) button.disabled = false;
         }

@@ -166,6 +166,27 @@ test("needs-approval: an unapproved command server asks for mcp_approve", async 
   await expect(state).toContainText(`mcp_approve ${SERVER}`);
 });
 
+test("tool-refused: the server's reason shows", async ({ mountPane }) => {
+  const refused = {
+    status: "error",
+    error: "tool-refused",
+    message: "search_gmail_messages is not in this team's read_tools for google-workspace.",
+  };
+  const pane = await mount(mountPane, {
+    [SERVER]: server({
+      search_gmail_messages: [
+        { when: UNREAD, results: [refused] },
+        { when: INBOX, results: [refused] },
+      ],
+    }),
+  });
+  const state = pane.frame.locator("#state");
+  await expect(state).toHaveAttribute("data-state", "tool-refused");
+  await expect(state).toContainText(`${SERVER} refused the tool.`);
+  await expect(state).toContainText("is not in this team's read_tools for google-workspace.");
+  await expect(state).not.toContainText("List the tile's tools");
+});
+
 test("error: a timeout shows why with Retry, and Retry loads", async ({ mountPane }) => {
   const timeout = {
     status: "error",

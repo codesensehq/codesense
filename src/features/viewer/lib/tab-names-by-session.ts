@@ -6,6 +6,7 @@
  * terminal is not known shows `TERMINAL_FALLBACK_NAME`, never its session id.
  */
 import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
+import { heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore, type ViewerState } from "@/shared/stores/viewer-store";
 
 /** What a terminal's tab is called when no layout lists its tab (yet, or any more). */
@@ -24,38 +25,64 @@ export interface RememberedShell {
   workspaceId?: string;
 }
 
+/** Shells the layouts list now, or listed before while a tile still holds their tab. */
 const remembered = new Map<string, RememberedShell>();
 
 /** What `session` was the last time a layout listed its tab, or undefined (never listed in this
- *  run, as after a restart of the app). */
+ *  run, as after a restart of the app, or its tab has left every tile). */
 export function rememberedShellOf(session: string): RememberedShell | undefined {
   terminalTabNames(useViewerStore.getState());
   return remembered.get(session);
 }
 
-const NO_NAMES: ReadonlyMap<string, string> = new Map();
-
-export function terminalTabNames(s: ViewerState): ReadonlyMap<string, string> {
-  const byKey = s.terminalLayout?.byKey;
-  if (!byKey) return NO_NAMES;
-  let names = namesByLayout.get(byKey);
-  if (names) return names;
-  names = new Map();
-  for (const [layoutKey, layout] of Object.entries(byKey)) {
+/** Every shell the layouts of `s` list, as a Restart would start it again. */
+function listedShells(s: ViewerState): Map<string, RememberedShell> {
+  const listed = new Map<string, RememberedShell>();
+  for (const [layoutKey, layout] of Object.entries(s.terminalLayout?.byKey ?? {})) {
     const team = parseWorkspaceKey(layoutKey)?.teamKey ?? "";
     const workspace = s.workspaces?.[team]?.find((w) => workspaceKey(team, w) === layoutKey);
     for (const tabs of [layout.tiledTabs, layout.tabs, layout.hiddenTabs])
       for (const tab of tabs ?? []) {
-        if (names.has(tab.sessionId)) continue;
-        names.set(tab.sessionId, tab.name);
-        remembered.set(tab.sessionId, {
+        if (listed.has(tab.sessionId)) continue;
+        listed.set(tab.sessionId, {
           name: tab.name,
           cwd: tab.cwd || workspace?.cwd || undefined,
           workspaceId: workspace?.id,
         });
       }
   }
+  return listed;
+}
+
+/** Records the shells the layouts list, and forgets one that no layout lists and no tile holds
+ *  as a tab: nothing can Restart it any more. */
+function rememberShells(s: ViewerState): void {
+  const listed = listedShells(s);
+  for (const [session, shell] of listed) remembered.set(session, shell);
+  if (remembered.size === listed.size) return;
+  const held = new Set<string>();
+  for (const cells of Object.values(useTileCellTabs.getState().byTeam))
+    for (const key of heldCellTabKeys(cells)) held.add(key);
+  for (const session of remembered.keys())
+    if (!listed.has(session) && !held.has(session)) remembered.delete(session);
+}
+
+const NO_NAMES: ReadonlyMap<string, string> = new Map();
+
+/** Each terminal tab's name by its session. Cached per layout: the shells are recorded, and
+ *  forgotten ones pruned, once per layout change, never on a cached read. */
+export function terminalTabNames(s: ViewerState): ReadonlyMap<string, string> {
+  const byKey = s.terminalLayout?.byKey;
+  if (!byKey) return NO_NAMES;
+  let names = namesByLayout.get(byKey);
+  if (names) return names;
+  names = new Map();
+  for (const layout of Object.values(byKey))
+    for (const tabs of [layout.tiledTabs, layout.tabs, layout.hiddenTabs])
+      for (const tab of tabs ?? [])
+        if (!names.has(tab.sessionId)) names.set(tab.sessionId, tab.name);
   namesByLayout.set(byKey, names);
+  rememberShells(s);
   return names;
 }
 
