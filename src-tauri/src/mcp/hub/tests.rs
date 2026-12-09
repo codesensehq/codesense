@@ -250,12 +250,34 @@ async fn a_credential_and_a_live_server_connect_and_count_tools() {
 }
 
 #[tokio::test]
-async fn a_server_that_returns_401_needs_login() {
+async fn a_401_without_an_oauth_login_names_the_auth_setting() {
+    // mcp_login logs in only to an OAuth server, so "Needs login" would lead nowhere.
     let fixture = Fixture::start().await;
     let store = Arc::new(FakeStore::default());
     store_token(&store, "wrong-token").await;
-    let (_dir, hub) = hub_for(&fixture.url, "bearer", store);
-    assert_eq!(hub.status("up").await.unwrap().status, Status::NeedsLogin);
+    let (_dir, hub) = hub_for(&fixture.url, "bearer", store.clone());
+    let status = hub.status("up").await.unwrap().status;
+    let Status::Error(reason) = &status else {
+        panic!("{status:?}");
+    };
+    assert!(reason.contains("auth: bearer"), "{reason}");
+    assert!(reason.contains("config/mcp-servers.yml"), "{reason}");
+    assert!(!reason.contains("wrong-token"), "{reason}");
+
+    let (_dir, hub) = hub_for(&fixture.url, "none", store);
+    let status = hub.status("up").await.unwrap().status;
+    assert!(
+        matches!(&status, Status::Error(reason) if reason.contains("auth: none")),
+        "{status:?}"
+    );
+    let err = hub
+        .call(&agent(), "up", "safe", serde_json::Map::new())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, CallError::Upstream(reason) if reason.contains("auth: oauth")),
+        "{err:?}"
+    );
 }
 
 #[tokio::test]

@@ -379,7 +379,7 @@ impl Hub {
                 return self.open_with(entry, renewed).await;
             }
         }
-        first
+        first.map_err(|error| refused_without_login(entry, error))
     }
 
     async fn open_with(&self, entry: &Entry, token: Option<Secret>) -> Result<usize, ConnectError> {
@@ -587,4 +587,19 @@ fn restart(
             lock_health(&health).crashed(reason);
         }
     })
+}
+
+/// A refusal (HTTP 401 or 403) from a server whose entry has no login to offer: `mcp_login` logs
+/// in only to an OAuth server, so "needs login" would lead nowhere. It names the setting instead.
+pub(super) fn refused_without_login(entry: &Entry, error: ConnectError) -> ConnectError {
+    match error {
+        ConnectError::NeedsLogin if entry.auth != AuthKind::Oauth => ConnectError::Error(format!(
+            "the server refused the connection, and its entry has auth: {}, which has no \
+             login; if the server offers OAuth, set auth: oauth for {} in \
+             config/mcp-servers.yml",
+            entry.auth.as_str(),
+            entry.id
+        )),
+        error => error,
+    }
 }

@@ -217,9 +217,10 @@ impl Hub {
             other => other,
         };
         result.map_err(|failed| match failed {
-            Failed::Rejected => CallError::NeedsLogin {
-                server: server.to_string(),
-            },
+            Failed::Rejected => connect_error(
+                server,
+                super::refused_without_login(&entry, ConnectError::NeedsLogin),
+            ),
             Failed::Timeout => CallError::Timeout,
             Failed::Upstream(reason) => CallError::Upstream(reason),
         })
