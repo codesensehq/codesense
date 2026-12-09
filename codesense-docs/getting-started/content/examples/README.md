@@ -85,6 +85,10 @@ the [`routine`](skills/routine/SKILL.md) skill.
 - [`inbox-glance.html`](dashboards/inbox-glance.html): your unread count and newest inbox
   messages from a team MCP server, through `codesense.mcp.call`. It works in your Private
   content or in team content, where it calls only the server's `read_tools`. See [An MCP server in a tile](../arc-j-mcp/mcp-servers-in-a-tile.html).
+- [`mcp-tool-rows.html`](dashboards/mcp-tool-rows.html): a table of the rows one read tool of
+  any MCP server returns, metadata columns only. The start for a server with no example of its
+  own: set `SERVER` and its `mcp:call:` capability, and `TOOL` and `ARGS` if it should not pick a
+  `list_*` tool. See "A tile over an MCP server" in [Have an agent build a dashboard](../handbook/guides/agent-builds-dashboard.md).
 
 Reference dashboards that rebuild built-in panes with only the public bridge and the
 dashboard kit (`window.codesense.kit` and the `cs-` classes every live page gets):
