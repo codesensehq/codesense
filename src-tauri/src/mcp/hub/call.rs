@@ -114,6 +114,23 @@ fn connect_error(server: &str, error: ConnectError) -> CallError {
     }
 }
 
+/// Whether a command server's error says it failed to import its own modules: Python's
+/// "No module named …", Node's "Cannot find module …".
+fn cannot_load(reason: &str) -> bool {
+    [
+        "No module named",
+        "ModuleNotFoundError",
+        "Cannot find module",
+    ]
+    .iter()
+    .any(|said| reason.contains(said))
+}
+
+/// Whether `caller` may only read, so its call can safely be tried twice.
+fn reads_only(caller: &Caller) -> bool {
+    matches!(caller, Caller::Tile { .. } | Caller::App { .. })
+}
+
 fn read_only(tool: &Tool) -> bool {
     tool.annotations
         .as_ref()
@@ -256,7 +273,7 @@ impl Hub {
             .ready(&entry)
             .await
             .map_err(|e| connect_error(server, e))?;
-        match tools.iter().find(|t| t.name == tool) {
+        match Iterator::find(&mut tools.iter(), |t| t.name == tool) {
             Some(listed) => self.admit(caller, server, Some(listed))?,
             // An agent may still try a tool the server does not list; the server decides.
             None if matches!(
@@ -273,6 +290,7 @@ impl Hub {
             }
             None => {}
         }
+        let retry_args = args.clone();
         let first = upstream.call(tool, args.clone(), self.call_timeout).await;
         let result = match first {
             Err(Failed::Rejected) => {
@@ -291,6 +309,26 @@ impl Hub {
             // Still refused: the next call opens again rather than reuse this connection.
             self.forget(&entry.id).await;
         }
+        let result = match result {
+            Err(Failed::Upstream(reason))
+                if super::list::Entry::command(&entry).is_some() && cannot_load(&reason) =>
+            {
+                // The child runs but can no longer load its own code: its install changed under
+                // it (a package cache cleared). It would look connected and fail every call, so
+                // it is stopped and a new one started; a read is tried once more on it.
+                log::warn!("mcp hub: {server} cannot load its own code; restarting it");
+                self.forget(&entry.id).await;
+                if !reads_only(caller) {
+                    return Err(CallError::Upstream(reason));
+                }
+                let (upstream, _) = self
+                    .ready(&entry)
+                    .await
+                    .map_err(|e| connect_error(server, e))?;
+                upstream.call(tool, retry_args, self.call_timeout).await
+            }
+            other => other,
+        };
         result.map_err(|failed| match failed {
             Failed::Rejected => connect_error(
                 server,
