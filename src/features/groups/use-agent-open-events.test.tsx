@@ -10,6 +10,7 @@ const hoisted = vi.hoisted(() => ({
   undo: vi.fn(),
   tryOpen: vi.fn(),
   record: vi.fn(),
+  holds: vi.fn(() => true),
 }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => Promise.resolve(hoisted.enabled.value),
@@ -21,6 +22,7 @@ vi.mock("@/shared/windows/listen-scoped", () => ({
   },
 }));
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
+  holdsTileTab: hoisted.holds,
   tileNameOf: (_team: string, key: string) => key.slice(key.lastIndexOf("/") + 1),
   openKeyInTiles: hoisted.show,
   recordTileLayoutChange: hoisted.record,
@@ -181,5 +183,24 @@ describe("an agent's tile_open events", () => {
     hoisted.handlers.get("tiles:agent-opened")!({ payload: opened });
     expect(hoisted.tryOpen).not.toHaveBeenCalled();
     expect(useTileCellTabs.getState().byTeam).toEqual({});
+  });
+
+  it("leaves the person's focus alone unless the open asks for it", async () => {
+    render(<Host />);
+    await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
+    hoisted.handlers.get("tiles:agent-opened")!({ payload: opened });
+    hoisted.handlers.get("tiles:agent-opened")!({ payload: { ...opened, focus: false } });
+    expect(hoisted.show).not.toHaveBeenCalled();
+  });
+
+  it("with focus, takes the person to the opened tile once the window holds it", async () => {
+    render(<Host />);
+    await vi.waitFor(() => expect(hoisted.handlers.size).toBe(2));
+    // The group file the open wrote reaches the window a moment after the event.
+    hoisted.holds.mockReturnValueOnce(false).mockReturnValueOnce(false);
+    hoisted.handlers.get("tiles:agent-opened")!({ payload: { ...opened, focus: true } });
+    expect(hoisted.show).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(hoisted.show).toHaveBeenCalledWith("acme:core", KEY));
+    expect(hoisted.show).toHaveBeenCalledTimes(1);
   });
 });

@@ -16,6 +16,7 @@
 import { useEffect } from "react";
 
 import {
+  holdsTileTab,
   tileNameOf,
   openKeyInTiles,
   recordTileLayoutChange,
@@ -63,12 +64,34 @@ function joinAgentOpen(teamKey: string, tileKey: string, cell: string | null, ag
   recordTileLayoutChange(teamKey, before, by);
 }
 
+/** How long the window waits for an open's tab to reach its tree before it gives up focusing it. */
+const FOCUS_WAIT_MS = 2000;
+
+/**
+ * Focuses `tileKey` where it opened, once the window's tree holds it: the group file the agent's
+ * open wrote reaches the window a moment after this event. Only for an open the person asked to
+ * be taken to (`focus`); it gives up quietly if the tab never arrives.
+ */
+function focusOpened(
+  teamKey: string,
+  tileKey: string,
+  deadline = Date.now() + FOCUS_WAIT_MS,
+): void {
+  if (holdsTileTab(teamKey, tileKey)) {
+    void openKeyInTiles(teamKey, tileKey);
+    return;
+  }
+  if (Date.now() > deadline) return;
+  requestAnimationFrame(() => focusOpened(teamKey, tileKey, deadline));
+}
+
 function onAgentOpened(opened: TilesAgentOpenedPayload): void {
   const { tileKey, landing, agent } = opened;
   if (opened.join)
     joinAgentOpen(opened.teamKey ?? getActiveTeamKey(), tileKey, opened.cell ?? null, agent);
   useAgentOpensStore.getState().mark(tileKey, { agent, landing });
   const teamKey = opened.teamKey ?? getActiveTeamKey();
+  if (opened.focus === true) focusOpened(teamKey, tileKey);
   postStatusLine({
     kind: "offer",
     text: `${agent} opened ${tileNameOf(teamKey, tileKey)}`,
