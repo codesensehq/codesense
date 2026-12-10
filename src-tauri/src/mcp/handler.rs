@@ -3701,7 +3701,8 @@ impl CodesenseHandler {
         let session = self.connection_session().unwrap_or_default();
         let handle = self.verified_handle(&session);
         let signals = self.chat_signals(&session, handle.as_deref()).await;
-        let may = crate::apps::drive::may_drive(signals.chat_agent(), false);
+        let present = !signals.chat_agent() && self.caller_present(&session).await;
+        let may = crate::apps::drive::may_drive(signals.chat_agent(), present);
         let in_group = params
             .target
             .as_ref()
@@ -4362,6 +4363,55 @@ impl CodesenseHandler {
         crate::commands::interactive_gate::InteractiveGate::admit("presence_resume")
             .map_err(gate_err)?;
         self.presence_set(&params.session, false).await
+    }
+
+    #[tool(
+        description = "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`), \"also Kit\" (`add`), \"hands off\" (`remove`). A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running)."
+    )]
+    async fn present_set(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::PresentSetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("present_set")
+            .map_err(gate_err)?;
+        let session = self.connection_session().unwrap_or_default();
+        let handle = self.verified_handle(&session);
+        if !self
+            .chat_signals(&session, handle.as_deref())
+            .await
+            .chat_agent()
+        {
+            return ok_json(serde_json::json!({
+                "status": "refused",
+                "reason": "not-talking-to",
+                "message": "only the agent the person is talking to sets who may use their apps, \
+                            at their word; nothing changed",
+            }));
+        }
+        let Some((present, rows)) = self.present_set_live().await else {
+            return Err(ErrorData::internal_error(
+                "the present set or the session list is not available",
+                None,
+            ));
+        };
+        let mut roles = Vec::new();
+        for given in &params.roles {
+            match super::tile_tools::present_role_of(&rows, given) {
+                Ok(role) => roles.push(role),
+                Err(message) => {
+                    return envelope_json(&super::tool_envelope::ToolEnvelope::<()>::Validation {
+                        message,
+                    })
+                }
+            }
+        }
+        if present.apply(&roles, params.mode) {
+            crate::apps::present::emit_changed(&self.app_handle, &present);
+        }
+        ok_json(serde_json::json!({
+            "status": "ok",
+            "result": {"present": present.present_roles()},
+        }))
     }
 
     #[tool(
@@ -7950,7 +8000,8 @@ impl CodesenseHandler {
             let session = self.connection_session().unwrap_or_default();
             let handle = self.verified_handle(&session);
             let signals = self.chat_signals(&session, handle.as_deref()).await;
-            let may = crate::apps::drive::may_drive(signals.chat_agent(), false);
+            let present = !signals.chat_agent() && self.caller_present(&session).await;
+            let may = crate::apps::drive::may_drive(signals.chat_agent(), present);
             let asked = commands::workspace_open::resolve_open_mode(
                 params.mode.as_deref(),
                 params.headed,
@@ -9686,6 +9737,38 @@ impl CodesenseHandler {
         }))
     }
 
+    /// The person's present set, read against the session list: a role no running session holds
+    /// is no longer present, since present ends with the agent. With the rows read.
+    async fn present_set_live(
+        &self,
+    ) -> Option<(
+        Arc<crate::apps::present::PresentSet>,
+        Vec<super::session_list::SessionListRow>,
+    )> {
+        let present = self
+            .app_handle
+            .try_state::<Arc<crate::apps::present::PresentSet>>()
+            .map(|s| s.inner().clone())?;
+        let rows = crate::apps::present::read_live(&self.app_handle, &present).await?;
+        Some((present, rows))
+    }
+
+    /// Whether the person made the role `session` runs as present. Nobody present reads nothing.
+    async fn caller_present(&self, session: &str) -> bool {
+        let anybody = self
+            .app_handle
+            .try_state::<Arc<crate::apps::present::PresentSet>>()
+            .is_some_and(|s| s.any_present());
+        if !anybody {
+            return false;
+        }
+        let Some((present, rows)) = self.present_set_live().await else {
+            return false;
+        };
+        super::identity_tools::running_in(&rows, session)
+            .is_ok_and(|row| present.is_present(&super::session_list::role_key_of(row)))
+    }
+
     async fn target_op(
         &self,
         target: &crate::apps::drive::Target,
@@ -9782,6 +9865,17 @@ impl CodesenseHandler {
         };
         let session = self.connection_session().unwrap_or_default();
         let handle = self.verified_handle(&session);
+        // Only the agent the person is talking to, or one they made present, drives their tiles;
+        // any other agent gets `not-present` and works through the app's verbs. The host decides
+        // both, never the call's arguments.
+        let signals = self.chat_signals(&session, handle.as_deref()).await;
+        let present = !signals.chat_agent() && self.caller_present(&session).await;
+        if !crate::apps::drive::may_drive(signals.chat_agent(), present) {
+            return ok_json(crate::apps::drive::not_present_reply(
+                &params.tile,
+                &params.action,
+            ));
+        }
         let driver = crate::apps::drive::Driver {
             session: session.clone(),
             agent: super::tile_tools::agent_name(handle.as_deref()),
@@ -9848,13 +9942,12 @@ impl CodesenseHandler {
             crate::apps::drive::Driving::begin(&driving, frame_id, driver.clone());
         }
         let timeout = std::time::Duration::from_millis(crate::apps::drive::DRIVE_TIMEOUT_MS);
-        // Only the agent the person is talking to, or one they made present, may move their view;
-        // the host decides it. No agent is present until the person's present set is stored.
-        let signals = self.chat_signals(&session, handle.as_deref()).await;
+        // The agent drives (it passed the gate above), so it may move the person's view in its
+        // tile; the driver still keeps that inside the tile and waits for the person's hand.
         serde_json::Map::insert(
             &mut op,
             "mayDrive".into(),
-            serde_json::json!(crate::apps::drive::may_drive(signals.chat_agent(), false)),
+            serde_json::json!(crate::apps::drive::may_drive(signals.chat_agent(), present)),
         );
         let mut answer = self.target_op(&target, op.clone(), timeout).await;
         // A confirm control (approve, send, allow, the person's composer, a sensitive setting):
@@ -20359,6 +20452,7 @@ pub(crate) mod tests {
         "tile_act",
         "presence_pause",
         "presence_resume",
+        "present_set",
         "tile_read",
         "app_call",
         "tile_rename",

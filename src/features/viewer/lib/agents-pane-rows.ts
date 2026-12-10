@@ -70,6 +70,15 @@ export type PaneRow =
       treeHandle?: string;
       managerFolded?: boolean;
       managerCanFold?: boolean;
+      /** Rails: for each ancestor depth 1..depth-1, whether that ancestor has a later sibling
+       *  (its parent's rail runs on past this row). */
+      railCont?: boolean[];
+      /** The last child of its parent: its parent's rail ends at this row's elbow. */
+      lastChild?: boolean;
+      /** Its children are drawn below it, so its own rail starts under its face. */
+      hasKids?: boolean;
+      /** The handles of its ancestors, root first: whose colour each rail level takes. */
+      railOwners?: string[];
     }
   | { kind: "status-head"; key: string; id: string; label: string; count: number }
   | {
@@ -194,10 +203,14 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
       depth: number,
       parentHandle: string | null,
       treeHandle?: string,
+      railCont: boolean[] = [],
+      lastChild = true,
+      railOwners: string[] = [],
     ) => {
       const teamKey = team.teamKey;
       const managerFolded =
         !input.filtering && input.collapsed?.[managerFoldKey(teamKey, node.row.handle)] === true;
+      const hasKids = !managerFolded && node.children.length > 0;
       rows.push({
         kind: "agent",
         key: keyOf(`agent:${agentRowKey(teamKey, node.row.handle)}`, node),
@@ -209,9 +222,26 @@ export function buildPaneRows(input: PaneRowsInput): PaneRow[] {
         treeHandle,
         managerFolded,
         managerCanFold: managers.has(node.row.handle),
+        railCont,
+        lastChild,
+        hasKids,
+        railOwners,
       });
-      if (!managerFolded)
-        for (const child of node.children) walk(child, depth + 1, node.row.handle, treeHandle);
+      if (!hasKids) return;
+      const childCont = railCont.slice();
+      childCont[depth] = !lastChild;
+      const childOwners = [...railOwners, node.row.handle];
+      node.children.forEach((child, i) =>
+        walk(
+          child,
+          depth + 1,
+          node.row.handle,
+          treeHandle,
+          childCont,
+          i === node.children.length - 1,
+          childOwners,
+        ),
+      );
     };
     for (const root of roots.filter((n) => managers.has(n.row.handle)))
       walk(root, 0, null, root.row.handle);

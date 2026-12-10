@@ -6731,6 +6731,47 @@
       "name": "presence_resume"
     },
     {
+      "description": "Set who may use the person's apps, at the person's word: \"you drive\" (your own role), \"only Kit\" (`mode: replace`), \"also Kit\" (`add`), \"hands off\" (`remove`). A present agent drives the person's tiles with tile_act; every other agent gets `{status:\"refused\", reason:\"not-present\"}` from tile_act and works through app verbs and files. Only the agent the person is talking to may call it (its workspace or agent tile is on their screen, or they last wrote to it); any other agent is refused `not-talking-to`. Never call it on your own initiative: if you are not present, use the app's verbs, and ask to be let in (ask_user) only when nothing else works. `roles`: each agent by its role key (its claimed role, else its handle), handle or session id, from list_sessions. The person also sets it from an agent's face (Let use my apps, Take back, Take back all). Present ends when the agent ends; a handoff in the same role keeps it. Gated by the Interactive tier. Returns `{status:\"ok\", result:{present:[role]}}`, `{status:\"refused\", reason, message}` or `{status:\"validation\", message}` (an agent that is not running).\nDocs: arc-j-mcp/make-an-app.md",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "description": "`replace` (only these are present), `add` (these join) or `remove` (these are no longer\npresent). Default `replace`.",
+            "oneOf": [
+              {
+                "const": "replace",
+                "description": "Only these roles are present (\"only Kit\", \"you drive\").",
+                "type": "string"
+              },
+              {
+                "const": "add",
+                "description": "These roles join (\"also Kit\").",
+                "type": "string"
+              },
+              {
+                "const": "remove",
+                "description": "These roles are no longer present (\"hands off\").",
+                "type": "string"
+              }
+            ]
+          },
+          "roles": {
+            "description": "The agents, each by its role key (its claimed role, else its handle), handle or session\nid, from list_sessions.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "roles"
+        ],
+        "type": "object"
+      },
+      "name": "present_set"
+    },
+    {
       "description": "Preview a publish read-only: exactly what reverse_sync_worktree would write to team content, with the same inputs (target, optional paths, sets, to). On a machine it is one manifest call. Returns entries [{path, action: add|update|remove, targetLayer, targetPath, bytes}], conflicts (never written: the team changed since the copy, or a new file's team path is taken), skipped (tracked by the repo, excluded, symlinks, over 4 MiB), unchanged, and withheldRemovals (team files a publish would only remove with includeDeletes:true; pass includeDeletes:true here to preview them as removals). Writes nothing. Compatibility: kind:selected with items:[{op:update,path,ref}], and the scope-less {codeRepoPath, sessionId} form. All forms are one flat object: `kind` picks the selected form, a scope-less field the scope-less form, anything else the target form. Optional context:{kind:\"team\"} (default, your clone), {kind:\"worktree\",id} (a registered context checkout in the same org), or {kind:\"launcher\"} (the launching session’s captured launcherContext). A context choice never moves git refs. Worktrees are listed by list_worktrees {kind:\"context\"}.\nDocs: arc-k-sync/index.html",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

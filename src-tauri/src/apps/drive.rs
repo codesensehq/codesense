@@ -176,7 +176,7 @@ pub(crate) const PAUSE_HOLD: Duration = Duration::from_secs(5 * 60);
 /// The agents the person has paused, by session id. Tauri-managed; in memory only.
 #[derive(Default)]
 pub(crate) struct Paused {
-    sessions: Mutex<HashSet<String>>,
+    by_session: Mutex<HashSet<String>>,
     resumed: tokio::sync::Notify,
 }
 
@@ -184,13 +184,13 @@ impl Paused {
     /// Nobody paused.
     pub(crate) fn new() -> Self {
         Self {
-            sessions: Mutex::new(HashSet::new()),
+            by_session: Mutex::new(HashSet::new()),
             resumed: tokio::sync::Notify::new(),
         }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut HashSet<String>) -> T) -> T {
-        f(&mut self.sessions.lock().unwrap_or_else(|p| p.into_inner()))
+        f(&mut self.by_session.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     /// Pauses `session`; true when it was not paused already.
@@ -405,6 +405,21 @@ pub(crate) fn tell_view(result: &mut Value, grant: ViewGrant) {
     if grant.refused {
         Map::insert(result, "reason".into(), json!("not-talking-to"));
     }
+}
+
+/// What `tile_act` answers an agent that may not drive the person's tiles: nothing was done, and
+/// the app's verbs are the way to work.
+pub(crate) fn not_present_reply(tile: &str, action: &str) -> Value {
+    json!({
+        "status": "refused",
+        "reason": "not-present",
+        "tile": tile,
+        "action": action,
+        "message": "you are not present: the person has not let you use their apps, and they \
+                    are not talking to you, so nothing was done. Use the app's verbs (app_call) \
+                    or files instead; ask the person to let you in (ask_user) only when nothing \
+                    else works",
+    })
 }
 
 /// What the host itself knows about whether the person is chatting with an agent session.

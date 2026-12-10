@@ -19,6 +19,7 @@
     "src-tauri/crates/codesense-pty-core/tests/architecture_guard_fixtures/e/Cargo.toml": "91b335ec68c7bff9980ec9933b01c126cb7dbf38ed76cf01dc264e3468a016b3",
     "src-tauri/crates/codesense-session-server/Cargo.toml": "dcb3d41748b6883d827507060560bde39a1f81b394ba265d57f3e2e3f7feaec7",
     "src-tauri/src/agents/model.rs": "98789496b4d372333441e1b094c7c33770f70c8ddd7e3a791757848ac53401c6",
+    "src-tauri/src/apps/present.rs": "5cdd32cc89002f141d2faa5c34168546b74c8a12d5c6ae3c60f217fcd6e229e0",
     "src-tauri/src/attribution/history.rs": "1bd053d7077a689d2e44b4df59fee2a8c3c68129e2ddfff44164646a931ab072",
     "src-tauri/src/attribution/prefs.rs": "226ec57bdc4a03f886562e6d66607a5a43f3b9b13d6d183150b0bc24afe889c4",
     "src-tauri/src/attribution/why_line.rs": "04f39abbdf64057b28d115a2495fd887458334bbf0715b120768ce2403587cb7",
@@ -66,7 +67,7 @@
     "src-tauri/src/mcp/feedback_tool.rs": "3bfd3c954ae0eae4b7f2d01cddd0e0f8076f40489c4dc84638052fc8c73e5cf5",
     "src-tauri/src/mcp/flat_params.rs": "e117e4759f6dfaf98256eaa76472960ca4227ccd459ceb751540a82d27de8e96",
     "src-tauri/src/mcp/gif_tools.rs": "d091c3bac83026f20fcf33d9aebf9d99be991ff84f365367a8dbdd1d49245686",
-    "src-tauri/src/mcp/handler.rs": "734a1189b046e3d91afb4b742d516744df15dd4a4e97d3771aea46e91f4eb213",
+    "src-tauri/src/mcp/handler.rs": "4a93d7a1e4734dd3126634e4307080fc21d8be46cb27335d5d1a6a456e722b9d",
     "src-tauri/src/mcp/handler/caller_scope_tests.rs": "ce0f03a95842f39bcfe6822cc95aea654053c782d3769138b0e20a1b62708897",
     "src-tauri/src/mcp/handler/cp2_inventory_tests.rs": "82c5a3bf5e6f3a4f4cb79ce449ce5b98550982fb06a53114819632825869451a",
     "src-tauri/src/mcp/handler/cp2_mutation_tests.rs": "2a0cef8d12acabbdc81fc9aafd0294a35bc31a69cab9a848335187b560baf1e8",
@@ -82,7 +83,7 @@
     "src-tauri/src/mcp/hub/stdio.rs": "c5a886aeb0c0f3bebb335f36534cedf01e0c05110853bf8fb8668eb6a5dd256d",
     "src-tauri/src/mcp/hub/tests.rs": "3aa457428267cefd73b4ea1d89b77a9b393d07cc9db466cb0da89b63e4f29661",
     "src-tauri/src/mcp/hub/tools.rs": "8aad1d9516334b5ce66ae6cf8976bfbe2d72e10d05b2c84bbbf60c643fa3306c",
-    "src-tauri/src/mcp/identity_guard.rs": "27262c1ef86f89d43799dc23db10c8fe0b7fcef1657564fa0634534a975defcc",
+    "src-tauri/src/mcp/identity_guard.rs": "e996d68ae993a87cdd188e340e89869ad7bd51958ac249a5041ef5238e635542",
     "src-tauri/src/mcp/identity_tools.rs": "df97d355222b0ad347ba8ec3e157a650e1194407d4dfa376a1425c2f3d14bdde",
     "src-tauri/src/mcp/identity_tools/tests/engine_identity_tests.rs": "5736863b82caaf69d8f08905c7cf1a26339275a6bd87482bfb2be43f65f4ccd0",
     "src-tauri/src/mcp/live_data_authoring.rs": "8b95c33b42a137cd63cca3bade6f4987950de3044c3b7394d417a26d547794e1",
@@ -158,7 +159,7 @@
     "src-tauri/src/mcp/terminal_server_tools.rs": "0b2511273beeb57c7920b14826e0a2943cac56dd87faa22579b2dd89e4efbbe8",
     "src-tauri/src/mcp/terminal_tabs.rs": "c34c17edfcb11615841c0244448eff950af2ed5b83a3e0787703a4cec34dcacc",
     "src-tauri/src/mcp/terminal_tile.rs": "51c7d5a411fbe867d63fcb9f44959d525fa780748b79ef76840825db7b220371",
-    "src-tauri/src/mcp/tile_tools.rs": "2f937c915607b7a4f6b1c62029c0ff20bc0f791926bc04ec370afd79638a8192",
+    "src-tauri/src/mcp/tile_tools.rs": "81584220cbb0984d3918eeaa122ba76defa0a8a3cef02919be73c592cc5d09ca",
     "src-tauri/src/mcp/tool_envelope.rs": "d4ec1777733ea04b33937d84f1de069f6b9d7575c32874a05743249649c294e6",
     "src-tauri/src/mcp/viewer_tabs.rs": "8f42a653fad1cad4418d1a68d3ffd4197924f61df0ed2e97aa572407c3f50962",
     "src-tauri/src/mcp/workspace_base.rs": "9aad14b45070637e6b2ecfeb9e6614148e8a40bd2637eaeb729389fd06d8531e",
@@ -188,7 +189,7 @@
     "src-tauri/src/weft/tier_picker.rs": "0ae5e6eb9cad474060a923a2b501b07f5aa286f3a9eb029640edbf1b28d656a3"
   },
   "payloads": {
-    "default": "8c983c6370637c17d8e4cda94b12b058a0ee8e472690cbdb11803ba50b2738a6",
-    "dashboard-publish": "e5ccd3c2e8a942ebf6f003a09c49ec6e3437da3180430d1c1c1e8c4e84ebece2"
+    "default": "47834c4af3473f50a7a38f438e8323339e780853a314e0e5c4ea10d24af0d5de",
+    "dashboard-publish": "497d12b2e3c8e0306fa858751773d3394cd71b97c53f2a14e985b438e561a3a3"
   }
 }
