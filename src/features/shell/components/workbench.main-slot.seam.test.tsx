@@ -215,11 +215,15 @@ describe("Workbench: main's slot", () => {
     expect(all("[data-testid='workspace-bar-chrome']")).toHaveLength(1);
     expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
     expect(main.lastElementChild).toBe(q("[data-testid='workspace-bar-chrome']"));
-    // With the nav collapsed the top bar is back, and the strip fills its cell over main.
+    // With the nav collapsed there is still no top bar: the strip stays at main's foot, and the
+    // window's corner sits over main's top-left tile instead.
+    expect(q("[data-testid='window-corner']")).toBeNull();
     act(() => useViewerStore.setState({ navCollapsed: { [A]: true } }));
-    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(true);
-    expect(main.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
+    expect(topRowCell.contains(q("[data-testid='workspace-bar-chrome']"))).toBe(false);
+    expect(main.lastElementChild).toBe(q("[data-testid='workspace-bar-chrome']"));
+    expect(main.contains(q("[data-testid='window-corner']"))).toBe(true);
     act(() => useViewerStore.setState({ navCollapsed: {} }));
+    expect(q("[data-testid='window-corner']")).toBeNull();
     // The one CLI host stays in the bottom, for the window's terminal keys, holding its empty state.
     expect(all("[data-xterm-host]")).toHaveLength(1);
     expect(liveInstanceCount("cli")).toBe(1);
