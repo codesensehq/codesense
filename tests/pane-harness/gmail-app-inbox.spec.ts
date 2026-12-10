@@ -608,7 +608,9 @@ for (const [name, answer] of [
     await expect(frame.locator("#thread .thead")).not.toHaveText(/no subject/);
     await expect(frame.locator("#thread .msg").first()).toBeVisible();
     // The list holds headers only (bodies come with the thread), so the sender and date stay.
-    await expect(frame.locator("#thread .msg .h b", { hasText: "Ada Example" }).first()).toBeVisible();
+    await expect(
+      frame.locator("#thread .msg .h b", { hasText: "Ada Example" }).first(),
+    ).toBeVisible();
   });
 }
 
