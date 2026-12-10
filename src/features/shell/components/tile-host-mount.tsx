@@ -842,6 +842,7 @@ export function TileHostMount({
   edge = true,
   workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
   leading,
+  corner,
 }: {
   scope?: TileScopeId | null;
   teamKey?: string | null;
@@ -852,6 +853,9 @@ export function TileHostMount({
   workspaceLeaves?: boolean;
   /** Starts the tab row of the tree's top-left tile (`switcherTileOf`): an area's workspace ▾. */
   leading?: ReactNode;
+  /** The window's corner (`WindowCorner`) sits over the tree's top-left tile: its first row
+   *  starts this far in (a CSS length). */
+  corner?: string;
 }) {
   const on = useTilesFlag();
   if (!on) return null;
@@ -864,6 +868,7 @@ export function TileHostMount({
       edge={edge}
       workspaceLeaves={workspaceLeaves}
       leading={leading}
+      corner={corner}
     />
   );
 }
@@ -896,6 +901,7 @@ function ScopeHost({
   edge,
   workspaceLeaves,
   leading,
+  corner,
 }: {
   scopeId: TileScopeId | null;
   landmark: LandmarkStop;
@@ -904,6 +910,7 @@ function ScopeHost({
   edge: boolean;
   workspaceLeaves: boolean;
   leading: ReactNode;
+  corner: string | undefined;
 }) {
   const teamKey = scopeId ? teamOfScope(scopeId) || null : null;
   // Hosting workspace leaves, the host draws a team's whole tree, a preset's included.
@@ -960,13 +967,17 @@ function ScopeHost({
   }, [focusedKey]);
   // The tree's top-left tile carries `leading`; with none, no row has a leading.
   const leadCell = leading ? switcherTileOf(root) : null;
+  // The window's corner sits over the same tile.
+  const cornerCell = corner ? switcherTileOf(root) : null;
   const tabs = useMemo(
     () => ({
       ...cellTabs,
       focused,
       leadingOf: leadCell ? (cell: string) => (cell === leadCell ? leading : undefined) : undefined,
+      cornerCell,
+      cornerInset: corner,
     }),
-    [cellTabs, focused, leadCell, leading],
+    [cellTabs, focused, leadCell, leading, cornerCell, corner],
   );
   // The tiles are the window's `main` (or a named region) and an F6 stop, inert under an open
   // sheet.

@@ -93,11 +93,14 @@ describe("TeamWorkspaceView with no app-wide top bar (frame 9)", () => {
     expect(missing).toEqual([]);
   });
 
-  it("brings the row back, and draws no nav header or foot, while the nav is collapsed", async () => {
+  it("draws no row while the nav is collapsed either: the nav's header and foot fold with it", async () => {
     useViewerStore.setState({ navCollapsed: { [TEAM]: true } });
     mount();
-    await waitFor(() => expect(screen.getByTestId("title-bar")).toBeTruthy());
-    expect(screen.queryByTestId("nav-window-bar")).toBeNull();
-    expect(screen.queryByTestId("nav-foot")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("nav-window-bar")).toBeTruthy());
+    expect(screen.queryByTestId("title-bar")).toBeNull();
+    // Folded with the nav: no width, out of the tab order.
+    const nav = screen.getByRole("navigation", { name: "Team", hidden: true });
+    expect(nav.hasAttribute("inert")).toBe(true);
+    expect(nav.style.width).toBe("0px");
   });
 });
