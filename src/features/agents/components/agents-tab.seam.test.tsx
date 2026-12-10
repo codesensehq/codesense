@@ -22,7 +22,6 @@ import type { HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { openRoleEditor, useRoleEditorStore } from "../stores/role-editor-store";
 import { useRoleConfigsStore } from "@/shared/hooks/use-role-configs";
 import { IdentityMenu } from "@/features/shell/components/identity-menu";
-import { SidebarAgentsListFixture } from "./sidebar-agents-list-fixture";
 import { AgentsTab, DELETE_WARNING } from "./agents-tab";
 import { showAgent } from "./agents-tab-nav";
 import { useLaunchSheetStore } from "../lib/launch-sheet";
@@ -106,7 +105,6 @@ function renderTab(hostTeamKey?: string) {
   return render(
     <TooltipProvider>
       <IdentityMenu />
-      <SidebarAgentsListFixture />
       <AgentsTab filePath="virtual://agents" teamContentPath="" hostTeamKey={hostTeamKey} />
     </TooltipProvider>,
   );
@@ -163,7 +161,7 @@ it("keeps a routine seed through the real agent choice and opens its filled form
   });
 });
 
-describe("Agents tab: the definition only", () => {
+describe("Agents tab: the list beside the definition", () => {
   /** The tab on its own: the sidebar's list is not rendered here. */
   function renderTabAlone() {
     return render(
@@ -173,15 +171,15 @@ describe("Agents tab: the definition only", () => {
     );
   }
 
-  it("shows the selected agent's definition with no agent list and no New agent button", async () => {
+  it("lists the agents, with New agent, beside the selected agent's definition", async () => {
     renderTabAlone();
     await waitFor(() => expect(useAgentsStore.getState().rows?.length).toBeGreaterThan(0));
     act(() => showAgent(TRIAGE));
     await screen.findByTestId("agent-overview");
     const panel = document.getElementById("agents-panel-agents")!;
-    expect(within(panel).queryByTestId("agent-list")).toBeNull();
-    expect(screen.queryAllByTestId("agent-row")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "New agent" })).toBeNull();
+    expect(within(panel).getByTestId("agent-list-column")).toBeInTheDocument();
+    expect(within(panel).getAllByTestId("agent-row").length).toBeGreaterThan(0);
+    expect(within(panel).getByRole("button", { name: "New agent" })).toBeInTheDocument();
     // Schedule and Roles still switch as before.
     fireEvent.mouseDown(screen.getByTestId("agents-view-schedule"), { button: 0 });
     await waitFor(() => expect(document.getElementById("agents-panel-schedule")).not.toBeNull());
@@ -238,7 +236,6 @@ describe("Agents tab", () => {
     act(() => warmScopes.activate("acme:backend"));
     render(
       <TooltipProvider>
-        <SidebarAgentsListFixture />
         {["acme:backend", "acme:other"].map((team) => (
           <OwningScopeProvider key={team} scope={team}>
             <AgentsTab filePath="virtual://agents" teamContentPath="" hostTeamKey={team} />

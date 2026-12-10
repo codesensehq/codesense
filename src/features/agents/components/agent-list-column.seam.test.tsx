@@ -15,10 +15,10 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
 
-import { NavAgentsView } from "./nav-agents-view";
+import { AgentListColumn } from "./agent-list-column";
 
 /**
- * The left nav's Agents view, with tiles on, over the mock agents backend (one session already
+ * The Agents app's agent list, with tiles on, over the mock agents backend (one session already
  * runs Triage): a click on an agent opens its definition in the main area, running or not, and
  * never shows the bottom pane. The live-session Show is a spy, so a click that reached it fails.
  */
@@ -102,7 +102,7 @@ const rowOf = (key: string) =>
 async function clickTriage(): Promise<string[]> {
   render(
     <TooltipProvider>
-      <NavAgentsView />
+      <AgentListColumn />
     </TooltipProvider>,
   );
   await waitFor(() => expect(within(rowOf(TRIAGE)).getByTestId("agent-running")).toBeTruthy());
@@ -113,7 +113,7 @@ async function clickTriage(): Promise<string[]> {
   return layout;
 }
 
-describe("NavAgentsView with tiles on: an agent click opens its definition, never the bottom pane", () => {
+describe("AgentListColumn with tiles on: an agent click opens its definition, never the bottom pane", () => {
   it("with the pane collapsed, a running agent's click leaves it collapsed for every write", async () => {
     const layout = await clickTriage();
     expect(layout.filter((l) => l !== "viewer:false")).toEqual([]);
