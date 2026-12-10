@@ -170,6 +170,8 @@ export function createMockBackend(
     return "all";
   };
   handlers.push_viewer_state = pushViewerStateHandler(events);
+  // No app packages are installed in the mock worlds: the + menus list the built-ins only.
+  handlers.list_app_tiles ??= async () => [];
   // `?persist=session`: the app state the window last saved is what the next launch reads, as
   // `app-state.json` is; a key patch lands on it as Rust's does.
   const keptState = keptInSession<string>(search, "app-state");
