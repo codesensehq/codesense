@@ -293,13 +293,17 @@ impl ViewStore {
     }
 }
 
-/// Who may read or drive an open app tile: the same principal, when its caller scope admits the
-/// tile's page file. `tile_read` and `tile_act` both ask this.
+/// Who may read or drive an open app tile: the person's own tile, when the caller's scope admits
+/// the tile's page file. `user` is this Mac's person; a frame they opened carries the principal
+/// `human` (`mint_frame`), while a message frame carries its sender, never theirs. `tile_read`
+/// and `tile_act` both ask this.
 pub(crate) fn may_read<'a>(
     scope: &'a crate::context_repo::caller_scope::CallerScope,
     user: &'a str,
 ) -> impl Fn(&str, &Path) -> bool + 'a {
-    move |principal, document| principal == user && scope.allows(document)
+    move |principal, document| {
+        (principal == user || principal == crate::weft::inbox::HUMAN) && scope.allows(document)
+    }
 }
 
 pub(crate) fn scope_name(scope: Scope) -> &'static str {

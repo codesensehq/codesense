@@ -261,6 +261,10 @@ fn only_the_same_person_whose_scope_admits_the_page_may_drive_a_tile() {
     let human = crate::context_repo::caller_scope::CallerScope::Human;
     assert!(super::view::may_read(&human, "42")("42", page));
     assert!(!super::view::may_read(&human, "42")("43", page));
+    // A tile the person opened: mint_frame grants it the principal `human`, never their id.
+    assert!(super::view::may_read(&human, "42")("human", page));
+    // A message frame carries its sender: an agent's page is not the person's.
+    assert!(!super::view::may_read(&human, "42")("sv-coordinator", page));
 }
 
 #[test]

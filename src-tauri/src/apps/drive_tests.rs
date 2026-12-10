@@ -393,6 +393,8 @@ fn a_pane_agent_in_no_workspace_may_read_and_type_into_a_private_app_tile() {
     for scope in [CallerScope::Unknown, CallerScope::Human] {
         let may_read = crate::apps::view::may_read(&scope, "42");
         assert!(may_read("42", &tile), "{scope:?}");
+        // As the window opens it: the person's own frame, granted to `human`.
+        assert!(may_read("human", &tile), "{scope:?}");
         // Never another principal's tile.
         assert!(!may_read("7", &tile), "{scope:?}");
     }
