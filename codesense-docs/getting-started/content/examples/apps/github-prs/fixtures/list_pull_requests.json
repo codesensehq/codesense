@@ -1,0 +1,15 @@
+[
+  {
+    "results": [
+      {
+        "content": [
+          {
+            "type": "text",
+            "text": "[{\"number\":42,\"title\":\"Add a dark theme to the settings page\",\"user\":{\"login\":\"ada-example\"},\"draft\":false,\"labels\":[{\"name\":\"ui\"}],\"updated_at\":\"2026-12-08T17:02:00Z\",\"html_url\":\"https://github.com/example-org/example-repo/pull/42\"},{\"number\":41,\"title\":\"Retry uploads after a dropped connection\",\"user\":{\"login\":\"lin-example\"},\"draft\":true,\"labels\":[{\"name\":\"bug\"},{\"name\":\"network\"}],\"updated_at\":\"2026-12-08T09:15:00Z\",\"html_url\":\"https://github.com/example-org/example-repo/pull/41\"},{\"number\":38,\"title\":\"Document the export format\",\"user\":{\"login\":\"sam-example\"},\"draft\":false,\"labels\":[],\"updated_at\":\"2026-12-06T14:30:00Z\",\"html_url\":\"https://github.com/example-org/example-repo/pull/38\"}]"
+          }
+        ],
+        "isError": false
+      }
+    ]
+  }
+]

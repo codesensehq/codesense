@@ -1,0 +1,14 @@
+[
+  {
+    "when": { "id": "it-1" },
+    "results": [
+      {
+        "status": "ok",
+        "result": { "content": [{ "type": "text", "text": "{\"id\":\"it-1\",\"status\":\"done\"}" }], "isError": false }
+      }
+    ]
+  },
+  {
+    "results": [{ "status": "error", "error": "upstream", "message": "engine text" }]
+  }
+]

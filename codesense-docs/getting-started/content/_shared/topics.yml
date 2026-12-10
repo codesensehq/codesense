@@ -94,6 +94,12 @@
       ]
     },
     {
+      "glob": "arc-j-mcp/make-an-app.md",
+      "topic": ["mcp", "panes"],
+      "task": ["build-app"],
+      "tools": ["mcp_list", "app_validate", "app_describe", "tile_open", "tile_read", "tile_act"]
+    },
+    {
       "glob": "arc-k-sync/**",
       "topic": [
         "sync"
