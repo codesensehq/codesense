@@ -23,7 +23,7 @@ it("lets the agent use the person's apps, takes it back, and hides its face", as
   expect(presenceControlOf(atlas).present).toBe(true);
   expect(screen.getByTestId("presence-face")).toHaveAttribute("data-present", "true");
   await user.click(screen.getByTestId("presence-face"));
-  await user.click(screen.getByRole("menuitem", { name: "Take back" }));
+  await user.click(screen.getByRole("menuitem", { name: "Take it back" }));
   expect(presenceControlOf(atlas).present).toBe(false);
   await user.click(screen.getByTestId("presence-face"));
   await user.click(screen.getByRole("menuitem", { name: "Hide Atlas" }));

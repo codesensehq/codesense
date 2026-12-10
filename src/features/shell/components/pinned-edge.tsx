@@ -56,6 +56,8 @@ import {
 import { useForemanState, useKeyState, useNotesState } from "@/features/shell/lib/notes-state";
 import { railLook, railName } from "@/features/shell/lib/rail-look";
 import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
+import { usePanelVisible } from "@/shared/stores/panel-behaviour";
+import { RightBarEdgeHandle } from "./right-bar";
 import { isMainWindow } from "@/shared/lib/current-window";
 import {
   CODESENSE_DOCS_FOREMAN_PAGE,
@@ -565,12 +567,18 @@ function SlotRail() {
   );
 }
 
+/** Under the right slot: the rail while the right area shows. Folded, it draws no icons
+ *  (SV-TW-331): the right slot's own edge (`right-slot-edge` in the workbench) is the way back. */
+function SlotEdge() {
+  return usePanelVisible("right") ? <SlotRail /> : null;
+}
+
 /** The window's edge, on the right of the window: the bar's rail, or under the right slot the
  *  Notes rail. */
 export function PinnedEdge() {
   const edge = usePinnedEdgeShown();
   const org = useOrgStore((s) => s.activeOrgSlug);
-  if (edge === "slot") return org === null ? null : <SlotRail />;
+  if (edge === "slot") return org === null ? null : <SlotEdge />;
   return <BarEdge shown={edge === true} />;
 }
 
@@ -602,7 +610,9 @@ function BarEdge({ shown }: { shown: boolean }) {
   }, [shown, org]);
 
   // With no org there are no pins to read or keep, so there is no rail and no toggle.
-  if (!shown || org === null || !paneOpen) return null;
+  if (!shown || org === null) return null;
+  // Folded, the pane draws no icons (SV-TW-331): only the edge handle that brings it back.
+  if (!paneOpen) return <RightBarEdgeHandle />;
   return (
     <PinStrip
       placed={placed}
