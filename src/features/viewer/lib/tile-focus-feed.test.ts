@@ -58,6 +58,28 @@ describe("feedTileFocus: a press or focus inside a tile's frame", () => {
     expect(focusOf("o/t")).toBe("app:o/gmail/tiles/inbox.html");
   });
 
+  it("a press anywhere in a tile focuses it, even on a spot that takes no focus", () => {
+    mountTiles();
+    const app = document.querySelector('[data-tile-frame="app:o/gmail/tiles/inbox.html"]')!;
+    const canvas = document.createElement("canvas");
+    app.append(canvas);
+    canvas.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    expect(focusOf("o/t")).toBe("app:o/gmail/tiles/inbox.html");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a press outside the tiles, or with another button, changes nothing", () => {
+    mountTiles();
+    const dash = document.querySelector('[data-tile-frame="dashboard:team:o:t/inbox"]')!;
+    dash.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    const divider = document.createElement("div");
+    document.body.append(divider);
+    divider.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    const app = document.querySelector('[data-tile-frame="app:o/gmail/tiles/inbox.html"]')!;
+    app.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 2 }));
+    expect(focusOf("o/t")).toBe("dashboard:team:o:t/inbox");
+  });
+
   it("ignores other messages, and frames outside the tiles", () => {
     const win = mountTiles();
     window.dispatchEvent(

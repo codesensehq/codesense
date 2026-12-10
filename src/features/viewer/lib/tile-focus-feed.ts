@@ -11,6 +11,11 @@
  * and WebKit does not always move focus to the frame for it either. The frame's shim posts
  * `codesense:frame-focus` on its focus and on each press; the feed treats it as focus moving into
  * the tile that holds that frame, for every frame-bodied tile alike.
+ *
+ * A press anywhere in a tile focuses it too, before any focus moves: a press on a spot that takes
+ * no focus (a terminal's canvas, a tile's padding) still moves the focus edge, and the tile keys,
+ * which read this store, act on the tile the person pressed. A press outside the tiles (a divider,
+ * the nav) changes nothing; focus moving there still does.
  */
 import { findLeafPath } from "@/shared/tiling/mosaic-tree";
 import { isInHiddenTeam } from "@/shared/lib/warm-scopes/hidden-team";
@@ -30,6 +35,7 @@ const fed = new Map<TileScopeId, number>();
 export function feedTileFocus(scopeId: TileScopeId): () => void {
   if (fed.size === 0) {
     document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("pointerdown", onPress, true);
     window.addEventListener("message", onFrameFocus);
   }
   fed.set(scopeId, (fed.get(scopeId) ?? 0) + 1);
@@ -42,6 +48,7 @@ export function feedTileFocus(scopeId: TileScopeId): () => void {
     else fed.delete(scopeId);
     if (fed.size === 0) {
       document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("pointerdown", onPress, true);
       window.removeEventListener("message", onFrameFocus);
     }
   };
@@ -49,6 +56,12 @@ export function feedTileFocus(scopeId: TileScopeId): () => void {
 
 function onFocusIn(event: FocusEvent) {
   focusFrom(event.target instanceof Element ? event.target : null);
+}
+
+/** A primary press inside a tile: focus that tile. Presses outside every tile are left to focus. */
+function onPress(event: PointerEvent) {
+  if (event.button !== 0 || !(event.target instanceof Element)) return;
+  if (cellOf(event.target) !== null) focusFrom(event.target);
 }
 
 /** Whether a frame's message says focus (`codesense:frame-focus`) or a press

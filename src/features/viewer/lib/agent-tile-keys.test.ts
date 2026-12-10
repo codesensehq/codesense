@@ -254,6 +254,25 @@ describe("⌘I in a workspace a slot area shows, its own tree", () => {
     expect(shown("sid-dev")).toBe(false);
   });
 
+  it("flips the tile showing the focus edge, never the active workspace's agent", () => {
+    // The active workspace w1 runs an agent (as the Foreman does at launch); the person then
+    // presses into the agent tile of w2's own tree, which takes no keyboard focus: the press
+    // moved the focus edge there, and the keyboard is outside the tiles.
+    seedOwn({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w2"), leaf(DEV)] });
+    seedTerminalTabs(TEAM, "w1", ["sid-qa"]);
+    useTileFocus.getState().blurTiles(TEAM);
+    useTileFocus.getState().focusTile(OWN, DEV);
+    const frame = document.createElement("div");
+    frame.setAttribute("data-tile-frame", DEV);
+    document.body.append(frame);
+    run();
+    expect(shown("sid-dev")).toBe(true);
+    expect(shown("sid-qa")).toBe(false);
+    run();
+    expect(shown("sid-dev")).toBe(false);
+    expect(shown("sid-qa")).toBe(false);
+  });
+
   it("flips that workspace's active agent tab, not the active workspace's", () => {
     seedOwn(leaf("w2"));
     seedTerminalTabs(TEAM, "w2", ["sid-qa"]);

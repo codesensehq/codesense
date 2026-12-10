@@ -10,6 +10,7 @@ import { queryShown } from "@/shared/lib/warm-scopes";
 import { storyDocOf } from "@/shared/lib/story-doc";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectSessionHome, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
@@ -25,7 +26,7 @@ import { flashBlockedNav, flashBlockedNavForWorkspace } from "./blocked-nav-cue"
 import { isRunningAgent } from "./hand-agents";
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { focusedTileOf } from "./tile-key-actions";
-import { scopeHoldingCell, type TileScopeId } from "./tile-scope";
+import { scopeHoldingCell, teamOfScope, type TileScopeId } from "./tile-scope";
 
 /**
  * Flips the focused tile's agent tab. True when a tile is focused, so the key is the tile's:
@@ -37,10 +38,12 @@ import { scopeHoldingCell, type TileScopeId } from "./tile-scope";
  * is not an agent's named only by the last focus while the keyboard is elsewhere.
  */
 export function flipFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
-  const cell = focusedTileOf(keyboardScopeOf(teamKey));
+  const scope = actingScopeOf(teamKey);
+  const team = teamOfScope(scope);
+  const cell = focusedTileOf(scope);
   if (!cell) return false;
-  if (useViewerStore.getState().workspaces[teamKey]?.some((ws) => ws.id === cell)) return false;
-  const tabs = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
+  if (useViewerStore.getState().workspaces[team]?.some((ws) => ws.id === cell)) return false;
+  const tabs = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, team), cell);
   const key = tabs.active;
   if (tileKindOf(key) !== "agent") return keyboardIn(cell, tabs.keys);
   const sessionId = runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
@@ -79,11 +82,13 @@ function agentStateUnread(
  * off, no agent tile focused, or a workspace leaf focused (the active tab's keys).
  */
 export function storyKeyOnFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
-  const cell = focusedTileOf(teamKey);
+  const scope = actingScopeOf(teamKey);
+  const team = teamOfScope(scope);
+  const cell = focusedTileOf(scope);
   if (!cell) return false;
   const viewer = useViewerStore.getState();
-  if (viewer.workspaces[teamKey]?.some((ws) => ws.id === cell)) return false;
-  const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).active;
+  if (viewer.workspaces[team]?.some((ws) => ws.id === cell)) return false;
+  const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, team), cell).active;
   if (tileKindOf(key) !== "agent") return false;
   const sessionId = runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
   const home = sessionId ? selectSessionHome(viewer, sessionId) : undefined;
@@ -105,6 +110,21 @@ function keyboardScopeOf(teamKey: string): TileScopeId {
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   const cell = frame ?? (body === undefined ? null : (cellHoldingTab(cells, body) ?? body));
   return cell ? scopeHoldingCell(useViewerStore.getState(), teamKey, cell) : teamKey;
+}
+
+/** The scope ⌘I acts in: the tree holding keyboard focus among `teamKey`'s tiles, else the tree
+ *  whose tile shows the focus edge (the tile-focus store's, which a press into any tile on screen
+ *  sets, even one that takes no keyboard focus), else `teamKey`'s foreground. So the key and the
+ *  edge never name two tiles. */
+function actingScopeOf(teamKey: string): TileScopeId {
+  const keyboard = keyboardScopeOf(teamKey);
+  if (keyboard !== teamKey) return keyboard;
+  const { byTeam } = useTileFocus.getState();
+  const shown = (cell: string | null) =>
+    !!cell && queryShown(`[data-tile-frame="${CSS.escape(cell)}"]`) !== null;
+  if (shown(focusOfTeam(byTeam, teamKey).focused)) return teamKey;
+  const edged = Object.keys(byTeam).find((id) => shown(focusOfTeam(byTeam, id).focused));
+  return edged ?? teamKey;
 }
 
 /** The workspace a slot area shows whose own tree holds keyboard focus: the one ⌘I flips the
