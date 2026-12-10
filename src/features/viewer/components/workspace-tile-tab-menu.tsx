@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: MIT
 /**
  * A workspace tile's terminal tab ⋯ and right-click rows, with tiles on: the strip tab menu's
- * own verbs for this tile's workspace. Remind this agent… (an interactive agent that runs), then
+ * own verbs for this tile's workspace. The other view first (Chat or CLI), for an agent's tab in
+ * a bar too narrow for its flip, so the way between them is always there. Remind this agent… (an interactive agent that runs), then
  * Hide, Restart (a local tab whose process ended, or whose agent ended in a shell that still
  * runs: the agent launched again there) and End…, then the agent's Role ▸ and Face ▸, Edit agent
  * (a saved agent) and Sessions ▸ (its role's sessions), running or ended, then the strip
  * caption's tools: Open in editor and Open diff (the tile's code editor and diff, where its workspace has them),
  * Copy path and Copy ▸ its branch and commit SHA. A plain shell has no agent rows.
  */
-import { Check } from "lucide-react";
+import { Check, MessageSquare, SquareTerminal } from "lucide-react";
 import { toast } from "sonner";
 
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -40,7 +42,16 @@ import {
   useRoleChatSessions,
 } from "@/features/viewer/lib/role-chat-sessions";
 
+import {
+  showAgentChat,
+  showAgentCli,
+  useAgentChatShown,
+  useTabAgentCli,
+} from "@/features/viewer/stores/agent-inbox-rail-store";
+import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
+import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 
 import { focusTileCell } from "../lib/tile-key-actions";
@@ -64,6 +75,38 @@ function copyText(text: string, what: string) {
     .writeText(text)
     .then(() => toast.success(`Copied ${what}`))
     .catch(() => toast.error(`Couldn't copy the ${what}`));
+}
+
+/** An agent tab's row for the other view, while its bar has no room for the flip: "Chat" while
+ *  the CLI shows, "CLI" while the chat does, with ⌘I. An agent's tab keeps it once the agent
+ *  ended, its Chat showing the history (`agent`); a shell has none. */
+function ViewRow({ tab, agent }: { tab: TerminalTab; agent: boolean }) {
+  const chatShown = useAgentChatShown(tab.sessionId);
+  const { running } = useTabAgentCli(tab.sessionId);
+  const key = useEffectiveShortcut("viewer.toggle-agent-inbox");
+  const fit = useTabBarFit();
+  if ((!running && !agent) || fit.folders) return null;
+  const to = chatShown ? "cli" : "chat";
+  const Icon = to === "chat" ? MessageSquare : SquareTerminal;
+  return (
+    <>
+      <DropdownMenuItem
+        aria-keyshortcuts={key ? ariaKeyshortcuts(key) : undefined}
+        data-agent-view-row={to}
+        onSelect={() => {
+          if (to === "chat") showAgentChat(tab.sessionId, "focus", { ended: agent });
+          else showAgentCli(tab.sessionId, "focus");
+        }}
+      >
+        <Icon aria-hidden />
+        {to === "chat" ? "Chat" : "CLI"}
+        {key && (
+          <DropdownMenuShortcut aria-hidden>{formatKeystrokeDisplay(key)}</DropdownMenuShortcut>
+        )}
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+    </>
+  );
 }
 
 /** The strip caption's tools for `tab`, in its workspace of `teamKey`. */
@@ -155,6 +198,7 @@ export function WorkspaceTabMenu({
 
   return (
     <>
+      <ViewRow tab={tab} agent={!!row} />
       {timerAgent && !ended && (
         <>
           <DropdownMenuItem data-testid="tile-tab-menu-remind" onSelect={() => onRemind(tab.id)}>

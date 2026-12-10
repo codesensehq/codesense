@@ -26,7 +26,6 @@ const STORE = "/src/shared/stores/viewer-store.ts";
 const WORKERS = ["scout", "lark", "wren", "finch"] as const;
 type Worker = (typeof WORKERS)[number];
 const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
-const sessionOf = (name: Worker) => `sess-team-${name}`;
 const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
 
 /** The page's answers, each call's runs by id (a retry of a run keeps its id), and a gate a check
@@ -82,15 +81,21 @@ async function openWorld(page: Page, workers: number, viewport = { width: 2200, 
 }
 
 const tile = (page: Page, name: Worker) => page.locator(`[data-tile-body="${keyOf(name)}"]`);
-/** The tile's ⋯, where its Chat and CLI rows are the first two. */
+/** The tile's ⋯. */
 const moreOf = (page: Page, name: Worker) =>
   page
     .getByTestId("tile-tab-bar")
     .filter({ has: page.locator(`[data-tile-tab="${keyOf(name)}"]`) })
     .getByRole("button", { name: /^More for/ });
-const viewRow = (page: Page, view: "chat" | "cli") =>
-  page.getByRole("menuitemcheckbox", { name: view === "chat" ? /^Chat/ : /^CLI/ });
-/** Opens the tile's ⋯ to read or pick a view row, then closes it if the run left it open. */
+/** The tile bar's flip: one icon, the view the tile is not showing; `data-view` is the one it is.
+ *  A bar under 420 px has none, and its ⋯ names the other view instead. */
+const flipOf = (page: Page, name: Worker) =>
+  page
+    .getByTestId("tile-tab-bar")
+    .filter({ has: page.locator(`[data-tile-tab="${keyOf(name)}"]`) })
+    .locator('[data-testid^="chat-cli-flip-"]');
+const otherRow = (page: Page) => page.getByRole("menu").locator("[data-agent-view-row]");
+/** Opens the tile's ⋯ to read or pick, then closes it if the run left it open. */
 async function withMenu(page: Page, name: Worker, run: () => Promise<void>) {
   await moreOf(page, name).click();
   await expect(page.getByRole("menu")).toBeVisible();
@@ -98,23 +103,32 @@ async function withMenu(page: Page, name: Worker, run: () => Promise<void>) {
   if (await page.getByRole("menu").isVisible()) await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
-const pickView = (page: Page, name: Worker, view: "chat" | "cli") =>
-  withMenu(page, name, () => viewRow(page, view).click());
+/** The view the worker's tile shows, read from its flip, or from the ⋯ row naming the other. */
+async function viewOf(page: Page, name: Worker): Promise<"chat" | "cli"> {
+  const flip = flipOf(page, name);
+  if ((await flip.count()) > 0) return (await flip.getAttribute("data-view")) as "chat" | "cli";
+  let other: string | null = null;
+  await withMenu(page, name, async () => {
+    other = await otherRow(page).getAttribute("data-agent-view-row");
+  });
+  return other === "chat" ? "cli" : "chat";
+}
+/** Picks `view` with the flip, or with the ⋯ row in a narrow bar; nothing if it shows already. */
+async function pickView(page: Page, name: Worker, view: "chat" | "cli") {
+  if ((await viewOf(page, name)) === view) return;
+  const flip = flipOf(page, name);
+  if ((await flip.count()) > 0) await flip.getByRole("button").click();
+  else await withMenu(page, name, () => otherRow(page).click());
+}
 const focusTile = (page: Page, name: Worker) =>
   tile(page, name)
     .locator(`[data-tile-tab="${keyOf(name)}"]`)
     .first()
     .click();
 
-/** The worker's tile shows `view`: its ⋯ rows say so, and its composer shows or not. */
+/** The worker's tile shows `view`: its flip (or its ⋯) says so, and its composer shows or not. */
 async function expectView(page: Page, name: Worker, view: "chat" | "cli") {
-  await withMenu(page, name, async () => {
-    await expect(viewRow(page, view)).toHaveAttribute("aria-checked", "true");
-    await expect(viewRow(page, view === "chat" ? "cli" : "chat")).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
-  });
+  await expect.poll(() => viewOf(page, name)).toBe(view);
   const composer = tile(page, name).getByPlaceholder(`Message ${titled(name)}`);
   if (view === "chat") await expect(composer).toBeVisible();
   else await expect(composer).toBeHidden();
@@ -240,7 +254,7 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
   expect(box.width).toBeGreaterThanOrEqual(250);
   expect(box.height).toBeGreaterThanOrEqual(250);
 
-  // The thread's latest message, the composer and the ⋯ (its menu holds the Chat and CLI rows), inside the frame.
+  // The thread's latest message, the composer and the ⋯ (its menu names the other view), inside the frame.
   const inFrame = async (locator: ReturnType<Page["locator"]>) => {
     await expect(locator).toBeVisible();
     const at = (await locator.boundingBox())!;
@@ -253,10 +267,10 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch a
   await composer.fill("Which caller retries twice?");
   await expect(composer).toHaveValue("Which caller retries twice?");
   await inFrame(moreOf(page, "scout"));
-  await expect(page.getByTestId(`chat-cli-switch-${sessionOf("scout")}`)).toHaveCount(0);
+  // Too narrow for the flip: the ⋯ names the other view instead.
+  await expect(flipOf(page, "scout")).toHaveCount(0);
   await withMenu(page, "scout", async () => {
-    await expect(viewRow(page, "chat")).toBeVisible();
-    await expect(viewRow(page, "cli")).toBeVisible();
+    await expect(otherRow(page)).toHaveAttribute("data-agent-view-row", "cli");
   });
 
   // The chat's Dev | Party rooms switch to the room, inside the frame.

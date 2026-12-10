@@ -258,3 +258,76 @@ export function ChatCliSwitch({
     </div>
   );
 }
+
+export type ChatCliFlipProps = Omit<ChatCliSwitchProps, "width" | "iconOnly" | "party">;
+
+/**
+ * A tile bar's Chat | CLI flip: one icon, the view the tab is not showing, in one place whichever
+ * view shows, so it never moves as the person switches. In the chat it is the CLI's icon, with
+ * a dot for the lines it held and the needs ring when the CLI waits on the person; in the CLI it
+ * is the chat's, with its unread count. Its test id names the view it goes to, as the switch's
+ * segments do.
+ */
+export function ChatCliFlip({
+  tabId,
+  mode,
+  onChange,
+  unread,
+  unreadDetail,
+  heldLines,
+  needs,
+  shortcut,
+  pendingCover = null,
+  disabledReason = null,
+}: ChatCliFlipProps) {
+  const to: ChatCliMode = mode === "chat" ? "cli" : "chat";
+  const flagged = mode === "chat" && needs !== null;
+  const held = mode === "chat" && !flagged && heldLines > 0 ? heldLines : 0;
+  const pending = mode === "cli" && !!pendingCover;
+  const name =
+    to === "chat"
+      ? ["Show chat", unread > 0 ? `${unread} unread` : ""].filter(Boolean).join(", ")
+      : flagged
+        ? "Show CLI, input needed"
+        : held > 0
+          ? `Show CLI, ${held} new ${held === 1 ? "line" : "lines"}`
+          : "Show CLI";
+  const keyed = shortcut ? `${name} (${shortcut})` : name;
+  const detail =
+    to === "chat" && unread > 0 && unreadDetail
+      ? `. ${unreadDetail}`
+      : pending
+        ? `. Chat covers this tab when ${pendingCover} is Ready.`
+        : "";
+  const title = `${keyed}${detail}${disabledReason ? `. ${disabledReason}` : ""}`;
+  const Icon = to === "chat" ? MessageSquare : SquareTerminal;
+  return (
+    <div
+      className="ibx-sw"
+      data-icon-only="true"
+      data-view={mode}
+      data-keeps-focus=""
+      data-testid={`chat-cli-flip-${tabId}`}
+    >
+      <button
+        type="button"
+        aria-label={name}
+        title={title}
+        disabled={!!disabledReason}
+        data-testid={`chat-cli-switch-${tabId}-${to}`}
+        data-needs={flagged ? "true" : undefined}
+        data-pending={pending ? "true" : undefined}
+        className="ibx-sw-seg"
+        onClick={() => onChange(to, "pointer")}
+      >
+        <Icon size={14} strokeWidth={1.75} aria-hidden />
+        {to === "chat" && unread > 0 && (
+          <span className="ibx-sw-count" aria-hidden="true">
+            {unread > 99 ? "99+" : unread}
+          </span>
+        )}
+        {held > 0 && <span className="ibx-sw-dot" data-held-dot aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
