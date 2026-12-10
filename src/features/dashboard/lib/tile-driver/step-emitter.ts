@@ -10,7 +10,7 @@ import type { DriveStep, Rect } from "./step-events";
 
 /** `rect` moved from a viewport whose origin sits at `origin` to one at `tile` (both measured in
  *  the same outer viewport): a frame's box made relative to its tile. */
-export function relativeTo(
+function relativeTo(
   rect: Rect,
   origin: { x: number; y: number },
   tile: { x: number; y: number },

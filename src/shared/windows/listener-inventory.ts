@@ -39,6 +39,7 @@ export interface ListenerRow {
 
 // prettier-ignore
 export const LISTENER_INVENTORY: readonly ListenerRow[] = [
+  { file: "features/dashboard/components/verb-confirmation-provider.tsx", event: "verb:confirm-answer", scope: "every-window", why: "settles a confirm sheet the person answered in the agent's question instead; the sheet may be in any window" },
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:action-request", scope: "main-only", why: "runs an agent's app view action in the tile showing it; Rust sends it to main" },
   { file: "features/presence/hooks/use-presence-stream.ts", event: "app:action-event", scope: "main-only", why: "feeds agent presence from the action events; Rust sends them to main" },
   { file: "shared/hooks/use-app-action-bridge.ts", event: "app:settings-changed", scope: "main-only", why: "an instance's settings change reaches its open frames through main, which holds their registry; Rust sends it to main" },

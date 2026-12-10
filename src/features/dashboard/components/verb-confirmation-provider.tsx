@@ -7,6 +7,8 @@ import { useAgentStop } from "@/features/viewer/components/agent-stop-dialog";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { listenScoped } from "@/shared/windows/listen-scoped";
 import { VerbCallDetails } from "./verb-call-details";
 import {
   VerbConfirmationContext,
@@ -112,6 +114,23 @@ export function VerbConfirmationProvider({ children }: { children: ReactNode }) 
     setQueue((pending) => {
       return pending[0] === request ? pending.slice(1) : pending;
     });
+  }, []);
+  // The person answered a request in the agent's question instead (needs-you, the briefing): it
+  // settles as if clicked here. The first answer wins: a request answered already is gone.
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  useEffect(() => {
+    const unlisten = listenScoped<{ confirmId: string; allow: boolean }>(
+      "verb:confirm-answer",
+      "every-window",
+      ({ payload }) => {
+        const asked = queueRef.current.find((r) => r.id === payload.confirmId);
+        if (!asked) return;
+        asked.resolve(payload.allow ? "once" : "cancel");
+        setQueue((pending) => pending.filter((r) => r !== asked));
+      },
+    );
+    return () => void unlisten.then(safeUnlisten).catch(() => {});
   }, []);
   useEffect(() => {
     if (!current) return;
