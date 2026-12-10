@@ -35,6 +35,7 @@ import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
 import { groupRequestIdOf } from "@/features/viewer/lib/tile-group-names";
+import { TileCoverChip } from "./tile-cover-chip";
 import { TileGroupHeader } from "./tile-group-header";
 import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
@@ -83,6 +84,8 @@ export interface TileTabsView {
   onRevealTab?(key: string): void;
   /** `cell`'s group name now, read when its edit opens. */
   groupNameOf?(cell: string): string | null;
+  /** The scope whose tree the cells are, for what a group's spans cover. Unset, no cover chip. */
+  scopeId?: string;
   /** Renames `cell`'s group (an empty name puts the default back); why it can't, else null. */
   onRenameGroup?(cell: string, name: string): string | null;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
@@ -247,7 +250,9 @@ function CellFrame({
         onClose={view.onCloseGroup && (() => view.onCloseGroup?.(cell))}
         // The header drags the whole group, as the bar's empty part does: the same zones.
         onDragPress={onDragPress && ((e) => onDragPress(cell, null, e))}
-      />
+      >
+        {view.scopeId && <TileCoverChip scopeId={view.scopeId} cell={cell} />}
+      </TileGroupHeader>
     ) : null;
   const tabBar = (
     <TileTabBar

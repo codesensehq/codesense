@@ -1,24 +1,36 @@
 // SPDX-License-Identifier: MIT
 /**
  * The spans each scope's tile groups have made (⌃⌘+arrow), newest last, so the opposite arrow
- * gives the last one back exactly. A step keeps the tree before and after it; it gives back only
- * while the scope's tree is still the one it left, so any other change (a drag, a move, a divider,
- * an undo) makes the whole stack stale, and the next read drops it. Kept per scope in local
- * storage, as group names are, so a reload keeps it.
+ * gives the last one back exactly. A step keeps the tree before and after it, and the groups it
+ * covered with their tabs: a covered group is out of the tree, its tabs kept here, its terminals
+ * held and its bodies kept mounted (`coveredTileKeys`). A step gives back while the scope's tree
+ * is still the one it left, sizes aside: a divider moved since keeps it, any other change (a drag,
+ * a move, an undo) makes the whole stack stale. A stale stack gives its covered groups back to
+ * the tree (`releaseStaleSpans`), so none is lost. Kept per scope in local storage, as group names
+ * are, so a reload keeps it.
  */
 import { create } from "zustand";
 
-import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { sameMosaicStructure, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import type { CellTabs } from "@/shared/tiling/tile-host";
+import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
 import type { TileDirection } from "@/shared/tiling/tile-keys";
 
 const STORAGE_KEY = "codesense.tile-span-stack";
 
-/** One span: the group, the way it went, and the trees before and after it. */
+/** A group a span covered, with the tabs it held. */
+export interface CoveredGroup {
+  cell: string;
+  tabs: CellTabs;
+}
+
+/** One span: the group, the way it went, the trees before and after it, and what it covered. */
 export interface SpanStep {
   cell: string;
   way: TileDirection;
   before: MosaicNode;
   after: MosaicNode;
+  covered?: readonly CoveredGroup[];
 }
 
 type StepsByScope = Readonly<Record<string, readonly SpanStep[]>>;
@@ -47,7 +59,7 @@ interface TileSpanStackState {
   set(scopeId: string, steps: readonly SpanStep[]): void;
 }
 
-const useTileSpanStack = create<TileSpanStackState>((set) => ({
+export const useTileSpanStack = create<TileSpanStackState>((set) => ({
   byScope: load(),
   set: (scopeId, steps) =>
     set((s) => {
@@ -66,29 +78,50 @@ const OPPOSITE: Record<TileDirection, TileDirection> = {
   down: "up",
 };
 
-/** Two trees alike, sizes to float noise. */
-function sameTree(a: MosaicNode | null, b: MosaicNode): boolean {
-  if (a === null || a.kind !== b.kind) return false;
-  if (a.kind === "leaf") return a.id === (b as typeof a).id;
-  const s = b as typeof a;
-  return (
-    a.axis === s.axis &&
-    a.children.length === s.children.length &&
-    a.sizes.every((size, i) => Math.abs(size - (s.sizes[i] ?? NaN)) < 1e-6) &&
-    a.children.every((child, i) => sameTree(child, s.children[i]))
-  );
-}
-
-/** `scopeId`'s steps while its tree is still the last one's after; none, dropping them, once it
- *  isn't. */
-function spanStepsOf(scopeId: string, tree: MosaicNode | null): readonly SpanStep[] {
+/** `scopeId`'s steps while its tree is still the last one's after, sizes aside; none once it
+ *  isn't. Reads only: `releaseStaleSpans` drops a stale stack. */
+export function spanStepsOf(scopeId: string, tree: MosaicNode | null): readonly SpanStep[] {
   const steps = useTileSpanStack.getState().byScope[scopeId] ?? [];
   const last = steps.at(-1);
-  if (!last) return [];
-  if (sameTree(tree, last.after)) return steps;
-  useTileSpanStack.getState().set(scopeId, []);
-  return [];
+  return last && sameMosaicStructure(tree, last.after) ? steps : [];
 }
+
+/** Drops `scopeId`'s stack once `tree` is no longer the one its last step left, returning the
+ *  groups it covered, which the caller puts back in the tree. Empty while the stack holds. */
+export function releaseStaleSpans(scopeId: string, tree: MosaicNode | null): CoveredGroup[] {
+  const steps = useTileSpanStack.getState().byScope[scopeId] ?? [];
+  const last = steps.at(-1);
+  if (!last || sameMosaicStructure(tree, last.after)) return [];
+  useTileSpanStack.getState().set(scopeId, []);
+  return steps.flatMap((step) => step.covered ?? []);
+}
+
+/** The groups `cell` of `scopeId` covers now, newest first, with the step that covered each. */
+export function coveredBy(
+  scopeId: string,
+  tree: MosaicNode | null,
+  cell: string,
+): { group: CoveredGroup; step: number }[] {
+  return spanStepsOf(scopeId, tree)
+    .flatMap((step, i) =>
+      step.cell === cell ? (step.covered ?? []).map((group) => ({ group, step: i })) : [],
+    )
+    .reverse();
+}
+
+/** Every tab key of every covered group, in every scope: they stay open, so nothing returns them
+ *  to a tray or lets the keep-alive unload them. */
+export function coveredTileKeys(): Set<string> {
+  const keys = new Set<string>();
+  for (const steps of Object.values(useTileSpanStack.getState().byScope))
+    for (const step of steps)
+      for (const group of step.covered ?? []) {
+        for (const key of group.tabs.keys) keys.add(key);
+      }
+  return keys;
+}
+
+registerKeepPredicate((key) => coveredTileKeys().has(key));
 
 /** The step the arrow `way` on group `cell` gives back: the last one, when it is `cell`'s and
  *  went the opposite way. */
@@ -108,10 +141,10 @@ export function pushSpanStep(scopeId: string, step: SpanStep): void {
   useTileSpanStack.getState().set(scopeId, [...steps, step]);
 }
 
-/** Drops `scopeId`'s last step, once given back. */
-export function popSpanStep(scopeId: string): void {
+/** Drops `scopeId`'s steps from `from` on, once given back: the last one by default. */
+export function popSpanStep(scopeId: string, from?: number): void {
   const steps = useTileSpanStack.getState().byScope[scopeId] ?? [];
-  useTileSpanStack.getState().set(scopeId, steps.slice(0, -1));
+  useTileSpanStack.getState().set(scopeId, steps.slice(0, from ?? steps.length - 1));
 }
 
 /** Tests: an empty stack in every scope. */

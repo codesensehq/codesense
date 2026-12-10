@@ -245,6 +245,7 @@ export function useCellTabs(
       },
       ...(scopeId
         ? {
+            scopeId,
             groupNameOf: (cell: string) => groupNameOfTile(scopeId, cell),
             onRenameGroup: (cell: string, name: string) => {
               const done = renameTileGroup(scopeId, cell, name);

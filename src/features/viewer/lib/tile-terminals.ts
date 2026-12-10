@@ -62,6 +62,7 @@ import {
 import type { SessionListRow } from "./cli-workspace/transport/terminal-session-source";
 
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import { coveredTileKeys } from "./tile-span-stack";
 
 /** A terminal moved into a tile, by its team and session. */
 export interface TiledTerminal {
@@ -252,6 +253,8 @@ export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null):
     ...movingTileKeys,
     // A minimized group keeps its terminals running, parked in the bottom bar.
     ...minimizedTileKeys(),
+    // So does a group a span covers, hidden under it.
+    ...coveredTileKeys(),
   ]);
   for (const orphan of orphanedTiledTerminals(s, held, rows))
     if (!endingTileKeys.has(orphan.tabId)) void returnToTray(orphan);
