@@ -10,6 +10,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { parse } from "yaml";
 
+import { hasMod, type ModifierState } from "@/shared/lib/shortcuts/keystroke";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { tileKeyOf, tileRefOfKey, type AppTileRef } from "@/shared/tiling/tile-kinds";
@@ -196,11 +197,6 @@ export function useAppTileReloads(key: string): number {
 }
 
 /** Whether a key is ⌘R (Ctrl+R elsewhere), with no Shift or Alt. */
-export const isReloadChord = (key: {
-  key: string;
-  metaKey?: boolean;
-  ctrlKey?: boolean;
-  shiftKey?: boolean;
-  altKey?: boolean;
-}): boolean =>
-  !!(key.metaKey || key.ctrlKey) && !key.shiftKey && !key.altKey && key.key.toLowerCase() === "r";
+export const isReloadChord = (
+  key: { key: string; shiftKey?: boolean; altKey?: boolean } & ModifierState,
+): boolean => hasMod(key) && !key.shiftKey && !key.altKey && key.key.toLowerCase() === "r";
