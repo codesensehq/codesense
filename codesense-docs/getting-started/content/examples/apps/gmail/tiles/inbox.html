@@ -170,6 +170,8 @@
       // ---- State ----
       const messages = new Map(); // id → message
       const threadMessages = new Map(); // threadId → message ids, oldest first, from the thread read
+      const partialThreads = new Set(); // threads whose full read failed or parsed empty
+      const threadRead = new Map(); // threadId → the newest list date when its full thread was read
       let found = []; // message ids of the current search, in answer order
       let nextToken = null;
       const view = { query: "", label: "inbox", tab: "important", thread: null, message: null, view: "list" };
@@ -195,9 +197,13 @@
         if (answer?.status === "error") {
           // A server that needs the address says so in its message; nothing else is shown.
           if (!userEmail() && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
+          if (/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(String(answer.message || ""))) throw new ReadError("busy");
           throw new ReadError(String(answer.error || "upstream"));
         }
-        if (answer?.isError) throw new ReadError("upstream");
+        if (answer?.isError) {
+          const said = (answer.content || []).map((c) => c?.text || "").join(" ");
+          throw new ReadError(/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(said) ? "busy" : "upstream");
+        }
         return (answer?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
       }
 
@@ -255,8 +261,79 @@
             else current[key] = h[2].trim();
           } else if (part === "body") current.bodyLines.push(line);
           else {
-            const a = /^-\s*(.+?)\s*\(([^,]+),\s*(\d+)\s*bytes\)\s*$/.exec(line.trim());
-            if (a) current.attachments.push(`${a[1]}|${a[2].trim()}|${a[3]}`);
+            const a = attachmentOf(line);
+            if (a) current.attachments.push(a);
+          }
+        }
+        finish();
+        return out;
+      }
+      /** One attachment line as "name|mime|bytes": workspace-mcp's "1. name (mime, 12.3 KB)", or
+       *  "- name (mime, 12345 bytes)". Its "Attachment ID:" and download lines are skipped. */
+      function attachmentOf(line) {
+        const a = /^(?:-|\d+\.)\s*(.+?)\s*\(([^,()]+),\s*([\d.]+)\s*(bytes|KB)\)/.exec(line.trim());
+        if (!a) return null;
+        const bytes = a[4] === "KB" ? Math.round(Number(a[3]) * 1024) : Number(a[3]);
+        return `${a[1]}|${a[2].trim()}|${bytes}`;
+      }
+      /** A thread answer (get_gmail_thread_content, text bodies): a header with the thread's
+       *  Subject and its message count, then one "=== Message N ===" block per message with
+       *  headers, a blank line, the body, and any "--- ATTACHMENTS ---". It names no Gmail message
+       *  ids. A block starts only at the next number in order and within the count, so a line in
+       *  a body cannot start a message of its own. */
+      function parseThread(text) {
+        const lines = String(text).split("\n");
+        let threadSubject = "";
+        let total = Infinity;
+        let i = 0;
+        for (; i < lines.length && !/^=== Message \d+/.test(lines[i]); i++) {
+          const subject = /^Subject:\s*(.*)$/.exec(lines[i]);
+          if (subject && !threadSubject) threadSubject = subject[1].trim();
+          const count = /^Messages:\s*(\d+)/.exec(lines[i]);
+          if (count) total = Number(count[1]);
+        }
+        const out = [];
+        let cur = null;
+        let part = "head";
+        const finish = () => {
+          if (!cur) return;
+          cur.body = bodyText(cur.bodyLines.join("\n").trim());
+          delete cur.bodyLines;
+          out.push(cur);
+          cur = null;
+        };
+        const people = (value) => (/^\[not present/.test(value.trim()) ? [] : list(value));
+        for (; i < lines.length; i++) {
+          const line = lines[i];
+          const start = /^=== Message (\d+)\b[^=]*===\s*$/.exec(line);
+          const next = out.length + (cur ? 2 : 1);
+          if (start && Number(start[1]) === next && next <= total) {
+            finish();
+            cur = { n: next, from: "", to: [], cc: [], date: "", subject: threadSubject, attachments: [], bodyLines: [] };
+            part = "head";
+            continue;
+          }
+          if (!cur) continue;
+          if (part === "head") {
+            if (line.trim() === "") {
+              part = "body";
+              continue;
+            }
+            const h = /^(From|To|Cc|Date|Subject):\s*(.*)$/.exec(line.trim());
+            if (!h) continue;
+            const key = h[1].toLowerCase();
+            if (key === "to" || key === "cc") cur[key] = people(h[2]);
+            else cur[key] = h[2].trim();
+            continue;
+          }
+          if (line.trim() === "--- ATTACHMENTS ---") {
+            part = "attachments";
+            continue;
+          }
+          if (part === "body") cur.bodyLines.push(line);
+          else {
+            const a = attachmentOf(line);
+            if (a) cur.attachments.push(a);
           }
         }
         finish();
@@ -412,7 +489,8 @@
           .map((id) => messages.get(id))
           .filter(Boolean)
           .sort((a, b) => time(a.date) - time(b.date));
-        const head = el("div", "thead", msgs[msgs.length - 1]?.subject || "(no subject)");
+        const row = shown.find((r) => r.id === view.thread);
+        const head = el("div", "thead", msgs[msgs.length - 1]?.subject || row?.subject || "(no subject)");
         if (canCall && msgs.length) {
           const reply = el("button", "", "Reply");
           reply.type = "button";
@@ -421,6 +499,8 @@
           head.append(reply);
         }
         pane.append(head);
+        if (partialThreads.has(view.thread))
+          pane.append(el("p", "empty", "Couldn't load the full thread. Showing what the list has."));
         for (const m of msgs) {
           const box = el("article", m.id === view.message ? "msg hl" : "msg");
           box.dataset.id = m.id;
@@ -470,10 +550,11 @@
           "needs-login": `Log in to Gmail: ask an agent to run mcp_login ${SERVER}, then press Refresh.`,
           "tool-refused": `The hub refused a Gmail read tool. List ${TOOLS} in the ${SERVER} entry's read_tools, then press Refresh.`,
           timeout: "Gmail did not answer in time. The tile tries again in a minute, or press Refresh.",
+          busy: "Gmail is busy, retrying shortly.",
           upstream: "Gmail answered with an error. Press Refresh to try again.",
         };
         line.dataset.state = kind;
-        line.dataset.tone = ["loading", "ok", "empty"].includes(kind) ? "info" : "problem";
+        line.dataset.tone = ["loading", "ok", "empty", "busy"].includes(kind) ? "info" : "problem";
         line.textContent = words[kind] ?? words.upstream;
       }
 
@@ -518,20 +599,37 @@
       // ---- Actions ----
       let generation = 0;
       const searchQuery = () => [LABEL_QUERY[view.label] || LABEL_QUERY.inbox, view.query.trim()].filter(Boolean).join(" ");
+      /** Headers for list rows the tile does not hold yet: metadata only, never bodies (Gmail
+       *  quota: a full read costs three times a metadata one). Bodies come with the thread, when
+       *  it is opened. */
       async function fetchMessages(ids) {
-        for (let i = 0; i < ids.length; i += BATCH) {
-          const chunk = ids.slice(i, i + BATCH);
-          const text = await read("get_gmail_messages_content_batch", { message_ids: chunk, format: "full" });
+        const missing = [...new Set(ids)].filter((id) => !messages.has(id));
+        for (let i = 0; i < missing.length; i += BATCH) {
+          const chunk = missing.slice(i, i + BATCH);
+          const text = await read("get_gmail_messages_content_batch", { message_ids: chunk, format: "metadata" });
           for (const [id, m] of parseMessages(text, new Set(chunk))) messages.set(id, m);
         }
         applyFlags();
+      }
+      /** The flag searches: unread, starred and important, plus one per focus label, since the
+       *  batch answer lists no labels. A category label ("category_forums") is searched as
+       *  category:forums, any other as label:<name>. */
+      function flagQueries() {
+        const out = { ...FLAGS };
+        for (const raw of settings.focusLabels) {
+          const name = String(raw).trim();
+          if (!name) continue;
+          const category = /^category_(\w+)$/i.exec(name);
+          out[name.toUpperCase()] = `in:inbox ${category ? `category:${category[1].toLowerCase()}` : `label:${name.replace(/\s+/g, "-")}`}`;
+        }
+        return out;
       }
       /** Which messages are unread, starred and important now, by flag; null for a flag whose
        *  search failed. A capped answer only adds flags, it never clears one. */
       async function readFlags() {
         const out = {};
         await Promise.all(
-          Object.entries(FLAGS).map(async ([flag, query]) => {
+          Object.entries(flagQueries()).map(async ([flag, query]) => {
             try {
               const { ids, token } = parseSearch(await read("search_gmail_messages", { query, page_size: FLAG_CAP }));
               out[flag] = { ids: new Set(ids.map((x) => x.id)), capped: Boolean(token) || ids.length >= FLAG_CAP };
@@ -566,6 +664,13 @@
           await fetchMessages(ids.map((x) => x.id));
           if (mine !== generation) return;
           if (flagged) flags = flagged;
+          // The batch answer lists no labels: a message an in:inbox or in:sent search found has it.
+          const tag = { inbox: "INBOX", sent: "SENT" }[view.label];
+          if (tag)
+            for (const x of ids) {
+              const m = messages.get(x.id);
+              if (m && !m.labels.includes(tag)) m.labels = [...m.labels, tag];
+            }
           applyFlags();
           for (const x of ids) if (x.threadId && messages.has(x.id) && !messages.get(x.id).threadId) messages.get(x.id).threadId = x.threadId;
           found = more ? [...new Set([...found, ...ids.map((x) => x.id)])] : ids.map((x) => x.id);
@@ -574,12 +679,21 @@
           renderList();
           if (view.thread) renderThread();
           say(found.length ? "ok" : "empty");
+          backoffMs = 0;
         } catch (error) {
           if (mine !== generation) return;
           say(error.kind || "upstream");
+          if (error.kind === "busy") {
+            // Back off: double the wait each time, up to ten minutes; the rows stay as they are.
+            backoffMs = Math.min(Math.max(backoffMs * 2, 15_000), 600_000);
+            clearTimeout(retry);
+            retry = setTimeout(() => void search(), backoffMs);
+          }
         }
         await publish();
       }
+      let backoffMs = 0;
+      let retry;
       async function openThread(threadId, messageId = null) {
         view.thread = threadId;
         view.message = messageId;
@@ -587,18 +701,60 @@
         document.body.dataset.view = "thread";
         renderList();
         renderThread();
+        // A thread is read once and kept; it is read again only when the list shows a newer
+        // message in it (Gmail quota: a full thread read is the costliest call the tile makes).
+        const newest = Math.max(0, ...[...messages.values()].filter((m) => m.threadId === threadId).map((m) => time(m.date)));
+        if (threadMessages.has(threadId) && (threadRead.get(threadId) ?? -1) >= newest) {
+          if (messageId && threadMessages.get(threadId).includes(messageId)) view.message = messageId;
+          else if (!view.message) view.message = threadMessages.get(threadId).at(-1) || null;
+          renderThread();
+          await publish();
+          $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });
+          return;
+        }
         try {
           const text = await read("get_gmail_thread_content", { thread_id: threadId });
           if (view.thread !== threadId) return;
-          const wanted = new Set([...text.matchAll(/^Message ID:\s*([A-Za-z0-9_-]+)\s*$/gm)].map((m) => m[1]));
-          const parsed = parseMessages(text, wanted);
-          for (const [id, m] of parsed) messages.set(id, { ...m, threadId: m.threadId || threadId });
-          applyFlags();
-          threadMessages.set(threadId, [...parsed.keys()]);
-          if (!view.message) view.message = [...parsed.keys()].pop() || null;
+          const parsed = parseThread(text);
+          if (!parsed.length) {
+            // Never replace what the list already shows with an empty parse.
+            partialThreads.add(threadId);
+          } else {
+            // The thread answer names no message ids: match each message to one the list already
+            // has by sender and time, and give the rest a stable id within the thread.
+            const known = [...messages.values()].filter((m) => (m.threadId || m.id) === threadId);
+            const ids = [];
+            for (const p of parsed) {
+              const match = known.find((k) => !ids.includes(k.id) && time(k.date) === time(p.date) && addressOf(k.from) === addressOf(p.from));
+              const id = match?.id || `${threadId}-${p.n}`;
+              const prev = messages.get(id);
+              messages.set(id, {
+                id,
+                threadId,
+                from: p.from || prev?.from || "",
+                to: p.to.length ? p.to : prev?.to || [],
+                cc: p.cc.length ? p.cc : prev?.cc || [],
+                date: p.date || prev?.date || "",
+                subject: p.subject || prev?.subject || "",
+                labels: prev?.labels || [],
+                attachments: p.attachments.length ? p.attachments : prev?.attachments || [],
+                body: p.body || prev?.body || "",
+              });
+              ids.push(id);
+            }
+            partialThreads.delete(threadId);
+            threadMessages.set(threadId, ids);
+            threadRead.set(threadId, newest);
+            applyFlags();
+            if (!view.message || !ids.includes(view.message)) view.message = messageId && ids.includes(messageId) ? messageId : ids[ids.length - 1];
+          }
           renderThread();
           say("ok");
         } catch (error) {
+          if (view.thread === threadId) {
+            partialThreads.add(threadId);
+            renderThread();
+          }
           say(error.kind || "upstream");
         }
         await publish();
@@ -662,7 +818,7 @@
         settings.focusSenders = Array.isArray(settings.focusSenders) ? settings.focusSenders : [];
         if (userEmail() !== String(prev.userEmail || USER_EMAIL || "").trim()) me = userEmail().toLowerCase();
         const label = LABEL_QUERY[settings.filter] ? settings.filter : DEFAULTS.filter;
-        const labelChanged = label !== view.label;
+        const labelChanged = label !== view.label || JSON.stringify(settings.focusLabels) !== JSON.stringify(prev.focusLabels);
         view.label = label;
         $("label").value = label;
         setTab(SORT_TAB[settings.sort] || SORT_TAB[DEFAULTS.sort]);
@@ -880,11 +1036,12 @@
 
       // ---- Always current: on open, on Refresh, and every minute while visible ----
       const tick = setInterval(() => {
-        if (!document.hidden) void search();
+        if (!document.hidden && !backoffMs) void search();
       }, REFRESH_MS);
       cs?.onTeardown?.(() => {
         clearInterval(tick);
         clearTimeout(debounce);
+        clearTimeout(retry);
         for (const off of offs) if (typeof off === "function") off();
       });
       renderThread();
