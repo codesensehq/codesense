@@ -81,6 +81,7 @@ import {
   shiftFocusedTab,
   stepFocusedTab,
   moveFocusedGroupToward,
+  spanFocusedGroupToward,
   tileKeysOn,
   toggleFocusedGroupExpand,
   toggleTileExpand,
@@ -247,6 +248,8 @@ const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
 const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
 /** The id of a move of the focused tile group toward a side. */
 const moveTileGroupActionId = (dir: string): string => `viewer.move-tile-group-${dir}`;
+/** The id of a span of the focused tile group toward a side. */
+const spanTileGroupActionId = (dir: string): string => `viewer.span-tile-group-${dir}`;
 
 /** Full width for ←/→, full height for ↑/↓: either arrow of an axis toggles the same view. */
 const FULL_TILE_VIEWS = FOCUS_PANE_DIRECTIONS.map(({ dir, arrow, label }) => {
@@ -1278,6 +1281,24 @@ const shortcutActions: readonly ShortcutAction[] = [
       },
     }),
   ),
+  // ⌃⌘+arrow: the focused tile group spans one band that way, like a table cell's colspan, or
+  // gives back its last span the other way. Tiles on and macOS only, where ⌃ held with ⌘ is a
+  // chord.
+  ...FOCUS_PANE_DIRECTIONS.map(
+    ({ dir, arrow, label }): ShortcutAction => ({
+      id: spanTileGroupActionId(dir),
+      label: `Span Tile Group ${label}`,
+      menuPath: ["Go", `Span Tile Group ${label}`],
+      defaultKeystroke: `Ctrl+CmdOrCtrl+${arrow}`,
+      scope: "team",
+      windowScope: "focused",
+      satellite: shellRunsHere,
+      available: tileKeysOn,
+      run: () => {
+        spanFocusedGroupToward(dir);
+      },
+    }),
+  ),
   // ⌥⌘=: every tile evens out. Tiles on only.
   {
     id: "viewer.even-out-tiles",
@@ -2028,6 +2049,7 @@ export const NAV_AXES: readonly NavAxis[] = [
     label: "Tile Layout",
     actionIds: [
       ...FOCUS_PANE_DIRECTIONS.map((d) => moveTileGroupActionId(d.dir)),
+      ...FOCUS_PANE_DIRECTIONS.map((d) => spanTileGroupActionId(d.dir)),
       "viewer.even-out-tiles",
       ...FULL_TILE_VIEWS.map((v) => v.id),
       "viewer.close-tile",

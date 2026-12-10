@@ -599,6 +599,13 @@
     "pending": true
   },
   {
+    "id": "tile.spanKey",
+    "gesture": "Span a tile group a band that way by key or its menu, or give it back",
+    "verb": "tile_span",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
     "id": "sizes.evenOut",
     "gesture": "Even out the tile sizes",
     "verb": "group_arrange",

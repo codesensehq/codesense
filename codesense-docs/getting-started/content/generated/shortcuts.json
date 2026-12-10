@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-10T18:56:47.326Z",
+  "generatedAt": "2026-12-10T19:20:23.412Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 102,
+  "totalCount": 106,
   "groups": [
     {
       "slug": "global",
@@ -401,6 +401,30 @@
           "id": "viewer.move-tile-group-down",
           "label": "Move Tile Group Down",
           "mac": "⌃⌘⌥↓",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-left",
+          "label": "Span Tile Group Left",
+          "mac": "⌃⌘←",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-right",
+          "label": "Span Tile Group Right",
+          "mac": "⌃⌘→",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-up",
+          "label": "Span Tile Group Up",
+          "mac": "⌃⌘↑",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.span-tile-group-down",
+          "label": "Span Tile Group Down",
+          "mac": "⌃⌘↓",
           "menu": "(not in menu)"
         },
         {
