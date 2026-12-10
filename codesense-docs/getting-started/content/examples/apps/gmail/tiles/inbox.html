@@ -101,6 +101,7 @@
       <div role="tablist" aria-label="Show">
         <button type="button" role="tab" id="tab-important" data-tab="important" aria-selected="true">Important</button>
         <button type="button" role="tab" id="tab-everything" data-tab="everything" aria-selected="false">Everything</button>
+        <button type="button" role="tab" id="tab-unread" data-tab="unread" aria-selected="false">Unread first</button>
       </div>
     </div>
     <div class="panes">
@@ -133,10 +134,17 @@
       window.codesense?.ready?.();
 
       // ---- Settings ----
-      // Your Gmail address. Optional: when empty, the tile takes the address most inbox mail is
-      // sent to. It decides "to you" for the important rule, and is passed to workspace-mcp
-      // tools that ask for it.
+      // Your Gmail address, for a CodeSense build without tile settings; with them, set userEmail
+      // in this tile's settings instead. Optional: when empty, the tile takes the address most
+      // inbox mail is sent to. It decides "to you" for the important rule, and is passed to
+      // workspace-mcp tools that ask for it.
       const USER_EMAIL = "";
+      // This tile instance's settings (app.yaml declares them), with the declared defaults.
+      const DEFAULTS = { focusLabels: [], focusSenders: [], filter: "inbox", sort: "important-first", userEmail: "" };
+      const SORT_TAB = { "important-first": "important", newest: "everything", "unread-first": "unread" };
+      const TAB_SORT = Object.fromEntries(Object.entries(SORT_TAB).map(([sort, tab]) => [tab, sort]));
+      let settings = { ...DEFAULTS };
+      const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
       const PAGE_SIZE = 25;
       const BATCH = 25;
       const SEARCH_DEBOUNCE_MS = 400;
@@ -166,7 +174,7 @@
       let nextToken = null;
       const view = { query: "", label: "inbox", tab: "important", thread: null, message: null, view: "list" };
       let shown = []; // the thread rows in the DOM, in order
-      let me = USER_EMAIL.toLowerCase();
+      let me = userEmail().toLowerCase();
 
       // ---- Reading Gmail through the app ----
       class ReadError extends Error {
@@ -175,7 +183,7 @@
           this.kind = kind;
         }
       }
-      const withUser = (args) => (USER_EMAIL ? { ...args, user_google_email: USER_EMAIL } : args);
+      const withUser = (args) => (userEmail() ? { ...args, user_google_email: userEmail() } : args);
       async function read(tool, args) {
         if (!cs?.app?.read) throw new ReadError("no-bridge");
         let answer;
@@ -186,7 +194,7 @@
         }
         if (answer?.status === "error") {
           // A server that needs the address says so in its message; nothing else is shown.
-          if (!USER_EMAIL && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
+          if (!userEmail() && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
           throw new ReadError(String(answer.error || "upstream"));
         }
         if (answer?.isError) throw new ReadError("upstream");
@@ -276,17 +284,30 @@
       const toYou = (m) => Boolean(me) && [...m.to, ...m.cc].some((who) => addressOf(who) === me);
       /** The inbox owner, when not set: the address most inbox mail is sent to. */
       function inferMe() {
-        if (USER_EMAIL) return;
+        if (userEmail()) {
+          me = userEmail().toLowerCase();
+          return;
+        }
         const counts = new Map();
         for (const m of messages.values())
           if (m.labels.includes("INBOX")) for (const who of m.to) counts.set(addressOf(who), (counts.get(addressOf(who)) || 0) + 1);
         me = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
       }
       /** Why a thread is important, or "" when it is not. */
+      /** Whether `address` matches a focus sender: the whole address, or a domain ("example.com"
+       *  or "@example.com") it is at. */
+      const focusSender = (address) =>
+        settings.focusSenders.some((want) => {
+          const w = String(want).trim().toLowerCase().replace(/^@/, "");
+          return w && (address === w || address.endsWith(`@${w}`) || address.endsWith(`.${w}`));
+        });
       function whyOf(thread) {
         if (thread.labels.includes("STARRED")) return "starred";
-        if (thread.labels.includes("IMPORTANT")) return "Gmail: important";
         const inbound = thread.msgs.filter((m) => addressOf(m.from) !== me);
+        if (inbound.some((m) => focusSender(addressOf(m.from)))) return "focus sender";
+        const focusLabel = settings.focusLabels.find((l) => thread.labels.includes(String(l).toUpperCase()));
+        if (focusLabel) return `label: ${String(focusLabel).toLowerCase()}`;
+        if (thread.labels.includes("IMPORTANT")) return "Gmail: important";
         const newest = inbound[inbound.length - 1];
         if (thread.unread && newest && fromPerson(newest) && toYou(newest)) return "unread, to you";
         return "";
@@ -327,6 +348,7 @@
         for (const row of rows) row.important = Boolean(row.why);
         const newestFirst = (a, b) => time(b.date) - time(a.date) || (a.id < b.id ? -1 : 1);
         if (view.tab === "everything") return rows.sort(newestFirst);
+        if (view.tab === "unread") return rows.sort((a, b) => Number(b.unread) - Number(a.unread) || newestFirst(a, b));
         return [...rows.filter((r) => r.important).sort(newestFirst), ...rows.filter((r) => !r.important).sort(newestFirst)];
       }
 
@@ -344,7 +366,7 @@
         shown = threads();
         const ul = $("list");
         ul.replaceChildren();
-        let dividerDone = view.tab === "everything";
+        let dividerDone = view.tab !== "important";
         shown.forEach((row, i) => {
           if (!dividerDone && !row.important) {
             dividerDone = true;
@@ -442,7 +464,7 @@
           ok: "",
           empty: view.query ? "No mail matches this search." : "Nothing here.",
           "no-bridge": "Open this tile in CodeSense.",
-          "needs-email": "The Gmail server asks for your address: set USER_EMAIL at the top of tiles/inbox.html.",
+          "needs-email": "The Gmail server asks for your address: set userEmail in this tile's settings.",
           "not-granted": "This tile reads Gmail only from apps/gmail/ in your Private content. See the app's README.",
           "unknown-server": `No hub entry named ${SERVER}. Add your workspace-mcp server, or change server in app.yaml.`,
           "needs-login": `Log in to Gmail: ask an agent to run mcp_login ${SERVER}, then press Refresh.`,
@@ -462,6 +484,7 @@
         query: view.query,
         selection: { thread: view.thread, message: view.message },
         scrollAnchor: view.message || view.thread || shown[0]?.id || null,
+        settings: { focusLabels: settings.focusLabels, focusSenders: settings.focusSenders, filter: settings.filter, sort: settings.sort },
         compose: draft.open
           ? { draftId: draft.id, threadId: draft.threadId, to: draft.to, cc: draft.cc, subject: draft.subject, body: draft.body, status: draft.status, by: draft.by }
           : null,
@@ -598,17 +621,52 @@
           void search();
         }, SEARCH_DEBOUNCE_MS);
       });
+      // The label filter and the sort are this instance's settings: a change is saved, and every
+      // open frame of the instance (and an agent's tile_settings) applies it through onSettings.
+      const canSettle = typeof cs?.app?.setSettings === "function";
+      // Values this tile saved whose own change event has not come back yet. An earlier event can
+      // still carry the old value; until ours arrives, the tile keeps what the person just chose.
+      const pendingLocal = {};
+      function saveSetting(patch) {
+        if (!canSettle) return;
+        Object.assign(pendingLocal, patch);
+        cs.app.setSettings(patch).catch(() => {
+          for (const key of Object.keys(patch)) delete pendingLocal[key];
+        });
+      }
       $("label").addEventListener("change", () => {
         view.label = $("label").value;
+        saveSetting({ filter: view.label });
         void search();
       });
       for (const tab of document.querySelectorAll("[role=tab]"))
-        tab.addEventListener("click", () => setTab(tab.dataset.tab));
+        tab.addEventListener("click", () => {
+          setTab(tab.dataset.tab);
+          saveSetting({ sort: TAB_SORT[tab.dataset.tab] });
+        });
       function setTab(tab) {
         view.tab = tab;
         for (const t of document.querySelectorAll("[role=tab]")) t.setAttribute("aria-selected", String(t.dataset.tab === tab));
         renderList();
         void publish();
+      }
+      /** Applies the instance's settings; a new filter reads Gmail again, anything else redraws. */
+      function applySettings(next, { read = true } = {}) {
+        const prev = settings;
+        settings = { ...DEFAULTS, ...(next || {}) };
+        for (const [key, value] of Object.entries(pendingLocal)) {
+          if (JSON.stringify(settings[key]) === JSON.stringify(value)) delete pendingLocal[key];
+          else settings[key] = value;
+        }
+        settings.focusLabels = Array.isArray(settings.focusLabels) ? settings.focusLabels : [];
+        settings.focusSenders = Array.isArray(settings.focusSenders) ? settings.focusSenders : [];
+        if (userEmail() !== String(prev.userEmail || USER_EMAIL || "").trim()) me = userEmail().toLowerCase();
+        const label = LABEL_QUERY[settings.filter] ? settings.filter : DEFAULTS.filter;
+        const labelChanged = label !== view.label;
+        view.label = label;
+        $("label").value = label;
+        setTab(SORT_TAB[settings.sort] || SORT_TAB[DEFAULTS.sort]);
+        if (read && labelChanged) void search();
       }
       $("refresh").addEventListener("click", () => void search());
       $("more").addEventListener("click", () => void search({ more: true }));
@@ -717,7 +775,7 @@
         setStatus("saving");
         let answer;
         try {
-          answer = await cs.app.call("gmail.draft", args, "save the draft shown in the Gmail tile");
+          answer = await cs.app?.call?.("gmail.draft", args, "save the draft shown in the Gmail tile");
         } catch {
           answer = null;
         }
@@ -744,7 +802,7 @@
         void publish();
         let answer;
         try {
-          answer = await cs.app.call("gmail.send", { draftId: draft.id }, "send the draft shown in the Gmail tile");
+          answer = await cs.app?.call?.("gmail.send", { draftId: draft.id }, "send the draft shown in the Gmail tile");
         } catch {
           answer = null;
         }
@@ -830,7 +888,17 @@
         for (const off of offs) if (typeof off === "function") off();
       });
       renderThread();
-      void search();
+      async function start() {
+        if (typeof cs?.app?.settings === "function") {
+          try {
+            const answer = await cs.app.settings();
+            if (answer?.status === "ok") applySettings(answer.settings, { read: false });
+          } catch {}
+          if (typeof cs.app.onSettings === "function") offs.push(cs.app.onSettings((next) => applySettings(next)));
+        }
+        await search();
+      }
+      void start();
     </script>
   </body>
 </html>

@@ -19,6 +19,18 @@ nothing is ever sent that was not first a draft you could see. Archive and label
   Sent filter. Keys: `j` and `k` or the arrows move, Enter opens, Esc goes back, `/` searches.
 - It reads Gmail when it opens, when you press Refresh, and every minute while it is visible.
 
+## Settings
+
+Each inbox tile keeps its own settings, kept on your Mac outside every repo. You, or an agent
+with `tile_settings`, can change them:
+
+- `focusSenders`: addresses or domains (`ada@example.com`, `example.com`) whose mail is always
+  important.
+- `focusLabels`: Gmail labels whose threads are always important.
+- `filter`: `inbox`, `unread` or `sent`. The label menu saves it.
+- `sort`: `important-first`, `newest` or `unread-first`. The tabs save it.
+- `userEmail`: your Google address, for a server that asks for it.
+
 ## Install
 
 1. Set up the `workspace-mcp` Google Workspace server as a hub entry with the id
@@ -29,8 +41,8 @@ nothing is ever sent that was not first a draft you could see. Archive and label
    `get_gmail_thread_content` and `list_gmail_labels`.
 3. Copy this folder to `apps/gmail/` in your **Private** content (or ask an agent to), then open
    `apps/gmail/tiles/inbox.html` as a tile.
-4. Optional: set `USER_EMAIL` at the top of the tile. Set it when the tile says the server asks
-   for your address (a multi-user `workspace-mcp` setup). Without it, the tile takes the address
+4. Optional: set `userEmail` in the tile's settings when the tile says the server asks for your
+   address (a multi-user `workspace-mcp` setup). Without it, the tile takes the address
    most of your inbox mail is sent to.
 
 It uses the same `google-workspace` server and tools as the Gmail sync dashboard, so a server

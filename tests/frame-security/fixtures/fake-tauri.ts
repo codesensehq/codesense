@@ -69,6 +69,11 @@ export type FakeTauriOptions = {
    *  `appReads`. Omitted, every call answers `not-granted`. `app_cancel` answers ok and is
    *  recorded in `window.calls`; the fake has no hold, so a call answers at once. */
   appCalls?: FakeMcpServer["calls"];
+  /** An app tile instance's saved settings (`app.settings`), and the declared defaults they are
+   *  merged with. `app.setSettings` merges a patch (`null` clears a key back to its default) and
+   *  hands the effective settings to `appSettingsChanged`, as the engine's change event does. */
+  appSettings?: Record<string, unknown>;
+  appSettingsDefaults?: Record<string, unknown>;
 };
 
 export type FakeMcpServer = {
@@ -169,6 +174,18 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
   };
   const inboxMessages = () =>
     topics.inbox.filter((row): row is InboxFixtureRow => row.rowType === "message");
+  // An app tile instance's settings: what was saved, over the declared defaults.
+  const savedSettings: Record<string, unknown> = { ...(options.appSettings ?? {}) };
+  const effectiveSettings = () => ({ ...(options.appSettingsDefaults ?? {}), ...savedSettings });
+  const setAppSettings = (patch: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null) delete savedSettings[key];
+      else savedSettings[key] = value;
+    }
+    const settings = effectiveSettings();
+    api.appSettingsChanged?.(settings);
+    return settings;
+  };
   const emit = (event: string, payload: unknown) => {
     for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
   };
@@ -216,6 +233,7 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
     }
   };
   api.emit = emit;
+  api.setAppSettings = setAppSettings;
   /** The committed inbox change, naming the rows the projection pass touched (none: a
    *  change that names no rows). */
   const inboxChanged = (team: unknown, messageIds: number[]) =>
@@ -374,6 +392,8 @@ export function installFakeTauri(options: FakeTauriOptions = {}) {
         return rule.results[Math.min(taken, rule.results.length - 1)];
       }
       if (command === "app_cancel") return { status: "ok", cancelled: false };
+      if (command === "app_settings") return { status: "ok", settings: effectiveSettings() };
+      if (command === "app_set_settings") return { status: "ok", settings: setAppSettings(args.patch ?? {}) };
       if (command === "app_view")
         return { status: "ok", rows: args.view?.rows?.length ?? 0, cached: 0 };
       if (command === "run_read_list") return options.runs ?? [];

@@ -246,7 +246,7 @@ for (const [kind, words] of [
   });
 }
 
-test("state line: a server that needs the address asks for USER_EMAIL", async ({ mountPane }) => {
+test("state line: a server that needs the address asks for userEmail", async ({ mountPane }) => {
   const reads = Object.fromEntries(
     READ_TOOLS.map((tool) => [
       tool,
@@ -256,7 +256,7 @@ test("state line: a server that needs the address asks for USER_EMAIL", async ({
   const pane = await mount(mountPane, reads);
   const state = pane.frame.locator("#state");
   await expect(state).toHaveAttribute("data-state", "needs-email");
-  await expect(state).toContainText("USER_EMAIL");
+  await expect(state).toContainText("userEmail");
 });
 
 test("state line: an empty inbox says so", async ({ mountPane }) => {
@@ -459,4 +459,105 @@ test("the manifest: gmail.send maps only the draft id, with no confirm or hold",
   expect(MANIFEST.how_to).toContain(
     "Draft first, show it, ask the user in chat before gmail.send unless they already told you to send.",
   );
+});
+
+// ---- Instance settings ----
+const SETTINGS = MANIFEST.tiles[0].settings as Record<string, { default: unknown }>;
+const DEFAULTS = Object.fromEntries(
+  Object.entries(SETTINGS).map(([key, def]) => [key, def.default]),
+);
+const withSettings = (saved: Record<string, unknown>) =>
+  ({ appSettings: saved, appSettingsDefaults: DEFAULTS }) as PaneFixtures;
+const savedPatches = async (pane: MountedPane) =>
+  (await calls(pane)).filter((c) => c[0] === "app_set_settings").map((c) => c[1].patch);
+
+test("settings: focus senders and labels make threads important, with their reason", async ({
+  mountPane,
+}) => {
+  const pane = await mount(
+    mountPane,
+    FIXTURES,
+    withSettings({ focusSenders: ["mary@example.com"], focusLabels: ["category_forums"] }),
+  );
+  const { frame } = pane;
+  await expect(frame.locator("#list li[data-id=t07] .chip.why")).toHaveText("focus sender");
+  await expect(frame.locator("#list li[data-id=t11] .chip.why")).toHaveText(
+    "label: category_forums",
+  );
+  // A domain matches every address at it.
+  await pane.setSettings({ focusSenders: ["updates.example.com"] });
+  await expect(frame.locator("#list li[data-id=t02] .chip.why")).toHaveText("focus sender");
+  await expect(frame.locator("#list li[data-id=t07] .chip.why")).toHaveCount(0);
+});
+
+test("settings: the filter and sort come from settings, and the person's changes are saved", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane, FIXTURES, withSettings({ filter: "sent", sort: "newest" }));
+  const { frame } = pane;
+  await expect(frame.getByRole("tab", { name: "Everything" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(frame.locator("#label")).toHaveValue("sent");
+  await expect
+    .poll(
+      async () =>
+        (await reads(pane)).find(
+          (r) =>
+            r.tool === "search_gmail_messages" &&
+            !/is:(unread|starred|important)$/.test(r.args.query),
+        )?.args.query,
+    )
+    .toBe("in:sent");
+
+  await frame.getByRole("tab", { name: "Unread first" }).click();
+  await frame.locator("#label").selectOption("inbox");
+  await expect
+    .poll(() => savedPatches(pane))
+    .toEqual([{ sort: "unread-first" }, { filter: "inbox" }]);
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  const unread = await frame
+    .locator("#list li[role=option]")
+    .evaluateAll((lis) => lis.map((li) => li.classList.contains("unread")));
+  expect(unread).toEqual([...unread].sort((a, b) => Number(b) - Number(a)));
+});
+
+test("settings: an agent's tile_settings change shows at once and in tile_read", async ({
+  mountPane,
+}) => {
+  const pane = await mount(mountPane, FIXTURES, withSettings({}));
+  const { frame } = pane;
+  await expect(frame.locator("#list li[role=option]")).toHaveCount(15);
+  await expect(frame.getByRole("tab", { name: "Important" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await pane.setSettings({ sort: "unread-first" });
+  await expect(frame.getByRole("tab", { name: "Unread first" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect
+    .poll(async () => (await lastView(pane, "gmail-threads")).state.settings.sort)
+    .toBe("unread-first");
+  // Clearing a setting brings its default back.
+  await pane.setSettings({ sort: null });
+  await expect(frame.getByRole("tab", { name: "Important" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+});
+
+test("the manifest declares the inbox tile's settings with defaults", async () => {
+  expect(SETTINGS.filter).toMatchObject({
+    type: "choice",
+    allowedValues: ["inbox", "unread", "sent"],
+    default: "inbox",
+  });
+  expect(SETTINGS.sort).toMatchObject({ type: "choice", default: "important-first" });
+  expect(SETTINGS.focusSenders).toMatchObject({ type: "list", default: [] });
+  expect(SETTINGS.focusLabels).toMatchObject({ type: "list", default: [] });
+  expect(SETTINGS.userEmail).toMatchObject({ type: "text", default: "" });
+  expect(MANIFEST.how_to).toContain("tile_settings");
 });
