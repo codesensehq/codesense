@@ -9,11 +9,14 @@
  *   after it.
  *
  * The answer is `{type:"codesense:drive-result", id, ok, result | error, token}`, with the page's
- * frame token as every bridge message carries it.
+ * frame token as every bridge message carries it. While an action runs, each of its steps goes to
+ * the host as `{type:"codesense:drive-step", id, step, target?, rect?, progress?, token}`, the
+ * rect in this frame's own viewport; the host places it in the tile.
  */
 import { act, type ActOp, type Timing } from "./act";
 import { RefRegistry } from "./refs";
 import { OVERLAY_ATTR, snapshot } from "./snapshot";
+import { describeTarget, viewportRect, type DriveStep } from "./step-events";
 
 type DriveMessage = { type?: unknown; id?: unknown; op?: { kind?: unknown } & Partial<ActOp> };
 
@@ -57,12 +60,21 @@ export function installDriver(win: Window & typeof globalThis) {
   const refs = new RefRegistry();
   const root = () => w.document.body ?? w.document.documentElement;
   const read = () => snapshot(root(), refs, { untrustedByDefault: true });
-  const run = async (op: NonNullable<DriveMessage["op"]>) => {
+  const run = async (op: NonNullable<DriveMessage["op"]>, onStep: (step: DriveStep) => void) => {
     if (op.kind === "snapshot") return read();
     if (op.kind === "act") {
+      const ref = typeof op.ref === "string" ? op.ref : "";
       const result = await act(root(), refs, op as ActOp, {
         timing: w.__codesenseDriverTiming,
         highlight: drawHighlight,
+        onStep: (step, element, progress) =>
+          onStep({
+            step,
+            ...(element
+              ? { target: describeTarget(element, ref), rect: viewportRect(element) }
+              : {}),
+            ...(progress ? { progress } : {}),
+          }),
       });
       return result.status === "ok" || result.status === "yielded"
         ? { ...result, elements: read().elements }
@@ -79,7 +91,12 @@ export function installDriver(win: Window & typeof globalThis) {
         { token: w.__codesenseProxy?.token, type: "codesense:drive-result", id: d.id, ...body },
         "*",
       );
-    run(d.op).then(
+    const onStep = (step: DriveStep) =>
+      w.parent.postMessage(
+        { token: w.__codesenseProxy?.token, type: "codesense:drive-step", id: d.id, ...step },
+        "*",
+      );
+    run(d.op, onStep).then(
       (result) => reply({ ok: true, result }),
       (error: unknown) =>
         reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),

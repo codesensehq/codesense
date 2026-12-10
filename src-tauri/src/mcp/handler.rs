@@ -9674,6 +9674,9 @@ impl CodesenseHandler {
             )
         };
         crate::apps::actions::emit_action_event(&self.app_handle, event("started", None, None));
+        // The driver's steps (where the agent is in the tile, typing progress) are action events
+        // built on this one, so they name the same agent and why; the host keeps it from the page.
+        op.insert("event".into(), event("step", None, None));
         // A verb a page calls while the agent drives it is the agent's (frames only: a host
         // tile's changes go through the host's own gates).
         let frame_id = match &target {
