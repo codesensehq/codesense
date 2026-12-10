@@ -30,6 +30,7 @@ import { useRenderedDocumentBridge } from "@/shared/hooks/use-rendered-document-
 import { useAppActionBridge } from "@/shared/hooks/use-app-action-bridge";
 import { AgentCursors } from "@/features/presence/components/agent-cursors";
 import { usePresenceStream } from "@/features/presence/hooks/use-presence-stream";
+import { usePresentSetMirror } from "@/features/presence/hooks/use-present-set-mirror";
 import { useMainWindowRegistry } from "@/shared/windows/use-main-window-registry";
 import { useMainWindowMoves } from "@/shared/windows/use-main-window-moves";
 import { reportMainStateApplied } from "@/shared/windows/boot-return";
@@ -230,6 +231,7 @@ function App() {
   useRenderedDocumentBridge();
   useAppActionBridge();
   usePresenceStream();
+  usePresentSetMirror();
 
   // A display change that moved this window says so once; mounted before the registry
   // client reports ready, so a notice held for `ready` is heard.

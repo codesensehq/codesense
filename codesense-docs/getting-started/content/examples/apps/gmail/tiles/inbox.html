@@ -180,12 +180,19 @@
       let me = userEmail().toLowerCase();
 
       // ---- Reading Gmail through the app ----
+      /** A read that failed: `kind` picks the state line, `reason` is the server's own words. */
       class ReadError extends Error {
-        constructor(kind) {
+        constructor(kind, reason = "") {
           super(kind);
           this.kind = kind;
+          this.reason = reason;
         }
       }
+      /** The server's error text, on one line and short: the state line shows it as said. */
+      const reasonOf = (text) => {
+        const one = String(text || "").replace(/\s+/g, " ").trim();
+        return one.length > 200 ? `${one.slice(0, 199)}…` : one;
+      };
       const withUser = (args) => (userEmail() ? { ...args, user_google_email: userEmail() } : args);
       async function read(tool, args) {
         if (!cs?.app?.read) throw new ReadError("no-bridge");
@@ -193,17 +200,18 @@
         try {
           answer = await cs.app.read(tool, withUser(args));
         } catch (error) {
-          throw new ReadError(/not.granted|denied|capabilit/i.test(String(error?.message || error)) ? "not-granted" : "upstream");
+          const said = String(error?.message || error);
+          throw new ReadError(/not.granted|denied|capabilit/i.test(said) ? "not-granted" : "upstream", reasonOf(said));
         }
         if (answer?.status === "error") {
           // A server that needs the address says so in its message; nothing else is shown.
           if (!userEmail() && /user_google_email/i.test(String(answer.message || ""))) throw new ReadError("needs-email");
           if (/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(String(answer.message || ""))) throw new ReadError("busy");
-          throw new ReadError(String(answer.error || "upstream"));
+          throw new ReadError(String(answer.error || "upstream"), reasonOf(answer.message));
         }
         if (answer?.isError) {
           const said = (answer.content || []).map((c) => c?.text || "").join(" ");
-          throw new ReadError(/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(said) ? "busy" : "upstream");
+          throw new ReadError(/rate.?limit|quota|too many requests|\b429\b|userRateLimitExceeded/i.test(said) ? "busy" : "upstream", reasonOf(said));
         }
         return (answer?.content || []).filter((c) => c?.type === "text").map((c) => c.text).join("\n");
       }
@@ -538,7 +546,8 @@
       // ---- State line: plain words, never mail content ----
       const SERVER = "google-workspace";
       const TOOLS = "search_gmail_messages, get_gmail_messages_content_batch, get_gmail_thread_content and list_gmail_labels";
-      function say(kind) {
+      /** The state line. An error the tile has no words for shows the server's reason. */
+      function say(kind, reason = "") {
         const line = $("state");
         const words = {
           loading: "Loading…",
@@ -552,11 +561,12 @@
           "tool-refused": `The hub refused a Gmail read tool. List ${TOOLS} in the ${SERVER} entry's read_tools, then press Refresh.`,
           timeout: "Gmail did not answer in time. The tile tries again in a minute, or press Refresh.",
           busy: "Gmail is busy, retrying shortly.",
-          upstream: "Gmail answered with an error. Press Refresh to try again.",
+          upstream: reason ? `Gmail answered with an error: ${reason.replace(/[.!]?$/, ".")} Press Refresh to try again.` : "Gmail answered with an error. Press Refresh to try again.",
         };
         line.dataset.state = kind;
         line.dataset.tone = ["loading", "ok", "empty", "busy"].includes(kind) ? "info" : "problem";
         line.textContent = words[kind] ?? words.upstream;
+        line.title = reason;
       }
 
       // ---- Publishing what the tile shows (tile_read and the cache files) ----
@@ -683,7 +693,7 @@
           backoffMs = 0;
         } catch (error) {
           if (mine !== generation) return;
-          say(error.kind || "upstream");
+          say(error.kind || "upstream", error.reason || "");
           if (error.kind === "busy") {
             // Back off: double the wait each time, up to ten minutes; the rows stay as they are.
             backoffMs = Math.min(Math.max(backoffMs * 2, 15_000), 600_000);
@@ -756,7 +766,7 @@
             partialThreads.add(threadId);
             renderThread();
           }
-          say(error.kind || "upstream");
+          say(error.kind || "upstream", error.reason || "");
         }
         await publish();
         $("thread").querySelector(".msg.hl, article.msg:last-of-type")?.focus({ preventScroll: false });

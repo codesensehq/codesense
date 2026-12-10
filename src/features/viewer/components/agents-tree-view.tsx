@@ -86,7 +86,22 @@ import {
   X,
 } from "lucide-react";
 
-import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  PresenceMenuContent,
+  presenceMenuActions,
+} from "@/features/presence/components/presence-face-menu";
+import { usePresenceControl } from "@/features/presence/lib/presence-control";
+import { roleKeyOf } from "@/features/presence/lib/presence-item";
+import { usePresenceStore } from "@/features/presence/lib/presence-store";
+import { appIdTitle } from "@/features/viewer/lib/app-tile-title";
 import {
   flattenNodes,
   NO_WORKSPACE_ID,
@@ -194,6 +209,9 @@ import { isRemoteMachineId } from "@/features/machines/lib/machine-offline";
 const ROW_INSET_PX = 2;
 /** Horizontal step per launch level: a worker sits under its launcher's chevron. */
 const TREE_INDENT_PX = 18;
+/** The step in a tree that draws rails: half a face (13) plus 14, so a worker's face starts 14px
+ *  right of its launcher's centre and the rounded elbow into it stays visible. */
+const RAIL_INDENT_PX = 27;
 /** An agent in a workspace card sits this far in, so it reads as part of that card. */
 const WORKSPACE_INDENT_PX = 10;
 /** The avatar size of a row. */
@@ -1157,6 +1175,7 @@ export function AgentsTreeView({
     quickViewWhenTabless,
     nameOf: (rowTeam, handle) =>
       agentNames.get(`${rowTeam ?? ""}|${handle}`) ?? agentNames.get(`|${handle}`),
+    nodeOf: (teamKey, handle) => (handle ? teamNode(teams, teamKey, handle) : null),
     multiTeam: teams.length > 1 && !teamless,
   };
 
@@ -1496,6 +1515,22 @@ function agentNameOf(teams: readonly PaneTeam[], teamKey: string, handle: string
 
 /** The node of `teamKey`'s agent `handle` in the whole trees, whatever the filters leave in view
  *  (one handle can run in two teams). */
+/** How long a role's new session shows "fresh context" after it took over. */
+const FRESH_CONTEXT_MS = 15_000;
+/** A handoff: the row was launched by a session of the same kind and name that has since exited,
+ *  and started a moment ago. */
+function isFreshHandoff(
+  node: AgentTreeNode,
+  parent: AgentTreeNode | null | undefined,
+  nowMs: number,
+): boolean {
+  const row = node.row;
+  if (!parent || parent.row.alive || !row.startedAtMs) return false;
+  if (row.launchedBy !== parent.row.handle || row.kind !== parent.row.kind) return false;
+  if ((row.displayName ?? null) !== (parent.row.displayName ?? null)) return false;
+  return nowMs - row.startedAtMs < FRESH_CONTEXT_MS;
+}
+
 function teamNode(
   teams: readonly PaneTeam[],
   teamKey: string,
@@ -1763,6 +1798,27 @@ function PaneRowView({
               ? getManagedTreeAccent(`${row.teamKey}|${row.treeHandle}`, isLight)
               : undefined
           }
+          railCont={row.railCont}
+          lastChild={row.lastChild}
+          hasKids={row.hasKids}
+          railColours={
+            row.treeHandle
+              ? row.railOwners?.map((h) => getManagedTreeAccent(`${row.teamKey}|${h}`, isLight))
+              : undefined
+          }
+          ownColour={
+            row.treeHandle
+              ? getManagedTreeAccent(`${row.teamKey}|${row.node.row.handle}`, isLight)
+              : undefined
+          }
+          needsBelow={flattenRows(row.node.children).some((child) =>
+            needs.has(agentRowKey(row.teamKey, child.handle)),
+          )}
+          freshContext={isFreshHandoff(
+            row.node,
+            tree.nodeOf?.(row.teamKey, row.parentHandle),
+            nowMs,
+          )}
           managerFolded={row.managerFolded}
           foldedNeeds={
             flattenRows(row.node.children).filter((child) =>
@@ -2679,6 +2735,8 @@ interface TreeProps {
   quickViewWhenTabless: boolean;
   /** A listed agent's name by team and handle, for the via chip. */
   nameOf: (teamKey: string | null | undefined, handle: string) => string | undefined;
+  /** The node of a team's agent, for reading a row's launcher (a handoff). */
+  nodeOf?: (teamKey: string, handle: string | null) => AgentTreeNode | null;
   /** The list spans more than one team, so a Status row names its team. */
   multiTeam: boolean;
 }
@@ -2806,6 +2864,37 @@ function avatarStatusGroup(mark: StatusMarkKind): AvatarStatusGroup {
   }
 }
 
+/** The ring on a row's face (D52): working pulses green, needs-you is steady yellow, ready is
+ *  steady green, and anything else has no ring (its status mark stays). */
+type AvatarRing = "working" | "needs" | "ready" | "failed" | "stopped";
+function avatarRing(mark: StatusMarkKind): AvatarRing | undefined {
+  switch (mark) {
+    case "thinking":
+    case "tool":
+      return "working";
+    case "question":
+    case "permission":
+    case "blocked":
+      return "needs";
+    case "error":
+    case "crashed":
+      return "failed";
+    case "ready":
+      return "ready";
+    case "ended":
+      return "stopped";
+    case "stalled":
+    case "unknown":
+    case "offline":
+      return undefined;
+  }
+}
+/** A lead whose launched agent waits on the person wears yellow too, unless its own ring says
+ *  more (it waits itself, or it failed). */
+function ringWithRollUp(own: AvatarRing | undefined, needsBelow: boolean): AvatarRing | undefined {
+  return needsBelow && own !== "needs" && own !== "failed" ? "needs" : own;
+}
+
 /** The colour family of a mark that waits on the person; read from the mapping above so a row
  *  that asks "does the dot call for you" follows it instead of restating the predicate. */
 const CALLING_GROUP = avatarStatusGroup("question");
@@ -2835,6 +2924,67 @@ function AvatarStatusDot({
       style={{ width: sizePx, height: sizePx }}
     >
       <StatusMark mark={mark} size={sizePx} />
+    </span>
+  );
+}
+
+/** A row's share of its tree's lines, drawn per parent: the parent's rail drops from under its
+ *  face at its centre and, at each child's centre, turns right through a 6px curve into a stub
+ *  that stops just short of the child's face (the face starts 14px right of the rail). The rail
+ *  runs on past a child while later siblings follow and ends at the last child's elbow. */
+const ROW_MAIN_PAD_PX = 4; // the row button's pl-1, before the face
+function TreeRails({
+  base,
+  depth,
+  railCont,
+  lastChild,
+  hasKids,
+  colours,
+  ownColour,
+}: {
+  base: number;
+  depth: number;
+  railCont: boolean[];
+  lastChild: boolean;
+  hasKids: boolean;
+  /** Each level's owner colour, root first: a parent's rail and elbows wear its own colour. */
+  colours: string[];
+  ownColour?: string;
+}): React.JSX.Element {
+  const centreAt = (d: number) => base + d * RAIL_INDENT_PX + ROW_MAIN_PAD_PX + AVATAR_PX / 2;
+  const faceLeft = base + depth * RAIL_INDENT_PX + ROW_MAIN_PAD_PX;
+  const ink = (c: string | undefined): CSSProperties =>
+    c ? ({ "--ag-rail-owner": c } as CSSProperties) : {};
+  return (
+    <span className="ag-tree-guide" data-testid="agent-tree-guide" aria-hidden>
+      {railCont.map((on, j) =>
+        on && j >= 1 && j < depth ? (
+          <span
+            key={j}
+            className="ag-tree-rail"
+            style={{ left: centreAt(j - 1) - 0.5, ...ink(colours[j - 1]) }}
+          />
+        ) : null,
+      )}
+      {depth > 0 && !lastChild && (
+        <span
+          className="ag-tree-rail"
+          style={{ left: centreAt(depth - 1) - 0.5, ...ink(colours[depth - 1]) }}
+        />
+      )}
+      {depth > 0 && (
+        <span
+          className="ag-tree-elbow"
+          style={{
+            left: centreAt(depth - 1) - 0.5,
+            width: faceLeft - centreAt(depth - 1) - 1.5,
+            ...ink(colours[depth - 1]),
+          }}
+        />
+      )}
+      {hasKids && (
+        <span className="ag-tree-stem" style={{ left: centreAt(depth) - 0.5, ...ink(ownColour) }} />
+      )}
     </span>
   );
 }
@@ -3003,6 +3153,17 @@ type AgentListRowProps = {
   inWorkspace?: boolean;
   managerView?: boolean;
   treeAccent?: string;
+  /** Rail geometry from the row builder (see {@link TreeRails}). */
+  railCont?: boolean[];
+  lastChild?: boolean;
+  hasKids?: boolean;
+  /** Each rail level's colour, root first, and the row's own (for the rail under its face). */
+  railColours?: string[];
+  ownColour?: string;
+  /** Something it launched waits on the person: its face rolls up to yellow. */
+  needsBelow?: boolean;
+  /** A new session took this role over from an exited one (a handoff) a moment ago. */
+  freshContext?: boolean;
   managerFolded?: boolean;
   foldedNeeds?: number;
   managerFoldsFrozen?: boolean;
@@ -3039,6 +3200,13 @@ const AgentListRow = memo(function AgentListRow({
   inWorkspace = false,
   managerView = false,
   treeAccent,
+  railCont,
+  lastChild = true,
+  hasKids = false,
+  railColours = [],
+  ownColour,
+  needsBelow = false,
+  freshContext = false,
   managerFolded,
   foldedNeeds = 0,
   managerFoldsFrozen,
@@ -3078,6 +3246,14 @@ const AgentListRow = memo(function AgentListRow({
   const label = names.primary;
   const role = resolveAgentRole(row, { launched: facts.launched, choice: facts.choice });
   const face = resolveAgentFace(row, { name: label, choice: facts.choice, faces: facts.faces });
+  // Whether the person let this agent use their apps (its role's setting), and the app it last
+  // acted in while it does: the present ring and the "using" line.
+  const presenceRole = roleKeyOf(row);
+  const presenceControl = usePresenceControl({ role: presenceRole });
+  const presenceItem = { role: presenceRole, persona: { id: null, name: label, face } };
+  const usingApp = usePresenceStore((s) =>
+    presenceControl.present && row.sessionId ? (s.bySession[row.sessionId]?.app ?? null) : null,
+  );
   const quickViewHint = `Quick view: ${label}'s terminal in a popup (Q)`;
   const chatHint = `Messages with ${label}: its inbox, without leaving your tab (M)`;
   const rowEl = useRef<HTMLDivElement>(null);
@@ -3250,6 +3426,7 @@ const AgentListRow = memo(function AgentListRow({
           ref={rowEl}
           className={cn("ag-row", arrivedLate && "ag-enter")}
           data-needs={needsYou || undefined}
+          data-needs-below={(!needsYou && needsBelow) || undefined}
           data-current={current || undefined}
           data-offline={rowMark === "offline" || undefined}
           data-dead={rowMark === "ended" || rowMark === "crashed" || undefined}
@@ -3261,15 +3438,12 @@ const AgentListRow = memo(function AgentListRow({
           data-actions={actionCount || undefined}
           style={
             {
-              ...(treeAccent && {
-                "--ag-guide": treeAccent,
-                "--ag-elbow-width": `${16 + Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX}px`,
-              }),
+              ...(treeAccent && { "--ag-guide": treeAccent }),
               paddingLeft:
                 ROW_INSET_PX +
                 (managerView ? 16 : 0) +
                 (inWorkspace ? WORKSPACE_INDENT_PX : 0) +
-                Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX,
+                Math.min(depth, MAX_INDENT_LEVELS) * (treeAccent ? RAIL_INDENT_PX : TREE_INDENT_PX),
               // Line one gives this much room to the hover actions, so its text truncates
               // before them instead of running underneath.
               ...(actionCount > 0 && { "--ag-row-actions-n": actionCount }),
@@ -3277,11 +3451,14 @@ const AgentListRow = memo(function AgentListRow({
           }
         >
           {treeAccent && (
-            <span
-              className="ag-tree-guide"
-              data-testid="agent-tree-guide"
-              aria-hidden
-              style={{ left: ROW_INSET_PX + 7 }}
+            <TreeRails
+              base={ROW_INSET_PX + (managerView ? 16 : 0) + (inWorkspace ? WORKSPACE_INDENT_PX : 0)}
+              depth={Math.min(depth, MAX_INDENT_LEVELS)}
+              railCont={railCont ?? []}
+              lastChild={lastChild}
+              hasKids={hasKids}
+              colours={railColours}
+              ownColour={ownColour ?? treeAccent}
             />
           )}
           {onFoldManager && (
@@ -3292,7 +3469,18 @@ const AgentListRow = memo(function AgentListRow({
               aria-expanded={!managerFolded}
               disabled={managerFoldsFrozen}
               onClick={onFoldManager}
-              style={{ left: 2 + Math.min(depth, MAX_INDENT_LEVELS) * TREE_INDENT_PX }}
+              // Left of the rail it hangs from, so it never sits on an elbow.
+              style={{
+                left:
+                  depth > 0
+                    ? ROW_INSET_PX +
+                      16 +
+                      (Math.min(depth, MAX_INDENT_LEVELS) - 1) * RAIL_INDENT_PX +
+                      ROW_MAIN_PAD_PX +
+                      AVATAR_PX / 2 -
+                      16
+                    : 2,
+              }}
             >
               <ChevronDown className="size-3" data-folded={managerFolded || undefined} />
             </button>
@@ -3346,32 +3534,60 @@ const AgentListRow = memo(function AgentListRow({
           >
             {/* The status dot sits on the avatar's bottom-right, inside its box, so its ring
                 reads against the face rather than the row. The trailing markers say the rest. */}
-            <span className="ag-avatar-wrap mt-px" data-tone={avatarStatusGroup(rowMark)}>
-              <AgentAvatar
-                face={face}
-                role={null}
-                pieceTone={NEUTRAL_PIECE}
-                size={AVATAR_PX}
-                tag={facts.faceTag}
-              />
-              {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
-              {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
-              {(!mood || dotIsNeeds) && (
-                <AvatarStatusDot
-                  mark={rowMark}
-                  sizePx={STATUS_DOT_PX}
-                  label={withActivityQualifiers(
-                    rowMark === "offline"
-                      ? MARK_WORDS.offline
-                      : limited
-                        ? LIMITED_WORD
-                        : agentStatusWords(status, subagents),
-                    [qualifier],
+            {/* The face is the presence menu: Let it use my apps, Take it back, Hide. Inside the
+                row's own <button>, so not a control of its own: a click opens the menu instead of
+                showing the agent, and the row's menu offers the same for keys. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <span
+                  className="ag-avatar-wrap mt-px"
+                  data-tone={avatarStatusGroup(rowMark)}
+                  data-ring={ringWithRollUp(avatarRing(rowMark), needsBelow)}
+                  data-present={presenceControl.present || undefined}
+                  data-testid="agent-face-menu"
+                  style={
+                    face.kind === "mark" && face.color
+                      ? ({ "--ag-present": face.color } as CSSProperties)
+                      : undefined
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <AgentAvatar
+                    face={face}
+                    role={null}
+                    pieceTone={NEUTRAL_PIECE}
+                    size={AVATAR_PX}
+                    tag={facts.faceTag}
+                  />
+                  {mood && <AgentMoodBadge mood={mood} topRight={dotIsNeeds} />}
+                  {/* A mood takes the dot's place; the amber ? keeps the bottom right. */}
+                  {(!mood || dotIsNeeds) && (
+                    <AvatarStatusDot
+                      mark={rowMark}
+                      sizePx={STATUS_DOT_PX}
+                      label={withActivityQualifiers(
+                        rowMark === "offline"
+                          ? MARK_WORDS.offline
+                          : limited
+                            ? LIMITED_WORD
+                            : agentStatusWords(status, subagents),
+                        [qualifier],
+                      )}
+                    />
                   )}
-                />
-              )}
-            </span>
+                </span>
+              </DropdownMenuTrigger>
+              <PresenceMenuContent item={presenceItem} control={presenceControl} />
+            </DropdownMenu>
             <span className="ml-1 flex min-w-0 flex-1 flex-col">
+              {freshContext && (
+                <span
+                  className="ag-fresh"
+                  title="A new session took this role over; its face, place and chat are kept"
+                >
+                  fresh context
+                </span>
+              )}
               <span className="ag-line1 flex min-w-0 items-baseline">
                 {subsAfter ? (
                   // While subagents run, the title splits so the mark never truncates away: the
@@ -3473,6 +3689,11 @@ const AgentListRow = memo(function AgentListRow({
               {chosenManagerName && (
                 <span className="ag-chosen-manager" title={`Chosen manager: ${chosenManagerName}`}>
                   Chosen manager: {chosenManagerName}
+                </span>
+              )}
+              {usingApp && (
+                <span className="ag-using truncate" data-testid="agent-using">
+                  using {appIdTitle(usingApp)}
                 </span>
               )}
               <span className="ag-sub flex min-w-0" data-testid="agent-detail">
@@ -3645,6 +3866,14 @@ const AgentListRow = memo(function AgentListRow({
         </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
+        {/* The face menu's actions, for keys: the same as clicking the face. */}
+        {presenceMenuActions(presenceItem, presenceControl).map((action) => [
+          action.separated && <ContextMenuSeparator key={`${action.label}-sep`} />,
+          <ContextMenuItem key={action.label} onSelect={action.run}>
+            {action.label}
+          </ContextMenuItem>,
+        ])}
+        <ContextMenuSeparator />
         {/* Mounted only while the menu is open, so only an open menu reads the pane's identity. */}
         <RowMenu
           node={node}

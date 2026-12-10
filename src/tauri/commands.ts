@@ -3611,6 +3611,27 @@ export const presencePause = (session: string, agent?: string) =>
 export const presenceResume = (session: string, agent?: string) =>
   invoke<boolean>("presence_resume", { session, agent: agent ?? null });
 
+/** Who may use the person's apps and whose face is hidden, per role (`roleKeyOf`). Roles with
+ *  neither are left out. The host sends the same snapshot as `presence:present-changed`. */
+export interface PresentSnapshot {
+  byRole: Record<string, { present: boolean; hidden: boolean }>;
+}
+
+/** The present set now, read against the running sessions: an agent that ended is not present. */
+export const presencePresentGet = () => invoke<PresentSnapshot>("presence_present_get");
+
+/** Let a role use the person's apps or take it back (`present`), or hide or show its face
+ *  (`hidden`); each only when given. */
+export const presenceControlSet = (role: string, patch: { present?: boolean; hidden?: boolean }) =>
+  invoke<PresentSnapshot>("presence_control_set", {
+    role,
+    present: patch.present ?? null,
+    hidden: patch.hidden ?? null,
+  });
+
+/** Take back all: no agent may use the person's apps; hidden faces stay hidden. */
+export const presenceTakeBackAll = () => invoke<PresentSnapshot>("presence_take_back_all");
+
 export const resolveAppAction = (
   requestId: string,
   ok: boolean,

@@ -66,6 +66,31 @@ describe("the rail", () => {
     expect(list.contains(within(rail).getByRole("button", { name: "Right bar" }))).toBe(false);
   });
 
+  it("folded, draws no icons, only the edge handle, and a click reopens the bar", async () => {
+    backend.pins = many(2);
+    useViewerStore.setState({ rightPaneOpen: false });
+    render(<PinnedEdge />);
+    const handle = await screen.findByTestId("right-edge-handle");
+    expect(screen.queryByRole("complementary", { name: "Pinned" })).toBeNull();
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toHaveLength(2));
+    fireEvent.click(handle);
+    await waitFor(() => expect(useViewerStore.getState().rightPaneOpen).toBe(true));
+  });
+
+  it("folded, a drag out of the edge handle opens the bar at the dragged width", async () => {
+    backend.pins = many(2);
+    useViewerStore.setState({ rightPaneOpen: false });
+    render(<PinnedEdge />);
+    const handle = await screen.findByTestId("right-edge-handle");
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toHaveLength(2));
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 1500 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1100 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1100 });
+    await waitFor(() => expect(useViewerStore.getState().rightPaneOpen).toBe(true));
+    // 400 px out of a 1030 px row.
+    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(400 / 1030, 2);
+  });
+
   it("a pin's strip shows it in the docked bar, and again closes the bar", async () => {
     backend.pins = many(2);
     render(<PinnedEdge />);
@@ -123,6 +148,17 @@ describe("the docked column", () => {
     expect(screen.getByRole("separator").getAttribute("aria-valuetext")).toBe(
       "515 px, 50%, maximum",
     );
+  });
+
+  it("folds when a drag ends below half its floor", () => {
+    const column = dock();
+    const handle = screen.getByTestId("right-bar-handle");
+    expect(column).toBeTruthy();
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 700 });
+    // 339.9 px wide: dragging 300 px right leaves 40 px, under half the 220 px floor.
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1000 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1000 });
+    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
   });
 
   it("names the drag pill's width, and the floor as min", () => {
