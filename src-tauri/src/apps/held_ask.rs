@@ -70,15 +70,20 @@ pub(crate) fn ask_payload(
     session: &str,
     held: &HeldVerb<'_>,
 ) -> Result<Value, String> {
-    let with = if <[String]>::is_empty(held.arg_names) {
-        String::new()
-    } else {
-        format!(" with {}", held.arg_names.join(", "))
+    let question = match held.arg_names {
+        [] => format!("Let {} run \"{}\" in {}?", held.agent, held.verb, held.app),
+        names => format!(
+            "Let {} run \"{}\" in {} with {}?",
+            held.agent,
+            held.verb,
+            held.app,
+            names.join(", ")
+        ),
     };
     let mut payload = json!({
         "correlationId": correlation,
         "sessionId": session,
-        "question": format!("Let {} run \"{}\" in {}{}?", held.agent, held.verb, held.app, with),
+        "question": question,
         "category": "approval",
         "source": "held-verb",
     });
