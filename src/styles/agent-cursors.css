@@ -79,3 +79,32 @@
     transition: none !important;
   }
 }
+
+/* The bubble at a settled pointer: the agent's latest message to the person, fading in once the
+   pointer stops and gone the moment it moves. Plain text, three lines at most, inside the tile. */
+.cs-agent-bubble {
+  position: absolute;
+  padding: 6px 9px;
+  border: 1px solid var(--cs-agent-c, var(--ring));
+  border-radius: 10px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  font-size: 12px;
+  line-height: 1.35;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.25);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  animation: cs-agent-bubble-in 0.2s ease-out;
+}
+@keyframes cs-agent-bubble-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-agent-bubble {
+    animation: none;
+  }
+}
