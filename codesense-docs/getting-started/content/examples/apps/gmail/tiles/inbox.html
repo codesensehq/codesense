@@ -765,7 +765,7 @@
         setStatus("saving");
         let answer;
         try {
-          answer = await cs.app.call("gmail.draft", args, "save the draft shown in the Gmail tile");
+          answer = await cs.app?.call?.("gmail.draft", args, "save the draft shown in the Gmail tile");
         } catch {
           answer = null;
         }
@@ -792,7 +792,7 @@
         void publish();
         let answer;
         try {
-          answer = await cs.app.call("gmail.send", { draftId: draft.id }, "send the draft shown in the Gmail tile");
+          answer = await cs.app?.call?.("gmail.send", { draftId: draft.id }, "send the draft shown in the Gmail tile");
         } catch {
           answer = null;
         }
