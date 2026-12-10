@@ -19,6 +19,7 @@
       header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--cs-border); }
       h1 { font-size: 14px; margin: 0; }
       .spacer { flex: 1; }
+      .build { font: 10px var(--cs-font-mono); color: var(--cs-muted-fg); opacity: 0.7; }
       .state { font-size: 12px; color: var(--cs-muted-fg); }
       .state[data-tone="problem"] { color: var(--cs-danger); }
       button, select, input {
@@ -90,6 +91,7 @@
       <span class="spacer"></span>
       <button type="button" id="new" hidden>Compose</button>
       <button type="button" id="refresh">Refresh</button>
+      <span class="build" id="build" title="Which version of this tile is loaded"></span>
     </header>
     <div class="tools">
       <input id="q" type="search" placeholder="Search mail (Gmail search, / to focus)" aria-label="Search mail" />
@@ -145,6 +147,10 @@
       const TAB_SORT = Object.fromEntries(Object.entries(SORT_TAB).map(([sort, tab]) => [tab, sort]));
       let settings = { ...DEFAULTS };
       const userEmail = () => String(settings.userEmail || USER_EMAIL || "").trim();
+      // Which version of the tile is loaded, shown small in the header. Bump it with each change.
+      const BUILD = "gmail-tile 2026-12-09.4";
+      // Parse statistics for support: counts and header names only, never mail content.
+      const diag = { build: BUILD, thread: null };
       const PAGE_SIZE = 25;
       const BATCH = 25;
       const SEARCH_DEBOUNCE_MS = 400;
@@ -303,6 +309,7 @@
           cur = null;
         };
         const people = (value) => (/^\[not present/.test(value.trim()) ? [] : list(value));
+        const seen = new Set();
         for (; i < lines.length; i++) {
           const line = lines[i];
           const start = /^=== Message (\d+)\b[^=]*===\s*$/.exec(line);
@@ -319,6 +326,8 @@
               part = "body";
               continue;
             }
+            const name = /^([A-Za-z-]+):/.exec(line.trim());
+            if (name) seen.add(name[1]);
             const h = /^(From|To|Cc|Date|Subject):\s*(.*)$/.exec(line.trim());
             if (!h) continue;
             const key = h[1].toLowerCase();
@@ -337,6 +346,9 @@
           }
         }
         finish();
+        out.headerNames = [...seen].sort();
+        out.declared = Number.isFinite(total) ? total : null;
+        out.hadSubject = Boolean(threadSubject);
         return out;
       }
       /** An HTML-only body as plain text, read in an inert document; scripts never run there and
@@ -490,6 +502,8 @@
           .filter(Boolean)
           .sort((a, b) => time(a.date) - time(b.date));
         const row = shown.find((r) => r.id === view.thread);
+        diag.subjectFrom = msgs[msgs.length - 1]?.subject ? "thread" : row?.subject ? "row" : "none";
+        diag.shownMessages = msgs.length;
         const head = el("div", "thead", msgs[msgs.length - 1]?.subject || row?.subject || "(no subject)");
         if (canCall && msgs.length) {
           const reply = el("button", "", "Reply");
@@ -565,6 +579,7 @@
         query: view.query,
         selection: { thread: view.thread, message: view.message },
         scrollAnchor: view.message || view.thread || shown[0]?.id || null,
+        diag,
         settings: { focusLabels: settings.focusLabels, focusSenders: settings.focusSenders, filter: settings.filter, sort: settings.sort },
         compose: draft.open
           ? { draftId: draft.id, threadId: draft.threadId, to: draft.to, cc: draft.cc, subject: draft.subject, body: draft.body, status: draft.status, by: draft.by }
@@ -716,6 +731,16 @@
           const text = await read("get_gmail_thread_content", { thread_id: threadId });
           if (view.thread !== threadId) return;
           const parsed = parseThread(text);
+          diag.thread = {
+            textLength: text.length,
+            blockMarkers: (text.match(/^=== Message \d+/gm) || []).length,
+            messageIdLines: (text.match(/^Message ID:/gm) || []).length,
+            declared: parsed.declared,
+            parsed: parsed.length,
+            hadSubject: parsed.hadSubject,
+            headerNames: parsed.headerNames,
+            matched: 0,
+          };
           if (!parsed.length) {
             // Never replace what the list already shows with an empty parse.
             partialThreads.add(threadId);
@@ -726,6 +751,7 @@
             const ids = [];
             for (const p of parsed) {
               const match = known.find((k) => !ids.includes(k.id) && time(k.date) === time(p.date) && addressOf(k.from) === addressOf(p.from));
+              if (match) diag.thread.matched += 1;
               const id = match?.id || `${threadId}-${p.n}`;
               const prev = messages.get(id);
               messages.set(id, {
@@ -748,9 +774,12 @@
             applyFlags();
             if (!view.message || !ids.includes(view.message)) view.message = messageId && ids.includes(messageId) ? messageId : ids[ids.length - 1];
           }
+          console.info("[gmail tile] thread read", JSON.stringify(diag.thread));
           renderThread();
           say("ok");
         } catch (error) {
+          diag.thread = { error: error.kind || "upstream" };
+          console.info("[gmail tile] thread read failed", JSON.stringify(diag.thread));
           if (view.thread === threadId) {
             partialThreads.add(threadId);
             renderThread();
@@ -1044,6 +1073,7 @@
         clearTimeout(retry);
         for (const off of offs) if (typeof off === "function") off();
       });
+      $("build").textContent = BUILD;
       renderThread();
       async function start() {
         if (typeof cs?.app?.settings === "function") {
