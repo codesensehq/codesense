@@ -138,11 +138,5 @@
     "reason": "tiles-off agents list: does the Agents page still list agents? owner decision",
     "issue": "https://github.com/codesensehq/codesense/issues/1087",
     "added": "2026-12-09"
-  },
-  {
-    "id": "playwright:tests/e2e-mock/tiles/agents-running-opens.spec.ts#N running opens the agent's Running view when the agents list can't show @p0",
-    "reason": "the row counts the agent's running sessions, but its Running view lists none",
-    "issue": "https://github.com/codesensehq/codesense/issues/1089",
-    "added": "2026-12-09"
   }
 ]

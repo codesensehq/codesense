@@ -2,6 +2,7 @@
 import { MOCK_ORG_SLUG, MOCK_TEAM_NAME, MOCK_USER, TEAM_CONTENT_PATH } from "../fixtures";
 import { NotMockedError, type HandlerRegistry } from "../mock-router";
 import type { NeedsYouRow } from "./needs-you";
+import { sessionListRow } from "./session-list-row";
 import type { AskUserRequest } from "@/shared/lib/managed-session";
 import type { Org, OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
@@ -1322,24 +1323,9 @@ export function agentTeamInboxHandlers(
     return { messages, conversations: [...summaries.values()] };
   };
   const sessionRows = (): SessionListRow[] =>
-    sessions.map((s) => ({
-      handle: s.handle,
-      displayName: s.displayName ?? s.handle,
-      state: !s.alive ? "exited" : s.status === "paused" ? "idle" : "running",
-      launchedBy: s.launchedBy ?? null,
-      unread: rows.filter((r) => r.to === s.handle && r.unread).length,
-      oldestUnreadAt: null,
-      ...(s.story ? { story: s.story } : {}),
-      ...(s.role ? { role: s.role } : {}),
-      ...(s.chatWorkspaceId ? { chatWorkspaceId: s.chatWorkspaceId } : {}),
-      ...(s.agentRevision
-        ? {
-            agent: s.agentRevision.includes("@")
-              ? s.agentRevision.slice(0, s.agentRevision.lastIndexOf("@"))
-              : s.agentRevision,
-          }
-        : {}),
-    }));
+    sessions.map((s) =>
+      sessionListRow(s, rows.filter((r) => r.to === s.handle && r.unread).length),
+    );
   return {
     agent_read_sessions: () => sessionRows(),
     // The person's workspace rooms: each room a session chats in holds two posts they have not

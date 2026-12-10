@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "../../support/quarantine-playwright";
+import { expect, test, type Page } from "@playwright/test";
 
 import { skipForemanLanding } from "./fixtures/app-layout";
 import { startMockAgent } from "./fixtures/mock-agent";
